@@ -100,3 +100,129 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (process.env.KOTO_COMPARE_VISUAL === "1") await expect(page).toHaveScreenshot(name);
   });
 }
+
+test("manages a session, opts into Worktree deletion separately and preserves branch edits in a new session", async ({
+  page,
+}) => {
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "https://desktop.invalid") return route.abort();
+    const response = await serveAsset(new Request(`koto-app://desktop${url.pathname}`), (name) =>
+      readFile(`dist/app/renderer/${name}`),
+    );
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()),
+    });
+  });
+  await page.addInitScript(
+    (initial) => {
+      const intents: unknown[] = [];
+      let current = initial;
+      Object.assign(window, {
+        intents,
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: () => () => {},
+          local: async (input: import("../src/access.ts").Intent) => {
+            intents.push(input);
+            if (input.kind === "startSession")
+              current = {
+                ...current,
+                session: undefined,
+                sessionId: undefined,
+                workbench: undefined,
+                detail: "idle",
+                composerTarget: { projectId: input.projectId },
+              };
+            if (input.kind === "draft") current = { ...current, composer: input };
+            return { ...current, revision: ++current.revision };
+          },
+        },
+      });
+    },
+    {
+      ...view,
+      directory: {
+        locations: [
+          { machineId: "one", machine: "工作室", online: true, projects: [...view.projects] },
+        ],
+        items: [
+          {
+            machineId: "one",
+            machine: "工作室",
+            online: true,
+            projectId: "repo",
+            project: "Koto",
+            sessionId: "session",
+            title: "恢复工作台",
+            tool: "Codex",
+            path: "/workspace/worktrees/sidebar",
+            worktreeId: "wt",
+            settled: false,
+            updatedAt: "2026-12-15T01:01:01Z",
+          },
+        ],
+      },
+      harnesses: [
+        { id: "codex", name: "Codex", models: [{ id: "one", name: "标准", levels: ["high"] }] },
+      ],
+      workspaceOptions: {
+        path: "/workspace/koto",
+        projectId: "repo",
+        git: true,
+        branches: ["main"],
+        worktrees: [],
+      },
+    } as View,
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  async function remove() {
+    await button("管理恢复工作台").click();
+    await page.getByRole("menuitem", { name: "永久删除会话…" }).click();
+  }
+  const writes = () =>
+    page.evaluate(() =>
+      (window as unknown as { intents: { kind: string }[] }).intents.filter(
+        (i) => !["read", "loadSessions"].includes(i.kind),
+      ),
+    );
+  await remove();
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await button("取消").click();
+  expect(await writes()).toEqual([]);
+  await remove();
+  await page.getByRole("checkbox").check();
+  await button("确认删除并移除 Worktree").click();
+  await expect.poll(writes).toEqual([
+    {
+      kind: "deleteSession",
+      confirmed: true,
+      confirmedWorktreeId: "wt",
+      sessionId: "session",
+      projectId: "repo",
+      targetKey: "desktop",
+    },
+  ]);
+  await button("新建会话").click();
+  await page.getByRole("button", { name: /Koto ·/ }).click();
+  await page.getByText("Codex", { exact: true }).click();
+  await page.getByText("标准", { exact: true }).click();
+  await page.getByRole("combobox", { name: "思考深度" }).click();
+  await page.getByRole("option", { name: "高" }).click();
+  await page.getByText("新建 Worktree", { exact: true }).click();
+  await page.getByLabel("分支名").fill("feature/x");
+  await page.getByLabel("首条消息").fill("第一条");
+  await expect
+    .poll(async () => (await writes()).at(-1))
+    .toMatchObject({
+      kind: "draft",
+      model: "one",
+      thinkingLevel: "high",
+      createWorktree: { branch: "feature/x", createBranch: true },
+      prompt: "第一条",
+    });
+});

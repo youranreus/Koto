@@ -38,7 +38,15 @@ function tools(catalog: Catalog) {
     id: entry.harnessId,
     name: entry.displayName,
     unavailable: entry.enabled ? unavailable[entry.status] : "未启用",
-    models: entry.models.map(({ id, name }) => ({ id, name })),
+    defaultModel:
+      entry.defaultModel ?? entry.detectedDefaultModel ?? entry.models.find((m) => m.isDefault)?.id,
+    models: entry.models.map(({ id, name, supportedThinkingLevels }) => ({
+      id,
+      name,
+      ...(supportedThinkingLevels.length
+        ? { levels: supportedThinkingLevels.map((level) => level.value) }
+        : {}),
+    })),
   }));
 }
 
@@ -360,6 +368,7 @@ function composerTarget(state: LocalSnapshot, intent: ComposerAction) {
 export class LocalDesktop {
   private generation = 0;
   private revision = 0;
+  private workspaceOptions: LocalView["workspaceOptions"];
   private catalog: Catalog = [];
   private busy: Intent | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -399,6 +408,24 @@ export class LocalDesktop {
     this.unsubscribe();
     clearTimeout(this.timer);
   }
+  async loadWorkspaceOptions(projectId: string) {
+    const state = this.client.snapshot();
+    if (!state.connected || state.project?.projectId !== projectId) return;
+    this.workspaceOptions = undefined;
+    const { branches, worktrees } = await this.client.requestWorkspaceOptions(projectId);
+    this.workspaceOptions = {
+      projectId,
+      path: state.project.rootPath,
+      git: branches.isGitRepository,
+      branches: branches.branches.map(({ name }) => name),
+      worktrees: worktrees.map(({ worktreeId, branch, path }) => ({
+        id: worktreeId,
+        branch,
+        path,
+      })),
+    };
+    this.publish(this.view());
+  }
   async loadCatalog() {
     this.catalog = await this.client.requestCatalog();
     this.publish(this.view());
@@ -413,6 +440,21 @@ export class LocalDesktop {
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
       )?.projectId,
       harnesses: tools(this.catalog),
+      workspaceOptions:
+        state.connected &&
+        this.workspaceOptions &&
+        this.workspaceOptions.projectId === state.project?.projectId &&
+        this.workspaceOptions.path === state.project.rootPath
+          ? this.workspaceOptions
+          : undefined,
+      strategy: state.session && {
+        harnessId: state.session.harnessId,
+        model: state.session.model,
+        thinkingLevel: state.session.thinkingLevel,
+        runtimeMode: state.session.runtimeMode ?? "approval-required",
+        levels: state.session.availableThinkingLevels?.map((v) => v.value) ?? [],
+        settled: state.session.status === "settled",
+      },
       sessionId: state.session?.sessionId,
       turnActive: !!state.session?.activeTurnId,
       session: state.session ? { title: state.session.title, cwd: state.session.cwd } : undefined,
@@ -470,6 +512,18 @@ export class LocalDesktop {
       (input.model && !tool.models.some((model) => model.id === input.model))
     )
       throw Error();
+    if (draft?.thinkingLevel) {
+      const selected = tools([tool])[0];
+      const model = selected?.models.find((m) => m.id === (input.model ?? selected.defaultModel));
+      if (!model?.levels?.includes(draft.thinkingLevel)) throw Error("invalid_strategy");
+    }
+    if (draft?.worktreeId) {
+      const options = await this.client.requestWorkspaceOptions(input.projectId);
+      if (!options.worktrees.some((w) => w.worktreeId === draft.worktreeId))
+        throw Error("invalid_worktree");
+      if (this.client.snapshot().composerTarget?.projectId !== input.projectId)
+        throw Error("wrong_draft");
+    }
     await this.client.createSession(
       {
         prompt: input.prompt,
@@ -558,7 +612,64 @@ export class LocalDesktop {
         case "pick": {
           if (!this.client.snapshot().connected) throw Error();
           const root = await this.services.pick();
-          if (root) await this.client.registerProject(root);
+          if (root) {
+            const project = await this.client.registerProject(root);
+            await this.loadWorkspaceOptions(project.projectId).catch(() => {});
+          }
+          break;
+        }
+        case "newSession":
+          this.client.startSession(intent.projectId);
+          await this.loadWorkspaceOptions(intent.projectId).catch(() => {});
+          break;
+        case "workspaceOptions":
+          await this.loadWorkspaceOptions(intent.projectId);
+          break;
+        case "editFailed":
+          if (this.client.snapshot().project?.projectId !== intent.projectId)
+            throw Error("wrong_draft");
+          this.client.editFailed(intent.failedId);
+          break;
+        case "renameSession":
+        case "settleSession":
+        case "reopenSession":
+        case "strategy":
+        case "deleteSession": {
+          const state = this.client.snapshot();
+          if (
+            !state.session ||
+            state.session.projectId !== intent.projectId ||
+            state.session.sessionId !== intent.sessionId
+          )
+            throw Error("wrong_session");
+          if (intent.kind === "renameSession")
+            await this.client.renameSession(intent.sessionId, intent.title);
+          else if (intent.kind === "deleteSession")
+            await this.client.deleteSession(intent.sessionId, {
+              confirmed: intent.confirmed,
+              ...(intent.confirmedWorktreeId
+                ? { confirmedWorktreeId: intent.confirmedWorktreeId }
+                : {}),
+            });
+          else if (intent.kind === "strategy") {
+            const tool = tools(this.catalog).find((t) => t.id === state.session?.harnessId);
+            const model = tool?.models.find(
+              (m) => m.id === (intent.model ?? state.session?.model ?? tool.defaultModel),
+            );
+            if (
+              !tool ||
+              tool.unavailable ||
+              (intent.model && !model) ||
+              (intent.thinkingLevel &&
+                !model?.levels?.includes(intent.thinkingLevel) &&
+                !(state.session.availableThinkingLevels ?? []).some(
+                  (t) => t.value === intent.thinkingLevel,
+                ))
+            )
+              throw Error("invalid_strategy");
+            const { kind: _, projectId: __, ...patch } = intent;
+            await this.client.updateStrategy(patch);
+          } else await this.client[intent.kind](intent.sessionId);
           break;
         }
         case "returnToDraft":
@@ -571,7 +682,10 @@ export class LocalDesktop {
           break;
         case "draft": {
           const { kind: _, ...draft } = intent;
-          this.client.saveDraft({ ...creationOptions(this.client.snapshot().composer), ...draft });
+          this.client.saveDraft({
+            ...(draft.runtimeMode ? {} : creationOptions(this.client.snapshot().composer)),
+            ...draft,
+          });
           break;
         }
         case "removeAttachment":
@@ -624,6 +738,9 @@ export class LocalDesktop {
             this.loadCatalog(),
           ]);
           for (const result of results) if (result.status === "rejected") throw result.reason;
+          await this.client.requestSessions();
+          const id = this.client.snapshot().project?.projectId;
+          if (id) await this.loadWorkspaceOptions(id);
           break;
         }
         case "refresh":
@@ -676,6 +793,14 @@ export class LocalDesktop {
         return { ...view, error: "暂时无法核对发送结果。消息已保留，请稍后再核对。" };
       if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
         return { ...view, error: "本次执行已结束或无法停止。" };
+      if (cause instanceof Error) {
+        if (cause.message === "invalid_strategy")
+          return { ...view, error: "智能体不支持此模型或思考深度，请重新选择。" };
+        if (cause.message === "invalid_worktree")
+          return { ...view, error: "所选 Worktree 已失效，请刷新后重新选择。" };
+        if (cause.message === "draft_in_use")
+          return { ...view, error: "已有新草稿，无法覆盖。请先保存或清空新稿。" };
+      }
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
       if (intent.kind === "send" && intent.pastedTexts?.length && !view.pending && !view.failed) {
         return { ...view, error: "未能发送，请检查设备连接和附件后重试。" };

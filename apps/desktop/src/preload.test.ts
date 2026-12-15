@@ -62,3 +62,17 @@ it("requires a real user gesture to open other applications", async () => {
   await expect(result).rejects.toThrow("拒绝访问");
   expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
 });
+it("does not accept an unprompted destructive confirmation from renderer code", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls[0]?.[1];
+  await expect(
+    bridge.local({
+      kind: "deleteSession",
+      projectId: "p",
+      sessionId: "s",
+      targetKey: "k",
+      confirmed: true,
+    }),
+  ).rejects.toThrow("拒绝访问");
+});

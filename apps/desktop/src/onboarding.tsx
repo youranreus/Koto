@@ -8,14 +8,22 @@ import {
   type RequestCard,
 } from "./onboarding-types.ts";
 import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
+import { type Draft, SessionOptionsEditor } from "./session-options.tsx";
 
-interface Draft {
-  pastedTexts?: string[] | undefined;
-  prompt: string;
-  harnessId?: string | undefined;
-  model?: string | undefined;
+function sameChoices(a: Draft, b?: Draft) {
+  const left = a.createWorktree;
+  const right = b?.createWorktree;
+  return (
+    a.runtimeMode === b?.runtimeMode &&
+    a.thinkingLevel === b?.thinkingLevel &&
+    a.worktreeId === b?.worktreeId &&
+    !!left === !!right &&
+    left?.branch === right?.branch &&
+    left?.createBranch === right?.createBranch &&
+    left?.baseBranch === right?.baseBranch &&
+    left?.runSetupCommand === right?.runSetupCommand
+  );
 }
-
 function editorSession(view: LocalView) {
   return view.composerTarget ? view.composerTarget.sessionId : view.session && view.sessionId;
 }
@@ -60,6 +68,7 @@ export function Onboarding(props: OnboardingProps) {
         edit.prompt !== saved.prompt ||
         edit.harnessId !== saved.harnessId ||
         edit.model !== saved.model ||
+        !sameChoices(edit, saved) ||
         (edit.pastedTexts?.length ?? 0) !== (saved.pastedTexts?.length ?? 0) ||
         edit.pastedTexts?.some((text, i) => text !== saved.pastedTexts?.[i])
       )
@@ -79,6 +88,16 @@ export function Onboarding(props: OnboardingProps) {
       prompt,
       ...(harnessId ? { harnessId } : {}),
       ...(model ? { model } : {}),
+      ...(!sessionId && next.runtimeMode ? { runtimeMode: next.runtimeMode } : {}),
+      ...(!sessionId && next.thinkingLevel ? { thinkingLevel: next.thinkingLevel } : {}),
+      ...(!sessionId && next.worktreeId ? { worktreeId: next.worktreeId } : {}),
+      ...(!sessionId && next.createWorktree
+        ? {
+            createWorktree: Object.fromEntries(
+              Object.entries(next.createWorktree).filter(([, v]) => v !== undefined),
+            ),
+          }
+        : {}),
       ...(pastedTexts?.length ? { pastedTexts } : {}),
     });
   };
@@ -221,6 +240,7 @@ function Failure({
   projectId,
   busy,
   onComposerAction,
+  onSessionAction,
 }: OnboardingProps & {
   failed: NonNullable<LocalView["failed"]>;
   projectId: string;
@@ -288,6 +308,14 @@ function Failure({
                 >
                   {failed.unconfirmed ? "重新发送" : "重试发送"}
                 </Button>
+                {onSessionAction && !failed.created && !failed.unconfirmed && !sessionId && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => onSessionAction({ kind: "editFailed", projectId, failedId })}
+                  >
+                    退回编辑
+                  </Button>
+                )}
                 <Button
                   disabled={busy || (!sessionId && waiting)}
                   onClick={() => setConfirm("discard")}
@@ -312,6 +340,7 @@ function Composer({
   onSend,
   onPrompt,
   onComposerAction,
+  onSessionAction,
 }: OnboardingProps & {
   draft: Draft;
   projectId: string;
@@ -330,12 +359,15 @@ function Composer({
   const count = files.length + pastedTexts.length;
   const blocked = !!view.failed?.id;
   const editingDisabled = busy && !view.pending;
+  const settingsSaved = sessionId || sameChoices(draft, stored);
   const ready =
+    settingsSaved &&
     view.connected &&
     !view.pending &&
     !busy &&
     !blocked &&
     !invalidReference &&
+    (!draft.createWorktree || !!draft.createWorktree.branch?.trim()) &&
     (draft.prompt.trim() || count > 0 || references.length > 0) &&
     (sessionId
       ? onPrompt &&
@@ -379,7 +411,15 @@ function Composer({
             aria-label="智能体"
             value={harness?.id ?? ""}
             disabled={editingDisabled || view.failed?.created}
-            onValueChange={(harnessId) => update({ prompt: draft.prompt, pastedTexts, harnessId })}
+            onValueChange={(harnessId) =>
+              update({
+                ...draft,
+                pastedTexts,
+                harnessId,
+                model: undefined,
+                thinkingLevel: undefined,
+              })
+            }
           >
             {view.harnesses.map((item) => (
               <ChoiceGroup.Item key={item.id} value={item.id} disabled={Boolean(item.unavailable)}>
@@ -398,7 +438,9 @@ function Composer({
                 disabled={editingDisabled || view.failed?.created}
                 onValueChange={(id) =>
                   update({
-                    prompt: draft.prompt,
+                    ...draft,
+                    model: undefined,
+                    thinkingLevel: undefined,
                     pastedTexts,
                     harnessId: harness.id,
                     ...(id ? { model: id } : {}),
@@ -415,6 +457,17 @@ function Composer({
             </>
           )}
         </>
+      )}
+      {onSessionAction && view.connected && (
+        <SessionOptionsEditor
+          view={view}
+          draft={draft}
+          projectId={projectId}
+          sessionId={sessionId}
+          disabled={editingDisabled || !!view.failed?.created}
+          update={update}
+          act={onSessionAction}
+        />
       )}
       <div
         className={styles.composer}

@@ -121,7 +121,7 @@ it("persists only pinned tabs, restores order and selection, and forgets tempora
 it("only dispatches mounted commands, suppresses composition and native panels, and reports absent targets", async () => {
   expect(system.at(-1)).toMatchObject({
     kind: "menu",
-    enabled: ["info", "refresh"],
+    enabled: ["info", "refresh", "newSession", "search"],
     modal: false,
     activeSession: true,
   });
@@ -150,13 +150,21 @@ it("only dispatches mounted commands, suppresses composition and native panels, 
   expect(document.body.textContent).toContain("会话尚未同步");
   await act(async () => dispatch({ kind: "machine", machineId: "missing" }));
   expect(document.body.textContent).toContain("设备尚未同步");
-  expect(calls).toHaveLength(1);
+  expect(calls.at(-1)).toMatchObject({
+    kind: "openProject",
+    sessionId: "missing",
+    machineId: "m",
+    projectId: "p",
+  });
   await act(async () => dispatch({ kind: "command", command: "refresh" }));
   expect(calls.at(-1)).toEqual({ kind: "refreshWorkspace", targetKey: "machine" });
   await act(async () =>
     emit({ ...view, session: undefined, sessionId: undefined, workbench: undefined, revision: 3 }),
   );
-  expect(system.at(-1)).toMatchObject({ activeSession: false, enabled: ["refresh"] });
+  expect(system.at(-1)).toMatchObject({
+    activeSession: false,
+    enabled: ["refresh", "newSession", "search"],
+  });
 });
 
 it("synchronizes renamed and cleared assistant labels independently of menu enablement", async () => {
@@ -177,4 +185,11 @@ it("opens a linked session even when the workbench is maximized", async () => {
   );
   expect(document.querySelector("textarea")?.closest("[hidden]")).toBeNull();
   expect(calls.at(-1)).toMatchObject({ kind: "layout", layout: { right: { mode: "split" } } });
+});
+it("opens the new session and search interfaces via their menu commands and disables navigation while searching", async () => {
+  await act(async () => dispatch({ kind: "command", command: "newSession" }));
+  expect(document.body.textContent).toContain("选择设备和项目");
+  await click("关闭新建会话");
+  await act(async () => dispatch({ kind: "command", command: "search" }));
+  expect(system.at(-1)).toMatchObject({ modal: true });
 });

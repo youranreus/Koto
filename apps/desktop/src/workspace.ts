@@ -13,6 +13,7 @@ import type { AttachmentServices } from "./attachment-input.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
 import type { DesktopProfile } from "./profile.ts";
+import { sessionDirectory } from "./session-directory.ts";
 import { parseDesktopLink } from "./system-routing.ts";
 
 interface Operations extends AttachmentServices {
@@ -191,6 +192,7 @@ export class DesktopWorkspace {
       remote: this.remote,
       hubStatus: this.hubStatus(),
       assistantName,
+      directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
       machineId: this.machine ?? view.machineId,
       takeoverAvailable: this.takeover && !this.remote,
@@ -285,6 +287,7 @@ export class DesktopWorkspace {
       this.localDelay = 1000;
       if (this.profile.credentials) void this.link();
       if (!this.remote) await this.active.loadCatalog();
+      await this.local.requestSessions().catch(() => {});
     };
     this.connecting = task()
       .catch((error) => {
@@ -355,7 +358,8 @@ export class DesktopWorkspace {
   }
   private async openRemote(id: string) {
     const key = this.key;
-    await this.dual.open(id);
+    const client = await this.dual.open(id);
+    await client.requestSessions().catch(() => {});
     if (this.key === key && !this.closed) await this.active.loadCatalog();
   }
   private select(id: string) {
@@ -417,21 +421,69 @@ export class DesktopWorkspace {
       case "reconnectHub":
         await this.link();
         return this.view();
+      case "loadSessions": {
+        const dual = this.dual;
+        await Promise.allSettled(
+          dual.snapshot().machines.map(async ({ machineId, local }) => {
+            const client = local ? this.local : await dual.open(machineId);
+            if (dual !== this.dual || this.key !== targetKey || this.closed) return;
+            await client.requestSessions();
+            if (dual === this.dual && this.key === targetKey && !this.closed)
+              this.publish(this.view());
+          }),
+        );
+        return this.view();
+      }
+      case "startSession":
       case "openProject": {
-        const { machineId, projectId, sessionId } = action;
+        const { machineId, projectId } = action;
+        const sessionId = action.kind === "openProject" ? action.sessionId : undefined;
         const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
         if (!device) return { ...this.view(), error: "设备尚未同步，请刷新后重试。" };
         try {
-          const client = device.local ? this.local : await this.dual.open(machineId);
+          const client = this.dual.select(machineId);
+          if (!device.local && !client.connected && !sessionId) await this.dual.open(machineId);
           if (this.closed || this.key !== targetKey) throw new StatusDenied();
-          if (!client.connected || client.snapshot().machineId !== machineId)
+          if ((!client.connected && !sessionId) || client.snapshot().machineId !== machineId)
             return { ...this.view(), error: "设备离线，请重新连接。" };
           // Validate the complete route against this device before persisting either selection.
-          client.selectProject(projectId, sessionId);
+          if (action.kind === "startSession") {
+            if (
+              !client
+                .sessionDirectory()
+                .projects.some(
+                  (p) => p.projectId === projectId && p.rootPath === action.projectPath,
+                )
+            )
+              throw Error("cannot_select");
+            client.startSession(projectId);
+          } else if (sessionId) {
+            if (client.connected)
+              await client.requestSessions().catch(() => {
+                throw Error("session_not_synced");
+              });
+            if (this.closed || this.key !== targetKey) throw new StatusDenied();
+            if (
+              !client
+                .sessionDirectory()
+                .sessions.some(
+                  (s) =>
+                    s.machineId === machineId &&
+                    s.projectId === projectId &&
+                    s.sessionId === sessionId &&
+                    s.status !== "archived",
+                )
+            )
+              throw Error("session_not_synced");
+            await client.selectSession(sessionId);
+            if (this.closed || this.key !== targetKey) throw new StatusDenied();
+          } else client.selectProject(projectId);
           if (this.machine !== (device.local ? undefined : machineId)) {
             this.select(machineId);
             await this.active.loadCatalog().catch(() => {});
           }
+          if (action.kind === "startSession")
+            await this.active.loadWorkspaceOptions(projectId).catch(() => {});
           return this.view();
         } catch (error) {
           if (error instanceof StatusDenied) throw error;

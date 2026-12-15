@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { DesktopBridge, Intent, Snapshot, View } from "./access.ts";
 import { Devices } from "./devices.tsx";
 import { Onboarding } from "./onboarding.tsx";
+import { SessionNavigation } from "./session-navigation.tsx";
 import { Shell } from "./shell.tsx";
 import { useWorkspaceCommands } from "./workspace-commands.ts";
 
@@ -78,7 +79,8 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   const busy = !targetKey || operation?.targetKey === targetKey;
   async function run(intent: Intent) {
     if (!targetKey) return;
-    if (intent.kind !== "draft") setOperation({ targetKey, intent });
+    if (intent.kind !== "loadSessions" && intent.kind !== "draft")
+      setOperation({ targetKey, intent });
     try {
       const result = await bridge.local({ ...intent, targetKey: intent.targetKey ?? targetKey });
       update(result);
@@ -112,6 +114,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
       key={targetKey}
       status={
         <>
+          <SessionNavigation view={view} run={run} busy={busy} commands={commands} />
           <Devices view={view} busy={busy} onIntent={run} />
           {view.mode !== "remote" && <Status key={statusKey} bridge={bridge} />}
         </>
@@ -129,13 +132,16 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
         }
         onConnect={() => void run({ kind: "connect" })}
         onAddProject={() => void run({ kind: "pick" })}
-        onSelectProject={(projectId) => void run({ kind: "select", projectId })}
+        onSelectProject={(projectId) =>
+          void run({ kind: view.session || view.pending ? "select" : "newSession", projectId })
+        }
         onStop={(target) => void run({ kind: "stop", ...target })}
         onAnswer={(answer) => void run({ kind: "answer", ...answer })}
         onReturnToDraft={(projectId, pendingId) =>
           void run({ kind: "returnToDraft", projectId, pendingId })
         }
         onComposerAction={run}
+        onSessionAction={run}
         onDraft={(draft) => void run({ kind: "draft", ...draft })}
         onSend={(input) => void run({ kind: "send", ...input })}
         onPrompt={(input) => void run({ kind: "prompt", ...input })}

@@ -658,3 +658,55 @@ it("blocks sending a new project draft over an uncertain first prompt in a creat
     failedId: "old",
   });
 });
+it("keeps branch, permission and thinking level while editing the first prompt after recovery", () => {
+  props.onDraft = vi.fn();
+  props.onSessionAction = vi.fn();
+  const composer = {
+    projectId: "one",
+    harnessId: "codex",
+    model: "small",
+    prompt: "old",
+    runtimeMode: "auto" as const,
+    thinkingLevel: "high",
+    createWorktree: { branch: "fix", baseBranch: "main", createBranch: true },
+  };
+  render({
+    ...connected,
+    projectId: "one",
+    composer,
+    workspaceOptions: {
+      projectId: "one",
+      path: project.path,
+      branches: ["main"],
+      git: true,
+      worktrees: [],
+    },
+    harnesses: [
+      { id: "codex", name: "Codex", models: [{ id: "small", name: "Small", levels: ["high"] }] },
+    ],
+  });
+  expect(document.querySelector<HTMLInputElement>('[aria-label="分支名"]')?.value).toBe("fix");
+  typeDraft("second");
+  expect(props.onDraft).toHaveBeenLastCalledWith({ ...composer, prompt: "second" });
+});
+it("does not send with old permissions if the settings draft was not saved", () => {
+  props.onDraft = vi.fn();
+  props.onSessionAction = vi.fn();
+  render({
+    ...connected,
+    projectId: "one",
+    composer: { projectId: "one", harnessId: "codex", prompt: "old", runtimeMode: "auto" },
+  });
+  click("新建 Worktree");
+  const field = document.querySelector<HTMLInputElement>('[aria-label="分支名"]');
+  if (!field) throw Error("branch");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      field,
+      "feature",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  click("发送");
+  expect(props.onSend).not.toHaveBeenCalled();
+});

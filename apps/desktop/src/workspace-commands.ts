@@ -19,9 +19,7 @@ async function follow(view: View, route: Route, run: Run) {
   }
   const { projectId } = route;
   if (view.machineId === machineId && view.projectId === projectId) {
-    if (route.kind === "session" && view.sessionId !== route.sessionId)
-      return "会话尚未同步，请刷新后重试。";
-    return;
+    if (route.kind !== "session" || view.sessionId === route.sessionId) return;
   }
   const target = await run({
     kind: "openProject",
@@ -50,7 +48,37 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     view.session?.cwd,
   ]);
   const info = active && identity === infoTarget;
-  const modal = panel || composing;
+  const [dialog, setDialog] = useState<"newSession" | "search">();
+  const [managing, setManaging] =
+    useState<import("./session-navigation.tsx").SessionDialogTarget>();
+  const modal = panel || composing || !!dialog || !!managing;
+  function show(kind: "newSession" | "search") {
+    if (modal || busy) return;
+    setInfo(false);
+    setDialog(kind);
+    void run({ kind: "loadSessions" });
+  }
+  async function openSession({
+    machineId,
+    projectId,
+    sessionId,
+  }: {
+    machineId: string;
+    projectId: string;
+    sessionId: string;
+  }) {
+    const target = await run({ kind: "openProject", machineId, projectId, sessionId });
+    if (
+      target &&
+      !target.error &&
+      target.sessionId === sessionId &&
+      target.machineId === machineId &&
+      target.projectId === projectId
+    )
+      setLinkedSession({ kind: "session", machineId, projectId, sessionId });
+    return target;
+  }
+
   const ready = !!view.targetKey;
   const refresh = view.connected && !busy;
   function setInfo(open: boolean) {
@@ -66,6 +94,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         return;
       case "command":
         if (modal) return;
+        if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
         if (event.command === "refresh" && refresh) void run({ kind: "refreshWorkspace" });
         return;
@@ -106,6 +135,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     const enabled: DesktopCommand[] = [];
     if (active) enabled.push("info");
     if (refresh) enabled.push("refresh");
+    if (!busy) enabled.push("newSession", "search");
     void bridge
       .system?.({
         kind: "menu",
@@ -115,10 +145,17 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         ...(view.assistantName ? { assistantName: view.assistantName } : {}),
       })
       .catch(() => setMessage("无法更新菜单，请重新打开窗口。"));
-  }, [bridge, active, refresh, ready, modal, view.assistantName]);
+  }, [bridge, active, refresh, ready, modal, view.assistantName, busy]);
   return {
     panel,
     linkedSession,
+    dialog,
+    managing,
+    setManaging,
+    openSession,
+    dismissDialog: () => setDialog(undefined),
+    search: () => show("search"),
+    create: () => show("newSession"),
     finishLink: () => setLinkedSession(undefined),
     info,
     setInfo,

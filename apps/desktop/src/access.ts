@@ -9,6 +9,12 @@ import {
   type LocalView,
 } from "./onboarding-types.ts";
 import { maxPastes, validPastes } from "./paste.ts";
+import {
+  optionFields,
+  type SessionIntent,
+  sessionIntent,
+  validOptions,
+} from "./session-actions.ts";
 import type { SystemBridge } from "./system-types.ts";
 
 export const page = "koto-app://desktop/index.html";
@@ -27,8 +33,11 @@ export type Intent = { targetKey?: string } & (
   | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
   | { kind: "switch"; machineId: string }
+  | { kind: "loadSessions" }
+  | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
   | { kind: "openProject"; machineId: string; projectId: string; sessionId?: string }
   | { kind: "pair" | "reconnectHub" | "takeover" }
+  | SessionIntent
   | ComposerAction
   | ({ kind: "prompt" } & Followup)
   | { kind: "read" | "enable" | "connect" | "pick" | "refresh" | "refreshWorkspace" }
@@ -44,6 +53,7 @@ export type View = LocalView & {
   revision: number;
   targetKey?: string | undefined;
   mode?: Mode | undefined;
+  directory?: ReturnType<typeof import("./session-directory.ts").sessionDirectory>;
   machines?: readonly Device[] | undefined;
   hubStatus?: HubStatus | undefined;
   assistantName?: string | undefined;
@@ -115,12 +125,16 @@ export function parseIntent(request: unknown): Intent {
   const { targetKey, ...payload } = request as Record<string, unknown>;
   const intent = parsePayload(payload);
   if (!Object.hasOwn(request, "targetKey")) {
+    if (sessionIntent(payload) || optionFields.some((k) => k in payload))
+      throw new StatusDenied("拒绝访问");
     if (
       [
         "layout",
         "refreshWorkspace",
         "mode",
         "switch",
+        "loadSessions",
+        "startSession",
         "openProject",
         "pair",
         "takeover",
@@ -160,6 +174,8 @@ function parsePayload(request: Record<string, unknown>): Intent {
     throw new StatusDenied("拒绝访问");
   if (referenceSeqs !== undefined && !uniqueList(referenceSeqs, validSeq))
     throw new StatusDenied("拒绝访问");
+  const action = sessionIntent(request);
+  if (action) return action;
   switch (kind) {
     case "layout":
       if (
@@ -180,6 +196,18 @@ function parsePayload(request: Record<string, unknown>): Intent {
         return { kind, mode };
       break;
     }
+    case "loadSessions":
+      if (keys.length === 1) return { kind };
+      break;
+    case "startSession":
+      if (
+        keys.length === 4 &&
+        nonempty(request.machineId) &&
+        nonempty(projectId) &&
+        nonempty(request.projectPath)
+      )
+        return { kind, machineId: request.machineId, projectId, projectPath: request.projectPath };
+      break;
     case "openProject":
       if (nonempty(request.machineId) && nonempty(projectId)) {
         if (keys.length === 3) return { kind, machineId: request.machineId, projectId };
@@ -308,6 +336,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
         keys.every(
           (key) =>
             (key === "attachmentIds" && kind === "send") ||
+            (kind === "draft" && !sessionId && optionFields.includes(key)) ||
             (key === "sessionId" && kind === "draft" && nonempty(sessionId)) ||
             ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
         ) &&
@@ -317,7 +346,8 @@ function parsePayload(request: Record<string, unknown>): Intent {
         typeof prompt === "string" &&
         (pastedTexts === undefined || validPastes(pastedTexts)) &&
         (kind === "draft" || nonempty(prompt) || pastedTexts !== undefined || attachmentIds) &&
-        (model === undefined || nonempty(model))
+        (model === undefined || nonempty(model)) &&
+        validOptions(request)
       ) {
         const message = {
           projectId,
@@ -329,6 +359,10 @@ function parsePayload(request: Record<string, unknown>): Intent {
           return {
             kind,
             ...message,
+            ...(request.runtimeMode ? { runtimeMode: request.runtimeMode } : {}),
+            ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
+            ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),
+            ...(request.createWorktree ? { createWorktree: request.createWorktree } : {}),
             ...(nonempty(sessionId) ? { sessionId } : {}),
             ...(harnessId ? { harnessId } : {}),
           };

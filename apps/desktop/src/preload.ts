@@ -91,6 +91,24 @@ contextBridge.exposeInMainWorld("koto", {
     if (args.length !== 1) throw Error("拒绝访问");
     const intent = parseIntent(args[0]);
     if (intent.kind !== "read" && !intent.targetKey) throw Error("拒绝访问");
+    if (intent.kind === "deleteSession") {
+      const current = activation;
+      activation = undefined;
+      const button =
+        current?.target instanceof Element
+          ? current.target.closest<HTMLElement>("[data-delete-session]")
+          : null;
+      if (
+        current?.type !== "click" ||
+        current.eventPhase === Event.NONE ||
+        !button ||
+        button.dataset.deleteSession !== intent.sessionId ||
+        button.dataset.projectId !== intent.projectId ||
+        button.dataset.targetKey !== intent.targetKey ||
+        button.dataset.confirmedWorktreeId !== intent.confirmedWorktreeId
+      )
+        throw Error("拒绝访问");
+    }
     if (intent.kind === "pasteAttachment") {
       const current = gesture;
       gesture = undefined;

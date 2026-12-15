@@ -597,6 +597,7 @@ test.each(["project.list", "harness.catalog.get"])(
         }
         const common = { epochId: "e", machineSeq: 1 };
         if (method === "project.list") return { ...common, projects: [] };
+        if (method === "session.list") return { ...common, sessions: [] };
         if (method === "harness.catalog.get")
           return { ...common, catalog: { harnesses: [], updatedAt: "2026-12-15T00:00:00.000Z" } };
         throw Error("unexpected request");
@@ -620,3 +621,76 @@ test.each(["project.list", "harness.catalog.get"])(
     client.disconnect();
   },
 );
+
+test("new session settings persist empty drafts and replace a previously selected worktree", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const now = new Date().toISOString();
+  const common = { epochId: "e", machineSeq: 0 };
+  const connection: LocalConnection = {
+    connected: true,
+    machineId: "m",
+    epochId: "e",
+    onClose: () => () => {},
+    close() {},
+    subscribe: async () => {
+      throw Error();
+    },
+    request: async (method) => {
+      if (method === "project.list")
+        return {
+          ...common,
+          projects: [
+            {
+              projectId: "p",
+              machineId: "m",
+              rootPath: "/project",
+              name: "name",
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+        };
+      if (method === "project.branches.list")
+        return {
+          projectId: "p",
+          isGitRepository: true,
+          branches: [{ name: "main", isCurrent: true, isRemote: false }],
+        };
+      if (method === "worktree.list") return { ...common, worktrees: [] };
+      throw Error("unexpected");
+    },
+  };
+  await client.connect(connection);
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
+  const initial = await desktop.run({ kind: "newSession", projectId: "p" });
+  expect(initial.projectId).toBe("p");
+  expect(initial.workspaceOptions?.branches).toEqual(["main"]);
+  const pending = {
+    projectId: "p",
+    prompt: "",
+    harnessId: "codex",
+    runtimeMode: "auto" as const,
+    thinkingLevel: "high",
+    createWorktree: { createBranch: true, branch: "fix", baseBranch: "main" },
+  };
+  expect((await desktop.run({ kind: "draft", ...pending })).composer).toMatchObject(pending);
+  const back = await desktop.run({
+    kind: "draft",
+    projectId: "p",
+    prompt: "new",
+    runtimeMode: "approval-required",
+  });
+  expect(back.composer?.createWorktree).toBeUndefined();
+  expect(back.composer?.thinkingLevel).toBeUndefined();
+  expect(
+    (
+      await desktop.run({
+        kind: "renameSession",
+        projectId: "p",
+        sessionId: "stale",
+        title: "overwrite",
+      })
+    ).error,
+  ).toBeTruthy();
+  desktop.close();
+});

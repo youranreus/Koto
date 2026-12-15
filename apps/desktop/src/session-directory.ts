@@ -1,0 +1,61 @@
+import type { LocalSnapshot } from "@koto/client-core";
+import type { Device } from "./access.ts";
+import type { SessionItem } from "./session-search.ts";
+
+const toolNames = { codex: "Codex", claude: "Claude", antigravity: "Antigravity", acp: "ACP" };
+export type SessionLocation = {
+  machineId: string;
+  machine: string;
+  online: boolean;
+  projects: { id: string; name: string; path: string }[];
+};
+
+export function sessionDirectory(
+  devices: readonly Device[],
+  read: (id: string) => Pick<LocalSnapshot, "projects" | "sessions">,
+) {
+  const locations: SessionLocation[] = [];
+  const items: SessionItem[] = [];
+  for (const { machineId, local, name, connected: online } of devices) {
+    const machine = local ? "本机" : name;
+    const { projects, sessions } = read(machineId);
+    const roots = new Map(
+      projects.filter((p) => p.machineId === machineId).map((p) => [p.projectId, p]),
+    );
+    locations.push({
+      machineId,
+      machine,
+      online,
+      projects: [...roots.values()].map(({ projectId: id, name, rootPath: path }) => ({
+        id,
+        name,
+        path,
+      })),
+    });
+    for (const row of sessions) {
+      const project = roots.get(row.projectId);
+      if (!project || row.machineId !== machineId || row.status === "archived") continue;
+      items.push({
+        machineId,
+        machine,
+        online,
+        projectId: project.projectId,
+        project: project.name,
+        projectPath: project.rootPath,
+        path: row.cwd,
+        sessionId: row.sessionId,
+        title: row.title,
+        ...(row.worktreeId ? { worktreeId: row.worktreeId } : {}),
+        ...(row.branch ? { branch: row.branch } : {}),
+        tool: toolNames[row.harnessId],
+        running: row.status === "running",
+        settled: row.status === "settled",
+        attention:
+          row.pendingRuntimeRequestCount > 0 ||
+          ["awaiting_approval", "failed", "interrupted"].includes(row.status),
+        updatedAt: row.lastActivityAt,
+      });
+    }
+  }
+  return { locations, items };
+}

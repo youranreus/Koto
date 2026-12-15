@@ -46,6 +46,25 @@ export interface Followup {
 type DisplayAttachments = readonly { id: string; filename: string; sizeBytes: number }[];
 
 export interface LocalView {
+  workspaceOptions?:
+    | {
+        projectId: string;
+        path: string;
+        git: boolean;
+        branches: string[];
+        worktrees: { id: string; branch: string; path: string }[];
+      }
+    | undefined;
+  strategy?:
+    | {
+        harnessId: string;
+        model?: string | undefined;
+        thinkingLevel?: string | undefined;
+        runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
+        levels: string[];
+        settled: boolean;
+      }
+    | undefined;
   targetKey?: string | undefined;
   turnActive?: boolean;
   machineId?: string | undefined;
@@ -60,7 +79,8 @@ export interface LocalView {
     id: string;
     name: string;
     unavailable?: string | undefined;
-    models: readonly { id: string; name: string }[];
+    defaultModel?: string | undefined;
+    models: readonly { id: string; name: string; levels?: string[] }[];
   }[];
   session?: { title: string; cwd: string } | undefined;
   rows: readonly {
@@ -113,6 +133,7 @@ export interface OnboardingProps {
   onStop?: (turn: TurnTarget) => void;
   onAnswer?: (answer: RuntimeAnswer) => void;
   onReturnToDraft?: (projectId: string, pendingId: string) => void;
+  onSessionAction?: (intent: import("./session-actions.ts").SessionIntent) => void;
   onDraft?: (draft: LocalDraft) => void;
   onComposerAction?: (action: ComposerAction) => void;
   onPrompt?: (message: Followup) => void;
