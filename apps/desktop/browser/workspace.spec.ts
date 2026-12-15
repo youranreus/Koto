@@ -1152,6 +1152,67 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
     await expect(button(label)).toHaveCount(0);
 });
 
+test("first click after running a command restarts only the expired terminal", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await serveWorkspace(page);
+  await page.addInitScript((initial) => {
+    const calls: string[] = [];
+    let notify: (view: View) => void;
+    initial.terminals = { dock: "right", collapsed: true, items: [] };
+    Object.assign(window, {
+      calls,
+      koto: {
+        listen: (cb: typeof notify) => {
+          notify = cb;
+        },
+        system: async () => ({}),
+        onSystem: () => () => {},
+        onTerminal: () => () => {},
+        local: async () => structuredClone(initial),
+        terminal: async (request: import("../src/terminal-access.ts").TerminalRequest) => {
+          calls.push("id" in request ? [request.kind, request.id].join(":") : request.kind);
+          if (request.kind === "scripts")
+            return [
+              { id: "probe", name: "检查目录", command: "pwd", directory: "", custom: false },
+            ];
+          if (request.kind === "run") {
+            notify({
+              ...initial,
+              revision: ++initial.revision,
+              terminals: {
+                dock: "right",
+                collapsed: false,
+                items: [{ id: "ended", status: "expired", cols: 80, rows: 24 }],
+                activeId: "ended",
+              },
+            });
+          }
+        },
+      },
+    });
+  }, view);
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("运行操作").click();
+  // Hold any exit animation so a slow runner cannot hide a missed first click.
+  const dialog = page.getByRole("dialog");
+  await dialog.evaluate((element) => {
+    element.style.animationPlayState = "paused";
+  });
+  await button("运行 检查目录").click();
+  const restart = button("重新启动");
+  await expect(restart).toBeEnabled();
+  const box = await restart.boundingBox();
+  if (!box) throw Error("Missing restart button");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await dialog.evaluate((element) => {
+    element.style.animationPlayState = "running";
+  });
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate("calls")).toEqual(["scripts", "run:probe", "restart:ended"]);
+  await expect(restart).toBeFocused();
+});
+
 test("terminal drawer moves and collapses without replacing either shell", async ({ page }) => {
   await serveWorkspace(page);
   const violations: string[] = [];

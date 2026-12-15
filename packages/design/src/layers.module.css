@@ -93,6 +93,10 @@
     animation: disappear 120ms ease-out;
     pointer-events: none;
   }
+  /* Radix keeps its positioning box mounted until the content finishes fading. */
+  [data-radix-popper-content-wrapper]:has(> :is(.floating, .menu, .tip)[data-state="closed"]) {
+    pointer-events: none;
+  }
 }
 @keyframes appear {
   from {
