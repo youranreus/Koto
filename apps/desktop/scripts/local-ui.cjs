@@ -102,7 +102,8 @@ async function waitForMarker(name) {
   }
 }
 
-async function check(content) {
+const measure = process.argv.includes("--measure");
+async function check(content, loaded) {
   assert.equal(app.getPath("userData"), join(home, "Koto Desktop"));
   const js = (source) => content.executeJavaScript(source);
   async function waitFor(name, condition, expectedAlert) {
@@ -267,13 +268,17 @@ async function check(content) {
     console.log("Client remained open across Machine restart");
   }
   if (crash && mode === "first") await crashRenderer(content, "close");
-  fs.writeFileSync(join(home, mode), "", { flag: "wx" });
+  if (measure) {
+    fs.writeFileSync(join(home, "loaded"), String(loaded), { flag: "wx" });
+    fs.renameSync(join(home, "loaded"), join(home, mode));
+    await waitForMarker(`${mode}-sampled`);
+  } else fs.writeFileSync(join(home, mode), "", { flag: "wx" });
   console.log("Local desktop UI verified:", mode);
 }
 
 app.once("browser-window-created", (_event, window) => {
   window.webContents.once("did-finish-load", () => {
-    check(window.webContents).then(
+    check(window.webContents, process.hrtime.bigint()).then(
       () => app.exit(0),
       (error) => {
         console.error(error);
@@ -282,4 +287,6 @@ app.once("browser-window-created", (_event, window) => {
     );
   });
 });
-require(join(home, process.argv.includes("--signed") ? "app.asar/main.cjs" : "app/main.cjs"));
+require(
+  join(home, measure || process.argv.includes("--signed") ? "app.asar/main.cjs" : "app/main.cjs"),
+);

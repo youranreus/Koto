@@ -1,6 +1,6 @@
 // Run after building @koto/desktop. Stock Electron only, never an installed application.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -28,9 +28,13 @@ import {
   MachineDaemon,
   signed,
 } from "./desktop-machine.ts";
+import { artifact } from "./desktop-metrics.ts";
 import { runtimeMode, runtimeScenario } from "./fixtures/runtime-ui.ts";
 
-const electron: string = createRequire(join(desktop, "package.json"))("electron");
+const fromDesktop = createRequire(join(desktop, "package.json"));
+const electron: string = fromDesktop("electron");
+const measure = process.argv.includes("--measure");
+if (measure) assert.deepEqual(process.argv.slice(2), ["--measure"]);
 const scenario = runtimeMode(process.argv.slice(signed ? 3 : 2));
 const home = realpathSync(mkdtempSync(join(tmpdir(), "koto-local-ui-")));
 const repo = join(home, "project");
@@ -175,6 +179,8 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
   if (outage) flags.push("--outage");
   if (signed) flags.push("--signed");
   if (loseReceipt) flags.push("--lose-receipt");
+  if (measure) flags.push("--measure");
+  const start = process.hrtime.bigint();
   const child = spawn(electron, [join(desktop, "scripts/local-ui.cjs"), home, mode, ...flags], {
     cwd: home,
     env: { HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
@@ -183,6 +189,39 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
     killSignal: "SIGKILL",
   });
   const closed = once(child, "close");
+  if (measure) {
+    try {
+      await Promise.race([
+        gate(mode),
+        closed.then(() => {
+          throw Error("Electron exited before measurement");
+        }),
+      ]);
+      const loaded = BigInt(readFileSync(join(home, mode), "utf8"));
+      assert(loaded > start);
+      const snapshot = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            join(import.meta.dirname, "desktop-metrics.ts"),
+            "rss",
+            String(child.pid),
+            String(process.pid),
+          ],
+          { encoding: "utf8" },
+        ),
+      );
+      assert(snapshot.client.members.length > 1);
+      console.log(
+        JSON.stringify({ mode, finishLoadMs: Number(loaded - start) / 1e6, ...snapshot }),
+      );
+      writeFileSync(join(home, `${mode}-sampled`), "", { flag: "wx" });
+    } catch (error) {
+      child.kill("SIGKILL");
+      await closed;
+      throw error;
+    }
+  }
   if (outage && mode === "first") {
     try {
       await Promise.race([
@@ -218,7 +257,13 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
 try {
   mkdirSync(repo);
   if (signed) copyArchive(home);
-  else cpSync(join(desktop, "dist/app"), join(home, "app"), { recursive: true });
+  else if (measure) {
+    // Use the exact ASAR writer used by the locked packager without creating a macOS bundle.
+    const asar = createRequire(fromDesktop.resolve("@electron/packager"))("@electron/asar");
+    const archive = join(home, "app.asar");
+    await asar.createPackage(join(desktop, "dist/app"), archive);
+    console.log(JSON.stringify({ asar: await artifact(archive) }));
+  } else cpSync(join(desktop, "dist/app"), join(home, "app"), { recursive: true });
   const discovery = await machine.start();
   assert.equal(discovery.managedBy, "app");
   const local = await connectLoopback(discovery);
