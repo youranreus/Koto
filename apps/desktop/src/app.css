@@ -2,16 +2,13 @@
 
 body {
   margin: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  place-items: center;
-  min-height: 100vh;
+  height: 100vh;
   font: var(--koto-font-size-base) / 1.5 var(--koto-font-sans);
   color: var(--koto-text-primary);
   background: var(--koto-bg-canvas);
 }
 main {
-  width: min(1120px, 94%);
+  height: 100%;
 }
 h1 {
   font-size: 22px;

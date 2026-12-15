@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { DesktopBridge, Intent, View } from "./access.ts";
+import { defaultLayout } from "./layout.ts";
+import type { SystemEvent, SystemIntent } from "./system-types.ts";
+import { Workspace } from "./workspace-ui.tsx";
+
+let root: ReturnType<typeof createRoot>;
+let view: View;
+let emit: (v: View) => void;
+let dispatch: (event: SystemEvent) => void;
+let calls: Intent[];
+let system: SystemIntent[];
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  calls = [];
+  system = [];
+  view = {
+    targetKey: "machine",
+    revision: 1,
+    machineId: "m",
+    mode: "remote",
+    remote: true,
+    machines: [{ machineId: "m", name: "Mac", local: false, connected: true }],
+    session: { title: "任务", cwd: "/branch" },
+    sessionId: "s",
+    connected: true,
+    projects: [{ id: "p", name: "项目", path: "/repo" }],
+    projectId: "p",
+    rows: [],
+    pending: false,
+    detail: "ready",
+    harnesses: [],
+    workbench: { scope: "a".repeat(64), layout: defaultLayout() },
+  };
+  const bridge: DesktopBridge = {
+    readStatus: vi.fn(),
+    listen(fn) {
+      emit = fn;
+      return () => {};
+    },
+    onSystem(fn) {
+      dispatch = fn;
+      return () => {};
+    },
+    async local(input) {
+      calls.push(input);
+      return view;
+    },
+    async system(input) {
+      system.push(input);
+      return {};
+    },
+  };
+  await act(async () => root.render(createElement(Workspace, { bridge })));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+async function click(label: string) {
+  const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (!button) throw Error(`missing ${label}`);
+  await act(async () => button.click());
+}
+it("persists only pinned tabs, restores order and selection, and forgets temporary previews on switch", async () => {
+  await click("展开工作台");
+  await click("固定页签");
+  await click("打开项目信息");
+  expect(calls.at(-1)).toMatchObject({
+    kind: "layout",
+    layout: { pinned: ["session"], selected: "session" },
+  });
+  await click("固定页签");
+  await click("向左移动");
+  await click("最大化工作台");
+  const saved = calls.at(-1);
+  expect(saved).toMatchObject({
+    targetKey: "machine",
+    kind: "layout",
+    layout: { pinned: ["project", "session"], selected: "project", right: { mode: "maximized" } },
+  });
+  if (saved?.kind !== "layout") throw Error();
+  await act(async () =>
+    emit({
+      ...view,
+      revision: 2,
+      sessionId: "s2",
+      workbench: { scope: "b".repeat(64), layout: defaultLayout() },
+    }),
+  );
+  expect(document.querySelector('[aria-label="展开工作台"]')).toBeTruthy();
+  await act(async () =>
+    emit({ ...view, revision: 3, workbench: { scope: saved.scope, layout: saved.layout } }),
+  );
+  expect(Array.from(document.querySelectorAll('[role="tab"]'), (el) => el.textContent)).toEqual([
+    "项目",
+    "会话",
+  ]);
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("项目");
+  await click("还原工作台");
+  await click("关闭页签");
+  expect(calls.at(-1)).toMatchObject({
+    kind: "layout",
+    layout: { pinned: ["session"], selected: "session" },
+  });
+});
+
+it("only dispatches mounted commands, suppresses composition and native panels, and reports absent targets", async () => {
+  expect(system.at(-1)).toMatchObject({
+    kind: "menu",
+    enabled: ["info", "refresh"],
+    modal: false,
+    activeSession: true,
+  });
+  const editor = document.querySelector("textarea");
+  if (!editor) throw Error();
+  await act(async () =>
+    editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })),
+  );
+  expect(system.at(-1)).toMatchObject({ modal: true });
+  await act(async () => dispatch({ kind: "command", command: "refresh" }));
+  await act(async () =>
+    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })),
+  );
+  await act(async () => dispatch({ kind: "panel", open: true }));
+  await act(async () => dispatch({ kind: "command", command: "refresh" }));
+  await act(async () => dispatch({ kind: "panel", open: false }));
+  await act(async () => dispatch({ kind: "command", command: "settings" }));
+  expect(calls).toEqual([{ kind: "read" }]);
+  await act(async () => dispatch({ kind: "command", command: "info" }));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("/branch");
+  await act(async () => dispatch({ kind: "command", command: "info" }));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () =>
+    dispatch({ kind: "session", machineId: "m", projectId: "p", sessionId: "missing" }),
+  );
+  expect(document.body.textContent).toContain("会话尚未同步");
+  await act(async () => dispatch({ kind: "machine", machineId: "missing" }));
+  expect(document.body.textContent).toContain("设备尚未同步");
+  expect(calls).toHaveLength(1);
+  await act(async () => dispatch({ kind: "command", command: "refresh" }));
+  expect(calls.at(-1)).toEqual({ kind: "refreshWorkspace", targetKey: "machine" });
+  await act(async () =>
+    emit({ ...view, session: undefined, sessionId: undefined, workbench: undefined, revision: 3 }),
+  );
+  expect(system.at(-1)).toMatchObject({ activeSession: false, enabled: ["refresh"] });
+});

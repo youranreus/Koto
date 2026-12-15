@@ -1,4 +1,5 @@
 import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
+import { parseLayout, type WorkspaceLayout } from "./layout.ts";
 import type { NativeStatus } from "./native.ts";
 import {
   type ComposerAction,
@@ -23,12 +24,13 @@ export type Mode = "embedded" | "cli" | "remote";
 export type HubStatus = "unpaired" | "reconnect" | "offline" | "connected" | "waiting";
 export type Device = { machineId: string; name: string; local: boolean; connected: boolean };
 export type Intent = { targetKey?: string } & (
+  | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
   | { kind: "switch"; machineId: string }
   | { kind: "pair" | "reconnectHub" | "takeover" }
   | ComposerAction
   | ({ kind: "prompt" } & Followup)
-  | { kind: "read" | "enable" | "connect" | "pick" | "refresh" }
+  | { kind: "read" | "enable" | "connect" | "pick" | "refresh" | "refreshWorkspace" }
   | { kind: "select"; projectId: string }
   | { kind: "returnToDraft"; projectId: string; pendingId: string }
   | ({ kind: "draft" } & LocalDraft)
@@ -37,6 +39,7 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
+  workbench?: { scope: string; layout: WorkspaceLayout } | undefined;
   revision: number;
   targetKey?: string | undefined;
   mode?: Mode | undefined;
@@ -112,6 +115,8 @@ export function parseIntent(request: unknown): Intent {
   if (!Object.hasOwn(request, "targetKey")) {
     if (
       [
+        "layout",
+        "refreshWorkspace",
         "mode",
         "switch",
         "pair",
@@ -153,6 +158,19 @@ function parsePayload(request: Record<string, unknown>): Intent {
   if (referenceSeqs !== undefined && !uniqueList(referenceSeqs, validSeq))
     throw new StatusDenied("拒绝访问");
   switch (kind) {
+    case "layout":
+      if (
+        keys.length === 3 &&
+        typeof request.scope === "string" &&
+        /^[0-9a-f]{64}$/.test(request.scope)
+      ) {
+        try {
+          return { kind, scope: request.scope, layout: parseLayout(request.layout) };
+        } catch {
+          break;
+        }
+      }
+      break;
     case "mode": {
       const mode = request.mode;
       if (keys.length === 2 && (mode === "embedded" || mode === "cli" || mode === "remote"))
@@ -261,6 +279,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
     case "enable":
     case "connect":
     case "pick":
+    case "refreshWorkspace":
     case "refresh":
       if (keys.length === 1) return { kind };
       break;

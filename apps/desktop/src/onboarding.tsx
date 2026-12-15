@@ -118,94 +118,99 @@ export function Onboarding(props: OnboardingProps) {
       />
     </>
   );
-  return (
+  const lane = (
+    <div className={styles.lane}>
+      {props.error && (
+        <p role="alert" className={styles.error}>
+          {props.error}
+        </p>
+      )}
+      {!view.connected &&
+        !project &&
+        !hasSession &&
+        (view.remote ? (
+          <>
+            <h2>连接远程设备</h2>
+            {view.machineId ? (
+              <>
+                <p>远程设备已断开，重新连接后即可查看项目。</p>
+                <Button disabled={busy} onClick={props.onConnect}>
+                  重新连接
+                </Button>
+              </>
+            ) : (
+              <p>请在「Hub 与多机」中配对或选择设备，连接后即可查看项目。</p>
+            )}
+          </>
+        ) : later ? (
+          <Button onClick={() => setLater(false)}>继续设置</Button>
+        ) : (
+          <>
+            <h2>在这台 Mac 上开始</h2>
+            <p>连接本机后台服务，选择项目文件夹后即可新建会话。</p>
+            <div className={styles.actions}>
+              <Button variant="primary" disabled={busy} onClick={props.onConnect}>
+                连接本机
+              </Button>
+              {props.onEnable && (
+                <Button disabled={busy} onClick={props.onEnable}>
+                  启用本机后台服务
+                </Button>
+              )}
+              <Button variant="quiet" disabled={busy} onClick={() => setLater(true)}>
+                稍后设置
+              </Button>
+            </div>
+          </>
+        ))}
+      {(hasSession || !view.connected) &&
+        view.projects.some((item) => item.id !== project?.id) &&
+        projects}
+      {hasSession ? (
+        <>
+          <Transcript {...props} />
+          {(view.pending || view.failed || (sessionId && props.onPrompt)) && editor}
+        </>
+      ) : !view.connected && project ? (
+        <>
+          <h2>{project.name}</h2>
+          <p>{view.remote ? "远程设备已断开" : "本机已断开"}，仍可编辑草稿。</p>
+          <Button onClick={props.onConnect} disabled={busy}>
+            重新连接
+          </Button>
+          {editor}
+        </>
+      ) : (
+        view.connected && (
+          <>
+            <h2>选择项目</h2>
+            {projects}
+            {view.remote ? (
+              view.projects.length === 0 && <p>该设备上还没有项目</p>
+            ) : (
+              <Button onClick={props.onAddProject} disabled={busy}>
+                添加项目文件夹
+              </Button>
+            )}
+            {project && (
+              <>
+                <p className={styles.directory}>
+                  工作目录 <bdi>{project.path}</bdi>
+                </p>
+                {editor}
+              </>
+            )}
+          </>
+        )
+      )}
+    </div>
+  );
+  return props.status === undefined ? (
+    lane
+  ) : (
     <section className={styles.layout}>
       <aside className={styles.sidebar}>{props.status}</aside>
-      <div className={styles.lane}>
-        {props.error && (
-          <p role="alert" className={styles.error}>
-            {props.error}
-          </p>
-        )}
-        {!view.connected &&
-          !project &&
-          !hasSession &&
-          (view.remote ? (
-            <>
-              <h2>连接远程设备</h2>
-              {view.machineId ? (
-                <>
-                  <p>远程设备已断开，重新连接后即可查看项目。</p>
-                  <Button disabled={busy} onClick={props.onConnect}>
-                    重新连接
-                  </Button>
-                </>
-              ) : (
-                <p>请在「Hub 与多机」中配对或选择设备，连接后即可查看项目。</p>
-              )}
-            </>
-          ) : later ? (
-            <Button onClick={() => setLater(false)}>继续设置</Button>
-          ) : (
-            <>
-              <h2>在这台 Mac 上开始</h2>
-              <p>连接本机后台服务，选择项目文件夹后即可新建会话。</p>
-              <div className={styles.actions}>
-                <Button variant="primary" disabled={busy} onClick={props.onConnect}>
-                  连接本机
-                </Button>
-                {props.onEnable && (
-                  <Button disabled={busy} onClick={props.onEnable}>
-                    启用本机后台服务
-                  </Button>
-                )}
-                <Button variant="quiet" disabled={busy} onClick={() => setLater(true)}>
-                  稍后设置
-                </Button>
-              </div>
-            </>
-          ))}
-        {(hasSession || !view.connected) &&
-          view.projects.some((item) => item.id !== project?.id) &&
-          projects}
-        {hasSession ? (
-          <>
-            <Transcript {...props} />
-            {(view.pending || view.failed || (sessionId && props.onPrompt)) && editor}
-          </>
-        ) : !view.connected && project ? (
-          <>
-            <h2>{project.name}</h2>
-            <p>{view.remote ? "远程设备已断开" : "本机已断开"}，仍可编辑草稿。</p>
-            <Button onClick={props.onConnect} disabled={busy}>
-              重新连接
-            </Button>
-            {editor}
-          </>
-        ) : (
-          view.connected && (
-            <>
-              <h2>选择项目</h2>
-              {projects}
-              {view.remote ? (
-                view.projects.length === 0 && <p>该设备上还没有项目</p>
-              ) : (
-                <Button onClick={props.onAddProject} disabled={busy}>
-                  添加项目文件夹
-                </Button>
-              )}
-              {project && (
-                <>
-                  <p className={styles.directory}>
-                    工作目录 <bdi>{project.path}</bdi>
-                  </p>
-                  {editor}
-                </>
-              )}
-            </>
-          )
-        )}
-      </div>
+      {lane}
     </section>
   );
 }

@@ -1563,3 +1563,28 @@ test("a newer draft cannot replace a rejected text message without resolving it 
   expect(client.snapshot().failed?.input.prompt).toBe("old");
   expect(client.snapshot().composer?.prompt).toBe("new");
 });
+
+test("manual workspace refresh reads projects without creating a session or accepting a late directory", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let result: unknown = directory;
+  const requests: string[] = [];
+  await client.connect(
+    connection({
+      request: async (method) => {
+        requests.push(method);
+        return result;
+      },
+    }),
+  );
+  result = { ...directory, projects: [{ ...project, projectId: "new" }] };
+  await client.refreshWorkspace();
+  expect(client.snapshot().projects.map((p) => p.projectId)).toEqual(["new"]);
+  const gate = Promise.withResolvers<unknown>();
+  result = gate.promise;
+  const late = client.refreshWorkspace();
+  await client.connect(connection());
+  gate.resolve({ ...directory, projects: [] });
+  await expect(late).rejects.toThrow();
+  expect(client.snapshot().projects.map((p) => p.projectId)).toEqual(["p"]);
+  expect(requests).toEqual(["project.list", "project.list", "project.list"]);
+});

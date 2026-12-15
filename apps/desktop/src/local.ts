@@ -617,6 +617,9 @@ export class LocalDesktop {
         case "send":
           await this.send(intent);
           break;
+        case "refreshWorkspace":
+          await this.client.refreshWorkspace();
+          break;
         case "refresh":
           await this.client.refreshSession(this.client.snapshot().historyTruncated);
           break;

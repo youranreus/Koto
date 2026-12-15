@@ -11,6 +11,7 @@ import {
 } from "@koto/client-core";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
+import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
 import type { DesktopProfile } from "./profile.ts";
 
@@ -40,6 +41,7 @@ function emptyClient() {
 }
 
 export class DesktopWorkspace {
+  private readonly layouts: LayoutStore;
   private readonly root: string;
   private readonly profile: DesktopProfile;
   private readonly io: Operations;
@@ -72,6 +74,7 @@ export class DesktopWorkspace {
     publish: (view: View) => void,
   ) {
     this.root = root;
+    this.layouts = new LayoutStore(root);
     this.profile = profile;
     this.io = io;
     this.publish = publish;
@@ -168,10 +171,20 @@ export class DesktopWorkspace {
     if (this.mode !== "remote" && !this.dual.snapshot().identified) return "waiting";
     return this.dual.snapshot().hubConnected ? "connected" : "offline";
   }
+  private get layoutPairing() {
+    return this.remote ? this.profile.current.pairing?.scope : undefined;
+  }
   private wrap(view: View): View {
+    let workbench: View["workbench"];
+    try {
+      workbench = this.layouts.open({ ...view, remote: this.remote }, this.layoutPairing);
+    } catch {
+      view = { ...view, error: view.error ?? "无法恢复工作台布局，请检查本机文件权限。" };
+    }
     const { machines } = this.dual.snapshot();
     return {
       ...view,
+      workbench,
       revision: ++this.revision,
       mode: this.mode,
       targetKey: this.key,
@@ -392,6 +405,15 @@ export class DesktopWorkspace {
     if (intent.kind === "read") return this.view();
     const { targetKey, ...action } = intent;
     if (targetKey !== this.key) throw new StatusDenied();
+    if (action.kind === "layout") {
+      this.layouts.save(
+        { ...this.active.view(), remote: this.remote },
+        this.layoutPairing,
+        action.scope,
+        action.layout,
+      );
+      return this.view();
+    }
     this.failure = undefined;
     switch (action.kind) {
       case "mode":

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { DesktopBridge, Intent, Snapshot, View } from "./access.ts";
 import { Devices } from "./devices.tsx";
 import { Onboarding } from "./onboarding.tsx";
+import { Shell } from "./shell.tsx";
+import { useWorkspaceCommands } from "./workspace-commands.ts";
 
 const label = {
   enabled: "已启用",
@@ -78,7 +80,9 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
     if (!targetKey) return;
     if (intent.kind !== "draft") setOperation({ targetKey, intent });
     try {
-      update(await bridge.local({ ...intent, targetKey }));
+      const result = await bridge.local({ ...intent, targetKey: intent.targetKey ?? targetKey });
+      update(result);
+      return result;
     } catch {
       setView((current) =>
         current.targetKey === targetKey
@@ -98,9 +102,13 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
         setOperation((current) => (current?.intent === intent ? undefined : current));
     }
   }
+  const commands = useWorkspaceCommands(bridge, view, busy, run);
   if (!targetKey) return view.error ? <p role="alert">{view.error}</p> : <p>正在打开工作台…</p>;
   return (
-    <Onboarding
+    <Shell
+      commands={commands}
+      view={view}
+      bridge={bridge}
       key={targetKey}
       status={
         <>
@@ -108,27 +116,31 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
           {view.mode !== "remote" && <Status key={statusKey} bridge={bridge} />}
         </>
       }
-      view={view}
-      busy={busy}
-      error={view.error}
-      onEnable={
-        view.mode === "cli" || view.mode === "remote" || view.remote
-          ? undefined
-          : () => void run({ kind: "enable" })
-      }
-      onConnect={() => void run({ kind: "connect" })}
-      onAddProject={() => void run({ kind: "pick" })}
-      onSelectProject={(projectId) => void run({ kind: "select", projectId })}
-      onStop={(target) => void run({ kind: "stop", ...target })}
-      onAnswer={(answer) => void run({ kind: "answer", ...answer })}
-      onReturnToDraft={(projectId, pendingId) =>
-        void run({ kind: "returnToDraft", projectId, pendingId })
-      }
-      onComposerAction={run}
-      onDraft={(draft) => void run({ kind: "draft", ...draft })}
-      onSend={(input) => void run({ kind: "send", ...input })}
-      onPrompt={(input) => void run({ kind: "prompt", ...input })}
-      onRefresh={() => void run({ kind: "refresh" })}
-    />
+    >
+      <Onboarding
+        status={undefined}
+        view={view}
+        busy={busy}
+        error={view.error}
+        onEnable={
+          view.mode === "cli" || view.mode === "remote" || view.remote
+            ? undefined
+            : () => void run({ kind: "enable" })
+        }
+        onConnect={() => void run({ kind: "connect" })}
+        onAddProject={() => void run({ kind: "pick" })}
+        onSelectProject={(projectId) => void run({ kind: "select", projectId })}
+        onStop={(target) => void run({ kind: "stop", ...target })}
+        onAnswer={(answer) => void run({ kind: "answer", ...answer })}
+        onReturnToDraft={(projectId, pendingId) =>
+          void run({ kind: "returnToDraft", projectId, pendingId })
+        }
+        onComposerAction={run}
+        onDraft={(draft) => void run({ kind: "draft", ...draft })}
+        onSend={(input) => void run({ kind: "send", ...input })}
+        onPrompt={(input) => void run({ kind: "prompt", ...input })}
+        onRefresh={() => void run({ kind: "refresh" })}
+      />
+    </Shell>
   );
 }

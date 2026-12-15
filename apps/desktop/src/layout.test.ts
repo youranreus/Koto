@@ -1,0 +1,62 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { parseIntent, type View } from "./access.ts";
+import { defaultLayout } from "./layout.ts";
+import { LayoutStore } from "./layout-store.ts";
+
+const target: View = {
+  revision: 1,
+  connected: true,
+  projects: [{ id: "p", name: "项目", path: "/repo" }],
+  projectId: "p",
+  machineId: "one",
+  sessionId: "s",
+  session: { title: "工作", cwd: "/branch" },
+  detail: "ready",
+  harnesses: [],
+  rows: [],
+  pending: false,
+};
+test("restores pinned tabs and split sizes only for the verified session, machine, root and pairing", ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "layouts-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const store = new LayoutStore(root);
+  const initial = store.open(target, "hub");
+  if (!initial) throw Error("missing layout");
+  const layout = {
+    ...defaultLayout(),
+    right: { size: 511, mode: "maximized" as const },
+    pinned: ["session", "project"],
+    selected: "project",
+  };
+  const request = { kind: "layout", targetKey: "device", scope: initial.scope, layout };
+  expect(parseIntent(request)).toEqual(request);
+  store.save(target, "hub", initial.scope, layout);
+  const restored = new LayoutStore(root);
+  expect(restored.open(target, "hub")?.layout).toEqual(layout);
+  for (const view of [
+    { ...target, machineId: "two" },
+    { ...target, sessionId: "other" },
+    { ...target, session: { title: "工作", cwd: "/repo" } },
+    { ...target, projects: [{ id: "p", name: "项目", path: "/changed" }] },
+  ]) {
+    expect(restored.open(view, "hub")?.layout.pinned).toEqual([]);
+    expect(() => restored.save(view, "hub", initial.scope, layout)).toThrow();
+  }
+  expect(restored.open(target, "elsewhere")?.layout.pinned).toEqual([]);
+  expect(restored.open({ ...target, connected: false }, "hub")).toBeUndefined();
+  expect(restored.open({ ...target, detail: "loading" }, "hub")).toBeUndefined();
+  for (const change of [
+    { pinned: ["project", "project"] },
+    { selected: "preview" },
+    { preview: "secret" },
+    { sidebar: { size: 300, mode: "maximized" } },
+    { right: { size: Infinity, mode: "split" } },
+  ]) {
+    expect(() => parseIntent({ ...request, layout: { ...layout, ...change } })).toThrow();
+  }
+});

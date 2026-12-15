@@ -1,0 +1,75 @@
+.shell {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.header,
+.tabs,
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  font-size: var(--koto-font-size-sm);
+}
+.header {
+  /* Reserve space for the native macOS traffic lights. */
+  padding-inline-start: 86px;
+  -webkit-app-region: drag;
+  min-height: var(--koto-workbench-toolbar-height);
+  background: var(--koto-bg-pane);
+}
+.header span[role] {
+  color: var(--koto-text-secondary);
+}
+.header span[role="alert"] {
+  color: var(--koto-status-danger-text);
+}
+.title,
+.scroller {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.scroller {
+  overflow-x: auto;
+}
+.sidebar {
+  padding: 0 var(--koto-spacing-lg) var(--koto-spacing-lg);
+}
+.sidebar h1 {
+  font-size: var(--koto-font-size-base);
+}
+.lane {
+  padding: var(--koto-spacing-xl) clamp(16px, 3vw, 48px);
+}
+.pages {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.content {
+  padding: var(--koto-spacing-md);
+  overflow: auto;
+}
+.tools {
+  flex-wrap: wrap;
+}
+.info {
+  width: 360px;
+  overflow-wrap: anywhere;
+}
+
+.header button {
+  -webkit-app-region: no-drag;
+}

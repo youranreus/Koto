@@ -230,6 +230,30 @@ export class LocalClient {
       detail: this.detail,
     });
   }
+  private async loadDirectory(connection: LocalConnection) {
+    const result = projectListResultSchema.parse(await connection.request("project.list", {}));
+    if (
+      this.connection !== connection ||
+      !connection.connected ||
+      result.epochId !== connection.epochId ||
+      result.projects.some((p) => p.machineId !== connection.machineId)
+    )
+      throw new Error("local_directory_mismatch");
+    this.projects = result.projects;
+  }
+  async refreshWorkspace() {
+    const connection = this.online();
+    const target = this.record;
+    await this.loadDirectory(connection);
+    if (connection !== this.online()) throw Error("disconnected");
+    this.publish();
+    if (
+      target &&
+      target === this.record &&
+      (target.pending || target.session || target.failed?.sessionId)
+    )
+      await this.refreshSession(this.snapshot().historyTruncated);
+  }
   async connect(connection: LocalConnection) {
     this.disconnect();
     this.connection = connection;
@@ -244,15 +268,8 @@ export class LocalClient {
         (this.record && this.record.project.machineId !== connection.machineId)
       )
         throw new Error("local_identity_mismatch");
-      const result = projectListResultSchema.parse(await connection.request("project.list", {}));
-      if (
-        this.connection !== connection ||
-        !connection.connected ||
-        result.epochId !== connection.epochId ||
-        result.projects.some((p) => p.machineId !== connection.machineId)
-      )
-        throw new Error("local_directory_mismatch");
-      this.projects = result.projects;
+      await this.loadDirectory(connection);
+      if (this.connection !== connection || !connection.connected) throw Error("disconnected");
       const selected = this.record;
       if (selected && selected.epochId !== connection.epochId) {
         if (this.feed)

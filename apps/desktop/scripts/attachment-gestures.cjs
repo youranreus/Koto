@@ -64,6 +64,10 @@ async function check({ app, BrowserWindow, ipcMain }) {
     harnesses: [],
     rows: [{ kind: "assistant", id: "a", seq: 1, text: "正文" }],
   };
+  ipcMain.handle("desktop:system", (_event, intent) => {
+    assert.equal(intent.kind, "menu");
+    return {};
+  });
   ipcMain.handle("desktop:local", (_event, intent) => {
     if (intent.kind !== "read") requests.push(intent);
     return view;
