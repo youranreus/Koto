@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Local P1 verification only. Never install, register a service, or submit to Apple.
+# Local P1 by default. Explicit --release contacts Apple's timestamp service.
+# Neither mode submits a package, installs it or registers any service.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 desktop="$root/apps/desktop"
@@ -15,11 +16,34 @@ identity="${DEVELOPER_ID_APPLICATION:?set DEVELOPER_ID_APPLICATION to your signi
   { echo 'Expected a fresh desktop package in apps/desktop/dist' >&2; exit 1; }
 [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == dev.koto.mac ]]
 [[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Contents/Info.plist")" == koto ]]
+timestamp=--timestamp=none
+if [[ "$payload" == --release ]]; then
+  [[ ( $# == 3 || $# == 5 ) && "$identity" == "Developer ID Application: "*" (UT6A2M8G3J)" ]]
+  [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$2" ]]
+  for version in "$2" "$3"; do
+    [[ "$version" =~ ^(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$ && "$version" != 0.0.0 ]]
+  done
+  timestamp=--timestamp
+  work="$(mktemp -d "${TMPDIR:-/tmp}/koto-release.XXXXXXXX")"
+  trap 'rm -rf "$work"' EXIT
+  if [[ $# == 5 ]]; then
+    [[ "$4" == /*.app && -d "$4" && ! -L "$4" ]]
+    source_app="$(cd "$work" && pwd -P)/KotoMac.app"
+    ditto "$4" "$source_app"
+    node "$root/deploy/scripts/desktop-release.ts" source "$source_app" "$2" "$3" "$5"
+    payload="$source_app/Contents/Resources/koto-machine"
+  else
+    payload="$work/payload"
+    MACOSX_DEPLOYMENT_TARGET=13.5 bash "$root/deploy/scripts/build-machine-payload.sh" --output-dir "$payload" --version "$3"
+  fi
+else
+  [[ $# == 1 ]]
+fi
 [[ -x "$payload/bin/node" && -x "$payload/koto-machine-launcher" &&
    -f "$payload/app/apps/machine/src/cli.ts" && -f "$resources/app.asar" ]]
 
 sign() {
-  codesign --force --options runtime --timestamp=none --sign "$identity" "$@"
+  codesign --force --options runtime "$timestamp" --sign "$identity" "$@"
 }
 
 bash "$desktop/native/build.sh" "$resources/koto-native.node"
@@ -70,4 +94,7 @@ for bin in "$app/Contents/MacOS/KotoMac" "$frameworks/Electron Framework.framewo
   awk -v version="$target" 'BEGIN {split(version, v, "."); exit !(v[1] && (v[1]<13 || (v[1]==13 && v[2]<=5)))}' ||
     { echo "Binary requires macOS newer than the 13.5 candidate" >&2; exit 1; }
 done
+if [[ "$timestamp" == --timestamp ]]; then
+  node "$root/deploy/scripts/desktop-release.ts" signed "$app" "$2" "$3" "${@:5}"
+fi
 "$machine/bin/node" "$desktop/native/check.mjs" "$resources/koto-native.node"
