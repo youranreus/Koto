@@ -76,3 +76,23 @@ struct WorkbenchTabsTests {
         #expect(store.sessionFilePanes["a"]?.workbench.diff.path == nil)
     }
 }
+
+extension WorkbenchTabsTests {
+    @Test func bulkCloseKeepsEveryTerminal() {
+        let first = KotoWorkbenchTab.terminal(terminalID)
+        let second = KotoWorkbenchTab.terminal(UUID())
+        for (action, expected) in [
+            (KotoWorkbenchClose.others, [first, .diff, second]),
+            (.right, [.file(nil), first, .diff, second]),
+            (.all, [first, second])
+        ] {
+            let store = KotoStore()
+            for tab in [KotoWorkbenchTab.file(nil), first, .diff, second] {
+                store.showWorkbenchTab(tab, sessionID: "a")
+            }
+            store.closeWorkbenchTabs(action, relativeTo: .diff, sessionID: "a")
+            #expect(store.sessionFilePanes["a"]?.workbench.order == expected)
+            #expect(store.sessionFilePanes["a"]?.workbench.selected == second)
+        }
+    }
+}

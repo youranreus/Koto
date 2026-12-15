@@ -11,6 +11,7 @@ struct KotoSourceReader: View {
     let sessionID: String
     let tab: KotoSessionFileTab
     let scrollLine: Int?
+    let finding: Bool
     let failureMessage: (KotoSessionFileFailure) -> String
 
     @State private var query = ""
@@ -23,7 +24,7 @@ struct KotoSourceReader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            if snapshot.revision != nil {
+            if finding, snapshot.revision != nil {
                 HStack(spacing: KotoDesignTokens.Spacing.xs) {
                     KotoTextField("在文件中查找", text: $query) { find(backwards: false) }
                         .onChange(of: query) {
@@ -55,19 +56,17 @@ struct KotoSourceReader: View {
             if snapshot.endLine == 0 {
                 Text(tab.targetLines == nil ? "文件为空" : "文件中没有指定行")
             } else {
-                HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                    if tab.previousPage == nil && !snapshot.truncated && snapshot.startLine == 1 {
-                        Text("已完整载入")
-                    } else {
+                if tab.previousPage != nil || snapshot.truncated || snapshot.startLine > 1 {
+                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
                         Text("第 \(snapshot.startLine)–\(snapshot.endLine) 行，共 \(snapshot.totalLines) 行").monospacedDigit()
-                    }
-                    if operation != nil { ProgressView().controlSize(.small) }
-                    Spacer()
-                    if let position = tab.previousPage {
-                        Button("上一段") { perform(.page(position)) }.kotoPointerCursor()
-                    }
-                    if let position = tab.nextPage {
-                        Button("下一段") { perform(.page(position)) }.kotoPointerCursor()
+                        if operation != nil { ProgressView().controlSize(.small) }
+                        Spacer()
+                        if let position = tab.previousPage {
+                            Button("上一段") { perform(.page(position)) }.kotoPointerCursor()
+                        }
+                        if let position = tab.nextPage {
+                            Button("下一段") { perform(.page(position)) }.kotoPointerCursor()
+                        }
                     }
                 }
                 if snapshot.firstLinePartial == true || snapshot.lastLinePartial == true {

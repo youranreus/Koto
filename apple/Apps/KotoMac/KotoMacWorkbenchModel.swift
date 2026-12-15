@@ -1143,6 +1143,13 @@ final class KotoMacWorkbenchModel {
         store.showWorkbenchTab(tab, sessionID: id)
     }
 
+    func closeWorkbenchTabs(_ action: KotoWorkbenchClose, relativeTo tab: KotoWorkbenchTab) {
+        guard let id = selectedSession?.sessionId else { return }
+        let hadDiff = currentPane?.workbench.order.contains(.diff) == true
+        store.closeWorkbenchTabs(action, relativeTo: tab, sessionID: id)
+        if hadDiff && currentPane?.workbench.order.contains(.diff) == false { resetDiffRequests() }
+    }
+
     func closeWorkbenchTab(_ tab: KotoWorkbenchTab) {
         guard let id = selectedSession?.sessionId else { return }
         if tab == .diff { resetDiffRequests() }

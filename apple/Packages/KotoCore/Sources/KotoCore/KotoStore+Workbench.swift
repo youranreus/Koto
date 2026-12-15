@@ -78,6 +78,26 @@ public struct KotoBranchComparison: Equatable, Sendable {
     fileprivate var request: UUID?
 }
 
+struct FileHistory: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        let location: KotoSessionFileLocation
+        let byteOffset: Int?
+        var scroll: Int?
+    }
+
+    var entries: [Entry] = []
+    var cursor = -1
+
+    mutating func record(_ location: KotoSessionFileLocation, byteOffset: Int?) {
+        if entries.indices.contains(cursor), entries[cursor].location == location,
+           entries[cursor].byteOffset == byteOffset { return }
+        entries.removeSubrange((cursor + 1)...)
+        entries.append(Entry(location: location, byteOffset: byteOffset))
+        if entries.count > 100 { entries.removeFirst() }
+        cursor = entries.count - 1
+    }
+}
+
 public struct KotoWorkbenchTabs: Equatable, Sendable {
     public fileprivate(set) var comparison: KotoBranchComparison?
     public fileprivate(set) var onlyUnreviewed = false
@@ -87,12 +107,69 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
     public fileprivate(set) var diff = KotoWorkbenchDiff(path: nil, scope: .all)
     public private(set) var pinned: Set<KotoWorkbenchTab> = []
 
+    private var histories: [KotoWorkbenchTab: FileHistory] = [:]
+    var activeHistory: FileHistory { selected.flatMap { histories[$0] } ?? FileHistory() }
+    public var canGoBack: Bool { activeHistory.cursor > 0 }
+    public var canGoForward: Bool { activeHistory.entries.indices.contains(activeHistory.cursor + 1) }
+
+    mutating func saveScroll(_ line: Int, tab: KotoWorkbenchTab) {
+        scrollPositions[tab] = line
+        guard case .file(let path) = tab, let history = histories[tab],
+              history.entries.indices.contains(history.cursor),
+              history.entries[history.cursor].location.path == path else { return }
+        histories[tab]?.entries[history.cursor].scroll = line
+    }
+
+    mutating func visit(_ location: KotoSessionFileLocation, pin: Bool, historyIndex: Int?,
+                        byteOffset: Int?, directory: Bool = false) -> String? {
+        let target = KotoWorkbenchTab.file(directory ? nil : location.path)
+        if let historyIndex, let source = selected, var history = histories[source] {
+            guard history.entries.indices.contains(historyIndex) else { return nil }
+            history.cursor = historyIndex
+            let entry = history.entries[historyIndex]
+            histories[source] = history
+            var replaced: String?
+            if !order.contains(target), let index = order.firstIndex(of: source),
+               case .file(let path?) = source, !directory {
+                // History replaces this slot even when pinned or another preview exists.
+                replaced = path
+                order[index] = target
+                if pinned.remove(source) != nil { pinned.insert(target) }
+                histories[source] = nil
+                scrollPositions[source] = nil
+                histories[target] = history
+            } else if source == .file(nil) && !directory {
+                replaced = openFile(location.path, pin: false)
+                histories[target] = history
+            } else if directory {
+                histories[target] = history
+            }
+            show(target)
+            scrollPositions[target] = entry.scroll ?? location.lines?.lowerBound
+            return replaced
+        }
+        if directory {
+            var history = activeHistory
+            history.record(location, byteOffset: nil)
+            show(target)
+            histories[target] = history
+            return nil
+        }
+        let alreadyOpen = order.contains(target)
+        let replaced = openFile(location.path, pin: pin)
+        if !alreadyOpen || location.lines != nil {
+            histories[target, default: FileHistory()].record(location, byteOffset: byteOffset)
+            scrollPositions[target] = location.lines?.lowerBound
+        }
+        return replaced
+    }
+
     mutating func show(_ tab: KotoWorkbenchTab) {
         if !order.contains(tab) { order.append(tab) }
         selected = tab
     }
 
-    mutating func openFile(_ path: String, pin: Bool) -> String? {
+    private mutating func openFile(_ path: String, pin: Bool) -> String? {
         let tab = KotoWorkbenchTab.file(path)
         var replaced: String?
         if !order.contains(tab) {
@@ -104,6 +181,7 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
             if let index = empty ?? (pin ? nil : preview) {
                 let old = order[index]
                 if case .file(let previous) = old { replaced = previous }
+                histories[tab] = histories.removeValue(forKey: old)
                 scrollPositions[old] = nil
                 if pinned.remove(old) != nil { pinned.insert(tab) }
                 order[index] = tab
@@ -145,6 +223,7 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
             onlyUnreviewed = false
         }
         pinned.remove(tab)
+        histories[tab] = nil
         scrollPositions[tab] = nil
         if selected == tab { selected = order.indices.contains(index) ? order[index] : order.last }
     }
@@ -232,7 +311,7 @@ extension KotoStore {
     public func saveWorkbenchScroll(_ line: Int, tab: KotoWorkbenchTab, sessionID: String) {
         guard let pane = sessionFilePanes[sessionID], pane.workbench.order.contains(tab),
               pane.workbench.scrollPositions[tab] != line else { return }
-        sessionFilePanes[sessionID]?.workbench.scrollPositions[tab] = line
+        sessionFilePanes[sessionID]?.workbench.saveScroll(line, tab: tab)
     }
 
     public func revealWorkbench(sessionID: String) {
@@ -267,5 +346,43 @@ extension KotoStore {
             pane.browser.reveal(path, directory: false)
         }
         sessionFilePanes[sessionID] = pane
+    }
+}
+
+public enum KotoWorkbenchClose: Sendable {
+    case others, right, all
+}
+
+extension KotoStore {
+    public func closeWorkbenchTabs(_ action: KotoWorkbenchClose, relativeTo tab: KotoWorkbenchTab, sessionID: String) {
+        guard let order = sessionFilePanes[sessionID]?.workbench.order,
+              let index = order.firstIndex(of: tab) else { return }
+        for (offset, candidate) in order.enumerated() {
+            if case .terminal = candidate { continue }
+            if action == .others && candidate == tab { continue }
+            if action == .right && offset <= index { continue }
+            closeWorkbenchTab(candidate, sessionID: sessionID)
+        }
+    }
+}
+
+extension KotoWorkbenchTabs {
+    public func fileTitle(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        let parents = path.split(separator: "/").dropLast()
+        let peers = order.compactMap { tab -> ArraySlice<Substring>? in
+            guard case .file(let other?) = tab, other != path,
+                  (other as NSString).lastPathComponent == name else { return nil }
+            return other.split(separator: "/").dropLast()
+        }
+        guard !peers.isEmpty else { return name }
+        guard !parents.isEmpty else { return name + " · ." }
+        for length in 1...parents.count {
+            let suffix = parents.suffix(length)
+            if !peers.contains(where: { $0.suffix(length) == suffix }) {
+                return name + " · " + suffix.joined(separator: "/")
+            }
+        }
+        return name + " · ./" + parents.joined(separator: "/")
     }
 }

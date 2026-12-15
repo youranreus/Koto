@@ -23,7 +23,7 @@ struct KotoProjectSearchButton: View {
     }
 }
 
-private struct WorkspaceSearchView: View {
+struct WorkspaceSearchView: View {
     private struct Input: Equatable {
         var query = ""
         var mode: KotoProjectSearchMode = .name

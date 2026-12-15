@@ -774,6 +774,124 @@ struct ComposerMentionsStoreTests {
         #expect(recorded.localCount(method: "project.file.read") == 3)
     }
 
+    @Test func disambiguatesNamesAndClosesOnlyNonTerminalsToTheRight() async throws {
+        let (store, cleanup) = try await makeDualStore(recorded: RecordedRPCs())
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let first = KotoWorkbenchTab.terminal(UUID())
+        let second = KotoWorkbenchTab.terminal(UUID())
+        store.showWorkbenchTab(first, sessionID: id)
+        for path in ["a/src/main.swift", "b/src/main.swift", "c", "d", "e", "f", "g", "h"] {
+            let file = try #require(KotoSessionFileLocation(path: path))
+            await store.openSessionFile(file, sessionID: id, pinned: true)
+        }
+        store.showWorkbenchTab(second, sessionID: id)
+        let tabs = try #require(store.sessionFilePanes[id]?.workbench)
+        #expect(tabs.fileTitle("a/src/main.swift") == "main.swift · a/src")
+        #expect(tabs.fileTitle("b/src/main.swift") == "main.swift · b/src")
+        #expect(tabs.fileTitle("c") == "c")
+        store.closeWorkbenchTabs(.right, relativeTo: .file("a/src/main.swift"), sessionID: id)
+        #expect(store.sessionFilePanes[id]?.workbench.order == [first, .file("a/src/main.swift"), second])
+    }
+
+    @Test func sourceModeSurvivesTabSwitchAndLineLinksOpenInSource() async throws {
+        let (store, cleanup) = try await makeDualStore(recorded: RecordedRPCs())
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let file = try #require(KotoSessionFileLocation(path: "notes.md"))
+        await store.openSessionFile(file, sessionID: id, pinned: true)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.showSource == false)
+        store.setSessionFileSource(true, sessionID: id)
+        store.showWorkbenchTab(.diff, sessionID: id)
+        store.selectSessionFile(path: file.path, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.showSource == true)
+        store.setSessionFileSource(false, sessionID: id)
+        let jump = try #require(KotoSessionFileLocation(path: file.path, lines: 3...3))
+        await store.openSessionFile(jump, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.showSource == true)
+    }
+
+    @Test func changedWorkspaceCannotReuseOldHistoryOrDirectoryResponses() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(cwd: "/worktrees/a")
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let file = try #require(KotoSessionFileLocation(path: "shared.swift"))
+        recorded.setFileText("first workspace", sessionID: id)
+        await store.openSessionFile(file, sessionID: id)
+        await store.loadSessionDirectory(".", sessionID: id)
+        let slow = try #require(KotoSessionFileLocation(path: "slow.swift"))
+        let pending = Task { await store.openSessionFile(slow, sessionID: id) }
+        try #require(await waitUntilMain { recorded.hasPendingFileResponse })
+        store.sessionsById[id] = TestFixtures.makeSession(cwd: "/worktrees/b")
+        recorded.releaseFileResponse()
+        await pending.value
+        #expect(store.sessionFilePanes[id]?.selectedTab == nil)
+        #expect(store.sessionFilePanes[id]?.browser.directories["."] == nil)
+        recorded.setFileText("second workspace", sessionID: id)
+        await store.openSessionFile(file, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.lines == ["second workspace"])
+        #expect(store.sessionFilePanes[id]?.workbench.canGoBack == false)
+    }
+
+    @Test func pinnedPreviewRetainsItsOwnHistoryAndReadingPosition() async throws {
+        let (store, cleanup) = try await makeDualStore(recorded: RecordedRPCs())
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let a = try #require(KotoSessionFileLocation(path: "a.swift", lines: 8...9))
+        let b = try #require(KotoSessionFileLocation(path: "b.swift"))
+        let c = try #require(KotoSessionFileLocation(path: "c.swift"))
+        await store.openSessionFile(a, sessionID: id)
+        store.saveWorkbenchScroll(12, tab: .file(a.path), sessionID: id)
+        await store.openSessionFile(b, sessionID: id)
+        await store.openSessionFile(c, sessionID: id)
+        store.toggleWorkbenchPin(.file(c.path), sessionID: id)
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.workbench.order == [.file(b.path)])
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        let pane = try #require(store.sessionFilePanes[id])
+        #expect(pane.selectedTab?.targetLines == 8...9)
+        #expect(pane.workbench.scrollPositions[.file(a.path)] == 12)
+        #expect(pane.workbench.pinned == [.file(a.path)])
+        await store.openSessionFile(b, sessionID: id)
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedPath == b.path)
+        store.selectSessionFile(path: a.path, sessionID: id)
+        await store.navigateSessionHistory(back: false, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedPath == b.path)
+        #expect(store.sessionFilePanes[id]?.tabs.count == 2)
+        store.selectSessionFile(path: a.path, sessionID: id)
+        await store.navigateSessionHistory(back: false, sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedPath == c.path)
+        #expect(store.sessionFilePanes[id]?.workbench.order == [.file(c.path), .file(b.path)])
+    }
+
+    @Test func traversingDirectoryHistoryDoesNotCreateASecondPreview() async throws {
+        let (store, cleanup) = try await makeDualStore(recorded: RecordedRPCs())
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        for path in ["first.swift", "src/demo", "second.swift"] {
+            let location = try #require(KotoSessionFileLocation(path: path))
+            await store.openSessionFile(location, sessionID: id)
+        }
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        await store.navigateSessionHistory(back: true, sessionID: id)
+        let pane = try #require(store.sessionFilePanes[id])
+        #expect(pane.selectedPath == "first.swift")
+        #expect(pane.tabs.map(\.path) == ["first.swift"])
+        #expect(pane.workbench.canGoForward)
+    }
+
     @Test func directoryLinkExpandsItsParentsAndHistoryRestoresTheFile() async throws {
         let recorded = RecordedRPCs()
         let (store, cleanup) = try await makeDualStore(recorded: recorded)

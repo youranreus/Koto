@@ -11,67 +11,53 @@ struct KotoSessionFilePaneView: View {
     let pane: KotoSessionFilePane
 
     @State private var showingActions = false
+    @State private var searchingProject = false
     @State private var standalone: StandalonePreview?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            HStack {
-                KotoIconButton(.chevronLeft, size: .xs, accessibilityLabel: "后退") {
-                    Task { await store.navigateSessionHistory(back: true, sessionID: sessionID) }
-                }.disabled(!pane.browser.canGoBack)
-                KotoIconButton(.chevronRight, size: .xs, accessibilityLabel: "前进") {
-                    Task { await store.navigateSessionHistory(back: false, sessionID: sessionID) }
-                }.disabled(!pane.browser.canGoForward)
-                KotoIconButton(.rotateCw, size: .xs, accessibilityLabel: "刷新目录") {
-                    Task {
-                        for path in pane.browser.expanded {
-                            await store.loadSessionDirectory(path, sessionID: sessionID, refresh: true)
-                        }
-                    }
-                }
-                KotoProjectSearchButton(store: store, sessionID: sessionID)
-                KotoIconButton(.moreHorizontal, size: .xs, accessibilityLabel: "文件操作") {
-                    showingActions.toggle()
-                }
-                .kotoFloatingMenu(isPresented: $showingActions, edge: .bottom, alignment: .leading) {
-                    KotoMenuPopoverSurface { fileActions }
-                }
-                Spacer()
-                if pane.pendingLocation == nil, pane.failure == nil, let tab = pane.selectedTab {
-                    Button("引用选区") { store.quoteSessionFileSelection(sessionID: sessionID) }
-                        .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .compact))
-                        .disabled(!tab.canQuoteSelection)
-                        .kotoPointerCursor()
-                }
-            }
-            .padding(.horizontal, KotoDesignTokens.Spacing.md)
-            .padding(.top, KotoDesignTokens.Spacing.sm)
+    @State private var finding = false
+    @State private var standaloneSource = false
+    @Environment(\.workbenchNarrow) private var narrow
 
-            HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.xs) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        SessionDirectoryRows(model: model, sessionID: sessionID, pane: pane, path: ".", depth: 0)
-                            .padding(.horizontal, KotoDesignTokens.Spacing.xs)
+    private var activeTab: KotoSessionFileTab? {
+        pane.failure == nil && pane.pendingLocation == nil ? pane.selectedTab : nil
+    }
+
+    private var canFind: Bool {
+        guard let tab = activeTab, tab.snapshot.revision != nil else { return false }
+        return KotoDocumentFormat(path: tab.path)?.requiresBinary != true
+    }
+
+    private var dualMode: Bool {
+        guard let path = activeTab?.path, let format = KotoDocumentFormat(path: path) else { return false }
+        return !format.requiresBinary
+    }
+
+    private var source: Binding<Bool> {
+        Binding(get: { activeTab?.showSource ?? false }, set: {
+            store.setSessionFileSource($0, sessionID: sessionID)
+        })
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            WorkbenchDivider()
+            if pane.selectedPath == nil && pane.failure == nil && pane.pendingLocation == nil {
+                directory
+            } else {
+                WorkbenchTreeSplit(kind: .files) {
+                    if let location = pane.pendingLocation {
+                        status("正在读取文件…", path: location.path)
+                    } else if let failure = pane.failure {
+                        status(message(for: failure))
+                    } else if let tab = activeTab {
+                        fileContent(tab)
                     }
-                    .onChange(of: pane.browser.directories, initial: true) { _, _ in
-                        if let path = pane.browser.focusedDirectory ?? pane.selectedPath { proxy.scrollTo(path) }
-                    }
-                    .onChange(of: pane.browser.focusedDirectory ?? pane.selectedPath) { _, path in
-                        if let path { proxy.scrollTo(path) }
-                    }
-                }
-                .frame(maxWidth: pane.selectedPath == nil && pane.failure == nil && pane.pendingLocation == nil ? .infinity : 148)
-                .background(KotoDesignTokens.Colors.sidebarBackground)
-                if let location = pane.pendingLocation {
-                    status("正在读取文件…", path: location.path)
-                } else if let failure = pane.failure {
-                    status(message(for: failure))
-                } else if let tab = pane.selectedTab {
-                    fileContent(tab)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
+                } tree: { directory }
             }
         }
+        .onChange(of: pane.selectedPath) { finding = false }
+        .onChange(of: activeTab?.showSource) { if dualMode && !source.wrappedValue { finding = false } }
         .sheet(item: $standalone) { preview in
             VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.md) {
                 HStack {
@@ -81,7 +67,10 @@ struct KotoSessionFilePaneView: View {
                         .keyboardShortcut(.cancelAction)
                         .kotoPointerCursor()
                 }
-                DocumentBody(format: KotoDocumentFormat(path: preview.name), startInSource: false) {
+                if KotoDocumentFormat(path: preview.name)?.requiresBinary == false {
+                    modePicker($standaloneSource)
+                }
+                DocumentBody(format: KotoDocumentFormat(path: preview.name), showSource: standaloneSource) {
                     try preview.bytes.get()
                 } message: { message(for: $0) } source: {
                     ScrollView {
@@ -92,14 +81,102 @@ struct KotoSessionFilePaneView: View {
             }
             .padding(KotoDesignTokens.Spacing.lg)
             .frame(minWidth: 520, minHeight: 360)
-            .background(KotoDesignTokens.Colors.canvasBackground)
+            .background(KotoDesignTokens.Colors.workbenchBackground)
         }
         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(KotoDesignTokens.Colors.paneBackground)
+        .background(KotoDesignTokens.Colors.workbenchBackground)
+    }
+
+    private var directory: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                SessionDirectoryRows(model: model, sessionID: sessionID, pane: pane, path: ".", depth: 0)
+                    .padding(KotoDesignTokens.Spacing.xs)
+            }
+            .onChange(of: pane.browser.directories, initial: true) { _, _ in
+                if let path = pane.browser.focusedDirectory ?? pane.selectedPath { proxy.scrollTo(path) }
+            }
+            .onChange(of: pane.browser.focusedDirectory ?? pane.selectedPath) { _, path in
+                if let path { proxy.scrollTo(path) }
+            }
+        }
+    }
+
+    private func modePicker(_ selection: Binding<Bool>) -> some View {
+        KotoSegmentedControl(selection: selection, options: [
+            .init(value: false, label: "预览"), .init(value: true, label: "源码")
+        ])
+        .fixedSize()
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+            KotoIconButton(.chevronLeft, size: .sm, accessibilityLabel: "后退") {
+                Task { await store.navigateSessionHistory(back: true, sessionID: sessionID) }
+            }.disabled(!pane.workbench.canGoBack)
+            KotoIconButton(.chevronRight, size: .sm, accessibilityLabel: "前进") {
+                Task { await store.navigateSessionHistory(back: false, sessionID: sessionID) }
+            }.disabled(!pane.workbench.canGoForward)
+            let path = pane.pendingLocation?.path ?? activeTab?.path
+            Text(verbatim: path.map { ($0 as NSString).lastPathComponent } ?? "文件目录")
+                .font(KotoDesignTokens.Typography.bodyCompact)
+                .lineLimit(1).truncationMode(.middle).help(path ?? "文件目录")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if dualMode && !narrow { modePicker(source) }
+            KotoIconButton(.moreHorizontal, size: .sm, accessibilityLabel: "文件操作") {
+                showingActions.toggle()
+            }
+            .kotoFloatingMenu(isPresented: $showingActions, edge: .bottom, alignment: .trailing) {
+                KotoMenuPopoverSurface {
+                    if searchingProject {
+                        WorkspaceSearchView(store: store, sessionID: sessionID, presented: $showingActions)
+                    } else {
+                        fileActions
+                    }
+                }
+            }
+            .onChange(of: showingActions) { if !showingActions { searchingProject = false } }
+            if canFind {
+                KotoIconButton(.search, size: .sm, isActive: finding, accessibilityLabel: "在文件中查找") {
+                    if dualMode { source.wrappedValue = true }
+                    finding.toggle()
+                }
+            } else {
+                KotoProjectSearchButton(store: store, sessionID: sessionID)
+            }
+            if pane.selectedPath != nil || pane.failure != nil || pane.pendingLocation != nil {
+                WorkbenchTreeToggle(kind: .files)
+            }
+        }
+        .padding(.horizontal, KotoDesignTokens.Spacing.sm)
+        .frame(height: KotoDesignTokens.Workbench.toolbarHeight)
     }
 
     @ViewBuilder private var fileActions: some View {
+        if dualMode && narrow {
+            KotoMenuPopoverRow(source.wrappedValue ? "显示预览" : "显示源码", leadingIcon: .file) {
+                showingActions = false
+                source.wrappedValue.toggle()
+            }
+        }
+        if canFind {
+            KotoMenuPopoverRow("搜索项目", leadingIcon: .folderSearch) { searchingProject = true }
+        }
+        KotoMenuPopoverRow("刷新目录", leadingIcon: .rotateCw) {
+            showingActions = false
+            Task {
+                for path in pane.browser.expanded {
+                    await store.loadSessionDirectory(path, sessionID: sessionID, refresh: true)
+                }
+            }
+        }
+        if activeTab?.canQuoteSelection == true {
+            KotoMenuPopoverRow("引用选区", leadingIcon: .messageSquarePlus) {
+                showingActions = false
+                store.quoteSessionFileSelection(sessionID: sessionID)
+            }
+        }
         if let session = store.sessionsById[sessionID] {
             if let path = pane.selectedPath, pane.failure == nil, pane.pendingLocation == nil {
                 if let selection = pane.selectedTab?.codeSelection {
@@ -136,6 +213,7 @@ struct KotoSessionFilePaneView: View {
                     panel.canChooseDirectories = false
                     panel.allowsMultipleSelection = false
                     guard panel.runModal() == .OK, let url = panel.url else { return }
+                    standaloneSource = false
                     standalone = StandalonePreview(url: url)
                 }
             }
@@ -150,16 +228,12 @@ struct KotoSessionFilePaneView: View {
 
     private func fileContent(_ tab: KotoSessionFileTab) -> some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
-            Text(verbatim: tab.path)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(tab.path)
-            DocumentBody(format: KotoDocumentFormat(path: tab.path), startInSource: tab.targetLines != nil) {
+            DocumentBody(format: KotoDocumentFormat(path: tab.path), showSource: tab.showSource) {
                 try await store.documentPreview(for: tab, sessionID: sessionID)
             } message: { message(for: $0) } source: {
                 KotoSourceReader(store: store, sessionID: sessionID, tab: tab,
                                  scrollLine: pane.workbench.scrollPositions[.file(tab.path)],
-                                 failureMessage: message(for:))
+                                 finding: finding, failureMessage: message(for:))
             }
             .id(tab.path)
             .id(sessionID)
@@ -197,24 +271,15 @@ private let documentSizeWarning = "文件超过 \(KotoDocumentFormat.maxBytes / 
 
 private struct DocumentBody<Source: View>: View {
     let format: KotoDocumentFormat?
-    let startInSource: Bool
+    let showSource: Bool
     let load: () async throws -> Data
     let message: (KotoSessionFileFailure) -> String
     @ViewBuilder let source: () -> Source
-    @State private var showSource = false
     @State private var preview: KotoDocumentPreview?
     @State private var failure: KotoSessionFileFailure?
 
     var body: some View {
         if let format {
-            if !format.requiresBinary {
-                KotoSegmentedControl(selection: $showSource, options: [
-                    .init(value: false, label: "预览"), .init(value: true, label: "源码")
-                ])
-                .onChange(of: startInSource, initial: true) { _, requested in
-                    if requested { showSource = true }
-                }
-            }
             if showSource && !format.requiresBinary {
                 source()
             } else if let preview {
@@ -285,14 +350,17 @@ private struct SessionDirectoryRows: View {
     let pane: KotoSessionFilePane
     let path: String
     let depth: Int
+    @State private var hovered: String?
+    @Environment(\.workbenchOverlay) private var overlay
 
     private func open(_ path: String, pinned: Bool) {
         guard let location = KotoSessionFileLocation(path: path) else { return }
+        overlay.wrappedValue = nil
         Task { await store.openSessionFile(location, sessionID: sessionID, pinned: pinned) }
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xxs) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             if pane.browser.failures[path] != nil {
                 Button("无法读取目录，重试") {
                     Task { await store.loadSessionDirectory(path, sessionID: sessionID, refresh: true) }
@@ -303,13 +371,22 @@ private struct SessionDirectoryRows: View {
                     let child = path == "." ? entry.name : path + "/" + entry.name
                     let expanded = pane.browser.expanded.contains(child)
                     let row = HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                        KotoIcon(entry.directory ? (expanded ? .chevronDown : .chevronRight) : .file, size: KotoDesignTokens.Icon.Size.xs)
+                        if entry.directory {
+                            KotoIcon(expanded ? .chevronDown : .chevronRight, size: KotoDesignTokens.Icon.Size.xs)
+                            KotoIcon(expanded ? .folderOpen : .folder, size: 16)
+                                .foregroundStyle(KotoDesignTokens.Colors.iconSecondary)
+                        } else {
+                            KotoFileIcon(path: child).frame(width: 16, height: 16)
+                        }
                         Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
                     }
                     .padding(.leading, CGFloat(depth) * KotoDesignTokens.Spacing.sm)
-                    .padding(KotoDesignTokens.Spacing.xxs)
+                    .padding(.horizontal, KotoDesignTokens.Spacing.xxs)
+                    .frame(height: KotoDesignTokens.Workbench.treeRowHeight)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background((pane.browser.focusedDirectory ?? pane.selectedPath) == child ? KotoDesignTokens.Colors.fillHover : .clear,
+                    .background((pane.browser.focusedDirectory ?? pane.selectedPath) == child
+                                ? KotoDesignTokens.Colors.workbenchSelected
+                                : (hovered == child ? KotoDesignTokens.Colors.workbenchHover : .clear),
                                 in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
                     .contentShape(Rectangle())
                     Group {
@@ -336,6 +413,7 @@ private struct SessionDirectoryRows: View {
                             .accessibilityAction { open(child, pinned: false) }
                         }
                     }
+                    .onHover { inside in hovered = inside ? child : nil }
                     .id(child)
                     .buttonStyle(.plain)
                     .kotoPointerCursor()
@@ -364,7 +442,7 @@ private struct SessionDirectoryRows: View {
                 Text("正在读取目录…").foregroundStyle(KotoDesignTokens.Colors.textTertiary)
             }
         }
-        .font(KotoDesignTokens.Typography.caption)
+        .font(.system(size: KotoDesignTokens.Workbench.treeFontSize))
         .task(id: sessionID + "/" + path) {
             await store.loadSessionDirectory(path, sessionID: sessionID)
         }

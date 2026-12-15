@@ -36,24 +36,6 @@ public struct KotoSessionBrowser: Equatable, Sendable {
     public internal(set) var focusedDirectory: String?
     public internal(set) var failures: [String: KotoSessionFileFailure] = [:]
     var requests: [String: UUID] = [:]
-    var history: [KotoSessionFileLocation] = []
-    var cursor = -1
-    public var canGoBack: Bool { cursor > 0 }
-    public var canGoForward: Bool { history.indices.contains(cursor + 1) }
-
-    mutating func record(_ location: KotoSessionFileLocation, historyIndex: Int?) {
-        if let historyIndex {
-            cursor = historyIndex
-        } else if history.indices.contains(cursor), history[cursor] == location {
-            return
-        } else {
-            history.removeSubrange((cursor + 1)...)
-            history.append(location)
-            if history.count > 100 { history.removeFirst() }
-            cursor = history.count - 1
-        }
-    }
-
     mutating func reveal(_ path: String, directory: Bool) {
         let components = path.split(separator: "/")
         let parents = components.dropLast(directory ? 0 : 1)
@@ -68,10 +50,12 @@ public struct KotoSessionBrowser: Equatable, Sendable {
 
 extension KotoStore {
     public func navigateSessionHistory(back: Bool, sessionID: String) async {
-        guard let browser = sessionFilePanes[sessionID]?.browser else { return }
-        let index = browser.cursor + (back ? -1 : 1)
-        guard browser.history.indices.contains(index) else { return }
-        await navigate(browser.history[index], sessionID: sessionID, pinned: false, historyIndex: index)
+        guard let history = sessionFilePanes[sessionID]?.workbench.activeHistory else { return }
+        let index = history.cursor + (back ? -1 : 1)
+        guard history.entries.indices.contains(index) else { return }
+        let entry = history.entries[index]
+        await navigate(entry.location, sessionID: sessionID, pinned: false, historyIndex: index,
+                       lineByteOffset: entry.byteOffset)
     }
 
     public func toggleSessionDirectory(_ path: String, sessionID: String) {
@@ -90,6 +74,7 @@ extension KotoStore {
               !path.split(separator: "/").contains(".."),
               refresh || (browser.directories[path] == nil && browser.requests[path] == nil) else { return }
         let id = UUID()
+        sessionFilePanes[sessionID]?.workspace = FileWorkspace(session)
         sessionFilePanes[sessionID]?.browser.requests[path] = id
         sessionFilePanes[sessionID]?.browser.failures[path] = nil
         defer {
