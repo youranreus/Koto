@@ -714,6 +714,9 @@ async function sessionDesktop(succeeds: boolean) {
     harnessId: "codex",
     worktreeId: "wt",
     title: "title",
+    model: "base",
+    availableThinkingLevels: Array.of({ value: "low", label: "Low" }),
+    thinkingLevel: "low",
     cwd: "/repo",
     status: "running",
     runtimeMode: "approval-required",
@@ -774,7 +777,18 @@ async function sessionDesktop(succeeds: boolean) {
                 enabled: true,
                 status: "ready",
                 capabilities: caps,
-                models: [{ id: "one", name: "One", supportedThinkingLevels: [] }],
+                models: [
+                  {
+                    id: "one",
+                    name: "One",
+                    supportedThinkingLevels: [{ value: "high", label: "High" }],
+                  },
+                  {
+                    id: "base",
+                    name: "Base",
+                    supportedThinkingLevels: [{ value: "low", label: "Low" }],
+                  },
+                ],
               },
             ],
           },
@@ -840,3 +854,33 @@ test.each([true, false])(
     client.disconnect();
   },
 );
+
+test("model switches immediately replace the available levels and reject stale choices", async () => {
+  const { desktop, client, gate, writes, target } = await sessionDesktop(true);
+  const changing = desktop.run({ kind: "strategy", ...target, model: "one" });
+  const options = desktop.view().strategy;
+  const stale = desktop.run({ kind: "strategy", ...target, thinkingLevel: "low" });
+  const valid = desktop.run({ kind: "strategy", ...target, thinkingLevel: "high" });
+  gate.resolve();
+  const [, invalid, accepted] = await Promise.all([changing, stale, valid]);
+  expect(options?.levels.map((l) => l.value)).toEqual(["high"]);
+  expect(options?.thinkingLevel).toBeUndefined();
+  expect(invalid.error).toBeTruthy();
+  expect(accepted.error).toBeUndefined();
+  expect(writes).toEqual([
+    { sessionId: "s", model: "one" },
+    { sessionId: "s", thinkingLevel: "high" },
+  ]);
+  desktop.close();
+  client.disconnect();
+});
+
+test("a failed strategy names the original session after switching away", async () => {
+  const { desktop, client, gate, target } = await sessionDesktop(false);
+  const save = desktop.run({ kind: "strategy", ...target, model: "one" });
+  client.startSession("p");
+  gate.resolve();
+  expect((await save).error).toContain("title");
+  desktop.close();
+  client.disconnect();
+});

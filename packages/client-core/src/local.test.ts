@@ -2064,3 +2064,58 @@ test.each([
     }
   },
 );
+
+test.each(["switch", "reconnect", "removed"])(
+  "a queued strategy stays on its original session and connection after %s",
+  async (action) => {
+    const client = new LocalClient({ storage: memory() });
+    const gate = Promise.withResolvers<void>();
+    const requests: unknown[] = [];
+    const second = { ...session, sessionId: "b" };
+    let sessions = [session, second];
+    const link = () =>
+      connection({
+        request: async (method, params) => {
+          if (method === "project.list") return directory;
+          if (method === "session.list") return { ...directory, sessions };
+          requests.push(params);
+          if (params.sessionId === "s") await gate.promise;
+          return { ...created, session: { ...session, ...params } };
+        },
+        subscribe: async (id, _, receive) => {
+          receive({ ...snapshot, session: id === "b" ? second : session });
+          return () => {};
+        },
+      });
+    await client.connect(link());
+    await client.requestSessions();
+    await client.selectSession("s");
+    const writes = Promise.allSettled([
+      client.updateStrategy({ sessionId: "s", model: "one" }),
+      client.updateStrategy({ sessionId: "s", runtimeMode: "auto" }),
+    ]);
+    await client.selectSession("b");
+    await client.updateStrategy({ sessionId: "b", model: "other" });
+    if (action === "reconnect") await client.connect(link());
+    if (action === "removed") {
+      sessions = [second];
+      await client.requestSessions();
+    }
+    gate.resolve();
+    const result = await writes;
+    expect(requests).toEqual([
+      { sessionId: "s", model: "one" },
+      { sessionId: "b", model: "other" },
+      ...(action === "switch" ? [{ sessionId: "s", runtimeMode: "auto" }] : []),
+    ]);
+    if (action === "switch") {
+      expect(result.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(client.snapshot().sessions.find((s) => s.sessionId === "s")?.runtimeMode).toBe("auto");
+      expect(client.snapshot().session).toMatchObject({
+        sessionId: "b",
+        model: "other",
+        runtimeMode: "approval-required",
+      });
+    } else expect(result[1]?.status).toBe("rejected");
+  },
+);

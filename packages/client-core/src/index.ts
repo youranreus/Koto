@@ -719,7 +719,7 @@ export class LocalClient {
     this.replaceDraft({ ...draft, references: draft.references.filter((r) => r.seq !== seq) });
   }
   private readonly managing = new Set<string>();
-  private requireSession(sessionId: string) {
+  private requireSession(sessionId: string, editingStrategy = false) {
     const connection = this.online();
     const record = this.record;
     const session = this.feed?.session;
@@ -730,7 +730,7 @@ export class LocalClient {
       this.detail !== "ready" ||
       !this.listed(record) ||
       record.epochId !== connection.epochId ||
-      this.managing.has(sessionId) ||
+      (this.managing.has(sessionId) && !(editingStrategy && this.strategies.saving(sessionId))) ||
       record.pending
     )
       throw Error("wrong_session");
@@ -754,22 +754,16 @@ export class LocalClient {
   private readonly strategies = new SessionStrategies();
   async updateStrategy(input: SessionStrategyUpdateParams) {
     const { sessionId, ...patch } = sessionStrategyUpdateParamsSchema.strict().parse(input);
-    const connection = this.online();
-    const selection = this.selection;
-    if (
-      this.record?.session?.sessionId !== sessionId ||
-      patch.interactionMode === "plan" ||
-      !Object.keys(patch).length
-    )
+    const { connection, record, session } = this.requireSession(sessionId, true);
+    if (patch.interactionMode === "plan" || !Object.keys(patch).length)
       throw Error("wrong_session");
+    // Capture the original route and workspace before the first write. Changing
+    // the visible session must neither redirect nor cancel queued edits.
+    const binding = { connection, project: record.project, session: { ...session } };
     return this.strategies.update(
       sessionId,
       patch,
-      (values) => {
-        if (this.online() !== connection || selection !== this.selection)
-          throw Error("wrong_session");
-        return this.changeSession("session.strategy.update", sessionId, values);
-      },
+      (values) => this.changeSession("session.strategy.update", sessionId, values, binding),
       () => this.publish(),
     );
   }
@@ -777,8 +771,20 @@ export class LocalClient {
     method: "session.rename" | "session.settle" | "session.reopen" | "session.strategy.update",
     sessionId: string,
     params: Record<string, unknown> = {},
+    strategy?: { connection: LocalConnection; project: Project; session: CodingSession },
   ) {
-    const { connection, session: target } = this.requireSession(sessionId);
+    const { connection, session: target } = strategy ?? this.requireSession(sessionId);
+    const validStrategyTarget = () =>
+      !strategy ||
+      (this.online() === connection &&
+        this.projects.some(
+          (p) =>
+            p.machineId === connection.machineId &&
+            p.projectId === strategy.project.projectId &&
+            p.rootPath === strategy.project.rootPath,
+        ) &&
+        this.sessionListed(target));
+    if (!validStrategyTarget() || this.managing.has(sessionId)) throw Error("wrong_session");
     const generation = this.generation;
     if (method === "session.rename" && !params.title) throw Error("invalid_title");
     this.managing.add(sessionId);
@@ -798,12 +804,33 @@ export class LocalClient {
         next.worktreeId !== target.worktreeId ||
         next.harnessId !== target.harnessId ||
         result.sessionSeq !== next.sessionSeq ||
+        !validStrategyTarget() ||
         !this.record
       )
         throw Error("wrong_session");
       const session = this.feed?.session;
+      if (strategy && this.record.session?.sessionId !== sessionId) {
+        const item = this.record.inactive?.find((entry) => entry.session?.sessionId === sessionId);
+        if (
+          !item?.session ||
+          item.epochId !== connection.epochId ||
+          item.project.rootPath !== strategy.project.rootPath
+        )
+          throw Error("wrong_session");
+        const known = this.sessions.find((s) => s.sessionId === sessionId);
+        if (next.sessionSeq >= (known?.sessionSeq ?? item.session.sessionSeq)) {
+          this.remember(next);
+          this.save({
+            ...this.record,
+            inactive: this.record.inactive?.map((entry) =>
+              entry === item ? { ...entry, session: next } : entry,
+            ),
+          });
+        }
+        return next;
+      }
       if (
-        this.generation !== generation ||
+        (!strategy && this.generation !== generation) ||
         session?.sessionId !== sessionId ||
         this.record.session?.sessionId !== sessionId
       )

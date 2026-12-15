@@ -17,7 +17,11 @@ export class SessionStrategies {
 
   visible(session: CodingSession) {
     const queue = this.queues.get(session.sessionId);
-    return queue ? { ...session, ...queue.current.patch, ...queue.next?.patch } : session;
+    if (!queue) return session;
+    const patch = { ...queue.current.patch, ...queue.next?.patch };
+    if (patch.model && patch.model !== session.model)
+      return { ...session, availableThinkingLevels: undefined, thinkingLevel: undefined, ...patch };
+    return { ...session, ...patch };
   }
 
   async waitForSave(id: string) {

@@ -50,6 +50,18 @@ function tools(catalog: Catalog) {
   }));
 }
 
+// A model change invalidates the previous session's advertised levels until
+// the Machine confirms the new model. Use its catalog in that interval.
+function strategyLevels(
+  session: NonNullable<LocalSnapshot["session"]>,
+  tool: ReturnType<typeof tools>[number] | undefined,
+  modelId = session.model,
+) {
+  if (modelId === session.model && session.availableThinkingLevels?.length)
+    return session.availableThinkingLevels.map(({ value, label }) => ({ value, label }));
+  return tool?.models.find((m) => m.id === (modelId ?? tool.defaultModel))?.levels ?? [];
+}
+
 function requestTitle(title: string) {
   if (title === "Input required" || title === "Input Required") return "请补充信息";
   if (title.endsWith(": Input required"))
@@ -431,6 +443,7 @@ export class LocalDesktop {
     this.publish(this.view());
   }
   view(state = this.client.snapshot()): View {
+    const harnesses = tools(this.catalog);
     return {
       revision: ++this.revision,
       machineId: state.machineId,
@@ -439,7 +452,7 @@ export class LocalDesktop {
       projectId: state.projects.find(
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
       )?.projectId,
-      harnesses: tools(this.catalog),
+      harnesses,
       workspaceOptions:
         state.connected &&
         this.workspaceOptions &&
@@ -452,9 +465,10 @@ export class LocalDesktop {
         model: state.session.model,
         thinkingLevel: state.session.thinkingLevel,
         runtimeMode: state.session.runtimeMode ?? "approval-required",
-        levels:
-          state.session.availableThinkingLevels?.map(({ value, label }) => ({ value, label })) ??
-          [],
+        levels: strategyLevels(
+          state.session,
+          harnesses.find((h) => h.id === state.session?.harnessId),
+        ),
         settled: state.session.status === "settled",
       },
       sessionId: state.session?.sessionId,
@@ -598,6 +612,7 @@ export class LocalDesktop {
       return { ...this.view(), error: "当前版本暂不支持此操作。" };
     // SessionStrategies serializes writes per session. Let subsequent changes
     // and sends reach that queue instead of taking the desktop-wide lock.
+    let strategyTitle: string | undefined;
     if (intent.kind !== "strategy") this.busy = intent;
     try {
       switch (intent.kind) {
@@ -668,13 +683,13 @@ export class LocalDesktop {
               tool.unavailable ||
               (intent.model && !model) ||
               (intent.thinkingLevel &&
-                !model?.levels?.some((level) => level.value === intent.thinkingLevel) &&
-                !(state.session.availableThinkingLevels ?? []).some(
-                  (t) => t.value === intent.thinkingLevel,
+                !strategyLevels(state.session, tool, intent.model).some(
+                  (level) => level.value === intent.thinkingLevel,
                 ))
             )
               throw Error("invalid_strategy");
             const { kind: _, projectId: __, ...patch } = intent;
+            strategyTitle = state.session.title;
             await this.client.updateStrategy(patch);
           } else await this.client[intent.kind](intent.sessionId);
           break;
@@ -759,7 +774,12 @@ export class LocalDesktop {
       if (intent.kind === "strategy") {
         const session = this.client.snapshot().session;
         if (session?.sessionId !== intent.sessionId || session.projectId !== intent.projectId)
-          return this.view();
+          return {
+            ...this.view(),
+            error: strategyTitle
+              ? `「${strategyTitle}」的会话设置未保存，请重新选择。`
+              : "会话已切换，设置未保存。",
+          };
       } else if (this.busy !== intent) return this.view();
       if (cause instanceof Error && "code" in cause && cause.code === "protocol_incompatible") {
         this.client.disconnect();
