@@ -567,8 +567,12 @@ export class LocalClient {
       throw new Error("cannot_create");
     if (
       !failed &&
-      (record.failed?.attachments?.length || record.failed?.references?.length) &&
-      !(record.failed.unconfirmed && record.failed.sessionId && !record.session)
+      record.failed &&
+      (record.failed.unconfirmed ||
+        record.failed.attachments?.length ||
+        record.failed.references?.length ||
+        record.failed.pastedTexts?.length ||
+        otherDrafts(record).length !== (record.drafts?.length ?? 0))
     )
       throw Error("unresolved_failure");
     const selection =
@@ -850,8 +854,11 @@ export class LocalClient {
 
     const { attachmentIds: _attachmentIds, ...options } = pending.input;
     const drafts = otherDrafts(record);
-    const keepDraft = drafts.length !== (record.drafts?.length ?? 0);
-    if (!keepDraft)
+    // Until first prompt confirmation, the editor still targets the project.
+    // Keep the original only on the failure card so it cannot overwrite a new draft.
+    const keepSeparate =
+      !!(pending.sessionId && !record.session) || drafts.length !== (record.drafts?.length ?? 0);
+    if (!keepSeparate)
       drafts.push({
         rootPath: record.project.rootPath,
         value: {
@@ -867,12 +874,9 @@ export class LocalClient {
     this.save({
       ...record,
       epochId: pending.sessionId ? record.epochId : connection.epochId,
-      drafts: keepDraft ? record.drafts : drafts,
+      drafts: keepSeparate ? record.drafts : drafts,
       pending: undefined,
-      failed:
-        (pending.sessionId && !record.session) || keepDraft
-          ? { ...pending, unconfirmed: true }
-          : undefined,
+      failed: keepSeparate ? { ...pending, unconfirmed: true } : undefined,
     });
     if (pending.sessionId) await this.refreshSession();
   }

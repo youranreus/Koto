@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKotoError, KotoTransportError } from "@koto/transport";
@@ -1389,4 +1389,177 @@ test("manual recovery keeps a follow-up bound to its original session and preser
   });
   expect(storage.load()?.epochId).toBe("fresh");
   await expect(client.createSession({ prompt: "wrong" })).rejects.toThrow();
+});
+
+async function reviewMissingReceipt(client: LocalClient) {
+  await client.refreshSession();
+  const id = client.snapshot().returnableId;
+  if (!id) throw Error("missing receipt check");
+  await client.returnToDraft("p", id);
+  return id;
+}
+
+function textAttachment(name: string) {
+  return {
+    filename: `${name}.txt`,
+    source: "paste_text" as const,
+    mimeType: "text/plain",
+    bytes: Buffer.from(name.repeat(11000)),
+  };
+}
+
+test.each([true, false])(
+  "a lost retry in a partially created session has only one owner (new draft %s)",
+  async (newDraft) => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-partial-"));
+    const storage = new FileLocalStorage(dir);
+    const client = new LocalClient({ storage });
+    const input = { prompt: "old", harnessId: "codex" as const };
+    const target = { projectId: "p" };
+    const writes: string[] = [];
+    const reader = history(async () => snapshot);
+    try {
+      await client.connect({
+        ...reader,
+        uploadAttachment: ({ filename, bytes }) =>
+          uploadText(Buffer.from(bytes).toString(), filename),
+        async request(method, params, id) {
+          if (method === "session.create") {
+            writes.push(method);
+            throw new KotoTransportError(
+              createKotoError("internal_error", "launch failed", true, { sessionId: "s" }),
+            );
+          }
+          if (method === "session.prompt") {
+            writes.push(method);
+            if (writes.length === 2) throw Error("lost reply");
+            return {
+              sessionId: "s",
+              turn: { ...turn, prompt: "old" },
+              epochId: "epoch",
+              sessionSeq: 2,
+              queued: false,
+            };
+          }
+          return reader.request(method, params, id);
+        },
+        async subscribe(_, __, receive) {
+          receive(snapshot);
+          return () => {};
+        },
+      });
+      client.selectProject("p");
+      client.attachBytes(target, textAttachment("旧"));
+      await expect(client.createSession(input)).rejects.toThrow("launch failed");
+      const failed = client.snapshot().failed;
+      if (!failed) throw Error("missing failure");
+      await expect(client.retryFailed(failed.clientActionId)).rejects.toThrow("lost reply");
+      if (newDraft) {
+        client.saveDraft({ ...target, ...input, prompt: "new" });
+        client.attachBytes(target, textAttachment("新"));
+      }
+      const draft = client.snapshot().composer;
+      const id = await reviewMissingReceipt(client);
+      expect(client.snapshot().composer).toEqual(draft);
+      expect(client.snapshot().failed).toMatchObject({
+        unconfirmed: true,
+        attachments: failed.attachments,
+      });
+      await expect(client.createSession({ ...input, prompt: "new" })).rejects.toThrow(
+        "unresolved_failure",
+      );
+      expect(writes).toEqual(["session.create", "session.prompt"]);
+      if (draft) {
+        await client.retryFailed(id);
+        expect(client.snapshot().composer).toEqual({ ...draft, sessionId: "s" });
+      } else {
+        client.discardFailed(id);
+        expect(client.snapshot().composer).toBeUndefined();
+      }
+      expect(readdirSync(join(dir, "attachments"))).toEqual(
+        draft?.attachments?.map((a) => a.id) ?? [],
+      );
+    } finally {
+      client.disconnect();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("manual resend preserves quoted text and file order while retaining the next draft", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-resend-"));
+  const client = new LocalClient({ storage: new FileLocalStorage(dir) });
+  const target = { projectId: "p", sessionId: "s" };
+  const base = { ...snapshot, recentEvents: [accepted] };
+  const reader = history(async () => base);
+  const writes: unknown[] = [];
+  const uploads: string[] = [];
+  try {
+    await client.connect({
+      ...reader,
+      async uploadAttachment({ filename, bytes }) {
+        const text = Buffer.from(bytes).toString();
+        uploads.push(text.slice(0, 1));
+        const result = await uploadText(text, filename);
+        result.attachment.attachmentId = `file${uploads.length}`;
+        return result;
+      },
+      async request(method, params, id) {
+        if (method === "session.create") return created;
+        if (method === "session.prompt") {
+          writes.push(params);
+          if (writes.length === 1) throw Error("lost");
+          return { sessionId: "s", turn, epochId: "epoch", sessionSeq: 2, queued: false };
+        }
+        return reader.request(method, params, id);
+      },
+      async subscribe(_, __, receive) {
+        receive(base);
+        return () => {};
+      },
+    });
+    client.selectProject("p");
+    await client.createSession({ prompt: "go" });
+    client.quoteMessage(target, accepted.seq);
+    client.attachBytes(target, textAttachment("甲"));
+    client.attachBytes(target, textAttachment("乙"));
+    await expect(client.promptSession({ sessionId: "s", prompt: "old" })).rejects.toThrow("lost");
+    client.saveDraft({ ...target, prompt: "new" });
+    client.attachBytes(target, textAttachment("丙"));
+    const next = client.snapshot().composer;
+    const id = await reviewMissingReceipt(client);
+    await expect(client.promptSession({ sessionId: "s", prompt: "new" })).rejects.toThrow(
+      "unresolved_failure",
+    );
+    expect(writes).toHaveLength(1);
+    await client.retryFailed(id);
+    expect(uploads).toEqual(["甲", "乙", "甲", "乙"]);
+    expect(writes).toMatchObject([
+      { prompt: "> go\n\nold", attachmentIds: ["file1", "file2"] },
+      { prompt: "> go\n\nold", attachmentIds: ["file3", "file4"] },
+    ]);
+    expect(client.snapshot().composer).toEqual(next);
+    expect(readdirSync(join(dir, "attachments"))).toEqual(next?.attachments?.map((a) => a.id));
+  } finally {
+    client.disconnect();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a newer draft cannot replace a rejected text message without resolving it first", async () => {
+  const client = new LocalClient({ storage: memory() });
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        throw new KotoTransportError(createKotoError("forbidden", "blocked", false));
+      },
+    }),
+  );
+  client.selectProject("p");
+  await expect(client.createSession({ prompt: "old" })).rejects.toThrow("blocked");
+  client.saveDraft({ projectId: "p", prompt: "new" });
+  await expect(client.createSession({ prompt: "new" })).rejects.toThrow("unresolved_failure");
+  expect(client.snapshot().failed?.input.prompt).toBe("old");
+  expect(client.snapshot().composer?.prompt).toBe("new");
 });

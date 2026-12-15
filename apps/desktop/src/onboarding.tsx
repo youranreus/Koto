@@ -323,8 +323,7 @@ function Composer({
   const references = stored?.references ?? [];
   const invalidReference = references.some((ref) => ref.sessionId !== sessionId);
   const count = files.length + pastedTexts.length;
-  const blocked =
-    !!view.failed?.id && !(view.failed.unconfirmed && view.failed.created && !sessionId);
+  const blocked = !!view.failed?.id;
   const editingDisabled = busy && !view.pending;
   const ready =
     view.connected &&

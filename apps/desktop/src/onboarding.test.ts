@@ -635,3 +635,26 @@ it("drops echoed edits when a fast receipt skips the intermediate pending render
   render({ composer: { ...target, prompt: "旧回包" } });
   expect(document.querySelector("textarea")?.value).toBe("新稿");
 });
+
+it("blocks sending a new project draft over an uncertain first prompt in a created session", () => {
+  props.onComposerAction = vi.fn();
+  render({
+    ...active,
+    stopTarget: undefined,
+    sessionId: "s",
+    projectId: "one",
+    composerTarget: { projectId: "one" },
+    composer: { ...initialDraft, prompt: "new" },
+    failed: { created: true, id: "old", prompt: "old", unconfirmed: true },
+  });
+  click("发送");
+  expect(props.onSend).not.toHaveBeenCalled();
+  expect(document.querySelector("textarea")?.value).toBe("new");
+  click("重新发送");
+  click("确认重发");
+  expect(props.onComposerAction).toHaveBeenCalledWith({
+    kind: "retryFailed",
+    projectId: "one",
+    failedId: "old",
+  });
+});
