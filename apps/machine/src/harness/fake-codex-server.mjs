@@ -228,6 +228,33 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       return;
     }
 
+    if (promptText.includes("MULTI_INPUT")) {
+      const result = await requestClient("item/tool/requestUserInput", {
+        threadId,
+        turnId,
+        itemId: "input",
+        questions: [
+          {
+            id: "env",
+            question: "Target?",
+            options: [{ label: "staging" }, { label: "production" }],
+          },
+          { id: "reason", question: "Why?", options: null },
+        ],
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "input-result",
+        delta: JSON.stringify(result.answers),
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
     if (promptText.includes("ELICITATION")) {
       const resp = await requestClient("mcpServer/elicitation/request", {
         threadId,

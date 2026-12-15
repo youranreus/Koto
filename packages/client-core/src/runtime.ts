@@ -12,7 +12,13 @@ export const targetSchema = z.strictObject({
   sessionId: z.string().min(1),
   turnId: z.string().min(1),
 });
+const questionAnswer = z.strictObject({
+  id: z.string().min(1),
+  selectedOptionId: z.string().min(1).optional(),
+  text: z.string().trim().min(1).optional(),
+});
 export const answerSchema = targetSchema.extend({
+  answers: z.array(questionAnswer).nonempty().optional(),
   requestId: z.string().min(1),
   decision: runtimeRequestDecisionSchema,
   selectedOptionId: z.string().min(1).optional(),
@@ -35,6 +41,8 @@ function optionDecision(
     case "allow_always":
       action = "acceptAlways";
       break;
+    case "decline":
+    case "reject_always":
     case "reject_once":
       action = "decline";
       break;
@@ -49,71 +57,119 @@ export function permissionDecisions(request: RuntimeRequest): RuntimeRequestDeci
     return [];
   return [...new Set(request.options.map(optionDecision).filter((value) => value !== undefined))];
 }
-function elicitation(request: RuntimeRequest, answer: RuntimeAnswer) {
-  const { sessionId, requestId, decision, selectedOptionId, text } = answer;
-  if (decision === "decline" && !text && !selectedOptionId)
-    return { sessionId, requestId, decision };
-  if (decision !== "accept" || (!text && !selectedOptionId)) throw Error("invalid_reply");
+const questionsSchema = z
+  .array(
+    z.object({
+      id: z
+        .string()
+        .min(1)
+        .refine((id) => id !== "__proto__"),
+      question: z.string().min(1),
+      options: z
+        .array(z.object({ label: z.string().min(1), description: z.string().optional() }))
+        .nullish(),
+    }),
+  )
+  .nonempty()
+  .refine(
+    (questions) =>
+      new Set(questions.map((q) => q.id)).size === questions.length &&
+      questions.every(
+        (q) => !q.options || new Set(q.options.map((o) => o.label)).size === q.options.length,
+      ),
+  );
+export type RuntimeQuestion = z.infer<typeof questionsSchema>[number];
+
+export function runtimeQuestions(request: RuntimeRequest) {
+  const questions = request.requestedSchema?.questions;
+  if (questions === undefined) return undefined;
+  // A malformed form must not fall back to an unrelated generic answer.
+  return questionsSchema.safeParse(questions).data ?? [];
+}
+
+function codexAnswers(questions: RuntimeQuestion[], answer: RuntimeAnswer) {
+  const { answers, selectedOptionId, text } = answer;
+  if (!questions.length || (answers && (selectedOptionId || text))) throw Error("invalid_reply");
+  const replies = answers ?? [{ id: questions[0]?.id, selectedOptionId, text }];
+  if (replies.length !== questions.length) throw Error("incomplete_reply");
+  const values: Record<string, string | string[]> = {};
+  for (const question of questions) {
+    const reply = replies.find((r) => r.id === question.id);
+    if (!reply || (!reply.text && !reply.selectedOptionId)) throw Error("missing_answer");
+    if (
+      reply.selectedOptionId &&
+      !question.options?.some((o) => o.label === reply.selectedOptionId)
+    )
+      throw Error("invalid_choice");
+    const value = reply.selectedOptionId ?? reply.text;
+    if (!value) throw Error("missing_answer");
+    values[question.id] =
+      reply.selectedOptionId && reply.text ? [reply.selectedOptionId, reply.text] : value;
+  }
+  return {
+    ...(selectedOptionId ? { selectedOptionId } : {}),
+    ...(text ? { text } : {}),
+    ...values,
+  };
+}
+
+function formAnswers(request: RuntimeRequest, answer: RuntimeAnswer) {
+  const { selectedOptionId, text } = answer;
+  const value = selectedOptionId ?? text;
+  if (answer.answers || !value) throw Error("invalid_reply");
   if (selectedOptionId) {
     const matches = request.options.filter((o) => o.optionId === selectedOptionId);
     if (matches.length !== 1 || matches[0]?.kind !== "choice" || matches[0].decision)
       throw Error("invalid_choice");
   }
-  const payload: Record<string, string> = {
-    ...(selectedOptionId ? { selectedOptionId } : {}),
-    ...(text ? { text } : {}),
-  };
-  const value = selectedOptionId ?? text;
+  const payload = { ...(selectedOptionId ? { selectedOptionId } : {}), ...(text ? { text } : {}) };
   const schema = request.requestedSchema;
-  if (schema && value) {
-    if (schema.questions !== undefined) {
-      // Codex expects the answer keyed by the question id. Never copy a
-      // single choice into multiple unrelated questions.
-      const [{ id }] = z.tuple([z.object({ id: z.string().min(1) })]).parse(schema.questions);
-      Object.defineProperty(payload, id, { value, enumerable: true });
-    } else if (schema.properties !== undefined) {
-      const properties = z
-        .record(
-          z.string(),
-          z.object({ type: z.literal("string"), enum: z.array(z.string()).optional() }),
-        )
-        .parse(schema.properties);
-      const [field] = Object.keys(properties);
-      if (
-        !field ||
-        Object.keys(properties).length !== 1 ||
-        (properties[field]?.enum && !properties[field]?.enum?.includes(value))
-      )
-        throw Error("invalid_reply");
-      if (schema.additionalProperties === false) {
-        if (text && selectedOptionId) throw Error("unexpected_note");
-        return {
-          sessionId,
-          requestId,
-          decision,
-          responsePayload: { [field]: value },
-          ...(selectedOptionId ? { selectedOptionId } : {}),
-        };
-      }
-      Object.defineProperty(payload, field, { value, enumerable: true });
-    }
-  }
+  if (schema?.properties === undefined) return payload;
+  const properties = z
+    .record(
+      z.string(),
+      z.object({ type: z.literal("string"), enum: z.array(z.string()).optional() }),
+    )
+    .parse(schema.properties);
+  const [field] = Object.keys(properties);
+  if (
+    !field ||
+    Object.keys(properties).length !== 1 ||
+    (properties[field]?.enum && !properties[field].enum.includes(value))
+  )
+    throw Error("invalid_reply");
+  if (text && selectedOptionId && (schema.additionalProperties === false || field === "text"))
+    throw Error("unexpected_note");
+  return { ...(schema.additionalProperties === false ? {} : payload), [field]: value };
+}
+
+function elicitation(request: RuntimeRequest, answer: RuntimeAnswer) {
+  const { sessionId, requestId, decision, selectedOptionId, text, answers } = answer;
+  if (decision === "decline" && !text && !selectedOptionId && !answers)
+    return { sessionId, requestId, decision };
+  if (decision !== "accept") throw Error("invalid_reply");
+  const questions = runtimeQuestions(request);
   return {
     sessionId,
     requestId,
     decision,
-    responsePayload: payload,
+    responsePayload: questions ? codexAnswers(questions, answer) : formAnswers(request, answer),
     ...(selectedOptionId ? { selectedOptionId } : {}),
   };
 }
 function response(request: RuntimeRequest, answer: RuntimeAnswer) {
   const { sessionId, requestId, decision } = answer;
   if (request.kind === "elicitation") return elicitation(request, answer);
-  if (answer.text || answer.selectedOptionId || !permissionDecisions(request).includes(decision))
+  if (
+    answer.answers ||
+    answer.text ||
+    answer.selectedOptionId ||
+    !permissionDecisions(request).includes(decision)
+  )
     throw Error("invalid_permission");
-  const selectedOptionId = request.options.find(
-    (option) => optionDecision(option) === decision,
-  )?.optionId;
+  const matches = request.options.filter((option) => optionDecision(option) === decision);
+  const selectedOptionId = (matches.find((option) => option.kind !== "reject_always") ?? matches[0])
+    ?.optionId;
   return { sessionId, requestId, decision, selectedOptionId };
 }
 export async function sendAnswer(

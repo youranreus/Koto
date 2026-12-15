@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type {
@@ -29,7 +30,7 @@ afterEach(async () => {
   for (const fn of cleanup.splice(0)) await fn();
 });
 
-async function pending(request: Partial<HarnessPermissionRequest> = {}) {
+async function pending(request: Partial<HarnessPermissionRequest> = {}, codexServer = false) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "koto-runtime-")));
   const project = join(home, "project");
   mkdirSync(project);
@@ -80,7 +81,18 @@ async function pending(request: Partial<HarnessPermissionRequest> = {}) {
     shellCapturer: async () => ({}),
     autoProbeHarnessesOnStart: false,
     autoConnectHub: false,
-    harnessAdapters: new Map([[adapter.harnessId, adapter]]),
+    ...(codexServer
+      ? {
+          codexOptions: {
+            command: process.execPath,
+            args: [
+              fileURLToPath(
+                new URL("../apps/machine/src/harness/fake-codex-server.mjs", import.meta.url),
+              ),
+            ],
+          },
+        }
+      : { harnessAdapters: new Map([[adapter.harnessId, adapter]]) }),
   });
   let record: LocalRecord | undefined;
   const client = new LocalClient({
@@ -101,7 +113,7 @@ async function pending(request: Partial<HarnessPermissionRequest> = {}) {
   await client.connect(connection);
   await client.registerProject(project);
   const { sessionId } = await client.createSession({
-    prompt: "edit once",
+    prompt: codexServer ? "MULTI_INPUT" : "edit once",
     harnessId: "codex",
     runtimeMode: "approval-required",
   });
@@ -268,4 +280,46 @@ it("never queues offline responses and restores a pending request after a new ha
   expect(client.snapshot().runtimeRequests).toHaveLength(1);
   expect(decisions).toEqual([]);
   await client.respondRuntime({ ...target, decision: "decline" });
+});
+
+it.each(["decline", "reject_always", "reject_once"])(
+  "uses the narrowest offered ACP refusal (%s)",
+  async (kind) => {
+    const { client, target, decisions } = await pending({
+      options: [
+        { optionId: "denyForever", kind: "reject_always", name: "Never" },
+        ...(kind === "reject_always" ? [] : [{ optionId: "no", kind, name: "No" }]),
+      ],
+    });
+    await client.respondRuntime({ ...target, decision: "decline" });
+    await expect
+      .poll(() => decisions[0])
+      .toEqual({
+        outcome: "selected",
+        decision: "decline",
+        optionId: kind === "reject_always" ? "denyForever" : "no",
+      });
+  },
+);
+it("round trips each answer and choice note through Machine and the Codex adapter", async () => {
+  const { client, target } = await pending({}, true);
+  const answer = { ...target, decision: "accept" as const };
+  const env = { id: "env", selectedOptionId: "staging", text: "review only" };
+  const reason = { id: "reason", text: "run tests" };
+  for (const answers of [[env], [reason, reason], [{ ...env, selectedOptionId: "fake" }, reason]]) {
+    await expect(client.respondRuntime({ ...answer, answers })).rejects.toThrow();
+  }
+  await client.respondRuntime({ ...answer, answers: [env, reason] });
+  await expect
+    .poll(
+      () =>
+        client.snapshot().events.find((event) => event.event === "session.assistant_message")
+          ?.payload.text,
+    )
+    .toBe(
+      JSON.stringify({
+        env: { answers: ["staging", "review only"] },
+        reason: { answers: ["run tests"] },
+      }),
+    );
 });
