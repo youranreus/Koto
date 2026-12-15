@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { parseIntent, type View } from "./access.ts";
-import { defaultLayout } from "./layout.ts";
+import { defaultLayout, expandDirectory, toggleFoldedDirectory } from "./layout.ts";
 import { LayoutStore } from "./layout-store.ts";
 
 const target: View = {
@@ -125,4 +125,56 @@ test("only persists scoped versioned review markers, never arbitrary patch conte
       }),
     ).toThrow();
   }
+});
+
+test("opening a nested directory at capacity preserves its ancestors and the pinned reading position", ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "tree-layout-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const store = new LayoutStore(root);
+  const initial = store.open(target, "hub");
+  if (!initial) throw Error("missing layout");
+  const full = ["src", ...Array.from({ length: 4095 }, (_, i) => `dir${i}`)];
+  const tab = { id: "file:one", history: [{ path: "src/main.ts", line: 428 }], index: 0 };
+  const layout = {
+    ...defaultLayout(),
+    pinned: [tab.id, "terminal:1"],
+    selected: tab.id,
+    files: [tab],
+    review: {
+      baseRef: "",
+      branch: "main",
+      state: {
+        scope: "all" as const,
+        pendingOnly: false,
+        split: true,
+        reviewed: [],
+        changeTree: {
+          pane: { mode: "collapsed" as const, size: 144 },
+          folded: toggleFoldedDirectory(new Set(full), "changes"),
+        },
+      },
+    },
+    fileTree: {
+      pane: { mode: "split" as const, size: 182 },
+      expanded: expandDirectory(full, "src/new"),
+    },
+  };
+  const request = { kind: "layout", targetKey: "device", scope: initial.scope, layout };
+  expect(parseIntent(request)).toEqual(request);
+  store.save(target, "hub", initial.scope, layout);
+  const restored = new LayoutStore(root).open(target, "hub")?.layout;
+  expect(restored).toEqual(layout);
+  expect(restored?.review?.state.changeTree?.folded).toEqual([...full.slice(1), "changes"]);
+  expect(restored?.fileTree?.expanded).toEqual([...full.slice(2), "src", "src/new"]);
+  expect(() =>
+    parseIntent({
+      ...request,
+      layout: {
+        ...layout,
+        fileTree: { ...layout.fileTree, expanded: [...full, "extra"] },
+      },
+    }),
+  ).toThrow();
 });

@@ -105,12 +105,37 @@ function pane(value: StoredPane) {
   );
 }
 
+export const treePaneSizes = { initial: 160, minSize: 128, minMain: 300 } as const;
+const treePathLimit = 4096;
+
+function rememberPaths(paths: Iterable<string>, additions: string[]) {
+  const recent = new Set(paths);
+  // Refresh ancestors as well, so eviction cannot hide the requested directory.
+  for (const path of additions) {
+    recent.delete(path);
+    recent.add(path);
+  }
+  return [...recent].slice(-treePathLimit);
+}
+
+export function expandDirectory(paths: string[], path: string) {
+  const parts = path.split("/");
+  const ancestors = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+  return rememberPaths(paths, ancestors);
+}
+
+export function toggleFoldedDirectory(folded: ReadonlySet<string>, path: string) {
+  return folded.has(path)
+    ? [...folded].filter((item) => item !== path)
+    : rememberPaths(folded, [path]);
+}
+
 function treePane(value: StoredPane, paths: string[]) {
   return (
     pane(value) &&
     value.mode !== "maximized" &&
     Array.isArray(paths) &&
-    paths.length <= 4096 &&
+    paths.length <= treePathLimit &&
     paths.every(workspacePath)
   );
 }

@@ -22,7 +22,7 @@ import {
   useState,
 } from "react";
 import styles from "./diff-review.module.css";
-import type { ReviewState } from "./layout.ts";
+import { type ReviewState, toggleFoldedDirectory, treePaneSizes } from "./layout.ts";
 
 type Quote = (path: string, first: number, last: number, text: string) => void;
 
@@ -590,7 +590,10 @@ const initial: ReviewState = { scope: "all", split: false, pendingOnly: false, r
 export function DiffReview(props: DiffReviewProps) {
   const { summary } = props;
   const [state, setState] = useState(props.state ?? initial);
-  const changeTree = state.changeTree ?? { pane: { mode: "split", size: 160 }, folded: [] };
+  const changeTree = state.changeTree ?? {
+    pane: { mode: "split", size: treePaneSizes.initial },
+    folded: [],
+  };
   const folded = new Set(changeTree.folded);
   const scope = summary.baseRef ? "all" : state.scope;
   const files = useMemo(
@@ -813,14 +816,14 @@ export function DiffReview(props: DiffReviewProps) {
           side="right"
           value={changeTree.pane}
           onChange={(pane) => change({ changeTree: { ...changeTree, pane } }, true)}
-          minSize={128}
-          minMain={300}
+          minSize={treePaneSizes.minSize}
+          minMain={treePaneSizes.minMain}
           panel={
             <nav aria-label="变更树" className={styles.tree}>
               {tree(visible, state.path, reviewed, jump, folded, (path) => {
-                const next = new Set(folded);
-                if (!next.delete(path)) next.add(path);
-                change({ changeTree: { ...changeTree, folded: [...next] } });
+                change({
+                  changeTree: { ...changeTree, folded: toggleFoldedDirectory(folded, path) },
+                });
               })}
             </nav>
           }

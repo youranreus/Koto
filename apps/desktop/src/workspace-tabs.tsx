@@ -5,7 +5,7 @@ import { DiffPanel } from "./diff-panel.tsx";
 import type { FileLocation } from "./file-access.ts";
 import { FilePanel, newBrowser } from "./file-panel.tsx";
 import { closedFiles, navigate, pinnedMetadata } from "./file-tabs.ts";
-import type { FileTab, WorkspaceLayout } from "./layout.ts";
+import { expandDirectory, type FileTab, treePaneSizes, type WorkspaceLayout } from "./layout.ts";
 import styles from "./shell.module.css";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
@@ -62,7 +62,10 @@ export function WorkspaceTabs({
   const openPreview = preview && !pinned.includes(preview) ? preview : null;
   const active = openPreview ?? selected ?? pinned[0] ?? staticPages[0]?.id;
   const [temporary, setTemporary] = useState<FileTab>();
-  const fileTree = layout.fileTree ?? { pane: { mode: "collapsed", size: 160 }, expanded: [] };
+  const fileTree = layout.fileTree ?? {
+    pane: { mode: "collapsed", size: treePaneSizes.initial },
+    expanded: [],
+  };
   const [browser, setBrowser] = useState({ ...newBrowser, expanded: fileTree.expanded });
   const files = layout.files ?? [];
   const right =
@@ -92,14 +95,13 @@ export function WorkspaceTabs({
     if (command.scope === view.workbench?.scope) {
       let nextLayout = layout;
       if (command.location?.path.endsWith("/")) {
-        const parts = command.location.path.slice(0, -1).split("/");
-        const ancestors = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
-        const expanded = [...new Set([...browser.expanded, ...ancestors])];
+        const path = command.location.path.slice(0, -1);
+        const expanded = expandDirectory(browser.expanded, path);
         nextLayout = { ...layout, fileTree: { ...fileTree, expanded } };
         setBrowser({
           ...browser,
           query: "",
-          focus: parts.join("/"),
+          focus: path,
           visit: (browser.visit ?? 0) + 1,
           expanded,
         });

@@ -11,7 +11,7 @@ import type {
 import { decodeSource } from "./file-access.ts";
 import styles from "./file-panel.module.css";
 import { FileReaderPane } from "./file-reader.tsx";
-import type { FileTab } from "./layout.ts";
+import { expandDirectory, type FileTab, treePaneSizes } from "./layout.ts";
 import { type Editor, editors } from "./settings-access.ts";
 import type { SystemIntent } from "./system-types.ts";
 
@@ -151,7 +151,7 @@ function FileRow({
               focus: undefined,
               expanded: expanded
                 ? browser.expanded.filter((i) => i !== path)
-                : [...browser.expanded, path],
+                : expandDirectory(browser.expanded, path),
             });
           else
             props.open(
@@ -545,8 +545,8 @@ export function FilePanel(props: FilePanelProps) {
           side="right"
           value={wide ? props.pane : { ...props.pane, mode: "collapsed" }}
           onChange={props.setPane}
-          minMain={300}
-          minSize={128}
+          minMain={treePaneSizes.minMain}
+          minSize={treePaneSizes.minSize}
           panel={visible ? explorer : null}
         >
           <div className={styles.reader}>
