@@ -22,9 +22,11 @@ import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
+import { runtimeMode, runtimeScenario } from "./fixtures/runtime-ui.ts";
 
 const desktop = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
 const electron: string = createRequire(join(desktop, "package.json"))("electron");
+const scenario = runtimeMode(process.argv.slice(2));
 const home = realpathSync(mkdtempSync(join(tmpdir(), "koto-local-ui-")));
 const repo = join(home, "project");
 const machineRoot = join(home, ".koto");
@@ -41,6 +43,7 @@ async function gate(name: string) {
   }
 }
 
+const runtime = scenario ? runtimeScenario(scenario, repo, gate) : undefined;
 const adapter: HarnessAdapter = {
   harnessId: "codex",
   getDefaultCapabilities: createDefaultCodexCapabilities,
@@ -69,6 +72,7 @@ const adapter: HarnessAdapter = {
     attempts++;
     assert.equal(cwd, repo);
     await gate("sent");
+    if (runtime) return runtime.prompt(input, callbacks);
     callbacks.onTextDelta("writing");
     callbacks.onToolCall({ toolCallId: "edit", title: "write file", status: "completed" });
     writeFileSync(join(repo, "result.txt"), input.prompt, { flag: "wx" });
@@ -78,6 +82,7 @@ const adapter: HarnessAdapter = {
     return { stopReason: "end_turn" };
   },
   async cancel() {
+    runtime?.cancel();
     stop.abort();
   },
   async unloadSession() {},
@@ -97,7 +102,7 @@ const machine = new MachineDaemon({
 });
 
 async function launch(mode: "first" | "reopen") {
-  const flags = crash ? ["--crash"] : [];
+  const flags = scenario ? ["--runtime", scenario] : crash ? ["--crash"] : [];
   const child = spawn(electron, [join(desktop, "scripts/local-ui.cjs"), home, mode, ...flags], {
     cwd: home,
     env: { HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
@@ -109,6 +114,7 @@ async function launch(mode: "first" | "reopen") {
   assert.equal(code, 0, `Electron ${mode} failed (${signal ?? code})`);
   assert.ok(existsSync(join(home, mode)), `Missing UI confirmation: ${mode}`);
   assert.equal(attempts, 1);
+  if (runtime) return runtime.verify();
   assert.equal(readFileSync(join(repo, "result.txt"), "utf8"), "edit this project");
 }
 
@@ -119,13 +125,20 @@ try {
   const local = await connectLoopback(discovery);
   try {
     await local.request("project.register", { rootPath: repo }, randomUUID());
+    if (runtime) {
+      runtime.connect(local);
+      await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
+      await launch("first");
+    }
   } finally {
     local.close();
   }
-  await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
-  await launch("first");
-  await launch("reopen");
-  console.log("Desktop local first turn passed, one edit across two launches");
+  if (!runtime) {
+    await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
+    await launch("first");
+    await launch("reopen");
+    console.log("Desktop local first turn passed, one edit across two launches");
+  }
 } finally {
   stop.abort();
   try {

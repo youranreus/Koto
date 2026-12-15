@@ -1,0 +1,55 @@
+// This driver runs only in the test process after the actual window shows the first user message.
+const assert = require("node:assert/strict");
+module.exports = async function runtimeUI({ mode, js, waitFor, click, visible }) {
+  const question = mode === "ask" || mode === "text";
+  const selector = question ? 'section[aria-label="补充提问"]' : 'section[aria-label="权限请求"]';
+  await waitFor(
+    "runtime card",
+    `document.querySelector('${selector}')?.textContent.includes("Edit file")`,
+  );
+  if (question) {
+    if (mode === "ask") await click("Test only");
+    await js(`(()=>{
+      const field=document.querySelector('textarea[aria-label="回答"]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,"review only");
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    })()`);
+    await click("提交回答");
+  } else {
+    assert.deepEqual(
+      await js(
+        `Array.from(document.querySelectorAll('${selector} button'),b=>b.textContent.trim()).sort()`,
+      ),
+      ["允许本次", "本会话允许", "始终允许", "拒绝"].sort(),
+    );
+    if (mode === "peer") visible();
+    else
+      await click(
+        {
+          stop: "停止",
+          allow: "允许本次",
+          session: "本会话允许",
+          always: "始终允许",
+          decline: "拒绝",
+        }[mode],
+      );
+  }
+  const expected = {
+    allow: "权限请求 · 允许本次",
+    session: "权限请求 · 本会话允许",
+    always: "权限请求 · 始终允许",
+    text: "补充提问已回答",
+    decline: "权限请求 · 拒绝",
+    peer: "权限请求 · 拒绝",
+    stop: "本次执行已停止",
+    ask: "补充提问已回答",
+  }[mode];
+  await waitFor(
+    expected,
+    `!document.querySelector('${selector}') && !Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='停止') && Array.from(document.querySelectorAll('[data-kind=step]')).some(s=>s.textContent===${JSON.stringify(expected)})`,
+  );
+  assert.deepEqual(
+    await js("Array.from(document.querySelectorAll('[data-kind=user]'),x=>x.textContent)"),
+    ["edit this project"],
+  );
+};

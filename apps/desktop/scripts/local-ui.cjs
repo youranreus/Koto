@@ -129,6 +129,17 @@ async function check(content) {
       'document.querySelector("[data-kind=user]")?.textContent==="edit this project" && !document.querySelector("[role=status]")',
     );
     fs.writeFileSync(join(home, "sent"), "");
+    if (process.argv[4] === "--runtime") {
+      await require("./runtime-ui.cjs")({
+        mode: process.argv[5],
+        js,
+        click,
+        waitFor,
+        visible: () => fs.writeFileSync(join(home, "visible"), ""),
+      });
+      fs.writeFileSync(join(home, mode), "", { flag: "wx" });
+      return;
+    }
     await waitFor(
       "stream",
       'document.querySelector("[data-kind=assistant]")?.textContent==="writing" && document.querySelector("[data-kind=step]")?.textContent.includes("write file")',
