@@ -326,7 +326,8 @@ function start() {
     if (
       sandboxCheck ||
       args.length !== 2 ||
-      intent.kind !== "attachFile" ||
+      (intent.kind !== "attachFile" &&
+        !(intent.kind === "assistant" && intent.action.kind === "attachFile")) ||
       typeof path !== "string" ||
       !main?.isFocused()
     )

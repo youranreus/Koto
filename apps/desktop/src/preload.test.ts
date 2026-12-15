@@ -76,3 +76,18 @@ it("does not accept an unprompted destructive confirmation from renderer code", 
     }),
   ).rejects.toThrow("拒绝访问");
 });
+it("does not grant assistant paste and destructive task access to scripts", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  await expect(
+    bridge.local({ kind: "assistant", targetKey: "m", action: { kind: "pasteAttachment" } }),
+  ).rejects.toThrow();
+  await expect(
+    bridge.local({
+      kind: "task",
+      targetKey: "m",
+      action: { kind: "delete", taskId: "x", scope: "s", updatedAt: "old", confirmed: true },
+    }),
+  ).rejects.toThrow();
+});

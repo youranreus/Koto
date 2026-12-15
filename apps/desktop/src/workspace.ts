@@ -7,8 +7,11 @@ import {
   type HubCredentials,
   LocalClient,
   type LocalConnection,
+  parseDispatchAction,
+  parseTaskAction,
 } from "@koto/client-core";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
+import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
@@ -47,6 +50,7 @@ export class DesktopWorkspace {
   private readonly profile: DesktopProfile;
   private readonly io: Operations;
   private readonly publish: (view: View) => void;
+  private assistant: AssistantDesktop | undefined;
   private revision = 0;
   private key = randomUUID();
   private local!: LocalClient;
@@ -125,6 +129,21 @@ export class DesktopWorkspace {
         ? selected
         : undefined,
     );
+    const auth = this.profile.credentials;
+    if (auth && pairing) {
+      try {
+        this.assistant = new AssistantDesktop(
+          join(this.root, `assistant-${pairing.scope}`),
+          auth.hubId,
+          auth.deviceId,
+          () => {
+            if (!this.closed) this.publish(this.view());
+          },
+        );
+      } catch {
+        this.failure = "无法读取本地会话，请检查可用空间与文件权限。";
+      }
+    }
     this.dual.subscribe(() => this.changed());
   }
   start() {
@@ -133,6 +152,8 @@ export class DesktopWorkspace {
   }
   close() {
     this.closed = true;
+    this.assistant?.close();
+    this.assistant = undefined;
     clearTimeout(this.localTimer);
     clearTimeout(this.hubTimer);
     this.localTimer = this.hubTimer = undefined;
@@ -142,6 +163,7 @@ export class DesktopWorkspace {
   private bind(id?: string) {
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
+    this.assistant?.invalidate();
     this.key = randomUUID();
     const key = this.key;
     this.machine = id;
@@ -192,6 +214,7 @@ export class DesktopWorkspace {
       remote: this.remote,
       hubStatus: this.hubStatus(),
       assistantName,
+      assistant: this.assistant?.view(),
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
       machineId: this.machine ?? view.machineId,
@@ -328,6 +351,8 @@ export class DesktopWorkspace {
       if (!dual.snapshot().hubConnected)
         await dual.connectHub(auth.hubId, (exclude) => this.io.open(auth, exclude));
       if (dual !== this.dual || this.closed) return;
+      const services = dual.services();
+      if (services) this.assistant?.connect(services);
       if (this.mode === "remote" && !this.machine) {
         const first = dual.snapshot().machines[0];
         if (first) this.select(first.machineId);
@@ -395,11 +420,45 @@ export class DesktopWorkspace {
     }
   }
   async run(intent: Intent, dropped?: string): Promise<View> {
-    if (this.closed || (dropped !== undefined && intent.kind !== "attachFile"))
+    if (
+      this.closed ||
+      (dropped !== undefined &&
+        intent.kind !== "attachFile" &&
+        !(intent.kind === "assistant" && intent.action.kind === "attachFile"))
+    )
       throw new StatusDenied();
     if (intent.kind === "read") return this.view();
     const { targetKey, ...action } = intent;
     if (targetKey !== this.key) throw new StatusDenied();
+    if (action.kind === "assistant" || action.kind === "task" || action.kind === "dispatch") {
+      const assistant = this.assistant;
+      if (!assistant) throw new StatusDenied();
+      if (action.kind === "task") action.action = parseTaskAction(action.action);
+      if (action.kind === "dispatch") {
+        action.action = parseDispatchAction(action.action);
+        if (action.action.kind === "preview" || action.action.kind === "handoff") {
+          const source =
+            action.action.kind === "preview" ? action.action : assistant.view().dispatch.preview;
+          const active = this.active.view();
+          if (
+            !source ||
+            !active.connected ||
+            source.machineId !== (this.machine ?? active.machineId) ||
+            source.sessionId !== active.sessionId
+          )
+            throw new StatusDenied();
+        }
+      }
+      const current = () => this.assistant === assistant && !this.closed && targetKey === this.key;
+      try {
+        await assistant.run(action, this.io, current, dropped);
+      } catch (error) {
+        if (!current()) throw new StatusDenied();
+        return { ...this.view(), assistantError: assistantFailure(error) };
+      }
+      if (!current()) throw new StatusDenied();
+      return this.view();
+    }
     if (action.kind === "layout") {
       this.layouts.save(
         { ...this.active.view(), remote: this.remote },

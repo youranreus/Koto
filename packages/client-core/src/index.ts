@@ -1559,9 +1559,10 @@ export {
   hubEnrollResponseSchema,
   parseKotoUri,
 } from "@koto/protocol";
+export * from "./dispatch-client.ts";
 export { DualClient } from "./dual.ts";
-
 export * from "./hub.ts";
 export type { HubServices } from "./hub-services.ts";
 export * from "./mind.ts";
 export { FileLocalStorage, PrivateJsonFile } from "./storage.ts";
+export * from "./tasks.ts";

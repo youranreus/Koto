@@ -409,6 +409,8 @@ function TaskEditor({
                     <AlertDialog.Action asChild>
                       <Button
                         disabled={disabled}
+                        data-delete-task={task.taskId}
+                        data-task-scope={target.scope}
                         onClick={() => void submit({ kind: "delete", ...target, confirmed: true })}
                       >
                         确认删除

@@ -618,3 +618,69 @@ test("workspace refresh reloads the selected machine project and harness catalog
     expect.arrayContaining(["project.list", "harness.catalog.get"]),
   );
 });
+
+test("offline assistant drafts and native copies survive restart but stale or path-bearing writes are denied", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  p.save({ ...p.current, mode: "remote" });
+  const io = { ...services(), attachment: vi.fn(async () => ({ path: join(dir, "test.txt") })) };
+  writeFileSync(join(dir, "test.txt"), "test data");
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  const targetKey = app.currentView().targetKey ?? "";
+  const save = { kind: "assistant", targetKey, action: { kind: "draft", text: "草稿" } };
+  await app.run(parseIntent(save));
+  await app.run(parseIntent({ kind: "assistant", targetKey, action: { kind: "attachFile" } }));
+  expect(() =>
+    parseIntent({ kind: "assistant", targetKey, action: { kind: "attachFile", path: "/tmp/foo" } }),
+  ).toThrow();
+  app.close();
+  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => next.close());
+  expect(next.currentView().assistant?.draft).toMatchObject({
+    text: "草稿",
+    attachments: [{ filename: "test.txt" }],
+  });
+  expect(JSON.stringify(next.currentView().assistant)).not.toContain("sha256");
+  const stale = await next.run(
+    parseIntent({
+      kind: "assistant",
+      targetKey: next.currentView().targetKey,
+      action: { kind: "send", text: "草稿", attachmentIds: [], references: [] },
+    }),
+  );
+  expect(stale.assistantError).toContain("草稿已经变化");
+  expect(stale.assistant?.draft.attachments).toHaveLength(1);
+  await expect(next.run(parseIntent(save))).rejects.toThrow();
+  expect(io.open).not.toHaveBeenCalled();
+});
+test("a handoff preview must refer to the active coding session and cannot carry arbitrary methods", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  const app = new DesktopWorkspace(dir, p, services(), vi.fn());
+  onTestFinished(() => app.close());
+  const view = app.currentView();
+  const token = view.assistant?.dispatch.token ?? "";
+  const targetKey = view.targetKey ?? "";
+  const intent = parseIntent({
+    kind: "dispatch",
+    action: { kind: "preview", machineId: "other", sessionId: "stale", token },
+    targetKey,
+  });
+  await expect(app.run(intent)).rejects.toThrow();
+  await expect(
+    app.run(
+      parseIntent({
+        kind: "dispatch",
+        targetKey,
+        action: { kind: "refresh", method: "test", token },
+      }),
+    ),
+  ).rejects.toThrow();
+});

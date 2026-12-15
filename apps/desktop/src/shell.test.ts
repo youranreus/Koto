@@ -193,3 +193,22 @@ it("opens the new session and search interfaces via their menu commands and disa
   await act(async () => dispatch({ kind: "command", command: "search" }));
   expect(system.at(-1)).toMatchObject({ modal: true });
 });
+it("enables the assistant and board commands only for a paired scope and opens the named conversation", async () => {
+  const { AssistantDesktop } = await import("./assistant.ts");
+  const { tmpdir } = await import("node:os");
+  const assistant = new AssistantDesktop(
+    tmpdir(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    () => {},
+  );
+  await act(async () =>
+    emit({ ...view, revision: 2, assistantName: "小满", assistant: assistant.view() }),
+  );
+  expect(system.at(-1)).toMatchObject({ enabled: expect.arrayContaining(["assistant", "kanban"]) });
+  await act(async () => dispatch({ kind: "command", command: "assistant" }));
+  expect(document.body.textContent).toContain("发送给小满");
+  await act(async () => dispatch({ kind: "command", command: "kanban" }));
+  expect(document.body.textContent).toContain("任务看板");
+  assistant.close();
+});

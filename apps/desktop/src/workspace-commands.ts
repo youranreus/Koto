@@ -40,7 +40,21 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
   const [composing, setComposing] = useState(false);
   const [message, setMessage] = useState<string>();
   const [infoTarget, setInfoTarget] = useState<string>();
-  const active = !!(view.machineId && view.projectId && view.session && view.sessionId);
+  const [surface, setSurface] = useState<{ kind: "assistant" | "kanban"; uri?: string }>();
+  const page = view.assistant ? surface : undefined;
+  const paired = !!view.assistant;
+  function coding() {
+    setSurface(undefined);
+  }
+  function assistant() {
+    setSurface({ kind: "assistant" });
+    setInfo(false);
+  }
+  function board(uri?: string) {
+    setSurface({ kind: "kanban", ...(uri ? { uri } : {}) });
+    setInfo(false);
+  }
+  const active = !page && !!(view.machineId && view.projectId && view.session && view.sessionId);
   const identity = JSON.stringify([
     view.targetKey,
     view.projectId,
@@ -51,7 +65,14 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
   const [dialog, setDialog] = useState<"newSession" | "search">();
   const [managing, setManaging] =
     useState<import("./session-navigation.tsx").SessionDialogTarget>();
-  const modal = panel || composing || !!dialog || !!managing;
+  const [nativeModal, setNativeModal] = useState(false);
+  useEffect(() => {
+    const read = () => setNativeModal(document.body.style.pointerEvents === "none");
+    const observer = new MutationObserver(read);
+    observer.observe(document.body, { attributes: true, attributeFilter: ["style"] });
+    return () => observer.disconnect();
+  }, []);
+  const modal = nativeModal || panel || composing || !!dialog || !!managing;
   function show(kind: "newSession" | "search") {
     if (modal || busy) return;
     setInfo(false);
@@ -74,15 +95,37 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
       target.sessionId === sessionId &&
       target.machineId === machineId &&
       target.projectId === projectId
-    )
+    ) {
+      coding();
       setLinkedSession({ kind: "session", machineId, projectId, sessionId });
+    }
     return target;
   }
 
   const ready = !!view.targetKey;
-  const refresh = view.connected && !busy;
+  const refresh = (page ? view.hubStatus === "connected" : view.connected) && !busy;
+  function reload() {
+    if (page?.kind === "assistant") void run({ kind: "assistant", action: { kind: "refresh" } });
+    else if (page?.kind === "kanban") void run({ kind: "task", action: { kind: "refresh" } });
+    else void run({ kind: "refreshWorkspace" });
+  }
   function setInfo(open: boolean) {
     setInfoTarget(open ? identity : undefined);
+  }
+  function openSource(event: Route) {
+    if (modal || busy) {
+      setMessage("请完成当前操作后再打开链接。");
+      return;
+    }
+    setInfo(false);
+    void follow(view, event, run).then(
+      (error) => {
+        setMessage(error);
+        if (!error) coding();
+        if (!error && event.kind === "session") setLinkedSession({ ...event });
+      },
+      () => setMessage("无法打开链接，请稍后重试。"),
+    );
   }
   const receive = useEffectEvent((event: SystemEvent) => {
     switch (event.kind) {
@@ -96,24 +139,19 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         if (modal) return;
         if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
-        if (event.command === "refresh" && refresh) void run({ kind: "refreshWorkspace" });
+        if (event.command === "refresh" && refresh) reload();
+        if (event.command === "assistant" && paired) assistant();
+        if (event.command === "kanban" && paired) page?.kind === "kanban" ? assistant() : board();
         return;
       case "kanban":
-        setMessage("任务看板暂不可用，请稍后重试。");
-        return;
-      default:
-        if (modal || busy) {
-          setMessage("请完成当前操作后再打开链接。");
+        if (!paired || modal || busy) {
+          setMessage("任务看板暂不可用，请稍后重试。");
           return;
         }
-        setInfo(false);
-        void follow(view, event, run).then(
-          (error) => {
-            setMessage(error);
-            if (!error && event.kind === "session") setLinkedSession({ ...event });
-          },
-          () => setMessage("无法打开链接，请稍后重试。"),
-        );
+        board(`koto://kanban/${encodeURIComponent(event.taskId)}`);
+        return;
+      default:
+        openSource(event);
     }
   });
   useEffect(() => {
@@ -136,6 +174,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     if (active) enabled.push("info");
     if (refresh) enabled.push("refresh");
     if (!busy) enabled.push("newSession", "search");
+    if (paired && !busy) enabled.push("assistant", "kanban");
     void bridge
       .system?.({
         kind: "menu",
@@ -145,9 +184,15 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         ...(view.assistantName ? { assistantName: view.assistantName } : {}),
       })
       .catch(() => setMessage("无法更新菜单，请重新打开窗口。"));
-  }, [bridge, active, refresh, ready, modal, view.assistantName, busy]);
+  }, [bridge, active, refresh, ready, modal, view.assistantName, busy, paired]);
   return {
     panel,
+    page,
+    follow: openSource,
+    coding,
+    assistant,
+    board,
+    report: setMessage,
     linkedSession,
     dialog,
     managing,
@@ -162,6 +207,6 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     active,
     message,
     dismiss: () => setMessage(undefined),
-    refresh: refresh && !modal ? () => void run({ kind: "refreshWorkspace" }) : undefined,
+    refresh: refresh && !modal ? reload : undefined,
   };
 }

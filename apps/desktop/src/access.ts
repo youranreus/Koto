@@ -1,4 +1,6 @@
 import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
+import type { AssistantDesktop } from "./assistant.ts";
+import { assistantAction, type CollaborationIntent } from "./assistant-actions.ts";
 import { parseLayout, type WorkspaceLayout } from "./layout.ts";
 import type { NativeStatus } from "./native.ts";
 import {
@@ -37,6 +39,7 @@ export type Intent = { targetKey?: string } & (
   | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
   | { kind: "openProject"; machineId: string; projectId: string; sessionId?: string }
   | { kind: "pair" | "reconnectHub" | "takeover" }
+  | CollaborationIntent
   | SessionIntent
   | ComposerAction
   | ({ kind: "prompt" } & Followup)
@@ -56,6 +59,8 @@ export type View = LocalView & {
   directory?: ReturnType<typeof import("./session-directory.ts").sessionDirectory>;
   machines?: readonly Device[] | undefined;
   hubStatus?: HubStatus | undefined;
+  assistant?: ReturnType<AssistantDesktop["view"]> | undefined;
+  assistantError?: string | undefined;
   assistantName?: string | undefined;
   takeoverAvailable?: boolean | undefined;
   notice?: string | undefined;
@@ -130,6 +135,9 @@ export function parseIntent(request: unknown): Intent {
       throw new StatusDenied("拒绝访问");
     if (
       [
+        "assistant",
+        "task",
+        "dispatch",
         "layout",
         "refreshWorkspace",
         "mode",
@@ -178,6 +186,22 @@ function parsePayload(request: Record<string, unknown>): Intent {
   const action = sessionIntent(request);
   if (action) return action;
   switch (kind) {
+    case "assistant":
+    case "dispatch":
+    case "task": {
+      const data = request.action;
+      if (keys.length !== 2 || !data || typeof data !== "object" || Array.isArray(data)) break;
+      if (kind === "task" || kind === "dispatch") {
+        // Main parses this envelope against the strict command schema before any operation.
+        if (!("kind" in data) || typeof data.kind !== "string") break;
+        return kind === "task"
+          ? { kind, action: data as import("@koto/client-core").TaskAction }
+          : { kind, action: data as import("@koto/client-core").DispatchAction };
+      }
+      const action = assistantAction(data as Record<string, unknown>);
+      if (action) return { kind, action };
+      break;
+    }
     case "layout":
       if (
         keys.length === 3 &&

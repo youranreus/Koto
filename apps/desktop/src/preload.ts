@@ -17,6 +17,8 @@ function composerTarget(event: Event) {
   const area = event.target.closest<HTMLElement>("[data-composer]");
   if (!area) return;
   const { targetKey, projectId, sessionId } = area.dataset;
+  if (targetKey && area.dataset.assistant !== undefined)
+    return { targetKey, assistant: true } as const;
   if (targetKey && projectId) return { targetKey, projectId, ...(sessionId ? { sessionId } : {}) };
 }
 
@@ -59,7 +61,11 @@ window.addEventListener(
     const files = event.dataTransfer.files;
     // Never expose the native path or import a subset of a multi-file drop.
     const path = files.length === 1 && files[0] ? webUtils.getPathForFile(files[0]) : "";
-    void ipcRenderer.invoke(dropChannel, { kind: "attachFile", ...target }, path).then(
+    const intent =
+      "assistant" in target
+        ? { kind: "assistant", targetKey: target.targetKey, action: { kind: "attachFile" } }
+        : { kind: "attachFile", ...target };
+    void ipcRenderer.invoke(dropChannel, intent, path).then(
       (view: View) => {
         for (const listener of listeners) listener(view);
       },
@@ -109,15 +115,52 @@ contextBridge.exposeInMainWorld("koto", {
       )
         throw Error("拒绝访问");
     }
-    if (intent.kind === "pasteAttachment") {
+    if (
+      (intent.kind === "dispatch" && intent.action.kind !== "refresh") ||
+      (intent.kind === "assistant" &&
+        ["resolveUnknown", "discard", "retry"].includes(intent.action.kind))
+    ) {
+      const current = activation;
+      activation = undefined;
+      if (
+        current?.type !== "click" ||
+        current.eventPhase === Event.NONE ||
+        !(current.target instanceof Element) ||
+        !current.target.closest("button")
+      )
+        throw Error("拒绝访问");
+    }
+    if (intent.kind === "task" && intent.action.kind === "delete") {
+      const current = activation;
+      activation = undefined;
+      const el =
+        current?.target instanceof Element
+          ? current.target.closest<HTMLElement>("[data-delete-task]")
+          : undefined;
+      if (
+        current?.type !== "click" ||
+        current.eventPhase === Event.NONE ||
+        !el ||
+        el.dataset.deleteTask !== intent.action.taskId ||
+        el.dataset.taskScope !== intent.action.scope
+      )
+        throw Error("拒绝访问");
+    }
+    if (
+      intent.kind === "pasteAttachment" ||
+      (intent.kind === "assistant" && intent.action.kind === "pasteAttachment")
+    ) {
       const current = gesture;
       gesture = undefined;
       if (
         !current ||
         current.event.eventPhase === Event.NONE ||
         current.target.targetKey !== intent.targetKey ||
-        current.target.projectId !== intent.projectId ||
-        current.target.sessionId !== intent.sessionId
+        (intent.kind === "assistant"
+          ? !("assistant" in current.target)
+          : !("projectId" in current.target) ||
+            current.target.projectId !== intent.projectId ||
+            current.target.sessionId !== intent.sessionId)
       )
         throw Error("拒绝访问");
     }

@@ -1,0 +1,71 @@
+.area,
+.composer,
+.drawer,
+.warning {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-md);
+  min-width: 0;
+}
+.area {
+  max-width: 900px;
+  margin: auto;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  flex-wrap: wrap;
+}
+.row strong {
+  margin-right: auto;
+}
+.drawer {
+  max-height: 50vh;
+  overflow: auto;
+  background: var(--koto-bg-pane);
+  border-radius: var(--koto-radius-lg);
+}
+.bubble {
+  padding: var(--koto-spacing-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bubble p,
+.warning p {
+  white-space: pre-wrap;
+  margin: var(--koto-spacing-xs) 0;
+}
+.bubble[data-user="true"] {
+  align-self: flex-end;
+  max-width: 85%;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-pane);
+  padding: var(--koto-spacing-md);
+}
+.warning,
+.composer {
+  padding: var(--koto-spacing-md);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-canvas);
+}
+.composer {
+  position: sticky;
+  bottom: var(--koto-spacing-md);
+}
+.composer textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.composer button:last-child {
+  margin-left: auto;
+}
+.area details,
+.row span {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+}
+.area summary {
+  cursor: pointer;
+}

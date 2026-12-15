@@ -285,3 +285,141 @@ test("strategy saves leave other choices and send available", async ({ page }) =
     .poll(() => page.evaluate(() => (window as unknown as { actions: string[] }).actions.slice(-3)))
     .toEqual(["strategy", "strategy", "prompt"]);
 });
+
+test("one assistant surface handles shell commands, native task links, streaming, source safety and explicit retry", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      const actions: string[] = [];
+      const state: NonNullable<View["assistant"]> = initial.assistant;
+      Object.assign(window, {
+        actions,
+        koto: {
+          listen: () => () => {},
+          system: async (input: unknown) => Object.assign(window, { menu: input }) && {},
+          onSystem: (fn: unknown) => {
+            Object.assign(window, { command: fn });
+            return () => {};
+          },
+          local: async (input: import("../src/access.ts").Intent) => {
+            if (input.kind === "assistant") {
+              const a = input.action;
+              actions.push(a.kind);
+              if (a.kind === "draft") state.draft.text = a.text;
+              if (a.kind === "interrupt") {
+                state.stream = undefined;
+                state.status = undefined;
+              }
+              if (a.kind === "retry") state.pending = undefined;
+            }
+            if (input.kind === "task" && input.action.kind === "attach") {
+              actions.push("attach");
+              state.draft.references = [{ uri: "koto://kanban/t" }];
+            }
+            return { ...initial, revision: ++initial.revision };
+          },
+        },
+      });
+    },
+    {
+      ...view,
+      assistantName: "小满",
+      assistant: {
+        connected: true,
+        busy: false,
+        checked: true,
+        status: "running",
+        unknown: undefined,
+        failed: undefined,
+        pinnedFocus: [],
+        draft: { text: "更新的草稿", references: [], attachments: [] },
+        groups: [
+          {
+            role: "assistant",
+            messages: [
+              {
+                messageId: "first",
+                sessionId: "s",
+                role: "assistant",
+                text: "已完成",
+                attachments: [],
+                references: ["koto://session/deleted"],
+                createdAt: "2026-12-15T00:00:00Z",
+              },
+            ],
+            finalReplyId: "first",
+          },
+        ],
+        stream: { text: "正在核对…", reasoning: "" },
+        pending: {
+          clientActionId: "old",
+          input: {
+            text: "先前的消息",
+            attachments: [{ id: "file", filename: "原图.png", sizeBytes: 16 }],
+            references: [],
+          },
+        },
+        dispatch: {
+          token: "scope",
+          connected: true,
+          globalLocked: false,
+          notice: "",
+          pending: [],
+          machines: [],
+          proposals: [],
+          links: [],
+        },
+        tasks: {
+          scope: "s",
+          stale: false,
+          connected: true,
+          busy: false,
+          tasks: [
+            {
+              taskId: "t",
+              description: "",
+              title: "跟踪发布",
+              uri: "koto://kanban/t",
+              labels: [],
+              updatedAt: "2026-12-15T00:00:00Z",
+              priority: "normal",
+              comments: [],
+              status: "todo",
+            },
+          ],
+        },
+      },
+    } satisfies View,
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(button("交接会话")).toBeVisible();
+  const invoke = (event: import("../src/system-types.ts").SystemEvent) =>
+    page.evaluate(
+      (v) => (window as unknown as { command: (e: unknown) => void }).command(v),
+      event,
+    );
+  await invoke({ kind: "command", command: "assistant" });
+  await expect(page.getByText("正在核对…")).toBeVisible();
+  await button("停止小满回复").click();
+  await button("来源不可用").click();
+  await expect(page.getByRole("alert")).toContainText("来源已失效");
+  await button("关闭提示").click();
+  await button("重新发送").click();
+  await expect(button("确认重发")).toBeVisible();
+  await button("确认重发").click();
+  await expect(page.getByLabel("发送给小满")).toHaveValue("更新的草稿");
+  await button("任务抽屉").click();
+  await expect(page.getByText("跟踪发布")).toBeVisible();
+  await invoke({ kind: "kanban", taskId: "t" });
+  await expect(page.getByLabel("标题")).toHaveValue("跟踪发布");
+  await button("转入小满").click();
+  await expect(button("移除引用")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { actions: string[] }).actions)).toEqual([
+    "interrupt",
+    "retry",
+    "attach",
+  ]);
+});

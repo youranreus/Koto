@@ -110,7 +110,7 @@ export function Shell({
     if (commands.linkedSession && !waitingForLayout) reveal();
   }, [commands.linkedSession, waitingForLayout]);
   const project = view.projects.find((item) => item.id === view.projectId);
-  const show = Boolean(view.workbench);
+  const show = !commands.page && Boolean(view.workbench);
   const collapsed = !show || right.mode === "collapsed";
   const pages = [
     { id: "session", title: "会话", content: <Details view={view} /> },
@@ -135,8 +135,12 @@ export function Shell({
             }
           />
           <span className={styles.title}>
-            {project?.name ?? "Koto"}
-            {view.session && ` / ${view.session.title}`}
+            {commands.page
+              ? commands.page.kind === "kanban"
+                ? "任务看板"
+                : (view.assistantName ?? "助理")
+              : (project?.name ?? "Koto")}
+            {!commands.page && view.session && ` / ${view.session.title}`}
           </span>
           {commands.message && (
             <>
@@ -145,10 +149,15 @@ export function Shell({
             </>
           )}
           {failed && <span role="alert">布局未保存，请检查可用空间。</span>}
-          {view.session && !show && (
+          {!commands.page && view.session && !show && (
             <span role="status">
               {view.connected ? "正在核对工作目录" : "设备离线，暂时无法恢复工作台"}
             </span>
+          )}
+          {commands.page && (
+            <Button variant="quiet" size="sm" onClick={commands.coding}>
+              返回编码
+            </Button>
           )}
           <Tool
             name="rotate-cw"

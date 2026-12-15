@@ -1,0 +1,432 @@
+import { Button, Select, TextArea } from "@koto/design";
+import { type ReactNode, useState } from "react";
+import type { View } from "./access.ts";
+import styles from "./assistant.module.css";
+import type { AssistantAction, CollaborationIntent } from "./assistant-actions.ts";
+import { TaskBoard } from "./task-board.tsx";
+import type { useWorkspaceCommands } from "./workspace-commands.ts";
+
+type Assistant = NonNullable<View["assistant"]>;
+type Commands = ReturnType<typeof useWorkspaceCommands>;
+type Props = {
+  view: View;
+  assistant: Assistant;
+  commands: Commands;
+  run: (intent: CollaborationIntent) => Promise<void>;
+  children?: ReactNode;
+};
+type Source = { uri: string; title: string; open: () => void; aliases?: string[] };
+export function sourceOptions(view: View, commands: Commands) {
+  const options: Source[] = [];
+  const encode = encodeURIComponent;
+  for (const m of view.directory?.locations ?? []) {
+    const machineId = m.machineId;
+    const base = `koto://machine/${encode(machineId)}`;
+    options.push({
+      uri: base,
+      title: m.machine,
+      open: () => commands.follow({ kind: "machine", machineId }),
+    });
+    for (const p of m.projects) {
+      const projectId = p.id;
+      options.push({
+        uri: `${base}/project/${encode(projectId)}`,
+        title: `${m.machine} / ${p.name}`,
+        aliases: [`koto://project/${encode(projectId)}`],
+        open: () => commands.follow({ kind: "project", machineId, projectId }),
+      });
+    }
+  }
+  for (const { machineId, projectId, sessionId, title, machine } of view.directory?.items ?? []) {
+    options.push({
+      uri:
+        "koto://machine/" +
+        encode(machineId) +
+        "/project/" +
+        encode(projectId) +
+        "/session/" +
+        encode(sessionId),
+      title: `${machine} / ${title}`,
+      aliases: [`koto://session/${encode(sessionId)}`],
+      open: () => commands.follow({ kind: "session", machineId, projectId, sessionId }),
+    });
+  }
+  for (const task of view.assistant?.tasks.tasks ?? []) {
+    options.push({ uri: task.uri, title: task.title, open: () => commands.board(task.uri) });
+  }
+  return options;
+}
+export function resolveSource(options: Source[], uri: string) {
+  const matches = options.filter((source) => source.uri === uri || source.aliases?.includes(uri));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+function Messages({
+  data,
+  name,
+  reference,
+}: {
+  data: Assistant;
+  name: string;
+  reference: (uri: string) => ReactNode;
+}) {
+  return (
+    <>
+      {data.groups.map((group) => {
+        const first = group.messages[0];
+        if (!first) return null;
+        return (
+          <article
+            key={first.messageId}
+            data-user={group.role === "user"}
+            className={styles.bubble}
+          >
+            <strong>
+              {group.role === "user" ? "你" : group.role === "system" ? "系统" : name}
+            </strong>
+            {group.messages.map((message) => {
+              const body = (
+                <>
+                  {message.reasoning && (
+                    <details>
+                      <summary>思考过程</summary>
+                      {message.reasoning}
+                    </details>
+                  )}
+                  {message.text && <p>{message.text}</p>}
+                  {message.attachments.length > 0 && (
+                    <div>
+                      {message.attachments
+                        .map((file) => `${file.filename} · ${file.sizeBytes} 字节`)
+                        .join("，")}
+                    </div>
+                  )}
+                  {message.references.map(reference)}
+                </>
+              );
+              return group.role === "assistant" && message.messageId !== group.finalReplyId ? (
+                <details key={message.messageId}>
+                  <summary>{message.role === "tool" ? "工具操作" : "回复步骤"}</summary>
+                  {body}
+                </details>
+              ) : (
+                <div key={message.messageId}>{body}</div>
+              );
+            })}
+          </article>
+        );
+      })}
+      {data.stream && (
+        <article className={styles.bubble}>
+          <strong>{name}正在回复</strong>
+          {data.stream.reasoning && (
+            <details>
+              <summary>思考过程</summary>
+              {data.stream.reasoning}
+            </details>
+          )}
+          <p>{data.stream.text}</p>
+        </article>
+      )}
+    </>
+  );
+}
+function Retry({
+  data,
+  act,
+  reference,
+}: {
+  data: Assistant;
+  act: (action: AssistantAction) => void;
+  reference: (uri: string) => ReactNode;
+}) {
+  const [confirmation, setConfirmation] = useState<string>();
+  const op = data.failed ?? data.pending;
+  if (!op) return null;
+  const id = op.clientActionId;
+  const unknown = !!data.pending;
+  return (
+    <section role="status" className={styles.warning}>
+      <strong>
+        {data.busy ? "正在发送…" : unknown ? "发送结果未知，请先核对记录。" : "发送失败"}
+      </strong>
+      <p>{op.input.text}</p>
+      {op.input.references.map((r) => reference(r.uri))}
+      {op.input.attachments.map((a) => (
+        <span key={a.id}>{a.filename}</span>
+      ))}
+      {!data.busy && (
+        <div className={styles.row}>
+          {unknown && (
+            <Button size="sm" disabled={!data.connected} onClick={() => act({ kind: "reconcile" })}>
+              核对记录
+            </Button>
+          )}
+          {(!unknown || data.checked) && (
+            <>
+              {unknown && confirmation === id && (
+                <span>这条消息可能已送达，重发可能导致重复执行。</span>
+              )}
+              <Button
+                size="sm"
+                disabled={!data.connected}
+                onClick={() => {
+                  if (unknown && confirmation !== id) {
+                    setConfirmation(id);
+                    return;
+                  }
+                  act({ kind: "retry", id, confirmUnknown: unknown });
+                }}
+              >
+                {unknown ? (confirmation === id ? "确认重发" : "重新发送") : "重试"}
+              </Button>
+              <Button
+                variant="quiet"
+                size="sm"
+                onClick={() => act({ kind: "discard", id, confirmUnknown: unknown })}
+              >
+                丢弃此消息
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+export function AssistantSurface({ view, assistant: data, commands, run, children }: Props) {
+  const [drawer, setDrawer] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [edit, setEdit] = useState<{ text: string }>();
+  const [resolve, setResolve] = useState<string>();
+  const name = view.assistantName ?? "助理";
+  const page = commands.page;
+  const options = sourceOptions(view, commands);
+  function act(action: AssistantAction) {
+    setProblem("");
+    void run({ kind: "assistant", action }).catch((error: Error) => setProblem(error.message));
+  }
+  function reference(uri: string) {
+    const item = resolveSource(options, uri);
+    return (
+      <Button
+        key={uri}
+        variant="quiet"
+        size="sm"
+        onClick={() =>
+          item ? item.open() : commands.report("来源已失效或尚未同步，请刷新后重试。")
+        }
+      >
+        {item?.title ?? "来源不可用"}
+      </Button>
+    );
+  }
+  const board = (
+    <TaskBoard
+      view={data.tasks}
+      assistantName={name}
+      compact={page?.kind !== "kanban"}
+      focusUri={page?.uri}
+      onAssistant={() => {
+        setDrawer(false);
+        commands.assistant();
+      }}
+      run={(action) => run({ kind: "task", action })}
+    />
+  );
+  if (page?.kind === "kanban")
+    return (
+      <>
+        <Button size="sm" onClick={commands.assistant}>
+          返回{name}
+        </Button>
+        {page.uri && data.tasks.stale && <p role="alert">任务看板尚未同步，请连接 Hub 后刷新。</p>}
+        {board}
+      </>
+    );
+  const text = edit?.text ?? data.draft.text;
+  const { references, attachments } = data.draft;
+  const running = data.status === "running" || !!data.stream;
+  const disabled = !data.connected || data.busy;
+  const unknown = data.unknown;
+  const sendable =
+    !disabled &&
+    !running &&
+    !(problem && edit) &&
+    !unknown &&
+    !data.failed &&
+    !data.pending &&
+    !!(text.trim() || references.length || attachments.length);
+  function send() {
+    if (!sendable) return;
+    act({
+      kind: "send",
+      text,
+      attachmentIds: attachments.map((file) => file.id),
+      references: references.map((r) => r.uri),
+    });
+  }
+  return (
+    <section className={styles.area}>
+      <div className={styles.row}>
+        <strong>{name}</strong>
+        <Button variant="quiet" size="sm" onClick={() => setDrawer(!drawer)}>
+          {drawer ? "关闭任务抽屉" : "任务抽屉"}
+        </Button>
+        <Button size="sm" onClick={() => commands.board()}>
+          任务看板
+        </Button>
+        {!data.connected && <span role="status">离线 · 仍可编辑草稿</span>}
+      </div>
+      {drawer && <aside className={styles.drawer}>{board}</aside>}
+      {data.pinnedFocus.length > 0 && (
+        <div className={styles.row}>
+          固定上下文
+          {data.pinnedFocus.map(({ uri }) => (
+            <span key={uri}>
+              {reference(uri)}
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={disabled}
+                onClick={() => act({ kind: "unpin", uri })}
+              >
+                取消固定
+              </Button>
+            </span>
+          ))}
+        </div>
+      )}
+      {children}
+      {view.assistantError && !problem && <p role="alert">{view.assistantError}</p>}
+      <Messages data={data} name={name} reference={reference} />
+      {unknown && (
+        <div className={styles.warning}>
+          上次回复的状态未知，请先核对结果。结束等待不会重发消息。
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={() =>
+              resolve === unknown.admissionId
+                ? act({ kind: "resolveUnknown", ...unknown })
+                : setResolve(unknown.admissionId)
+            }
+          >
+            {resolve === unknown.admissionId ? "确认结束等待" : "结束等待"}
+          </Button>
+        </div>
+      )}
+      <Retry data={data} act={act} reference={reference} />
+      <section
+        data-composer=""
+        data-assistant=""
+        data-target-key={view.targetKey}
+        className={styles.composer}
+      >
+        {references.map(({ uri }) => (
+          <div key={uri} className={styles.row}>
+            {reference(uri)}
+            <Button
+              disabled={disabled}
+              size="sm"
+              variant="quiet"
+              onClick={() => act({ kind: "pin", uri })}
+            >
+              固定
+            </Button>
+            <Button variant="quiet" size="sm" onClick={() => act({ kind: "removeReference", uri })}>
+              移除引用
+            </Button>
+          </div>
+        ))}
+        {attachments.map(({ id, filename }) => (
+          <div key={id} className={styles.row}>
+            {filename}
+            <Button variant="quiet" size="sm" onClick={() => act({ kind: "removeAttachment", id })}>
+              移除附件
+            </Button>
+          </div>
+        ))}
+        <TextArea
+          rows={3}
+          aria-label={`发送给${name}`}
+          value={text}
+          placeholder={`给${name}发送消息`}
+          onChange={(event) => {
+            const pending = { text: event.currentTarget.value };
+            setEdit(pending);
+            setProblem("");
+            void run({ kind: "assistant", action: { kind: "draft", text: pending.text } }).then(
+              () => setEdit((prev) => (prev === pending ? undefined : prev)),
+              (e: Error) => setProblem(e.message),
+            );
+          }}
+          onPaste={(event) => {
+            if (
+              event.clipboardData.files.length ||
+              event.clipboardData.types.some(
+                (t) =>
+                  t === "image/png" ||
+                  (t === "text/uri-list" && !event.clipboardData.getData("text/plain")),
+              )
+            ) {
+              event.preventDefault();
+              act({ kind: "pasteAttachment" });
+            }
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              !event.repeat &&
+              !commands.panel
+            ) {
+              event.preventDefault();
+              send();
+            }
+          }}
+        />
+        {problem && <p role="alert">{problem}</p>}
+        <div className={styles.row}>
+          <Button size="sm" variant="quiet" onClick={() => act({ kind: "attachFile" })}>
+            选择文件
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            data-paste-attachment=""
+            onClick={() => act({ kind: "pasteAttachment" })}
+          >
+            粘贴附件
+          </Button>
+          <Select.Root
+            value=""
+            disabled={!options.length}
+            onValueChange={(uri) => act({ kind: "addReference", uri })}
+          >
+            <Select.Trigger aria-label="添加引用">
+              <Select.Value placeholder="添加引用" />
+              <Select.Icon />
+            </Select.Trigger>
+            <Select.Content>
+              {options.map((item) => (
+                <Select.Item key={item.uri} value={item.uri}>
+                  {item.title}
+                </Select.Item>
+              ))}
+            </Select.Content>
+          </Select.Root>
+          {running ? (
+            <Button disabled={disabled} onClick={() => act({ kind: "interrupt" })}>
+              停止{name}回复
+            </Button>
+          ) : (
+            <Button disabled={!sendable} variant="primary" onClick={send}>
+              发送给{name}
+            </Button>
+          )}
+        </div>
+      </section>
+    </section>
+  );
+}
