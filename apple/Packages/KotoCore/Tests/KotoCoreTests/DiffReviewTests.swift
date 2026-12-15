@@ -48,6 +48,20 @@ struct DiffReviewTests {
         #expect(store.sessionFilePanes["a"]?.workbench.comparison == nil)
     }
 
+    @Test("Scoped file patches must match the exact version being reviewed")
+    func rejectRestagedPatch() {
+        let original = summary(base: nil)
+        for scope in [KotoGitFileScope.staged, .unstaged] {
+            let target = KotoWorkbenchDiff(path: "a", scope: scope)
+            func patch(_ version: String) -> KotoSessionDiffPatchResult {
+                .init(sessionId: "a", diffHash: version, path: "a", scope: scope, patch: "+new",
+                      isBinary: false, truncated: false, byteLength: 4, generatedAt: "now")
+            }
+            #expect(target.accepts(patch(scope == .staged ? "staged1" : "unstaged1"), in: original))
+            #expect(!target.accepts(patch("newer"), in: original))
+        }
+    }
+
     @Test("Only changed files require another review and both directions wrap until completion")
     func progress() {
         var review = KotoDiffReview()

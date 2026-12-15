@@ -37,7 +37,8 @@ struct KotoDiffSidebarView: View {
                             subtitle: summary.branch.map { "分支 \($0) 当前没有未提交改动。" } ?? "当前没有未提交改动。"
                         )
                     } else {
-                        if let progress = model.reviewProgress {
+                        let progress = model.reviewProgress
+                        if let progress {
                             reviewControls(progress)
                             if !model.onlyUnreviewed || !progress.remaining.isEmpty {
                                 fileListStrip(summary: summary, progress: progress)
@@ -48,7 +49,7 @@ struct KotoDiffSidebarView: View {
                             lineSelectionBanner(selection)
                         }
 
-                        if model.onlyUnreviewed && model.reviewProgress?.remaining.isEmpty == true {
+                        if model.onlyUnreviewed && progress?.remaining.isEmpty == true {
                             emptyState(icon: .circleCheck, title: "已全部审阅", subtitle: "点击「显示全部」可重新检查文件")
                         } else if let target = model.currentPane?.workbench.diff, !target.hasChanges(in: summary) {
                             emptyState(
@@ -345,6 +346,7 @@ struct KotoDiffSidebarView: View {
                         ) {
                             if let targetID { model.toggleReview(file, summary: summary, targetID: targetID) }
                         }
+                        .disabled(!model.canReview(file))
                         .help(reviewed ? "取消已审阅" : "标为已审阅")
                         fileRow(file)
                     }

@@ -27,7 +27,13 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
     public func accepts(_ patch: KotoSessionDiffPatchResult, in summary: KotoSessionDiffSummaryResult) -> Bool {
         guard patch.sessionId == summary.sessionId, patch.path == path, patch.scope == scope,
               hasChanges(in: summary) else { return false }
-        return cacheHash(in: summary).map { $0 == patch.diffHash } ?? true
+        if let path {
+            guard let file = summary.files.first(where: { $0.path == path }) else { return false }
+            // Older machines lack per-side hashes. Keep reading their patches,
+            // but never record an unverified review against a combined hash.
+            return file.version(for: scope).map { $0 == patch.diffHash } ?? true
+        }
+        return scope != .all || summary.diffHash == patch.diffHash
     }
 
     public func files(in summary: KotoSessionDiffSummaryResult) -> [KotoGitDiffFileSummary] {
@@ -35,7 +41,8 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
             switch scope {
             case .staged: return file.staged
             case .unstaged: return file.unstaged || file.untracked
-            default: return true
+            case .all: return true
+            case .unknown: return false
             }
         }
     }

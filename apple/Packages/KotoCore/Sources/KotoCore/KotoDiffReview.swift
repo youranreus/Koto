@@ -6,7 +6,8 @@ public struct KotoDiffReview: Sendable, Equatable {
         let session: String
         let branch: String?
         let base: String?
-        let scope: String
+        enum Scope: Hashable { case all, staged, unstaged, unknown(String) }
+        let scope: Scope
         let path: String
 
         init(_ file: KotoGitDiffFileSummary, _ summary: KotoSessionDiffSummaryResult, _ target: KotoWorkbenchDiff) {
@@ -14,9 +15,10 @@ public struct KotoDiffReview: Sendable, Equatable {
             branch = summary.branch
             base = summary.baseRef
             scope = switch target.scope {
-            case .staged: "staged"
-            case .unstaged: "unstaged"
-            default: "all"
+            case .staged: .staged
+            case .unstaged: .unstaged
+            case .all: .all
+            case .unknown(let value): .unknown(value)
             }
             path = file.path
         }
@@ -28,25 +30,32 @@ public struct KotoDiffReview: Sendable, Equatable {
     public mutating func toggle(_ path: String, in summary: KotoSessionDiffSummaryResult, target: KotoWorkbenchDiff) {
         guard let file = target.files(in: summary).first(where: { $0.path == path }) else { return }
         let key = Key(file, summary, target)
-        let version = file.version(for: target.scope)
+        guard let version = file.version(for: target.scope) else { return }
         versions[key] = versions[key] == version ? nil : version
     }
 
     public func progress(in summary: KotoSessionDiffSummaryResult, target: KotoWorkbenchDiff) -> KotoReviewProgress {
         let files = target.files(in: summary)
-        let reviewed = files.compactMap { file in
-            versions[Key(file, summary, target)] == file.version(for: target.scope) ? file.path : nil
+        var reviewed: Set<String> = []
+        var remaining: [KotoGitDiffFileSummary] = []
+        for file in files {
+            if let version = file.version(for: target.scope), versions[Key(file, summary, target)] == version {
+                reviewed.insert(file.path)
+            } else {
+                remaining.append(file)
+            }
         }
-        return KotoReviewProgress(files: files, reviewed: Set(reviewed))
+        return KotoReviewProgress(files: files, reviewed: reviewed, remaining: remaining)
     }
 }
 
-private extension KotoGitDiffFileSummary {
-    func version(for scope: KotoGitFileScope) -> String {
+extension KotoGitDiffFileSummary {
+    func version(for scope: KotoGitFileScope) -> String? {
         switch scope {
-        case .staged: stagedHash ?? diffHash
-        case .unstaged: unstagedHash ?? diffHash
-        default: diffHash
+        case .staged: stagedHash
+        case .unstaged: unstagedHash
+        case .all: diffHash
+        case .unknown: nil
         }
     }
 }
@@ -54,7 +63,7 @@ private extension KotoGitDiffFileSummary {
 public struct KotoReviewProgress: Sendable {
     public let files: [KotoGitDiffFileSummary]
     public let reviewed: Set<String>
-    public var remaining: [KotoGitDiffFileSummary] { files.filter { !reviewed.contains($0.path) } }
+    public let remaining: [KotoGitDiffFileSummary]
 
     public func jump(from path: String?, backwards: Bool) -> String? {
         let start = files.firstIndex { $0.path == path } ?? (backwards ? 0 : -1)

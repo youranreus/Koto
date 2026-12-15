@@ -133,7 +133,7 @@ function countDiffStats(patch: string): {
 
 function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
   const tokens = stdout.split("\0");
-  const entries: ParsedStatusEntry[] = [];
+  const entries = new Map<string, ParsedStatusEntry>();
 
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
@@ -177,7 +177,19 @@ function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
       status = "renamed";
     }
 
-    entries.push({
+    // Git emits both "D  path" and "?? path" after removing a file from
+    // the index and recreating it. A review row represents the whole path.
+    if (entries.has(path)) {
+      entries.set(path, {
+        path,
+        status: "modified",
+        staged: true,
+        unstaged: true,
+        untracked: true,
+      });
+      continue;
+    }
+    entries.set(path, {
       path,
       ...(previousPath !== undefined ? { previousPath } : {}),
       staged,
@@ -187,8 +199,7 @@ function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
     });
   }
 
-  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return entries;
+  return [...entries.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 function truncatePatchUtf8(
@@ -425,10 +436,10 @@ export class GitDiffManager {
     });
     const candidates = [
       primary,
+      registered && `refs/heads/${registered}`,
       `refs/heads/${configured.stdout.trim()}`,
       "refs/heads/main",
       "refs/heads/master",
-      `refs/heads/${registered}`,
     ];
     const baseRef =
       requested ??
@@ -502,6 +513,19 @@ export class GitDiffManager {
         ])
       ).stdout;
     } else if (entry.untracked) {
+      if (entry.staged && scope !== "unstaged") {
+        rawPatch = (
+          await this.runGit(repoRoot, [
+            "--literal-pathspecs",
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-color",
+            "--",
+            entry.path,
+          ])
+        ).stdout;
+      }
       if (scope !== "staged") {
         // `git diff --no-index` exits 1 when differences exist, 0 when identical
         const diffRes = await this.runGit(
@@ -509,7 +533,7 @@ export class GitDiffManager {
           ["diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", entry.path],
           { allowExitCodes: [0, 1] },
         );
-        rawPatch = diffRes.stdout;
+        rawPatch += diffRes.stdout;
       }
     } else if (scope === "staged") {
       const args = ["diff", "--cached", "--no-ext-diff", "--no-color", "--", entry.path];
@@ -564,10 +588,11 @@ export class GitDiffManager {
     };
   }
 
-  async getSessionDiffSummary(
-    sessionId: string,
-    options?: SessionDiffSummaryParams,
-  ): Promise<SessionDiffSummaryResult> {
+  async getSessionDiffSummary({
+    sessionId,
+    compare,
+    baseRef,
+  }: SessionDiffSummaryParams): Promise<SessionDiffSummaryResult> {
     const { cwd } = this.resolveSessionWorkingDirectory(sessionId);
     const repo = await this.inspectRepo(cwd);
     const generatedAt = new Date().toISOString();
@@ -588,8 +613,8 @@ export class GitDiffManager {
     }
 
     const comparison =
-      options?.compare || options?.baseRef
-        ? await this.compareBranches(sessionId, repo.repoRoot, options.baseRef)
+      compare || baseRef
+        ? await this.compareBranches(sessionId, repo.repoRoot, baseRef)
         : undefined;
     const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
 
@@ -897,7 +922,7 @@ export class GitDiffManager {
       }
     }
 
-    const summary = await this.getSessionDiffSummary(params.sessionId);
+    const summary = await this.getSessionDiffSummary({ sessionId: params.sessionId });
 
     // Emit compact session.diff.updated event (ONLY file summaries + diffHash, NEVER raw patch bytes)
     const eventFrame = await this.emitDiffUpdatedEvent(params.sessionId, summary, clientActionId);
@@ -1093,7 +1118,9 @@ export class GitDiffManager {
 
       if (!remoteName) {
         // Still update diff summary so client sees the committed state
-        const summaryAfterCommit = await this.getSessionDiffSummary(params.sessionId);
+        const summaryAfterCommit = await this.getSessionDiffSummary({
+          sessionId: params.sessionId,
+        });
         await this.emitDiffUpdatedEvent(params.sessionId, summaryAfterCommit, clientActionId);
         throw new KotoTransportError(
           createKotoError(
@@ -1123,7 +1150,9 @@ export class GitDiffManager {
         allowExitCodes: [0, 1, 128],
       });
       if (pushRes.exitCode !== 0) {
-        const summaryAfterCommit = await this.getSessionDiffSummary(params.sessionId);
+        const summaryAfterCommit = await this.getSessionDiffSummary({
+          sessionId: params.sessionId,
+        });
         await this.emitDiffUpdatedEvent(params.sessionId, summaryAfterCommit, clientActionId);
         const rawErr = (pushRes.stderr || pushRes.stdout).trim();
         const isRejected = /rejected|non-fast-forward|fetch first|failed to push some refs/i.test(
@@ -1155,7 +1184,7 @@ export class GitDiffManager {
       }
     }
 
-    const summary = await this.getSessionDiffSummary(params.sessionId);
+    const summary = await this.getSessionDiffSummary({ sessionId: params.sessionId });
     const eventFrame = await this.emitDiffUpdatedEvent(params.sessionId, summary, clientActionId);
 
     const result = sessionGitCommitPushResultSchema.parse({
@@ -1241,7 +1270,7 @@ export class GitDiffManager {
       this.onMachineEvent?.(updated.machineEvent);
     }
 
-    const summary = await this.getSessionDiffSummary(params.sessionId);
+    const summary = await this.getSessionDiffSummary({ sessionId: params.sessionId });
     const sessionEvent = await this.emitDiffUpdatedEvent(params.sessionId, summary, clientActionId);
 
     const result = sessionGitCheckoutResultSchema.parse({

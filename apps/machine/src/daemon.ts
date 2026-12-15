@@ -2940,10 +2940,7 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          return (await this.gitDiff.getSessionDiffSummary(
-            parsed.data.sessionId,
-            parsed.data,
-          )) as unknown as JsonObject;
+          return (await this.gitDiff.getSessionDiffSummary(parsed.data)) as unknown as JsonObject;
         }
 
         case "session.diff.patch": {

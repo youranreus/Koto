@@ -136,6 +136,88 @@ describe("koto-machine git diff & file-level actions integration", () => {
     };
   }
 
+  async function createReviewSession(
+    mux: Awaited<ReturnType<typeof startDaemonAndConnect>>["mux"],
+    repo: string,
+    checkout?: string,
+  ) {
+    const { project } = (await mux.request(
+      "project.register",
+      { rootPath: repo, name: "review" },
+      { clientActionId: randomUUID() },
+    )) as { project: { projectId: string } };
+    if (checkout) runGit(repo, ["checkout", "-qb", checkout]);
+    const { session } = (await mux.request(
+      "session.create",
+      { projectId: project.projectId, harnessId: "antigravity", title: "Feature" },
+      { clientActionId: randomUUID() },
+    )) as { session: { sessionId: string } };
+    return session.sessionId;
+  }
+
+  it("prefers the registered trunk over main without a remote HEAD", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-trunk-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    runGit(repo, ["checkout", "-qb", "trunk"]);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo, "feature");
+      const review = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId, compare: true }),
+      );
+      expect(review.baseRef).toBe("refs/heads/trunk");
+      expect(review.branch).toBe("feature");
+    } finally {
+      await close();
+    }
+  });
+
+  it("reviews a staged deletion and a replacement at the same path as one file with two versions", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-replaced-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const path = "README.md";
+      runGit(repo, ["rm", path]);
+      writeFileSync(join(repo, path), "replacement\n");
+      const summary = async () =>
+        sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+      const patch = async (scope: string) =>
+        sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", { sessionId, path, scope }),
+        );
+      const initial = await summary();
+      expect(initial.files).toHaveLength(1);
+      expect(initial.files[0]).toMatchObject({ path, staged: true, unstaged: true });
+      const staged = await patch("staged");
+      const unstaged = await patch("unstaged");
+      const all = await patch("all");
+      expect(staged.patch).toContain("-# Koto Repo");
+      expect(staged.patch).not.toContain("+replacement");
+      expect(unstaged.patch).toContain("+replacement");
+      expect(unstaged.patch).not.toContain("-# Koto Repo");
+      expect(all.patch).toContain("-# Koto Repo");
+      expect(all.patch).toContain("+replacement");
+      expect(initial.files[0]).toMatchObject({
+        diffHash: all.diffHash,
+        stagedHash: staged.diffHash,
+        unstagedHash: unstaged.diffHash,
+      });
+      writeFileSync(join(repo, path), "changed again\n");
+      const updated = (await summary()).files[0];
+      expect(updated?.stagedHash).toBe(staged.diffHash);
+      expect(updated?.unstagedHash).not.toBe(unstaged.diffHash);
+      expect(updated?.diffHash).not.toBe(all.diffHash);
+    } finally {
+      await close();
+    }
+  });
+
   it("compares committed changes with the remote default or a selected baseline without touching the index", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-branch-review-"));
     tempDirs.push(root);
@@ -151,17 +233,7 @@ describe("koto-machine git diff & file-level actions integration", () => {
     writeFileSync(join(repo, "README.md"), "local\n");
     const { mux, close } = await startDaemonAndConnect(join(root, "home"));
     try {
-      const { project } = (await mux.request(
-        "project.register",
-        { rootPath: repo, name: "review" },
-        { clientActionId: randomUUID() },
-      )) as { project: { projectId: string } };
-      const { session } = (await mux.request(
-        "session.create",
-        { projectId: project.projectId, harnessId: "antigravity", title: "Review" },
-        { clientActionId: randomUUID() },
-      )) as { session: { sessionId: string } };
-      const sessionId = session.sessionId;
+      const sessionId = await createReviewSession(mux, repo);
       const summary = async (compare = false, baseRef?: string) =>
         sessionDiffSummaryResultSchema.parse(
           await mux.request("session.diff.summary", {
