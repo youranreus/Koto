@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DesktopBridge, Snapshot } from "./access.ts";
 
@@ -19,9 +19,11 @@ const label = {
 
 function Status() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>();
-  useEffect(() => {
+  const refresh = useCallback(() => {
+    setSnapshot(undefined);
     void window.koto.readStatus().then(setSnapshot, () => setSnapshot(null));
   }, []);
+  useEffect(refresh, [refresh]);
   return (
     <>
       <h1>本机状态</h1>
@@ -37,8 +39,11 @@ function Status() {
           <dd>{snapshot.browserCount ? `已找到 ${snapshot.browserCount} 个` : "系统默认"}</dd>
         </dl>
       ) : (
-        <p>{snapshot === null ? "无法读取本机状态，请重新打开窗口" : "正在检查…"}</p>
+        <p>{snapshot === null ? "无法读取本机状态，请重试" : "正在检查…"}</p>
       )}
+      <button type="button" disabled={snapshot === undefined} onClick={refresh}>
+        重新检查
+      </button>
     </>
   );
 }

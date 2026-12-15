@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, ipcMain } = require("electron");
 
 app.setPath("appData", process.argv[2]);
 app.setPath("sessionData", process.argv[2]);
@@ -67,6 +67,34 @@ app.once("browser-window-created", (_event, window) => {
       ]`),
         ["本机后台服务", "tabular-nums"],
       );
+      // Replay only after testing real IPC. No fixture or override ships in the ASAR.
+      const readings = ["requiresApproval", "enabled"];
+      ipcMain.removeHandler("desktop:status");
+      ipcMain.handle("desktop:status", () => ({
+        service: readings.shift(),
+        automation: "unknown",
+        disk: "granted",
+        browserCount: 2,
+      }));
+      for (const service of ["等待批准", "已启用"]) {
+        const displayed = await content.executeJavaScript(`(async()=>{
+          const button = document.querySelector("button");
+          if (!button || button.textContent !== "重新检查") return null;
+          const done = new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+              if (!button.disabled) {
+                observer.disconnect();
+                resolve(Array.from(document.querySelectorAll("dd"), item => item.textContent));
+              }
+            });
+            observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+          });
+          button.click();
+          return done;
+        })()`);
+        assert.deepEqual(displayed, [service, "已允许", "未确定", "已找到 2 个"]);
+      }
+      assert.equal(readings.length, 0);
       const notified = once(app, "second-instance");
       const second = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit" });
       const [[code]] = await Promise.all([once(second, "exit"), notified]);

@@ -37,3 +37,17 @@ dd {
 dl > :nth-child(n + 3) {
   border-top: 1px solid var(--koto-border-tertiary);
 }
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--koto-bg-pane);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-md);
+}
+button:enabled {
+  cursor: pointer;
+}
+button:disabled {
+  color: var(--koto-text-secondary);
+}
