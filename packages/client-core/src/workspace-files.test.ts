@@ -85,3 +85,22 @@ test("a changed, incomplete, reordered or interrupted range cannot produce a doc
   await expect(cancelled.read("notes.md", { signal: abort.signal })).rejects.toThrow();
   expect(offsets).toEqual([0]);
 });
+
+test("external opens recheck permission and the displayed revision with one bounded request", async () => {
+  const offsets: number[] = [];
+  const workspace = files(Buffer.alloc(PROJECT_FILE_CHUNK_BYTES + 1), (offset) => {
+    offsets.push(offset);
+    return {};
+  });
+  await workspace.verify("src/file.ts", "a");
+  expect(offsets).toEqual([0]);
+  await expect(workspace.verify("src/file.ts", "old")).rejects.toThrow();
+  await expect(
+    files(sample, () => ({ sessionId: "other" })).verify("src/file.ts", "a"),
+  ).rejects.toThrow();
+  await expect(
+    files(sample, () => {
+      throw Error("denied");
+    }).verify("src/file.ts", "a"),
+  ).rejects.toThrow("denied");
+});

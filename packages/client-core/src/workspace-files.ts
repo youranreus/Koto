@@ -65,6 +65,7 @@ function document(path: string, revision: string, bytes: Buffer): WorkspaceDocum
 }
 
 export interface WorkspaceFiles {
+  verify(path: string, revision: string): Promise<void>;
   list(path?: string): Promise<ProjectDirectoryListResult>;
   search(query: string, mode: "name" | "text", signal?: AbortSignal): Promise<ProjectSearchResult>;
   read(
@@ -89,7 +90,31 @@ export function workspaceFiles(
     )
       throw Error("wrong_workspace");
   }
+  async function chunk(path: string, offset: number, revision?: string) {
+    assertCurrent();
+    const result = projectFileChunkResultSchema.parse(
+      await connection.request("project.file.chunk", {
+        ...scope,
+        path,
+        offset,
+        ...(revision ? { revision } : {}),
+      }),
+    );
+
+    check(result);
+    if (
+      result.path !== path ||
+      result.offset !== offset ||
+      (revision !== undefined && revision !== result.revision)
+    )
+      throw Error("wrong_file_version");
+    return result;
+  }
   return {
+    async verify(path, revision) {
+      if (!validPath(path) || !revision) throw Error("invalid_path");
+      await chunk(path, 0, revision);
+    },
     async list(path = ".") {
       assertCurrent();
       if (path !== "." && !validPath(path)) throw Error("invalid_path");
@@ -142,27 +167,12 @@ export function workspaceFiles(
       let offset = 0;
       let size: number | undefined;
       do {
-        assertCurrent();
         options.signal?.throwIfAborted();
-        const result = projectFileChunkResultSchema.parse(
-          await connection.request("project.file.chunk", {
-            ...scope,
-            path,
-            offset,
-            ...(revision ? { revision } : {}),
-          }),
-        );
+        const result = await chunk(path, offset, revision);
         options.signal?.throwIfAborted();
-        check(result);
         size ??= result.size;
         revision ??= result.revision;
-        if (
-          result.path !== path ||
-          result.offset !== offset ||
-          result.revision !== revision ||
-          result.size !== size
-        )
-          throw Error("wrong_file_version");
+        if (result.size !== size) throw Error("wrong_file_version");
         const bytes = Buffer.from(result.data, "base64");
         if (
           bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - offset) ||
