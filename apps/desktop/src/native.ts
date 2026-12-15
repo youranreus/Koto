@@ -1,8 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+
+import { promisify } from "node:util";
+import signature from "../native/signature.json" with { type: "json" };
 
 type Service = "enabled" | "requiresApproval" | "notRegistered" | "notFound" | "unknown";
 type Permission = "granted" | "denied" | "unknown";
@@ -60,6 +63,16 @@ export function registerForTest(
   return adapter.register() ? adapter.service() : "failed";
 }
 
+// launchctl getenv writes no bytes for an absent value and a trailing newline
+// for a defined value. Machine uses even empty or whitespace overrides.
+export function registrationEnvironmentMatches(
+  homedir: string,
+  read: (key: "HOME" | "KOTO_HOME") => string | undefined,
+): boolean {
+  const home = read("HOME");
+  return (home === "" || home === `${homedir}\n`) && read("KOTO_HOME") === "";
+}
+
 // P1 only accepts an untouched default Machine home. Even a stale descriptor or
 // an empty directory blocks the probe. No attempt to repair, stop or adopt.
 function freshAccount(): boolean {
@@ -68,51 +81,92 @@ function freshAccount(): boolean {
   if (lstatSync(join(homedir, ".koto"), { throwIfNoEntry: false })) return false;
   const launchctl = (...args: string[]) =>
     spawnSync("/bin/launchctl", args, { encoding: "utf8", timeout: 3000 });
-  const override = launchctl("getenv", "KOTO_HOME");
-  if (override.status !== 0 || override.stdout.trim()) return false;
+  if (
+    !registrationEnvironmentMatches(homedir, (key) => {
+      const result = launchctl("getenv", key);
+      return result.status === 0 && !result.stderr ? result.stdout : undefined;
+    })
+  )
+    return false;
   const service = launchctl("print", `gui/${uid}/dev.koto.machine`);
   return (
     service.status === 113 && service.stderr.includes('Could not find service "dev.koto.machine"')
   );
 }
 
+function verifyInstallation(isPackaged: boolean) {
+  if (!isPackaged || process.execPath !== "/Applications/KotoMac.app/Contents/MacOS/KotoMac")
+    return "wrong-install";
+  const verified = spawnSync(
+    "/usr/bin/codesign",
+    ["--verify", "--deep", "--strict", `-R=${signature.requirement}`, "/Applications/KotoMac.app"],
+    { timeout: 30000 },
+  );
+  if (verified.status !== 0) return "invalid-signature";
+  for (const path of ["bin/node", "koto-machine-launcher", "app/apps/machine/src/cli.ts"]) {
+    accessSync(
+      join(process.resourcesPath, "koto-machine", path),
+      path.endsWith(".ts") ? constants.R_OK : constants.X_OK,
+    );
+  }
+  return "verified";
+}
+
+export async function requestAutomationForTest(
+  eligible: () => boolean,
+  confirm: () => boolean,
+  request: () => Promise<unknown>,
+) {
+  try {
+    if (!eligible() || !confirm() || !eligible()) return "blocked";
+    await request();
+    return "granted";
+  } catch {
+    return "unknown";
+  }
+}
+
+function confirmProbe(dialog: Electron.Dialog, automation: boolean): boolean {
+  return (
+    dialog.showMessageBoxSync({
+      type: "warning",
+      buttons: ["取消", automation ? "请求授权" : "注册并启动"],
+      defaultId: 0,
+      cancelId: 0,
+      message: automation
+        ? "在隔离测试账户中请求控制终端的权限？"
+        : "在隔离测试账户中启动本机后台服务？",
+      detail: automation
+        ? "Koto 将查询终端窗口数量以触发系统授权。请勿在日常使用的账户中继续。"
+        : "服务将在登录时启动，退出 Koto 后仍会运行。请勿在日常使用的账户中继续。",
+    }) === 1
+  );
+}
+
 export function runRegistrationProbe(): void {
-  if (!process.argv.includes("--koto-test-register")) return;
+  const automation = process.argv.includes("--koto-test-automation");
+  if (automation === process.argv.includes("--koto-test-register")) return;
   const result = probe(() => {
     const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
-    if (!app.isPackaged || process.execPath !== "/Applications/KotoMac.app/Contents/MacOS/KotoMac")
-      return "wrong-install";
-    const signature = spawnSync(
-      "/usr/bin/codesign",
-      [
-        "--verify",
-        "--deep",
-        "--strict",
-        '-R=anchor apple generic and identifier "dev.koto.mac" and certificate leaf[subject.OU] = "UT6A2M8G3J" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
-        "/Applications/KotoMac.app",
-      ],
-      { timeout: 30000 },
-    );
-    if (signature.status !== 0) return "invalid-signature";
-    for (const path of ["bin/node", "koto-machine-launcher", "app/apps/machine/src/cli.ts"]) {
-      accessSync(
-        join(process.resourcesPath, "koto-machine", path),
-        path.endsWith(".ts") ? constants.R_OK : constants.X_OK,
-      );
-    }
-    return registerForTest(
-      load(),
-      freshAccount,
+    const installation = verifyInstallation(app.isPackaged);
+    if (installation !== "verified") return installation;
+    const adapter = load();
+    const confirm = () => confirmProbe(dialog, automation);
+    if (!automation) return registerForTest(adapter, freshAccount, confirm);
+    // Only this explicit Main-only intent sends an Apple event. No commands,
+    // arguments or data from the renderer can reach the fixed read-only script.
+    return requestAutomationForTest(
+      () => adapter.service() === "notRegistered" && freshAccount(),
+      confirm,
       () =>
-        dialog.showMessageBoxSync({
-          type: "warning",
-          buttons: ["取消", "注册并启动"],
-          defaultId: 0,
-          cancelId: 0,
-          message: "在隔离测试账户中启动本机后台服务？",
-          detail: "服务将在登录时启动，退出 Koto 后仍会运行。请勿在日常使用的账户中继续。",
-        }) === 1,
+        promisify(execFile)(
+          "/usr/bin/osascript",
+          ["-e", 'tell application id "com.apple.Terminal" to count windows'],
+          { timeout: 60000, env: { PATH: "/usr/bin:/bin" } },
+        ),
     );
   }, "failed");
-  console.info("Koto registration probe", result);
+  void Promise.resolve(result).then((status) =>
+    console.info(automation ? "Koto automation probe" : "Koto registration probe", status),
+  );
 }

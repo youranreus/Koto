@@ -1,0 +1,3 @@
+{
+  "requirement": "anchor apple generic and identifier \"dev.koto.mac\" and certificate leaf[subject.OU] = \"UT6A2M8G3J\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+}

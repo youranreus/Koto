@@ -53,8 +53,10 @@ for helper in "$frameworks"/*.app; do
 done
 sign --entitlements "$apple/Desktop.entitlements" "$app"
 
+requirement="$(plutil -extract requirement raw "$desktop/native/signature.json")"
+[[ -n "$requirement" ]]
 codesign --verify --deep --strict --verbose=2 \
-  -R='anchor apple generic and identifier "dev.koto.mac" and certificate leaf[subject.OU] = "UT6A2M8G3J" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
+  -R="$requirement" "$app"
 for item in "$app" "$frameworks"/*.app "$frameworks"/*.framework "$resources/koto-native.node" \
             "$machine/bin/node" "$machine/koto-machine-launcher"; do
   codesign --verify --strict "$item"
