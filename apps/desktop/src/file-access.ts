@@ -15,6 +15,25 @@ export type FileDocument = { path: string; revision: string; byteLength: number 
   | { kind: "text"; text: string }
   | { kind: "image" | "pdf"; mime: string; url: string }
 );
+export type SourceHandle = {
+  kind: "utf8";
+  path: string;
+  url: string;
+  revision: string;
+  byteLength: number;
+};
+export async function decodeSource(
+  handle: SourceHandle,
+  response: Response,
+): Promise<FileDocument> {
+  if (!response.ok || response.headers.get("Content-Type") !== "text/plain; charset=utf-8")
+    throw Error();
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength !== handle.byteLength) throw Error();
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const { path, revision, byteLength } = handle;
+  return { kind: "text", text, path, revision, byteLength };
+}
 export type FileResult =
   | { kind: "list"; entries: Awaited<ReturnType<WorkspaceFiles["list"]>>["entries"] }
   | {
@@ -22,7 +41,7 @@ export type FileResult =
       matches: Awaited<ReturnType<WorkspaceFiles["search"]>>["matches"];
       truncated: boolean;
     }
-  | { kind: "read"; document: FileDocument }
+  | { kind: "read"; document: FileDocument | SourceHandle }
   | { kind: "error"; message: string };
 export type FileBridge = (input: FileRequest) => Promise<FileResult>;
 

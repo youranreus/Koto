@@ -154,6 +154,8 @@ export class DesktopWorkspace {
   }
   close() {
     this.closed = true;
+    this.readController?.abort();
+    this.searchController?.abort();
     this.assistant?.close();
     this.assistant = undefined;
     clearTimeout(this.localTimer);
@@ -423,6 +425,7 @@ export class DesktopWorkspace {
   }
   readonly previews = new PreviewStore();
   private searchController?: AbortController;
+  private readController?: AbortController;
   async files(input: FileRequest): Promise<FileResult> {
     const active = this.active;
     const current = () => {
@@ -450,11 +453,22 @@ export class DesktopWorkspace {
         if (!current() || job.signal.aborted || result.cancelled) throw new StatusDenied();
         return { kind: "search", matches: result.matches, truncated: result.truncated };
       }
-      const doc = await client.read(input.path, input.revision ? { revision: input.revision } : {});
-      if (!current()) throw new StatusDenied();
+      this.readController?.abort();
+      const job = new AbortController();
+      this.readController = job;
+      const doc = await client.read(input.path, {
+        signal: job.signal,
+        ...(input.revision ? { revision: input.revision } : {}),
+      });
+      if (!current() || job.signal.aborted) throw new StatusDenied();
       return {
         kind: "read",
-        document: doc.kind === "text" ? doc : this.previews.publish(doc, current),
+        document:
+          doc.kind !== "text"
+            ? this.previews.publish(doc, current)
+            : doc.byteLength > 256 * 1024
+              ? this.previews.publishText(doc, current)
+              : doc,
       };
     } catch (error) {
       if (!current() || error instanceof StatusDenied) throw new StatusDenied();

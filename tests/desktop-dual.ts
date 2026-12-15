@@ -1,4 +1,5 @@
 // Run with Node 26 on macOS. The outer watchdog owns this entire temporary process group.
+
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -24,6 +25,7 @@ import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer, setDefaultCACertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
+import { samplePdf } from "../apps/desktop/browser/sample-pdf.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
@@ -143,6 +145,8 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
   const repo = join(home, label, "project");
   mkdirSync(repo, { recursive: true });
   writeFileSync(join(repo, "same.txt"), label);
+  writeFileSync(join(repo, "sample.pdf"), samplePdf());
+  writeFileSync(join(repo, "large.txt"), "x".repeat(2200000) + label);
   writeFileSync(
     join(repo, "image.png"),
     Buffer.from(

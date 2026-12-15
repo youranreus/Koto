@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
+import { samplePdf } from "./sample-pdf.ts";
 
 test.beforeEach(async ({ page }, info) => {
   const sample = info.title.split(" ")[0];
@@ -87,24 +88,6 @@ test("markdown previews contain no external images or active links", async ({ pa
   await page.getByRole("button", { name: "源码" }).click();
   await expect(page.getByLabel("只读源码")).toBeVisible();
 });
-function samplePdf() {
-  const draw = "1 0 0 rg 0 0 100 100 re f";
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R /Annots [6 0 R] >>",
-    `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`,
-    "<< /Type /Action /S /JavaScript /JS (app.alert\\(1\\)) >>",
-    "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /A << /S /URI /URI (https://example.invalid) >> >>",
-  ];
-  let pdf = "%PDF-1.6\n";
-  let xref = "xref\n0 7\n0000000000 65535 f \n";
-  for (const [i, body] of objects.entries()) {
-    xref += `${String(pdf.length).padStart(10, "0")} 00000 n \n`;
-    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
-  }
-  return `${pdf}${xref}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
-}
 test("pdf paints a static page without actions or links", async ({ page }) => {
   const canvas = page.locator("canvas");
   await expect(canvas).toBeVisible();

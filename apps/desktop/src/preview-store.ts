@@ -15,15 +15,27 @@ export class PreviewStore {
   ) {
     if (!/^(application\/pdf|image\/(png|jpeg|gif|webp|heic|heif|avif|bmp|tiff))$/.test(doc.mime))
       throw Error("invalid_preview");
+    const url = this.store(Buffer.from(base64, "base64"), doc.mime, current);
+    return { ...doc, url };
+  }
+  publishText(
+    { text, ...doc }: Extract<WorkspaceDocument, { kind: "text" }>,
+    current: () => boolean,
+  ) {
+    const url = this.store(Buffer.from(text), "text/plain; charset=utf-8", current);
+    return { ...doc, kind: "utf8" as const, url };
+  }
+  private store(bytes: Buffer<ArrayBuffer>, mime: string, current: () => boolean) {
     const url = `koto-preview://document/${randomUUID()}`;
-    this.documents.set(url, { bytes: Buffer.from(base64, "base64"), mime: doc.mime, current });
+    this.documents.set(url, { bytes, mime, current });
     setTimeout(() => this.documents.delete(url), 120000).unref();
     while (this.documents.size > 4) this.documents.delete(this.documents.keys().next().value ?? "");
-    return { ...doc, url };
+    return url;
   }
   serve({ url, method }: Request) {
     const entry = this.documents.get(url);
     if (!entry || method !== "GET" || !entry.current()) return new Response(null, { status: 403 });
+    if (entry.mime.startsWith("text/")) this.documents.delete(url);
     return new Response(entry.bytes, {
       headers: {
         "Content-Type": entry.mime,

@@ -772,6 +772,8 @@ test("routes files through the session, keeps independent tab history and restor
   await button("前进").click();
   await expect(tabs).toHaveText(["b.ts"]);
   await button("查看源码").click();
+  await expect(page.locator(".cm-scroller")).toHaveCSS("overflow-y", "auto");
+  await expect(page.locator(".cm-line").filter({ hasText: "Change" })).toBeVisible();
   await expect(tabs).toHaveText(["b.ts", "a.ts"]);
   await button("固定页签").click();
   await expect

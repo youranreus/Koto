@@ -8,6 +8,7 @@ import type {
   FileResult,
   FileTarget,
 } from "./file-access.ts";
+import { decodeSource } from "./file-access.ts";
 import { FileIcon } from "./file-icon.tsx";
 import styles from "./file-panel.module.css";
 import { FileReaderPane } from "./file-reader.tsx";
@@ -241,6 +242,7 @@ function DocumentView({
         if (!valid) return;
         if (result.kind !== "read" || result.document.path !== path)
           set(result.kind === "error" ? result.message : failure);
+        else if (result.document.kind === "utf8") set(failure);
         else {
           set(result.document);
           if (original !== result.document.revision) savePosition(result.document.revision);
@@ -297,7 +299,15 @@ export function FilePanel(props: FilePanelProps) {
   const [browse, setBrowse] = useState(false);
   const request: Request = async (action) => {
     try {
-      if (bridge.files) return await bridge.files({ ...target, ...action });
+      if (bridge.files) {
+        const result = await bridge.files({ ...target, ...action });
+        if (result.kind === "read" && result.document.kind === "utf8") {
+          const handle = result.document;
+          const response = await fetch(handle.url, { redirect: "error", credentials: "omit" });
+          return { kind: "read", document: await decodeSource(handle, response) };
+        }
+        return result;
+      }
     } catch {}
     return { kind: "error", message: failure };
   };

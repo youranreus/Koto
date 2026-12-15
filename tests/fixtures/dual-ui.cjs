@@ -160,7 +160,7 @@ async function check(content) {
       return !view.pending && !view.turnActive && !view.composer;
     });
   }
-  async function document(label, stale) {
+  async function verifyWorkspaceFile(label, stale) {
     const view = await read();
     const target = {
       targetKey: view.targetKey,
@@ -173,6 +173,15 @@ async function check(content) {
     await assert.rejects(get("../same.txt"));
     const file = await get("same.txt");
     assert.equal(file.document.text, label);
+    const large = await get("large.txt");
+    assert.equal(large.document.kind, "utf8");
+    assert.equal(large.document.text, undefined);
+    assert.equal(
+      await js(
+        `fetch(${JSON.stringify(large.document.url)}).then(r=>r.text()).then(text=>text.slice(2200000))`,
+      ),
+      label,
+    );
     assert.equal((await get("absent.txt")).kind, "error");
     const image = await get("image.png");
     assert.ok(!image.document.base64);
@@ -184,6 +193,12 @@ async function check(content) {
       "image/png",
       fs.statSync(join(home, label, "project", "image.png")).size,
     ]);
+    await js(`document.querySelector('[aria-label="浏览会话文件"]').click()`);
+    await click("sample.pdf");
+    await until("PDF canvas", () =>
+      js('document.querySelector("canvas")?.getContext("2d").getImageData(2,2,1,1).data[0]===255'),
+    );
+    await click("关闭全部文件");
     return target;
   }
   async function signal(name) {
@@ -324,10 +339,10 @@ async function check(content) {
     assert.equal(machines.filter((m) => m.local).length, 1);
     assert.equal(machines.find((m) => m.local).machineId, direct);
     await send("direct", "alpha", true);
-    const target = await document("direct");
+    const target = await verifyWorkspaceFile("direct");
     await switchTo(other);
     await restored("");
-    await document("other", target);
+    await verifyWorkspaceFile("other", target);
     await signal("offline");
     await until("disconnect", async () => !(await read()).connected);
     await tryBlocked(other, "offline");

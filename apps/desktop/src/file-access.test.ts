@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fileLocation, parseFileRequest } from "./file-access.ts";
+import { decodeSource, fileLocation, parseFileRequest } from "./file-access.ts";
 import { PreviewStore } from "./preview-store.ts";
 
 const target = { sessionId: "session", scope: "a".repeat(64), targetKey: "device" };
@@ -56,4 +56,23 @@ it("serves only short lived document handles, never paths or bytes authorized fo
   expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2]);
   active = false;
   expect(read().status).toBe(403);
+});
+it("keeps large UTF-8 bytes off IPC and rejects partial transfer before displaying a file", async () => {
+  const store = new PreviewStore();
+  const text = `\uFEFFKoto\r\n${"文件".repeat(400000)}`;
+  const doc = store.publishText(
+    { kind: "text", text, path: "report.md", revision: "1", byteLength: Buffer.byteLength(text) },
+    () => true,
+  );
+  expect(JSON.stringify(doc).length).toBeLessThan(256);
+  const response = store.serve(new Request(doc.url));
+  expect(await decodeSource(doc, response)).toEqual({
+    path: "report.md",
+    revision: "1",
+    byteLength: doc.byteLength,
+    text,
+    kind: "text",
+  });
+  const truncated = new Response("Koto", { headers: response.headers });
+  await expect(decodeSource(doc, truncated)).rejects.toThrow();
 });
