@@ -1,0 +1,41 @@
+.stack,
+.card {
+  display: grid;
+  gap: var(--koto-spacing-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card {
+  padding: var(--koto-spacing-md);
+  border-radius: var(--koto-radius-lg);
+  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
+  background: var(--koto-bg-pane);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--koto-spacing-sm);
+  min-width: 0;
+}
+.detail {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.warning {
+  color: var(--koto-status-attention-text);
+}
+.error {
+  color: var(--koto-status-danger-text);
+}
+.scroll {
+  max-height: 36vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.stack details > summary {
+  cursor: pointer;
+}
