@@ -80,7 +80,7 @@ export function emulator(
   let shown = false;
   let timer: number | undefined;
   function measure() {
-    if (!node.clientHeight || !node.clientWidth || current.status !== "live") return;
+    if (!shown || !node.clientHeight || !node.clientWidth || current.status !== "live") return;
     const size = fit.proposeDimensions();
     if (!size) return;
     const cols = Math.min(1000, size.cols),

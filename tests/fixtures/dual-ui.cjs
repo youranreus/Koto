@@ -163,6 +163,17 @@ async function check(content) {
     await until("removed expired", async () => (await read()).terminals?.items.length === 2);
     menu.click();
     await until("collapsed", async () => (await read()).terminals.collapsed);
+    // A resize observed while visible may arrive after the menu has collapsed the drawer.
+    const before = (await read()).terminals;
+    const staleResize = { ...target, kind: "resize", id: before.activeId, cols: 73, rows: 20 };
+    await js(`window.koto.terminal(${JSON.stringify(staleResize)})`);
+    assert.deepEqual((await read()).terminals, before);
+    console.warn("Checking two deliberate resize denials for foreign session and unknown tab");
+    for (const wrong of [{ sessionId: "other" }, { id: "other" }]) {
+      await assert.rejects(
+        js(`window.koto.terminal(${JSON.stringify({ ...staleResize, ...wrong })})`),
+      );
+    }
     assert.deepEqual(
       (await read()).terminals.items.map((item) => item.pid),
       pids,

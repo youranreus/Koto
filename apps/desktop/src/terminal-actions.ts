@@ -69,11 +69,18 @@ export async function terminalAction(
       if (!current()) throw Error("obsolete");
       await term.open(sid, size);
       return;
-    case "resize":
+    case "resize": {
+      // The menu can collapse or switch a drawer before its last measured size
+      // crosses IPC. Ignore that measurement only for a known tab on this target.
+      const item = panel.items.find((item) => item.id === r.id);
+      if (!item) throw Error("wrong_terminal");
+      if (panel.collapsed || panel.activeId !== r.id || item.status !== "live") return;
+      await term.resize(sid, r.id, r.cols, r.rows);
+      return;
+    }
     case "input":
       if (panel.collapsed || panel.activeId !== r.id) throw Error("inactive");
-      if (r.kind === "resize") await term.resize(sid, r.id, r.cols, r.rows);
-      else await term.input(sid, r.id, Buffer.from(r.data, r.binary ? "latin1" : "utf8"));
+      await term.input(sid, r.id, Buffer.from(r.data, r.binary ? "latin1" : "utf8"));
       return;
     case "custom":
       await term.open(sid, { ...size, runCommand: runCommand(r.action) });
