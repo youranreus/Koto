@@ -62,7 +62,8 @@ export function WorkspaceTabs({
   const openPreview = preview && !pinned.includes(preview) ? preview : null;
   const active = openPreview ?? selected ?? pinned[0] ?? staticPages[0]?.id;
   const [temporary, setTemporary] = useState<FileTab>();
-  const [browser, setBrowser] = useState(newBrowser);
+  const fileTree = layout.fileTree ?? { pane: { mode: "collapsed", size: 160 }, expanded: [] };
+  const [browser, setBrowser] = useState({ ...newBrowser, expanded: fileTree.expanded });
   const files = layout.files ?? [];
   const right =
     layout.right.mode === "collapsed" ? { ...layout.right, mode: "split" as const } : layout.right;
@@ -89,15 +90,18 @@ export function WorkspaceTabs({
     const command = commands.pageRequest;
     if (!command) return;
     if (command.scope === view.workbench?.scope) {
+      let nextLayout = layout;
       if (command.location?.path.endsWith("/")) {
         const parts = command.location.path.slice(0, -1).split("/");
         const ancestors = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+        const expanded = [...new Set([...browser.expanded, ...ancestors])];
+        nextLayout = { ...layout, fileTree: { ...fileTree, expanded } };
         setBrowser({
           ...browser,
           query: "",
           focus: parts.join("/"),
           visit: (browser.visit ?? 0) + 1,
-          expanded: [...new Set([...browser.expanded, ...ancestors])],
+          expanded,
         });
       }
       if (command.location && !command.location.path.endsWith("/"))
@@ -105,14 +109,14 @@ export function WorkspaceTabs({
       else if (command.pin || pinned.includes(command.id)) {
         setPreview(null);
         change({
-          ...layout,
+          ...nextLayout,
           right,
           pinned: pinned.includes(command.id) ? pinned : [...pinned, command.id],
           selected: command.id,
         });
       } else {
         setPreview(command.id);
-        if (right !== layout.right) change({ ...layout, right });
+        if (nextLayout !== layout || right !== layout.right) change({ ...nextLayout, right });
       }
     }
     commands.finishPage();
@@ -158,7 +162,15 @@ export function WorkspaceTabs({
         bridge={bridge}
         remote={view.remote !== false}
         browser={browser}
-        setBrowser={setBrowser}
+        pane={fileTree.pane}
+        setPane={(pane) =>
+          change({ ...layout, fileTree: { ...fileTree, pane } }, pane.mode === fileTree.pane.mode)
+        }
+        setBrowser={(next) => {
+          setBrowser(next);
+          if (next.expanded !== browser.expanded)
+            change({ ...layout, fileTree: { ...fileTree, expanded: next.expanded } });
+        }}
         save={save}
         open={(location, pin) => open(location, pin, tab)}
         append={appendReference}

@@ -1647,3 +1647,109 @@ test("remote setup can switch to local and continue without tools or disk access
   await dialog.getByRole("button", { name: "下一步" }).click();
   await expect(dialog.getByRole("button", { name: "添加项目文件夹" })).toBeVisible();
 });
+
+test("file and change trees keep independent visibility, widths and folders across pages and sessions", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.setViewportSize({ width: 1660, height: 950 });
+  await page.addInitScript(
+    (initial) => {
+      const id = location.hash || "first";
+      const layout = JSON.parse(sessionStorage.getItem(id) ?? "null") ?? initial.workbench?.layout;
+      const workbench = { scope: (id === "first" ? "a" : "b").repeat(64), layout };
+      Object.assign(window, {
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: () => () => {},
+          local: async (input: import("../src/access.ts").Intent) => {
+            if (input.kind === "layout") {
+              workbench.layout = input.layout;
+              sessionStorage.setItem(id, JSON.stringify(input.layout));
+            }
+            return { ...initial, workbench, sessionId: id, revision: ++initial.revision };
+          },
+          files: async ({ kind, path }: { kind: string; path: string }) =>
+            kind === "list"
+              ? {
+                  kind,
+                  entries:
+                    path === "."
+                      ? [{ name: "src", directory: true }]
+                      : [{ name: "a.ts", directory: false }],
+                }
+              : {
+                  kind: "read",
+                  document: { kind: "text", path, text: "hello", byteLength: 5, revision: "r" },
+                },
+          diff: async ({ kind }: { kind: string }) =>
+            kind === "summary"
+              ? {
+                  kind,
+                  reviewId: id,
+                  summary: {
+                    branch: "main",
+                    sessionId: id,
+                    isGitRepository: true,
+                    cwd: "/repo",
+                    files: [
+                      {
+                        path: "src/a.ts",
+                        diffHash: "v1",
+                        additions: 1,
+                        deletions: 0,
+                        unstaged: true,
+                        status: "modified",
+                      },
+                    ],
+                  },
+                }
+              : { kind: "error", message: "未加载" },
+        },
+      });
+    },
+    {
+      ...view,
+      workbench: {
+        scope: "a".repeat(64),
+        layout: { ...defaultLayout(), right: { mode: "split", size: 800 } },
+      },
+    },
+  );
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const tree = page.getByRole("navigation", { name: "变更树" });
+  const divider = (name: string) => page.getByRole("separator", { name, exact: true });
+  await page.goto("https://desktop.invalid/index.html");
+  await button("浏览会话文件").click();
+  await button("打开 src").click();
+  await button("打开 src/a.ts").click({ modifiers: ["Meta"] });
+  await button("浏览文件").click();
+  await divider("文件树").press("ArrowLeft");
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
+  await button("变更审阅").click();
+  await tree.locator("summary").click();
+  await expect(tree.getByText("a.ts")).toBeHidden();
+  await divider("变更树").press("ArrowRight");
+  await button("收起变更树").click();
+  await page.getByRole("tab", { name: "a.ts" }).click();
+  await expect(button("打开 src/a.ts")).toBeVisible();
+  await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
+  await page.goto("https://desktop.invalid/index.html?other#second");
+  await button("浏览会话文件").click();
+  await expect(button("打开 src")).toHaveAttribute("aria-expanded", "false");
+  await button("变更审阅").click();
+  await expect(tree.getByText("a.ts")).toBeVisible();
+  await page.goto("https://desktop.invalid/index.html");
+  await button("变更审阅").click();
+  await expect(tree).toBeHidden();
+  await button("展开变更树").click();
+  await expect(divider("变更树")).toHaveAttribute("aria-valuenow", "150");
+  await expect(tree.locator("summary")).toBeVisible();
+  await expect(tree.getByText("a.ts")).toBeHidden();
+  await page.getByRole("tab", { name: "a.ts" }).click();
+  await expect(button("打开 src/a.ts")).toBeVisible();
+  await button("收起文件树").click();
+  await button("变更审阅").click();
+  await expect(tree.locator("summary")).toBeVisible();
+});

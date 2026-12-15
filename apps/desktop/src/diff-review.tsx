@@ -1,4 +1,4 @@
-import { Button, ChoiceGroup, FileIcon, Icon, Input } from "@koto/design";
+import { Button, ChoiceGroup, FileIcon, Icon, Input, SplitPane } from "@koto/design";
 import {
   type DiffWebLineSelection,
   extractLineSelectionFromFileDiff,
@@ -534,6 +534,8 @@ function tree(
   current: string | undefined,
   reviewed: Set<string>,
   jump: (path: string) => void,
+  folded: Set<string>,
+  toggle: (path: string) => void,
   prefix = "",
 ): ReactNode {
   const folders = new Map<string, GitDiffFileSummary[]>();
@@ -565,12 +567,18 @@ function tree(
   return (
     <>
       {[...folders].map(([name, entries]) => (
-        <details key={name} open>
+        <details
+          key={name}
+          open={!folded.has(prefix + name)}
+          onToggle={(event) => {
+            if (event.currentTarget.open === folded.has(prefix + name)) toggle(prefix + name);
+          }}
+        >
           <summary>
             <Icon name="folder" size="sm" />
             <span>{name}</span>
           </summary>
-          <div>{tree(entries, current, reviewed, jump, `${prefix}${name}/`)}</div>
+          <div>{tree(entries, current, reviewed, jump, folded, toggle, `${prefix}${name}/`)}</div>
         </details>
       ))}
       {leaves}
@@ -582,6 +590,8 @@ const initial: ReviewState = { scope: "all", split: false, pendingOnly: false, r
 export function DiffReview(props: DiffReviewProps) {
   const { summary } = props;
   const [state, setState] = useState(props.state ?? initial);
+  const changeTree = state.changeTree ?? { pane: { mode: "split", size: 160 }, folded: [] };
+  const folded = new Set(changeTree.folded);
   const scope = summary.baseRef ? "all" : state.scope;
   const files = useMemo(
     () => summary.files.filter((f) => scope === "all" || f[scope]),
@@ -735,6 +745,22 @@ export function DiffReview(props: DiffReviewProps) {
             ))}
           </ChoiceGroup.Root>
         )}
+        <Button
+          size="sm"
+          onClick={() =>
+            change({
+              changeTree: {
+                ...changeTree,
+                pane: {
+                  ...changeTree.pane,
+                  mode: changeTree.pane.mode === "split" ? "collapsed" : "split",
+                },
+              },
+            })
+          }
+        >
+          {changeTree.pane.mode === "split" ? "收起变更树" : "展开变更树"}
+        </Button>
         {notice && <span role="status">{notice}</span>}
         <Button size="sm" onClick={() => change({ split: !state.split })}>
           {state.split ? "单栏" : "双栏"}
@@ -782,42 +808,59 @@ export function DiffReview(props: DiffReviewProps) {
             change({ path: file.path, version, y }, true);
         }}
       >
-        <nav aria-label="变更树" className={styles.tree}>
-          {tree(visible, state.path, reviewed, jump)}
-        </nav>
-        <Virtualizer className={styles.scroller ?? ""}>
-          {!visible.length && <p>{state.pendingOnly ? "没有待审阅的变更。" : "当前没有变更。"}</p>}
-          {visible.map((file) => (
-            <Change
-              key={JSON.stringify([
-                summary.sessionId,
-                summary.cwd,
-                summary.branch,
-                summary.baseRef,
-                scope,
-                file.path,
-                fileHash(file, scope),
-              ])}
-              file={file}
-              entries={entries}
-              search={(source, query) => void search(file.path, source, query)}
-              review={props}
-              readyForScroll={readyForScroll}
-              scope={scope}
-              split={state.split}
-              reviewed={reviewed.has(file.path)}
-              toggle={() => {
-                const version = fileHash(file, scope);
-                if (!version) return;
-                change({
-                  reviewed: reviewed.has(file.path)
-                    ? markers.filter((m) => m.path !== file.path || m.scope !== scope)
-                    : [...markers, { path: file.path, scope, version }],
-                });
-              }}
-            />
-          ))}
-        </Virtualizer>
+        <SplitPane
+          label="变更树"
+          side="right"
+          value={changeTree.pane}
+          onChange={(pane) => change({ changeTree: { ...changeTree, pane } }, true)}
+          minSize={128}
+          minMain={300}
+          panel={
+            <nav aria-label="变更树" className={styles.tree}>
+              {tree(visible, state.path, reviewed, jump, folded, (path) => {
+                const next = new Set(folded);
+                if (!next.delete(path)) next.add(path);
+                change({ changeTree: { ...changeTree, folded: [...next] } });
+              })}
+            </nav>
+          }
+        >
+          <Virtualizer className={styles.scroller ?? ""}>
+            {!visible.length && (
+              <p>{state.pendingOnly ? "没有待审阅的变更。" : "当前没有变更。"}</p>
+            )}
+            {visible.map((file) => (
+              <Change
+                key={JSON.stringify([
+                  summary.sessionId,
+                  summary.cwd,
+                  summary.branch,
+                  summary.baseRef,
+                  scope,
+                  file.path,
+                  fileHash(file, scope),
+                ])}
+                file={file}
+                entries={entries}
+                search={(source, query) => void search(file.path, source, query)}
+                review={props}
+                readyForScroll={readyForScroll}
+                scope={scope}
+                split={state.split}
+                reviewed={reviewed.has(file.path)}
+                toggle={() => {
+                  const version = fileHash(file, scope);
+                  if (!version) return;
+                  change({
+                    reviewed: reviewed.has(file.path)
+                      ? markers.filter((m) => m.path !== file.path || m.scope !== scope)
+                      : [...markers, { path: file.path, scope, version }],
+                  });
+                }}
+              />
+            ))}
+          </Virtualizer>
+        </SplitPane>
       </div>
     </div>
   );

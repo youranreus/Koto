@@ -30,6 +30,7 @@ test("restores pinned tabs and split sizes only for the verified session, machin
   const layout = {
     ...defaultLayout(),
     right: { size: 511, mode: "maximized" as const },
+    fileTree: { pane: { mode: "split" as const, size: 170 }, expanded: ["src"] },
     pinned: ["session", "project"],
     selected: "project",
   };
@@ -44,7 +45,7 @@ test("restores pinned tabs and split sizes only for the verified session, machin
     { ...target, session: { title: "工作", cwd: "/repo" } },
     { ...target, projects: [{ id: "p", name: "项目", path: "/changed" }] },
   ]) {
-    expect(restored.open(view, "hub")?.layout.pinned).toEqual([]);
+    expect(restored.open(view, "hub")?.layout).toEqual(defaultLayout());
     expect(() => restored.save(view, "hub", initial.scope, layout)).toThrow();
   }
   expect(restored.open(target, "elsewhere")?.layout.pinned).toEqual([]);
@@ -54,6 +55,7 @@ test("restores pinned tabs and split sizes only for the verified session, machin
     { pinned: ["project", "project"] },
     { selected: "preview" },
     { preview: "secret" },
+    { fileTree: { ...layout.fileTree, expanded: ["../src"] } },
     { sidebar: { size: 300, mode: "maximized" } },
     { right: { size: Infinity, mode: "split" } },
   ]) {
@@ -100,6 +102,7 @@ test("only persists scoped versioned review markers, never arbitrary patch conte
         scope: "all",
         split: false,
         pendingOnly: true,
+        changeTree: { pane: { mode: "collapsed", size: 150 }, folded: ["src"] },
         reviewed: [{ path: "main.ts", version: "hash", scope: "all" }],
       },
     },
@@ -108,6 +111,7 @@ test("only persists scoped versioned review markers, never arbitrary patch conte
   expect(parseIntent(request)).toEqual(request);
   for (const invalid of [
     { patch: "secret" },
+    { changeTree: { pane: { mode: "collapsed", size: 150 }, folded: ["/src"] } },
     { reviewed: [{ path: "../main", version: "hash", scope: "all" }] },
     { reviewed: [{ path: "main.ts", version: "hash", scope: "all", patch: "secret" }] },
   ]) {

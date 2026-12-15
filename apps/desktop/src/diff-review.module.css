@@ -9,6 +9,9 @@
   position: relative;
   background: var(--koto-bg-workbench);
 }
+.review .scroller {
+  height: 100%;
+}
 .inline .scroller {
   max-height: 260px;
 }
@@ -70,7 +73,7 @@
   text-overflow: ellipsis;
 }
 .tree {
-  width: min(25%, 180px);
+  height: 100%;
   overflow: auto;
 }
 .tree button {

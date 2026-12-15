@@ -1,5 +1,5 @@
-import { Button, FileIcon, Icon, Input } from "@koto/design";
-import { useEffect, useEffectEvent, useState } from "react";
+import { Button, FileIcon, Icon, Input, type PaneState, SplitPane } from "@koto/design";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge } from "./access.ts";
 import type {
   FileAction,
@@ -29,6 +29,8 @@ export interface FilePanelProps {
   target: FileTarget;
   bridge: DesktopBridge;
   remote: boolean;
+  pane: PaneState;
+  setPane: (pane: PaneState) => void;
   browser: BrowserState;
   setBrowser: (state: BrowserState) => void;
   tab?: FileTab;
@@ -394,7 +396,19 @@ export function FilePanel(props: FilePanelProps) {
   ]);
   const [loaded, setLoaded] = useState<string>();
   const [browse, setBrowse] = useState(false);
-  const readable = loaded === key && !browse;
+  const panel = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    const resize = () => setWide(node.clientWidth >= 560);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const visible = wide ? props.pane.mode === "split" : browse;
+  const readable = loaded === key && (wide || !browse);
   const request: Request = async (action, signal) => {
     try {
       if (bridge.files) {
@@ -441,12 +455,34 @@ export function FilePanel(props: FilePanelProps) {
       })
       .catch(() => props.report("无法打开文件，请检查权限。"));
   }
-  return (
+  const explorer = (
     <div className={styles.panel}>
+      <Explorer
+        props={{
+          ...props,
+          open: (next, pin) => {
+            setBrowse(false);
+            props.open(next, pin);
+          },
+        }}
+        request={request}
+      />
+    </div>
+  );
+  return (
+    <div className={styles.panel} ref={panel}>
       {tab && location && (
         <div className={styles.bar}>
-          <Button variant="quiet" size="sm" onClick={() => setBrowse(!browse)}>
-            {browse ? "返回文件" : "浏览文件"}
+          <Button
+            variant="quiet"
+            size="sm"
+            onClick={() =>
+              wide
+                ? props.setPane({ ...props.pane, mode: visible ? "collapsed" : "split" })
+                : setBrowse(!browse)
+            }
+          >
+            {visible ? (wide ? "收起文件树" : "返回文件") : "浏览文件"}
           </Button>
           <Button
             variant="quiet"
@@ -503,28 +539,29 @@ export function FilePanel(props: FilePanelProps) {
           </Button>
         </div>
       )}
-      {tab && location && !browse ? (
-        <div className={styles.reader}>
-          <DocumentView
-            key={key}
-            ready={(ok) => setLoaded(ok ? key : undefined)}
-            props={props}
-            tab={tab}
-            location={location}
-            request={request}
-          />
-        </div>
+      {tab && location && (wide || !browse) ? (
+        <SplitPane
+          label="文件树"
+          side="right"
+          value={wide ? props.pane : { ...props.pane, mode: "collapsed" }}
+          onChange={props.setPane}
+          minMain={300}
+          minSize={128}
+          panel={visible ? explorer : null}
+        >
+          <div className={styles.reader}>
+            <DocumentView
+              key={key}
+              ready={(ok) => setLoaded(ok ? key : undefined)}
+              props={props}
+              tab={tab}
+              location={location}
+              request={request}
+            />
+          </div>
+        </SplitPane>
       ) : (
-        <Explorer
-          props={{
-            ...props,
-            open: (next, pin) => {
-              setBrowse(false);
-              props.open(next, pin);
-            },
-          }}
-          request={request}
-        />
+        explorer
       )}
     </div>
   );

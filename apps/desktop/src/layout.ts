@@ -3,6 +3,7 @@ import { type FileLocation, workspacePath } from "./file-access.ts";
 
 type Marker = { path: string; scope: GitFileScope; version: string };
 export interface ReviewState {
+  changeTree?: { pane: StoredPane; folded: string[] };
   scope: GitFileScope;
   split: boolean;
   pendingOnly: boolean;
@@ -74,6 +75,7 @@ interface StoredPane {
 }
 
 export interface WorkspaceLayout {
+  fileTree?: { pane: StoredPane; expanded: string[] };
   sidebar: StoredPane;
   right: StoredPane;
   pinned: readonly string[];
@@ -103,6 +105,16 @@ function pane(value: StoredPane) {
   );
 }
 
+function treePane(value: StoredPane, paths: string[]) {
+  return (
+    pane(value) &&
+    value.mode !== "maximized" &&
+    Array.isArray(paths) &&
+    paths.length <= 4096 &&
+    paths.every(workspacePath)
+  );
+}
+
 // Persist location metadata, never contents. Authorization and version validity
 // cannot be inferred from a saved tab and are rechecked by the owning page.
 export function parseLayout(value: unknown): WorkspaceLayout {
@@ -111,9 +123,14 @@ export function parseLayout(value: unknown): WorkspaceLayout {
     !state ||
     Object.keys(state).length !==
       4 +
+        Number("fileTree" in state) +
         Number("files" in state) +
         Number("review" in state) +
         Number("previousReviews" in state) ||
+    ("fileTree" in state &&
+      (!state.fileTree ||
+        Object.keys(state.fileTree).length !== 2 ||
+        !treePane(state.fileTree.pane, state.fileTree.expanded))) ||
     !pane(state.sidebar) ||
     state.sidebar.mode === "maximized" ||
     !pane(state.right) ||
@@ -145,8 +162,14 @@ function validReview(review: WorkspaceLayout["review"]) {
     text(review.branch) &&
     !!state &&
     Object.keys(state).every((k) =>
-      ["path", "y", "version", "scope", "split", "pendingOnly", "reviewed"].includes(k),
+      ["changeTree", "path", "y", "version", "scope", "split", "pendingOnly", "reviewed"].includes(
+        k,
+      ),
     ) &&
+    (!("changeTree" in state) ||
+      (!!state.changeTree &&
+        Object.keys(state.changeTree).length === 2 &&
+        treePane(state.changeTree.pane, state.changeTree.folded))) &&
     scope(state.scope) &&
     typeof state.split === "boolean" &&
     typeof state.pendingOnly === "boolean" &&

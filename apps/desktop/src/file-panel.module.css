@@ -8,6 +8,7 @@
   font-size: var(--koto-font-size-sm);
 }
 .reader {
+  height: 100%;
   flex: 1;
   min-height: 0;
   min-width: 0;
