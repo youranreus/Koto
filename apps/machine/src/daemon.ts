@@ -1449,6 +1449,8 @@ export class MachineDaemon {
       }
     }
 
+    this.gitDiff?.dispose();
+    this.gitDiff = null;
     this.initialShellEnvRefreshPromise = null;
     if (this.shellEnv !== null) {
       this.shellEnv.stop();

@@ -5,7 +5,6 @@ import { lstat, readlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  DIFF_CHUNK_BYTES,
   type DiffFileStatus,
   type EventFrame,
   type GitDiffFileSummary,
@@ -32,6 +31,7 @@ import {
   sessionGitFileActionResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
+import { PatchSpool } from "./patch-spool.ts";
 import type { MachineStore } from "./store.ts";
 
 const execFileAsync = promisify(execFile);
@@ -269,7 +269,9 @@ function staleDiff() {
 interface PatchTransfer {
   id: string;
   key: string;
-  bytes: Buffer;
+  spool: PatchSpool;
+  revision: string;
+  timer: NodeJS.Timeout;
   isBinary: boolean;
   generatedAt: string;
   next: number;
@@ -338,16 +340,14 @@ export class GitDiffManager {
   private async runGit(
     cwd: string,
     args: readonly string[],
-    options?: { readonly allowExitCodes?: readonly number[]; fullPatch?: boolean },
+    options?: { readonly allowExitCodes?: readonly number[] },
   ): Promise<GitExecResult> {
     try {
       const { stdout, stderr } = await execFileAsync("git", [...args], {
         cwd,
         env: { ...this.getEnv(), GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1" },
         timeout: this.gitTimeoutMs,
-        maxBuffer: options?.fullPatch
-          ? Infinity
-          : Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
+        maxBuffer: Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
       });
       return { stdout, stderr, exitCode: 0 };
     } catch (error) {
@@ -632,10 +632,12 @@ export class GitDiffManager {
     scope: GitFileScope,
     revisions?: readonly string[],
     fullContext = false,
-    fullPatch = false,
+    spool?: PatchSpool,
   ): Promise<ComputedPatch> {
     const diff = (args: string[], options?: { allowExitCodes: number[] }) =>
-      this.runGit(repoRoot, args, { ...options, fullPatch });
+      spool
+        ? spool.append(repoRoot, args, this.getEnv(), this.gitTimeoutMs, options?.allowExitCodes)
+        : this.runGit(repoRoot, args, options);
     const options = [
       "--no-textconv",
       "--full-index",
@@ -738,9 +740,7 @@ export class GitDiffManager {
       }
     }
 
-    const { patch, truncated, byteLength } = fullPatch
-      ? { patch: rawPatch, truncated: false, byteLength: Buffer.byteLength(rawPatch) }
-      : truncatePatchUtf8(rawPatch, this.maxPatchBytes);
+    const { patch, truncated, byteLength } = truncatePatchUtf8(rawPatch, this.maxPatchBytes);
 
     return {
       patch,
@@ -772,62 +772,100 @@ export class GitDiffManager {
     if (!entry || (scope !== "all" && !entry[scope])) throw staleDiff();
     const versions = await this.fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead);
     if (versions[scope] !== diffHash) throw staleDiff();
-    return { repo, entry, comparison };
+    return {
+      repo,
+      entry,
+      comparison,
+      revision: JSON.stringify([repo.branch, repo.head, comparison?.revisions]),
+    };
   }
 
-  async getSessionDiffChunk(params: SessionDiffChunkParams): Promise<SessionDiffChunkResult> {
-    const { offset, transferId, ...selection } = params;
-    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
-    if (cwd !== params.cwd) throw staleDiff();
-    const key = JSON.stringify(selection);
-    let transfer = transferId ? this.transfers.get(transferId) : undefined;
-    if (!transferId && offset === 0) {
-      const { repo, entry, comparison } = await this.selectedDiff(params);
-      const computed = await this.computeFilePatch(
+  private finishTransfer(id: string) {
+    const transfer = this.transfers.get(id);
+    if (!transfer) return;
+    this.transfers.delete(id);
+    clearTimeout(transfer.timer);
+    transfer.spool.close();
+  }
+
+  private disposed = false;
+  dispose() {
+    this.disposed = true;
+    for (const id of this.transfers.keys()) this.finishTransfer(id);
+  }
+
+  private async startTransfer(params: SessionDiffChunkParams, key: string): Promise<PatchTransfer> {
+    const { repo, entry, comparison, revision } = await this.selectedDiff(params);
+    const spool = new PatchSpool();
+    try {
+      await this.computeFilePatch(
         repo.repoRoot,
         repo.hasHead,
         entry,
         params.scope,
         comparison?.revisions,
         params.fullContext,
-        true,
+        spool,
       );
-      const bytes = Buffer.from(computed.patch);
-      transfer = {
-        id: randomUUID(),
+      if (this.disposed) throw staleDiff();
+      const id = randomUUID();
+      const transfer = {
+        id,
         key,
-        bytes,
-        isBinary: computed.isBinary,
-        generatedAt: new Date().toISOString(),
+        revision,
+        spool,
         next: 0,
+        isBinary: /^(Binary files |GIT binary patch)/m.test(spool.read(0).toString("utf8")),
+        generatedAt: new Date().toISOString(),
+        timer: setTimeout(() => this.finishTransfer(id), 60_000).unref(),
       };
+      this.transfers.set(id, transfer);
+      return transfer;
+    } catch (error) {
+      spool.close();
+      throw error;
     }
+  }
+
+  async getSessionDiffChunk(params: SessionDiffChunkParams): Promise<SessionDiffChunkResult> {
+    const { offset, transferId, ...selection } = params;
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
+    if (this.disposed || cwd !== params.cwd) throw staleDiff();
+    const key = JSON.stringify(selection);
+    const transfer = transferId
+      ? this.transfers.get(transferId)
+      : offset === 0
+        ? await this.startTransfer(params, key)
+        : undefined;
     if (!transfer || transfer.key !== key || offset !== transfer.next) throw staleDiff();
-    const end = Math.min(offset + DIFF_CHUNK_BYTES, transfer.bytes.length);
-    const result = {
-      ...params,
-      transferId: transfer.id,
-      byteLength: transfer.bytes.length,
-      isBinary: transfer.isBinary,
-      data: transfer.bytes.toString("base64", offset, end),
-      generatedAt: transfer.generatedAt,
-    };
-    transfer.next = end;
-    if (end === transfer.bytes.length) {
-      this.transfers.delete(transfer.id);
-      // A change during transfer invalidates the whole file before the client
-      // can publish the final bytes. Rehash only at the two endpoints.
-      await this.selectedDiff(params);
-    } else if (!transferId) {
-      while (this.transfers.size >= 8) {
-        const oldest = this.transfers.keys().next().value;
-        if (oldest) this.transfers.delete(oldest);
+    try {
+      const bytes = transfer.spool.read(offset);
+      const byteLength = transfer.spool.size;
+      transfer.next += bytes.length;
+      if (transfer.next === byteLength) {
+        // Check content at both endpoints rather than rehashing the entire
+        // file for every block. Do not publish the last bytes of a stale file.
+        this.finishTransfer(transfer.id);
+        if ((await this.selectedDiff(params)).revision !== transfer.revision) throw staleDiff();
+      } else {
+        transfer.timer.refresh();
+        while (this.transfers.size > 32) {
+          const oldest = this.transfers.keys().next().value;
+          if (oldest) this.finishTransfer(oldest);
+        }
       }
-      this.transfers.set(transfer.id, transfer);
-      const id = transfer.id;
-      setTimeout(() => this.transfers.delete(id), 60_000).unref();
+      return {
+        ...params,
+        transferId: transfer.id,
+        byteLength,
+        isBinary: transfer.isBinary,
+        data: bytes.toString("base64"),
+        generatedAt: transfer.generatedAt,
+      };
+    } catch (error) {
+      this.finishTransfer(transfer.id);
+      throw error;
     }
-    return result;
   }
 
   async getSessionDiffSummary({

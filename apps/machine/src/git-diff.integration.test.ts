@@ -4,11 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DIFF_CHUNK_BYTES,
   type EventFrame,
   type HarnessId,
   type SessionDiffPatchResult,
   type SessionDiffSummaryResult,
   type SessionGitFileActionResult,
+  sessionDiffChunkResultSchema,
   sessionDiffPatchResultSchema,
   sessionDiffSummaryResultSchema,
   sessionDiffUpdatedPayloadSchema,
@@ -154,6 +156,44 @@ describe("koto-machine git diff & file-level actions integration", () => {
     )) as { session: { sessionId: string } };
     return session.sessionId;
   }
+
+  it("invalidates unfinished review transfers on branch changes, edits and offset mismatches", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-transfer-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const path = "README.md";
+      writeFileSync(join(repo, path), "a".repeat(DIFF_CHUNK_BYTES + 1));
+      const review = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      const params = {
+        sessionId,
+        cwd: review.cwd,
+        path,
+        scope: "all",
+        fullContext: false,
+        diffHash: review.files[0]?.diffHash ?? "",
+        offset: 0,
+      };
+      const start = async () =>
+        sessionDiffChunkResultSchema.parse(await mux.request("session.diff.chunk", params));
+      const next = (transferId: string, offset = DIFF_CHUNK_BYTES) =>
+        mux.request("session.diff.chunk", { ...params, transferId, offset });
+      const first = await start();
+      await expect(next(first.transferId, 1)).rejects.toThrow();
+      runGit(repo, ["checkout", "-qb", "other"]);
+      await expect(next(first.transferId)).rejects.toThrow();
+      const second = await start();
+      writeFileSync(join(repo, path), "changed");
+      await expect(next(second.transferId)).rejects.toThrow();
+      await expect(start()).rejects.toThrow();
+    } finally {
+      await close();
+    }
+  });
 
   it("counts both patches for a partially staged file on an unborn branch", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-unborn-"));
