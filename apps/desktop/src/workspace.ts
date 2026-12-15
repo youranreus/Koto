@@ -698,6 +698,13 @@ export class DesktopWorkspace {
       return result;
     } catch (error) {
       if (!current() || error instanceof StatusDenied) throw new StatusDenied();
+      if (
+        input.kind === "read" &&
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "EFBIG"
+      )
+        return { kind: "error", message: "文件太大，无法在此设备上预览。" };
       const issue = error instanceof Error ? error.message : "";
       const message =
         issue === "unsupported_file" || issue === "invalid_preview"

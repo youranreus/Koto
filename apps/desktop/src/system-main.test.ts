@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { page } from "./access.ts";
+import { localChannel, page } from "./access.ts";
 import { systemChannel, systemEvent } from "./system-access.ts";
 import { terminalConsumed } from "./terminal-access.ts";
 import { TerminalOutput } from "./terminal-output.ts";
+import { DesktopWorkspace } from "./workspace.ts";
 
-test("cold launch, menu actions, IME priority, window close, warm activation and cancelled quit", async ({
+test("cold launch, menu actions, IME priority, window close, warm activation, cancelled and confirmed quit", async ({
   onTestFinished,
 }) => {
   const root = mkdtempSync(join(tmpdir(), "koto-system-"));
@@ -67,6 +68,7 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
   vi.doMock("electron", () => ({
     app,
     BrowserWindow: Window,
+    safeStorage: { isEncryptionAvailable: () => false },
     Menu: menu,
     dialog: { showMessageBoxSync: confirm },
     session: {
@@ -93,6 +95,8 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
   const sync = ipc.get(systemChannel);
   const event = { sender: content, senderFrame: content.mainFrame };
   const state = { kind: "menu", enabled: ["refresh", "info"], modal: false, activeSession: false };
+  await ipc.get(localChannel)?.(event, { kind: "read" });
+  const closeWorkspace = vi.spyOn(DesktopWorkspace.prototype, "close");
   await sync?.(event, state);
   expect(content.send).toHaveBeenCalledWith(systemEvent, { kind: "machine", machineId: "mac" });
   expect(items.get("info")?.enabled).toBe(false);
@@ -156,7 +160,10 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
   expect(consumed).toHaveBeenCalledOnce();
   next.ipc.emit(terminalConsumed, { sender: next, senderFrame: next.mainFrame }, "next");
   expect(consumed).toHaveBeenLastCalledWith("next");
+  expect(closeWorkspace).not.toHaveBeenCalled();
   confirm.mockReturnValueOnce(1);
   app.emit("before-quit", { preventDefault: cancel });
   expect(cancel).toHaveBeenCalledOnce();
+  app.emit("will-quit");
+  expect(closeWorkspace).toHaveBeenCalledOnce();
 });

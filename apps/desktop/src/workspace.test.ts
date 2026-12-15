@@ -1219,3 +1219,27 @@ test("assistant attachments stay on Hub when local disconnects and an expired re
   expect(JSON.stringify(result.assistant)).not.toContain("/private/removed");
   expect(result.assistantError).toContain("过期");
 });
+
+test.for(["embedded", "cli"] as const)(
+  "closing the %s workspace disconnects without a stop or drain request",
+  async (mode, { onTestFinished }) => {
+    const { dir, open } = profile(onTestFinished);
+    const current = open();
+    current.save({ ...current.current, mode, localId: "mac" });
+    const connection = machine("mac");
+    const requests = vi.spyOn(connection, "request");
+    const io = services();
+    io.connect.mockResolvedValue(connection);
+    const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+    onTestFinished(() => app.close());
+    app.start();
+    await vi.waitFor(() => expect(app.currentView().connected).toBe(true));
+    requests.mockClear();
+    app.close();
+    expect(connection.connected).toBe(false);
+    expect(requests).not.toHaveBeenCalled();
+    expect(io.connect).toHaveBeenCalledOnce();
+    expect(open().current.mode).toBe(mode);
+    expect(open().current.servicePaused).not.toBe(true);
+  },
+);

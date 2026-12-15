@@ -1606,6 +1606,30 @@ it("restores pinned worktree files and review across a desktop restart without k
   expect(await next.diff({ ...restored, kind: "summary" })).toMatchObject({
     summary: { branch: "left", files: [{ path, diffHash: version }] },
   });
+  // Emulate a volume's per-file limit in the preview sink without filling the disk.
+  const large = "large.md";
+  writeFileSync(join(left.cwd, large), "a".repeat(3 * 1024 * 1024));
+  writeFileSync(join(right.cwd, large), "other worktree");
+  let received = 0;
+  const preview = vi
+    .spyOn(next.previews, "read")
+    .mockImplementationOnce(async (client, path, options) => {
+      await client.readInto(path, options, async (bytes) => {
+        received += bytes.length;
+        if (received > 2 * 1024 * 1024) throw Object.assign(Error("limit"), { code: "EFBIG" });
+      });
+      throw Error("expected large document");
+    });
+  const denied = await next.files({ ...restored, ...read, path: large });
+  expect(received).toBeGreaterThan(2 * 1024 * 1024);
+  expect(denied).toEqual({ kind: "error", message: "文件太大，无法在此设备上预览。" });
+  expect(preview).toHaveBeenCalledOnce();
+  preview.mockRestore();
+  expect(await next.files({ ...restored, ...read, path: large })).toMatchObject({
+    kind: "read",
+    document: { kind: "utf8", byteLength: 3 * 1024 * 1024 },
+  });
+  expect(await next.files({ ...restored, ...read, revision })).toEqual(result);
   await vi.waitFor(() => expect(next.currentView().terminals?.items).toMatchObject(live));
   const config = await machine.local.request("machine.config.get", {});
   expect(config).toMatchObject({ config: { allowRemoteTerminal: true } });
