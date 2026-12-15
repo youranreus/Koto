@@ -64,3 +64,12 @@ node tests/desktop-update-signed.ts --production 2>&1 | tee .git/p6/production.l
 ```
 
 末条命令先调用 bundleInspector 和 verifyImage，任一拒绝均非零退出。本次退出码 1，离线结果不能放行。
+
+## 附录 · b238abd 签名准备复验
+
+2026-12-16，[b238abd](https://github.com/youranreus/Koto/commit/b238abd7de076631edfb73ed248b2e383adc091f) 仅补充[正式签名准备与拒绝检查](../release/desktop-signing.md)。本轮未复跑 `30c137d` 的更新和恢复事务，未执行正式时间戳签名、公证、安装或发布。[P6 判定](p6-release.md)不变，**禁止发布**。
+
+- 从 `30c137d` 归档解出两份旧样本，均通过本地验签。每包在生产检查和详细复查中均被 Gatekeeper 拒绝，退出码均为 3，详细结果为 `source=Unnotarized Developer ID`。两次 `expectUnnotarized` 退出 0 表示准确识别了拒绝。原件 30 项及清单自身哈希前后一致。
+- 另在私有检出离线重建 0.0.1 和 0.0.2。每包 18 个 Mach-O 均通过 arm64、签名和 Hardened Runtime 检查，仅 Claude 保留供应商时间戳。两包的 `signed` 检查均因主程序缺少时间戳退出 1。签名专项 11 项和根 TypeScript 检查通过。
+
+本轮只归档脚本和日志，位于 `~/Library/Application Support/KotoMigration/P6/20261216-b238abd-signing/`。`SHA256SUMS` 的 25 项均匹配，清单自身 SHA-256 为 `e3e2f7bd8f751e771dd38208222df7c867d3fd8caa3485421230cd45cbbb998d`。
