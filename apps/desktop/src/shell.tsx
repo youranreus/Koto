@@ -183,6 +183,13 @@ export function Shell({
               <Details view={view} />
             </Popover.Content>
           </Popover.Root>
+          {show && bridge.diff && (
+            <Tool
+              name="diff"
+              label="变更审阅"
+              onClick={() => commands.openPage("diff", undefined, true)}
+            />
+          )}
           {show && bridge.files && (
             <Tool name="folder" label="浏览会话文件" onClick={() => commands.openPage("files")} />
           )}

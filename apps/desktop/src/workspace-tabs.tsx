@@ -1,6 +1,7 @@
 import { Button, FileIcon, Icon, type IconName, Tabs } from "@koto/design";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import type { DesktopBridge, View } from "./access.ts";
+import { DiffPanel } from "./diff-panel.tsx";
 import type { FileLocation } from "./file-access.ts";
 import { FilePanel, newBrowser } from "./file-panel.tsx";
 import { closedFiles, navigate, pinnedMetadata } from "./file-tabs.ts";
@@ -126,6 +127,29 @@ export function WorkspaceTabs({
       targetKey: view.targetKey,
       scope: view.workbench.scope,
     };
+    if (bridge.diff) {
+      const saved = [...(layout.review ? [layout.review] : []), ...(layout.previousReviews ?? [])];
+      pages.push({
+        id: "diff",
+        title: "变更审阅",
+        content: (
+          <DiffPanel
+            key={target.scope}
+            target={target}
+            bridge={bridge.diff}
+            saved={saved}
+            save={(review) => {
+              const previousReviews = saved
+                .filter((item) => item.branch !== review.branch || item.baseRef !== review.baseRef)
+                .slice(0, 12);
+              change({ ...layout, review, previousReviews }, true);
+            }}
+            open={(path) => open({ path, line: 1 }, false)}
+            append={appendReference}
+          />
+        ),
+      });
+    }
     const panel = (tab?: FileTab) => (
       <FilePanel
         {...(tab && { tab })}
@@ -254,7 +278,13 @@ export function WorkspaceTabs({
               key={page.id}
               size="sm"
               variant="quiet"
-              aria-label={page.id === "files" ? "打开文件树" : `打开${page.title}信息`}
+              aria-label={
+                page.id === "diff"
+                  ? "打开变更审阅"
+                  : page.id === "files"
+                    ? "打开文件树"
+                    : `打开${page.title}信息`
+              }
               onClick={(event) =>
                 event.metaKey && !pinned.includes(page.id) ? pin(page.id) : select(page.id)
               }

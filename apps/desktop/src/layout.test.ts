@@ -90,3 +90,35 @@ test("retains reading positions and revisions for pinned files but not previews,
   ])
     expect(() => save({ ...layout, files: [{ ...tab, ...change }] })).toThrow();
 });
+test("only persists scoped versioned review markers, never arbitrary patch content", () => {
+  const layout = {
+    ...defaultLayout(),
+    review: {
+      baseRef: "",
+      branch: "feature",
+      state: {
+        scope: "all",
+        split: false,
+        pendingOnly: true,
+        reviewed: [{ path: "main.ts", version: "hash", scope: "all" }],
+      },
+    },
+  };
+  const request = { kind: "layout", targetKey: "desktop", scope: "a".repeat(64), layout };
+  expect(parseIntent(request)).toEqual(request);
+  for (const invalid of [
+    { patch: "secret" },
+    { reviewed: [{ path: "../main", version: "hash", scope: "all" }] },
+    { reviewed: [{ path: "main.ts", version: "hash", scope: "all", patch: "secret" }] },
+  ]) {
+    expect(() =>
+      parseIntent({
+        ...request,
+        layout: {
+          ...layout,
+          review: { ...layout.review, state: { ...layout.review.state, ...invalid } },
+        },
+      }),
+    ).toThrow();
+  }
+});

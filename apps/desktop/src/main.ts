@@ -31,6 +31,7 @@ import {
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
 import { pastedAttachment } from "./attachment-input.ts";
+import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { checkService } from "./managed.ts";
 import { readNativeStatus, runRegistrationProbe } from "./native.ts";
@@ -329,6 +330,17 @@ function start() {
     "koto-preview",
     (request) => workspace?.previews.serve(request) ?? new Response(null, { status: 403 }),
   );
+  ipcMain.handle(diffChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
+    const input = parseDiffRequest(args);
+    if ((input.kind === "file" || input.kind === "commit") && (!main?.isFocused() || panels))
+      throw new StatusDenied("拒绝访问");
+    try {
+      return await activeWorkspace().diff(input);
+    } catch {
+      throw new StatusDenied("请刷新变更并核对当前会话");
+    }
+  });
   ipcMain.handle(fileChannel, async (event, ...args: unknown[]) => {
     if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
     return activeWorkspace().files(parseFileRequest(args));

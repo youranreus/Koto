@@ -6,6 +6,8 @@ import {
   TextArea,
 } from "@koto/design";
 import { useEffect, useImperativeHandle, useState } from "react";
+import { InlineDiff } from "./diff-review.tsx";
+import { codeQuote } from "./file-panel.tsx";
 import styles from "./onboarding.module.css";
 import {
   decisionLabels,
@@ -725,9 +727,47 @@ function ReturnToDraft({ busy, onConfirm }: { busy: boolean; onConfirm: () => vo
   );
 }
 
+function EventPatch({
+  path,
+  load,
+  onQuote,
+}: {
+  path: string;
+  load: () => Promise<string>;
+  onQuote: (path: string, first: number, last: number, text: string) => void;
+}) {
+  const [patch, setPatch] = useState<string>();
+  const [pending, setPending] = useState(false);
+  if (patch) return <InlineDiff path={path} patch={patch} defaultOpen onQuote={onQuote} />;
+  return (
+    <div>
+      <Button
+        size="sm"
+        variant="quiet"
+        disabled={pending}
+        onClick={async () => {
+          setPending(true);
+          try {
+            setPatch(await load());
+          } catch {
+            setPatch("");
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        {path}
+      </Button>
+      {patch === "" && <span role="status">无法读取此版本的文本变更。</span>}
+    </div>
+  );
+}
 function Transcript({
   skillNames,
   onLink,
+  onReview,
+  onPatch,
+  referenceSink,
   view,
   busy,
   onRefresh,
@@ -738,6 +778,10 @@ function Transcript({
   onComposerAction,
 }: OnboardingProps & { skillNames?: readonly string[] | undefined }) {
   const sessionId = editorSession(view);
+  function quote(path: string, first: number, last: number, text: string) {
+    if (referenceSink && typeof referenceSink !== "function")
+      referenceSink.current?.(codeQuote(path, first, last, text));
+  }
   const { projectId, manualReturnId } = view;
   const returnableId = manualReturnId ?? view.returnableId;
   return (
@@ -771,10 +815,34 @@ function Transcript({
         <ReadingLane
           key={JSON.stringify([view.targetKey, projectId, sessionId])}
           mode="coding"
+          renderDiff={(patch) => <InlineDiff patch={patch} onQuote={quote} />}
           skillNames={skillNames}
           {...(onLink && { onLink })}
           rows={view.rows.map((row) => ({
             ...row,
+            extra: row.changes && (
+              <details>
+                <summary>变更文件</summary>
+                {row.changes.map((path) => {
+                  const hash = row.diffHash;
+                  return onPatch && hash ? (
+                    <EventPatch
+                      key={JSON.stringify([path, hash])}
+                      path={path}
+                      load={() => onPatch(path, hash)}
+                      onQuote={quote}
+                    />
+                  ) : (
+                    <div key={path}>{path}</div>
+                  );
+                })}
+                {onReview && (
+                  <Button size="sm" onClick={onReview}>
+                    查看当前变更
+                  </Button>
+                )}
+              </details>
+            ),
             actions: onComposerAction &&
               sessionId &&
               sessionId === view.sessionId &&

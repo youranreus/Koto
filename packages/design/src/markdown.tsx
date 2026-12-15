@@ -17,6 +17,7 @@ import styles from "./reader.module.css";
 import { Icon } from "./widgets.tsx";
 
 export type ReadingActions = {
+  renderDiff?: (patch: string) => import("react").ReactNode;
   skillNames?: readonly string[] | undefined;
   onLink?: (href: string) => void;
   onCopy?: (text: string) => Promise<void>;
@@ -199,7 +200,7 @@ const components: Components = {
   },
   img: ({ alt }) => <>{alt}</>,
   pre: function CodeBlock({ node, children }) {
-    const { onCopy } = useContext(Actions);
+    const { onCopy, renderDiff } = useContext(Actions);
     const block = node?.children[0];
     if (block?.type !== "element" || block.tagName !== "code") return <pre>{children}</pre>;
     const text = block.children
@@ -214,9 +215,13 @@ const components: Components = {
         data-md-start={node?.position?.start.offset}
         data-md-end={node?.position?.end.offset}
       >
-        <pre>
-          <Code text={text} lang={lang} />
-        </pre>
+        {renderDiff && (lang === "diff" || lang === "patch") ? (
+          renderDiff(text)
+        ) : (
+          <pre>
+            <Code text={text} lang={lang} />
+          </pre>
+        )}
         <CopyButton label="复制代码" text={text} onCopy={onCopy} />
       </div>
     );

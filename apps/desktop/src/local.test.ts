@@ -931,3 +931,29 @@ test.each(["none", "queued", "inflight"])(
     client.disconnect();
   },
 );
+test("only workspace events offer a historical patch lookup, never an unrelated turn hash", () => {
+  const frame = {
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+    timestamp: "2026-12-15T00:00:00.000Z",
+    event: "session.diff.updated",
+  } as const;
+  const payload = {
+    files: [{ path: "a.ts" }],
+    totalAdditions: 1,
+    totalDeletions: 0,
+    diffHash: "workspace",
+  };
+  const rows = transcript({
+    events: [
+      { ...frame, seq: 1, payload: { ...payload, turnId: "t", diffHash: "raw-turn" } },
+      { ...frame, seq: 2, payload },
+    ],
+    draft: undefined,
+    pending: undefined,
+  });
+  expect(rows[0]).toMatchObject({ changes: ["a.ts"], text: "本轮变更 · 1 个文件 · +1 −0" });
+  expect(rows[0]).not.toHaveProperty("diffHash");
+  expect(rows[1]).toMatchObject({ changes: ["a.ts"], diffHash: "workspace" });
+});

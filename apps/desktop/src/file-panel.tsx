@@ -371,10 +371,7 @@ function DocumentView({
       }}
       onQuote={(first, last, text) => {
         if (!text || first < 1 || last < first) return;
-        let fence = "```";
-        for (const run of text.matchAll(/`{3,}/g))
-          if (run[0].length >= fence.length) fence = `${run[0]}\``;
-        props.append(`${link(path, first, last)}\n${fence}\n${text}\n${fence}`);
+        props.append(codeQuote(path, first, last, text));
       }}
     />
   );
@@ -526,4 +523,11 @@ export function FilePanel(props: FilePanelProps) {
       )}
     </div>
   );
+}
+
+export function codeQuote(path: string, first: number, last: number, text: string) {
+  let fence = "```";
+  for (const run of text.matchAll(/`{3,}/g))
+    if (run[0].length >= fence.length) fence = `${run[0]}\``;
+  return `${link(path, first, last)}\n${fence}\n${text}\n${fence}`;
 }

@@ -249,15 +249,17 @@ function PatchBody({
 }
 
 export function InlineDiff({
+  defaultOpen = false,
   patch,
   path,
   onQuote,
 }: {
   patch: string;
+  defaultOpen?: boolean;
   path?: string | undefined;
   onQuote?: Quote | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const files = useMemo(() => {
     try {
       return parse(patch);
@@ -266,7 +268,7 @@ export function InlineDiff({
     }
   }, [patch]);
   return (
-    <details className={styles.inline} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details open={open} className={styles.inline} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         {path ?? "变更审阅"} <Stats {...counts(files)} />
       </summary>
@@ -316,6 +318,16 @@ function Change({
   const [context, expand] = useState(false);
   const [loaded, show] = useState<Loaded | "error">();
   const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = section.current;
+    const header = element?.querySelector("header");
+    if (!element || !header) return;
+    const observer = new ResizeObserver(() =>
+      element.style.setProperty("--file-header-height", `${header.offsetHeight}px`),
+    );
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const load = useEffectEvent(review.load);
   const hash = fileHash(file, scope);
   const session = review.summary.sessionId;

@@ -92,6 +92,8 @@ export interface LocalView {
     title?: string;
     timestamp?: number;
     rawStatus?: string;
+    changes?: string[];
+    diffHash?: string;
   }[];
   detail: "idle" | "loading" | "ready" | "failed";
   pending: boolean;
@@ -125,6 +127,8 @@ export interface FirstMessage {
   prompt: string;
 }
 export interface OnboardingProps {
+  onPatch?: ((path: string, hash: string) => Promise<string>) | undefined;
+  onReview?: (() => void) | undefined;
   referenceSink?: import("react").Ref<(text: string) => boolean>;
   onLink?: ((href: string) => void) | undefined;
   complete?: import("./access.ts").DesktopBridge["complete"];

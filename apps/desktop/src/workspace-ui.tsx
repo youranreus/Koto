@@ -228,6 +228,35 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
           )}
           <Onboarding
             referenceSink={appendFile}
+            onPatch={
+              bridge.diff && view.workbench
+                ? async (path, diffHash) => {
+                    if (!bridge.diff || !view.workbench || !view.targetKey || !view.sessionId)
+                      throw Error();
+                    const response = await bridge.diff({
+                      kind: "inline",
+                      path,
+                      diffHash,
+                      targetKey: view.targetKey,
+                      scope: view.workbench.scope,
+                      sessionId: view.sessionId,
+                    });
+                    if (
+                      response.kind !== "patch" ||
+                      response.patch.truncated ||
+                      response.patch.isBinary ||
+                      !response.patch.patch
+                    )
+                      throw Error();
+                    return response.patch.patch;
+                  }
+                : undefined
+            }
+            onReview={
+              bridge.diff && view.workbench
+                ? () => commands.openPage("diff", undefined, true)
+                : undefined
+            }
             onLink={openLink}
             panel={commands.panel}
             complete={bridge.complete}

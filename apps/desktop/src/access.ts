@@ -67,6 +67,7 @@ export type View = LocalView & {
   error?: string | undefined;
 };
 export interface DesktopBridge extends Partial<SystemBridge> {
+  diff?: import("./diff-access.ts").DiffBridge;
   files?: import("./file-access.ts").FileBridge;
   complete?(input: CompletionQuery): ReturnType<CompletionRequest>;
   local(intent: Intent): Promise<View>;

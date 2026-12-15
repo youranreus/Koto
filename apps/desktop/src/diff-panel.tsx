@@ -1,0 +1,307 @@
+import { Button, Dialog, Select, Switch, TextArea } from "@koto/design";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type DiffBridge, type DiffResult, gitGesture, type WriteChange } from "./diff-access.ts";
+import styles from "./diff-panel.module.css";
+import { DiffReview, type ReviewState } from "./diff-review.tsx";
+import type { FileTarget } from "./file-access.ts";
+import { codeQuote } from "./file-panel.tsx";
+import type { WorkspaceLayout } from "./layout.ts";
+
+type Saved = NonNullable<WorkspaceLayout["review"]>;
+type Snapshot = Extract<DiffResult, { kind: "summary" }>;
+const empty: ReviewState = { scope: "all", split: false, pendingOnly: false, reviewed: [] };
+
+export function DiffPanel({
+  target,
+  bridge,
+  saved,
+  save,
+  append,
+  open,
+}: {
+  target: FileTarget;
+  bridge: DiffBridge;
+  saved: Saved[];
+  save: (review: Saved) => void;
+  append: (text: string) => void;
+  open: (path: string) => void;
+}) {
+  const [current, setCurrent] = useState<Snapshot>();
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmation, confirm] = useState<{ path: string; untracked: boolean } | "commit">();
+  const [message, setMessage] = useState("");
+  const [stageAll, setStageAll] = useState(false);
+  const [push, setPush] = useState(false);
+  const generation = useRef(0);
+  const handle = useRef("");
+  const remember = useEffectEvent((summary: Snapshot["summary"]) => {
+    const branch = summary.branch ?? "",
+      baseRef = summary.baseRef ?? "";
+    if (saved[0]?.branch !== branch || saved[0]?.baseRef !== baseRef)
+      save(
+        saved.find((item) => item.branch === branch && item.baseRef === baseRef) ?? {
+          branch,
+          baseRef,
+          state: empty,
+        },
+      );
+  });
+  async function refresh(ref = "", write?: WriteChange) {
+    const token = ++generation.current;
+    setCurrent(undefined);
+    confirm(undefined);
+    setError("");
+    setNotice("");
+    if (write) {
+      const result = await bridge({ ...target, ...write }).catch(() => undefined);
+      if (token !== generation.current) return;
+      if (result?.kind === "closed") {
+        setNotice(
+          write.kind === "file" ? "文件变更已更新。" : write.push ? "已提交并推送。" : "已提交。",
+        );
+        if (write.kind === "commit") setMessage("");
+      } else
+        setNotice(result?.kind === "error" ? result.message : "操作未确认，请核对分支和变更。");
+    }
+    const result = await bridge({ ...target, kind: "summary", ...(ref && { baseRef: ref }) }).catch(
+      () => undefined,
+    );
+    if (token !== generation.current) {
+      if (result?.kind === "summary")
+        void bridge({ ...target, kind: "close", reviewId: result.reviewId }).catch(() => {});
+      return;
+    }
+    if (result?.kind !== "summary") {
+      setError("无法读取变更，请核对分支和工作目录。");
+      return;
+    }
+    handle.current = result.reviewId;
+    remember(result.summary);
+    setCurrent(result);
+  }
+  const start = useEffectEvent(() => {
+    void refresh(saved[0]?.baseRef);
+  });
+  useEffect(() => {
+    start();
+    return () => {
+      generation.current++;
+      if (handle.current)
+        void bridge({
+          sessionId: target.sessionId,
+          targetKey: target.targetKey,
+          scope: target.scope,
+          kind: "close",
+          reviewId: handle.current,
+        }).catch(() => {});
+    };
+  }, [bridge, target.sessionId, target.targetKey, target.scope]);
+  if (!current)
+    return (
+      <div role="status">
+        {notice}
+        {error ? (
+          <>
+            {error}
+            <Button onClick={() => void refresh()}>返回工作区</Button>
+          </>
+        ) : (
+          "正在更新变更…"
+        )}
+      </div>
+    );
+  const { summary, reviewId } = current;
+  const { files, branch = "", baseRef = "", branchRefs = [] } = summary;
+  const state = saved.find((item) => item.baseRef === baseRef && item.branch === branch)?.state;
+  const writable =
+    summary.isGitRepository &&
+    !baseRef &&
+    !!summary.workspaceVersion &&
+    summary.workspaceVersion !== "unavailable";
+  const commitAllowed =
+    writable &&
+    !!branch &&
+    files.length > 0 &&
+    files.every((f) => f.actionVersion && f.actionVersion !== "unavailable");
+  function action(label: string, write: WriteChange, disabled = false) {
+    return (
+      <Button
+        size="sm"
+        disabled={disabled}
+        data-git-action={gitGesture({ ...target, ...write })}
+        onClick={() => void refresh("", write)}
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <div className={styles.panel}>
+      <div className={styles.toolbar}>
+        <strong>{branch || "未选择分支"}</strong>
+        <Select.Root
+          value={baseRef ? `ref:${baseRef}` : "workspace"}
+          onValueChange={(value) => void refresh(value === "workspace" ? "" : value.slice(4))}
+        >
+          <Select.Trigger aria-label="比较分支">
+            <Select.Value />
+            <Select.Icon />
+          </Select.Trigger>
+          <Select.Content>
+            <Select.Item value="workspace">工作区</Select.Item>
+            {branchRefs
+              .filter((r) => r === baseRef || (r !== branch && r !== `refs/heads/${branch}`))
+              .map((ref) => (
+                <Select.Item key={ref} value={`ref:${ref}`}>
+                  与 {ref.replace(/^refs\/(heads|remotes)\//, "")} 比较（只读）
+                </Select.Item>
+              ))}
+          </Select.Content>
+        </Select.Root>
+        <Button size="sm" variant="quiet" onClick={() => void refresh(baseRef)}>
+          刷新变更
+        </Button>
+        {commitAllowed && (
+          <Button
+            size="sm"
+            onClick={() => {
+              setStageAll(!summary.stagedCount);
+              setPush(false);
+              confirm("commit");
+            }}
+          >
+            提交…
+          </Button>
+        )}
+      </div>
+      {notice && <div role="status">{notice}</div>}
+      {!summary.isGitRepository ? (
+        <p>此目录没有 Git 仓库。</p>
+      ) : (
+        <>
+          {!writable && !baseRef && <p>无法确认版本，仅可查看变更。</p>}
+          <div className={styles.body}>
+            <DiffReview
+              key={reviewId}
+              summary={summary}
+              state={state}
+              onState={(state) => save({ baseRef, branch, state })}
+              onQuote={(path, first, last, text) => append(codeQuote(path, first, last, text))}
+              onOpen={open}
+              load={async (path, range, context) => {
+                const result = await bridge({
+                  ...target,
+                  kind: "patch",
+                  reviewId,
+                  path,
+                  range,
+                  context,
+                });
+                if (result.kind !== "patch") throw Error();
+                return result.patch;
+              }}
+              actions={(file) =>
+                writable &&
+                file.actionVersion !== "unavailable" && (
+                  <>
+                    {file.staged &&
+                      action("取消暂存", {
+                        kind: "file",
+                        reviewId,
+                        path: file.path,
+                        action: "unstage",
+                      })}
+                    {file.unstaged &&
+                      action("暂存", { kind: "file", reviewId, path: file.path, action: "stage" })}
+                    {file.unstaged && !file.submodule && (
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        onClick={() => confirm({ path: file.path, untracked: file.untracked })}
+                      >
+                        丢弃…
+                      </Button>
+                    )}
+                  </>
+                )
+              }
+            />
+          </div>
+        </>
+      )}
+      {confirmation && (
+        <Dialog.Root
+          open
+          onOpenChange={(value) => {
+            if (!value) confirm(undefined);
+          }}
+        >
+          <Dialog.Content className={styles.dialog} dismissOnOutside={false}>
+            <Dialog.Title>
+              {confirmation === "commit"
+                ? "确认提交"
+                : confirmation.untracked
+                  ? "删除未跟踪的文件？"
+                  : "丢弃未暂存的变更？"}
+            </Dialog.Title>
+            <Dialog.Description>
+              {branch || "未选择分支"} · {summary.cwd}
+            </Dialog.Description>
+            {confirmation === "commit" ? (
+              <>
+                <TextArea
+                  aria-label="提交说明"
+                  placeholder="填写提交说明"
+                  maxLength={16384}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+                <label htmlFor="git-stage">
+                  <Switch
+                    id="git-stage"
+                    aria-label="暂存全部变更"
+                    checked={stageAll}
+                    onCheckedChange={setStageAll}
+                  />{" "}
+                  暂存全部变更（含未跟踪的文件）
+                </label>
+                <label htmlFor="git-push">
+                  <Switch aria-label="提交后推送" checked={push} onCheckedChange={setPush} />{" "}
+                  提交后推送到远程仓库
+                </label>
+                <div>
+                  {stageAll ? files.length : summary.stagedCount} 个文件将提交到 {branch}
+                </div>
+              </>
+            ) : (
+              <p>
+                {confirmation.path} ·{" "}
+                {confirmation.untracked ? "文件将被永久删除。" : "将恢复到暂存区的版本。"}
+                此操作无法撤销。
+              </p>
+            )}
+            <div className={styles.toolbar}>
+              <Dialog.Close asChild>
+                <Button>取消</Button>
+              </Dialog.Close>
+              {confirmation === "commit"
+                ? action(
+                    push ? "确认提交并推送" : "确认提交",
+                    { kind: "commit", message, stageAll, push, reviewId, confirmed: true },
+                    !message.trim() || (!stageAll && !summary.stagedCount),
+                  )
+                : action("确认丢弃", {
+                    kind: "file",
+                    path: confirmation.path,
+                    reviewId,
+                    action: "discard",
+                    confirmed: true,
+                  })}
+            </div>
+          </Dialog.Content>
+        </Dialog.Root>
+      )}
+    </div>
+  );
+}

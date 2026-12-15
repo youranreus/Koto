@@ -1,0 +1,32 @@
+.panel,
+.dialog {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--koto-spacing-sm);
+  overflow-wrap: anywhere;
+}
+.panel {
+  height: 100%;
+  font-size: var(--koto-font-size-sm);
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--koto-spacing-xs);
+  align-items: center;
+}
+.toolbar > * {
+  max-width: 100%;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.dialog label {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+}

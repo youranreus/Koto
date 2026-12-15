@@ -39,9 +39,6 @@
   align-items: center;
   gap: var(--koto-spacing-xs);
   min-width: 0;
-  position: sticky;
-  top: var(--koto-workbench-diff-header-height);
-  z-index: 3;
 }
 .tools {
   flex-wrap: wrap;
@@ -62,7 +59,7 @@
   flex-wrap: wrap;
 }
 .path {
-  flex: 1;
+  flex: 1 1 9em;
   justify-content: start;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -99,6 +96,9 @@
   --diffs-bg-deletion-emphasis-override: var(--koto-status-deletion-inline);
 }
 .quote {
+  position: sticky;
+  top: var(--file-header-height, var(--koto-workbench-diff-header-height));
+  z-index: 3;
   background: var(--koto-bg-workbench);
   padding-block: var(--koto-spacing-xs);
 }

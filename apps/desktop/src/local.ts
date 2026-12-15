@@ -180,6 +180,35 @@ export function transcript({
     timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
     switch (frame.event) {
+      case "session.diff.updated": {
+        const { files, diffHash, totalAdditions, totalDeletions } = frame.payload;
+        if (
+          typeof diffHash !== "string" ||
+          !Array.isArray(files) ||
+          typeof totalAdditions !== "number" ||
+          typeof totalDeletions !== "number"
+        )
+          break;
+        const changes = files.flatMap((f) =>
+          f && typeof f === "object" && !Array.isArray(f) && typeof f.path === "string"
+            ? [f.path]
+            : [],
+        );
+        const id = typeof turnId === "string" ? `${turnId}:diff` : "workspace:diff";
+        rows.delete(id);
+        if (changes.length)
+          rows.set(id, {
+            id,
+            kind: "step",
+            text: `${typeof turnId === "string" ? "本轮变更" : "工作区变更"} · ${changes.length} 个文件 · +${totalAdditions} −${totalDeletions}`,
+            status: "success",
+            changes,
+            // Harness events hash the raw turn patch. Only Git events carry a
+            // workspace summary version that can be reopened through the client.
+            ...(typeof turnId !== "string" && { diffHash }),
+          });
+        break;
+      }
       case "session.user_message": {
         const files = frame.payload.attachments;
         const labels = Array.isArray(files)
@@ -480,6 +509,9 @@ export class LocalDesktop {
       })),
     };
     this.publish(this.view());
+  }
+  workspaceDiff(sessionId: string) {
+    return this.client.workspaceDiff(sessionId);
   }
   workspaceFiles(sessionId: string) {
     return this.client.workspaceFiles(sessionId);

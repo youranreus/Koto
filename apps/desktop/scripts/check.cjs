@@ -140,6 +140,7 @@ app.once("browser-window-created", (_event, window) => {
         }
         return {
           api:Object.keys(window.koto).sort(),
+          gitDenied:await window.koto.diff({kind:"file",action:"stage",path:"test",reviewId:"test",targetKey:"test",scope:"0".repeat(64),sessionId:"test"}).then(()=>false,()=>true),
           fileDenied:await window.koto.files({kind:"read",readId:"test",targetKey:"test",scope:"0".repeat(64),sessionId:"test",path:"../private"}).then(()=>false,()=>true),
           completionDenied:await window.koto.complete({kind:"file",targetKey:"test",projectId:"test",query:"",cwd:"/"}).then(()=>false,()=>true),
           localDenied:await window.koto.local({kind:"pick",path:"/etc"}).then(()=>false,()=>true),
@@ -153,8 +154,9 @@ app.once("browser-window-created", (_event, window) => {
         };
       })()`);
       assert.deepEqual(result, {
-        api: ["complete", "files", "listen", "local", "onSystem", "readStatus", "system"],
+        api: ["complete", "diff", "files", "listen", "local", "onSystem", "readStatus", "system"],
         completionDenied: true,
+        gitDenied: true,
         fileDenied: true,
         illegal: true,
         localDenied: true,

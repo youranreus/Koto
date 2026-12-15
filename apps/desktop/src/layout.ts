@@ -66,6 +66,8 @@ export interface WorkspaceLayout {
   right: StoredPane;
   pinned: readonly string[];
   selected: string | null;
+  previousReviews?: NonNullable<WorkspaceLayout["review"]>[];
+  review?: { baseRef: string; branch: string; state: import("./diff-review.tsx").ReviewState };
   files?: readonly FileTab[];
 }
 
@@ -95,7 +97,11 @@ export function parseLayout(value: unknown): WorkspaceLayout {
   const state = value as WorkspaceLayout;
   if (
     !state ||
-    Object.keys(state).length !== ("files" in state ? 5 : 4) ||
+    Object.keys(state).length !==
+      4 +
+        Number("files" in state) +
+        Number("review" in state) +
+        Number("previousReviews" in state) ||
     !pane(state.sidebar) ||
     state.sidebar.mode === "maximized" ||
     !pane(state.right) ||
@@ -105,9 +111,45 @@ export function parseLayout(value: unknown): WorkspaceLayout {
     !Array.from(state.pinned).every(
       (id) => typeof id === "string" && !!id.trim() && id.length <= 4096 && !id.includes("\0"),
     ) ||
+    ("previousReviews" in state &&
+      (!Array.isArray(state.previousReviews) ||
+        state.previousReviews.length > 12 ||
+        !state.previousReviews.every(validReview))) ||
+    ("review" in state && !validReview(state.review)) ||
     !validFileTabs(state) ||
     !(state.selected === null || state.pinned.includes(state.selected))
   )
     throw Error("invalid_layout");
   return state;
+}
+function validReview(review: WorkspaceLayout["review"]) {
+  const text = (s: string) => typeof s === "string" && s.length <= 4096 && !s.includes("\0");
+  const scope = (s: string) => ["all", "staged", "unstaged"].includes(s);
+  const state = review?.state;
+  return (
+    !!review &&
+    Object.keys(review).length === 3 &&
+    text(review.baseRef) &&
+    text(review.branch) &&
+    !!state &&
+    Object.keys(state).every((k) =>
+      ["path", "y", "version", "scope", "split", "pendingOnly", "reviewed"].includes(k),
+    ) &&
+    scope(state.scope) &&
+    typeof state.split === "boolean" &&
+    typeof state.pendingOnly === "boolean" &&
+    (!("path" in state) || workspacePath(state.path)) &&
+    (!("version" in state) || text(state.version)) &&
+    (!("y" in state) || (Number.isSafeInteger(state.y) && state.y >= 0)) &&
+    Array.isArray(state.reviewed) &&
+    state.reviewed.length <= 100000 &&
+    state.reviewed.every(
+      (m) =>
+        Object.keys(m).length === 3 &&
+        scope(m.scope) &&
+        workspacePath(m.path) &&
+        text(m.version) &&
+        m.version.length > 0,
+    )
+  );
 }

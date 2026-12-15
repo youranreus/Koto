@@ -154,6 +154,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         if (modal) return;
         if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
+        if (event.command === "diff" && bridge.diff) openPage("diff", undefined, true);
         if (event.command === "files" && bridge.files) openPage("files");
         if (event.command === "refresh" && refresh) reload();
         if (event.command === "assistant" && paired) assistant();
@@ -188,6 +189,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     if (!ready) return;
     const enabled: DesktopCommand[] = [];
     if (active) enabled.push("info");
+    if (active && filesReady && bridge.diff) enabled.push("diff");
     if (active && filesReady && bridge.files) enabled.push("files");
     if (refresh) enabled.push("refresh");
     if (!busy) enabled.push("newSession", "search");

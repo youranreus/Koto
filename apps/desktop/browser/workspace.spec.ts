@@ -942,3 +942,162 @@ test("leaving a pending read cancels its ID and discards late handles", async ({
   expect(calls).toContainEqual(expect.objectContaining({ kind: "cancelRead", readId: id }));
   expect(calls).not.toContain("fetch");
 });
+test("session diff uses the pinned workspace, restores progress and confirms exact Git writes", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  const patch =
+    "diff --git a/main.ts b/main.ts\n--- a/main.ts\n+++ b/main.ts\n@@ -1 +1 @@\n-before\n+after\n";
+  await page.addInitScript(
+    ({ initial, patch }) => {
+      const workbench = initial.workbench;
+      if (!workbench) throw Error();
+      const layout = sessionStorage.getItem("layout");
+      if (layout) workbench.layout = JSON.parse(layout);
+      let count = 0;
+      Object.assign(window, {
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: (callback: (event: unknown) => void) => {
+            const open = () => callback({ kind: "command", command: "diff" });
+            window.addEventListener("open-review", open);
+            return () => window.removeEventListener("open-review", open);
+          },
+          local: async (input: import("../src/access.ts").Intent) => {
+            if (input.kind === "layout")
+              sessionStorage.setItem("layout", JSON.stringify(input.layout));
+            return { ...initial, revision: ++initial.revision };
+          },
+          files: async () => ({}),
+          diff: async (input: import("../src/diff-access.ts").DiffRequest) => {
+            if (
+              input.scope !== workbench.scope ||
+              input.targetKey !== initial.targetKey ||
+              input.sessionId !== initial.sessionId
+            )
+              throw Error();
+            if (input.kind === "summary")
+              return {
+                kind: "summary",
+                reviewId: String(++count),
+                summary: {
+                  branch: "feature",
+                  baseRef: input.baseRef,
+                  branchRefs: ["refs/heads/main", "refs/heads/feature"],
+                  sessionId: "session",
+                  isGitRepository: true,
+                  cwd: "/workspace/worktrees/sidebar",
+                  workspaceVersion: "version",
+                  stagedCount: 0,
+                  unstagedCount: 1,
+                  totalAdditions: 1,
+                  totalDeletions: 1,
+                  files: [
+                    {
+                      path: "main.ts",
+                      status: "modified",
+                      unstaged: true,
+                      staged: false,
+                      untracked: false,
+                      actionVersion: "v1",
+                      diffHash: "d1",
+                      unstagedHash: "d1",
+                      additions: 1,
+                      deletions: 1,
+                    },
+                  ],
+                },
+              };
+            if (input.kind === "inline" && input.diffHash === "historic")
+              return { kind: "patch", patch: { patch } };
+            if (input.kind === "patch")
+              return {
+                kind: "patch",
+                patch: {
+                  sessionId: "session",
+                  path: input.path,
+                  scope: input.range,
+                  diffHash: "d1",
+                  patch,
+                },
+              };
+            if (input.kind === "close") return { kind: "closed" };
+            sessionStorage.setItem("write", JSON.stringify(input));
+            if (input.kind === "commit")
+              return {
+                kind: "error",
+                message: "未确认推送成功。提交可能已完成，请核对分支和远程仓库。",
+              };
+            return { kind: "closed" };
+          },
+        },
+      });
+    },
+    {
+      initial: {
+        ...view,
+        rows: [
+          { id: "diff", kind: "assistant", text: `\x60\x60\x60diff\n${patch}\x60\x60\x60` },
+          {
+            id: "change",
+            kind: "step",
+            text: "工作区变更",
+            status: "success",
+            changes: ["main.ts"],
+            diffHash: "historic",
+          },
+        ],
+      } as View,
+      patch,
+    },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const inline = page.locator("article details").first();
+  await inline.locator("summary").click();
+  await expect(inline.getByText("after", { exact: true })).toBeVisible();
+  await page.getByText("变更文件", { exact: true }).click();
+  await button("main.ts").click();
+  await expect(page.locator('[data-message-id="change"] diffs-container')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("open-review")));
+  await button("标记已审阅").click();
+  await expect(page.getByText("已审阅 1/1")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(sessionStorage.getItem("layout") ?? "null")?.review?.state.reviewed.length,
+      ),
+    )
+    .toBe(1);
+  await page.reload();
+  await expect(page.getByText("已审阅 1/1")).toBeVisible();
+  await page.getByLabel("比较分支").click();
+  await page.getByRole("option", { name: /与 main 比较/ }).click();
+  await expect(page.getByText("已审阅 0/1")).toBeVisible();
+  await expect(button("提交…")).toHaveCount(0);
+  await expect(button("暂存")).toHaveCount(0);
+  await page.getByLabel("比较分支").click();
+  await page.getByRole("option", { name: "工作区" }).click();
+  await expect(page.getByText("已审阅 1/1")).toBeVisible();
+  await button("丢弃…").click();
+  await expect(page.getByRole("dialog")).toContainText("main.ts");
+  await button("取消").click();
+  const write = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("write") ?? "null"));
+  expect(await write()).toBeNull();
+  await button("丢弃…").click();
+  await button("确认丢弃").click();
+  expect(await write()).toMatchObject({ path: "main.ts", action: "discard", confirmed: true });
+  await button("提交…").click();
+  await page.getByLabel("提交说明").fill("更新");
+  await page.getByRole("switch", { name: "提交后推送" }).click();
+  await button("确认提交并推送").click();
+  expect(await write()).toMatchObject({
+    kind: "commit",
+    stageAll: true,
+    message: "更新",
+    push: true,
+    confirmed: true,
+  });
+  await expect(page.getByText(/未确认推送成功/)).toBeVisible();
+});

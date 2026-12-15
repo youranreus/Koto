@@ -13,11 +13,13 @@ import {
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
+import type { DiffRequest } from "./diff-access.ts";
 import type { FileRequest, FileResult } from "./file-access.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
 import type { DesktopProfile } from "./profile.ts";
+import { ReviewSession } from "./review-session.ts";
 import { sessionDirectory } from "./session-directory.ts";
 import type { FileIntent } from "./system-external.ts";
 import { parseDesktopLink } from "./system-routing.ts";
@@ -155,6 +157,7 @@ export class DesktopWorkspace {
   }
   close() {
     this.closed = true;
+    this.review.close();
     this.stopReading();
     this.searchController?.abort();
     this.assistant?.close();
@@ -166,6 +169,7 @@ export class DesktopWorkspace {
     this.dual?.disconnect();
   }
   private bind(id?: string) {
+    this.review.close();
     this.stopReading();
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
@@ -424,6 +428,20 @@ export class DesktopWorkspace {
     } finally {
       this.pairing = false;
     }
+  }
+  private readonly review = new ReviewSession();
+  diff(input: DiffRequest) {
+    const active = this.active;
+    const current = () => {
+      if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
+      const view = this.currentView();
+      return (
+        view.sessionId === input.sessionId &&
+        input.scope === view.workbench?.scope &&
+        !!view.connected
+      );
+    };
+    return this.review.request(input, () => active.workspaceDiff(input.sessionId), current);
   }
   readonly previews = new PreviewStore();
   private searchController?: AbortController;

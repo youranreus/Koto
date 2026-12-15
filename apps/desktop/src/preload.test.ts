@@ -98,3 +98,20 @@ it("does not grant assistant paste and destructive task access to scripts", asyn
     }),
   ).rejects.toThrow();
 });
+it("refuses a Git write without a matching trusted control", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  const write = {
+    kind: "file" as const,
+    action: "discard" as const,
+    confirmed: true as const,
+    reviewId: "review",
+    scope: "0".repeat(64),
+    targetKey: "machine",
+    sessionId: "session",
+    path: "file",
+  };
+  await expect(bridge.diff?.(write)).rejects.toThrow();
+  expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
+});
