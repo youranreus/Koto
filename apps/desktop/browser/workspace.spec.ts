@@ -1233,6 +1233,11 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
 }, info) => {
   await serveWorkspace(page);
   await page.addInitScript((value) => {
+    const violations: string[] = [];
+    document.addEventListener("securitypolicyviolation", (event) => {
+      violations.push(event.effectiveDirective);
+    });
+    Object.assign(window, { violations });
     let initial = { ...value, needsSetup: true, assistantName: "小助" };
     let assistant = {
       displayName: "小助",
@@ -1288,6 +1293,9 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   const send = (event: object) =>
     page.evaluate((event) => Reflect.get(window, "dispatch")(event), event);
   await expect(dialog).toContainText("初始设置");
+  await expect(page.locator("body")).toHaveAttribute("data-scroll-locked", "1");
+  expect(await page.evaluate(() => Reflect.get(window, "violations"))).toEqual([]);
+  await expect(page.locator("body")).toHaveCSS("overflow", "hidden");
   await click("下一步");
   await click("上一步");
   await click("跳过");
@@ -1355,6 +1363,7 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await click("保存");
   await expect(dialog).toContainText("已配置");
   await expect(key).toHaveValue("");
+  expect(await page.evaluate(() => Reflect.get(window, "violations"))).toEqual([]);
 });
 
 test("local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain", async ({

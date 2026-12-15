@@ -1,3 +1,4 @@
+import "./renderer-csp.ts";
 import "./app.css";
 import { createRoot } from "react-dom/client";
 import type { DesktopBridge } from "./access.ts";

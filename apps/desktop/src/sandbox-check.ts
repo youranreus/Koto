@@ -4,12 +4,18 @@ import { app, type WebContents } from "electron";
 export async function checkSandbox(content: WebContents, rejectedByMain: () => boolean) {
   try {
     const result = await content.executeJavaScript(`(async () => {
-      const blocked = async url => {
-        const violation = new Promise(resolve => document.addEventListener(
-          "securitypolicyviolation", event => resolve(event.effectiveDirective), { once: true }
-        ));
+      const blocked = async (url, expected) => {
+        const violation = new Promise(resolve => {
+          const listener = event => {
+            if (!event.isTrusted || event.effectiveDirective !== "connect-src" ||
+                event.blockedURI !== expected || event.disposition !== "enforce") return;
+            document.removeEventListener("securitypolicyviolation", listener);
+            resolve(true);
+          };
+          document.addEventListener("securitypolicyviolation", listener);
+        });
         const failed = await fetch(url).then(() => false, () => true);
-        return failed && await violation === "connect-src";
+        return failed && await violation;
       };
       const snapshot = await window.koto.readStatus();
       const illegal = await window.koto.readStatus({ path: "credentials" }).then(() => false, () => true);
@@ -25,8 +31,8 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
         await window.koto.local({kind:"refresh"}).then(()=>false,()=>true),
         Object.keys(snapshot).sort().join() === "automation,browserCount,disk,service",
         typeof process === "undefined" && typeof require === "undefined",
-        await blocked("file:///etc/hosts"),
-        await blocked("https://example.invalid")
+        await blocked("file:///etc/hosts", "file"),
+        await blocked("https://example.invalid", "https://example.invalid/")
       ];
     })()`);
     if (

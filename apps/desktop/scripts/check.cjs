@@ -122,12 +122,18 @@ app.once("browser-window-created", (_event, window) => {
       assert.equal(preferences.contextIsolation, true);
       assert.equal(preferences.nodeIntegration, false);
       const result = await content.executeJavaScript(`(async()=>{
-        const blocked = async url=> {
-          const violation = new Promise(resolve=>document.addEventListener(
-            "securitypolicyviolation", event=>resolve(event.effectiveDirective), {once:true}
-          ));
-          const failed = await fetch(url).then(()=>false,()=>true);
-          return failed && (await violation)==="connect-src";
+        const blocked = async (url, expected) => {
+          const violation = new Promise(resolve => {
+            const listener = event => {
+              if (!event.isTrusted || event.effectiveDirective !== "connect-src" ||
+                  event.blockedURI !== expected || event.disposition !== "enforce") return;
+              document.removeEventListener("securitypolicyviolation", listener);
+              resolve(true);
+            };
+            document.addEventListener("securitypolicyviolation", listener);
+          });
+          const failed = await fetch(url).then(() => false, () => true);
+          return failed && await violation;
         };
         const status=await window.koto.readStatus();
         if(document.querySelectorAll("dd").length!==4){
@@ -147,8 +153,8 @@ app.once("browser-window-created", (_event, window) => {
           illegal:await window.koto.readStatus({path:"credentials"}).then(()=>false,()=>true),
           keys:Object.keys(status).sort(),
           node:typeof process !== "undefined" || typeof require !== "undefined",
-          file:await blocked("file:///etc/hosts"),
-          network:await blocked("https://example.invalid"),
+          file:await blocked("file:///etc/hosts", "file"),
+          network:await blocked("https://example.invalid", "https://example.invalid/"),
           popup:window.open("about:blank")===null,
           evalBlocked:(()=>{try{eval("1");return false}catch{return true}})()
         };
