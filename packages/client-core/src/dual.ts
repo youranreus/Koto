@@ -47,6 +47,9 @@ export class DualClient {
         if (machineId !== this.localId) this.names.set(machineId, name);
       }
   }
+  services() {
+    return this.hub?.services;
+  }
   subscribe(fn: () => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);

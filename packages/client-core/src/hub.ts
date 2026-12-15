@@ -24,6 +24,7 @@ import {
 } from "@koto/transport";
 import type { AttachmentInput } from "./attachments.ts";
 import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
+import { type HubServices, hubServices } from "./hub-services.ts";
 import { postAttachment, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
@@ -36,6 +37,7 @@ export interface HubOptions extends PairOptions {
   refreshMs?: number;
 }
 export interface HubClient {
+  readonly services?: HubServices;
   onAssistantName?(listener: (name: string | undefined) => void): void;
   directory(): HubDirectorySnapshot;
   onDirectory(listener: (snapshot: HubDirectorySnapshot) => void): () => void;
@@ -248,6 +250,7 @@ export async function connectHub(
     };
     if (latest > snapshot.hubSeq) void refresh(true);
     return {
+      services: hubServices(mux, auth, snapshot.epochId, () => !closed),
       onAssistantName(listener) {
         // Read settings without blocking machine discovery. A live change takes
         // precedence over any older response. Only the label leaves this scope.

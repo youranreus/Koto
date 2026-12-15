@@ -82,8 +82,10 @@ import {
   mindSessionPinListParamsSchema,
   mindSessionPinRemoveParamsSchema,
   mindSessionPinSetParamsSchema,
+  mindSessionReceiptParamsSchema,
   mindSessionRenameParamsSchema,
   mindSessionSendParamsSchema,
+  mindSessionSendResultSchema,
   mindSettingsGetParamsSchema,
   mindSettingsUpdateParamsSchema,
   PROTOCOL_VERSION,
@@ -2929,6 +2931,22 @@ export class HubDaemon {
         const params = parseRpcParams(mindSessionGetParamsSchema, req.params, req.method);
         const hermes = this.requireHermesService();
         return (await hermes.getMindSession(params)) as unknown as JsonObject;
+      }
+
+      case "mind.session.receipt": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindSessionReceiptParamsSchema, req.params, req.method);
+        const cached = this.getStore().lookupClientAction(
+          device.deviceId,
+          params.clientActionId,
+          "mind.session.send",
+          this.now(),
+        );
+        const result = mindSessionSendResultSchema.safeParse(cached);
+        return {
+          ...params,
+          confirmed: result.success && result.data.sessionId === params.sessionId,
+        };
       }
 
       case "mind.session.send": {

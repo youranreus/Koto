@@ -1,0 +1,434 @@
+import { randomUUID } from "node:crypto";
+import {
+  type MindContextReferenceInput,
+  type MindMessage,
+  type MindSession,
+  mindMessageDeltaPayloadSchema,
+  mindReasoningDeltaPayloadSchema,
+  mindSessionCreateResultSchema,
+  mindSessionGetResultSchema,
+  mindSessionInterruptResultSchema,
+  mindSessionListResultSchema,
+  mindSessionPinAddResultSchema,
+  mindSessionPinRemoveResultSchema,
+  mindSessionReceiptResultSchema,
+  mindSessionSendResultSchema,
+  parseMindContextReferenceUri,
+} from "@koto/protocol";
+import { KotoTransportError } from "@koto/transport";
+import type { AttachmentInput, AttachmentRef } from "./attachments.ts";
+import type { HubServices } from "./hub-services.ts";
+import { emptyDraft, type MindDraft, type MindRecord, MindStore, outbound } from "./mind-record.ts";
+export function groupMindMessages(messages: MindMessage[]) {
+  const groups: { role: MindMessage["role"]; messages: MindMessage[] }[] = [];
+  for (const message of messages) {
+    const last = groups.at(-1);
+    if (last?.role === message.role && last.messages.at(-1)?.turnId === message.turnId)
+      last.messages.push(message);
+    else groups.push({ role: message.role, messages: [message] });
+  }
+  return groups;
+}
+export class MindClient {
+  private readonly store: MindStore;
+  private get session() {
+    return this.store.state.session;
+  }
+  private get messages() {
+    return this.store.state.messages;
+  }
+  private busy = false;
+  private generation = 0;
+  private ready = false;
+  private checked = false;
+  private commit(patch: Partial<MindRecord>) {
+    this.store.update(patch);
+    this.publish();
+  }
+  private stream: { turnId?: string | undefined; text: string; reasoning: string } | undefined;
+  private hub: HubServices | undefined;
+  private listeners = new Set<() => void>();
+  private off: (() => void)[] = [];
+  private revision = 0;
+  private finding: Promise<void> | undefined;
+
+  readonly hubId: string;
+  readonly deviceId: string;
+  constructor(directory: string, hubId: string, deviceId: string) {
+    this.store = new MindStore(directory, hubId, deviceId);
+    this.hubId = hubId;
+    this.deviceId = deviceId;
+  }
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  private publish() {
+    for (const listener of this.listeners) listener();
+  }
+  snapshot() {
+    return structuredClone({
+      ...this.store.state,
+      connected: this.ready && !!this.hub?.connected,
+      busy: this.busy,
+      checked: this.checked,
+      pinnedFocus: this.session?.pinnedFocus ?? [],
+      groups: groupMindMessages(this.messages),
+      stream: this.stream,
+    });
+  }
+  private current(hub = this.hub) {
+    if (!hub?.connected || hub !== this.hub) throw Error("offline");
+    return hub;
+  }
+  disconnect() {
+    this.ready = false;
+    this.checked = false;
+    this.generation++;
+    this.revision++;
+    this.hub = undefined;
+    this.finding = undefined;
+    for (const off of this.off.splice(0)) off();
+    this.stream = undefined;
+    this.publish();
+  }
+  async connect(hub: HubServices) {
+    if (hub.hubId !== this.hubId || hub.deviceId !== this.deviceId || !hub.connected)
+      throw Error("wrong_hub");
+    this.disconnect();
+    this.hub = hub;
+    this.off.push(
+      hub.onClose(() => {
+        if (this.hub === hub) this.disconnect();
+      }),
+    );
+    try {
+      this.off.push(
+        hub.onEvent((frame) => {
+          if (
+            this.hub !== hub ||
+            this.session ||
+            this.busy ||
+            frame.event !== "mind.session.created"
+          )
+            return;
+          void this.findPrimary(hub).catch(() => {
+            if (this.hub === hub) this.disconnect();
+          });
+        }),
+      );
+      await this.findPrimary(hub);
+      this.current(hub);
+      this.ready = true;
+      if (this.store.state.pending) await this.reconcile();
+      this.publish();
+    } catch (error) {
+      if (this.hub === hub) this.disconnect();
+      throw error;
+    }
+  }
+  private findPrimary(hub: HubServices) {
+    if (this.finding) return this.finding;
+    const finding = (async () => {
+      const list = mindSessionListResultSchema.parse(await hub.request("mind.session.list", {}));
+      this.current(hub);
+      if (list.epochId !== hub.epochId) throw Error("wrong_hub");
+      const primary = list.sessions[0];
+      if (this.session && primary?.sessionId !== this.session.sessionId)
+        throw Error("primary_changed");
+      if (primary) await this.open(hub, primary);
+    })().finally(() => {
+      if (this.finding === finding) this.finding = undefined;
+    });
+    this.finding = finding;
+    return finding;
+  }
+  private async open(hub: HubServices, session: MindSession) {
+    const id = session.sessionId;
+    const off = await hub.subscribeMind(id, (frame) => {
+      if (this.hub !== hub || frame.payload.sessionId !== id) return;
+      const text = frame.event === "mind.message.delta";
+      if (!text && frame.event !== "mind.reasoning.delta") return;
+      const parsed = (
+        text ? mindMessageDeltaPayloadSchema : mindReasoningDeltaPayloadSchema
+      ).safeParse(frame.payload);
+      if (!parsed.success) return;
+      const { turnId, delta } = parsed.data;
+      if (!this.stream || this.stream.turnId !== turnId)
+        this.stream = { turnId, text: "", reasoning: "" };
+      this.stream[text ? "text" : "reasoning"] += delta;
+      this.publish();
+    });
+    if (this.hub !== hub) {
+      off();
+      throw Error("offline");
+    }
+    this.off.push(off);
+    this.commit({ session });
+    this.off.push(
+      hub.onEvent((frame) => {
+        if (this.hub !== hub) return;
+        if (
+          frame.event === "sync.resync_required" ||
+          frame.event.startsWith("mind.turn.") ||
+          frame.event.startsWith("mind.session.")
+        )
+          void this.refresh().catch(() => {
+            if (this.hub === hub) this.disconnect();
+          });
+      }),
+    );
+    await this.refresh();
+  }
+  async refresh() {
+    const hub = this.current();
+    const sessionId = this.session?.sessionId;
+    if (!sessionId) return;
+    const revision = ++this.revision;
+    const result = mindSessionGetResultSchema.parse(
+      await hub.request("mind.session.get", { sessionId, limit: 500 }),
+    );
+    this.current(hub);
+    if (revision !== this.revision) return;
+    if (
+      result.session.sessionId !== sessionId ||
+      result.messages.some((m) => m.sessionId !== sessionId)
+    )
+      throw Error("wrong_session");
+    this.store.update({
+      session: { ...result.session, pinnedFocus: result.pinnedFocus ?? result.session.pinnedFocus },
+      messages: Array.from(new Map(result.messages.map((m) => [m.messageId, m])).values()),
+    });
+    if (
+      result.session.status !== "running" ||
+      this.messages.some(
+        (m) => m.role === "assistant" && m.turnId && m.turnId === this.stream?.turnId,
+      )
+    )
+      this.stream = undefined;
+    this.publish();
+  }
+  async reconcile() {
+    const pending = this.store.state.pending;
+    if (!pending || this.busy) throw Error("unresolved_message");
+    const hub = this.current();
+    const { sessionId, clientActionId } = pending;
+    if (sessionId && this.session?.sessionId !== sessionId) throw Error("wrong_session");
+    this.checked = false;
+    let confirmed = false;
+    if (sessionId) {
+      try {
+        const receipt = mindSessionReceiptResultSchema.parse(
+          await hub.request("mind.session.receipt", { sessionId, clientActionId }),
+        );
+        if (receipt.sessionId !== sessionId || receipt.clientActionId !== clientActionId)
+          throw Error("wrong_receipt");
+        confirmed = receipt.confirmed;
+      } catch (error) {
+        // Older Hubs expose history without action IDs. Never infer delivery from matching text.
+        if (!(error instanceof KotoTransportError && error.code === "not_found")) throw error;
+      }
+    }
+    this.current(hub);
+    if (this.store.state.pending?.clientActionId !== clientActionId) return;
+    if (confirmed) this.commit({ pending: undefined });
+    else {
+      this.checked = true;
+      this.publish();
+    }
+  }
+  private edit(patch: Partial<MindDraft>) {
+    this.commit({ draft: { ...this.store.state.draft, ...patch } });
+  }
+  saveDraft(text: string) {
+    this.edit({ text });
+  }
+  addReference(input: MindContextReferenceInput) {
+    const uri = parseMindContextReferenceUri(input.uri).uri;
+    const refs = this.store.state.draft.references;
+    if (
+      refs.some((ref) => ref.uri === uri) ||
+      this.session?.pinnedFocus?.some((ref) => ref.uri === uri)
+    )
+      return;
+    this.edit({ references: [...refs, { ...input, uri }] });
+  }
+  removeReference(uri: string) {
+    this.edit({ references: this.store.state.draft.references.filter((ref) => ref.uri !== uri) });
+  }
+  private attach(ref: AttachmentRef) {
+    try {
+      this.edit({ attachments: [...this.store.state.draft.attachments, ref] });
+    } catch (error) {
+      this.store.attachments.releaseUnused([ref], this.store.state.draft.attachments);
+      throw error;
+    }
+  }
+  importFile(path: string) {
+    this.attach(this.store.attachments.importFile(path));
+  }
+  importBytes(input: AttachmentInput) {
+    this.attach(this.store.attachments.importBytes(input));
+  }
+  removeAttachment(id: string) {
+    this.edit({ attachments: this.store.state.draft.attachments.filter((ref) => ref.id !== id) });
+  }
+  async send() {
+    const { draft, pending, failed } = this.store.state;
+    if (pending || failed) throw Error("unresolved_message");
+    return this.submit(draft, false);
+  }
+  async retry(clientActionId: string, confirmUnknown = false) {
+    const { pending, failed } = this.store.state;
+    const target = failed ?? pending;
+    if (
+      !target ||
+      clientActionId !== target.clientActionId ||
+      (pending && (!confirmUnknown || !this.checked))
+    )
+      throw Error("unresolved_message");
+    if (target.sessionId && target.sessionId !== this.session?.sessionId)
+      throw Error("wrong_session");
+    return this.submit(target.input, true);
+  }
+  discard(clientActionId: string) {
+    const { pending, failed } = this.store.state;
+    if (
+      this.busy ||
+      (pending ?? failed)?.clientActionId !== clientActionId ||
+      (pending && !this.checked)
+    )
+      throw Error("unresolved_message");
+    this.commit({ pending: undefined, failed: undefined });
+  }
+  private async exclusive<T>(fn: (hub: HubServices) => Promise<T>) {
+    const hub = this.current();
+    if (this.busy || !this.ready) throw Error("unavailable");
+    this.busy = true;
+    try {
+      return await fn(hub);
+    } finally {
+      this.busy = false;
+      this.publish();
+    }
+  }
+  private async ensureSession(hub: HubServices) {
+    if (this.finding || !this.session) await this.findPrimary(hub);
+    this.current(hub);
+    if (!this.session) {
+      const result = mindSessionCreateResultSchema.parse(
+        await hub.request("mind.session.create", {}, randomUUID()),
+      );
+      this.current(hub);
+      await this.open(hub, result.session);
+    }
+    this.current(hub);
+    const session = this.session;
+    if (!session || session.unknownTurn || session.status === "unknown_turn")
+      throw Error("unavailable");
+    return session.sessionId;
+  }
+  invalidateUploads() {
+    this.generation++;
+  }
+  private async submit(input: MindDraft, retry: boolean) {
+    const text = outbound(input);
+    return this.exclusive(async (hub) => {
+      const generation = this.generation;
+      const operation = { clientActionId: randomUUID(), input, sessionId: this.session?.sessionId };
+      this.checked = false;
+      this.commit({
+        pending: operation,
+        failed: undefined,
+        ...(retry ? {} : { draft: emptyDraft() }),
+      });
+      let sent = false;
+      try {
+        const sessionId = await this.ensureSession(hub);
+        operation.sessionId = sessionId;
+        this.commit({ pending: operation });
+        const valid = () =>
+          this.hub === hub &&
+          this.generation === generation &&
+          this.session?.sessionId === sessionId;
+        const ids = await this.store.attachments.upload(hub, input.attachments, valid);
+        if (!valid()) throw Error("invalid_upload_target");
+        sent = true;
+        const result = mindSessionSendResultSchema.parse(
+          await hub.request(
+            "mind.session.send",
+            {
+              sessionId,
+              text,
+              ...(ids.length ? { attachmentIds: ids } : {}),
+              ...(input.references.length ? { references: input.references } : {}),
+            },
+            operation.clientActionId,
+          ),
+        );
+        this.current(hub);
+        if (result.sessionId !== sessionId) throw Error("wrong_session");
+        this.commit({ pending: undefined });
+      } catch (error) {
+        if (
+          this.hub === hub &&
+          (!sent ||
+            (error instanceof KotoTransportError &&
+              ["forbidden", "unauthorized", "invalid_request", "not_found", "conflict"].includes(
+                error.code,
+              )))
+        )
+          this.commit({ pending: undefined, failed: operation });
+        throw error;
+      }
+      await this.refresh();
+    });
+  }
+  async interrupt() {
+    return this.exclusive(async (hub) => {
+      const sessionId = this.session?.sessionId;
+      if (!sessionId || (!this.stream && this.session?.status !== "running"))
+        throw Error("not_running");
+      const result = mindSessionInterruptResultSchema.parse(
+        await hub.request("mind.session.interrupt", { sessionId }, randomUUID()),
+      );
+      this.current(hub);
+      if (result.sessionId !== sessionId || !result.interrupted) throw Error("not_running");
+      await this.refresh();
+    });
+  }
+  pin(input: MindContextReferenceInput) {
+    const uri = parseMindContextReferenceUri(input.uri).uri;
+    return this.exclusive(async (hub) => {
+      const sessionId = await this.ensureSession(hub);
+      if (!this.session?.pinnedFocus?.some((ref) => ref.uri === uri)) {
+        const result = mindSessionPinAddResultSchema.parse(
+          await hub.request(
+            "mind.session.pin.add",
+            { sessionId, uri, ...(input.label ? { label: input.label } : {}) },
+            randomUUID(),
+          ),
+        );
+        this.current(hub);
+        if (result.sessionId !== sessionId || result.epochId !== hub.epochId)
+          throw Error("wrong_session");
+      }
+      this.removeReference(uri);
+      await this.refresh();
+    });
+  }
+  unpin(value: string) {
+    const uri = parseMindContextReferenceUri(value).uri;
+    return this.exclusive(async (hub) => {
+      const sessionId = this.session?.sessionId;
+      if (!sessionId) throw Error("wrong_session");
+      const result = mindSessionPinRemoveResultSchema.parse(
+        await hub.request("mind.session.pin.remove", { sessionId, uri }, randomUUID()),
+      );
+      this.current(hub);
+      if (result.sessionId !== sessionId || result.epochId !== hub.epochId)
+        throw Error("wrong_session");
+      await this.refresh();
+    });
+  }
+}

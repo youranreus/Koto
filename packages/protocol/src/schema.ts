@@ -293,6 +293,8 @@ import {
   mindSessionPinSetParamsSchema,
   mindSessionPinSetResultSchema,
   mindSessionPinsUpdatedPayloadSchema,
+  mindSessionReceiptParamsSchema,
+  mindSessionReceiptResultSchema,
   mindSessionRenameParamsSchema,
   mindSessionRenameResultSchema,
   mindSessionSchema,
@@ -729,6 +731,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindSessionListResultSchema, { id: "MindSessionListResult" });
   registry.add(mindSessionGetParamsSchema, { id: "MindSessionGetParams" });
   registry.add(mindSessionGetResultSchema, { id: "MindSessionGetResult" });
+  registry.add(mindSessionReceiptParamsSchema, { id: "MindSessionReceiptParams" });
+  registry.add(mindSessionReceiptResultSchema, { id: "MindSessionReceiptResult" });
   registry.add(mindSessionSendParamsSchema, { id: "MindSessionSendParams" });
   registry.add(mindSessionSendResultSchema, { id: "MindSessionSendResult" });
   registry.add(mindSessionPinListParamsSchema, { id: "MindSessionPinListParams" });

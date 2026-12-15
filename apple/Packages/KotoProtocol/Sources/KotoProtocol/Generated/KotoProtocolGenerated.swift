@@ -7511,6 +7511,35 @@ public struct KotoMindSessionPinsUpdatedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindSessionReceiptParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let clientActionId: String
+
+    public init(
+        sessionId: String,
+        clientActionId: String
+    ) {
+        self.sessionId = sessionId
+        self.clientActionId = clientActionId
+    }
+}
+
+public struct KotoMindSessionReceiptResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let clientActionId: String
+    public let confirmed: Bool
+
+    public init(
+        sessionId: String,
+        clientActionId: String,
+        confirmed: Bool
+    ) {
+        self.sessionId = sessionId
+        self.clientActionId = clientActionId
+        self.confirmed = confirmed
+    }
+}
+
 public struct KotoMindSessionRenameParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let title: String

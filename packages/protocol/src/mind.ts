@@ -219,6 +219,17 @@ export const mindSessionGetResultSchema = z.object({
 });
 export type MindSessionGetResult = z.infer<typeof mindSessionGetResultSchema>;
 
+// Client-only readback. Absence can mean expired or still in flight, never a negative acknowledgement.
+export const mindSessionReceiptParamsSchema = z.strictObject({
+  sessionId: nonEmptyString,
+  clientActionId: nonEmptyString,
+});
+export type MindSessionReceiptParams = z.infer<typeof mindSessionReceiptParamsSchema>;
+export const mindSessionReceiptResultSchema = mindSessionReceiptParamsSchema.extend({
+  confirmed: z.boolean(),
+});
+export type MindSessionReceiptResult = z.infer<typeof mindSessionReceiptResultSchema>;
+
 export const mindSessionSendParamsSchema = z.object({
   sessionId: nonEmptyString,
   text: nonEmptyString,

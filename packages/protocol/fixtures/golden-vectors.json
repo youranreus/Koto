@@ -51,6 +51,24 @@
       }
     },
     {
+      "name": "req_mind_session_receipt",
+      "frame": {
+        "type": "req",
+        "id": "receipt-1",
+        "method": "mind.session.receipt",
+        "params": { "sessionId": "mind-1", "clientActionId": "send-1" }
+      }
+    },
+    {
+      "name": "res_mind_session_receipt",
+      "frame": {
+        "type": "res",
+        "id": "receipt-1",
+        "ok": true,
+        "result": { "sessionId": "mind-1", "clientActionId": "send-1", "confirmed": true }
+      }
+    },
+    {
       "name": "req_session_create",
       "frame": {
         "type": "req",

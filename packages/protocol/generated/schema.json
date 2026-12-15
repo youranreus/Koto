@@ -6661,6 +6661,48 @@
       ],
       "type": "object"
     },
+    "MindSessionReceiptParams": {
+      "$id": "#/$defs/MindSessionReceiptParams",
+      "additionalProperties": false,
+      "properties": {
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientActionId"
+      ],
+      "type": "object"
+    },
+    "MindSessionReceiptResult": {
+      "$id": "#/$defs/MindSessionReceiptResult",
+      "additionalProperties": false,
+      "properties": {
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "clientActionId",
+        "confirmed"
+      ],
+      "type": "object"
+    },
     "MindSessionRenameParams": {
       "$id": "#/$defs/MindSessionRenameParams",
       "additionalProperties": false,
