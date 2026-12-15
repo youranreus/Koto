@@ -42,9 +42,19 @@
 
 ## 回归与待验项
 
-首次检出 `ad7eddd` 的全仓测试在 system-main.test.ts 失败，窗口替身缺少 webContents.ipc，见同级 `20261215-ad7eddd/test.log`。补全替身并增加关窗解绑后重新验收。首次补测时，直接定位文字层的网页点击超时，移动面板后立即点击链接、操作退出后立即点击重新启动也未达到预期。最终用例在布局稳定后按屏幕坐标点击，旧日志见首次目录的 nav-selector、nav-early 和 restart-early。快速连续操作仍待同机复查。
+首次检出 `ad7eddd` 的全仓测试在 system-main.test.ts 失败，窗口替身缺少 webContents.ipc，见同级 `20261215-ad7eddd/test.log`。补全替身并增加关窗解绑后重新验收。
 
 | 回归范围 | 实测 | 日志 |
 | --- | --- | --- |
 | 锁文件安装、类型检查、lint、双 worker Vitest | 聚焦 88 项通过，全仓 896 项通过，跳过一个需显式开启的真实 agy 用例。jsdom 提示未实现画布接口，另用 Chromium 检查 xterm | install、setup、typecheck、lint、focus、test、shell |
 | 协议、设计令牌生成和离线 Diff 重建 | 无跟踪变更 | protocol、tokens、diff-web、drift |
+| Storybook 构建、两包 Playwright 各两轮 | 桌面 102 项、设计包 42 项通过。10 张候选截图两轮逐图哈希一致 | storybook、shell、design、screenshots、images/ |
+| Electron 45.7.0 arm64 打包、沙箱和附件手势 | 使用普通 Electron 加载打包内容，IPC、凭据、Node、文件、网络限制和附件手势检查通过 | package、smoke、gestures |
+| 双路、本机常规、崩溃和多问题恢复 | 双路直连收发各 2 条，另一端收发各 3 条。本机三种模式均只创建一次，零次追加。日志有 macOS 进程策略和图形缓冲区错误，未引起断言失败 | dual、local、crash、multi |
+| 终验副本与已有 Apple 证据 | 21 步退出码均为零，工作树干净。与 [#112](p5-diff.md) 的 599999d 相比，apple、packages/protocol、packages/diff-web、packages/design-tokens 的 Git 树哈希相同。原 Apple 证据 25 份、当前 Swift 生成文件、schema、黄金向量和五个离线资源均通过 SHA-256 校验，本次未重跑 Swift 或 iOS 构建 | status、tracked、worktree、apple-trees、apple-verify、apple-resources |
+
+**待修复的快速点击问题**。运行操作刚退出时立即点“重新启动”，两次复现首次点击无效。按钮已启用，坐标 (772, 139) 的按下、松开和点击都由退场中的 Radix 浮层外层元素接收。按钮在该元素下方，400 ms 后同坐标点击才命中按钮并创建新终端。见 rapid、hit、hit113.cjs。在隔离副本完成桌面构建后，从仓库根运行证据目录的 `bash hit.sh` 可重做该检查。后续在 [#115](https://github.com/youranreus/Koto/issues/115) 的焦点与外点穿透检查中修复和复验。上表的手动重启通过项仅适用于浮层退场完成后。
+
+链接测试的早期失败另有原因。重新停靠后立即取到的链接中心纵坐标为 1257，超出 800 像素视口，点击时命中元素为空。重新测量得到 762，点击后只发出一次请求。见 quick、images/quick113.png，早期日志保留在首次目录。
+
+仅在隔离临时服务和项目上验证。未安装或启动同身份应用，未使用用户终端或系统剪贴板。签名包实装、物理 ⌘J、原生中文输入法、系统面板、旧端与 iOS 同机对照和视觉确认仍待验。本记录不构成 P5 放行。
