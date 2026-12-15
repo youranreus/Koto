@@ -8,6 +8,7 @@ import {
   harnessSkillsListResultSchema,
   machineConfigGetResultSchema,
   machineConfigUpdateResultSchema,
+  machineEnrollResultSchema,
   type Project,
   projectBranchesListResultSchema,
   projectFilesSearchResultSchema,
@@ -31,6 +32,13 @@ export * from "./attachments.ts";
 import { Terminals } from "./terminals.ts";
 
 export type { TerminalItem, TerminalLayout } from "./terminals.ts";
+import { configureProjects, type ProjectRequest } from "./project-settings.ts";
+
+export {
+  type ProjectRequest,
+  type ProjectSettingsData,
+  parseProjectRequest,
+} from "./project-settings.ts";
 
 import { workspaceDiff } from "./workspace-diff.ts";
 
@@ -693,6 +701,31 @@ export class LocalClient {
     if (this.online() !== connection || epochId !== connection.epochId)
       throw Error("wrong_catalog");
     return catalog.harnesses;
+  }
+  async enrollDevice(enrollUri: string, hubId: string) {
+    const connection = this.online();
+    const result = machineEnrollResultSchema.parse(
+      await connection.request("machine.enroll", { enrollUri }, this.newId()),
+    );
+    if (
+      connection !== this.online() ||
+      result.machineId !== connection.machineId ||
+      result.hubId !== hubId
+    )
+      throw Error("wrong_device");
+  }
+  async projectSettings(action: ProjectRequest, current: () => boolean) {
+    const connection = this.online();
+    const result = await configureProjects(
+      connection,
+      action,
+      () => current() && connection === this.online(),
+    );
+    if (action.kind === "remove" || action.kind === "edit" || action.kind === "policy") {
+      await this.loadDirectory(connection);
+      this.publish();
+    }
+    return result;
   }
   async registerProject(rootPath: string) {
     const connection = this.online();

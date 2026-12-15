@@ -25,6 +25,7 @@ export const statusChannel = "desktop:status";
 export type Snapshot = Pick<NativeStatus, "service" | "automation" | "disk"> & {
   browserCount: number;
 };
+export const projectChannel = "desktop:projects";
 export const dropChannel = "koto:drop";
 export const localChannel = "desktop:local";
 export const updatesChannel = "desktop:local-changed";
@@ -70,6 +71,9 @@ export type View = LocalView & {
   notice?: string | undefined;
   error?: string | undefined;
 };
+export type ProjectSettingsRequest =
+  | import("@koto/client-core").ProjectRequest
+  | { targetKey: string; kind: "copyLink" | "unpair" | "enrollLocal" };
 export interface DesktopBridge extends Partial<SystemBridge> {
   terminal?: import("./terminal-access.ts").TerminalBridge;
   onTerminal?(
@@ -78,6 +82,9 @@ export interface DesktopBridge extends Partial<SystemBridge> {
   settings?: (
     input: import("./settings-access.ts").SettingsRequest,
   ) => Promise<import("./settings-access.ts").SettingsResult>;
+  projects?(
+    request: ProjectSettingsRequest,
+  ): Promise<import("@koto/client-core").ProjectSettingsData | undefined>;
   diff?: import("./diff-access.ts").DiffBridge;
   files?: import("./file-access.ts").FileBridge;
   complete?(input: CompletionQuery): ReturnType<CompletionRequest>;

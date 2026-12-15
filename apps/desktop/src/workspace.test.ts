@@ -798,3 +798,254 @@ test("external editor preference persists and stays separate from service activa
   expect(restored.currentView().editor).toBe("zed");
   expect(io.connect).not.toHaveBeenCalled();
 });
+test("project settings bound remote grants to live ceilings, reject forged fields and stale or negative replies", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services(),
+    remote = machine("other"),
+    service = hub();
+  const original = remote.request;
+  const writes: string[] = [];
+  remote.request = async (method, params, id) => {
+    if (method === "machine.status")
+      return {
+        machine: {
+          machineId: "other",
+          epochId: "e",
+          name: "Other",
+          platform: "darwin",
+          arch: "arm64",
+          status: "online",
+          machineSeq: 1,
+          startedAt: auth.enrolledAt,
+          localCeiling: "read-only",
+          maxRuntimeMode: "auto",
+          mindMaxRuntimeMode: "auto",
+          effectiveAuthorizationLevel: "read-only",
+          effectiveMindMaxRuntimeMode: "approval-required",
+          allowRemoteTerminal: false,
+        },
+      };
+    if (id) {
+      writes.push(method);
+      if (method === "project.remove")
+        return { projectId: "p", removed: false, epochId: "e", machineSeq: 2 };
+      return {
+        machineId: "other",
+        epochId: "e",
+        seq: 2,
+        localCeiling: "read-only",
+        effectiveAuthorizationLevel: "read-only",
+        mindMaxRuntimeMode: "auto",
+        effectiveMindMaxRuntimeMode: "approval-required",
+      };
+    }
+    return original(method, params, id);
+  };
+  service.openMachine = async (id) => (id === "other" ? remote : machine(id));
+  io.open.mockResolvedValue(service);
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
+  const target = { targetKey: app.currentView().targetKey, machineId: "other" };
+  const data = await app.projects({ ...target, kind: "read" });
+  expect(data?.projects[0]?.name).toBe("other");
+  const grant = {
+    ...target,
+    kind: "grant",
+    epochId: "e",
+    authorizationLevel: "read-only",
+    mindMaxRuntimeMode: "approval-required",
+  };
+  for (const extra of [
+    { localCeiling: "auto-dispatch" },
+    { authorizationLevel: "auto-dispatch" },
+    { mindMaxRuntimeMode: "full-access" },
+    { targetKey: "old" },
+    { epochId: "old" },
+    {
+      kind: "ceiling",
+      localCeiling: "read-only",
+      maxRuntimeMode: "auto",
+      allowRemoteTerminal: true,
+    },
+  ]) {
+    await expect(app.projects({ ...grant, ...extra })).rejects.toThrow();
+  }
+  const remove = {
+    ...target,
+    kind: "remove",
+    epochId: "e",
+    projectId: "p",
+    rootPath: "/repo",
+    updatedAt: auth.enrolledAt,
+  };
+  await expect(app.projects({ ...remove, rootPath: "/other" })).rejects.toThrow();
+  expect(writes).toEqual([]);
+  await app.projects(grant);
+  await expect(app.projects(remove)).rejects.toThrow();
+  expect(writes).toEqual(["machine.policy.update", "project.remove"]);
+  expect(io.connect).not.toHaveBeenCalled();
+});
+test("Hub pairing links stay in Main, reject foreign origins, disconnect and forget credentials on restart", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = { ...services(), copyLink: vi.fn() };
+  const service = hub();
+  const link = "koto://enroll?hub=https%3A%2F%2Fhub.example&code=OTC-987654&role=machine";
+  const reply = {
+    role: "machine",
+    code: "OTC-987654",
+    enrollUri: link,
+    hubUrl: auth.hubUrl,
+    expiresAt: new Date(Date.now() + 600000).toISOString(),
+    ttlSeconds: 600,
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ ...reply, enrollUri: link.replace("hub.example", "other.example") })
+    .mockResolvedValue(reply);
+  io.open.mockResolvedValue({
+    ...service,
+    services: {
+      hubId: "h",
+      deviceId: "client",
+      request,
+      connected: true,
+    } as unknown as NonNullable<HubClient["services"]>,
+  });
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
+  const action = { targetKey: app.currentView().targetKey, kind: "copyLink" };
+  await expect(app.projects(action)).rejects.toThrow();
+  expect(io.copyLink).not.toHaveBeenCalled();
+  expect(await app.projects(action)).toBeUndefined();
+  expect(request).toHaveBeenCalledWith(
+    "hub.enroll.issue_machine",
+    { role: "machine", ttlSeconds: 600 },
+    expect.any(String),
+  );
+  expect(io.copyLink).toHaveBeenCalledWith(link);
+  await app.projects({ ...action, kind: "unpair" });
+  expect(app.currentView().hubStatus).toBe("unpaired");
+  expect(open().credentials).toBeUndefined();
+  expect(open().current).toMatchObject({ machines: [], mode: "remote" });
+  await expect(app.projects(action)).rejects.toThrow();
+});
+
+test("local scripts, project restrictions and ceilings survive restart, a false confirmation never saves", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli" });
+  const io = services();
+  const state = {
+    machineId: "mac",
+    epochId: "e",
+    name: "Mac",
+    platform: "darwin",
+    arch: "arm64",
+    status: "online",
+    machineSeq: 1,
+    startedAt: auth.enrolledAt,
+    localCeiling: "read-only",
+    maxRuntimeMode: "auto",
+    mindMaxRuntimeMode: "auto",
+    effectiveAuthorizationLevel: "read-only",
+    effectiveMindMaxRuntimeMode: "auto",
+    allowRemoteTerminal: false,
+  };
+  let project = {
+    projectId: "p",
+    machineId: "mac",
+    name: "Example",
+    rootPath: "/repo",
+    createdAt: auth.enrolledAt,
+    updatedAt: auth.enrolledAt,
+  };
+  let ignored = true;
+  io.connect.mockImplementation(async () => {
+    const local = machine("mac");
+    const original = local.request;
+    local.request = async (method, params, id) => {
+      if (method === "machine.status") return { machine: state };
+      if (method === "project.list") return { epochId: "e", machineSeq: 1, projects: [project] };
+      if (method === "machine.config.update" && id) {
+        Object.assign(state, params);
+        return { config: state };
+      }
+      if (method === "project.update" && id) {
+        const next = { ...project, ...params };
+        if (!ignored) project = next;
+        return { project: next, epochId: "e", machineSeq: 2 };
+      }
+      return original(method, params, id);
+    };
+    return local;
+  });
+  async function launch() {
+    const app = new DesktopWorkspace(dir, open(), io, vi.fn());
+    onTestFinished(() => app.close());
+    app.start();
+    await vi.waitFor(() => expect(app.currentView().connected).toBe(true));
+    return app;
+  }
+  const first = await launch();
+  const target = { targetKey: first.currentView().targetKey, machineId: "mac", epochId: "e" };
+  const item = { ...target, projectId: "p", rootPath: "/repo", updatedAt: auth.enrolledAt };
+  const edit = {
+    ...item,
+    kind: "edit",
+    allowMainWorkspaceDispatch: true,
+    worktreeSetupCommand: "pnpm install",
+  };
+  await expect(first.projects(edit)).rejects.toThrow();
+  ignored = false;
+  await first.projects(edit);
+  const policy = {
+    ...item,
+    kind: "policy",
+    authorizationLevel: "read-only",
+    maxRuntimeMode: "auto",
+    mindMaxRuntimeMode: "auto",
+  };
+  await expect(first.projects({ ...policy, mindMaxRuntimeMode: "full-access" })).rejects.toThrow();
+  await first.projects(policy);
+  await first.projects({
+    ...target,
+    kind: "ceiling",
+    maxRuntimeMode: "auto",
+    mindMaxRuntimeMode: "auto",
+    localCeiling: "auto-dispatch",
+    allowRemoteTerminal: true,
+  });
+  first.close();
+  const second = await launch();
+  const result = await second.projects({
+    targetKey: second.currentView().targetKey,
+    machineId: "mac",
+    kind: "read",
+  });
+  expect(result?.projects[0]).toMatchObject({
+    worktreeSetupCommand: "pnpm install",
+    allowMainWorkspaceDispatch: true,
+    authorizationLevel: "read-only",
+    mindMaxRuntimeMode: "auto",
+  });
+  expect(result?.machine).toMatchObject({
+    localCeiling: "auto-dispatch",
+    allowRemoteTerminal: true,
+  });
+});

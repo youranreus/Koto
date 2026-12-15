@@ -6,6 +6,7 @@ import {
   localChannel,
   parseCompletion,
   parseIntent,
+  projectChannel,
   sandboxFlag,
   statusChannel,
   updatesChannel,
@@ -92,6 +93,7 @@ function captureActivation(event: Event) {
     settings: button?.dataset.settingsAction,
     git: button?.dataset.gitAction,
     assistant: button?.dataset.assistantAction,
+    projects: button?.dataset.projectsAction,
   };
 }
 let activation: ReturnType<typeof captureActivation> | undefined;
@@ -129,6 +131,21 @@ contextBridge.exposeInMainWorld("koto", {
         throw Error("拒绝访问");
     }
     return ipcRenderer.invoke(settingsChannel, input);
+  },
+  projects: async (...args: unknown[]) => {
+    if (args.length !== 1) throw Error("拒绝访问");
+    if ((args[0] as { kind?: string })?.kind !== "read") {
+      const click = activation;
+      activation = undefined;
+      if (
+        click?.event.type !== "click" ||
+        click.event.eventPhase === Event.NONE ||
+        !click.projects ||
+        click.projects !== JSON.stringify(args[0])
+      )
+        throw Error("拒绝访问");
+    }
+    return ipcRenderer.invoke(projectChannel, args[0]);
   },
   diff: async (...args: unknown[]) => {
     const request = parseDiffRequest(args);

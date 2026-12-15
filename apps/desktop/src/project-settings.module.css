@@ -1,0 +1,40 @@
+.rows {
+  display: grid;
+  gap: var(--koto-spacing-md);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rows h3,
+.rows p {
+  margin: 0;
+  font-size: var(--koto-font-size-base);
+}
+.rows p {
+  color: var(--koto-text-secondary);
+}
+.rows [role="alert"] {
+  color: var(--koto-status-danger);
+}
+.rows label,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  flex-wrap: wrap;
+}
+.rows textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.rows fieldset {
+  display: grid;
+  gap: var(--koto-spacing-md);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.rows section {
+  min-width: 0;
+}

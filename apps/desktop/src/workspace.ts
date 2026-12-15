@@ -8,8 +8,10 @@ import {
   LocalClient,
   type LocalConnection,
   parseDispatchAction,
+  parseProjectRequest,
   parseTaskAction,
 } from "@koto/client-core";
+import { hubEnrollIssueMachineResultSchema, parseKotoUri } from "@koto/protocol";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -43,6 +45,7 @@ interface Operations extends AttachmentServices {
   enroll(uri: string): Promise<HubCredentials>;
   pick(): Promise<string | undefined>;
   confirm(origin: string): boolean;
+  copyLink?(link: string): Promise<void>;
   clipboard(): string | Promise<string>;
 }
 
@@ -468,6 +471,74 @@ export class DesktopWorkspace {
     this.bind(device.local ? undefined : id);
     this.profile.save({ ...this.profile.current, selected: this.machine });
     this.publish(this.view());
+  }
+  private async pairingAction(kind: "copyLink" | "unpair" | "enrollLocal", targetKey: string) {
+    if (this.closed || targetKey !== this.key || this.pairing || !this.profile.current.pairing)
+      throw new StatusDenied();
+    if (kind === "unpair") {
+      this.profile.unpair();
+      this.reset();
+      this.start();
+      this.publish(this.view());
+      return;
+    }
+    const auth = this.profile.credentials,
+      hub = this.dual.services();
+    if (!auth || !hub?.connected || hub.hubId !== auth.hubId || hub.deviceId !== auth.deviceId)
+      throw new StatusDenied();
+    if (kind === "enrollLocal" && (!this.local.connected || this.mode === "remote"))
+      throw new StatusDenied();
+    const reply = hubEnrollIssueMachineResultSchema.parse(
+      await hub.request(
+        "hub.enroll.issue_machine",
+        { role: "machine", ttlSeconds: 600 },
+        randomUUID(),
+      ),
+    );
+    const route = parseKotoUri(reply.enrollUri);
+    const origin = new URL(auth.hubUrl);
+    if (
+      this.closed ||
+      this.key !== targetKey ||
+      hub !== this.dual.services() ||
+      !hub.connected ||
+      reply.role !== "machine" ||
+      route.kind !== "enroll" ||
+      route.role !== "machine" ||
+      route.code !== reply.code ||
+      origin.protocol !== "https:" ||
+      new URL(route.hub).href !== origin.href ||
+      new URL(reply.hubUrl).href !== origin.href ||
+      Date.parse(reply.expiresAt) <= Date.now() ||
+      reply.ttlSeconds > 600
+    )
+      throw new StatusDenied();
+    if (kind === "enrollLocal") await this.local.enrollDevice(reply.enrollUri, auth.hubId);
+    else {
+      if (!this.io.copyLink) throw new StatusDenied();
+      await this.io.copyLink(reply.enrollUri);
+    }
+  }
+  async projects(raw: unknown) {
+    if (
+      raw &&
+      typeof raw === "object" &&
+      Object.keys(raw).length === 2 &&
+      "targetKey" in raw &&
+      typeof raw.targetKey === "string" &&
+      "kind" in raw &&
+      (raw.kind === "unpair" || raw.kind === "copyLink" || raw.kind === "enrollLocal")
+    ) {
+      await this.pairingAction(raw.kind, raw.targetKey);
+      return;
+    }
+    const action = parseProjectRequest(raw);
+    const current = () => !this.closed && this.key === action.targetKey;
+    const device = this.dual.snapshot().machines.find((m) => m.machineId === action.machineId);
+    if (!current() || !device || (action.kind === "ceiling" && !device.local))
+      throw new StatusDenied();
+    const client = device.local ? this.local : await this.dual.open(device.machineId);
+    return client.projectSettings(action, current);
   }
   async pair(deepLink?: string) {
     if (this.pairing) throw new StatusDenied();

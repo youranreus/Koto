@@ -10,6 +10,7 @@ import {
   ServiceSettings,
   ToolSettings,
 } from "./local-settings.tsx";
+import { HubSettings, ProjectSettings } from "./project-settings.tsx";
 import styles from "./settings.module.css";
 import { type AssistantPreferences, settingsGesture } from "./settings-access.ts";
 import { OptionList } from "./settings-choice.tsx";
@@ -329,6 +330,8 @@ export function Settings({
               ))}
             </Tabs.List>
             <Tabs.Content value={tab} key={tab} className={styles.body}>
+              {tab === "projects" && <ProjectSettings {...props} />}
+              {tab === "hub" && <HubSettings {...props} />}
               {tab === "tools" && <ToolSettings key={view.targetKey} {...props} />}
               {tab === "general" && (
                 <>

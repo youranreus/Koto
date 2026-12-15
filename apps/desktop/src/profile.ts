@@ -94,6 +94,10 @@ export class DesktopProfile {
   available() {
     return this.cipher.isEncryptionAvailable();
   }
+  unpair() {
+    this.save({ ...this.state, pairing: undefined, machines: [], selected: undefined });
+    this.auth = undefined;
+  }
   pair(auth: HubCredentials) {
     if (!this.available()) throw Error("unavailable");
     const scope = namespace(auth);

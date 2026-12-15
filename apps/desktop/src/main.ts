@@ -21,6 +21,7 @@ import {
   localIntent,
   page,
   parseCompletion,
+  projectChannel,
   readStatus,
   StatusDenied,
   sandboxFlag,
@@ -255,6 +256,10 @@ function localWorkspace() {
       },
       open: (auth, excludeMachineIds) => connectHub(auth, { excludeMachineIds }),
       enroll: (link) => enrollHub(link, hostname()),
+      async copyLink(link) {
+        if (!main?.isFocused() || panels) throw new StatusDenied();
+        await clipboard.writeText(link);
+      },
       clipboard: () => clipboard.readText(),
       confirm: (origin) =>
         !!main &&
@@ -376,6 +381,20 @@ function start() {
       return await activeWorkspace().diff(input);
     } catch {
       throw new StatusDenied("请刷新变更并核对当前会话");
+    }
+  });
+  ipcMain.handle(projectChannel, async (event, ...args: unknown[]) => {
+    if (
+      sandboxCheck ||
+      !trusted(main?.webContents, event) ||
+      args.length !== 1 ||
+      ((args[0] as { kind?: string })?.kind !== "read" && (!main?.isFocused() || panels))
+    )
+      throw new StatusDenied("拒绝访问");
+    try {
+      return await activeWorkspace().projects(args[0]);
+    } catch {
+      throw new StatusDenied("操作失败，请刷新后重试");
     }
   });
   ipcMain.handle(fileChannel, async (event, ...args: unknown[]) => {

@@ -162,6 +162,7 @@ app.once("browser-window-created", (_event, window) => {
           "local",
           "onSystem",
           "onTerminal",
+          "projects",
           "readStatus",
           "settings",
           "system",
