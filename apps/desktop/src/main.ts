@@ -201,9 +201,11 @@ function present() {
     },
   });
   main = window;
-  window.webContents.ipc.on(terminalConsumed, (event, token: unknown) => {
+  const windowIpc = window.webContents.ipc;
+  function receiveTerminalReceipt(event: Electron.IpcMainEvent, token: unknown) {
     if (trusted(main?.webContents, event)) terminalOutput.consumed(token);
-  });
+  }
+  windowIpc.on(terminalConsumed, receiveTerminalReceipt);
   window.webContents.on("did-start-loading", () => terminalOutput.reset());
   window.webContents.on("render-process-gone", () => terminalOutput.reset());
   placement.track(window);
@@ -211,6 +213,7 @@ function present() {
     window.webContents.setIgnoreMenuShortcuts(input.isComposing || panels > 0);
   });
   window.once("closed", () => {
+    windowIpc.off(terminalConsumed, receiveTerminalReceipt);
     terminalOutput.reset();
     main = undefined;
     routes.reset();

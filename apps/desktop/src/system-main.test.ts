@@ -5,12 +5,15 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { page } from "./access.ts";
 import { systemChannel, systemEvent } from "./system-access.ts";
+import { terminalConsumed } from "./terminal-access.ts";
+import { TerminalOutput } from "./terminal-output.ts";
 
 test("cold launch, menu actions, IME priority, window close, warm activation and cancelled quit", async ({
   onTestFinished,
 }) => {
   const root = mkdtempSync(join(tmpdir(), "koto-system-"));
   onTestFinished(() => {
+    vi.restoreAllMocks();
     vi.doUnmock("electron");
     rmSync(root, { recursive: true, force: true });
   });
@@ -24,18 +27,22 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
     requestSingleInstanceLock: lock,
     whenReady: () => Promise.resolve(),
   });
-  const content = Object.assign(new EventEmitter(), {
-    mainFrame: { url: page },
-    getURL: () => page,
-    isDestroyed: () => false,
-    isCrashed: () => false,
-    setWindowOpenHandler: vi.fn(),
-    setIgnoreMenuShortcuts: vi.fn(),
-    send: vi.fn(),
-  });
+  const consumed = vi.spyOn(TerminalOutput.prototype, "consumed");
+  const reset = vi.spyOn(TerminalOutput.prototype, "reset");
+  const createContents = () =>
+    Object.assign(new EventEmitter(), {
+      ipc: new EventEmitter(),
+      mainFrame: { url: page },
+      getURL: () => page,
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      setWindowOpenHandler: vi.fn(),
+      setIgnoreMenuShortcuts: vi.fn(),
+      send: vi.fn(),
+    });
   const windows: Window[] = [];
   class Window extends EventEmitter {
-    webContents = content;
+    webContents = createContents();
     constructor() {
       super();
       windows.push(this);
@@ -81,6 +88,8 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
   app.emit("open-url", { preventDefault }, "koto://machine/mac");
   ready = true;
   app.emit("activate");
+  const content = windows[0]?.webContents;
+  if (!content) throw Error("Missing first window");
   const sync = ipc.get(systemChannel);
   const event = { sender: content, senderFrame: content.mainFrame };
   const state = { kind: "menu", enabled: ["refresh", "info"], modal: false, activeSession: false };
@@ -105,13 +114,27 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
   expect(content.send).not.toHaveBeenCalledWith(systemEvent, { kind: "kanban", taskId: "t" });
   await sync?.(event, state);
   expect(content.send).toHaveBeenLastCalledWith(systemEvent, { kind: "kanban", taskId: "t" });
+  expect(content.ipc.listenerCount(terminalConsumed)).toBe(1);
+  content.ipc.emit(terminalConsumed, { ...event, senderFrame: { url: page } }, "invalid-frame");
+  expect(consumed).not.toHaveBeenCalled();
+  content.ipc.emit(terminalConsumed, event, "first");
+  expect(consumed).toHaveBeenCalledWith("first");
   windows[0]?.emit("closed");
+  expect(reset).toHaveBeenCalledOnce();
+  expect(content.ipc.listenerCount(terminalConsumed)).toBe(0);
   expect(items.get("refresh")?.enabled).toBe(false);
   const cancel = vi.fn();
   app.emit("before-quit", { preventDefault: cancel });
   expect(cancel).toHaveBeenCalledOnce();
   app.emit("activate");
   expect(windows).toHaveLength(2);
+  const next = windows[1]?.webContents;
+  if (!next) throw Error("Missing replacement window");
+  expect(next.ipc.listenerCount(terminalConsumed)).toBe(1);
+  next.ipc.emit(terminalConsumed, event, "stale");
+  expect(consumed).toHaveBeenCalledOnce();
+  next.ipc.emit(terminalConsumed, { sender: next, senderFrame: next.mainFrame }, "next");
+  expect(consumed).toHaveBeenLastCalledWith("next");
   confirm.mockReturnValueOnce(1);
   app.emit("before-quit", { preventDefault: cancel });
   expect(cancel).toHaveBeenCalledOnce();
