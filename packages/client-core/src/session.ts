@@ -2,7 +2,11 @@ import {
   type CodingSession,
   type EphemeralFrame,
   type EventFrame,
+  type RuntimeRequest,
+  runtimeRequestSchema,
   type SessionSnapshot,
+  sessionRuntimeRequestCreatedPayloadSchema,
+  sessionRuntimeRequestResolvedPayloadSchema,
   sessionToolCallPayloadSchema,
   sessionTurnEndedPayloadSchema,
   sessionTurnStartedPayloadSchema,
@@ -14,6 +18,7 @@ import {
 import { CursorTracker, sessionChannel } from "@koto/transport";
 
 export class SessionFeed {
+  readonly runtime = new Map<string, RuntimeRequest>();
   readonly events: EventFrame[];
   readonly session: CodingSession;
   private readonly channel: string;
@@ -80,6 +85,17 @@ export class SessionFeed {
     });
     this.events = [...recentEvents];
     this.session = { ...session };
+    for (const raw of snapshot.pendingRuntimeRequests) {
+      const request = runtimeRequestSchema.parse(raw);
+      if (
+        request.sessionId !== session.sessionId ||
+        request.turnId !== session.activeTurnId ||
+        request.status !== "pending" ||
+        this.runtime.has(request.requestId)
+      )
+        throw Error("invalid_runtime");
+      this.runtime.set(request.requestId, request);
+    }
     this.draft = structuredClone(draftSnapshot);
     for (const event of recentEvents) {
       if (session.activeTurnId && event.payload.turnId === session.activeTurnId) {
@@ -125,9 +141,33 @@ export class SessionFeed {
         this.session.activeTurnId = sessionTurnStartedPayloadSchema.parse(frame.payload).turnId;
         this.session.status = "running";
         this.clearDraft();
+        this.runtime.clear();
         this.durableSteps.clear();
         this.finalized = false;
         this.thinkingFinal = false;
+      } else if (
+        frame.event === "session.runtime_request.created" ||
+        frame.event === "session.runtime_request.resolved"
+      ) {
+        const created = frame.event === "session.runtime_request.created";
+        const { sessionId, turnId, request } = (
+          created
+            ? sessionRuntimeRequestCreatedPayloadSchema
+            : sessionRuntimeRequestResolvedPayloadSchema
+        ).parse(frame.payload);
+        if (
+          sessionId !== this.session.sessionId ||
+          request.sessionId !== sessionId ||
+          request.turnId !== turnId ||
+          created !== (request.status === "pending")
+        )
+          throw Error("invalid_runtime");
+        if (turnId === this.session.activeTurnId) {
+          if (created) this.runtime.set(request.requestId, request);
+          else this.runtime.delete(request.requestId);
+          this.session.pendingRuntimeRequestCount = this.runtime.size;
+          this.session.status = this.runtime.size ? "awaiting_approval" : "running";
+        }
       } else if (frame.payload.turnId === this.session.activeTurnId) {
         this.applyFinal(frame);
       }
@@ -168,6 +208,8 @@ export class SessionFeed {
         const { status } = sessionTurnEndedPayloadSchema.parse(frame.payload);
         this.session.status = status === "failed" || status === "interrupted" ? status : "idle";
         delete this.session.activeTurnId;
+        this.runtime.clear();
+        this.session.pendingRuntimeRequestCount = 0;
         this.clearDraft();
         this.finalized = true;
       }

@@ -1831,8 +1831,13 @@ export class SessionManager {
     // Case 3: Cancel the active running turn
     const draft = this.activeDrafts.get(session.sessionId);
     const activeTurnId = draft?.turnId ?? session.activeTurnId;
-    if (activeTurnId === undefined) {
-      if (params.force === true) {
+    // An explicit turn may have finished while the cancellation was in flight.
+    // Never let a late request fall through to whichever turn happens to be active.
+    if (
+      activeTurnId === undefined ||
+      (params.turnId !== undefined && params.turnId !== activeTurnId)
+    ) {
+      if (params.force === true && params.turnId === undefined) {
         this.cancelPendingRuntimeRequests(session.sessionId, cancelReason);
       }
       const res = sessionCancelResultSchema.parse({

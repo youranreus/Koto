@@ -17,6 +17,18 @@ import {
   localCreateSchema,
   localRecordSchema,
 } from "./record.ts";
+import {
+  answerSchema,
+  cancelActive,
+  type RuntimeAnswer,
+  sendAnswer,
+  type TurnTarget,
+  targetSchema,
+} from "./runtime.ts";
+
+export type { RuntimeRequest } from "@koto/protocol";
+export { permissionDecisions, type RuntimeAnswer, type TurnTarget } from "./runtime.ts";
+
 import { SessionFeed } from "./session.ts";
 import type { LocalConnection } from "./types.ts";
 
@@ -85,6 +97,7 @@ export class LocalClient {
       session: this.feed?.session ?? this.record?.session,
       pending: this.record?.pending,
       failed: this.record?.failed,
+      runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
       events: this.feed?.events ?? [],
       order: this.feed?.order ?? [],
       draft: this.feed?.draft,
@@ -274,6 +287,61 @@ export class LocalClient {
     this.save({ ...record, failed: undefined, session });
     await this.refreshSession();
     return session;
+  }
+  private readonly stopping = new Set<string>();
+  async stopTurn(input: TurnTarget) {
+    const target = targetSchema.parse(input);
+    const connection = this.online();
+    const session = this.feed?.session;
+    if (
+      this.detail !== "ready" ||
+      !session ||
+      session.sessionId !== target.sessionId ||
+      session.activeTurnId !== target.turnId ||
+      !session.capabilities.cancelTurn ||
+      this.stopping.has(target.turnId)
+    )
+      throw Error("expired_turn");
+    this.stopping.add(target.turnId);
+    try {
+      await cancelActive(connection, target, this.newId());
+    } finally {
+      this.stopping.delete(target.turnId);
+    }
+  }
+  private readonly deciding = new Set<string>();
+  async respondRuntime(input: RuntimeAnswer) {
+    const answer = answerSchema.parse(input);
+    const connection = this.online();
+    const feed = this.feed;
+    const request = feed?.runtime.get(answer.requestId);
+    if (
+      !feed ||
+      this.detail !== "ready" ||
+      !request ||
+      request.sessionId !== answer.sessionId ||
+      request.turnId !== answer.turnId ||
+      this.stopping.has(answer.turnId) ||
+      this.deciding.has(answer.requestId)
+    )
+      throw Error("expired_request");
+    this.deciding.add(answer.requestId);
+    try {
+      await sendAnswer(connection, request, answer, this.newId());
+    } catch (error) {
+      if (
+        error instanceof KotoTransportError &&
+        error.code === "already_resolved" &&
+        this.connection === connection &&
+        this.feed === feed
+      )
+        await this.refreshSession();
+      throw error;
+    } finally {
+      this.deciding.delete(answer.requestId);
+    }
+    if (this.connection === connection && this.feed === feed && feed.runtime.has(answer.requestId))
+      await this.refreshSession();
   }
   private endSubscription() {
     this.generation++;
