@@ -118,7 +118,11 @@ public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
 
 public struct KotoSessionFilePane: Equatable, Sendable {
     public internal(set) var tabs: [KotoSessionFileTab] = []
-    public internal(set) var selectedPath: String?
+    public internal(set) var workbench = KotoWorkbenchTabs()
+    public var selectedPath: String? {
+        if case .file(let path) = workbench.selected { return path }
+        return nil
+    }
     public internal(set) var pendingLocation: KotoSessionFileLocation?
     public internal(set) var failure: KotoSessionFileFailure?
     public internal(set) var isVisible = false
@@ -165,7 +169,8 @@ extension KotoStore {
             } else {
                 pane.tabs.append(tab)
             }
-            pane.selectedPath = tab.path
+            pane.workbench.show(.file(tab.path))
+            pane.workbench.scrollPositions[.file(tab.path)] = location.lines?.lowerBound
             sessionFilePanes[sessionID] = pane
         } catch {
             guard !Task.isCancelled, sessionFilePanes[sessionID]?.requestID == requestID else { return }
@@ -174,24 +179,11 @@ extension KotoStore {
     }
 
     public func selectSessionFile(path: String, sessionID: String) {
-        guard var pane = sessionFilePanes[sessionID], pane.tabs.contains(where: { $0.path == path }) else { return }
-        pane.selectedPath = path
-        pane.requestID = nil
-        pane.pendingLocation = nil
-        pane.failure = nil
-        pane.isVisible = true
-        sessionFilePanes[sessionID] = pane
+        showWorkbenchTab(.file(path), sessionID: sessionID)
     }
 
     public func closeSessionFile(path: String, sessionID: String) {
-        guard var pane = sessionFilePanes[sessionID] else { return }
-        pane.tabs.removeAll { $0.path == path }
-        if pane.selectedPath == path { pane.selectedPath = pane.tabs.last?.path }
-        if pane.tabs.isEmpty, pane.pendingLocation == nil, pane.failure == nil {
-            sessionFilePanes.removeValue(forKey: sessionID)
-        } else {
-            sessionFilePanes[sessionID] = pane
-        }
+        closeWorkbenchTab(.file(path), sessionID: sessionID)
     }
 
     public func hideSessionFiles(sessionID: String) {

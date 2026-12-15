@@ -10,6 +10,14 @@ struct KotoMacWorkbenchView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoMacWorkbenchModel
     @Namespace private var headerMorphNamespace
+    @AppStorage("workbench.panelWidth") private var panelWidth = 480.0
+    @State private var maximizedSession: String?
+    @State private var dragWidth: CGFloat?
+
+    private var maximized: Bool {
+        !model.isMindViewActive && model.currentPane?.isVisible == true
+            && maximizedSession == model.selectedSession?.sessionId
+    }
 
     var body: some View {
         ZStack {
@@ -17,74 +25,98 @@ struct KotoMacWorkbenchView: View {
                 KotoSidebarView(model: model)
                     .frame(width: 268)
 
-                ZStack {
-                    HStack(spacing: 0) {
-                        // Persistent dual-canvas ZStack + shared morphing Liquid Glass header bar
-                        ZStack(alignment: .top) {
-                            // 1. Coding Session Canvas + Terminal Drawer (persistently mounted)
-                            VStack(spacing: 0) {
-                                KotoSessionCanvasView(model: model, showsTopHeader: false)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { geometry in
+                    ZStack {
+                        HStack(spacing: 0) {
+                            // Persistent dual-canvas ZStack + shared morphing Liquid Glass header bar
+                            ZStack(alignment: .top) {
+                                // 1. Coding Session Canvas + Terminal Drawer (persistently mounted)
+                                VStack(spacing: 0) {
+                                    KotoSessionCanvasView(model: model, showsTopHeader: false)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                                if model.isTerminalDrawerOpen,
-                                   model.canShowTerminalForSelectedSession,
-                                   let session = model.selectedSession {
-                                    KotoTerminalDrawerView(model: model, session: session)
-                                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                                    if model.isTerminalDrawerOpen,
+                                       model.canShowTerminalForSelectedSession,
+                                       let session = model.selectedSession {
+                                        KotoTerminalDrawerView(model: model, session: session)
+                                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                                    }
                                 }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isTerminalDrawerOpen)
+                                .opacity(model.isMindViewActive ? 0 : 1)
+                                .allowsHitTesting(!model.isMindViewActive)
+                                .zIndex(model.isMindViewActive ? 0 : 1)
+
+                                // 2. Mind Canvas (persistently mounted)
+                                KotoMindCanvasView(model: model, showsTopHeader: false)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .opacity(model.isMindViewActive ? 1 : 0)
+                                    .allowsHitTesting(model.isMindViewActive)
+                                    .zIndex(model.isMindViewActive ? 1 : 0)
+
+                                // 3. Shared Morphing Liquid Glass Top Header Bar
+                                KotoWorkbenchMorphingHeaderView(
+                                    model: model,
+                                    headerMorphNamespace: headerMorphNamespace
+                                )
+                                .zIndex(3)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isTerminalDrawerOpen)
-                            .opacity(model.isMindViewActive ? 0 : 1)
-                            .allowsHitTesting(!model.isMindViewActive)
-                            .zIndex(model.isMindViewActive ? 0 : 1)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.isMindViewActive)
 
-                            // 2. Mind Canvas (persistently mounted)
-                            KotoMindCanvasView(model: model, showsTopHeader: false)
+                            .frame(width: maximized ? 0 : nil)
+                            .clipped()
+                            .accessibilityHidden(maximized)
+                            .allowsHitTesting(!maximized)
+
+                            // Keep navigation visible while the tool panel fills the canvas.
+                            if model.isMindViewActive && model.isMindDrawerOpen {
+                                KotoMindDrawerView(model: model)
+                                    .frame(width: 360)
+                                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                            } else if !model.isMindViewActive, let session = model.selectedSession,
+                                      let pane = model.currentPane, pane.isVisible {
+                                let limit = max(340, geometry.size.width - 360)
+                                let width = min(panelWidth, limit)
+                                if !maximized {
+                                    Rectangle()
+                                        .fill(KotoDesignTokens.Colors.borderSecondary)
+                                        .frame(width: KotoDesignTokens.hairlineWidth)
+                                        .padding(.horizontal, KotoDesignTokens.Spacing.xxs)
+                                        .contentShape(Rectangle())
+                                        .onHover { inside in
+                                            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                                        }
+                                        .gesture(DragGesture(coordinateSpace: .global)
+                                            .onChanged { value in
+                                                if dragWidth == nil { dragWidth = width }
+                                                panelWidth = min(limit, max(340, (dragWidth ?? width) - value.translation.width))
+                                            }
+                                            .onEnded { _ in dragWidth = nil })
+                                }
+                                KotoWorkbenchPanel(model: model, session: session, pane: pane, maximized: maximized) {
+                                    maximizedSession = maximized ? nil : session.sessionId
+                                }
+                                .frame(width: maximized ? geometry.size.width : width)
+                                .id(session.sessionId)
+                            }
+                        }
+                        .opacity(model.isMindViewActive && model.isKanbanFullscreen ? 0 : 1)
+                        .allowsHitTesting(!(model.isMindViewActive && model.isKanbanFullscreen))
+
+                        if model.isMindViewActive && model.isKanbanFullscreen {
+                            KotoKanbanFullscreenBoardView(model: model)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(model.isMindViewActive ? 1 : 0)
-                                .allowsHitTesting(model.isMindViewActive)
-                                .zIndex(model.isMindViewActive ? 1 : 0)
-
-                            // 3. Shared Morphing Liquid Glass Top Header Bar
-                            KotoWorkbenchMorphingHeaderView(
-                                model: model,
-                                headerMorphNamespace: headerMorphNamespace
-                            )
-                            .zIndex(3)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.isMindViewActive)
-
-                        // Right Drawer: Mind Drawer OR Diff Sidebar
-                        if model.isMindViewActive && model.isMindDrawerOpen {
-                            KotoMindDrawerView(model: model)
-                                .frame(width: 360)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        } else if !model.isMindViewActive, !model.isDiffSidebarOpen,
-                                  let sessionID = model.selectedSession?.sessionId,
-                                  let pane = model.store.sessionFilePanes[sessionID], pane.isVisible {
-                            KotoSessionFilePaneView(store: model.store, sessionID: sessionID, pane: pane)
-                                .frame(minWidth: 340, idealWidth: 460, maxWidth: 600)
-                                .id(sessionID)
                                 .transition(.opacity)
-                        } else if !model.isMindViewActive && model.isDiffSidebarOpen && model.selectedSession != nil {
-                            KotoDiffSidebarView(model: model)
-                                .frame(minWidth: 420, idealWidth: 520, maxWidth: 680)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                .zIndex(5)
                         }
                     }
-                    .opacity(model.isMindViewActive && model.isKanbanFullscreen ? 0 : 1)
-                    .allowsHitTesting(!(model.isMindViewActive && model.isKanbanFullscreen))
-
-                    if model.isMindViewActive && model.isKanbanFullscreen {
-                        KotoKanbanFullscreenBoardView(model: model)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(.opacity)
-                            .zIndex(5)
-                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .onChange(of: model.currentPane?.isVisible) { _, visible in
+                if visible != true { maximizedSession = nil }
             }
             .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isDiffSidebarOpen)
             .animation(
@@ -421,13 +453,23 @@ private struct KotoWorkbenchMorphingHeaderView: View {
                 model.toggleProjectInfoPopover()
             }
 
+            KotoTopRightControlButton(
+                icon: .folder,
+                isActive: model.currentPane?.isVisible == true,
+                isDisabled: !hasSession,
+                badgeCount: nil,
+                helpText: "工作台"
+            ) {
+                model.toggleWorkbench()
+            }
+
             if !hasSession || canUseTerminal {
                 KotoTopRightControlButton(
                     icon: .terminal,
-                    isActive: model.isTerminalDrawerOpen && canUseTerminal,
+                    isActive: model.isTerminalVisible && canUseTerminal,
                     isDisabled: !canUseTerminal,
                     badgeCount: nil,
-                    helpText: "底栏交互式终端"
+                    helpText: "终端"
                 ) {
                     model.toggleTerminalDrawer()
                 }
@@ -575,6 +617,133 @@ private struct KotoWorkbenchMorphingHeaderView: View {
             .fixedSize()
             .kotoPointerCursor()
             .help("查看并跳转到从此会话衍生的下游交接会话")
+        }
+    }
+}
+
+private struct KotoWorkbenchPanel: View {
+    let model: KotoMacWorkbenchModel
+    let session: KotoCodingSession
+    let pane: KotoSessionFilePane
+    let maximized: Bool
+    let toggleMaximize: () -> Void
+    @State private var showingMenu = false
+    @State private var dragScope = UUID().uuidString
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+                            ForEach(pane.workbench.order, id: \.self) { tab in
+                                tabButton(tab).id(tab)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: pane.workbench.selected, initial: true) { _, selected in
+                        if let selected { proxy.scrollTo(selected) }
+                    }
+                }
+                KotoIconButton(.plus, size: .sm, accessibilityLabel: "打开工具") { showingMenu.toggle() }
+                    .kotoFloatingMenu(isPresented: $showingMenu, edge: .bottom, alignment: .trailing) {
+                        KotoMenuPopoverSurface { tools }
+                    }
+                KotoIconButton(maximized ? .minimize : .maximize, size: .sm,
+                               accessibilityLabel: maximized ? "还原" : "最大化", action: toggleMaximize)
+                KotoIconButton(.chevronRight, size: .sm, accessibilityLabel: "收起工作台") { model.toggleWorkbench() }
+            }
+            .padding(KotoDesignTokens.Spacing.xs)
+            .background(KotoDesignTokens.Colors.sidebarBackground)
+            content
+        }
+        .background(KotoDesignTokens.Colors.paneBackground)
+    }
+
+    @ViewBuilder private var content: some View {
+        if pane.pendingLocation != nil || pane.failure != nil {
+            files
+        } else {
+            switch pane.workbench.selected {
+            case .file: files
+            case .diff: KotoDiffSidebarView(model: model)
+            case .terminal:
+                if model.canShowTerminalForSelectedSession {
+                    KotoTerminalDrawerView(model: model, session: session, inSidebar: true)
+                } else {
+                    Text("当前会话无法使用终端").frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            case nil:
+                VStack(spacing: KotoDesignTokens.Spacing.sm) {
+                    Text("打开工具").font(KotoDesignTokens.Typography.bodyCompact.weight(.semibold))
+                    tools
+                }
+                .frame(maxWidth: 220)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var files: some View {
+        KotoSessionFilePaneView(model: model, sessionID: session.sessionId, pane: pane)
+    }
+
+    @ViewBuilder private var tools: some View {
+        KotoMenuPopoverRow("文件", leadingIcon: .folder) {
+            showingMenu = false
+            model.showWorkbenchTab(.file(nil))
+        }
+        KotoMenuPopoverRow("变更审阅", leadingIcon: .layers) {
+            showingMenu = false
+            model.openDiffSidebar()
+        }
+        KotoMenuPopoverRow("终端", leadingIcon: .terminal) {
+            showingMenu = false
+            model.dockTerminalAtBottom(false)
+        }
+        .disabled(!model.canShowTerminalForSelectedSession)
+    }
+
+    private func tabButton(_ tab: KotoWorkbenchTab) -> some View {
+        let pinned = pane.workbench.pinned.contains(tab)
+        let selected = pane.workbench.selected == tab
+        let label: String = switch tab {
+        case .file(let path): path ?? "文件"
+        case .diff: "变更审阅"
+        case .terminal: "终端"
+        }
+        return HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+            Button {
+                model.showWorkbenchTab(tab)
+            } label: {
+                Text(verbatim: (label as NSString).lastPathComponent)
+                    .lineLimit(1)
+                    .font(KotoDesignTokens.Typography.caption.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                    .frame(maxWidth: 160)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            .help(label)
+            if pinned || selected {
+                KotoIconButton(.pin, size: .xs, accessibilityLabel: pinned ? "取消固定" : "固定页签") {
+                    model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId)
+                }
+                .opacity(pinned ? 1 : 0.5)
+            }
+            KotoIconButton(.x, size: .xs, accessibilityLabel: "关闭页签") { model.closeWorkbenchTab(tab) }
+        }
+        .padding(KotoDesignTokens.Spacing.xxs)
+        .background(selected ? KotoDesignTokens.Colors.fillHover : .clear,
+                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+        .draggable(dragScope + String(tab.hashValue))
+        .dropDestination(for: String.self) { items, _ in
+            guard let source = pane.workbench.order.first(where: { dragScope + String($0.hashValue) == items.first })
+            else { return false }
+            model.store.moveWorkbenchTab(source, to: tab, sessionID: session.sessionId)
+            return true
         }
     }
 }

@@ -415,10 +415,10 @@ struct KotoSessionCanvasView: View {
             if !hasSession || canUseTerminal {
                 KotoTopRightControlButton(
                     icon: .terminal,
-                    isActive: model.isTerminalDrawerOpen && canUseTerminal,
+                    isActive: model.isTerminalVisible && canUseTerminal,
                     isDisabled: !canUseTerminal,
                     badgeCount: nil,
-                    helpText: "底栏交互式终端"
+                    helpText: "终端"
                 ) {
                     model.toggleTerminalDrawer()
                 }
@@ -776,7 +776,6 @@ struct KotoSessionCanvasView: View {
             .environment(\.openURL, OpenURLAction { url in
                 if let location = KotoSessionFileLocation(url: url, cwd: session.cwd) {
                     guard model.selectedSession?.sessionId == session.sessionId else { return .discarded }
-                    model.isDiffSidebarOpen = false
                     Task { await model.store.openSessionFile(location, sessionID: session.sessionId) }
                     return .handled
                 }

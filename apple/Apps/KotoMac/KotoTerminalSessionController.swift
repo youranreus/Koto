@@ -61,6 +61,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var latestMeasuredCols: Int?
     @ObservationIgnored private var latestMeasuredRows: Int?
 
+    private var startID: UUID?
     private(set) var ptyId: String?
     private(set) var cwd: String?
     private(set) var shell: String?
@@ -107,6 +108,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     func close(store: KotoStore, clearError: Bool = false) async {
         activeStore = store
+        startID = nil
         let closingPtyId = ptyId
         ptyId = nil
         streamTask?.cancel()
@@ -129,6 +131,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             return
         }
 
+        let request = UUID()
+        startID = request
         status = .starting
         errorMessage = nil
 
@@ -149,12 +153,20 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                     term: "xterm-256color"
                 )
             )
+            guard startID == request else {
+                _ = try? await store.closePty(KotoPtyCloseParams(ptyId: spawned.ptyId))
+                return
+            }
             self.ptyId = spawned.ptyId
             self.cwd = spawned.cwd
             self.shell = spawned.shell
             self.status = .running
 
             let stream = try await store.subscribePty(ptyId: spawned.ptyId)
+            guard startID == request else {
+                await store.closePtyStream(ptyId: spawned.ptyId)
+                return
+            }
             streamTask?.cancel()
             streamTask = Task { [weak self] in
                 for await event in stream {
@@ -186,6 +198,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
             focus()
         } catch {
+            guard startID == request else { return }
             status = .failed(error.localizedDescription)
             errorMessage = error.localizedDescription
         }

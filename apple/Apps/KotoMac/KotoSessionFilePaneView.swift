@@ -4,7 +4,8 @@ import KotoDesign
 import SwiftUI
 
 struct KotoSessionFilePaneView: View {
-    let store: KotoStore
+    let model: KotoMacWorkbenchModel
+    var store: KotoStore { model.store }
     let sessionID: String
     let pane: KotoSessionFilePane
 
@@ -18,38 +19,9 @@ struct KotoSessionFilePaneView: View {
                         .disabled(!tab.canQuoteSelection)
                         .kotoPointerCursor()
                 }
-                closeButton("收起文件") { store.hideSessionFiles(sessionID: sessionID) }
             }
             .padding(.horizontal, KotoDesignTokens.Spacing.md)
             .padding(.top, KotoDesignTokens.Spacing.sm)
-
-            if !pane.tabs.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                        ForEach(pane.tabs) { tab in
-                            HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                                Button {
-                                    store.selectSessionFile(path: tab.path, sessionID: sessionID)
-                                } label: {
-                                    Text(tab.path.split(separator: "/").last.map(String.init) ?? tab.path)
-                                        .lineLimit(1)
-                                }
-                                .buttonStyle(.plain)
-                                .kotoPointerCursor()
-                                .help(tab.path)
-                                closeButton("关闭文件") { store.closeSessionFile(path: tab.path, sessionID: sessionID) }
-                            }
-                            .padding(KotoDesignTokens.Spacing.xs)
-                            .background(
-                                pane.selectedPath == tab.path ? KotoDesignTokens.Colors.fillHover : .clear,
-                                in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous)
-                            )
-                        }
-                    }
-                    .padding(.horizontal, KotoDesignTokens.Spacing.md)
-                }
-                .font(KotoDesignTokens.Typography.caption)
-            }
 
             if let location = pane.pendingLocation {
                 status("正在读取文件…", path: location.path)
@@ -57,6 +29,8 @@ struct KotoSessionFilePaneView: View {
                 status(message(for: failure))
             } else if let tab = pane.selectedTab {
                 fileContent(tab)
+            } else {
+                status("从对话中打开文件，或选择项目文件")
             }
         }
         .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
@@ -87,7 +61,7 @@ struct KotoSessionFilePaneView: View {
                     Text(tab.snapshot.truncated ? "部分指定行未能载入" : "部分指定行超出文件范围")
                 }
                 Text("点按选行，按住 ⇧ 点按可选范围")
-                ScrollViewReader { proxy in
+                Group {
                     ScrollView([.vertical, .horizontal]) {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(lines.indices, id: \.self) { offset in
@@ -118,10 +92,14 @@ struct KotoSessionFilePaneView: View {
                                 .id(number)
                             }
                         }
+                        .scrollTargetLayout()
                     }
-                    .onChange(of: tab.targetLines, initial: true) { _, target in
-                        if let target { proxy.scrollTo(target.lowerBound, anchor: .top) }
-                    }
+                    .scrollPosition(id: Binding<Int?>(
+                        get: { pane.workbench.scrollPositions[.file(tab.path)] },
+                        set: { line in
+                            if let line { store.saveWorkbenchScroll(line, tab: .file(tab.path), sessionID: sessionID) }
+                        }
+                    ), anchor: .topLeading)
                 }
                 .id(tab.path)
             }
@@ -149,10 +127,5 @@ struct KotoSessionFilePaneView: View {
         case .unsupported: "此文件无法作为文本预览"
         case .failed: "读取文件失败"
         }
-    }
-
-    private func closeButton(_ label: String, action: @escaping () -> Void) -> some View {
-        KotoIconButton(.x, size: .xs, accessibilityLabel: label, action: action)
-            .help(label)
     }
 }

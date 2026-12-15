@@ -130,7 +130,13 @@ struct KotoMacApp: App {
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(!workbenchModel.hasActiveCodingSessionForShortcuts)
 
-                Button("底栏交互式终端") {
+                Button("文件") {
+                    workbenchModel.showWorkbenchTab(.file(nil))
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!workbenchModel.hasActiveCodingSessionForShortcuts)
+
+                Button("终端") {
                     workbenchModel.toggleTerminalDrawer()
                 }
                 .keyboardShortcut("j", modifiers: .command)

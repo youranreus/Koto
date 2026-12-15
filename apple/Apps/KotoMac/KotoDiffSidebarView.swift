@@ -69,6 +69,7 @@ struct KotoDiffSidebarView: View {
                 .fill(KotoDesignTokens.Colors.borderQuaternary)
                 .frame(width: KotoDesignTokens.hairlineWidth)
         }
+        .task { await model.refreshDiffSummary() }
         .onChange(of: model.activeSessionDetail?.latestDiff?.diffHash) { _, _ in
             guard model.isDiffSidebarOpen else { return }
             Task {
@@ -144,7 +145,7 @@ struct KotoDiffSidebarView: View {
                 shape: .circle,
                 accessibilityLabel: "关闭变更审阅"
             ) {
-                model.toggleDiffSidebar()
+                model.closeWorkbenchTab(.diff)
             }
             .help("关闭变更审阅")
         }
@@ -229,16 +230,24 @@ struct KotoDiffSidebarView: View {
     // MARK: - Changed Files List with File-Level Stage / Unstage / Discard
 
     private func fileListStrip(summary: KotoSessionDiffSummaryResult) -> some View {
-        ScrollView(.vertical, showsIndicators: true) {
+        let sessionID = model.selectedSession?.sessionId
+        return ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 4) {
                 if summary.files.count > 1 {
                     allFilesRow(count: summary.files.count)
                 }
-                ForEach(summary.files, id: \.path) { file in
-                    fileRow(file)
+                ForEach(Array(summary.files.enumerated()), id: \.element.path) { index, file in
+                    fileRow(file).id(index)
                 }
             }
+            .scrollTargetLayout()
         }
+        .scrollPosition(id: Binding<Int?>(
+            get: { sessionID.flatMap { model.store.sessionFilePanes[$0]?.workbench.scrollPositions[.diff] } },
+            set: { row in
+                if let row, let sessionID { model.store.saveWorkbenchScroll(row, tab: .diff, sessionID: sessionID) }
+            }
+        ), anchor: .top)
         .frame(maxHeight: 168)
         .padding(6)
         .background(

@@ -44,13 +44,14 @@ struct KotoTerminalDrawerView: View {
     @Bindable var model: KotoMacWorkbenchModel
     let session: KotoCodingSession
 
+    var inSidebar = false
     @State private var dragStartHeight: CGFloat?
 
     var body: some View {
         let controller = model.ensureTerminalController(for: session.sessionId)
 
         VStack(spacing: 0) {
-            resizeHandle
+            if !inSidebar { resizeHandle }
             drawerHeader(controller: controller)
 
             if let errorMessage = controller.errorMessage, controller.status != .running {
@@ -75,11 +76,13 @@ struct KotoTerminalDrawerView: View {
                 .padding(.vertical, 6)
                 .background(KotoDesignTokens.Colors.surfaceElevated)
         }
-        .frame(height: model.terminalDrawerHeight)
-        .background(KotoDesignTokens.Colors.surfaceElevated)
+        .frame(height: inSidebar ? nil : model.terminalDrawerHeight)
         .task(id: session.sessionId) {
+            guard !Task.isCancelled else { return }
+            controller.focus()
             await controller.ensureStarted(store: model.store)
         }
+        .background(KotoDesignTokens.Colors.surfaceElevated)
     }
 
     private var resizeHandle: some View {
@@ -185,6 +188,12 @@ struct KotoTerminalDrawerView: View {
                 .kotoPointerCursor()
                 .help("关闭当前会话终端进程")
             }
+
+            KotoIconButton(inSidebar ? .rows : .panelRight, size: .xs,
+                           accessibilityLabel: inSidebar ? "移到底部" : "移到右侧") {
+                model.dockTerminalAtBottom(inSidebar)
+            }
+            .help(inSidebar ? "移到底部" : "移到右侧")
 
             Button {
                 model.toggleTerminalDrawer()

@@ -183,7 +183,14 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Right-Side Diff Review Island State
 
-    var isDiffSidebarOpen: Bool = false
+    var currentPane: KotoSessionFilePane? {
+        selectedSession.flatMap { store.sessionFilePanes[$0.sessionId] }
+    }
+
+    var isDiffSidebarOpen: Bool {
+        currentPane?.isVisible == true && currentPane?.workbench.selected == .diff
+            && currentPane?.pendingLocation == nil && currentPane?.failure == nil
+    }
     var diffViewMode: KotoDiffViewMode = .split
     var diffScope: KotoGitFileScope = .all
     var selectedDiffFilePath: String?
@@ -197,7 +204,15 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Bottom Interactive PTY Terminal Drawer State
 
-    var isTerminalDrawerOpen: Bool = false
+    private var bottomTerminalSessions: Set<String> = []
+    var isTerminalDrawerOpen: Bool {
+        guard let id = selectedSession?.sessionId else { return false }
+        return bottomTerminalSessions.contains(id)
+    }
+    var isTerminalVisible: Bool {
+        isTerminalDrawerOpen || (currentPane?.isVisible == true && currentPane?.workbench.selected == .terminal
+            && currentPane?.pendingLocation == nil && currentPane?.failure == nil)
+    }
     var terminalDrawerHeight: CGFloat = 260
     @ObservationIgnored private var terminalControllersBySessionId: [String: KotoTerminalSessionController] = [:]
 
@@ -1069,7 +1084,7 @@ final class KotoMacWorkbenchModel {
         branchSwitchErrorMessage = nil
 
         if !store.canUseInteractiveTerminal(forSessionId: sessionId) {
-            isTerminalDrawerOpen = false
+            bottomTerminalSessions.remove(sessionId)
         }
 
         if let machineId = store.sessionsById[sessionId]?.machineId, !store.isLocalMachine(machineId) {
@@ -1103,17 +1118,54 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Bottom Interactive PTY Terminal Controls
 
-    func toggleTerminalDrawer() {
-        guard canShowTerminalForSelectedSession else {
-            isTerminalDrawerOpen = false
-            return
+    func toggleWorkbench() {
+        guard let id = selectedSession?.sessionId else { return }
+        if currentPane?.isVisible == true {
+            store.hideSessionFiles(sessionID: id)
+        } else {
+            store.revealWorkbench(sessionID: id)
         }
-        isTerminalDrawerOpen.toggle()
-        if isTerminalDrawerOpen, let sessionId = selectedSession?.sessionId {
-            let controller = ensureTerminalController(for: sessionId)
-            Task {
-                await controller.ensureStarted(store: store)
-            }
+    }
+
+    func showWorkbenchTab(_ tab: KotoWorkbenchTab) {
+        guard let id = selectedSession?.sessionId else { return }
+        if tab == .terminal {
+            guard canShowTerminalForSelectedSession else { return }
+            bottomTerminalSessions.remove(id)
+        }
+        store.showWorkbenchTab(tab, sessionID: id)
+    }
+
+    func closeWorkbenchTab(_ tab: KotoWorkbenchTab) {
+        guard let id = selectedSession?.sessionId else { return }
+        store.closeWorkbenchTab(tab, sessionID: id)
+        if tab == .terminal, let controller = terminalControllersBySessionId.removeValue(forKey: id) {
+            Task { await controller.close(store: store, clearError: true) }
+        }
+    }
+
+    func dockTerminalAtBottom(_ bottom: Bool) {
+        guard let id = selectedSession?.sessionId, canShowTerminalForSelectedSession else { return }
+        UserDefaults.standard.set(bottom, forKey: "workbench.terminalAtBottom")
+        if bottom {
+            store.closeWorkbenchTab(.terminal, sessionID: id)
+            if currentPane?.workbench.order.isEmpty == true { store.hideSessionFiles(sessionID: id) }
+            bottomTerminalSessions.insert(id)
+        } else {
+            showWorkbenchTab(.terminal)
+        }
+    }
+
+    func toggleTerminalDrawer() {
+        guard let id = selectedSession?.sessionId, canShowTerminalForSelectedSession else { return }
+        if isTerminalDrawerOpen {
+            bottomTerminalSessions.remove(id)
+        } else if isTerminalVisible {
+            store.hideSessionFiles(sessionID: id)
+        } else if currentPane?.workbench.order.contains(.terminal) == true {
+            showWorkbenchTab(.terminal)
+        } else {
+            dockTerminalAtBottom(UserDefaults.standard.bool(forKey: "workbench.terminalAtBottom"))
         }
     }
 
@@ -1984,9 +2036,8 @@ final class KotoMacWorkbenchModel {
             defer { inFlightLifecycleSessionIds.remove(sessionId) }
             do {
                 _ = try await store.settleSession(sessionId: sessionId)
-                if selectedSessionId == sessionId {
-                    isTerminalDrawerOpen = false
-                }
+                bottomTerminalSessions.remove(sessionId)
+                store.closeWorkbenchTab(.terminal, sessionID: sessionId)
                 if let controller = terminalControllersBySessionId.removeValue(forKey: sessionId) {
                     await controller.close(store: store, clearError: true)
                 }
@@ -2147,6 +2198,7 @@ final class KotoMacWorkbenchModel {
                 pendingDirtyWorktreeSessionDelete = nil
                 deleteShouldRemoveWorktree = false
                 pendingAttachmentsByDraftKey.removeValue(forKey: sessionId)
+                bottomTerminalSessions.remove(sessionId)
                 if renamingSidebarSessionId == sessionId {
                     cancelRename()
                 }
@@ -2162,7 +2214,6 @@ final class KotoMacWorkbenchModel {
                         ?? store.sessions.first {
                         selectSession(nextActive.sessionId)
                     } else {
-                        isTerminalDrawerOpen = false
                         selectedSessionId = nil
                         isComposingNewSession = true
                     }
@@ -2697,22 +2748,11 @@ final class KotoMacWorkbenchModel {
     // MARK: - Diff Review Island & File-Level Git Actions
 
     func toggleDiffSidebar() {
-        isDiffSidebarOpen.toggle()
-        if isDiffSidebarOpen {
-            Task {
-                await refreshDiffSummary()
-            }
-        }
+        if isDiffSidebarOpen { toggleWorkbench() } else { openDiffSidebar() }
     }
 
     func openDiffSidebar() {
-        guard selectedSession != nil else { return }
-        if !isDiffSidebarOpen {
-            isDiffSidebarOpen = true
-        }
-        Task {
-            await refreshDiffSummary()
-        }
+        showWorkbenchTab(.diff)
     }
 
     func setDiffViewMode(_ mode: KotoDiffViewMode) {
