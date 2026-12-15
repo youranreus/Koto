@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Koto Design System — Grok Bot v1.11.1 + Grok Build ADE 基线与交互 Demo</title>
+<link rel="stylesheet" href="../../packages/design-tokens/generated/koto-tokens.css">
 <style>
 /* ==========================================================================
    KOTO DESIGN SYSTEM — GROK BOT v1.11.1 + GROK BUILD ADE v3.34.14 TOKENS
@@ -2457,6 +2458,62 @@ svg.ic {
   line-height: 15px;
   color: var(--koto-text-tertiary);
 }
+/* Workbench and cascading menu */
+.wb-sample, .wb-menu {
+  color: var(--koto-text-primary);
+  font-size: var(--koto-workbench-tree-font-size);
+  font-variant-numeric: tabular-nums;
+}
+.wb-sample {
+  border: var(--koto-hairline-width) solid var(--koto-bg-workbench-divider);
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-workbench);
+  overflow: hidden;
+}
+.wb-sample > div, .wb-menu button, .wb-sample button {
+  display: flex; align-items: center; gap: var(--koto-spacing-sm);
+  padding-inline: var(--koto-spacing-sm);
+}
+.wb-sample > div { border-bottom: var(--koto-hairline-width) solid var(--koto-bg-workbench-divider); }
+.wb-sample button, .wb-menu button {
+  background: transparent; color: inherit; border: none; font: inherit;
+  border-radius: var(--koto-radius-md); white-space: nowrap; cursor: pointer;
+  height: var(--koto-workbench-tab-height); font-weight: 400;
+}
+.wb-tabs { height: var(--koto-workbench-tab-bar-height); overflow: auto; }
+.wb-tabs button { max-width: var(--koto-workbench-tab-max-width); }
+.wb-toolbar { height: var(--koto-workbench-toolbar-height); justify-content: space-between; }
+.wb-sample button:hover { background: var(--koto-bg-workbench-hover); }
+.wb-sample button[aria-pressed=true], .wb-menu button:focus { background: var(--koto-bg-workbench-selected); }
+.wb-toolbar button:first-child { min-width: 0; }
+.wb-toolbar span { overflow: hidden; text-overflow: ellipsis; }
+.wb-toolbar svg.ic { flex: none; stroke-width: var(--koto-icon-stroke); }
+.wb-summary { height: var(--koto-workbench-diff-header-height); }
+.wb-add, .wb-del {
+  display: block; padding-inline: var(--koto-spacing-sm);
+  font: var(--koto-workbench-code-font-size)/var(--koto-workbench-code-line-height) var(--koto-font-mono);
+}
+.wb-add { background: var(--koto-status-addition-line); }
+.wb-del { background: var(--koto-status-deletion-line); }
+.wb-add mark { color: inherit; background: var(--koto-status-addition-inline); }
+.wb-del mark { color: inherit; background: var(--koto-status-deletion-inline); }
+.wb-menu {
+  position: fixed; z-index: 1000; width: min(var(--koto-workbench-menu-width), calc(100vw - 16px));
+  max-height: calc(100vh - 16px); overflow: auto; padding: var(--koto-spacing-xs);
+  background: var(--koto-bg-elevated); box-shadow: var(--koto-shadow-popover);
+  border-radius: var(--koto-radius-xxl);
+}
+.wb-menu[hidden] { display: none; }
+.wb-menu button, .wb-menu p {
+  width: 100%; height: var(--koto-workbench-menu-row-height); margin: 0;
+  border-radius: var(--koto-radius-menu-row); outline: none;
+}
+.wb-menu button[aria-expanded=true] { background: var(--koto-bg-workbench-hover); }
+.wb-menu button:disabled { opacity: .4; cursor: default; }
+.wb-menu span { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wb-menu svg.ic { flex: none; stroke-width: var(--koto-icon-stroke); }
+.wb-menu [aria-checked=false] .wb-check { visibility: hidden; }
+.wb-menu p { display: grid; place-items: center; }
 </style>
 </head>
 <body>
@@ -2821,6 +2878,40 @@ svg.ic {
         </div>
       </div>
     </section>
+
+    <section class="ks-section" id="workbench">
+      <div class="ks-sec-head">
+        <h2>工作台与级联菜单</h2>
+        <span>从两侧打开比较范围，斜向移入分支，或用方向键、回车和 Esc 操作。顶部可切换深浅色。</span>
+      </div>
+      <div class="wb-sample">
+        <div class="wb-tabs">
+          <button aria-pressed="false"><em>App.vue</em></button>
+          <button aria-pressed="true">变更审阅</button>
+          <button aria-pressed="false">终端</button>
+        </div>
+        <div class="wb-toolbar">
+          <button aria-haspopup="menu" aria-expanded="false"><svg class="ic" data-koto-icon="git-branch" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="main"><path d="M6 4.5L6 16.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="branch"><path d="M8.25 18.5A9.75 9.75 0 0 0 18 8.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n1"><path d="M15.75 6.5A2.25 2.25 0 1 1 20.25 6.5A2.25 2.25 0 1 1 15.75 6.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n2"><path d="M3.75 18.5A2.25 2.25 0 1 1 8.25 18.5A2.25 2.25 0 1 1 3.75 18.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg><span>工作区</span><svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+          <button aria-haspopup="menu" aria-expanded="false">比较范围<svg class="ic" data-koto-icon="chevron-down" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="chev"><path d="M6 9.5L12 15.5L18 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+        </div>
+        <div class="wb-summary">App.vue <span style="color:var(--koto-status-addition)">+1</span><span style="color:var(--koto-status-deletion)">−1</span></div>
+        <code class="wb-del">− const active = <mark>false</mark></code>
+        <code class="wb-add">+ const active = <mark>true</mark></code>
+      </div>
+    </section>
+    <div class="wb-menu" id="wb-root" role="menu" aria-label="比较范围" hidden>
+      <button role="menuitemradio" aria-checked="true"><svg class="ic" data-koto-icon="git-branch" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="main"><path d="M6 4.5L6 16.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="branch"><path d="M8.25 18.5A9.75 9.75 0 0 0 18 8.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n1"><path d="M15.75 6.5A2.25 2.25 0 1 1 20.25 6.5A2.25 2.25 0 1 1 15.75 6.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n2"><path d="M3.75 18.5A2.25 2.25 0 1 1 8.25 18.5A2.25 2.25 0 1 1 3.75 18.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg><span>工作区</span>12 <svg class="ic wb-check" data-koto-icon="check" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="check"><path d="M4 11.785L9.617 17.402L20 5.998" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+      <button role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="wb-branches"><svg class="ic" data-koto-icon="git-branch" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="main"><path d="M6 4.5L6 16.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="branch"><path d="M8.25 18.5A9.75 9.75 0 0 0 18 8.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n1"><path d="M15.75 6.5A2.25 2.25 0 1 1 20.25 6.5A2.25 2.25 0 1 1 15.75 6.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g><g data-l="n2"><path d="M3.75 18.5A2.25 2.25 0 1 1 8.25 18.5A2.25 2.25 0 1 1 3.75 18.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg><span>选择分支</span><svg class="ic" data-koto-icon="chevron-right" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="chev"><path d="M9.5 18L15.5 12L9.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+      <button role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="wb-empty"><span>远程分支</span>0 <svg class="ic" data-koto-icon="chevron-right" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="chev"><path d="M9.5 18L15.5 12L9.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+      <button role="menuitemcheckbox" aria-checked="false"><span>忽略空格</span><svg class="ic wb-check" data-koto-icon="check" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="check"><path d="M4 11.785L9.617 17.402L20 5.998" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+      <button role="menuitemcheckbox" aria-checked="true"><span>显示行号</span><svg class="ic wb-check" data-koto-icon="check" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="check"><path d="M4 11.785L9.617 17.402L20 5.998" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+    </div>
+    <div class="wb-menu" id="wb-branches" role="menu" aria-label="选择分支" hidden>
+      <button role="menuitemradio" aria-checked="false"><span>main</span>8 <svg class="ic wb-check" data-koto-icon="check" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="check"><path d="M4 11.785L9.617 17.402L20 5.998" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+      <button role="menuitemradio" aria-checked="false" title="feature/workbench/continuous-diff-review"><span>feature/workbench/continuous-diff-review</span>128 <svg class="ic wb-check" data-koto-icon="check" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="check"><path d="M4 11.785L9.617 17.402L20 5.998" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+      <button role="menuitemradio" disabled aria-checked="false"><span>归档分支</span><svg class="ic wb-check" data-koto-icon="check" viewBox="0 0 24 24" aria-hidden="true"><g data-l="all"><g data-l="check"><path d="M4 11.785L9.617 17.402L20 5.998" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></g></g></svg></button>
+    </div>
+    <div class="wb-menu" id="wb-empty" role="menu" aria-label="远程分支" tabindex="-1" hidden><p>暂无选项</p></div>
 
     <!-- SECTION 5: POPOVERS, DROPDOWNS & FORM CONTROLS -->
     <section class="ks-section">
@@ -4165,6 +4256,111 @@ Built diff-web bundle (0 drift)</div>
       document.getElementById('scene-coding')?.classList.toggle('is-touch-mode', isTouch);
     });
   });
+})();
+</script>
+<script>
+(() => {
+  const triggers = [...document.querySelectorAll('.wb-toolbar button')];
+  const root = document.getElementById('wb-root');
+  const menus = [...document.querySelectorAll('.wb-menu')];
+  menus.forEach(menu => document.body.append(menu));
+  let trigger, parent, timer;
+  function closeChild() {
+    clearTimeout(timer);
+    if (!parent) return;
+    document.getElementById(parent.getAttribute('aria-controls')).hidden = true;
+    parent.ariaExpanded = 'false';
+    parent = null;
+  }
+  function close(restore = true) {
+    closeChild();
+    root.hidden = true;
+    trigger.ariaExpanded = 'false';
+    if (restore) trigger.focus();
+  }
+  function open(menu, anchor, nested) {
+    menu.hidden = false;
+    anchor.ariaExpanded = 'true';
+    const rect = anchor.getBoundingClientRect();
+    const {offsetWidth: w, offsetHeight: h} = menu;
+    let x = rect.left, y = rect.bottom + 4;
+    if (nested) {
+      const box = root.getBoundingClientRect();
+      const right = innerWidth - box.right;
+      x = right >= w + 8 || right >= box.left ? box.right : box.left - w;
+      y = rect.top - 6;
+    } else if (y + h > innerHeight - 8) {
+      y = rect.top - h - 4;
+    }
+    menu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+    (menu.querySelector('button:enabled') || menu).focus({preventScroll:true});
+  }
+  triggers.forEach(button => button.onclick = () => {
+    if (!root.hidden && trigger === button) return close();
+    if (!root.hidden) close(false);
+    trigger = button;
+    open(root, trigger, false);
+  });
+  const tabs = document.querySelectorAll('.wb-tabs button');
+  tabs.forEach(tab => tab.onclick = () => tabs.forEach(t => t.ariaPressed = String(t === tab)));
+  function highlight(button) {
+    if (button.parentElement === root) closeChild();
+    button.focus({preventScroll:true});
+    if (button.hasAttribute('aria-controls')) {
+      parent = button;
+      open(document.getElementById(button.getAttribute('aria-controls')), button, true);
+    }
+  }
+  menus.forEach(menu => {
+    menu.onpointerenter = () => clearTimeout(timer);
+    menu.querySelectorAll('button:enabled').forEach(button => {
+      button.onpointerenter = () => {
+        clearTimeout(timer);
+        if (parent === button) return;
+        if (parent && menu === root) timer = setTimeout(() => highlight(button), 250);
+        else highlight(button);
+      };
+      button.onclick = () => {
+        if (button.hasAttribute('aria-controls')) return highlight(button);
+        if (button.role === 'menuitemcheckbox') {
+          button.ariaChecked = String(button.ariaChecked !== 'true');
+          return;
+        }
+        document.querySelectorAll('.wb-menu [role=menuitemradio]').forEach(row => {
+          row.ariaChecked = String(row === button);
+        });
+        triggers[0].querySelector('span').textContent = button.querySelector('span').textContent;
+        close();
+      };
+    });
+    menu.onkeydown = event => {
+      clearTimeout(timer);
+      const buttons = [...menu.querySelectorAll('button:enabled')];
+      const current = document.activeElement;
+      if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+        if (parent) { parent.focus(); closeChild(); }
+        else if (event.key === 'Escape') close();
+      } else if (event.key === 'ArrowRight') {
+        if (current.hasAttribute('aria-controls')) highlight(current);
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const next = buttons.indexOf(current) + (event.key === 'ArrowDown' ? 1 : -1);
+        buttons[(next + buttons.length) % buttons.length]?.focus();
+      } else if (event.key === 'Tab') {
+        close();
+        return;
+      } else return;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!root.hidden && !event.target.closest('.wb-menu, .wb-toolbar button')) close(false);
+  });
+  window.addEventListener('resize', () => { if (!root.hidden) close(); });
+  document.addEventListener('scroll', event => {
+    if (!root.hidden && !menus.includes(event.target)) close(false);
+  }, true);
 })();
 </script>
 </body>

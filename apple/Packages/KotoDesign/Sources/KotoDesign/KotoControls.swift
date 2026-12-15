@@ -886,6 +886,7 @@ public final class KotoFloatingMenuHost {
         public var anchorFrame: CGRect
         public var edge: VerticalEdge
         public var alignment: HorizontalAlignment
+        var cascade: KotoCascadeMenu?
         public var content: AnyView
         public var dismiss: @MainActor () -> Void
     }
@@ -894,6 +895,7 @@ public final class KotoFloatingMenuHost {
 
     /// Resolved menu rectangle and overlay height in the root coordinate space, kept in sync by
     /// `KotoFloatingMenuOverlay` so outside-click dismissal can hit-test without a blocking scrim.
+    @ObservationIgnored var submenuHitFrames: [CGRect] = []
     @ObservationIgnored public var menuHitFrame: CGRect = .zero
     @ObservationIgnored public var overlayHeight: CGFloat = 0
 
@@ -909,16 +911,19 @@ public final class KotoFloatingMenuHost {
         edge: VerticalEdge,
         alignment: HorizontalAlignment,
         content: AnyView,
+        cascadeItems: [KotoCascadeMenuItem]? = nil,
         dismiss: @escaping @MainActor () -> Void
     ) {
         if let existing = activeMenu, existing.id != id {
             existing.dismiss()
         }
+        submenuHitFrames = []
         activeMenu = ActiveMenu(
             id: id,
             anchorFrame: anchorFrame,
             edge: edge,
             alignment: alignment,
+            cascade: cascadeItems.map(KotoCascadeMenu.init),
             content: content,
             dismiss: dismiss
         )
@@ -954,8 +959,18 @@ public final class KotoFloatingMenuHost {
         guard let menu = activeMenu, overlayHeight > 0 else { return }
         // The overlay fills the window content, so its bottom-left corner coincides with the window's.
         let point = CGPoint(x: locationInWindow.x, y: overlayHeight - locationInWindow.y)
+        if submenuHitFrames.contains(where: { $0.contains(point) }) { return }
         if menuHitFrame.contains(point) || menu.anchorFrame.contains(point) { return }
         dismissActive()
+    }
+
+    func handleMenuKey(_ key: KotoCascadeMenu.Key) {
+        guard let menu = activeMenu else { return }
+        if let cascade = menu.cascade {
+            if cascade.handle(key) == .dismiss, activeMenu?.id == menu.id { dismissActive() }
+        } else if key == .escape {
+            dismissActive()
+        }
     }
 
     public func dismissActive() {
@@ -968,7 +983,7 @@ public final class KotoFloatingMenuHost {
     private func invalidateWindowCursorRects() {
         #if os(macOS)
         DispatchQueue.main.async {
-            for window in NSApp.windows where window.isVisible {
+            for window in NSApp?.windows ?? [] where window.isVisible {
                 window.resetCursorRects()
             }
         }
@@ -1004,7 +1019,11 @@ public struct KotoFloatingMenuOverlay: View {
 
     public var body: some View {
         GeometryReader { container in
-            if let menu = host.activeMenu {
+            if let menu = host.activeMenu, let cascade = menu.cascade {
+                KotoCascadePanels(menu: cascade, anchor: menu, host: host, container: container.size)
+                    .id(menu.id)
+                    .transition(.opacity)
+            } else if let menu = host.activeMenu {
                 let isMeasured = measuredMenuID == menu.id && measuredSize.width > 0 && measuredSize.height > 0
                 let origin = Self.clampedOrigin(
                     for: menu,
@@ -1122,13 +1141,22 @@ public struct KotoFloatingMenuOverlay: View {
         let targetHost = host
         if escapeMonitorToken == nil {
             escapeMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == Self.escapeKeyCode,
-                      event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
-                    return event
+                guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+                else { return event }
+                let key: KotoCascadeMenu.Key
+                switch event.keyCode {
+                case Self.escapeKeyCode: key = .escape
+                case 123: key = .left
+                case 124: key = .right
+                case 125: key = .down
+                case 126: key = .up
+                case 36, 76, 49: key = .enter
+                default: return event
                 }
+                // Route navigation without moving the window's first responder into the overlay.
                 let handled = MainActor.assumeIsolated { () -> Bool in
-                    guard targetHost.isMenuPresented else { return false }
-                    targetHost.dismissActive()
+                    guard let menu = targetHost.activeMenu, menu.cascade != nil || key == .escape else { return false }
+                    targetHost.handleMenuKey(key)
                     return true
                 }
                 return handled ? nil : event
@@ -1164,6 +1192,19 @@ public struct KotoFloatingMenuOverlay: View {
 }
 
 public extension View {
+    /// Items are captured when the trigger opens. Radio siblings form one exclusive group.
+    func kotoCascadeMenu(
+        isPresented: Binding<Bool>,
+        edge: VerticalEdge = .bottom,
+        alignment: HorizontalAlignment = .leading,
+        items: @escaping @MainActor () -> [KotoCascadeMenuItem]
+    ) -> some View {
+        modifier(KotoFloatingMenuModifier(
+            isPresented: isPresented, edge: edge, alignment: alignment,
+            menuContent: { EmptyView() }, cascadeItems: items
+        ))
+    }
+
     /// Presents a Grok-style arrowless floating menu anchored to this view inside the root
     /// `KotoFloatingMenuOverlay` coordinate space (`KotoFloatingMenuCoordinateSpace.name`).
     func kotoFloatingMenu<MenuContent: View>(
@@ -1196,6 +1237,7 @@ private struct KotoFloatingMenuModifier<MenuContent: View>: ViewModifier {
     let edge: VerticalEdge
     let alignment: HorizontalAlignment
     let menuContent: () -> MenuContent
+    var cascadeItems: (@MainActor () -> [KotoCascadeMenuItem])? = nil
 
     @State private var menuID = UUID()
     @State private var anchorFrame: CGRect = .zero
@@ -1221,6 +1263,7 @@ private struct KotoFloatingMenuModifier<MenuContent: View>: ViewModifier {
                         edge: edge,
                         alignment: alignment,
                         content: AnyView(KotoFloatingMenuContentWrapper(builder: menuContent)),
+                        cascadeItems: cascadeItems?(),
                         dismiss: {
                             isPresented = false
                         }

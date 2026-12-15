@@ -66,6 +66,18 @@
   --koto-line-height-inline-code: 13px;
   --koto-font-size-code-block: 12px;
   --koto-line-height-code-block: 20px;
+  --koto-workbench-tab-bar-height: 40px;
+  --koto-workbench-tab-height: 26px;
+  --koto-workbench-tab-max-width: 160px;
+  --koto-workbench-toolbar-height: 44px;
+  --koto-workbench-tree-width: 160px;
+  --koto-workbench-tree-row-height: 28px;
+  --koto-workbench-tree-font-size: 14px;
+  --koto-workbench-diff-header-height: 36px;
+  --koto-workbench-code-font-size: 12px;
+  --koto-workbench-code-line-height: 20px;
+  --koto-workbench-menu-row-height: 32px;
+  --koto-workbench-menu-width: 240px;
   --koto-ade-lane-max-width: 780px;
   --koto-ade-lane-wide-max-width: 1200px;
   --koto-ade-row-gap: 14px;
@@ -88,6 +100,10 @@
   --koto-ade-footer-timestamp-gap: 8px;
   --koto-ade-copy-feedback-duration-ms: 2000ms;
 
+  --koto-bg-workbench: #FFFFFF;
+  --koto-bg-workbench-hover: #F6F6F6;
+  --koto-bg-workbench-selected: #ECECEC;
+  --koto-bg-workbench-divider: #E9E9E9;
   --koto-bg-sidebar: #F5F5F5;
   --koto-bg-canvas: #FCFCFC;
   --koto-bg-pane: #FFFFFF;
@@ -145,6 +161,12 @@
   --koto-accent-pressed: #0D5EB6;
   --koto-accent-tint: #1E86FC17;
   --koto-accent-link-hover: #1E86FC1F;
+  --koto-status-addition: #008554;
+  --koto-status-deletion: #CF3443;
+  --koto-status-addition-line: #DEF6EB;
+  --koto-status-deletion-line: #FFDEE1;
+  --koto-status-addition-inline: #14C77640;
+  --koto-status-deletion-inline: #EF505C40;
   --koto-status-online: #10AB61;
   --koto-status-online-hover: #0D9655;
   --koto-status-online-text: #00854A;
@@ -233,6 +255,10 @@
 }
 
 :root[data-theme="dark"] {
+  --koto-bg-workbench: #1B1B1B;
+  --koto-bg-workbench-hover: #282828;
+  --koto-bg-workbench-selected: #393939;
+  --koto-bg-workbench-divider: #343434;
   --koto-bg-sidebar: #0E0E0E;
   --koto-bg-canvas: #121212;
   --koto-bg-pane: #161616;
@@ -290,6 +316,12 @@
   --koto-accent-pressed: #0C58AA;
   --koto-accent-tint: #1884FC12;
   --koto-accent-link-hover: #1884FC1F;
+  --koto-status-addition: #65D9A1;
+  --koto-status-deletion: #FF8790;
+  --koto-status-addition-line: #14382B;
+  --koto-status-deletion-line: #47262C;
+  --koto-status-addition-inline: #14C77640;
+  --koto-status-deletion-inline: #EF505C40;
   --koto-status-online: #0E9F5A;
   --koto-status-online-hover: #13BB6B;
   --koto-status-online-text: #00BA69;

@@ -109,11 +109,24 @@ public enum KotoDesignTokens: Sendable {
         public static let copyFeedbackDurationMs: Int = KotoGeneratedTokens.ADE.copyFeedbackDurationMs
     }
 
+    public typealias Workbench = KotoGeneratedTokens.Workbench
+
     /// Zero-tint neutral surface, translucent fill, hairline border, and semantic color tokens
     /// generated from `packages/design-tokens/tokens.json` (Grok Bot v1.11.1 baseline).
     /// Content layers (sidebar, message stream, code blocks, settings modal) MUST use these solid tokens
     /// rather than Liquid Glass.
     public enum Colors: Sendable {
+        public static var workbenchBackground: Color { adaptive(KotoGeneratedTokens.Surfaces.workbench) }
+        public static var workbenchHover: Color { adaptive(KotoGeneratedTokens.Surfaces.workbenchHover) }
+        public static var workbenchSelected: Color { adaptive(KotoGeneratedTokens.Surfaces.workbenchSelected) }
+        public static var workbenchDivider: Color { adaptive(KotoGeneratedTokens.Surfaces.workbenchDivider) }
+        public static var addition: Color { adaptive(KotoGeneratedTokens.Status.addition) }
+        public static var deletion: Color { adaptive(KotoGeneratedTokens.Status.deletion) }
+        public static var additionLine: Color { adaptive(KotoGeneratedTokens.Status.additionLine) }
+        public static var deletionLine: Color { adaptive(KotoGeneratedTokens.Status.deletionLine) }
+        public static var additionInline: Color { adaptive(KotoGeneratedTokens.Status.additionInline) }
+        public static var deletionInline: Color { adaptive(KotoGeneratedTokens.Status.deletionInline) }
+
         // MARK: - Surfaces (Monotonic Z-Axis: sidebar -> canvas -> pane -> elevated)
 
         public static var sidebarBackground: Color {
