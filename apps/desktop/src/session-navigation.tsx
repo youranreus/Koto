@@ -187,7 +187,15 @@ export function SessionNavigation({
           </Button>
         </div>
       )}
-      <SessionSidebar {...common} onManage={manage} />
+      <SessionSidebar
+        {...common}
+        onManage={manage}
+        assistantName={view.assistantName ?? "助理"}
+        onSource={(id) => {
+          if (view.assistant?.sessionId !== id) commands.report("派发来源尚未同步或已失效。");
+          else commands.assistant();
+        }}
+      />
       <SessionSearch
         key={view.targetKey}
         {...common}

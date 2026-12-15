@@ -19,7 +19,11 @@ type DialogProps = Common & {
   onOpenChange: (open: boolean) => void;
   systemPanelOpen?: boolean;
 };
-type SidebarProps = Common & { onManage: (action: SessionAction, item: SessionItem) => void };
+type SidebarProps = Common & {
+  assistantName?: string;
+  onSource?: (id: string) => void;
+  onManage: (action: SessionAction, item: SessionItem) => void;
+};
 
 function Summary({ item, expanded = false }: { item: SessionItem; expanded?: boolean }) {
   const subtitle = [item.project, item.machine, ...(expanded ? [item.branch, item.tool] : [])]
@@ -41,8 +45,11 @@ function SessionRow({
   selected,
   busy,
   onManage,
+  assistantName,
+  onSource,
   onSelect,
 }: Omit<SidebarProps, "items"> & { item: SessionItem }) {
+  const source = item.sourceMindSessionId;
   const title = item.title || "未命名会话";
   const disabled = busy || !item.online;
   const current = selected && sessionKey(item) === sessionKey(selected);
@@ -84,6 +91,11 @@ function SessionRow({
         </ContextMenu.Trigger>
         <ContextMenu.Content>{actions(ContextMenu)}</ContextMenu.Content>
       </ContextMenu.Root>
+      {source && onSource && (
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => onSource(source)}>
+          {assistantName ?? "助理"}派发
+        </Button>
+      )}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button

@@ -436,7 +436,12 @@ export class DesktopWorkspace {
       if (action.kind === "task") action.action = parseTaskAction(action.action);
       if (action.kind === "dispatch") {
         action.action = parseDispatchAction(action.action);
-        if (action.action.kind === "preview" || action.action.kind === "handoff") {
+        if (
+          action.action.kind === "preview" ||
+          action.action.kind === "handoff" ||
+          action.action.kind === "prepare" ||
+          action.action.kind === "options"
+        ) {
           const source =
             action.action.kind === "preview" ? action.action : assistant.view().dispatch.preview;
           const active = this.active.view();

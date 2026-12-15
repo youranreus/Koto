@@ -18,6 +18,7 @@ const sessions: SessionItem[] = Array.from({ length: 11 }, (_, index) => ({
   settled: index >= 9,
   online: index !== 2,
   attention: index === 0,
+  ...(index === 0 ? { sourceMindSessionId: "main" } : {}),
 }));
 function Fixture() {
   const [open, onOpenChange] = useState(false);
@@ -44,6 +45,8 @@ function Fixture() {
         搜索会话
       </button>
       <SessionSidebar
+        assistantName="小美"
+        onSource={(id) => setMessage(`回到 ${id}`)}
         {...props}
         onManage={(action, item) => setMessage(`${action} ${item.sessionId}`)}
       />

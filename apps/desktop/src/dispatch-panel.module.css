@@ -39,3 +39,8 @@
 .stack details > summary {
   cursor: pointer;
 }
+
+.transfer.transfer {
+  max-height: 88vh;
+  overflow: auto;
+}

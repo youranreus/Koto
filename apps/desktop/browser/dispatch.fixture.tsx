@@ -1,4 +1,4 @@
-import type { DispatchView } from "@koto/client-core";
+import type { DispatchAction, DispatchView } from "@koto/client-core";
 import { DesignProvider } from "@koto/design";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -15,6 +15,7 @@ const view: DispatchView = {
   proposals: [
     {
       proposalId: "p",
+      sourceMindSessionId: "primary",
       status: "pending",
       action: "create_coding_session",
       title: "修复",
@@ -49,15 +50,32 @@ const view: DispatchView = {
     hasUnpushedCommits: true,
     verified: true,
     targets: [{ machineId: "m", name: "工作台", projectId: "repo", path: "/repo" }],
-    excerpts: ["待处理内容"],
   },
 };
 function App() {
   const [result, setResult] = useState("");
   const [locked, lock] = useState(false);
+  const [prepared, review] = useState<DispatchView["prepared"]>();
   const props = {
-    view: { ...view, globalLocked: locked },
-    run: async (action: unknown) => setResult(JSON.stringify(action)),
+    targetKey: "target",
+    view: {
+      ...view,
+      globalLocked: locked,
+      prepared,
+      options: {
+        machineId: "m",
+        projectId: "repo",
+        git: true,
+        path: "/repo",
+        branches: ["main"],
+        worktrees: [{ id: "w", branch: "feature", path: "/feature" }],
+      },
+    },
+    run: async (action: DispatchAction) => {
+      if (action.kind === "prepare")
+        review({ confirmationId: "confirmed", action, renderedPrompt: "完整简报示例" });
+      setResult(JSON.stringify(action));
+    },
     onSession: () => {},
   };
   return (

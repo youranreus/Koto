@@ -83,9 +83,7 @@ export function SessionOptionsEditor({
   const levels = strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
   const mode = selected.runtimeMode ?? "approval-required";
   const options = view.workspaceOptions;
-  const create = draft.createWorktree;
   const change = (patch: Partial<Draft>) => update({ ...draft, runtimeMode: mode, ...patch });
-  const value = create ? "new" : draft.worktreeId ? "existing" : "main";
   if (sessionId && !strategy) return null;
   return (
     <>
@@ -141,116 +139,138 @@ export function SessionOptionsEditor({
       )}
       {strategy?.settled && <p>会话已完成，发送消息后将重新打开。</p>}
       {!sessionId && (
-        <div className={styles.actions}>
-          <ChoiceGroup.Root
-            aria-label="工作目录"
-            disabled={disabled}
-            value={value}
-            onValueChange={(kind) => {
-              if (kind === "main") change({ worktreeId: undefined, createWorktree: undefined });
-              if (kind === "new")
-                change({ worktreeId: undefined, createWorktree: { createBranch: true } });
-              if (kind === "existing" && options?.worktrees[0])
-                change({ worktreeId: options.worktrees[0].id, createWorktree: undefined });
-            }}
-          >
-            <ChoiceGroup.Item value="main">主目录</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="new">新建 Worktree</ChoiceGroup.Item>
-            {(draft.worktreeId || !!options?.worktrees.length) && (
-              <ChoiceGroup.Item value="existing">已有 Worktree</ChoiceGroup.Item>
-            )}
-          </ChoiceGroup.Root>
-          {!options && (
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() => act({ kind: "workspaceOptions", projectId })}
-            >
-              读取分支和 Worktree
-            </Button>
-          )}
-          {draft.worktreeId && (
-            <Choice
-              label="已有 Worktree"
-              disabled={disabled}
-              value={draft.worktreeId}
-              items={
-                options?.worktrees.map((w) => ({ id: w.id, name: `${w.branch} · ${w.path}` })) ?? []
-              }
-              onChange={(worktreeId) => change({ worktreeId })}
-            />
-          )}
-          {create && (
-            <>
-              {options && !options.git && (
-                <p role="status">该项目不是 Git 仓库，无法创建 Worktree。请切换到主目录。</p>
-              )}
-              <ChoiceGroup.Root
-                aria-label="分支"
-                disabled={disabled}
-                value={create.createBranch === false ? "existing" : "new"}
-                onValueChange={(kind) =>
-                  change({
-                    createWorktree: {
-                      createBranch: kind === "new",
-                      runSetupCommand: create.runSetupCommand,
-                    },
-                  })
-                }
-              >
-                <ChoiceGroup.Item value="new">新建分支</ChoiceGroup.Item>
-                <ChoiceGroup.Item value="existing">已有分支</ChoiceGroup.Item>
-              </ChoiceGroup.Root>
-              {create.createBranch !== false && options?.branches.length ? (
-                <Choice
-                  label="基准分支"
-                  value={create.baseBranch ?? ""}
-                  items={options.branches.map((id) => ({ id, name: id }))}
-                  disabled={disabled}
-                  onChange={(baseBranch) => change({ createWorktree: { ...create, baseBranch } })}
-                />
-              ) : null}
-              {create.createBranch === false && options?.branches.length ? (
-                <Choice
-                  label="分支名"
-                  value={create.branch ?? ""}
-                  items={options.branches.map((id) => ({ id, name: id }))}
-                  disabled={disabled}
-                  onChange={(branch) => change({ createWorktree: { ...create, branch } })}
-                />
-              ) : (
-                <Input
-                  aria-label="分支名"
-                  disabled={disabled}
-                  value={create.branch ?? ""}
-                  placeholder={create.createBranch === false ? "分支名" : "留空自动命名"}
-                  onChange={(e) =>
-                    change({
-                      createWorktree: {
-                        ...create,
-                        branch: e.currentTarget.value.trim() ? e.currentTarget.value : undefined,
-                      },
-                    })
-                  }
-                />
-              )}
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={create.runSetupCommand !== false}
-                  onChange={(e) =>
-                    change({
-                      createWorktree: { ...create, runSetupCommand: e.currentTarget.checked },
-                    })
-                  }
-                />
-                运行项目初始化命令
-              </label>
-            </>
-          )}
-        </div>
+        <WorkspaceOptionsEditor
+          draft={draft}
+          options={options}
+          change={change}
+          disabled={disabled}
+          load={() => act({ kind: "workspaceOptions", projectId })}
+        />
       )}
     </>
+  );
+}
+
+export function WorkspaceOptionsEditor({
+  draft,
+  options,
+  change,
+  disabled,
+  load,
+}: {
+  draft: Draft;
+  options: LocalView["workspaceOptions"];
+  change: (patch: Partial<Draft>) => void;
+  disabled: boolean;
+  load: () => void;
+}) {
+  const create = draft.createWorktree;
+  const value = create ? "new" : draft.worktreeId ? "existing" : "main";
+  return (
+    <div className={styles.actions}>
+      <ChoiceGroup.Root
+        aria-label="工作目录"
+        disabled={disabled}
+        value={value}
+        onValueChange={(kind) => {
+          if (kind === "main") change({ worktreeId: undefined, createWorktree: undefined });
+          if (kind === "new")
+            change({ worktreeId: undefined, createWorktree: { createBranch: true } });
+          if (kind === "existing" && options?.worktrees[0])
+            change({ worktreeId: options.worktrees[0].id, createWorktree: undefined });
+        }}
+      >
+        <ChoiceGroup.Item value="main">主目录</ChoiceGroup.Item>
+        <ChoiceGroup.Item value="new">新建 Worktree</ChoiceGroup.Item>
+        {(draft.worktreeId || !!options?.worktrees.length) && (
+          <ChoiceGroup.Item value="existing">已有 Worktree</ChoiceGroup.Item>
+        )}
+      </ChoiceGroup.Root>
+      {!options && (
+        <Button size="sm" disabled={disabled} onClick={load}>
+          读取分支和 Worktree
+        </Button>
+      )}
+      {draft.worktreeId && (
+        <Choice
+          label="已有 Worktree"
+          disabled={disabled}
+          value={draft.worktreeId}
+          items={
+            options?.worktrees.map((w) => ({ id: w.id, name: `${w.branch} · ${w.path}` })) ?? []
+          }
+          onChange={(worktreeId) => change({ worktreeId })}
+        />
+      )}
+      {create && (
+        <>
+          {options && !options.git && (
+            <p role="status">该项目不是 Git 仓库，无法创建 Worktree。请切换到主目录。</p>
+          )}
+          <ChoiceGroup.Root
+            aria-label="分支"
+            disabled={disabled}
+            value={create.createBranch === false ? "existing" : "new"}
+            onValueChange={(kind) =>
+              change({
+                createWorktree: {
+                  createBranch: kind === "new",
+                  runSetupCommand: create.runSetupCommand,
+                },
+              })
+            }
+          >
+            <ChoiceGroup.Item value="new">新建分支</ChoiceGroup.Item>
+            <ChoiceGroup.Item value="existing">已有分支</ChoiceGroup.Item>
+          </ChoiceGroup.Root>
+          {create.createBranch !== false && options?.branches.length ? (
+            <Choice
+              label="基准分支"
+              value={create.baseBranch ?? ""}
+              items={options.branches.map((id) => ({ id, name: id }))}
+              disabled={disabled}
+              onChange={(baseBranch) => change({ createWorktree: { ...create, baseBranch } })}
+            />
+          ) : null}
+          {create.createBranch === false && options?.branches.length ? (
+            <Choice
+              label="分支名"
+              value={create.branch ?? ""}
+              items={options.branches.map((id) => ({ id, name: id }))}
+              disabled={disabled}
+              onChange={(branch) => change({ createWorktree: { ...create, branch } })}
+            />
+          ) : (
+            <Input
+              aria-label="分支名"
+              disabled={disabled}
+              value={create.branch ?? ""}
+              placeholder={create.createBranch === false ? "分支名" : "留空自动命名"}
+              onChange={(e) =>
+                change({
+                  createWorktree: {
+                    ...create,
+                    branch: e.currentTarget.value.trim() ? e.currentTarget.value : undefined,
+                  },
+                })
+              }
+            />
+          )}
+          <label>
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={create.runSetupCommand !== false}
+              onChange={(e) =>
+                change({
+                  createWorktree: { ...create, runSetupCommand: e.currentTarget.checked },
+                })
+              }
+            />
+            运行项目初始化命令
+          </label>
+        </>
+      )}
+    </div>
   );
 }

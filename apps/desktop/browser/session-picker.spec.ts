@@ -77,3 +77,10 @@ test("does not jump while switching sessions", async ({ page }) => {
   await input.press("Escape");
   await expect(page.locator("output")).toHaveText("");
 });
+
+test("opens the origin of a dispatched conversation via its named badge", async ({ page }) => {
+  const input = await picker(page);
+  await input.press("Escape");
+  await page.getByRole("button", { name: "小美派发" }).click({ timeout: 1000 });
+  await expect(page.locator("output")).toHaveText("回到 main");
+});

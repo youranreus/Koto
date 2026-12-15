@@ -5,6 +5,7 @@ import {
   dispatchProposalRespondResultSchema,
   harnessIdSchema,
   hubMachinesListResultSchema,
+  hubSessionHandoffPreviewResultSchema,
   hubSessionHandoffResultSchema,
   isRuntimeModeAtMost,
   panicClearResultSchema,
@@ -13,7 +14,7 @@ import {
   runtimeModeSchema,
 } from "@koto/protocol";
 import { z } from "zod";
-import { links, preview, summary } from "./dispatch-handoff.ts";
+import { links, preview, summary, workspaceOptions } from "./dispatch-handoff.ts";
 import type { HubServices } from "./hub-services.ts";
 
 const id = z.string().trim().min(1).max(512);
@@ -22,16 +23,31 @@ const panicTarget = z.discriminatedUnion("scope", [
   z.strictObject({ scope: z.literal("global") }),
   z.strictObject({ scope: z.literal("machine"), machineId: id }),
 ]);
+const selection = { token, previewId: token, targetMachineId: id, targetProjectId: id };
+const branch = id.regex(/^[^\r\n\0]+$/);
 const actions = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("preview"), token, machineId: id, sessionId: id }),
+  z.strictObject({ kind: z.literal("options"), ...selection }),
+  z.strictObject({
+    kind: z.literal("prepare"),
+    ...selection,
+    targetHarnessId: harnessIdSchema,
+    note: z.string().trim().max(8192).optional(),
+    autoStartTurn: z.boolean(),
+    worktreeId: id.optional(),
+    createWorktree: z
+      .strictObject({
+        branch: branch.optional(),
+        baseBranch: branch.optional(),
+        createBranch: z.boolean(),
+        runSetupCommand: z.boolean().optional(),
+      })
+      .optional(),
+  }),
   z.strictObject({
     kind: z.literal("handoff"),
     token,
-    previewId: z.uuid(),
-    targetMachineId: id,
-    targetProjectId: id,
-    targetHarnessId: harnessIdSchema,
-    note: z.string().trim().max(8192).optional(),
+    confirmationId: token,
     confirmed: z.literal(true),
   }),
   z.strictObject({
@@ -106,6 +122,14 @@ export type DispatchView = {
   notice: string;
   machines: Array<{ machineId: string; name: string; online: boolean; locked: boolean }>;
   globalLocked: boolean;
+  options?: Awaited<ReturnType<typeof workspaceOptions>> | undefined;
+  prepared?:
+    | {
+        confirmationId: string;
+        renderedPrompt: string;
+        action: Extract<DispatchAction, { kind: "prepare" }>;
+      }
+    | undefined;
   preview?: Awaited<ReturnType<typeof preview>> | undefined;
   links: Awaited<ReturnType<typeof links>>;
   proposals: ReturnType<typeof card>[];
@@ -243,7 +267,10 @@ export class DispatchClient {
     const key =
       action.kind === "panic"
         ? "panic"
-        : action.kind === "preview" || action.kind === "handoff"
+        : action.kind === "preview" ||
+            action.kind === "handoff" ||
+            action.kind === "prepare" ||
+            action.kind === "options"
           ? "handoff"
           : action.proposalId;
     if (this.busy.has(key)) throw Error("正在核对结果。");
@@ -252,11 +279,13 @@ export class DispatchClient {
     try {
       switch (action.kind) {
         case "preview": {
-          this.update({ preview: undefined });
+          this.update({ preview: undefined, prepared: undefined, options: undefined });
           const data = await preview(hub, action.machineId, action.sessionId);
           if (this.hub === hub) this.update({ preview: data });
           break;
         }
+        case "options":
+        case "prepare":
         case "handoff":
           await this.handoff(hub, action);
           break;
@@ -276,10 +305,22 @@ export class DispatchClient {
       }
     }
   }
-  private async handoff(hub: HubServices, a: Extract<DispatchAction, { kind: "handoff" }>) {
+  private async handoff(
+    hub: HubServices,
+    input: Extract<DispatchAction, { kind: "handoff" | "prepare" | "options" }>,
+  ) {
+    const previous = this.view.prepared;
+    const a =
+      input.kind === "handoff"
+        ? previous?.confirmationId === input.confirmationId
+          ? previous.action
+          : undefined
+        : input;
+    if (!a) throw Error("请重新预览。");
+    this.update({ prepared: undefined });
     const original = this.view.preview;
     if (!original || original.previewId !== a.previewId) throw Error("请先核对交接简报。");
-    const { targetMachineId, targetProjectId, targetHarnessId } = a;
+    const { targetMachineId, targetProjectId } = a;
     const target = this.view.machines.find((m) => m.machineId === targetMachineId);
     if (!target?.online || target.locked || this.view.globalLocked)
       throw Error("目标设备离线或已锁定。");
@@ -287,6 +328,42 @@ export class DispatchClient {
       data.targets.find((p) => p.machineId === targetMachineId && p.projectId === targetProjectId);
     const project = findTarget(original);
     if (!project) throw Error("交接目标无效。");
+    if (a.kind === "options") {
+      this.update({ options: undefined });
+      const options = await workspaceOptions(hub, targetMachineId, targetProjectId, project.path);
+      if (hub === this.hub) this.update({ options });
+      return;
+    }
+    const { targetHarnessId, worktreeId, createWorktree } = a;
+    if (worktreeId || createWorktree) {
+      const current = await workspaceOptions(hub, targetMachineId, targetProjectId, project.path);
+      const prior = this.view.options;
+      if (
+        !current.git ||
+        prior?.machineId !== targetMachineId ||
+        prior.projectId !== targetProjectId ||
+        prior.path !== current.path ||
+        (worktreeId && createWorktree)
+      )
+        throw Error("请重新核对目标目录。");
+      if (worktreeId) {
+        const selected = prior.worktrees.find((w) => w.id === worktreeId);
+        if (
+          !selected ||
+          !current.worktrees.some(
+            (w) => w.id === worktreeId && w.path === selected.path && w.branch === selected.branch,
+          )
+        )
+          throw Error("目标目录已变化。");
+      }
+      if (
+        createWorktree &&
+        ((!createWorktree.createBranch &&
+          !current.branches.includes(createWorktree.branch ?? "")) ||
+          (createWorktree.baseBranch && !current.branches.includes(createWorktree.baseBranch)))
+      )
+        throw Error("分支已变化。");
+    }
     const { machineId: sourceMachineId, sessionId: sourceSessionId } = original;
     const fresh = await summary(hub, sourceMachineId, sourceSessionId);
     if (
@@ -301,20 +378,50 @@ export class DispatchClient {
       fresh.branch !== original.branch
     )
       throw Error("交接信息已变化，请重新预览。");
-    this.update({ preview: undefined });
+    const params = {
+      sourceMachineId,
+      sourceSessionId,
+      targetMachineId,
+      targetProjectId,
+      targetHarnessId,
+      ...(a.note ? { note: a.note } : {}),
+      ...(worktreeId
+        ? { worktreeId }
+        : createWorktree
+          ? { createWorktree }
+          : { useMainWorkspace: true }),
+    };
+    if (input.kind === "prepare") {
+      const result = hubSessionHandoffPreviewResultSchema.parse(
+        await hub.request("hub.session.handoff.preview", params),
+      );
+      if (
+        this.hub !== hub ||
+        !result.renderedPrompt ||
+        result.sourceSession.machineId !== sourceMachineId ||
+        result.sourceSession.sessionId !== sourceSessionId ||
+        result.sourceSession.sessionSeq !== original.sessionSeq
+      )
+        throw Error("无法核对交接简报。");
+      this.update({
+        prepared: {
+          confirmationId: randomUUID(),
+          renderedPrompt: result.renderedPrompt,
+          action: a,
+        },
+      });
+      return;
+    }
+    if (!previous) throw Error("请先核对简报。");
+    this.update({ preview: undefined, prepared: undefined, options: undefined });
     try {
       const result = hubSessionHandoffResultSchema.parse(
         await hub.request(
           "hub.session.handoff",
           {
-            sourceMachineId,
-            sourceSessionId,
-            targetMachineId,
-            targetProjectId,
-            targetHarnessId,
-            ...(a.note ? { note: a.note } : {}),
-            autoStartTurn: true,
-            useMainWorkspace: true,
+            ...params,
+            expectedPrompt: previous.renderedPrompt,
+            autoStartTurn: a.autoStartTurn,
             runtimeMode: "approval-required",
           },
           randomUUID(),

@@ -16,6 +16,7 @@ test.beforeEach(async ({ page }) => {
 });
 test("checks edited inputs and clamps the permission choice before approval", async ({ page }) => {
   await expect(page.getByText("小李派发请求")).toBeVisible();
+  await expect(page.getByText(/工作区干净/)).toBeVisible({ timeout: 500 });
   await page.getByLabel("任务内容").fill("更改内容");
   await page.getByRole("button", { name: "批准", exact: true }).click();
   await expect(page.locator("output")).toContainText("更改内容");
@@ -58,4 +59,20 @@ test("disables both decisions on expiry", async ({ page }) => {
   await page.clock.fastForward(65000);
   await expect(page.getByRole("button", { name: "批准", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "拒绝", exact: true })).toBeDisabled();
+});
+
+test("reviews the prepared brief before handing off to a selected worktree", async ({ page }) => {
+  await page.getByRole("button", { name: "交接会话" }).click();
+  await expect(page.locator("output")).toContainText('"kind":"preview"');
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("目标设备与项目").click();
+  await page.getByRole("option").first().click();
+  await dialog.getByText("已有 Worktree", { exact: true }).first().click();
+  await dialog.getByLabel("交接后立即开始").uncheck();
+  await dialog.getByText("预览简报").click();
+  await expect(page.locator("output")).toContainText('"autoStartTurn":false');
+  await expect(page.locator("output")).toContainText('"worktreeId":"w"');
+  await expect(dialog).toContainText("完整简报示例");
+  await dialog.getByText("确认交接").click();
+  await expect(page.locator("output")).toContainText('"confirmationId":"confirmed"');
 });

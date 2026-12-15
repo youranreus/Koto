@@ -4,14 +4,17 @@ import { useEffect, useState } from "react";
 import styles from "./dispatch-panel.module.css";
 import { runtimeNames } from "./session-actions.ts";
 
+import { type Draft, WorkspaceOptionsEditor } from "./session-options.tsx";
+
 type Props = {
+  targetKey?: string | undefined;
   view: DispatchView;
   run: (a: DispatchAction) => Promise<void>;
   onSession: (machineId: string, projectId: string, sessionId: string) => void;
 };
 type Proposal = DispatchView["proposals"][number];
 type Panic = Extract<DispatchAction, { kind: "panic" }>;
-type Harness = Extract<DispatchAction, { kind: "handoff" }>["targetHarnessId"];
+type Harness = Extract<DispatchAction, { kind: "prepare" }>["targetHarnessId"];
 const tools = {
   codex: "Codex",
   claude: "Claude",
@@ -60,7 +63,8 @@ function Request({
   view,
   run,
   assistantName,
-}: Pick<Props, "view" | "run"> & { item: Proposal; assistantName: string }) {
+  targetKey,
+}: Pick<Props, "view" | "run" | "targetKey"> & { item: Proposal; assistantName: string }) {
   const { execute, error } = useRun(run);
   const [prompt, setPrompt] = useState(item.prompt);
   const allowed = modes.slice(0, modes.indexOf(item.mindMaxRuntimeMode) + 1);
@@ -80,6 +84,8 @@ function Request({
   const locked = machine?.locked || view.globalLocked;
   const interrupt = item.action === "interrupt_coding_session";
   const base = { token: view.token, proposalId: item.proposalId };
+  const approve = { ...base, kind: "approve", prompt, runtimeMode } as const;
+  const reject = { ...base, kind: "reject" } as const;
   return (
     <article className={styles.card}>
       <div className={styles.actions}>
@@ -99,7 +105,8 @@ function Request({
           : item.workspace === "new_worktree"
             ? "新建 Worktree"
             : "现有 Worktree"}{" "}
-        {item.branch} {item.dirty && "含未提交改动"}
+        {item.branch}{" "}
+        {item.dirty === undefined ? "工作区状态未知" : item.dirty ? "有未提交更改" : "工作区干净"}
       </div>
       {!interrupt && (
         <>
@@ -144,11 +151,18 @@ function Request({
         <Button
           variant="primary"
           disabled={blocked || !machine?.online || locked || (!interrupt && !prompt.trim())}
-          onClick={() => void execute({ ...base, kind: "approve", prompt, runtimeMode })}
+          data-collaboration-target={targetKey}
+          data-dispatch-action={JSON.stringify(approve)}
+          onClick={() => void execute(approve)}
         >
           批准
         </Button>
-        <Button disabled={blocked} onClick={() => void execute({ ...base, kind: "reject" })}>
+        <Button
+          disabled={blocked}
+          data-collaboration-target={targetKey}
+          data-dispatch-action={JSON.stringify(reject)}
+          onClick={() => void execute(reject)}
+        >
           拒绝
         </Button>
       </div>
@@ -156,8 +170,10 @@ function Request({
     </article>
   );
 }
-function Emergency({ view, run }: Pick<Props, "view" | "run">) {
+function Emergency({ view, run, targetKey }: Pick<Props, "view" | "run" | "targetKey">) {
   const [choice, choose] = useState<Pick<Panic, "target" | "lock">>();
+  const panic =
+    choice && ({ kind: "panic", ...choice, confirmed: true, token: view.token } as const);
   const selected = choice?.target;
   const [open, setOpen] = useState(false);
   const { execute, error } = useRun(run);
@@ -228,17 +244,10 @@ function Emergency({ view, run }: Pick<Props, "view" | "run">) {
                   busy || !view.connected || locked !== !choice.lock || (!all && view.globalLocked)
                 }
                 variant="primary"
+                data-collaboration-target={targetKey}
+                data-dispatch-action={JSON.stringify(panic)}
                 onClick={async () => {
-                  if (
-                    await execute({
-                      kind: "panic",
-                      target: choice.target,
-                      lock: choice.lock,
-                      confirmed: true,
-                      token: view.token,
-                    })
-                  )
-                    close();
+                  if (panic && (await execute(panic))) close();
                 }}
               >
                 {choice.lock ? "确认停止" : "确认解除"}
@@ -259,13 +268,14 @@ export function DispatchPanel({
   run,
   onSession,
   assistantName,
+  targetKey,
 }: Props & { assistantName: string }) {
   const resolved = view.proposals.filter((p) => p.status !== "pending");
   const { execute, error } = useRun(run);
   return (
     <section className={styles.stack} aria-label="派发请求">
       <div className={styles.actions}>
-        <Emergency key={view.token} view={view} run={run} />
+        <Emergency targetKey={targetKey} key={view.token} view={view} run={run} />
         <Button
           size="sm"
           variant="quiet"
@@ -282,6 +292,7 @@ export function DispatchPanel({
           <Request
             key={view.token + p.proposalId}
             item={p}
+            targetKey={targetKey}
             view={view}
             run={run}
             assistantName={assistantName}
@@ -312,7 +323,7 @@ export function DispatchPanel({
   );
 }
 type HandoffProps = Props & { machineId: string; sessionId: string };
-function Transfer({ view, run, sessionId, machineId }: HandoffProps) {
+function Transfer({ view, run, sessionId, machineId, targetKey: collaborationKey }: HandoffProps) {
   const { execute, error } = useRun(run);
   const [open, setOpen] = useState(false);
   const [targetKey, select] = useState("");
@@ -328,9 +339,64 @@ function Transfer({ view, run, sessionId, machineId }: HandoffProps) {
   const target = preview?.targets.find((t) => key(t) === targetKey);
   const ready = (id: string) =>
     !view.globalLocked && view.machines.some((m) => m.machineId === id && m.online && !m.locked);
+  const [draft, setDraft] = useState<Draft>({ prompt: "" });
+  const [autoStartTurn, start] = useState(true);
+  const [review, showReview] = useState(false);
+  const prepared =
+    review && view.prepared?.action.previewId === preview?.previewId ? view.prepared : undefined;
+  const initial = { kind: "preview", machineId, sessionId, token: view.token } as const;
+  const selection = preview &&
+    target && {
+      token: view.token,
+      previewId: preview.previewId,
+      targetMachineId: target.machineId,
+      targetProjectId: target.projectId,
+    };
+  const options =
+    target &&
+    view.options?.machineId === target.machineId &&
+    view.options.projectId === target.projectId
+      ? view.options
+      : undefined;
+  const confirm =
+    prepared &&
+    ({
+      kind: "handoff",
+      token: view.token,
+      confirmationId: prepared.confirmationId,
+      confirmed: true,
+    } as const);
   function load() {
     select("");
-    void execute({ kind: "preview", machineId, sessionId, token: view.token });
+    setDraft({ prompt: "" });
+    showReview(false);
+    void execute(initial);
+  }
+  async function prepare() {
+    if (!selection) return;
+    const create = draft.createWorktree;
+    const createWorktree = create
+      ? {
+          createBranch: create.createBranch !== false,
+          ...(create.branch ? { branch: create.branch } : {}),
+          ...(create.baseBranch ? { baseBranch: create.baseBranch } : {}),
+          ...(create.runSetupCommand !== undefined
+            ? { runSetupCommand: create.runSetupCommand }
+            : {}),
+        }
+      : undefined;
+    if (
+      await execute({
+        kind: "prepare",
+        ...selection,
+        targetHarnessId: tool,
+        autoStartTurn,
+        note,
+        ...(createWorktree ? { createWorktree } : {}),
+        ...(draft.worktreeId ? { worktreeId: draft.worktreeId } : {}),
+      })
+    )
+      showReview(true);
   }
   return (
     <Dialog.Root
@@ -338,18 +404,23 @@ function Transfer({ view, run, sessionId, machineId }: HandoffProps) {
       onOpenChange={(v) => {
         if (busy) return;
         setOpen(v);
-        if (v) load();
       }}
     >
       <Dialog.Trigger asChild>
-        <Button size="sm" disabled={!view.connected}>
+        <Button
+          size="sm"
+          disabled={!view.connected}
+          onClick={load}
+          data-collaboration-target={collaborationKey}
+          data-dispatch-action={JSON.stringify(initial)}
+        >
           交接会话
         </Button>
       </Dialog.Trigger>
-      <Dialog.Content>
+      <Dialog.Content className={styles.transfer}>
         <Dialog.Title>跨设备或切换智能体交接</Dialog.Title>
         <Dialog.Description>
-          交接只传递会话摘要，不会同步源码。新会话将在目标项目主目录启动，执行操作需审批。
+          交接只传递会话摘要，不会同步源码。请核对目标工作目录，执行操作需审批。
         </Dialog.Description>
         <div className={styles.stack}>
           {preview && (
@@ -375,87 +446,137 @@ function Transfer({ view, run, sessionId, machineId }: HandoffProps) {
               {preview.unpushedCommitCount === undefined && (
                 <span className={styles.warning}>无法核实是否有未推送的提交。</span>
               )}
-              <details>
-                <summary>交接简报预览</summary>
-                <div className={styles.scroll}>
-                  {preview.excerpts.join("\n") || "暂无可预览的会话内容"}
-                </div>
-              </details>
-              <Select.Root value={targetKey} onValueChange={select} disabled={busy}>
-                <Select.Trigger aria-label="目标设备与项目">
-                  <Select.Value placeholder="选择目标设备与项目" />
-                  <Select.Icon />
-                </Select.Trigger>
-                <Select.Content>
-                  {preview.targets.map((t) => {
-                    const m = view.machines.find((entry) => entry.machineId === t.machineId);
-                    return (
-                      <Select.Item key={key(t)} value={key(t)} disabled={!ready(t.machineId)}>
-                        {m?.name ?? "未知设备"} · {t.name} {t.path}
-                        {!ready(t.machineId) && "（离线或已锁定）"}
-                      </Select.Item>
-                    );
-                  })}
-                </Select.Content>
-              </Select.Root>
-              <Select.Root
-                value={tool}
-                onValueChange={(value) => {
-                  if (Object.hasOwn(tools, value)) setTool(value as Harness);
-                }}
-                disabled={busy}
-              >
-                <Select.Trigger aria-label="目标智能体">
-                  <Select.Value />
-                  <Select.Icon />
-                </Select.Trigger>
-                <Select.Content>
-                  {Object.entries(tools).map(([id, name]) => (
-                    <Select.Item key={id} value={id}>
-                      {name}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
-              <TextArea
-                aria-label="交接备注"
-                placeholder="补充交接说明"
-                disabled={busy}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
+              {prepared ? (
+                <>
+                  <strong>交接简报预览</strong>
+                  <div className={styles.scroll}>{prepared.renderedPrompt}</div>
+                  <div>
+                    {draft.worktreeId
+                      ? options?.worktrees.find((w) => w.id === draft.worktreeId)?.path
+                      : draft.createWorktree
+                        ? "新建 Worktree"
+                        : "项目主目录"}{" "}
+                    · {autoStartTurn ? "交接后立即开始" : "仅创建会话"}
+                  </div>
+                  <Button disabled={busy} onClick={() => showReview(false)}>
+                    修改设置
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Select.Root
+                    value={targetKey}
+                    onValueChange={(next) => {
+                      select(next);
+                      setDraft({ prompt: "" });
+                    }}
+                    disabled={busy}
+                  >
+                    <Select.Trigger aria-label="目标设备与项目">
+                      <Select.Value placeholder="选择目标设备与项目" />
+                      <Select.Icon />
+                    </Select.Trigger>
+                    <Select.Content>
+                      {preview.targets.map((t) => {
+                        const m = view.machines.find((entry) => entry.machineId === t.machineId);
+                        return (
+                          <Select.Item key={key(t)} value={key(t)} disabled={!ready(t.machineId)}>
+                            {m?.name ?? "未知设备"} · {t.name} {t.path}
+                            {!ready(t.machineId) && "（离线或已锁定）"}
+                          </Select.Item>
+                        );
+                      })}
+                    </Select.Content>
+                  </Select.Root>
+                  <Select.Root
+                    value={tool}
+                    onValueChange={(value) => {
+                      if (Object.hasOwn(tools, value)) setTool(value as Harness);
+                    }}
+                    disabled={busy}
+                  >
+                    <Select.Trigger aria-label="目标智能体">
+                      <Select.Value />
+                      <Select.Icon />
+                    </Select.Trigger>
+                    <Select.Content>
+                      {Object.entries(tools).map(([id, name]) => (
+                        <Select.Item key={id} value={id}>
+                          {name}
+                        </Select.Item>
+                      ))}
+                    </Select.Content>
+                  </Select.Root>
+                  {selection && (
+                    <WorkspaceOptionsEditor
+                      options={options}
+                      draft={draft}
+                      change={(patch) => setDraft({ ...draft, ...patch })}
+                      disabled={busy}
+                      load={() => void execute({ kind: "options", ...selection })}
+                    />
+                  )}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={autoStartTurn}
+                      disabled={busy}
+                      onChange={(e) => start(e.target.checked)}
+                    />
+                    交接后立即开始
+                  </label>
+                  <TextArea
+                    aria-label="交接备注"
+                    placeholder="补充交接说明"
+                    disabled={busy}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                </>
+              )}
             </>
           )}
           {error}
           <div className={styles.actions}>
-            <Button disabled={busy || !view.connected} onClick={load}>
-              重新预览
-            </Button>
             <Button
-              variant="primary"
-              disabled={busy || !view.connected || !target || !ready(target.machineId)}
-              onClick={async () => {
-                if (
-                  preview &&
-                  target &&
-                  (await execute({
-                    kind: "handoff",
-                    token: view.token,
-                    previewId: preview.previewId,
-                    targetMachineId: target.machineId,
-                    targetProjectId: target.projectId,
-                    targetHarnessId: tool,
-                    note,
-                    confirmed: true,
-                  }))
-                ) {
-                  setOpen(false);
-                  setNote("");
-                }
-              }}
+              disabled={busy || !view.connected}
+              data-collaboration-target={collaborationKey}
+              data-dispatch-action={JSON.stringify(initial)}
+              onClick={load}
             >
-              生成摘要并交接
+              重新读取
             </Button>
+            {confirm ? (
+              <Button
+                variant="primary"
+                disabled={busy || !view.connected || !target || !ready(target.machineId)}
+                data-collaboration-target={collaborationKey}
+                data-dispatch-action={JSON.stringify(confirm)}
+                onClick={async () => {
+                  if (await execute(confirm)) {
+                    setOpen(false);
+                    setNote("");
+                  }
+                }}
+              >
+                确认交接
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={
+                  busy ||
+                  !view.connected ||
+                  !target ||
+                  !ready(target.machineId) ||
+                  !!((draft.createWorktree || draft.worktreeId) && !options?.git) ||
+                  !!(draft.createWorktree?.createBranch === false && !draft.createWorktree.branch)
+                }
+                onClick={() => void prepare()}
+              >
+                预览简报
+              </Button>
+            )}
             <Button disabled={busy} onClick={() => setOpen(false)}>
               取消
             </Button>

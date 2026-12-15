@@ -238,7 +238,7 @@ it("only stops the selected machine or explicitly all machines and checks each r
   }
 }, 15000);
 it("previews unsaved files, checks the exact trusted target, and opens one linked child", async () => {
-  const { attach, open } = await setup();
+  const { attach, open, prompts } = await setup();
   const one = await attach("first");
   const two = await attach("second");
   const { client, services } = await open();
@@ -269,16 +269,29 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
   const preview = client.snapshot().preview;
   if (!preview) throw Error("no preview");
   expect(preview.hasUncommittedChanges).toBe(true);
-  const handoff = {
-    kind: "handoff" as const,
+  const target = {
     token,
     previewId: preview.previewId,
     targetMachineId: two.machineId,
     targetProjectId: two.projectId,
     targetHarnessId: "codex" as const,
-    confirmed: true as const,
   };
-  await expect(client.run({ ...handoff, targetProjectId: one.projectId })).rejects.toThrow();
+  const prepare = {
+    kind: "prepare" as const,
+    ...target,
+    autoStartTurn: true,
+    createWorktree: { branch: "handoff-preview", createBranch: true },
+    note: "Check this",
+  };
+  await expect(client.run({ ...prepare, targetProjectId: one.projectId })).rejects.toThrow();
+  await client.run({
+    kind: "options",
+    token,
+    previewId: preview.previewId,
+    targetMachineId: two.machineId,
+    targetProjectId: two.projectId,
+  });
+  expect(client.snapshot().options?.git).toBe(true);
   expect(client.snapshot().preview?.sessionId).toBe(sessionId);
   const selected = {
     sourceSessionId: sessionId,
@@ -301,7 +314,20 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
       crypto.randomUUID(),
     ),
   ).rejects.toThrow();
+  await client.run(prepare);
+  const brief = client.snapshot().prepared;
+  if (!brief) throw Error("no brief");
+  expect(brief.renderedPrompt).toContain("handoff-preview");
+  expect(brief.renderedPrompt).toContain("Check this");
+  const handoff = {
+    kind: "handoff" as const,
+    token,
+    confirmationId: brief.confirmationId,
+    confirmed: true as const,
+  };
+  await expect(client.run({ ...handoff, confirmationId: crypto.randomUUID() })).rejects.toThrow();
   await client.run(handoff);
+  await expect.poll(() => prompts.at(-1)).toBe(brief.renderedPrompt);
   const child = client.snapshot().links.find((item) => item.parent.sessionId === sessionId)?.child;
   expect(child).toMatchObject({ machineId: two.machineId, projectId: two.projectId });
   await expect(client.run(handoff)).rejects.toThrow();
@@ -311,8 +337,27 @@ it("previews unsaved files, checks the exact trusted target, and opens one linke
     .poll(() => client.snapshot().machines.find((m) => m.machineId === two.machineId)?.online)
     .toBe(false);
   await expect(
-    client.run({ ...handoff, previewId: client.snapshot().preview?.previewId ?? "" }),
+    client.run({ ...prepare, previewId: client.snapshot().preview?.previewId ?? "" }),
   ).rejects.toThrow();
   expect(client.snapshot().preview?.sessionId).toBe(sessionId);
   expect(client.snapshot().links).toHaveLength(1);
+  const count = prompts.length;
+  await client.run({
+    kind: "prepare",
+    token,
+    previewId: client.snapshot().preview?.previewId ?? "",
+    targetMachineId: one.machineId,
+    targetProjectId: one.projectId,
+    targetHarnessId: "codex",
+    autoStartTurn: false,
+  });
+  const local = client.snapshot().prepared;
+  if (!local) throw Error("missing local brief");
+  await client.run({ ...handoff, confirmationId: local.confirmationId });
+  expect(prompts).toHaveLength(count);
+  expect(
+    client
+      .snapshot()
+      .links.some((l) => l.child.machineId === one.machineId && l.parent.sessionId === sessionId),
+  ).toBe(true);
 }, 15000);

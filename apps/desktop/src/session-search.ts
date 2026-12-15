@@ -2,6 +2,7 @@ export type SessionItem = {
   machineId: string;
   projectId: string;
   sessionId: string;
+  sourceMindSessionId?: string;
   title: string;
   machine: string;
   project: string;

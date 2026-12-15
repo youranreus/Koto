@@ -44,6 +44,7 @@ export function sessionDirectory(
         projectPath: project.rootPath,
         path: row.cwd,
         sessionId: row.sessionId,
+        ...(row.sourceMindSessionId ? { sourceMindSessionId: row.sourceMindSessionId } : {}),
         title: row.title,
         ...(row.worktreeId ? { worktreeId: row.worktreeId } : {}),
         ...(row.branch ? { branch: row.branch } : {}),

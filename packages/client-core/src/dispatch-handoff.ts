@@ -3,7 +3,8 @@ import {
   type CodingSession,
   hubSessionHandoffPreviewResultSchema,
   hubSessionsListResultSchema,
-  hubSessionTranscriptResultSchema,
+  projectBranchesListResultSchema,
+  worktreeListResultSchema,
 } from "@koto/protocol";
 import type { HubServices } from "./hub-services.ts";
 
@@ -69,22 +70,34 @@ export async function summary(hub: HubServices, machineId: string, sessionId: st
 }
 export async function preview(hub: HubServices, machineId: string, sessionId: string) {
   const source = await summary(hub, machineId, sessionId);
-  const read = async (limit: number, offset: number) => {
-    const reply = hubSessionTranscriptResultSchema.parse(
-      await hub.request("hub.session.transcript", { machineId, sessionId, limit, offset }),
-    );
-    if (reply.machineId !== machineId || reply.sessionId !== sessionId)
-      throw Error("来源会话已变化，请重新打开。");
-    return reply;
+  return { ...source, previewId: randomUUID() as string };
+}
+
+export async function workspaceOptions(
+  hub: HubServices,
+  machineId: string,
+  projectId: string,
+  path: string,
+) {
+  const request = (method: string) =>
+    hub.request("hub.machine.proxy", { machineId, method, params: { projectId } });
+  const [branches, list] = await Promise.all([
+    request("project.branches.list").then((v) => projectBranchesListResultSchema.parse(v)),
+    request("worktree.list").then((v) => worktreeListResultSchema.parse(v)),
+  ]);
+  if (
+    branches.projectId !== projectId ||
+    list.worktrees.some((w) => w.machineId !== machineId || w.projectId !== projectId)
+  )
+    throw Error("目标项目已变化。");
+  return {
+    machineId,
+    projectId,
+    path,
+    git: branches.isGitRepository,
+    branches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
+    worktrees: list.worktrees
+      .filter((w) => w.status === "active")
+      .map(({ branch, path, worktreeId: id }) => ({ branch, path, id })),
   };
-  const first = await read(1, 0);
-  const page = first.totalCount > 1 ? await read(50, Math.max(0, first.totalCount - 50)) : first;
-  const excerpts = page.entries
-    .filter(
-      (e) =>
-        e.text && (e.event === "session.user_message" || e.event === "session.assistant_message"),
-    )
-    .slice(-6)
-    .map((e) => e.text?.slice(0, 1000));
-  return { ...source, excerpts, previewId: randomUUID() as string };
 }
