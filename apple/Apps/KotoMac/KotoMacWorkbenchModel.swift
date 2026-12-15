@@ -201,7 +201,13 @@ final class KotoMacWorkbenchModel {
     var isLoadingDiffSummary: Bool { summaryRequest != nil }
     var isLoadingDiffPatch: Bool { patchRequest != nil }
     var inFlightGitFilePaths: Set<String> = []
-    var pendingDiscardFilePath: String?
+    struct PendingDiscard {
+        let sessionID: String
+        let targetID: UUID
+        let path: String
+        let hash: String
+    }
+    var pendingDiscard: PendingDiscard?
     var diffErrorMessage: String?
 
     // MARK: - Bottom Interactive PTY Terminal Drawer State
@@ -2821,10 +2827,12 @@ final class KotoMacWorkbenchModel {
     }
 
     func setDiffViewMode(_ mode: KotoDiffViewMode) {
+        activeLineSelection = nil
         diffViewMode = mode
     }
 
     private func resetDiffRequests() {
+        pendingDiscard = nil
         summaryRequest = nil
         patchRequest = nil
         activeDiffPatch = nil
@@ -2841,7 +2849,11 @@ final class KotoMacWorkbenchModel {
         guard let id = selectedSession?.sessionId else { return }
         let needsRefresh = isLoadingDiffSummary || activeDiffSummary == nil
         resetDiffRequests()
-        store.selectWorkbenchDiff(path: path, scope: scope ?? diffScope, sessionID: id)
+        if let scope {
+            store.setWorkbenchDiffScope(scope, sessionID: id)
+        } else {
+            store.selectWorkbenchDiff(path: path, scope: diffScope, sessionID: id)
+        }
         let target = currentPane?.workbench.diff.id
         Task {
             guard selectedSession?.sessionId == id, currentPane?.workbench.diff.id == target else { return }
@@ -2887,6 +2899,11 @@ final class KotoMacWorkbenchModel {
             activeLineSelection = nil
             return
         }
+        if let existing = activeDiffPatch,
+           target.cacheHash(in: summary) == nil || !target.accepts(existing, in: summary) {
+            activeDiffPatch = nil
+            activeLineSelection = nil
+        }
         let request = UUID()
         patchRequest = request
         diffErrorMessage = nil
@@ -2902,6 +2919,10 @@ final class KotoMacWorkbenchModel {
                 path: target.path, scope: target.scope
             )
             guard isCurrent() else { return }
+            guard target.accepts(patch, in: summary) else {
+                diffErrorMessage = "变更已更新，请刷新后重试"
+                return
+            }
             if activeDiffPatch?.diffHash != patch.diffHash { activeLineSelection = nil }
             activeDiffPatch = patch
         } catch {
@@ -2913,19 +2934,35 @@ final class KotoMacWorkbenchModel {
     func injectLineSelectionIntoComposer(_ explicitQuote: DiffLineSelectionQuote? = nil) {
         guard let quote = explicitQuote ?? activeLineSelection,
               let patch = activeDiffPatch, patch.sessionId == selectedSession?.sessionId,
+              let summary = activeDiffSummary, currentPane?.workbench.diff.accepts(patch, in: summary) == true,
               quote.diffHash == patch.diffHash,
               store.appendDiffSelection(quote, sessionID: patch.sessionId) else { return }
         activeLineSelection = nil
     }
 
-    func performGitAction(
+    func confirmDiscard(_ pending: PendingDiscard) {
+        pendingDiscard = nil
+        guard selectedSession?.sessionId == pending.sessionID, currentPane?.workbench.diff.id == pending.targetID,
+              activeDiffSummary?.diffHash == pending.hash else {
+            diffErrorMessage = "变更已更新，请重新确认"
+            return
+        }
+        performGitAction(.discard, path: pending.path, confirmedDiscard: true)
+    }
+
+    func performGitAction(_ action: KotoGitFileAction, path: String) {
+        performGitAction(action, path: path, confirmedDiscard: false)
+    }
+
+    private func performGitAction(
         _ action: KotoGitFileAction,
         path: String,
-        confirmedDiscard: Bool = false
+        confirmedDiscard: Bool
     ) {
         guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
         if action == .discard && !confirmedDiscard {
-            pendingDiscardFilePath = path
+            guard let summary = activeDiffSummary, let target = currentPane?.workbench.diff else { return }
+            pendingDiscard = PendingDiscard(sessionID: session.sessionId, targetID: target.id, path: path, hash: summary.diffHash)
             return
         }
         guard !inFlightGitFilePaths.contains(path) else { return }

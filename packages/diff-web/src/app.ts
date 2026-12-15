@@ -150,6 +150,7 @@ class KotoDiffBridgeController {
           enableLineSelection: payload.readOnly !== true,
           disableFileHeader: false,
           onLineSelectionEnd: (range) => {
+            if (this.currentPayload !== payload) return;
             if (!range) {
               this.setSelection(null);
               return;
@@ -162,6 +163,13 @@ class KotoDiffBridgeController {
             }
             const selection = extractLineSelectionFromFileDiff(fileDiff, range, payload.diffHash);
             this.setSelection(selection);
+            if (!selection) {
+              diffInstance.setSelectedLines(null);
+              this.emit({
+                type: "render_error",
+                payload: { message: "请在同一侧选择连续显示的代码行" },
+              });
+            }
           },
         });
 
@@ -181,11 +189,11 @@ class KotoDiffBridgeController {
           window.scrollTo(0, payload.scrollY ?? 0);
         }
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+    } catch {
+      const message = "无法显示变更，请刷新后重试";
       this.listEl.innerHTML = "";
       this.emptyEl.hidden = false;
-      this.emptyEl.textContent = `补丁渲染失败：${message}`;
+      this.emptyEl.textContent = message;
       this.emit({ type: "render_error", payload: { message } });
     }
   }

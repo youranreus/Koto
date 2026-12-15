@@ -65,6 +65,7 @@ describe("@koto/diff-web", () => {
       diffHash: "hash-123",
     });
 
+    if (!additionSelection) throw new Error("Expected added lines");
     const formatted = formatLineSelectionQuote(additionSelection);
     expect(formatted).toContain("`src/hello.ts:L2-L3`");
     expect(formatted).toContain("const normalized = name.trim();");
@@ -74,8 +75,48 @@ describe("@koto/diff-web", () => {
       end: 2,
       side: "deletions",
     });
+    if (!deletionSelection) throw new Error("Expected removed lines");
     expect(deletionSelection.side).toBe("deletions");
     expect(deletionSelection.snippet).toBe('  return "hi " + name;');
     expect(formatLineSelectionQuote(deletionSelection)).toContain("`src/hello.ts:L2` (old)");
   });
+});
+
+it("quotes the original path and only consecutive visible lines of a single version", () => {
+  const patch = [
+    "diff --git a/old.ts b/new.ts",
+    "similarity index 80%",
+    "rename from old.ts",
+    "rename to new.ts",
+    "--- a/old.ts",
+    "+++ b/new.ts",
+    "@@ -5,1 +5,1 @@",
+    "-old",
+    "+new",
+    "@@ -45,1 +45,1 @@",
+    "-last",
+    "+after",
+    "",
+  ].join("\n");
+  const file = parsePatchFiles(patch)[0]?.files[0];
+  if (!file) throw new Error("Expected parsed rename");
+  expect(
+    extractLineSelectionFromFileDiff(file, { start: 45, end: 45, side: "deletions" }, "v1"),
+  ).toEqual({
+    path: "old.ts",
+    startLine: 45,
+    endLine: 45,
+    side: "deletions",
+    snippet: "last",
+    diffHash: "v1",
+  });
+  expect(extractLineSelectionFromFileDiff(file, { start: 5, end: 45 })).toBeNull();
+  expect(
+    extractLineSelectionFromFileDiff(file, {
+      start: 5,
+      end: 5,
+      side: "deletions",
+      endSide: "additions",
+    }),
+  ).toBeNull();
 });

@@ -50,37 +50,30 @@ export function extractLineSelectionFromFileDiff(
   fileDiff: FileDiffMetadata,
   range: SelectedLineRange,
   diffHash?: string,
-): DiffWebLineSelection {
+): DiffWebLineSelection | null {
   const startLine = Math.min(range.start, range.end);
   const endLine = Math.max(range.start, range.end);
   const side: DiffWebLineSide = range.side === "deletions" ? "deletions" : "additions";
 
-  const lineMap = new Map<number, string>();
-  const sourceLines = side === "deletions" ? fileDiff.deletionLines : fileDiff.additionLines;
-
-  for (const hunk of fileDiff.hunks) {
-    const lineNo = side === "deletions" ? hunk.deletionStart : hunk.additionStart;
-    const arrayIdx = side === "deletions" ? hunk.deletionLineIndex : hunk.additionLineIndex;
-    const count = side === "deletions" ? hunk.deletionCount : hunk.additionCount;
-
-    for (let offset = 0; offset < count; offset += 1) {
-      const content = sourceLines[arrayIdx + offset];
-      if (content !== undefined) {
-        lineMap.set(lineNo + offset, content.replace(/\r?\n$/, ""));
-      }
-    }
-  }
-
+  if (range.endSide && range.endSide !== side) return null;
+  const removed = side === "deletions";
+  const sourceLines = removed ? fileDiff.deletionLines : fileDiff.additionLines;
   const collected: string[] = [];
-  for (let line = startLine; line <= endLine; line += 1) {
-    const text = lineMap.get(line);
-    if (text !== undefined) {
-      collected.push(text);
+  for (const hunk of fileDiff.hunks) {
+    const first = removed ? hunk.deletionStart : hunk.additionStart;
+    const index = removed ? hunk.deletionLineIndex : hunk.additionLineIndex;
+    const count = removed ? hunk.deletionCount : hunk.additionCount;
+    for (let line = Math.max(first, startLine); line <= endLine && line < first + count; line++) {
+      // A collapsed gap or a truncated patch cannot supply a contiguous snapshot.
+      const content = sourceLines[index + line - first];
+      if (line !== startLine + collected.length || content === undefined) return null;
+      collected.push(content.replace(/\r?\n$/, ""));
     }
   }
+  if (collected.length !== endLine - startLine + 1) return null;
 
   return {
-    path: fileDiff.name,
+    path: removed ? (fileDiff.prevName ?? fileDiff.name) : fileDiff.name,
     startLine,
     endLine,
     side,

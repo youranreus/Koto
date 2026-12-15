@@ -939,7 +939,7 @@ public final class KotoStore {
             scope: result.scope
         )
         diffPatchCache.set(result, for: canonicalKey)
-        if let diffHash, diffHash != result.diffHash {
+        if scope != .all, let diffHash, diffHash != result.diffHash {
             let requestedKey = DiffPatchCacheKey(
                 sessionId: sessionId,
                 diffHash: diffHash,

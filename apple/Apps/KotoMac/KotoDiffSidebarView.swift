@@ -87,20 +87,19 @@ struct KotoDiffSidebarView: View {
         .alert(
             "确认丢弃文件更改？",
             isPresented: Binding(
-                get: { model.pendingDiscardFilePath != nil },
-                set: { if !$0 { model.pendingDiscardFilePath = nil } }
+                get: { model.pendingDiscard != nil },
+                set: { if !$0 { model.pendingDiscard = nil } }
             ),
-            presenting: model.pendingDiscardFilePath
-        ) { filePath in
+            presenting: model.pendingDiscard
+        ) { pending in
             Button("取消", role: .cancel) {
-                model.pendingDiscardFilePath = nil
+                model.pendingDiscard = nil
             }
             Button("丢弃更改", role: .destructive) {
-                model.pendingDiscardFilePath = nil
-                model.performGitAction(.discard, path: filePath, confirmedDiscard: true)
+                model.confirmDiscard(pending)
             }
-        } message: { filePath in
-            Text("将丢弃 `\(filePath)` 在当前工作区与暂存区的全部未提交修改（若为未跟踪文件将被删除），此操作不可撤销。")
+        } message: { pending in
+            Text("将丢弃 `\(pending.path)` 在当前工作区与暂存区的全部未提交修改（若为未跟踪文件将被删除），此操作不可撤销。")
         }
     }
 
@@ -112,7 +111,7 @@ struct KotoDiffSidebarView: View {
                 .font(KotoDesignTokens.Typography.headerCapsuleTitle)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
 
-            if let summary = model.activeDiffSummary, summary.isGitRepository {
+            if let summary = model.activeDiffSummary, summary.isGitRepository, model.diffScope == .all {
                 HStack(spacing: 4) {
                     Text("+\(summary.totalAdditions)")
                         .foregroundStyle(KotoDesignTokens.Colors.statusOnline)
@@ -239,12 +238,13 @@ struct KotoDiffSidebarView: View {
 
     private func fileListStrip(summary: KotoSessionDiffSummaryResult) -> some View {
         let sessionID = model.selectedSession?.sessionId
+        let files = model.currentPane?.workbench.diff.files(in: summary) ?? []
         return ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 4) {
-                if summary.files.count > 1 {
-                    allFilesRow(count: summary.files.count)
+                if files.count > 1 || model.selectedDiffFilePath != nil {
+                    allFilesRow(count: files.count)
                 }
-                ForEach(Array(summary.files.enumerated()), id: \.element.path) { index, file in
+                ForEach(Array(files.enumerated()), id: \.element.path) { index, file in
                     fileRow(file).id(index)
                 }
             }
@@ -319,9 +319,12 @@ struct KotoDiffSidebarView: View {
                             )
                     }
 
-                    Text("+\(file.additions) -\(file.deletions)")
-                        .font(KotoDesignTokens.Typography.monoCaption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    if model.diffScope == .all {
+                        Text("+\(file.additions) -\(file.deletions)")
+                            .font(KotoDesignTokens.Typography.monoCaption)
+                            .monospacedDigit()
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -417,11 +420,12 @@ struct KotoDiffSidebarView: View {
 
             Spacer(minLength: 0)
 
-            Button("引用追问") {
+            Button("加入草稿") {
                 model.injectLineSelectionIntoComposer(selection)
             }
             .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .sm))
-            .help("将选中代码行引用注入底部输入框")
+            .kotoPointerCursor()
+            .help("将选中的代码和行号加入当前会话草稿")
 
             Button {
                 model.activeLineSelection = nil
@@ -442,6 +446,11 @@ struct KotoDiffSidebarView: View {
 
     // MARK: - Offline @pierre/diffs WebView
 
+    private struct DiffRenderID: Hashable {
+        let target: UUID
+        let hash: String
+    }
+
     private var diffWebContent: some View {
         ZStack {
             if let target = model.currentPane?.workbench.diff, let sessionID = model.selectedSession?.sessionId,
@@ -452,25 +461,29 @@ struct KotoDiffSidebarView: View {
                     onScroll: { y in
                         model.store.saveDiffScroll(y, targetID: target.id, sessionID: sessionID)
                     },
-                    path: model.activeDiffPatch?.path ?? model.selectedDiffFilePath,
-                    diffHash: model.activeDiffPatch?.diffHash,
+                    path: patch.path,
+                    diffHash: patch.diffHash,
                     viewMode: model.diffViewMode,
                     readOnly: model.isActiveTargetReadOnly,
                     hasActiveSelection: model.activeLineSelection != nil,
                     onLineSelectionChanged: { selection in
-                        guard model.currentPane?.workbench.diff.id == target.id else { return }
+                        guard model.currentPane?.workbench.diff.id == target.id,
+                              model.activeDiffPatch?.diffHash == patch.diffHash else { return }
+                        if let selection, selection.diffHash != patch.diffHash { return }
                         model.activeLineSelection = selection
                     },
                     onQuoteSelection: { selection in
-                        guard model.currentPane?.workbench.diff.id == target.id else { return }
+                        guard model.currentPane?.workbench.diff.id == target.id,
+                              model.activeDiffPatch?.diffHash == patch.diffHash else { return }
                         model.injectLineSelectionIntoComposer(selection)
                     },
                     onRenderError: { message in
-                        guard model.currentPane?.workbench.diff.id == target.id else { return }
+                        guard model.currentPane?.workbench.diff.id == target.id,
+                              model.activeDiffPatch?.diffHash == patch.diffHash else { return }
                         model.diffErrorMessage = message
                     }
                 )
-                .id(target.id)
+                .id(DiffRenderID(target: target.id, hash: patch.diffHash))
                 .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
             }
 

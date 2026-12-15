@@ -21,8 +21,17 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
     }
 
     public func hasChanges(in summary: KotoSessionDiffSummaryResult) -> Bool {
-        summary.files.contains { file in
-            guard path == nil || file.path == path else { return false }
+        files(in: summary).contains { path == nil || $0.path == path }
+    }
+
+    public func accepts(_ patch: KotoSessionDiffPatchResult, in summary: KotoSessionDiffSummaryResult) -> Bool {
+        guard patch.sessionId == summary.sessionId, patch.path == path, patch.scope == scope,
+              hasChanges(in: summary) else { return false }
+        return cacheHash(in: summary).map { $0 == patch.diffHash } ?? true
+    }
+
+    public func files(in summary: KotoSessionDiffSummaryResult) -> [KotoGitDiffFileSummary] {
+        summary.files.filter { file in
             switch scope {
             case .staged: return file.staged
             case .unstaged: return file.unstaged || file.untracked
@@ -99,6 +108,16 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
 }
 
 extension KotoStore {
+    public func setWorkbenchDiffScope(_ scope: KotoGitFileScope, sessionID: String) {
+        guard let current = sessionFilePanes[sessionID]?.workbench.diff, current.scope != scope else { return }
+        var path = current.path
+        if let summary = diffSummariesBySessionId[sessionID],
+           !KotoWorkbenchDiff(path: path, scope: scope).hasChanges(in: summary) {
+            path = nil
+        }
+        selectWorkbenchDiff(path: path, scope: scope, sessionID: sessionID)
+    }
+
     public func selectWorkbenchDiff(path: String?, scope: KotoGitFileScope, sessionID: String) {
         guard let tabs = sessionFilePanes[sessionID]?.workbench, tabs.order.contains(.diff),
               tabs.diff.path != path || tabs.diff.scope != scope else { return }

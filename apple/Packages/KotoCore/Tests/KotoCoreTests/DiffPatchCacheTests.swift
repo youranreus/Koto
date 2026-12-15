@@ -184,7 +184,7 @@ struct DiffPatchCacheTests {
                         let count = patchRequestCount.increment()
                         let requestedHash: String
                         if case .string(let h) = req.params?["diffHash"] {
-                            requestedHash = h
+                            requestedHash = h == "evicted" ? "current" : h
                         } else {
                             requestedHash = "hash-auto"
                         }
@@ -383,6 +383,25 @@ struct DiffPatchCacheTests {
         store.selectWorkbenchDiff(path: "src/main.swift", scope: .all, sessionID: "sess-1")
         #expect(store.sessionFilePanes["sess-1"]?.workbench.diff.cacheHash(in: actionResult.summary) == "hash-v2")
 
+        store.setWorkbenchDiffScope(.unstaged, sessionID: "sess-1")
+        let unstaged = try #require(store.sessionFilePanes["sess-1"]?.workbench.diff)
+        #expect(unstaged.files(in: actionResult.summary).isEmpty)
+        #expect(unstaged.path == nil)
+        store.setWorkbenchDiffScope(.staged, sessionID: "sess-1")
+        let staged = try #require(store.sessionFilePanes["sess-1"]?.workbench.diff)
+        #expect(staged.files(in: actionResult.summary).map(\.path) == ["src/main.swift"])
+        #expect(!staged.accepts(first, in: actionResult.summary))
+        store.selectWorkbenchDiff(path: "src/main.swift", scope: .all, sessionID: "sess-1")
+        let all = try #require(store.sessionFilePanes["sess-1"]?.workbench.diff)
+        #expect(!all.accepts(first, in: actionResult.summary))
+        #expect(all.accepts(third, in: actionResult.summary))
+
+        // The worktree changed after the summary. A cache miss must not alias newer bytes to an older hash.
+        let current = try await store.fetchSessionDiffPatch(
+            sessionId: "sess-1", diffHash: "evicted", path: "src/main.swift"
+        )
+        #expect(current.diffHash == "current")
+        #expect(store.cachedDiffPatch(sessionId: "sess-1", diffHash: "evicted", path: "src/main.swift") == nil)
         await store.stop()
     }
 }
