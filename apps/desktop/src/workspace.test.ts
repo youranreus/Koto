@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -371,4 +372,122 @@ test("remote draft accepts a verified drop but refuses delayed native input acro
     targetKey: local.targetKey ?? "",
   });
   expect(returned.composer).toEqual(dropped.composer);
+});
+
+test("a remote upload completing after switching to the same project locally cannot send or replace either draft", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  const local = machine("mac");
+  const remote = machine("other");
+  const started = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<void>();
+  remote.uploadAttachment = async ({ filename, mimeType, source, bytes }) => {
+    started.resolve();
+    await receipt.promise;
+    return {
+      attachment: {
+        filename,
+        mimeType,
+        source,
+        sizeBytes: bytes.length,
+        attachmentId: "remote-file",
+        createdAt: auth.enrolledAt,
+        expiresAt: "2099-12-15T11:00:00.000Z",
+        kind: "text",
+        status: "available",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
+    };
+  };
+  const caps = {
+    resumeSession: true,
+    loadSession: true,
+    listSessions: true,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: false,
+    planStream: false,
+    diffStream: false,
+    imageInput: false,
+    embeddedContext: false,
+    rewindCheckpoint: false,
+  };
+  const request = remote.request;
+  remote.request = async (method, params, action) => {
+    if (method !== "harness.catalog.get") return request(method, params, action);
+    return {
+      epochId: "e",
+      machineSeq: 1,
+      catalog: {
+        updatedAt: auth.enrolledAt,
+        harnesses: [
+          {
+            harnessId: "codex",
+            displayName: "Codex",
+            enabled: true,
+            status: "ready",
+            capabilities: caps,
+            models: [],
+          },
+        ],
+      },
+    };
+  };
+  const requests = [local, remote].map((link) => vi.spyOn(link, "request"));
+  const app = new DesktopWorkspace(
+    dir,
+    p,
+    {
+      ...services(),
+      connect: async () => local,
+      open: async () => ({ ...hub(), openMachine: async () => remote }),
+    },
+    vi.fn(),
+  );
+  onTestFinished(() => app.close());
+  const key = (await app.run({ kind: "read" })).targetKey ?? "";
+  await app.run({ kind: "connect", targetKey: key });
+  const other = await app.run({ kind: "switch", machineId: "other", targetKey: key });
+  const target = { projectId: "p", targetKey: other.targetKey ?? "" };
+  await app.run({ kind: "select", ...target });
+  await app.run({ kind: "draft", ...target, prompt: "remote" });
+  const path = join(dir, "input.txt");
+  writeFileSync(path, "ok");
+  const draft = await app.run({ kind: "attachFile", ...target }, path);
+  const id = draft.composer?.attachments?.[0]?.id;
+  if (!id) throw Error("missing file");
+  const sending = app.run({
+    kind: "send",
+    ...target,
+    harnessId: "codex",
+    prompt: "remote",
+    attachmentIds: [id],
+  });
+  await Promise.race([
+    started.promise,
+    sending.then(() => {
+      throw Error("upload did not start");
+    }),
+  ]);
+  const home = await app.run({ kind: "switch", machineId: "mac", targetKey: target.targetKey });
+  const here = { projectId: "p", targetKey: home.targetKey ?? "" };
+  await app.run({ kind: "select", ...here });
+  const next = await app.run({ kind: "draft", ...here, prompt: "local" });
+  receipt.resolve();
+  const result = await sending;
+  expect(result.machineId).toBe("mac");
+  expect(result.composer).toEqual(next.composer);
+  const returned = await app.run({ kind: "switch", machineId: "other", targetKey: here.targetKey });
+  for (const spy of requests)
+    expect(
+      spy.mock.calls.filter(
+        ([method]) => method === "session.create" || method === "session.prompt",
+      ),
+    ).toEqual([]);
+  expect(returned.composer).toEqual(draft.composer);
+  expect(returned.pending).toBe(false);
 });
