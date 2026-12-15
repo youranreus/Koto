@@ -672,6 +672,7 @@ export {
   mindReasoningDeltaPayloadSchema,
   mindReferenceSourceSchema,
   mindResolvedReferenceSchema,
+  mindSendAccepted,
   mindSessionCreateParamsSchema,
   mindSessionCreateResultSchema,
   mindSessionDeletedPayloadSchema,

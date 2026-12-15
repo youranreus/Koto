@@ -73,6 +73,7 @@ import {
   type MindEphemeralEventType,
   machinePolicyUpdateParamsSchema,
   mindPromptResolveUnknownParamsSchema,
+  mindSendAccepted,
   mindSessionCreateParamsSchema,
   mindSessionDeleteParamsSchema,
   mindSessionGetParamsSchema,
@@ -2943,9 +2944,14 @@ export class HubDaemon {
           this.now(),
         );
         const result = mindSessionSendResultSchema.safeParse(cached);
+        if (!result.success || result.data.sessionId !== params.sessionId)
+          return { ...params, confirmed: false };
+        const { status, turnId } = result.data;
         return {
           ...params,
-          confirmed: result.success && result.data.sessionId === params.sessionId,
+          confirmed: mindSendAccepted(status),
+          status,
+          ...(turnId ? { turnId } : {}),
         };
       }
 

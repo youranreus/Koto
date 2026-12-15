@@ -110,6 +110,7 @@ it("checks a lost acknowledgement under its device only and never resubmits on c
     }
     return result;
   });
+  mind.addReference({ uri: "koto://kanban/source" });
   mind.saveDraft("only once");
   await expect(mind.send()).rejects.toThrow("lost");
   const pending = mind.snapshot().pending;
@@ -126,10 +127,16 @@ it("checks a lost acknowledgement under its device only and never resubmits on c
     ...query,
     confirmed: false,
   });
-  expect(await request("mind.session.receipt", query)).toEqual({ ...query, confirmed: true });
+  expect(await request("mind.session.receipt", query)).toEqual({
+    ...query,
+    confirmed: true,
+    status: "streaming",
+    turnId: expect.any(String),
+  });
   const reopened = create();
   await reopened.connect(service);
   expect(reopened.snapshot().pending).toBeUndefined();
+  expect(reopened.snapshot().messages[0]?.references).toEqual(["koto://kanban/source"]);
   expect(calls).toHaveLength(1);
   expect(reopened.snapshot().messages.filter((m) => m.role === "user")).toHaveLength(1);
 });
@@ -222,10 +229,13 @@ it("leaves legacy unknown results untouched until confirmed resend and checks la
   const mind = create();
   const hub = await open();
   await mind.connect(hub);
-  let legacy = true;
+  let legacy: "missing" | "boolean" | undefined = "missing";
   const request = hub.request.bind(hub);
   const spy = vi.spyOn(hub, "request").mockImplementation(async (method, params, id) => {
-    if (method === "mind.session.receipt" && legacy) return await request("unsupported", params);
+    if (method === "mind.session.receipt" && legacy) {
+      if (legacy === "boolean") return { ...params, confirmed: true };
+      return await request("unsupported", params);
+    }
     const result = await request(method, params, id);
     if (method === "mind.session.send") throw Error("receipt lost");
     return result;
@@ -239,9 +249,73 @@ it("leaves legacy unknown results untouched until confirmed resend and checks la
   expect(mind.snapshot().checked).toBe(true);
   mind.saveDraft("new");
   await expect(mind.retry(old.clientActionId)).rejects.toThrow("unresolved_message");
-  legacy = false;
+  legacy = "boolean";
+  await mind.reconcile();
+  expect(mind.snapshot().pending).toEqual(old);
+  legacy = undefined;
   await mind.retry(old.clientActionId, true);
   expect(spy.mock.calls.filter((c) => c[0] === "mind.session.send")).toHaveLength(1);
   expect(mind.snapshot().draft.text).toBe("new");
   expect(mind.snapshot().pending).toBeUndefined();
 });
+
+it.each([
+  ["error", false],
+  ["unknown", false],
+  ["error", true],
+  ["unknown", true],
+] as const)(
+  "retains the full message after a submission returns %s (lost response: %s)",
+  async (status, lost) => {
+    const { create, open } = await setup();
+    const service = await open();
+    let mind = create();
+    await mind.connect(service);
+    const request = service.request.bind(service);
+    let attempts = 0;
+    vi.spyOn(service, "request").mockImplementation(async (method, params, id) => {
+      if (method !== "mind.session.send" || ++attempts > 1) return request(method, params, id);
+      const response = await request(
+        method,
+        { ...params, text: `[SUBMIT_${status.toUpperCase()}]` },
+        id,
+      );
+      if (lost) throw Error("lost");
+      return response;
+    });
+    mind.importBytes({
+      filename: "original.txt",
+      bytes: Buffer.from("hello"),
+      mimeType: "text/plain",
+      source: "upload",
+    });
+    mind.addReference({ uri: "koto://kanban/item" });
+    mind.saveDraft("original");
+    const original = mind.snapshot().draft;
+    if (lost) await expect(mind.send()).rejects.toThrow("lost");
+    else await mind.send();
+    const field = status === "error" ? "failed" : "pending";
+    if (!lost) expect(mind.snapshot()[field]?.input).toEqual(original);
+    mind.saveDraft("new");
+    mind.disconnect();
+    mind = create();
+    await mind.connect(service);
+    const operation = mind.snapshot()[field];
+    expect(operation?.input).toEqual(original);
+    if (!operation) throw Error("operation lost");
+    expect(
+      await request("mind.session.receipt", {
+        sessionId: operation.sessionId,
+        clientActionId: operation.clientActionId,
+      }),
+    ).toMatchObject({ confirmed: false });
+    if (field === "pending")
+      await expect(mind.retry(operation.clientActionId)).rejects.toThrow("unresolved_message");
+    expect(attempts).toBe(1);
+    await mind.retry(operation.clientActionId, field === "pending");
+    expect(attempts).toBe(2);
+    expect(mind.snapshot().draft.text).toBe("new");
+    expect(mind.snapshot().messages[0]?.attachments[0]?.filename).toBe("original.txt");
+    expect(mind.snapshot().messages[0]?.references).toEqual(["koto://kanban/item"]);
+  },
+);

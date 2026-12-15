@@ -922,6 +922,10 @@ function runGatewayServer() {
             return;
           }
           const text = String(params.text || "");
+          if (text.includes("[SUBMIT_ERROR]") || text.includes("[SUBMIT_UNKNOWN]")) {
+            reply({ status: text.includes("[SUBMIT_ERROR]") ? "error" : "unknown" });
+            return;
+          }
           const turnId = `turn-${randomUUID().slice(0, 8)}`;
           const admissionId = `adm-${randomUUID().slice(0, 8)}`;
           const inputId = `inp-${randomUUID().slice(0, 8)}`;

@@ -69,6 +69,21 @@
       }
     },
     {
+      "name": "res_mind_session_receipt_with_turn",
+      "frame": {
+        "type": "res",
+        "id": "receipt-2",
+        "ok": true,
+        "result": {
+          "sessionId": "mind-1",
+          "clientActionId": "send-2",
+          "confirmed": true,
+          "status": "streaming",
+          "turnId": "turn-2"
+        }
+      }
+    },
+    {
       "name": "req_session_create",
       "frame": {
         "type": "req",

@@ -225,8 +225,14 @@ export const mindSessionReceiptParamsSchema = z.strictObject({
   clientActionId: nonEmptyString,
 });
 export type MindSessionReceiptParams = z.infer<typeof mindSessionReceiptParamsSchema>;
+// Original receipts only reported the presence of a cached reply, even for a failed turn.
+export function mindSendAccepted(status: MindTurnStatus) {
+  return status !== "error" && status !== "unknown_outcome";
+}
 export const mindSessionReceiptResultSchema = mindSessionReceiptParamsSchema.extend({
   confirmed: z.boolean(),
+  status: mindTurnStatusSchema.optional(),
+  turnId: nonEmptyString.optional(),
 });
 export type MindSessionReceiptResult = z.infer<typeof mindSessionReceiptResultSchema>;
 

@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
   type MindContextReferenceInput,
   type MindSession,
+  type MindSessionReceiptResult,
+  type MindSessionSendResult,
   mindMessageDeltaPayloadSchema,
   mindPromptResolveUnknownResultSchema,
   mindReasoningDeltaPayloadSchema,
+  mindSendAccepted,
   mindSessionCreateResultSchema,
   mindSessionGetResultSchema,
   mindSessionInterruptResultSchema,
@@ -223,6 +226,25 @@ export class MindClient {
       this.stream = undefined;
     this.publish();
   }
+  private settle(
+    operation: NonNullable<MindRecord["pending"]>,
+    result: Pick<MindSessionSendResult, "status" | "turnId">,
+  ) {
+    if (result.status === "error") {
+      this.commit({ pending: undefined, failed: operation });
+      return;
+    }
+    if (!mindSendAccepted(result.status)) return;
+    const uris = operation.input.references.map((ref) => ref.uri);
+    const sources = this.store.state.sources;
+    this.commit({
+      pending: undefined,
+      sources:
+        result.turnId && uris.length
+          ? [...sources.slice(-499), { turnId: result.turnId, uris }]
+          : sources,
+    });
+  }
   async reconcile() {
     const pending = this.store.state.pending;
     if (!pending || this.busy) throw Error("unresolved_message");
@@ -230,15 +252,16 @@ export class MindClient {
     const { sessionId, clientActionId } = pending;
     if (sessionId && this.session?.sessionId !== sessionId) throw Error("wrong_session");
     this.checked = false;
-    let confirmed = false;
+    let receipt: MindSessionReceiptResult | undefined;
     if (sessionId) {
       try {
-        const receipt = mindSessionReceiptResultSchema.parse(
+        receipt = mindSessionReceiptResultSchema.parse(
           await hub.request("mind.session.receipt", { sessionId, clientActionId }),
         );
         if (receipt.sessionId !== sessionId || receipt.clientActionId !== clientActionId)
           throw Error("wrong_receipt");
-        confirmed = receipt.confirmed;
+        if (receipt.status && receipt.confirmed !== mindSendAccepted(receipt.status))
+          throw Error("wrong_receipt");
       } catch (error) {
         // Older Hubs expose history without action IDs. Never infer delivery from matching text.
         if (!(error instanceof KotoTransportError && error.code === "not_found")) throw error;
@@ -246,8 +269,8 @@ export class MindClient {
     }
     this.current(hub);
     if (this.store.state.pending?.clientActionId !== clientActionId) return;
-    if (confirmed) this.commit({ pending: undefined });
-    else {
+    if (receipt?.status) this.settle(pending, { status: receipt.status, turnId: receipt.turnId });
+    if (this.store.state.pending) {
       this.checked = true;
       this.publish();
     }
@@ -395,15 +418,7 @@ export class MindClient {
         );
         this.current(hub);
         if (result.sessionId !== sessionId) throw Error("wrong_session");
-        const uris = input.references.map((ref) => ref.uri);
-        const sources = this.store.state.sources;
-        this.commit({
-          pending: undefined,
-          sources:
-            result.turnId && uris.length
-              ? [...sources.slice(-499), { turnId: result.turnId, uris }]
-              : sources,
-        });
+        this.settle(operation, result);
       } catch (error) {
         if (
           this.hub === hub &&

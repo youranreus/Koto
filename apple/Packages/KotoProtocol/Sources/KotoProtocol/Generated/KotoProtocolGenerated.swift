@@ -7552,15 +7552,21 @@ public struct KotoMindSessionReceiptResult: Codable, Sendable, Equatable {
     public let sessionId: String
     public let clientActionId: String
     public let confirmed: Bool
+    public let status: KotoMindTurnStatus?
+    public let turnId: String?
 
     public init(
         sessionId: String,
         clientActionId: String,
-        confirmed: Bool
+        confirmed: Bool,
+        status: KotoMindTurnStatus? = nil,
+        turnId: String? = nil
     ) {
         self.sessionId = sessionId
         self.clientActionId = clientActionId
         self.confirmed = confirmed
+        self.status = status
+        self.turnId = turnId
     }
 }
 
