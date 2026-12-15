@@ -207,16 +207,21 @@ final class KotoMacWorkbenchModel {
     // MARK: - Bottom Interactive PTY Terminal Drawer State
 
     private var bottomTerminalSessions: Set<String> = []
+    private var bottomSelection: [String: UUID] = [:]
+    private var terminalControllers: [String: [KotoTerminalSessionController]] = [:]
+    var terminalDrawerHeight: CGFloat = 260
+
     var isTerminalDrawerOpen: Bool {
         guard let id = selectedSession?.sessionId else { return false }
-        return bottomTerminalSessions.contains(id)
+        return bottomTerminalSessions.contains(id) && bottomTerminal(in: id) != nil
     }
+
     var isTerminalVisible: Bool {
-        isTerminalDrawerOpen || (currentPane?.isVisible == true && currentPane?.workbench.selected == .terminal
-            && currentPane?.pendingLocation == nil && currentPane?.failure == nil)
+        if isTerminalDrawerOpen { return true }
+        guard let pane = currentPane, pane.isVisible, pane.pendingLocation == nil, pane.failure == nil,
+              case .terminal = pane.workbench.selected else { return false }
+        return true
     }
-    var terminalDrawerHeight: CGFloat = 260
-    @ObservationIgnored private var terminalControllersBySessionId: [String: KotoTerminalSessionController] = [:]
 
     // MARK: - Composer & Message Stream Attachments State
 
@@ -1108,10 +1113,6 @@ final class KotoMacWorkbenchModel {
                store.isProjectWritable(projectId) {
                 refreshBranches(forProjectId: projectId)
             }
-            if isTerminalDrawerOpen && store.canUseInteractiveTerminal(forSessionId: sessionId) {
-                let controller = ensureTerminalController(for: sessionId)
-                await controller.ensureStarted(store: store)
-            }
         }
     }
 
@@ -1128,9 +1129,8 @@ final class KotoMacWorkbenchModel {
 
     func showWorkbenchTab(_ tab: KotoWorkbenchTab) {
         guard let id = selectedSession?.sessionId else { return }
-        if tab == .terminal {
-            guard canShowTerminalForSelectedSession else { return }
-            bottomTerminalSessions.remove(id)
+        if case .terminal(let key) = tab {
+            guard canShowTerminalForSelectedSession, terminal(key, in: id) != nil else { return }
         }
         store.showWorkbenchTab(tab, sessionID: id)
     }
@@ -1138,21 +1138,78 @@ final class KotoMacWorkbenchModel {
     func closeWorkbenchTab(_ tab: KotoWorkbenchTab) {
         guard let id = selectedSession?.sessionId else { return }
         if tab == .diff { resetDiffRequests() }
-        store.closeWorkbenchTab(tab, sessionID: id)
-        if tab == .terminal, let controller = terminalControllersBySessionId.removeValue(forKey: id) {
-            Task { await controller.close(store: store, clearError: true) }
+        if case .terminal(let key) = tab, let controller = terminal(key, in: id) {
+            closeTerminal(controller)
+        } else {
+            store.closeWorkbenchTab(tab, sessionID: id)
         }
     }
 
-    func dockTerminalAtBottom(_ bottom: Bool) {
-        guard let id = selectedSession?.sessionId, canShowTerminalForSelectedSession else { return }
-        UserDefaults.standard.set(bottom, forKey: "workbench.terminalAtBottom")
-        if bottom {
-            store.closeWorkbenchTab(.terminal, sessionID: id)
-            if currentPane?.workbench.order.isEmpty == true { store.hideSessionFiles(sessionID: id) }
-            bottomTerminalSessions.insert(id)
+    func terminal(_ key: UUID, in sessionID: String) -> KotoTerminalSessionController? {
+        terminalControllers[sessionID]?.first { $0.id == key }
+    }
+
+    func bottomTerminals(in sessionID: String) -> [KotoTerminalSessionController] {
+        terminalControllers[sessionID]?.filter { $0.atBottom } ?? []
+    }
+
+    func bottomTerminal(in sessionID: String) -> KotoTerminalSessionController? {
+        let terminals = bottomTerminals(in: sessionID)
+        return terminals.first { $0.id == bottomSelection[sessionID] } ?? terminals.last
+    }
+
+    func selectBottomTerminal(_ controller: KotoTerminalSessionController) {
+        bottomSelection[controller.sessionId] = controller.id
+        bottomTerminalSessions.insert(controller.sessionId)
+    }
+
+    @discardableResult
+    func createTerminal(cwd: String? = nil, atBottom: Bool? = nil) -> KotoTerminalSessionController? {
+        guard let session = selectedSession, canShowTerminalForSelectedSession else { return nil }
+        let id = session.sessionId
+        let names = Set(terminalControllers[id]?.map(\.name) ?? [])
+        var index = 1
+        while names.contains("终端 \(index)") { index += 1 }
+        let controller = KotoTerminalSessionController(
+            sessionId: id, machineId: session.machineId, name: "终端 \(index)", cwd: cwd,
+            atBottom: atBottom ?? UserDefaults.standard.bool(forKey: "workbench.terminalAtBottom")
+        )
+        terminalControllers[id, default: []].append(controller)
+        if controller.atBottom {
+            selectBottomTerminal(controller)
         } else {
-            showWorkbenchTab(.terminal)
+            showWorkbenchTab(.terminal(controller.id))
+        }
+        // Starting belongs to the instance, independent of the view's task lifetime.
+        Task { await controller.ensureStarted(store: store) }
+        return controller
+    }
+
+    func moveTerminal(_ controller: KotoTerminalSessionController) {
+        let id = controller.sessionId
+        guard selectedSession?.sessionId == id, canShowTerminalForSelectedSession else { return }
+        controller.atBottom.toggle()
+        UserDefaults.standard.set(controller.atBottom, forKey: "workbench.terminalAtBottom")
+        if controller.atBottom {
+            store.closeWorkbenchTab(.terminal(controller.id), sessionID: id)
+            if currentPane?.workbench.order.isEmpty == true { store.hideSessionFiles(sessionID: id) }
+            selectBottomTerminal(controller)
+        } else {
+            updateBottomSelection(in: id)
+            showWorkbenchTab(.terminal(controller.id))
+        }
+    }
+
+    private func updateBottomSelection(in id: String) {
+        bottomSelection[id] = bottomTerminal(in: id)?.id
+        if bottomSelection[id] == nil { bottomTerminalSessions.remove(id) }
+    }
+
+    func collapseTerminal(_ controller: KotoTerminalSessionController) {
+        if controller.atBottom {
+            bottomTerminalSessions.remove(controller.sessionId)
+        } else {
+            store.hideSessionFiles(sessionID: controller.sessionId)
         }
     }
 
@@ -1160,28 +1217,42 @@ final class KotoMacWorkbenchModel {
         guard let id = selectedSession?.sessionId, canShowTerminalForSelectedSession else { return }
         if isTerminalDrawerOpen {
             bottomTerminalSessions.remove(id)
+        } else if let bottom = bottomTerminal(in: id) {
+            selectBottomTerminal(bottom)
         } else if isTerminalVisible {
             store.hideSessionFiles(sessionID: id)
-        } else if currentPane?.workbench.order.contains(.terminal) == true {
-            showWorkbenchTab(.terminal)
+        } else if let controller = terminalControllers[id]?.last {
+            if case .terminal(let key) = currentPane?.workbench.selected {
+                showWorkbenchTab(.terminal(key))
+            } else {
+                showWorkbenchTab(.terminal(controller.id))
+            }
         } else {
-            dockTerminalAtBottom(UserDefaults.standard.bool(forKey: "workbench.terminalAtBottom"))
+            createTerminal()
         }
     }
 
-    func ensureTerminalController(for sessionId: String) -> KotoTerminalSessionController {
-        if let existing = terminalControllersBySessionId[sessionId] {
-            return existing
+    func closeTerminal(_ controller: KotoTerminalSessionController) {
+        let id = controller.sessionId
+        terminalControllers[id]?.removeAll { $0.id == controller.id }
+        if controller.atBottom {
+            updateBottomSelection(in: id)
+        } else {
+            store.closeWorkbenchTab(.terminal(controller.id), sessionID: id)
         }
-        let controller = KotoTerminalSessionController(sessionId: sessionId)
-        terminalControllersBySessionId[sessionId] = controller
-        return controller
+        controller.dispose(store: store)
     }
 
-    func closeTerminal(for sessionId: String) {
-        guard let controller = terminalControllersBySessionId[sessionId] else { return }
-        Task {
-            await controller.close(store: store, clearError: true)
+    private func releaseTerminals(in id: String) {
+        for controller in terminalControllers[id] ?? [] { closeTerminal(controller) }
+        terminalControllers[id] = nil
+    }
+
+    func releaseSettledTerminals() {
+        for id in Array(terminalControllers.keys) {
+            if let session = store.sessionsById[id], KotoSessionSidebarGrouper.isSettled(session.status) {
+                releaseTerminals(in: id)
+            }
         }
     }
 
@@ -2036,11 +2107,7 @@ final class KotoMacWorkbenchModel {
             defer { inFlightLifecycleSessionIds.remove(sessionId) }
             do {
                 _ = try await store.settleSession(sessionId: sessionId)
-                bottomTerminalSessions.remove(sessionId)
-                store.closeWorkbenchTab(.terminal, sessionID: sessionId)
-                if let controller = terminalControllersBySessionId.removeValue(forKey: sessionId) {
-                    await controller.close(store: store, clearError: true)
-                }
+                releaseTerminals(in: sessionId)
                 showSettledUndoToast(sessionId: sessionId, title: displayTitle)
             } catch {
                 inlineErrorMessage = "标记完成失败：\(error.localizedDescription)"
@@ -2205,9 +2272,7 @@ final class KotoMacWorkbenchModel {
                 if settledUndoToast?.sessionId == sessionId {
                     dismissSettledUndoToast()
                 }
-                if let controller = terminalControllersBySessionId.removeValue(forKey: sessionId) {
-                    await controller.close(store: store, clearError: true)
-                }
+                releaseTerminals(in: sessionId)
                 if selectedSessionId == sessionId {
                     isRenamingTopbarTitle = false
                     if let nextActive = store.sessions.first(where: { !KotoSessionSidebarGrouper.isSettled($0.status) })

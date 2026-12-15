@@ -3116,7 +3116,7 @@ export class MachineDaemon {
               ...(parsed.data.projectId !== undefined ? { projectId: parsed.data.projectId } : {}),
               ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
             },
-            () => ptyManager.spawnPty(parsed.data, connection, mux),
+            () => ptyManager.spawnPty(parsed.data, connection, mux, req.params?.hubPtyId),
           ) as unknown as JsonObject;
         }
 

@@ -475,6 +475,49 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     };
   }
 
+  it("bridges an opted-in remote PTY only to the paired client that opened it", async () => {
+    const { machineId, projectId, localMux, connectClient, machine } = await startTopology({
+      allowRemoteTerminal: true,
+    });
+    const { session } = (await localMux.request(
+      "session.create",
+      { projectId, harnessId: "codex" },
+      { clientActionId: "remote-terminal-session" },
+    )) as { session: { sessionId: string } };
+    const owner = await connectClient("Owner");
+    const other = await connectClient("Other");
+    const { ptyId } = (await owner.mux.request("hub.machine.proxy", {
+      machineId,
+      method: "pty.spawn",
+      params: { sessionId: session.sessionId, shell: "/bin/sh" },
+    })) as { ptyId: string };
+    await expect(
+      other.mux.request("hub.machine.proxy", {
+        machineId,
+        method: "pty.close",
+        params: { ptyId },
+      }),
+    ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    await expect(other.mux.request("pty.close", { machineId, ptyId })).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
+    const stream = owner.mux.openPty(ptyId);
+    let output = "";
+    stream.onData((chunk) => {
+      output += Buffer.from(chunk).toString();
+    });
+    await stream.send(Buffer.from("echo $((400 + 79))\n"));
+    await waitFor(() => output.includes("479"));
+    await owner.mux.request("hub.machine.proxy", {
+      machineId,
+      method: "pty.close",
+      params: { ptyId },
+    });
+    await waitFor(
+      () => stream.state === "closed" && machine.getPtyManager().getActivePtyCount() === 0,
+    );
+  });
+
   it("exposes strictly 7 read-only + 4 managed Coding Session write MCP tools, executes approve-required non-blocking Dispatch Proposal lifecycle with prompt edits, one-step mode selection, concurrent CAS First-Response-Wins, and koto-context snapshot count", async () => {
     const receivedPrompts: string[] = [];
     const topo = await startTopology({

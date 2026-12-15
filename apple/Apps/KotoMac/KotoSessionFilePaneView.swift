@@ -50,7 +50,7 @@ struct KotoSessionFilePaneView: View {
             HStack(alignment: .top, spacing: KotoDesignTokens.Spacing.xs) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        SessionDirectoryRows(store: store, sessionID: sessionID, pane: pane, path: ".", depth: 0)
+                        SessionDirectoryRows(model: model, sessionID: sessionID, pane: pane, path: ".", depth: 0)
                             .padding(.horizontal, KotoDesignTokens.Spacing.xs)
                     }
                     .onChange(of: pane.browser.directories, initial: true) { _, _ in
@@ -276,7 +276,8 @@ private struct StandalonePreview: Identifiable {
 }
 
 private struct SessionDirectoryRows: View {
-    let store: KotoStore
+    let model: KotoMacWorkbenchModel
+    var store: KotoStore { model.store }
     let sessionID: String
     let pane: KotoSessionFilePane
     let path: String
@@ -337,6 +338,14 @@ private struct SessionDirectoryRows: View {
                     .kotoPointerCursor()
                     .help(child)
                     .contextMenu {
+                        if entry.directory && model.canShowTerminalForSelectedSession {
+                            Button {
+                                guard model.selectedSession?.sessionId == sessionID else { return }
+                                model.createTerminal(cwd: child)
+                            } label: {
+                                KotoIconLabel("在此打开终端", icon: .terminal)
+                            }
+                        }
                         Button {
                             store.appendWorkspaceReference(path: child, isDirectory: entry.directory, sessionID: sessionID)
                         } label: {
@@ -345,7 +354,7 @@ private struct SessionDirectoryRows: View {
                         .kotoPointerCursor()
                     }
                     if entry.directory && expanded {
-                        SessionDirectoryRows(store: store, sessionID: sessionID, pane: pane, path: child, depth: depth + 1)
+                        SessionDirectoryRows(model: model, sessionID: sessionID, pane: pane, path: child, depth: depth + 1)
                     }
                 }
             } else {

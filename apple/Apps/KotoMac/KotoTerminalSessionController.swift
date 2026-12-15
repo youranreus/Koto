@@ -27,7 +27,7 @@ enum KotoTerminalStatus: Equatable, Sendable {
                 return "已退出 (\(signal))"
             }
             if let exitCode {
-                return "已退出 (code \(exitCode))"
+                return "已退出（退出码 \(exitCode)）"
             }
             return "已退出"
         case .disconnected:
@@ -47,11 +47,17 @@ enum KotoTerminalStatus: Equatable, Sendable {
     }
 }
 
-/// Per-Coding-Session isolated SwiftTerm controller backed by `koto-machine` local loopback `pty:<ptyId>`.
+/// Owns one SwiftTerm view for the lifetime of a terminal, across both docks.
 @MainActor
 @Observable
 final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
+    let id = UUID()
     let sessionId: String
+    let machineId: String
+    let initialDirectory: String?
+    var name: String
+    var atBottom: Bool
+    private var disposed = false
 
     @ObservationIgnored let terminalView: TerminalView
     @ObservationIgnored private weak var activeStore: KotoStore?
@@ -69,7 +75,11 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     private(set) var status: KotoTerminalStatus = .idle
     private(set) var errorMessage: String?
 
-    init(sessionId: String) {
+    init(sessionId: String, machineId: String, name: String, cwd: String?, atBottom: Bool) {
+        self.machineId = machineId
+        self.name = name
+        self.initialDirectory = cwd
+        self.atBottom = atBottom
         self.sessionId = sessionId
         self.terminalView = TerminalView(frame: NSRect(x: 0, y: 0, width: 720, height: 240))
         super.init()
@@ -95,11 +105,18 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     func ensureStarted(store: KotoStore) async {
         activeStore = store
-        guard status == .idle else { return }
+        guard !disposed, status == .idle else { return }
         await startPty(store: store)
     }
 
+    func dispose(store: KotoStore) {
+        disposed = true
+        startID = nil
+        Task { await close(store: store, clearError: true) }
+    }
+
     func restart(store: KotoStore) async {
+        guard !disposed, status.canRestart else { return }
         activeStore = store
         await close(store: store, clearError: true)
         terminalView.feed(text: "\r\n")
@@ -115,8 +132,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         streamTask = nil
 
         if let closingPtyId {
-            _ = try? await store.closePty(KotoPtyCloseParams(ptyId: closingPtyId))
-            await store.closePtyStream(ptyId: closingPtyId)
+            _ = try? await store.closePty(KotoPtyCloseParams(ptyId: closingPtyId), machineId: machineId)
+            await store.closePtyStream(ptyId: closingPtyId, machineId: machineId)
         }
         status = .idle
         if clearError {
@@ -125,9 +142,9 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     }
 
     private func startPty(store: KotoStore) async {
-        guard !store.isLocalMachineReadOnly else {
-            status = .disconnected("本机后台服务离线")
-            errorMessage = "本机后台服务离线，终端暂不可用"
+        guard !disposed, store.isSessionWritable(sessionId) else {
+            status = .disconnected("设备离线")
+            errorMessage = "设备离线，终端暂不可用"
             return
         }
 
@@ -148,13 +165,14 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             let spawned = try await store.spawnPty(
                 KotoPtySpawnParams(
                     sessionId: sessionId,
+                    cwd: initialDirectory,
                     cols: cols,
                     rows: rows,
                     term: "xterm-256color"
-                )
+                ), machineId: machineId
             )
             guard startID == request else {
-                _ = try? await store.closePty(KotoPtyCloseParams(ptyId: spawned.ptyId))
+                _ = try? await store.closePty(KotoPtyCloseParams(ptyId: spawned.ptyId), machineId: machineId)
                 return
             }
             self.ptyId = spawned.ptyId
@@ -162,9 +180,9 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             self.shell = spawned.shell
             self.status = .running
 
-            let stream = try await store.subscribePty(ptyId: spawned.ptyId)
+            let stream = try await store.subscribePty(ptyId: spawned.ptyId, machineId: machineId)
             guard startID == request else {
-                await store.closePtyStream(ptyId: spawned.ptyId)
+                await store.closePtyStream(ptyId: spawned.ptyId, machineId: machineId)
                 return
             }
             streamTask?.cancel()
@@ -191,7 +209,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                 Task { @MainActor [weak self] in
                     guard let self, self.ptyId == targetPtyId, self.status == .running else { return }
                     _ = try? await store.resizePty(
-                        KotoPtyResizeParams(ptyId: targetPtyId, cols: targetCols, rows: targetRows)
+                        KotoPtyResizeParams(ptyId: targetPtyId, cols: targetCols, rows: targetRows), machineId: self.machineId
                     )
                 }
             }
@@ -199,8 +217,17 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             focus()
         } catch {
             guard startID == request else { return }
-            status = .failed(error.localizedDescription)
-            errorMessage = error.localizedDescription
+            let message: String
+            switch error {
+            case KotoCoreError.wire(let failure) where failure.code == .forbidden:
+                message = "没有权限在此目录打开终端"
+            case KotoCoreError.wire(let failure) where failure.code == .notFound:
+                message = "找不到工作目录或会话"
+            default:
+                message = "无法启动终端，请检查设备连接和工作目录"
+            }
+            status = .failed(message)
+            errorMessage = message
         }
     }
 
@@ -215,7 +242,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             ptyId = nil
             status = .exited(exitCode: payload.exitCode, signal: payload.signal)
             if payload.reason == .slowConsumer {
-                errorMessage = "终端输出速率超出背压水位，已自动断开单路终端流"
+                errorMessage = "终端输出过快，已断开此终端"
             }
         case .closed(let error):
             ptyId = nil
@@ -224,7 +251,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             }
             if let error {
                 status = .disconnected(error.message)
-                errorMessage = error.message
+                errorMessage = "终端连接已断开"
             } else {
                 status = .exited(exitCode: nil, signal: nil)
             }
@@ -252,7 +279,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             self.lastSentCols = clampedCols
             self.lastSentRows = clampedRows
             _ = try? await store.resizePty(
-                KotoPtyResizeParams(ptyId: ptyId, cols: clampedCols, rows: clampedRows)
+                KotoPtyResizeParams(ptyId: ptyId, cols: clampedCols, rows: clampedRows), machineId: self.machineId
             )
         }
     }
@@ -281,7 +308,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                   self.status == .running else {
                 return
             }
-            try? await store.sendPtyInput(ptyId: ptyId, data: bytes)
+            try? await store.sendPtyInput(ptyId: ptyId, data: bytes, machineId: self.machineId)
         }
     }
 

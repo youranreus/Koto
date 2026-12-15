@@ -181,6 +181,40 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     expect(extractAutoSessionTitle("   \n\t  ")).toBeUndefined();
   });
 
+  it("settling one session closes all its terminals and leaves the other session usable", async () => {
+    const { projectDir, discovery } = await startDaemon();
+    const { mux } = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const reg = (await mux.request("project.register", { rootPath: projectDir, name: "PTY" })) as {
+      project: { projectId: string };
+    };
+    const create = async (clientActionId: string) =>
+      (
+        (await mux.request(
+          "session.create",
+          {
+            projectId: reg.project.projectId,
+            harnessId: "antigravity",
+          },
+          { clientActionId },
+        )) as SessionCreateResult
+      ).session.sessionId;
+    const a = await create("session-a");
+    const b = await create("session-b");
+    const spawn = async (sessionId: string) =>
+      ((await mux.request("pty.spawn", { sessionId })) as PtySpawnResult).ptyId;
+    const first = await spawn(a);
+    const second = await spawn(a);
+    const other = await spawn(b);
+    await mux.request("session.settle", { sessionId: a }, { clientActionId: "settle-a" });
+    const resize = (ptyId: string) => mux.request("pty.resize", { ptyId, cols: 95, rows: 25 });
+    for (const id of [first, second]) {
+      await expect(resize(id)).rejects.toMatchObject({ kotoError: { code: "not_found" } });
+    }
+    await expect(spawn(a)).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    await expect(resize(other)).resolves.toMatchObject({ ptyId: other, cols: 95 });
+    await mux.request("pty.close", { ptyId: other });
+  });
+
   it("blocks settle while running or awaiting Runtime Request, then settles idle session, unloads harness & closes PTY, and auto-resumes on new prompt", async () => {
     const { projectDir, daemon, discovery, ptyBackend } = await startDaemon();
     const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);

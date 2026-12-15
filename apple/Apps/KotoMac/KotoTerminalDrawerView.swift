@@ -38,20 +38,24 @@ private struct KotoTerminalHostView: NSViewRepresentable {
     }
 }
 
-/// Solid-surface bottom interactive PTY terminal drawer for KotoMac (local loopback only).
+/// The same SwiftTerm instance can be mounted in the workbench or the bottom drawer.
 /// Per spec §5.3, terminal content stays strictly solid-surface without Liquid Glass.
 struct KotoTerminalDrawerView: View {
     @Bindable var model: KotoMacWorkbenchModel
     let session: KotoCodingSession
 
+    let controller: KotoTerminalSessionController
     var inSidebar = false
+    @State private var renaming = false
+    @State private var newName = ""
     @State private var dragStartHeight: CGFloat?
 
     var body: some View {
-        let controller = model.ensureTerminalController(for: session.sessionId)
-
         VStack(spacing: 0) {
-            if !inSidebar { resizeHandle }
+            if !inSidebar {
+                resizeHandle
+                terminalTabs
+            }
             drawerHeader(controller: controller)
 
             if let errorMessage = controller.errorMessage, controller.status != .running {
@@ -70,18 +74,27 @@ struct KotoTerminalDrawerView: View {
             }
 
             KotoTerminalHostView(terminalView: controller.terminalView)
-                .id(session.sessionId)
+                .id(controller.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(KotoDesignTokens.Colors.surfaceElevated)
         }
         .frame(height: inSidebar ? nil : model.terminalDrawerHeight)
-        .task(id: session.sessionId) {
+        .task(id: controller.id) {
             guard !Task.isCancelled else { return }
             controller.focus()
-            await controller.ensureStarted(store: model.store)
         }
+        .alert("重命名终端", isPresented: $renaming) {
+            TextField("终端名称", text: $newName)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                let value = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { controller.name = value }
+            }
+            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .onChange(of: controller.id) { _, _ in renaming = false }
         .background(KotoDesignTokens.Colors.surfaceElevated)
     }
 
@@ -118,13 +131,49 @@ struct KotoTerminalDrawerView: View {
         )
     }
 
+    private var terminalTabs: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                    ForEach(model.bottomTerminals(in: session.sessionId), id: \.id) { item in
+                        HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+                            Button {
+                                model.selectBottomTerminal(item)
+                            } label: {
+                                Text(verbatim: item.name)
+                                    .font(KotoDesignTokens.Typography.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(item.id == controller.id ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 160)
+                            }
+                            .buttonStyle(.plain)
+                            .kotoPointerCursor()
+                            KotoIconButton(.x, size: .xs, accessibilityLabel: "关闭终端") {
+                                model.closeTerminal(item)
+                            }
+                        }
+                        .padding(.leading, KotoDesignTokens.Spacing.sm)
+                        .background(item.id == controller.id ? KotoDesignTokens.Colors.fillHover : .clear,
+                                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+                        .id(item.id)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: controller.id, initial: true) { _, id in proxy.scrollTo(id) }
+        }
+        .padding(.horizontal, KotoDesignTokens.Spacing.sm)
+        .background(KotoDesignTokens.Colors.sidebarBackground)
+    }
+
     private func drawerHeader(controller: KotoTerminalSessionController) -> some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
             Circle()
                 .fill(statusColor(for: controller.status))
                 .frame(width: 7, height: 7)
 
-            Text(headerTitle(for: controller))
+            Text(controller.name)
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)
@@ -138,10 +187,11 @@ struct KotoTerminalDrawerView: View {
             Spacer(minLength: 0)
 
             Text(controller.status.label)
+                .monospacedDigit()
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
-            if controller.status.canRestart && !model.store.isLocalMachineReadOnly {
+            if controller.status.canRestart && model.store.isSessionWritable(session.sessionId) {
                 Button {
                     Task {
                         await controller.restart(store: model.store)
@@ -176,27 +226,22 @@ struct KotoTerminalDrawerView: View {
             .kotoPointerCursor()
             .help("清屏")
 
-            if controller.ptyId != nil {
-                Button {
-                    model.closeTerminal(for: session.sessionId)
-                } label: {
-                    KotoIcon(.circleStop, size: KotoDesignTokens.Icon.Size.xs)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .kotoPointerCursor()
-                .help("关闭当前会话终端进程")
+            KotoIconButton(.pencil, size: .xs, accessibilityLabel: "重命名终端") {
+                newName = controller.name
+                renaming = true
+            }
+            KotoIconButton(.plus, size: .xs, accessibilityLabel: "新建终端") {
+                model.createTerminal(atBottom: !inSidebar)
             }
 
             KotoIconButton(inSidebar ? .rows : .panelRight, size: .xs,
                            accessibilityLabel: inSidebar ? "移到底部" : "移到右侧") {
-                model.dockTerminalAtBottom(inSidebar)
+                model.moveTerminal(controller)
             }
             .help(inSidebar ? "移到底部" : "移到右侧")
 
             Button {
-                model.toggleTerminalDrawer()
+                model.collapseTerminal(controller)
             } label: {
                 KotoIcon(.chevronDown, size: KotoDesignTokens.Icon.Size.xs)
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -209,16 +254,6 @@ struct KotoTerminalDrawerView: View {
         .padding(.horizontal, KotoDesignTokens.Spacing.md)
         .padding(.vertical, 7)
         .background(KotoDesignTokens.Colors.surfaceSubtle)
-    }
-
-    private func headerTitle(for controller: KotoTerminalSessionController) -> String {
-        if let title = controller.terminalTitle, !title.isEmpty {
-            return title
-        }
-        if let shell = controller.shell {
-            return URL(fileURLWithPath: shell).lastPathComponent
-        }
-        return "本机终端"
     }
 
     private func statusColor(for status: KotoTerminalStatus) -> SwiftUI.Color {

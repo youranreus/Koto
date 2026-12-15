@@ -127,9 +127,11 @@ import { HermesSidecarService } from "./hermes/sidecar-service.ts";
 import {
   isForbiddenRemoteRpcMethod,
   isProxiableMachineRpcMethod,
+  isPtyRpcMethod,
   MachineProxyRouter,
 } from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
+import { PtyRelay } from "./pty-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
@@ -329,6 +331,7 @@ export class HubDaemon {
   private readonly now: () => number;
   private readonly maxCatchupLag: number;
   private readonly rateLimiter: EnrollRateLimiter;
+  private readonly ptyRelay = new PtyRelay();
   private readonly proxyRouter: MachineProxyRouter;
   private readonly authenticatedRequests = new WeakMap<IncomingMessage, HubDeviceSummary>();
   // Ephemeral in-memory cache for in-process hub.enroll.issue_machine retries (bounded by 10m code TTL, never written to disk)
@@ -2319,7 +2322,7 @@ export class HubDaemon {
       }
     }
 
-    // Dual-side remote PTY hard block on Hub StreamMux binary streams
+    // Authorized streams were opened by PtyRelay. Reject unsolicited streams.
     mux.onPtyStream((stream) => {
       this.auditLogger?.append({
         eventType: "remote_pty.denied",
@@ -2820,6 +2823,22 @@ export class HubDaemon {
             ),
           );
         }
+        if (isPtyRpcMethod(params.method)) {
+          const store = this.store;
+          return this.ptyRelay.forward(
+            this.activeConnections.get(connection)?.mux,
+            this.proxyRouter.getConnectedMachine(params.machineId),
+            params.method,
+            params.params ?? {},
+            (payload) =>
+              this.proxyRouter.forwardRpc({
+                store,
+                machineId: params.machineId,
+                method: params.method,
+                params: payload,
+              }),
+          );
+        }
         const proxied = await this.proxyRouter.forwardRpc({
           store: this.store,
           machineId: params.machineId,
@@ -3303,6 +3322,22 @@ export class HubDaemon {
             this.store,
             req.params,
           );
+          if (isPtyRpcMethod(req.method)) {
+            const store = this.store;
+            return this.ptyRelay.forward(
+              this.activeConnections.get(connection)?.mux,
+              this.proxyRouter.getConnectedMachine(machineId),
+              req.method,
+              forwardedParams ?? {},
+              (payload) =>
+                this.proxyRouter.forwardRpc({
+                  store,
+                  machineId: machineId,
+                  method: req.method,
+                  params: payload,
+                }),
+            );
+          }
           const proxiedResult = await this.proxyRouter.forwardRpc({
             store: this.store,
             machineId,

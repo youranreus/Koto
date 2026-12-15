@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -481,6 +481,23 @@ describe("koto-machine local loopback PTY integration", () => {
     expect(spawned.sessionId).toBe(createdSession.session.sessionId);
     expect(spawned.projectId).toBe(reg.project.projectId);
     expect(spawned.cwd).toBe(resolvedWorktreePath);
+
+    const sessionId = createdSession.session.sessionId;
+    const nested = join(resolvedWorktreePath, "nested");
+    mkdirSync(nested);
+    symlinkSync(projectDir, join(nested, "escape"));
+    for (const cwd of [projectDir, "nested/escape", ".."]) {
+      await expect(clientMux.request("pty.spawn", { sessionId, cwd })).rejects.toMatchObject({
+        kotoError: { code: "forbidden" },
+      });
+    }
+    const sibling = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { sessionId, cwd: "nested", shell: "/bin/sh" }),
+    );
+    expect(sibling.cwd).toBe(nested);
+    expect(sibling.ptyId).not.toBe(spawned.ptyId);
+    await clientMux.request("pty.close", { ptyId: sibling.ptyId });
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 1);
 
     const stream = clientMux.openPty(spawned.ptyId);
     let output = "";

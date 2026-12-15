@@ -333,18 +333,13 @@ public final class KotoStore {
         return false
     }
 
-    /// Enforces ADR-0004 / §2 Invariant 9:
-    /// Interactive PTY terminal drawer is enabled ONLY for local loopback Coding Sessions;
-    /// remote Machine sessions with `allowRemoteTerminal == false` strictly hide/disable terminal entry.
+    /// Remote terminals require explicit permission from the target Machine.
     public func canUseInteractiveTerminal(forSessionId sessionId: String) -> Bool {
-        guard let session = sessionsById[sessionId] else { return false }
-        if isLocalMachine(session.machineId) {
-            return true
+        guard let session = sessionsById[sessionId], session.status != .settled, session.status != .archived else {
+            return false
         }
-        if effectiveLocalMachineId == nil && !isHubConfigured {
-            return true
-        }
-        return false
+        if isLocalMachine(session.machineId) { return true }
+        return machinesById[session.machineId]?.allowRemoteTerminal == true
     }
 
     public func recommendedHandoffTargetProjects(
@@ -1481,38 +1476,6 @@ public final class KotoStore {
             params: KotoSessionCancelParams(sessionId: sessionId, turnId: turnId),
             clientActionId: clientActionId
         )
-    }
-
-    // MARK: - Local Loopback Interactive PTY
-
-    public func spawnPty(_ params: KotoPtySpawnParams) async throws -> KotoPtySpawnResult {
-        let router = try requireWritableRouter()
-        return try await router.spawnPty(params)
-    }
-
-    public func resizePty(_ params: KotoPtyResizeParams) async throws -> KotoPtyResizeResult {
-        let router = try requireWritableRouter()
-        return try await router.resizePty(params)
-    }
-
-    public func closePty(_ params: KotoPtyCloseParams) async throws -> KotoPtyCloseResult {
-        let router = try requireWritableRouter()
-        return try await router.closePty(params)
-    }
-
-    public func subscribePty(ptyId: String) async throws -> AsyncStream<PtyStreamEvent> {
-        let router = try requireWritableRouter()
-        return await router.subscribePty(ptyId: ptyId)
-    }
-
-    public func sendPtyInput(ptyId: String, data: Data) async throws {
-        let router = try requireWritableRouter()
-        try await router.sendPtyInput(ptyId: ptyId, data: data)
-    }
-
-    public func closePtyStream(ptyId: String) async {
-        guard let router else { return }
-        await router.closePtyStream(ptyId: ptyId)
     }
 
     public func commitAndPushSession(

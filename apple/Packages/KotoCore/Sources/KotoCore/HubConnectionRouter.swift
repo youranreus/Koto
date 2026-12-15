@@ -139,6 +139,7 @@ public actor HubConnectionRouter {
         let sendTask: Task<Void, Never>
     }
 
+    private let ptyStreams = PtyStreams()
     private var activeConnection: (any LoopbackWebSocketConnection)?
     private var lastKnownEpochId: String?
     private var isStopped: Bool = true
@@ -1059,6 +1060,28 @@ public actor HubConnectionRouter {
         )
     }
 
+    public func subscribePty(ptyId: String) -> AsyncStream<PtyStreamEvent> {
+        ptyStreams.subscribePty(ptyId: ptyId) { [weak self] id in
+            Task { await self?.removePtySubscriber(ptyId: ptyId, subscriberId: id) }
+        }
+    }
+
+    private func removePtySubscriber(ptyId: String, subscriberId: UUID) {
+        ptyStreams.removePtySubscriber(ptyId: ptyId, subscriberId: subscriberId)
+    }
+
+    public func sendPtyInput(ptyId: String, data: Data) async throws {
+        try await PtyStreams.sendPtyInput(ptyId: ptyId, data: data, connection: activeConnection)
+    }
+
+    public func closePtyStream(ptyId: String, error: KotoError? = nil) async {
+        if let connection = activeConnection,
+           let encoded = try? PtyBinaryFrameCodec.encodeClose(ptyId: ptyId, error: error) {
+            try? await connection.send(.binary(encoded))
+        }
+        ptyStreams.finishPtySubscribers(ptyId: ptyId, error: error)
+    }
+
     private func handleIncomingMessage(_ message: LoopbackTransportMessage, generation: UInt64) {
         guard isCurrentGeneration(generation) else { return }
         switch message {
@@ -1068,9 +1091,8 @@ public actor HubConnectionRouter {
                 return
             }
             handleIncomingWireFrame(frame)
-        case .binary:
-            // Hub Client connections do not multiplex remote PTY binary streams when allowRemoteTerminal=false
-            break
+        case .binary(let data):
+            ptyStreams.handleIncomingBinaryFrame(data, connection: activeConnection)
         }
     }
 
@@ -1208,6 +1230,7 @@ public actor HubConnectionRouter {
         case .event(let eventFrame):
             broadcast(.event(eventFrame))
         case .ephemeral(let ephemeralFrame):
+            ptyStreams.receive(ephemeralFrame)
             broadcast(.ephemeral(ephemeralFrame))
         case .req(let reqFrame):
             if reqFrame.method == "$koto.ping", let connection = activeConnection {
@@ -1347,6 +1370,7 @@ public actor HubConnectionRouter {
     }
 
     private func failAllPendingResponses(with error: Error) {
+        ptyStreams.closeAllPtyStreams(with: KotoError(code: .machineDisconnected, message: "Hub 已断开", retryable: true))
         let pending = pendingResponses
         pendingResponses.removeAll()
         for (_, entry) in pending {

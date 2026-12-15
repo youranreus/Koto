@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
 import {
   type JsonObject,
@@ -82,10 +83,7 @@ cols = int(sys.argv[4])
 
 pid, master_fd = pty.fork()
 if pid == 0:
-    try:
-        os.chdir(cwd)
-    except OSError:
-        pass
+    os.chdir(cwd)
     try:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     except OSError:
@@ -604,6 +602,7 @@ export class PtyManager {
     params: PtySpawnParams,
     connection: TransportConnection,
     mux: StreamMux,
+    hubPtyId?: unknown,
   ): PtySpawnResult {
     this.assertConnectionAllowed(connection);
 
@@ -620,7 +619,13 @@ export class PtyManager {
       ...(process.env.LANG === undefined ? { LANG: "en_US.UTF-8" } : {}),
     });
 
-    const ptyId = `pty_${randomUUID().replaceAll("-", "")}`;
+    const ptyId =
+      !connection.isLocal && typeof hubPtyId === "string" && /^pty_[0-9a-f]{32}$/.test(hubPtyId)
+        ? hubPtyId
+        : `pty_${randomUUID().replaceAll("-", "")}`;
+    if (this.entries.has(ptyId) || mux.getPty(ptyId)) {
+      throw new KotoTransportError(createKotoError("forbidden", "终端已存在", false));
+    }
     const channel = ptyChannel(ptyId);
     const startedAt = new Date().toISOString();
 
@@ -926,9 +931,15 @@ export class PtyManager {
           }),
         );
       }
-      const candidateDir = params.cwd ?? session.worktreePath ?? session.cwd;
+      if (
+        session.status === "settled" ||
+        session.status === "archived" ||
+        (params.projectId !== undefined && params.projectId !== session.projectId)
+      ) {
+        throw new KotoTransportError(createKotoError("forbidden", "当前会话无法使用终端", false));
+      }
       return {
-        cwd: this.assertExistingDirectory(candidateDir),
+        cwd: this.workspaceDirectory(session.cwd, params.cwd),
         sessionId: session.sessionId,
         projectId: session.projectId,
       };
@@ -943,9 +954,8 @@ export class PtyManager {
           }),
         );
       }
-      const candidateDir = params.cwd ?? project.rootPath;
       return {
-        cwd: this.assertExistingDirectory(candidateDir),
+        cwd: this.workspaceDirectory(project.rootPath, params.cwd),
         projectId: project.projectId,
       };
     }
@@ -954,6 +964,17 @@ export class PtyManager {
     return {
       cwd: this.assertExistingDirectory(fallback),
     };
+  }
+
+  private workspaceDirectory(workspace: string, requested?: string): string {
+    const root = this.assertExistingDirectory(workspace);
+    if (requested === undefined) return root;
+    const cwd = this.assertExistingDirectory(resolve(root, requested));
+    const path = relative(root, cwd);
+    if (path === ".." || path.startsWith(`..${sep}`)) {
+      throw new KotoTransportError(createKotoError("forbidden", "请在工作目录内打开终端", false));
+    }
+    return cwd;
   }
 
   private assertExistingDirectory(rawPath: string): string {

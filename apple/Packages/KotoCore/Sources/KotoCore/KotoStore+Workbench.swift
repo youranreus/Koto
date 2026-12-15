@@ -4,7 +4,7 @@ import KotoProtocol
 public enum KotoWorkbenchTab: Hashable, Sendable {
     case file(String?)
     case diff
-    case terminal
+    case terminal(UUID)
 }
 
 public struct KotoWorkbenchDiff: Equatable, Sendable {

@@ -37,8 +37,9 @@ struct KotoMacWorkbenchView: View {
 
                                     if model.isTerminalDrawerOpen,
                                        model.canShowTerminalForSelectedSession,
-                                       let session = model.selectedSession {
-                                        KotoTerminalDrawerView(model: model, session: session)
+                                       let session = model.selectedSession,
+                                       let controller = model.bottomTerminal(in: session.sessionId) {
+                                        KotoTerminalDrawerView(model: model, session: session, controller: controller)
                                             .transition(.move(edge: .bottom).combined(with: .opacity))
                                     }
                                 }
@@ -169,6 +170,9 @@ struct KotoMacWorkbenchView: View {
             model.start()
             model.syncDraftHarnessDefaultsIfNeeded()
             model.evaluateAutoOnboardingIfNeeded()
+        }
+        .onChange(of: model.store.sessionsById.filter { KotoSessionSidebarGrouper.isSettled($0.value.status) }.keys.sorted()) { _, _ in
+            model.releaseSettledTerminals()
         }
         .onChange(of: model.store.connectionState) { _, _ in
             model.refreshLocalMachineServiceStatus()
@@ -668,9 +672,9 @@ private struct KotoWorkbenchPanel: View {
             switch pane.workbench.selected {
             case .file: files
             case .diff: KotoDiffSidebarView(model: model)
-            case .terminal:
-                if model.canShowTerminalForSelectedSession {
-                    KotoTerminalDrawerView(model: model, session: session, inSidebar: true)
+            case .terminal(let key):
+                if model.canShowTerminalForSelectedSession, let controller = model.terminal(key, in: session.sessionId) {
+                    KotoTerminalDrawerView(model: model, session: session, controller: controller, inSidebar: true)
                 } else {
                     Text("当前会话无法使用终端").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -700,7 +704,7 @@ private struct KotoWorkbenchPanel: View {
         }
         KotoMenuPopoverRow("终端", leadingIcon: .terminal) {
             showingMenu = false
-            model.dockTerminalAtBottom(false)
+            model.createTerminal(atBottom: false)
         }
         .disabled(!model.canShowTerminalForSelectedSession)
     }
@@ -709,15 +713,15 @@ private struct KotoWorkbenchPanel: View {
         let pinned = pane.workbench.pinned.contains(tab)
         let selected = pane.workbench.selected == tab
         let label: String = switch tab {
-        case .file(let path): path ?? "文件"
+        case .file(let path): path.map { ($0 as NSString).lastPathComponent } ?? "文件"
         case .diff: "变更审阅"
-        case .terminal: "终端"
+        case .terminal(let key): model.terminal(key, in: session.sessionId)?.name ?? "终端"
         }
         return HStack(spacing: KotoDesignTokens.Spacing.xxs) {
             Button {
                 model.showWorkbenchTab(tab)
             } label: {
-                Text(verbatim: (label as NSString).lastPathComponent)
+                Text(verbatim: label)
                     .lineLimit(1)
                     .font(KotoDesignTokens.Typography.caption.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
