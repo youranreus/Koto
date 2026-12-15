@@ -94,15 +94,10 @@ export async function manualUpdate(
     return phase && phase !== "approved";
   }
   function warn(message: string) {
+    const detail = recoveryAdvice(phase, directory);
     dialog.showErrorBox(
       "请检查更新状态",
-      [
-        message,
-        message.includes(serviceRecovery) ? "" : serviceRecovery,
-        directory && exchanged && phase !== "rolledBack" ? recoverySteps(directory) : "",
-      ]
-        .filter(Boolean)
-        .join("\n"),
+      message.includes(detail) ? message : `${message}\n${detail}`,
     );
   }
   try {
@@ -206,8 +201,11 @@ export async function manualUpdate(
     // Until the real workspace opens, keep a changed service stopped so a
     // failed startup cannot leave a replacement running against old data.
     if (!result.installed) {
-      if (recoveryNeeded()) warn(result.message);
-      else if (phase) receipt.save(null);
+      if (recoveryNeeded()) {
+        if (!exchanged && result.originalVerified) checkpoint("retained");
+        warn(result.message);
+      } else if (phase) receipt.save(null);
+      return { ok: result.ok, message: result.message };
     }
     return result;
   } catch {
@@ -229,6 +227,17 @@ function recoverySteps(directory: string) {
   return `若无法启动，请退出 Koto，保留项目和会话数据。在已安装依赖的可信 Koto 源码目录中使用 Node.js 26 运行以下命令，核验两个版本后手动恢复。\nnode apps/desktop/scripts/recover-update.ts ${basename(directory)}`;
 }
 
+function recoveryAdvice(phase: UpdatePhase | undefined, directory: string | undefined) {
+  if (phase === "retained" || phase === "rolledBack") return serviceRecovery;
+  const verify = "请保留应用和数据，先核验应用版本和签名。确认前请勿启动本机后台服务。";
+  if (
+    !directory ||
+    (phase && !["exchanging", "exchanged", "rollingBack", "restarting"].includes(phase))
+  )
+    return verify;
+  return `${verify}\n${recoverySteps(directory)}`;
+}
+
 export function showUpdateReceipt(directory: string) {
   if (!app.isPackaged || process.execPath !== executable) return;
   try {
@@ -247,12 +256,10 @@ export function showUpdateReceipt(directory: string) {
       ].includes(marker.phase);
     let message = "无法确认上次更新是否已替换应用";
     if (beforeSwap) message = "上次更新在替换应用前中断";
-    if (marker.phase === "rolledBack") message = "请确认原版本运行正常";
+    if (marker.phase === "rolledBack" || marker.phase === "retained")
+      message = "请确认原版本运行正常";
     if (marker.phase === "restarting") message = "请确认更新后的工作台和会话是否正常";
-    const detail =
-      beforeSwap || marker.phase === "rolledBack"
-        ? serviceRecovery
-        : `${serviceRecovery}\n${recoverySteps(marker.backup)}`;
+    const detail = recoveryAdvice(marker.phase, marker.backup);
     if (
       dialog.showMessageBoxSync({
         message,

@@ -274,6 +274,7 @@ const phases = [
   "exchanging",
   "exchanged",
   "rollingBack",
+  "retained",
   "rolledBack",
   "restarting",
 ] as const;

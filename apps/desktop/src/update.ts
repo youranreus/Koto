@@ -40,7 +40,7 @@ const uncertainExchange = {
 const invalid = { ok: false, message: "无法验证更新包，请重新下载后再试。" };
 export async function installUpdate(
   host: UpdateHost,
-): Promise<ServiceReport & { installed?: boolean }> {
+): Promise<ServiceReport & { installed?: boolean; originalVerified?: boolean }> {
   const previous = await host.inspect("installed").catch(() => undefined);
   if (!previous) return repair;
   const next = await host.inspect("staged").catch(() => undefined);
@@ -51,7 +51,12 @@ export async function installUpdate(
   let swapped = false;
   try {
     const result = await host.prepare(changed);
-    if (!result.ok) return result;
+    if (!result.ok) {
+      // A cancelled stop may have already disabled the service. Do not pass
+      // along restart advice if the original disappeared during preparation.
+      if (!same(await host.inspect("installed").catch(() => undefined), previous)) return repair;
+      return { ...result, originalVerified: true };
+    }
     if (
       !same(await host.inspect("installed"), previous) ||
       !same(await host.inspect("staged"), next) ||
@@ -87,6 +92,7 @@ export async function installUpdate(
     if (!same(await host.inspect("installed").catch(() => undefined), previous)) return repair;
     return {
       ok: false,
+      originalVerified: true,
       message: host.resume()
         ? "更新未完成，已保留原版本。"
         : "已保留原版本，请在设置中重新启用本机后台服务。",
