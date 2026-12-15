@@ -114,6 +114,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     return target;
   }
 
+  const terminalReady = !!view.terminals;
   const filesReady = !!view.workbench;
   const ready = !!view.targetKey;
   const refresh = (page ? view.hubStatus === "connected" : view.connected) && !busy;
@@ -154,6 +155,22 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         if (modal) return;
         if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
+        if (
+          event.command === "terminal" &&
+          !page &&
+          view.terminals &&
+          view.workbench &&
+          view.targetKey &&
+          view.sessionId
+        )
+          void bridge
+            .terminal?.({
+              targetKey: view.targetKey,
+              sessionId: view.sessionId,
+              scope: view.workbench.scope,
+              kind: "toggle",
+            })
+            .catch(() => setMessage("无法打开终端，请检查设备连接和终端权限。"));
         if (event.command === "diff" && bridge.diff) openPage("diff", undefined, true);
         if (event.command === "files" && bridge.files) openPage("files");
         if (event.command === "refresh" && refresh) reload();
@@ -189,6 +206,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     if (!ready) return;
     const enabled: DesktopCommand[] = [];
     if (active) enabled.push("info");
+    if (active && terminalReady && bridge.terminal) enabled.push("terminal");
     if (active && filesReady && bridge.diff) enabled.push("diff");
     if (active && filesReady && bridge.files) enabled.push("files");
     if (refresh) enabled.push("refresh");
@@ -203,7 +221,18 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         ...(view.assistantName ? { assistantName: view.assistantName } : {}),
       })
       .catch(() => setMessage("无法更新菜单，请重新打开窗口。"));
-  }, [bridge, active, filesReady, refresh, ready, modal, view.assistantName, busy, paired]);
+  }, [
+    bridge,
+    active,
+    terminalReady,
+    filesReady,
+    refresh,
+    ready,
+    modal,
+    view.assistantName,
+    busy,
+    paired,
+  ]);
   return {
     openPage,
     pageRequest,

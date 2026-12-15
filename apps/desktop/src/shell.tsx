@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import type { DesktopBridge, View } from "./access.ts";
 import { defaultLayout, type WorkspaceLayout } from "./layout.ts";
 import styles from "./shell.module.css";
+import { TerminalDock, TerminalTools } from "./terminal-dock.tsx";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 import { Tool, WorkspaceTabs } from "./workspace-tabs.tsx";
 
@@ -183,6 +184,14 @@ export function Shell({
               <Details view={view} />
             </Popover.Content>
           </Popover.Root>
+          {show && view.terminals && bridge.terminal && (
+            <TerminalTools
+              key={view.workbench?.scope}
+              view={view}
+              bridge={bridge}
+              commands={commands}
+            />
+          )}
           {show && bridge.diff && (
             <Tool
               name="diff"
@@ -212,34 +221,36 @@ export function Shell({
           maxSize={440}
           panel={<aside className={styles.sidebar}>{status}</aside>}
         >
-          <SplitPane
-            label="工作台"
-            side="right"
-            value={show ? right : { ...right, mode: "collapsed" }}
-            onChange={(next) => resize("right", next)}
-            minSize={270}
-            minMain={320}
-            panel={
-              show && (
-                <WorkspaceTabs
-                  key={view.workbench?.scope}
-                  layout={layout}
-                  commands={commands}
-                  bridge={bridge}
-                  view={view}
-                  appendReference={(text) => {
-                    if (right.mode === "maximized")
-                      change({ ...layout, right: { ...right, mode: "split" } });
-                    appendReference(text);
-                  }}
-                  change={change}
-                  pages={pages}
-                />
-              )
-            }
-          >
-            <div className={styles.lane}>{children}</div>
-          </SplitPane>
+          <TerminalDock view={view} bridge={bridge} commands={commands}>
+            <SplitPane
+              label="工作台"
+              side="right"
+              value={show ? right : { ...right, mode: "collapsed" }}
+              onChange={(next) => resize("right", next)}
+              minSize={270}
+              minMain={320}
+              panel={
+                show && (
+                  <WorkspaceTabs
+                    key={view.workbench?.scope}
+                    layout={layout}
+                    commands={commands}
+                    bridge={bridge}
+                    view={view}
+                    appendReference={(text) => {
+                      if (right.mode === "maximized")
+                        change({ ...layout, right: { ...right, mode: "split" } });
+                      appendReference(text);
+                    }}
+                    change={change}
+                    pages={pages}
+                  />
+                )
+              }
+            >
+              <div className={styles.lane}>{children}</div>
+            </SplitPane>
+          </TerminalDock>
         </SplitPane>
       </section>
     </DesignProvider>

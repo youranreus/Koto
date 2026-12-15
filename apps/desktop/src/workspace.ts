@@ -23,8 +23,12 @@ import { ReviewSession } from "./review-session.ts";
 import { sessionDirectory } from "./session-directory.ts";
 import type { FileIntent } from "./system-external.ts";
 import { parseDesktopLink } from "./system-routing.ts";
+import type { TerminalFrame, TerminalRequest } from "./terminal-access.ts";
+import { terminalAction } from "./terminal-actions.ts";
 
 interface Operations extends AttachmentServices {
+  terminalWeb?(url: string, current: () => boolean): Promise<unknown>;
+  terminalData?(frame: TerminalFrame): void;
   connect(
     mode: Exclude<Mode, "remote">,
     action: "connect" | "enable" | "takeover",
@@ -155,7 +159,10 @@ export class DesktopWorkspace {
     if (this.localWanted) void this.direct("connect");
     if (this.mode === "remote") void this.link();
   }
+  private stopTerminal?: () => void;
+  private terminalTarget: Pick<TerminalRequest, "scope" | "targetKey" | "sessionId"> | undefined;
   close() {
+    this.stopTerminal?.();
     this.closed = true;
     this.review.close();
     this.stopReading();
@@ -171,12 +178,27 @@ export class DesktopWorkspace {
   private bind(id?: string) {
     this.review.close();
     this.stopReading();
+    this.stopTerminal?.();
+    this.terminalTarget = undefined;
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
     this.assistant?.invalidate();
     this.key = randomUUID();
     const key = this.key;
     this.machine = id;
+    const unsubscribe = client.terminals.subscribe((sid) => {
+      if (!this.closed && this.key === key && client.snapshot().session?.sessionId === sid)
+        this.publish(this.view());
+    });
+    const stop = client.terminals.onData((sessionId, id, data) => {
+      const target = this.terminalTarget;
+      if (target && key === target.targetKey && target.sessionId === sessionId && !this.closed)
+        this.io.terminalData?.({ ...target, id, data });
+    });
+    this.stopTerminal = () => {
+      unsubscribe();
+      stop();
+    };
     this.active = new LocalDesktop(
       client,
       {
@@ -214,10 +236,17 @@ export class DesktopWorkspace {
     } catch {
       view = { ...view, error: view.error ?? "无法恢复工作台布局，请检查本机文件权限。" };
     }
+    this.terminalTarget =
+      workbench && view.sessionId && !view.strategy?.settled
+        ? { scope: workbench.scope, targetKey: this.key, sessionId: view.sessionId }
+        : undefined;
     const { machines, assistantName } = this.dual.snapshot();
     return {
       ...view,
       workbench,
+      terminals: this.terminalTarget
+        ? this.active.terminals.list(this.terminalTarget.sessionId)
+        : undefined,
       revision: ++this.revision,
       mode: this.mode,
       targetKey: this.key,
@@ -430,6 +459,34 @@ export class DesktopWorkspace {
     }
   }
   private readonly review = new ReviewSession();
+  terminal(input: TerminalRequest, allowed = () => true) {
+    const key = this.key;
+    const client = this.machine ? this.dual.select(this.machine) : this.local;
+    const current = () => {
+      if (this.closed || key !== this.key || key !== input.targetKey || !allowed()) return false;
+      const target = this.terminalTarget;
+      return (
+        !!target &&
+        target.scope === input.scope &&
+        input.sessionId === target.sessionId &&
+        client.snapshot().session?.sessionId === target.sessionId
+      );
+    };
+    if (input.kind === "link") {
+      const selected = () => {
+        if (!current()) return false;
+        const panel = client.terminals.list(input.sessionId);
+        return (
+          !panel.collapsed &&
+          panel.activeId === input.id &&
+          panel.items.some((item) => item.id === input.id)
+        );
+      };
+      if (!this.io.terminalWeb || !selected()) throw new StatusDenied();
+      return this.io.terminalWeb(input.url, selected).then(() => undefined);
+    }
+    return terminalAction(client, this.root, this.layoutPairing, input, current);
+  }
   diff(input: DiffRequest) {
     const active = this.active;
     const current = () => {

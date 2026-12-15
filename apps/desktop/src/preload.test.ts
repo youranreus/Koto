@@ -115,3 +115,14 @@ it("refuses a Git write without a matching trusted control", async () => {
   await expect(bridge.diff?.(write)).rejects.toThrow();
   expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
 });
+it("binds interactive shell input and launch to a trusted terminal gesture", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  const target = { scope: "e".repeat(64), targetKey: "machine", sessionId: "one" };
+  const id = crypto.randomUUID();
+  await expect(bridge.terminal?.({ ...target, kind: "open" })).rejects.toThrow();
+  await expect(bridge.terminal?.({ ...target, kind: "input", id, data: "ls\r" })).rejects.toThrow();
+  await expect(bridge.terminal?.({ ...target, kind: "close", id })).rejects.toThrow();
+  expect(electron.ipcRenderer.invoke).not.toHaveBeenCalled();
+});

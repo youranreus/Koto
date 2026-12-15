@@ -15,6 +15,7 @@ import { diffChannel, gitGesture, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.ts";
 import type { SystemEvent } from "./system-types.ts";
+import { onTerminal, receiveTerminalMenu, terminal } from "./terminal-preload.ts";
 
 function composerTarget(event: Event) {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
@@ -107,7 +108,10 @@ window.addEventListener(
   },
   true,
 );
+
 contextBridge.exposeInMainWorld("koto", {
+  terminal,
+  onTerminal,
   diff: async (...args: unknown[]) => {
     const request = parseDiffRequest(args);
     if (request.kind === "file" || request.kind === "commit") {
@@ -235,7 +239,11 @@ contextBridge.exposeInMainWorld("koto", {
     return ipcRenderer.invoke(systemChannel, intent);
   },
   onSystem: (listener) => {
-    const handler = (_event: Electron.IpcRendererEvent, event: SystemEvent) => listener(event);
+    const handler = (_event: Electron.IpcRendererEvent, event: SystemEvent) => {
+      if (event.kind === "command" && event.command === "terminal")
+        receiveTerminalMenu(() => listener(event));
+      else listener(event);
+    };
     ipcRenderer.on(systemEvent, handler);
     return () => {
       ipcRenderer.off(systemEvent, handler);

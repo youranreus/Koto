@@ -52,6 +52,7 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
+  terminals?: import("@koto/client-core").TerminalLayout | undefined;
   workbench?: { scope: string; layout: WorkspaceLayout } | undefined;
   revision: number;
   targetKey?: string | undefined;
@@ -67,6 +68,8 @@ export type View = LocalView & {
   error?: string | undefined;
 };
 export interface DesktopBridge extends Partial<SystemBridge> {
+  terminal?: import("./terminal-access.ts").TerminalBridge;
+  onTerminal?(listener: (frame: import("./terminal-access.ts").TerminalFrame) => void): () => void;
   diff?: import("./diff-access.ts").DiffBridge;
   files?: import("./file-access.ts").FileBridge;
   complete?(input: CompletionQuery): ReturnType<CompletionRequest>;

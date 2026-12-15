@@ -154,7 +154,18 @@ app.once("browser-window-created", (_event, window) => {
         };
       })()`);
       assert.deepEqual(result, {
-        api: ["complete", "diff", "files", "listen", "local", "onSystem", "readStatus", "system"],
+        api: [
+          "complete",
+          "diff",
+          "files",
+          "listen",
+          "local",
+          "onSystem",
+          "onTerminal",
+          "readStatus",
+          "system",
+          "terminal",
+        ],
         completionDenied: true,
         gitDenied: true,
         fileDenied: true,

@@ -1,0 +1,134 @@
+import "@xterm/xterm/css/xterm.css";
+import type { TerminalItem } from "@koto/client-core";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { type IMarker, Terminal } from "@xterm/xterm";
+import type { TerminalIntent } from "./terminal-access.ts";
+
+// Only xterm's own generated styles receive the current document's nonce.
+function terminalDocument() {
+  const nonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce;
+  return new Proxy(document, {
+    get(target, key) {
+      if (key === "createElement")
+        return (tag: string) => {
+          const element = target.createElement(tag);
+          // The scrollbar stylesheet is created by the host document. The three
+          // internal sheets are attached to the xterm screen, never the page head.
+          if (tag === "div" && nonce)
+            element.appendChild = <T extends Node>(child: T): T => {
+              if (child instanceof HTMLStyleElement && element.classList.contains("xterm-screen"))
+                child.nonce = nonce;
+              return Node.prototype.appendChild.call(element, child) as T;
+            };
+          return element;
+        };
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+function theme(node: HTMLElement) {
+  const css = getComputedStyle(node);
+  const color = (key: string) => css.getPropertyValue(`--koto-${key}`).trim();
+  return {
+    background: color("bg-pane"),
+    foreground: color("text-primary"),
+    cursor: color("text-primary"),
+    selectionBackground: color("fill-hover"),
+  };
+}
+export function emulator(
+  node: HTMLElement,
+  item: TerminalItem,
+  send: (action: TerminalIntent) => void,
+  link: (href: string) => void,
+) {
+  const { id } = item;
+  function activate(event: MouseEvent, href: string) {
+    if (event.isTrusted && event.button === 0) link(href);
+  }
+  const term = new Terminal({
+    cols: item.cols,
+    rows: item.rows,
+    theme: theme(node),
+    fontSize: 13,
+    fontFamily: getComputedStyle(node).getPropertyValue("--koto-font-mono"),
+    documentOverride: terminalDocument(),
+    linkHandler: { activate },
+    disableStdin: item.status !== "live",
+    scrollback: 5000,
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.loadAddon(new WebLinksAddon(activate));
+  term.open(node);
+  term.textarea?.setAttribute("aria-label", "终端输入");
+  const markers: IMarker[] = [];
+  function mark() {
+    const marker = term.registerMarker();
+    if (!marker) return;
+    markers.push(marker);
+    if (markers.length > 500) markers.shift()?.dispose();
+  }
+  term.onData((data) => {
+    if (data === "\r") mark();
+    send({ kind: "input", id, data });
+  });
+  term.onBinary((data) => send({ kind: "input", id, data, binary: true }));
+  let current = item;
+  let shown = false;
+  let timer: number | undefined;
+  function measure() {
+    if (!node.clientHeight || !node.clientWidth || current.status !== "live") return;
+    const size = fit.proposeDimensions();
+    if (!size) return;
+    const cols = Math.min(1000, size.cols),
+      rows = Math.min(500, size.rows);
+    if (!Number.isFinite(cols) || !Number.isFinite(rows)) return;
+    if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+    if (cols !== current.cols || rows !== current.rows) send({ kind: "resize", id, cols, rows });
+  }
+  const resize = new ResizeObserver(() => {
+    clearTimeout(timer);
+    timer = window.setTimeout(measure, 60);
+  });
+  resize.observe(node);
+  const appearance = new MutationObserver(() => {
+    term.options.theme = theme(node);
+  });
+  appearance.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return {
+    write: (data: Uint8Array) => term.write(data),
+    update(next: TerminalItem, visible: boolean) {
+      const focus = visible && next.status === "live" && (!shown || current.status !== "live");
+      shown = visible;
+      current = next;
+      term.options.disableStdin = next.status !== "live";
+      if (visible) {
+        measure();
+        if (focus) term.focus();
+      }
+    },
+    jump(direction: number) {
+      const top = term.buffer.active.viewportY;
+      const live = markers.filter((marker) => !marker.isDisposed);
+      const target =
+        direction < 0
+          ? live.findLast((marker) => marker.line < top)
+          : live.find((marker) => marker.line > top);
+      if (target) term.scrollToLine(target.line);
+      else if (direction > 0) term.scrollToBottom();
+      else term.scrollToTop();
+    },
+    dispose() {
+      clearTimeout(timer);
+      resize.disconnect();
+      appearance.disconnect();
+      term.dispose();
+    },
+  };
+}

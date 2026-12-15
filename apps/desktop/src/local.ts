@@ -510,6 +510,9 @@ export class LocalDesktop {
     };
     this.publish(this.view());
   }
+  get terminals(): LocalClient["terminals"] {
+    return this.client.terminals;
+  }
   workspaceDiff(sessionId: string) {
     return this.client.workspaceDiff(sessionId);
   }

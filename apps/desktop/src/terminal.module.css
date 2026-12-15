@@ -1,0 +1,52 @@
+.drawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--koto-bg-pane);
+  font-size: var(--koto-font-size-sm);
+}
+.bar,
+.tabs,
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+}
+.row {
+  flex-wrap: wrap;
+}
+.bar {
+  overflow: auto;
+  padding: var(--koto-spacing-xs);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+.tabs {
+  min-width: 80px;
+  overflow: auto;
+  flex: 1;
+}
+.screen {
+  flex: 1;
+  min-height: 0;
+  padding: var(--koto-spacing-xs);
+  overflow: hidden;
+}
+.run {
+  width: 340px;
+  max-height: 78vh;
+  overflow: auto;
+  display: grid;
+  gap: var(--koto-spacing-sm);
+  font-size: var(--koto-font-size-sm);
+}
+.list {
+  overflow: auto;
+  max-height: 190px;
+}
+.list code,
+.list small {
+  width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--koto-text-secondary);
+}

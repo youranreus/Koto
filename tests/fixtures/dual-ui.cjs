@@ -95,6 +95,80 @@ async function check(content) {
       return view.machineId === machineId && view.connected === connected;
     });
   }
+  async function realClick(label) {
+    let point;
+    await until(label, async () => {
+      point = await js(`(()=>{
+ const button=[...document.querySelectorAll('button:enabled')].find(b=>(b.getAttribute("aria-label")===${JSON.stringify(label)}||b.innerText===${JSON.stringify(label)})&&b.offsetWidth);
+ if(!button)return;
+ button.scrollIntoView({block:'center'});
+ const {x,y,width,height}=button.getBoundingClientRect();
+ return {x:Math.floor(x+width/2),y:Math.floor(y+height/2)};
+ })()`);
+      return !!point;
+    });
+    for (const type of ["mouseMove", "mouseDown", "mouseUp"])
+      content.sendInputEvent({ type, ...point, button: "left", clickCount: 1 });
+  }
+  async function terminals() {
+    const view = await read();
+    const target = {
+      targetKey: view.targetKey,
+      scope: view.workbench.scope,
+      sessionId: view.sessionId,
+    };
+    await assert.rejects(
+      js(`window.koto.terminal(${JSON.stringify({ ...target, kind: "open" })})`),
+    );
+    const menu = require("electron").Menu.getApplicationMenu().getMenuItemById("terminal");
+    await until("terminal command enabled", () => menu.enabled);
+    assert.equal(menu.accelerator, "Command+J");
+    menu.click();
+    await until(
+      "first terminal",
+      async () => (await read()).terminals?.items[0]?.status === "live",
+    );
+    await realClick("新建终端");
+    await until(
+      "second terminal",
+      async () => (await read()).terminals?.items[1]?.status === "live",
+    );
+    const pids = (await read()).terminals.items.map((item) => item.pid);
+    assert.equal(new Set(pids).size, 2);
+    await realClick("移至右侧");
+    await until("right dock", async () => (await read()).terminals?.dock === "right");
+    await until("terminal size", async () => (await read()).terminals?.items[1].cols !== 80);
+    await realClick("终端 1");
+    await until("first active", async () => {
+      const panel = (await read()).terminals;
+      return panel.activeId === panel.items[0].id;
+    });
+    await until("focus", () =>
+      js('document.activeElement.classList.contains("xterm-helper-textarea")'),
+    );
+    await content.insertText("echo KOTO_$((20+93)); pwd");
+    content.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+    content.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+    await until("real terminal output", () => js('document.body.innerText.includes("KOTO_113")'));
+    await realClick("运行操作");
+    await realClick("运行 检查目录");
+    await until(
+      "one-shot expired",
+      async () => (await read()).terminals?.items[2]?.status === "expired",
+    );
+    const cwd = join(home, "direct", "project");
+    assert.equal(fs.readFileSync(join(cwd, "probe-result"), "utf8"), `${cwd}\n`);
+    await until("run output", () => js('document.body.innerText.includes("PROBE_OK")'));
+    await realClick("关闭终端");
+    await until("removed expired", async () => (await read()).terminals?.items.length === 2);
+    menu.click();
+    await until("collapsed", async () => (await read()).terminals.collapsed);
+    assert.deepEqual(
+      (await read()).terminals.items.map((item) => item.pid),
+      pids,
+    );
+    fs.writeFileSync(join(home, "pids"), JSON.stringify(pids));
+  }
   async function edit(text) {
     await until("type", () =>
       js(`(()=>{
@@ -352,6 +426,7 @@ async function check(content) {
     assert.equal(machines.find((m) => m.local).machineId, direct);
     await send("direct", "alpha", true);
     const target = await verifyWorkspaceFile("direct");
+    await terminals();
     await switchTo(other);
     await restored("");
     await verifyWorkspaceFile("other", target);
@@ -378,6 +453,26 @@ async function check(content) {
     await signal("identify");
     await until("online", async () => (await read()).hubStatus === "connected");
     await switchTo(direct);
+    await until(
+      "reattached",
+      async () =>
+        (await read()).terminals?.items.filter((item) => item.status === "live").length === 2,
+    );
+    const panel = (await read()).terminals;
+    assert.equal(panel.dock, "right");
+    assert.equal(panel.collapsed, true);
+    assert.deepEqual(
+      panel.items.map((item) => item.pid),
+      JSON.parse(fs.readFileSync(join(home, "pids"), "utf8")),
+    );
+    await realClick("打开终端");
+    for (const n of [1, 0]) {
+      await realClick("关闭终端");
+      await until("closed", async () => (await read()).terminals?.items.length === n);
+    }
+    console.log(
+      "Two isolated terminal PIDs preserved across movement, device switch and restart, both closed",
+    );
     assert.equal((await read()).composer.prompt, "must not send");
     await switchTo(other);
     await restored("must not send");
@@ -399,6 +494,9 @@ async function check(content) {
 }
 app.once("browser-window-created", (_event, window) => {
   // Stub focus and the picker together so this test never needs the foreground.
+  window.show = () => {};
+  window.focus = () => {};
+  window.webContents.setBackgroundThrottling(false);
   window.isFocused = () => true;
   window.webContents.once("did-finish-load", () =>
     check(window.webContents).then(

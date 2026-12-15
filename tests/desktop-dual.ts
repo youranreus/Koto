@@ -314,7 +314,16 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
   await machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
   const local = await connectLoopback(discovery);
   try {
-    await local.request("project.register", { rootPath: repo }, randomUUID());
+    await local.request(
+      "project.register",
+      {
+        rootPath: repo,
+        quickScripts: [
+          { scriptId: "probe", name: "检查目录", command: "pwd >> probe-result; echo PROBE_OK" },
+        ],
+      },
+      randomUUID(),
+    );
   } finally {
     local.close();
   }

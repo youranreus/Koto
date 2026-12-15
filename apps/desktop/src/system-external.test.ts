@@ -263,3 +263,16 @@ test("the checked file cannot be swapped while the Machine is answering", async 
   expect((await tools.run(file)).message).toBeTruthy();
   expect(io.reveal).not.toHaveBeenCalled();
 });
+test("a terminal can open loopback only on the verified local workspace", async ({
+  onTestFinished,
+}) => {
+  const { tools, view, io } = fixture(onTestFinished);
+  const href = "http://127.0.0.1:8888/test";
+  await expect(tools.terminalWeb(href, () => true)).rejects.toThrow();
+  view.remote = false;
+  await expect(tools.terminalWeb(href, () => false)).rejects.toThrow();
+  await expect(tools.terminalWeb("file:///tmp/blocked", () => true)).rejects.toThrow();
+  expect(io.open).not.toHaveBeenCalled();
+  await tools.terminalWeb(href, () => true);
+  expect(io.open).toHaveBeenCalledWith(href);
+});

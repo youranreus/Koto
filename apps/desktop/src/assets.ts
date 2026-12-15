@@ -29,11 +29,18 @@ export async function serveAsset(
 ): Promise<Response> {
   const resource = resources.get(url);
   if (!resource || !allowsAsset(url, method)) return new Response(null, { status: 403 });
-  const body = await read(resource.file);
+  const content = await read(resource.file);
+  const html = resource.type === "text/html";
+  const nonce = crypto.randomUUID();
+  const body = html
+    ? new TextDecoder().decode(content).replace("__KOTO_STYLE_NONCE__", nonce)
+    : content;
   return new Response(body, {
     headers: {
       "Content-Type": `${resource.type}; charset=utf-8`,
-      "Content-Security-Policy": csp,
+      "Content-Security-Policy": html
+        ? csp.replace("style-src 'self'", `style-src 'self' 'nonce-${nonce}'`)
+        : csp,
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
     },

@@ -16,7 +16,7 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
       return [
         illegal,
         await window.koto.system({kind:"terminal",harness:"codex",action:"login"}).then(()=>false,()=>true),
-        Object.keys(window.koto).sort().join() === "complete,diff,files,listen,local,onSystem,readStatus,system",
+        Object.keys(window.koto).sort().join() === "complete,diff,files,listen,local,onSystem,onTerminal,readStatus,system,terminal",
         await window.koto.diff({kind:"file",action:"stage",path:"test",reviewId:"test",targetKey:"test",scope:"0".repeat(64),sessionId:"test"}).then(()=>false,()=>true),
         await window.koto.files({kind:"read",readId:"test",targetKey:"test",scope:"0".repeat(64),sessionId:"test",path:"../private"}).then(()=>false,()=>true),
         await window.koto.complete({kind:"file",targetKey:"test",projectId:"test",query:"",cwd:"/"}).then(()=>false,()=>true),

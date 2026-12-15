@@ -61,7 +61,7 @@ function localSource(target: Target, url: URL) {
     return false;
   });
 }
-function externalUrl(raw: string, target: Target, assistant = false) {
+function externalUrl(raw: string, target: Target, assistant = false, terminal = false) {
   if (!/^https?:\/\/[^/\\]/i.test(raw) || raw.includes("\\")) throw Error();
   const url = new URL(raw);
   if (url.username || url.password) throw Error();
@@ -71,7 +71,7 @@ function externalUrl(raw: string, target: Target, assistant = false) {
       /(^|\.)localhost$/.test(host) ||
       local.check(host) ||
       (host.startsWith("[") && local.check(host.slice(1, -1), "ipv6"))) &&
-    (assistant || !localSource(target, url))
+    (assistant || (terminal ? target.remote !== false : !localSource(target, url)))
   )
     throw Error();
   return url.href;
@@ -109,6 +109,16 @@ export class ExternalTools {
     }
     await this.io.open(target);
     return {};
+  }
+  async terminalWeb(raw: string, current: () => boolean) {
+    const resolve = () => {
+      const target = this.io.target();
+      if (!target?.connected || !target.sessionId || target.detail !== "ready" || !current())
+        throw Error();
+      return externalUrl(raw, target, false, true);
+    };
+    const url = resolve();
+    return this.open(url, this.browsers().browserId, () => resolve() === url);
   }
   private async file(intent: FileIntent) {
     const cwd = this.io.target()?.session?.cwd;

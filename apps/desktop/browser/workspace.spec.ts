@@ -1112,3 +1112,83 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   for (const label of ["暂存", "取消暂存", "丢弃更改…", "提交…"])
     await expect(button(label)).toHaveCount(0);
 });
+
+test("terminal drawer moves and collapses without replacing either shell", async ({ page }) => {
+  await serveWorkspace(page);
+  const violations: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") violations.push(m.text());
+  });
+  page.on("pageerror", (m) => violations.push(m.message));
+  await page.addInitScript((initial) => {
+    const calls: import("../src/terminal-access.ts").TerminalRequest[] = [];
+    const state: import("@koto/client-core").TerminalLayout = {
+      dock: "bottom",
+      collapsed: true,
+      items: [],
+    };
+    initial.terminals = state;
+    let notify: (view: View) => void;
+    let data: (frame: import("../src/terminal-access.ts").TerminalFrame) => void;
+    let command: (event: import("../src/system-types.ts").SystemEvent) => void;
+    Object.assign(window, {
+      calls,
+      shortcut: () => command({ kind: "command", command: "terminal" }),
+      koto: {
+        listen: (cb: typeof notify) => {
+          notify = cb;
+        },
+        onSystem: (cb: typeof command) => {
+          command = cb;
+        },
+        onTerminal: (cb: typeof data) => {
+          data = cb;
+          return () => {};
+        },
+        system: async () => ({}),
+        local: async () => structuredClone(initial),
+        terminal: async (r: import("../src/terminal-access.ts").TerminalRequest) => {
+          calls.push(r);
+          if (r.kind === "open" || (r.kind === "toggle" && !state.items.length)) {
+            const id = crypto.randomUUID();
+            state.items.push({ id, status: "live", cols: 80, rows: 24 });
+            state.activeId = id;
+            state.collapsed = false;
+            setTimeout(
+              () =>
+                data({
+                  ...r,
+                  id,
+                  data: new TextEncoder().encode(`hello-${state.items.length}\r\n`),
+                }),
+              60,
+            );
+          } else if (r.kind === "dock") state.dock = r.dock;
+          else if (r.kind === "toggle") state.collapsed = !state.collapsed;
+          else if (r.kind === "select") state.activeId = r.id;
+          else return;
+          notify({ ...initial, revision: ++initial.revision, terminals: structuredClone(state) });
+        },
+      },
+    });
+  }, view);
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(button("打开终端")).toBeVisible({ timeout: 2000 });
+  await page.evaluate("shortcut()");
+  await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
+  await button("新建终端").click();
+  await expect(page.locator(".xterm-rows:visible")).toContainText("hello-2");
+  await button("移至右侧").click();
+  await button("收起终端").first().click();
+  await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
+  await button("打开终端").click();
+  await button("终端 1").click();
+  await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
+  await page.keyboard.type("test");
+  await expect
+    .poll(() => page.evaluate("calls.filter(r=>r.kind==='input').map(r=>r.data).join('')"))
+    .toEqual("test");
+  expect(await page.evaluate("calls.some(r=>r.kind==='resize')")).toEqual(true);
+  expect(violations).toEqual([]);
+});

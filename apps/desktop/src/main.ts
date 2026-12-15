@@ -44,6 +44,7 @@ import { desktopMenu } from "./system-menu.ts";
 import { SystemRouter } from "./system-routing.ts";
 import type { SystemEvent } from "./system-types.ts";
 import { windowState } from "./system-window.ts";
+import { parseTerminal, terminalChannel, terminalData } from "./terminal-access.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -221,6 +222,12 @@ function localWorkspace() {
     root,
     profile,
     {
+      terminalWeb: (url, current) => tools.terminalWeb(url, current),
+      terminalData(frame) {
+        const content = main?.webContents;
+        if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
+          content.send(terminalData, frame);
+      },
       async connect(mode, action, offer, isCurrent) {
         const owner = main;
         if (!owner || owner.isDestroyed()) throw Error();
@@ -330,6 +337,18 @@ function start() {
     "koto-preview",
     (request) => workspace?.previews.serve(request) ?? new Response(null, { status: 403 }),
   );
+  ipcMain.handle(terminalChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
+    const input = parseTerminal(args);
+    const allowed = () =>
+      trusted(main?.webContents, event) &&
+      (input.kind === "resize" || input.kind === "scripts" || !!(main?.isFocused() && !panels));
+    try {
+      return await activeWorkspace().terminal(input, allowed);
+    } catch {
+      throw new StatusDenied("终端操作失败，请检查设备连接和终端权限。");
+    }
+  });
   ipcMain.handle(diffChannel, async (event, ...args: unknown[]) => {
     if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
     const input = parseDiffRequest(args);
