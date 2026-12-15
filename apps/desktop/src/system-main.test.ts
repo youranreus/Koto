@@ -104,6 +104,27 @@ test("cold launch, menu actions, IME priority, window close, warm activation and
     kind: "command",
     command: "refresh",
   });
+  const shortcuts = {
+    settings: ",",
+    newSession: "N",
+    search: "K",
+    assistant: "1",
+    kanban: "Shift+K",
+    files: "Shift+E",
+    diff: "Shift+D",
+    terminal: "J",
+    info: "I",
+    refresh: "R",
+  };
+  await sync?.(event, { ...state, activeSession: true, enabled: Object.keys(shortcuts) });
+  for (const [command, key] of Object.entries(shortcuts)) {
+    const item = items.get(command);
+    expect(item).toMatchObject({ enabled: true, accelerator: `Command+${key}` });
+    content.send.mockClear();
+    const click = item?.click as () => void;
+    click();
+    expect(content.send.mock.calls).toEqual([[systemEvent, { kind: "command", command }]]);
+  }
   await sync?.(event, { ...state, modal: true });
   expect(items.get("refresh")?.enabled).toBe(false);
   content.emit("before-input-event", {}, { isComposing: true });

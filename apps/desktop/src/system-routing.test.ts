@@ -73,3 +73,29 @@ test("moves offscreen restored windows onto the primary display after unplugging
   expect(visibleBounds(original, [primary, { ...primary, x: 1440 }])).toEqual(original);
   expect(visibleBounds(original, [primary])).toEqual({ x: 540, y: 50, width: 900, height: 620 });
 });
+
+test.each(["cold", "warm"])(
+  "%s launch routes enrollment, board and machine once after readiness",
+  (mode) => {
+    const emit = vi.fn();
+    const pair = vi.fn(async (_link: string) => {});
+    const routes = new SystemRouter(vi.fn(), emit, pair);
+    const link = "koto://enroll?hub=https%3A%2F%2Fhub.example&role=client&code=secret";
+    if (mode === "warm") routes.sync(ready);
+    for (const url of [link, "koto://kanban/task", "koto://machine/mac", `${link}&code=other`])
+      routes.open(url);
+    if (mode === "cold") {
+      expect(emit).not.toHaveBeenCalled();
+      expect(pair).not.toHaveBeenCalled();
+    }
+    routes.sync(ready);
+    routes.sync(ready);
+    expect(pair.mock.calls).toEqual([[link]]);
+    expect(emit.mock.calls).toEqual([
+      [{ kind: "kanban", taskId: "task" }],
+      [{ kind: "machine", machineId: "mac" }],
+      [expect.objectContaining({ kind: "message" })],
+    ]);
+    expect(JSON.stringify(emit.mock.calls)).not.toContain("secret");
+  },
+);

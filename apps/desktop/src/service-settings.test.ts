@@ -318,3 +318,14 @@ test("a failed desktop identity save leaves the original service data in place",
   expect(readFileSync(db, "utf8")).toBe("secret");
   expect(result.message).toContain("~/.koto/recovery-");
 });
+
+test("declining reset preserves the database and owner lock before a drain begins", async () => {
+  const { host, db, lock, drain } = running();
+  const ino = lstatSync(lock).ino;
+  host.confirm.mockReturnValueOnce(false);
+  expect(await manageSettings("reset", host)).toMatchObject({ ok: false });
+  expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
+  expect(host.unregister).not.toHaveBeenCalled();
+  expect(readFileSync(db, "utf8")).toBe("secret");
+  expect(lstatSync(lock).ino).toBe(ino);
+});

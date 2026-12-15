@@ -78,7 +78,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(input).toBeHidden();
     await button("还原工作台").click();
     await expect(input).toHaveText("尚未发送");
-    await button("项目与会话信息").click();
+    await sidebar.click();
+    await button("展开侧栏").click();
+    await expect(sidebar).toBeVisible();
+    await button("收起工作台").click();
+    await expect(input).toHaveText("尚未发送");
+    await button("展开工作台").click();
+    const infoButton = button("项目与会话信息");
+    await infoButton.click();
+    await expect(page.getByRole("dialog")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(infoButton).toBeFocused();
+    await infoButton.click();
     await expect(page.getByRole("dialog")).toContainText("/workspace/worktrees/sidebar");
     await input.click();
     await expect(page.getByRole("dialog")).toBeHidden();
@@ -480,9 +491,12 @@ test("one assistant surface handles shell commands, native task links, streaming
   ]);
 });
 
-test("Lexical accepts only current file candidates and defers to system panels and Chinese composition", async ({
-  page,
-}) => {
+for (const sendKey of ["Enter", "Meta+Enter"]) {
+  test(`Lexical accepts only current file candidates and defers to system panels and Chinese composition • ${sendKey}`, async ({
+    page,
+  }) => checkLexical(page, sendKey));
+}
+async function checkLexical(page: import("@playwright/test").Page, sendKey: string) {
   await serveWorkspace(page);
   await page.addInitScript((initial) => {
     const sent: string[] = [];
@@ -537,12 +551,13 @@ test("Lexical accepts only current file candidates and defers to system panels a
   expect(await panel(true)).toEqual([true, true]);
   await edit.press("Enter");
   expect(await panel(false)).toEqual([false, false]);
+  await expect(edit).toBeFocused();
   await edit.dispatchEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true });
   const sent = () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
   expect(await sent()).toEqual([]);
-  await edit.press("Enter");
+  await edit.press(sendKey);
   await expect.poll(sent).toEqual(["[older](src/older) "]);
-});
+}
 
 test("coding transcript preserves manual steps and routes only safe links and quotes", async ({
   page,
@@ -1233,6 +1248,8 @@ test("terminal drawer moves and collapses without replacing either shell", async
   await button("新建终端").click();
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-2");
   await button("移至右侧").click();
+  await button("移至底部").click();
+  await expect(button("移至右侧")).toBeVisible();
   await button("收起终端").first().click();
   await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
   await button("打开终端").click();
@@ -1249,6 +1266,10 @@ test("terminal drawer moves and collapses without replacing either shell", async
     .poll(() => page.evaluate("calls.filter(r=>r.kind==='input').map(r=>r.data).join('')"))
     .toEqual("test");
   expect(await page.evaluate("calls.some(r=>r.kind==='resize')")).toEqual(true);
+  await button("关闭终端").click();
+  expect(await page.evaluate("calls.filter(r=>r.kind==='close').map(r=>r.id)")).toEqual([
+    await page.evaluate("calls.filter(r=>r.kind==='select').at(-1).id"),
+  ]);
   expect(violations).toEqual([]);
 });
 
