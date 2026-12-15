@@ -1,4 +1,16 @@
+import type { GitFileScope } from "@koto/protocol";
 import { type FileLocation, workspacePath } from "./file-access.ts";
+
+type Marker = { path: string; scope: GitFileScope; version: string };
+export interface ReviewState {
+  scope: GitFileScope;
+  split: boolean;
+  pendingOnly: boolean;
+  path?: string;
+  y?: number;
+  version?: string;
+  reviewed: Marker[];
+}
 
 export interface FileTab {
   id: string;
@@ -67,7 +79,7 @@ export interface WorkspaceLayout {
   pinned: readonly string[];
   selected: string | null;
   previousReviews?: NonNullable<WorkspaceLayout["review"]>[];
-  review?: { baseRef: string; branch: string; state: import("./diff-review.tsx").ReviewState };
+  review?: { baseRef: string; branch: string; state: ReviewState };
   files?: readonly FileTab[];
 }
 

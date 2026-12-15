@@ -29,7 +29,7 @@ export function DiffPanel({
   const [current, setCurrent] = useState<Snapshot>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [confirmation, confirm] = useState<{ path: string; untracked: boolean } | "commit">();
+  const [confirmation, confirm] = useState<Snapshot["summary"]["files"][number] | "commit">();
   const [message, setMessage] = useState("");
   const [stageAll, setStageAll] = useState(false);
   const [push, setPush] = useState(false);
@@ -214,13 +214,9 @@ export function DiffPanel({
                       })}
                     {file.unstaged &&
                       action("暂存", { kind: "file", reviewId, path: file.path, action: "stage" })}
-                    {file.unstaged && !file.submodule && (
-                      <Button
-                        size="sm"
-                        variant="quiet"
-                        onClick={() => confirm({ path: file.path, untracked: file.untracked })}
-                      >
-                        丢弃…
+                    {(file.unstaged || file.staged) && !file.submodule && (
+                      <Button size="sm" variant="quiet" onClick={() => confirm(file)}>
+                        丢弃更改…
                       </Button>
                     )}
                   </>
@@ -239,11 +235,7 @@ export function DiffPanel({
         >
           <Dialog.Content className={styles.dialog} dismissOnOutside={false}>
             <Dialog.Title>
-              {confirmation === "commit"
-                ? "确认提交"
-                : confirmation.untracked
-                  ? "删除未跟踪的文件？"
-                  : "丢弃未暂存的变更？"}
+              {confirmation === "commit" ? "确认提交" : "丢弃此文件的全部更改？"}
             </Dialog.Title>
             <Dialog.Description>
               {branch || "未选择分支"} · {summary.cwd}
@@ -276,8 +268,16 @@ export function DiffPanel({
               </>
             ) : (
               <p>
-                {confirmation.path} ·{" "}
-                {confirmation.untracked ? "文件将被永久删除。" : "将恢复到暂存区的版本。"}
+                <bdi>{confirmation.path}</bdi> · 将丢弃此文件已暂存和未暂存的全部更改。
+                {confirmation.previousPath ? (
+                  <>
+                    将移除新路径并恢复原路径 <bdi>{confirmation.previousPath}</bdi>。
+                  </>
+                ) : confirmation.untracked || confirmation.status === "added" ? (
+                  "文件将被永久删除。"
+                ) : (
+                  "文件将恢复到上次提交的版本。"
+                )}
                 此操作无法撤销。
               </p>
             )}

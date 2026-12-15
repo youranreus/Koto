@@ -22,18 +22,11 @@ import {
   useState,
 } from "react";
 import styles from "./diff-review.module.css";
+import type { ReviewState } from "./layout.ts";
 
 type Quote = (path: string, first: number, last: number, text: string) => void;
-type Marker = { path: string; scope: GitFileScope; version: string };
-export interface ReviewState {
-  scope: GitFileScope;
-  split: boolean;
-  pendingOnly: boolean;
-  path?: string;
-  y?: number;
-  version?: string;
-  reviewed: Marker[];
-}
+
+export type { ReviewState } from "./layout.ts";
 export interface DiffReviewProps {
   summary: SessionDiffSummaryResult;
   load: (
@@ -82,7 +75,6 @@ function counts(files: FileDiffMetadata[]) {
 
 type Line = { line: number; side: "additions" | "deletions" };
 function findLine(file: FileDiffMetadata, query: string, number: boolean, after?: Line) {
-  let first: Line | undefined;
   let advance = !after;
   for (const side of ["additions", "deletions"] as const) {
     const old = side === "deletions";
@@ -95,12 +87,12 @@ function findLine(file: FileDiffMetadata, query: string, number: boolean, after?
         const line = start + n;
         if (number ? line !== Number(query) : !lines[index + n]?.includes(query)) continue;
         if (advance) return { line, side };
-        first ??= { line, side };
+
         if (after?.side === side && after.line === line) advance = true;
       }
     }
   }
-  return first;
+  return undefined;
 }
 
 function point(event: PointerEvent) {
@@ -117,13 +109,19 @@ function point(event: PointerEvent) {
   return { line: Number(line.dataset.line), side, x: event.clientX };
 }
 
+type Match = { file: FileDiffMetadata; query: string; result: Line };
+type Search = (file: FileDiffMetadata, query: string, after?: Line) => void;
 function PatchBody({
+  match,
+  search,
   file,
   split,
   onQuote,
   path,
   previousPath,
 }: {
+  match?: Match | undefined;
+  search?: Search;
   file: FileDiffMetadata;
   split: boolean;
   onQuote?: Quote | undefined;
@@ -137,17 +135,21 @@ function PatchBody({
   const last = useRef<{ query: string; result: Line } | null>(null);
   const [missing, report] = useState(false);
   function jump(query: string, number: boolean) {
+    const after = !number && last.current?.query === query ? last.current.result : undefined;
+    if (search && query && !number) {
+      report(false);
+      search(file, query, after);
+      return;
+    }
+    reveal(
+      query,
+      query ? (findLine(file, query, number, after) ?? findLine(file, query, number)) : undefined,
+    );
+  }
+  function reveal(query: string, result?: Line) {
     const target = rendered.current;
     const viewport = view?.getRoot();
     if (!target || !view || !(viewport instanceof HTMLElement)) return;
-    const result =
-      query &&
-      findLine(
-        file,
-        query,
-        number,
-        !number && last.current?.query === query ? last.current.result : undefined,
-      );
     const pos = result && target.instance.getLinePosition(result.line, result.side);
     report(!pos);
     if (!result || !pos) return;
@@ -159,6 +161,12 @@ function PatchBody({
       top: view.getOffsetInScrollContainer(target.host) + pos.top - viewport.clientHeight / 2,
     });
   }
+  const focusMatch = useEffectEvent((hit: Match) => reveal(hit.query, hit.result));
+  useEffect(() => {
+    if (!match || match.file !== file) return;
+    const frame = requestAnimationFrame(() => focusMatch(match));
+    return () => cancelAnimationFrame(frame);
+  }, [match, file]);
   const options = useMemo(
     () => ({
       diffStyle: split ? ("split" as const) : ("unified" as const),
@@ -270,6 +278,7 @@ export function InlineDiff({
   return (
     <details open={open} className={styles.inline} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
+        {path && <FileIcon path={path} />}
         {path ?? "变更审阅"} <Stats {...counts(files)} />
       </summary>
       {open && (
@@ -283,7 +292,7 @@ export function InlineDiff({
                       {file.name}
                     </div>
                   )}
-                  <PatchBody file={file} split={false} onQuote={onQuote} path={path} />
+                  <PatchBody file={file} split={false} onQuote={onQuote} />
                 </div>
               ))
             : "无文本差异"}
@@ -297,7 +306,16 @@ interface Loaded {
   binary: boolean;
   files: FileDiffMetadata[];
 }
+interface ReviewEntry {
+  element: HTMLElement;
+  context: boolean;
+  read: () => Promise<Loaded>;
+  reveal: (match: Match, data: Loaded) => void;
+}
+type Entries = Map<string, ReviewEntry>;
 function Change({
+  entries,
+  search,
   file,
   review,
   scope,
@@ -306,6 +324,8 @@ function Change({
   toggle,
   readyForScroll,
 }: {
+  entries: Entries;
+  search: Search;
   file: GitDiffFileSummary;
   review: DiffReviewProps;
   scope: GitFileScope;
@@ -316,7 +336,9 @@ function Change({
 }) {
   const [folded, fold] = useState(false);
   const [context, expand] = useState(false);
-  const [loaded, show] = useState<Loaded | "error">();
+  const [match, focus] = useState<Match>();
+  const [cache, setCache] = useState(new Map<boolean, Loaded | "error">());
+  const loaded = cache.get(context);
   const section = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = section.current;
@@ -328,38 +350,66 @@ function Change({
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  const load = useEffectEvent(review.load);
   const hash = fileHash(file, scope);
   const session = review.summary.sessionId;
   const path = file.path;
+  useLayoutEffect(() => {
+    const element = section.current;
+    if (!element) return;
+    async function readPatch(): Promise<Loaded> {
+      const result = await review.load(path, scope, context);
+      if (
+        result.truncated ||
+        result.path !== path ||
+        result.diffHash !== hash ||
+        result.scope !== scope ||
+        result.sessionId !== session
+      )
+        throw Error();
+      if (context && !result.isBinary && result.contextPatch === undefined) throw Error();
+      const patch = context ? (result.contextPatch ?? "") : result.patch;
+      const files = result.isBinary ? [] : parse(patch);
+      if (!result.isBinary && patch.includes("\n@@ ") && !files.some((f) => f.hunks.length))
+        throw Error();
+      return { binary: result.isBinary, files };
+    }
+    const entry: ReviewEntry = {
+      element,
+      context,
+      async read() {
+        if (loaded === "error") throw Error();
+        return loaded ?? readPatch();
+      },
+      reveal(hit, data) {
+        setCache((previous) => new Map(previous).set(context, data));
+        fold(false);
+        focus(hit);
+        element.scrollIntoView({ block: "start" });
+      },
+    };
+    entries.set(path, entry);
+    return () => {
+      entries.delete(path);
+    };
+  }, [entries, review.load, context, loaded, path, hash, scope, session]);
   useEffect(() => {
     if (!section.current || folded || loaded) return;
     let active = true;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
+      (events) => {
+        if (!events.some((e) => e.isIntersecting)) return;
         observer.disconnect();
-        void load(path, scope, context)
-          .then((result) => {
-            if (!active) return;
-            if (
-              result.truncated ||
-              result.path !== path ||
-              result.diffHash !== hash ||
-              result.scope !== scope ||
-              result.sessionId !== session
-            )
-              throw Error();
-            if (context && !result.isBinary && result.contextPatch === undefined) throw Error();
-            const patch = context ? (result.contextPatch ?? "") : result.patch;
-            const files = result.isBinary ? [] : parse(patch);
-            if (!result.isBinary && patch.includes("\n@@ ") && !files.some((f) => f.hunks.length))
-              throw Error();
-            show({ binary: result.isBinary, files });
-          })
-          .catch(() => {
-            if (active) show("error");
-          });
+        void entries
+          .get(path)
+          ?.read()
+          .then(
+            (data) => {
+              if (active) setCache((previous) => new Map(previous).set(context, data));
+            },
+            () => {
+              if (active) setCache((previous) => new Map(previous).set(context, "error"));
+            },
+          );
       },
       { rootMargin: "320px 0px" },
     );
@@ -368,7 +418,7 @@ function Change({
       active = false;
       observer.disconnect();
     };
-  }, [folded, loaded, path, scope, hash, session, context]);
+  }, [folded, loaded, path, entries, context]);
   const ready = !!loaded && loaded !== "error";
   useLayoutEffect(() => {
     if (ready) readyForScroll(path);
@@ -399,7 +449,7 @@ function Change({
             variant="quiet"
             aria-pressed={context}
             onClick={() => {
-              show(undefined);
+              focus(undefined);
               expand(!context);
             }}
           >
@@ -435,7 +485,9 @@ function Change({
             <Button
               size="sm"
               onClick={() => {
-                show(undefined);
+                const next = new Map(cache);
+                next.delete(context);
+                setCache(next);
               }}
             >
               重试
@@ -450,9 +502,11 @@ function Change({
         ) : (
           loaded.files.map((part) => (
             <PatchBody
-              key={part.name}
+              key={JSON.stringify([context, part.name])}
+              match={match}
+              search={search}
               path={path}
-              previousPath={file.previousPath}
+              previousPath={scope === "unstaged" && file.staged ? path : file.previousPath}
               file={part}
               split={split}
               onQuote={review.onQuote}
@@ -501,6 +555,7 @@ function tree(
       {[...folders].map(([name, entries]) => (
         <details key={name} open>
           <summary>
+            <Icon name="folder" size="sm" />
             <span>{name}</span>
           </summary>
           <div>{tree(entries, current, reviewed, jump, `${prefix}${name}/`)}</div>
@@ -516,8 +571,31 @@ export function DiffReview(props: DiffReviewProps) {
   const { summary } = props;
   const [state, setState] = useState(props.state ?? initial);
   const scope = summary.baseRef ? "all" : state.scope;
-  const files = summary.files.filter((f) => scope === "all" || f[scope]);
-  const versions = new Map(summary.files.map((f) => [f.path, f]));
+  const files = useMemo(
+    () => summary.files.filter((f) => scope === "all" || f[scope]),
+    [summary.files, scope],
+  );
+  const versions = useMemo(() => new Map(summary.files.map((f) => [f.path, f])), [summary.files]);
+  const entries = useMemo<Entries>(() => new Map(), []);
+  const searchToken = useRef(0);
+  const [notice, notify] = useState("");
+  const searchScope = JSON.stringify([
+    summary.sessionId,
+    summary.cwd,
+    scope,
+    summary.diffHash,
+    summary.branch,
+    summary.baseRef,
+    state.pendingOnly,
+  ]);
+  const activeScope = useRef(searchScope);
+  useLayoutEffect(() => {
+    activeScope.current = searchScope;
+    notify("");
+    return () => {
+      searchToken.current++;
+    };
+  }, [searchScope]);
   const markers = state.reviewed.filter((m) => {
     const f = versions.get(m.path);
     return f && m.version !== "unavailable" && fileHash(f, m.scope) === m.version;
@@ -527,7 +605,47 @@ export function DiffReview(props: DiffReviewProps) {
   const root = useRef<HTMLDivElement>(null);
   const restore = useRef(props.state);
   function section(path: string) {
-    return root.current?.querySelector<HTMLElement>(`section[data-path="${CSS.escape(path)}"]`);
+    return entries.get(path)?.element;
+  }
+  async function search(path: string, source: FileDiffMetadata, query: string, after?: Line) {
+    const token = ++searchToken.current;
+    notify("正在查找…");
+    const start = visible.findIndex((file) => file.path === path);
+    let incomplete = false;
+    for (let n = 0; n <= visible.length; n++) {
+      const current = visible[(start + n) % visible.length];
+      const entry = current && entries.get(current.path);
+      if (!entry) {
+        notify("");
+        return;
+      }
+      const data = await entry.read().catch(() => undefined);
+      if (token !== searchToken.current || activeScope.current !== searchScope) return;
+      if (entries.get(current.path)?.context !== entry.context) {
+        notify("");
+        return;
+      }
+      if (!data) {
+        incomplete = true;
+        continue;
+      }
+      const index = data.files.indexOf(source);
+      const parts =
+        n === 0
+          ? data.files.slice(index)
+          : n === visible.length
+            ? data.files.slice(0, index + 1)
+            : data.files;
+      for (const part of parts) {
+        const result = findLine(part, query, false, n === 0 && part === source ? after : undefined);
+        if (result) {
+          notify("");
+          entry.reveal({ file: part, query, result }, data);
+          return;
+        }
+      }
+    }
+    notify(incomplete ? "部分文件未能加载，其余文件中未找到。" : "未找到");
   }
   function readyForScroll(path: string) {
     const saved = restore.current;
@@ -594,6 +712,7 @@ export function DiffReview(props: DiffReviewProps) {
             ))}
           </ChoiceGroup.Root>
         )}
+        {notice && <span role="status">{notice}</span>}
         <Button size="sm" onClick={() => change({ split: !state.split })}>
           {state.split ? "单栏" : "双栏"}
         </Button>
@@ -613,7 +732,7 @@ export function DiffReview(props: DiffReviewProps) {
       </div>
       <div
         className={styles.body}
-        onScrollCapture={(e) => {
+        onScrollEndCapture={(e) => {
           const viewport = e.target;
           if (
             !(viewport instanceof HTMLElement) ||
@@ -621,16 +740,23 @@ export function DiffReview(props: DiffReviewProps) {
           )
             return;
           const top = viewport.getBoundingClientRect().top;
-          for (const element of viewport.querySelectorAll<HTMLElement>("section[data-path]")) {
-            const rect = element.getBoundingClientRect();
-            if (rect.bottom <= top) continue;
-            const path = element.dataset.path;
-            const f = path && versions.get(path);
-            const version = f && fileHash(f, scope);
-            if (path && version)
-              change({ path, version, y: Math.max(0, Math.round(top - rect.top)) });
-            break;
+          let low = 0,
+            high = visible.length;
+          while (low < high) {
+            const mid = (low + high) >>> 1;
+            const file = visible[mid];
+            const element = file && section(file.path);
+            if (!element) return;
+            if (element.getBoundingClientRect().bottom <= top) low = mid + 1;
+            else high = mid;
           }
+          const file = visible[low];
+          const rect = file && section(file.path)?.getBoundingClientRect();
+          const version = file && fileHash(file, scope);
+          if (!file || !rect || !version) return;
+          const y = Math.max(0, Math.round(top - rect.top));
+          if (state.path !== file.path || state.version !== version || state.y !== y)
+            change({ path: file.path, version, y });
         }}
       >
         <nav aria-label="变更树" className={styles.tree}>
@@ -643,12 +769,15 @@ export function DiffReview(props: DiffReviewProps) {
               key={JSON.stringify([
                 summary.sessionId,
                 summary.cwd,
+                summary.branch,
                 summary.baseRef,
                 scope,
                 file.path,
                 fileHash(file, scope),
               ])}
               file={file}
+              entries={entries}
+              search={(source, query, after) => void search(file.path, source, query, after)}
               review={props}
               readyForScroll={readyForScroll}
               scope={scope}

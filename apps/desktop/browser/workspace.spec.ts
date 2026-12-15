@@ -1080,12 +1080,13 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   await page.getByLabel("比较分支").click();
   await page.getByRole("option", { name: "工作区" }).click();
   await expect(page.getByText("已审阅 1/1")).toBeVisible();
-  await button("丢弃…").click();
+  await button("丢弃更改…").click();
   await expect(page.getByRole("dialog")).toContainText("main.ts");
+  await expect(page.getByRole("dialog")).toContainText("已暂存和未暂存");
   await button("取消").click();
   const write = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("write") ?? "null"));
   expect(await write()).toBeNull();
-  await button("丢弃…").click();
+  await button("丢弃更改…").click();
   await button("确认丢弃").click();
   expect(await write()).toMatchObject({ path: "main.ts", action: "discard", confirmed: true });
   await button("提交…").click();

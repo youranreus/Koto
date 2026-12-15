@@ -2,6 +2,7 @@ import {
   Button,
   ChoiceGroup,
   ComposerEditor,
+  FileIcon,
   Transcript as ReadingLane,
   TextArea,
 } from "@koto/design";
@@ -756,6 +757,7 @@ function EventPatch({
           }
         }}
       >
+        <FileIcon path={path} />
         {path}
       </Button>
       {patch === "" && <span role="status">无法读取此版本的文本变更。</span>}
@@ -833,12 +835,16 @@ function Transcript({
                       onQuote={quote}
                     />
                   ) : (
-                    <div key={path}>{path}</div>
+                    <div key={path}>
+                      <FileIcon path={path} />
+                      {path}
+                    </div>
                   );
                 })}
+                {!row.diffHash && <p>本轮仅记录了变更摘要。当前工作区的更改可能来自其他轮次。</p>}
                 {onReview && (
                   <Button size="sm" onClick={onReview}>
-                    查看当前变更
+                    查看工作区变更
                   </Button>
                 )}
               </details>

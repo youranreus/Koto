@@ -89,6 +89,7 @@ test("tree navigation, folding and filtering preserve the other file when one fa
   page,
 }) => {
   const tree = page.getByRole("navigation", { name: "变更树" });
+  await expect(tree.locator("summary svg")).toBeVisible();
   await tree.locator("summary").getByText("src").click();
   await expect(tree.getByText("a.txt")).toBeHidden();
   await tree.locator("summary").getByText("src").click();
@@ -99,4 +100,44 @@ test("tree navigation, folding and filtering preserve the other file when one fa
   await page.getByText("只看未审阅").click();
   await expect(tree.getByText("a.txt")).toHaveCount(0);
   await expect(page.getByText("此文件的变更未能加载。")).toBeVisible();
+});
+test("quotes the original file inline and the index path after a staged rename", async ({
+  page,
+}) => {
+  const inline = page.locator("details").first();
+  await inline.locator("summary").click();
+  for (const [container, path] of [
+    [inline, "src/old.txt"],
+    [page.locator('section[data-path="src/a.txt"]'), "src/a.txt"],
+  ] as const) {
+    if (path === "src/a.txt") await page.getByText("未暂存", { exact: true }).click();
+    await container.getByLabel("查找变更").fill("before");
+    await container.getByLabel("查找变更").press("Enter");
+    await container.getByRole("button", { name: "引用追问" }).click({ timeout: 2500 });
+    await expect(page.locator("output")).toHaveText(JSON.stringify([path, 1, 1, "before"]), {
+      timeout: 2000,
+    });
+  }
+});
+test("search reaches the next file across a failed transfer", async ({ page }) => {
+  await page.goto("https://review.invalid/#search");
+  await page.reload();
+  const query = page.locator('section[data-path="src/a.txt"]').getByLabel("查找变更");
+  await query.fill("b-only");
+  await query.press("Enter");
+  const section = page.locator('section[data-path="src/b.txt"]');
+  await section.getByRole("button", { name: "引用追问" }).click({ timeout: 2000 });
+  await expect(page.locator("output")).toHaveText(JSON.stringify(["src/b.txt", 1, 1, "b-only"]));
+});
+test("context toggles reuse the current version only", async ({ page }) => {
+  const section = page.locator('section[data-path="src/a.txt"]');
+  for (const name of ["展开上下文", "收起上下文", "展开上下文"]) {
+    await section.getByRole("button", { name }).click();
+  }
+  await expect(section.getByText("context", { exact: true })).toBeVisible();
+  const count = () => page.evaluate(() => sessionStorage.getItem("src/a.txtalltrue"));
+  expect(await count()).toEqual("1");
+  await page.getByText("更新文件").click();
+  await section.getByRole("button", { name: "展开上下文" }).click();
+  await expect.poll(count).toEqual("2");
 });

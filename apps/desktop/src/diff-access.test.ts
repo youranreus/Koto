@@ -153,3 +153,35 @@ test.each([
   ).rejects.toThrow();
   expect(client.fileAction).not.toHaveBeenCalled();
 });
+test("a confirmed whole-file discard also covers staged-only changes", async () => {
+  const review = new ReviewSession();
+  const client = {
+    summary: async () => ({
+      workspaceVersion: "w",
+      isGitRepository: true,
+      files: [{ path: "staged.txt", staged: true, unstaged: false, actionVersion: "v" }],
+    }),
+    fileAction: vi.fn(),
+  } as unknown as WorkspaceDiff;
+  const snapshot = await review.request(
+    { ...target, kind: "summary" },
+    () => client,
+    () => true,
+  );
+  if (snapshot.kind !== "summary") throw Error();
+  await review.request(
+    {
+      ...target,
+      kind: "file",
+      reviewId: snapshot.reviewId,
+      path: "staged.txt",
+      action: "discard",
+      confirmed: true,
+    },
+    () => client,
+    () => true,
+  );
+  expect(client.fileAction).toHaveBeenCalledWith(snapshot.summary, "staged.txt", "discard", {
+    confirmDiscard: true,
+  });
+});

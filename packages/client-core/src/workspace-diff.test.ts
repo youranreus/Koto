@@ -1,0 +1,92 @@
+import { expect, test } from "vitest";
+import { workspaceDiff } from "./workspace-diff.ts";
+
+function fixture(cwd = "/repo", reported = cwd) {
+  const calls: Record<string, unknown>[] = [];
+  const generatedAt = "2026-12-15T12:00:00Z";
+  const session = { sessionId: "s", cwd };
+  const client = workspaceDiff(
+    {
+      async request(method, params) {
+        if (method === "session.diff.summary")
+          return {
+            ...session,
+            cwd: reported,
+            isGitRepository: true,
+            branch: "main",
+            workspaceVersion: "w",
+            diffHash: "h",
+            generatedAt,
+            totalAdditions: 1,
+            totalDeletions: 1,
+            stagedCount: 1,
+            unstagedCount: 1,
+            files: [
+              {
+                path: "file",
+                status: "modified",
+                staged: true,
+                unstaged: true,
+                untracked: false,
+                additions: 1,
+                deletions: 1,
+                diffHash: "a",
+                stagedHash: "a",
+              },
+            ],
+          };
+        calls.push(params);
+        return {
+          ...params,
+          transferId: "t",
+          byteLength: 1,
+          data: params.fullContext ? "Yg==" : "YQ==",
+          generatedAt,
+          isBinary: false,
+        };
+      },
+    },
+    session,
+    () => {},
+  );
+  return { client, calls };
+}
+test("expansion downloads just context and reuses only complete patches in the same review", async () => {
+  const { client, calls } = fixture();
+  const review = await client.summary();
+  await client.patch(review, "file", "all");
+  const expanded = await client.patch(review, "file", "all", { includeContext: true });
+  expect(expanded).toMatchObject({ patch: "a", contextPatch: "b" });
+  await client.patch(review, "file", "all", { includeContext: true });
+  expect(calls.map((c) => c.fullContext)).toEqual([false, true]);
+  await client.patch(review, "file", "staged");
+  await client.patch({ ...review, branch: "other" }, "file", "all");
+  await client.patch(
+    { ...review, files: review.files.map((f) => ({ ...f, diffHash: "changed" })) },
+    "file",
+    "all",
+  );
+  expect(calls).toHaveLength(5);
+});
+test("uses the exact canonical path returned for a macOS system alias, never a sibling", async () => {
+  const { client, calls } = fixture("/tmp/project", "/private/tmp/project");
+  const summary = await client.summary();
+  await client.patch(summary, "file", "all");
+  expect(calls[0]?.cwd).toBe("/private/tmp/project");
+  await expect(fixture("/tmp/project", "/private/tmp/project2").client.summary()).rejects.toThrow(
+    "wrong_workspace",
+  );
+});
+test("revocation during a cache hit prevents a stale result, and placeholders cannot authorize writes", async () => {
+  const { client, calls } = fixture();
+  const review = await client.summary();
+  await client.patch(review, "file", "all");
+  const controller = new AbortController();
+  const pending = client.patch(review, "file", "all", { signal: controller.signal });
+  controller.abort();
+  await expect(pending).rejects.toThrow();
+  await expect(
+    client.fileAction({ ...review, workspaceVersion: "unavailable" }, "file", "stage"),
+  ).rejects.toThrow("missing_version");
+  expect(calls).toHaveLength(1);
+});

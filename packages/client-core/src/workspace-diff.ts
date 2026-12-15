@@ -42,14 +42,26 @@ export function workspaceDiff(
   assertCurrent: () => void,
 ): WorkspaceDiff {
   const { sessionId, cwd } = session;
+  // One cache per route-bound review. Only publish complete, validated transfers.
+  type Patch = Pick<SessionDiffPatchResult, "patch" | "isBinary" | "byteLength" | "generatedAt">;
+  const cache = new Map<string, Patch>();
+  let cachedBytes = 0;
+  // A remote Machine resolves macOS system aliases on its own filesystem.
+  const canonical = cwd.replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1");
   function verify(review: Summary) {
     assertCurrent();
-    if (review.sessionId !== sessionId || review.cwd !== cwd) throw Error("wrong_workspace");
+    if (review.sessionId !== sessionId || (review.cwd !== cwd && review.cwd !== canonical))
+      throw Error("wrong_workspace");
     return review;
   }
   function writable(review: Summary) {
     verify(review);
-    if (review.baseRef || !review.isGitRepository || !review.workspaceVersion)
+    if (
+      review.baseRef ||
+      !review.isGitRepository ||
+      !review.workspaceVersion ||
+      review.workspaceVersion === "unavailable"
+    )
       throw Error("missing_version");
     return review.workspaceVersion;
   }
@@ -122,7 +134,7 @@ export function workspaceDiff(
       return result;
     },
     async patch(review, path, scope, options = {}) {
-      const { baseRef, files } = verify(review);
+      const { cwd, baseRef, files } = verify(review);
       const file = files.find((f) => f.path === path);
       const diffHash =
         scope === "all"
@@ -134,6 +146,25 @@ export function workspaceDiff(
         throw Error("missing_version");
       const selected = { sessionId, cwd, path, scope, diffHash, ...(baseRef ? { baseRef } : {}) };
       async function read(fullContext: boolean) {
+        assertCurrent();
+        options.signal?.throwIfAborted();
+        const key = JSON.stringify([selected, review.branch, fullContext]);
+        const hit = cache.get(key);
+        if (hit) return hit;
+        const patch = await transfer(fullContext);
+        if (!cache.has(key)) {
+          cache.set(key, patch);
+          cachedBytes += patch.byteLength;
+          while (cachedBytes > 32 * 1024 * 1024 || cache.size > 64) {
+            const oldest = cache.entries().next().value;
+            if (!oldest) break;
+            cache.delete(oldest[0]);
+            cachedBytes -= oldest[1].byteLength;
+          }
+        }
+        return patch;
+      }
+      async function transfer(fullContext: boolean) {
         const bytes: Buffer[] = [];
         let transferId: string | undefined;
         let size: number | undefined;
@@ -185,6 +216,8 @@ export function workspaceDiff(
       }
       const result = await read(false);
       const context = options.includeContext && !result.isBinary ? await read(true) : undefined;
+      assertCurrent();
+      options.signal?.throwIfAborted();
       return {
         sessionId,
         path,

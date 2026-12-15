@@ -36,12 +36,16 @@ function App() {
     stagedCount: 1,
     unstagedCount: 1,
     generatedAt: "2026-12-15T12:00:00Z",
-    files: ["src/a.txt", "bad"].map((path, n) => ({
+    files: (location.hash === "#search"
+      ? ["src/a.txt", "bad", "src/b.txt"]
+      : ["src/a.txt", "bad"]
+    ).map((path, n) => ({
       path,
       status: "modified",
       additions: 2,
       deletions: 1,
-      unstaged: n === 1,
+      unstaged: n === 0,
+      previousPath: "src/old.txt",
       staged: n === 0,
       untracked: false,
       diffHash: String(revision),
@@ -51,7 +55,16 @@ function App() {
   };
   return (
     <>
-      <InlineDiff patch={patch} />
+      <InlineDiff
+        path="src/a.txt"
+        patch={patch
+          .replaceAll("a/src/a.txt", "a/src/old.txt")
+          .replace(
+            "--- a/",
+            "similarity index 75%\nrename from src/old.txt\nrename to src/a.txt\n--- a/",
+          )}
+        onQuote={(...args) => setQuote(JSON.stringify(args))}
+      />
       <button type="button" onClick={() => update(revision + 1)}>
         更新文件
       </button>
@@ -68,7 +81,14 @@ function App() {
           onQuote={(p, s, e, t) => setQuote(JSON.stringify([p, s, e, t]))}
           load={async (path, scope, context) => {
             if (path === "bad") throw Error("offline");
-            const current = location.hash === "#large" ? longPatch() : patch;
+            const name = path + scope + context;
+            sessionStorage.setItem(name, String(Number(sessionStorage.getItem(name)) + 1));
+            const current =
+              location.hash === "#large"
+                ? longPatch()
+                : path === "src/b.txt"
+                  ? patch.replace("after", "b-only")
+                  : patch;
             return {
               sessionId: summary.sessionId,
               path,
@@ -77,7 +97,7 @@ function App() {
               ...(context
                 ? { contextPatch: current.replace("@@ -1 +1,2 @@", "@@ -1,2 +1,3 @@\n context") }
                 : {}),
-              diffHash: scope === "all" ? summary.diffHash : "S",
+              diffHash: scope === "all" ? summary.diffHash : scope === "staged" ? "S" : "U",
               byteLength: current.length,
               truncated: false,
               isBinary: false,

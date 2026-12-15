@@ -86,8 +86,10 @@ export class ReviewSession {
       if (
         !file?.actionVersion ||
         file.actionVersion === "unavailable" ||
-        (input.action === "unstage" ? !file.staged : !file.unstaged) ||
-        (input.action === "discard" && file.submodule)
+        (input.action === "unstage" && !file.staged) ||
+        (input.action === "stage" && !file.unstaged) ||
+        (input.action === "discard" &&
+          (!input.confirmed || file.submodule || (!file.staged && !file.unstaged)))
       )
         throw Error("无法操作此文件");
     }
