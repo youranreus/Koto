@@ -60,7 +60,12 @@ function emptyClient() {
   });
 }
 
+export function applicationLocation(executable: string) {
+  return executable.replace(/(\.app)\/Contents\/MacOS\/[^/]+$/, "$1");
+}
+
 export class DesktopWorkspace {
+  private readonly installationPath = applicationLocation(process.execPath);
   private readonly layouts: LayoutStore;
   private readonly root: string;
   private readonly profile: DesktopProfile;
@@ -275,6 +280,7 @@ export class DesktopWorkspace {
       terminals,
       backgroundTerminals,
       revision: ++this.revision,
+      installationPath: this.installationPath,
       editor: this.profile.current.editor ?? "vscode",
       needsSetup: !this.profile.current.setupComplete,
       mode: this.mode,

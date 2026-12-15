@@ -34,7 +34,6 @@ type Link = "installed" | "absent" | "conflict";
 export type ServiceReport = {
   ok: boolean;
   message: string;
-  installationPath?: string;
   link?: Link;
   registration?: Registration;
   login?: boolean;
@@ -48,7 +47,6 @@ export type ServiceAction =
   | "cancelDrain";
 type Installation = "verified" | "wrong-install" | "invalid-signature";
 interface Host {
-  executable: string;
   home: string;
   payload: string;
   current(): boolean;
@@ -121,8 +119,7 @@ export async function manageSettings(
     } catch {
       // An unsafe bin directory should not prevent management of the service.
     }
-    const installationPath = host.executable.replace(/(\.app)\/Contents\/MacOS\/[^/]+$/, "$1");
-    const report = { registration, login: registration === "enabled", link, installationPath };
+    const report = { registration, login: registration === "enabled", link };
     const install = await host.installation();
     if (!host.current()) return cancelled;
     if (install === "wrong-install")
@@ -451,7 +448,6 @@ export async function serviceAction(
     return await manageSettings(
       action,
       {
-        executable: process.execPath,
         home: userInfo().homedir,
         payload,
         current: () => !parent.isDestroyed() && current(),

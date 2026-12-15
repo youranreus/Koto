@@ -6,7 +6,7 @@ import type { HubClient, HubCredentials, LocalConnection } from "@koto/client-co
 import { expect, test, vi } from "vitest";
 import { parseIntent } from "./access.ts";
 import { DesktopProfile } from "./profile.ts";
-import { DesktopWorkspace } from "./workspace.ts";
+import { applicationLocation, DesktopWorkspace } from "./workspace.ts";
 
 const auth: HubCredentials = {
   deviceId: "client",
@@ -44,6 +44,12 @@ function services() {
     ),
   };
 }
+test.each(["/Applications/KotoMac.app", "/tmp/隔离/KotoMac.app"])(
+  "reports the running bundle at %s",
+  (path) => {
+    expect(applicationLocation(`${path}/Contents/MacOS/KotoMac`)).toBe(path);
+  },
+);
 test("remote-only mode cannot activate the local service or let stale targets issue writes", async ({
   onTestFinished,
 }) => {
@@ -55,6 +61,7 @@ test("remote-only mode cannot activate the local service or let stale targets is
   expect(io.connect).not.toHaveBeenCalled();
   const mode = await app.run({ kind: "mode", mode: "remote", targetKey: first.targetKey ?? "" });
   expect(mode.mode).toBe("remote");
+  expect(mode.installationPath).toBe(process.execPath);
   expect(mode.targetKey).not.toBe(first.targetKey);
   await expect(app.run({ kind: "enable", targetKey: first.targetKey ?? "" })).rejects.toThrow();
   for (const kind of ["enable", "takeover", "pick"] as const) {

@@ -357,6 +357,11 @@ export function Settings({
                         重新打开
                       </Button>
                     </div>
+                    {view.installationPath && (
+                      <p>
+                        安装位置 · <bdi>{view.installationPath}</bdi>
+                      </p>
+                    )}
                     <EditorPreference {...props} />
                     <BrowserPreference bridge={props.bridge} />
                   </section>

@@ -1377,7 +1377,12 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
       violations.push(event.effectiveDirective);
     });
     Object.assign(window, { violations });
-    let initial = { ...value, needsSetup: true, assistantName: "小助" };
+    let initial = {
+      ...value,
+      needsSetup: true,
+      assistantName: "小助",
+      installationPath: "/Applications/KotoMac.app",
+    };
     let assistant = {
       displayName: "小助",
       model: "model",
@@ -1447,6 +1452,7 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
     "项目",
     "Hub 与多机",
   ]);
+  await expect(dialog).toContainText("安装位置 · /Applications/KotoMac.app");
   await click("重新打开");
   await click("跳过");
   await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -1542,7 +1548,6 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
               if (input.action === "cancelDrain") stop();
               return {
                 service: {
-                  installationPath: "/tmp/隔离/KotoMac.app",
                   link: "absent",
                   message: input.action === "disable" ? "已取消停止" : "服务正在运行",
                   ok: input.action === "inspect",
@@ -1560,6 +1565,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
       ...view,
       remote: false,
       mode: "embedded",
+      installationPath: "/tmp/隔离/KotoMac.app",
       harnesses: [
         {
           id: "codex",
@@ -1591,6 +1597,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
   await click("保存");
   await expect(dialog).toContainText("已保存，智能体列表刷新失败，请重新探测。");
   await dialog.getByRole("tab", { name: "通用" }).click();
+  await expect(dialog).toContainText("安装位置 · /tmp/隔离/KotoMac.app");
   await click("重新打开");
   await click("下一步");
   await expect(dialog).toContainText("完全磁盘访问权限 · 已允许");
