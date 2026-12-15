@@ -31,6 +31,7 @@ const machineRoot = join(home, ".koto");
 let cwd: string | undefined;
 let attempts = 0;
 const stop = new AbortController();
+const crash = process.argv.includes("--crash");
 
 async function gate(name: string) {
   const deadline = Date.now() + 15000;
@@ -53,6 +54,7 @@ const adapter: HarnessAdapter = {
   async createSession(input) {
     assert.equal(input.cwd, repo);
     assert.equal(input.model, "fixture");
+    if (crash) await gate("pending");
     cwd = input.cwd;
     return {
       harnessId: "codex",
@@ -95,7 +97,8 @@ const machine = new MachineDaemon({
 });
 
 async function launch(mode: "first" | "reopen") {
-  const child = spawn(electron, [join(desktop, "scripts/local-ui.cjs"), home, mode], {
+  const flags = crash ? ["--crash"] : [];
+  const child = spawn(electron, [join(desktop, "scripts/local-ui.cjs"), home, mode, ...flags], {
     cwd: home,
     env: { HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
     stdio: "inherit",

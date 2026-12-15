@@ -31,6 +31,63 @@ protocol.registerSchemesAsPrivileged([
 
 let main: BrowserWindow | undefined;
 
+function installMenu() {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: "Koto",
+        submenu: [{ label: "退出 Koto", role: "quit" }],
+      },
+    ]),
+  );
+}
+
+function loadWorkspace(window: BrowserWindow) {
+  const content = window.webContents;
+  let recovering = false;
+  let readyAt = Number.POSITIVE_INFINITY;
+  let generation = 0;
+
+  function load() {
+    const current = ++generation;
+    readyAt = Number.POSITIVE_INFINITY;
+    void window.loadURL(page).then(
+      () => {
+        if (current === generation) readyAt = performance.now();
+      },
+      () => {
+        // A crash may also reject the interrupted navigation.
+        if (current !== generation || window.isDestroyed() || content.isCrashed()) return;
+        if (sandboxCheck) return app.exit(1);
+        dialog.showErrorBox("无法打开工作台", "请重新打开 Koto。若问题持续，请查看系统诊断报告。");
+        window.destroy();
+      },
+    );
+  }
+
+  content.on("render-process-gone", (_event, details) => {
+    if (main !== window || window.isDestroyed() || details.reason === "clean-exit") return;
+    if (sandboxCheck) return app.exit(1);
+    // Only a stable page earns another automatic recovery. Never replay the
+    // last IPC call: the replacement page reads the existing Main workspace.
+    if (recovering && performance.now() - readyAt < 30_000) {
+      const choice = dialog.showMessageBoxSync(window, {
+        type: "warning",
+        message: "工作台连续意外关闭，已暂停自动恢复",
+        detail: "请查看系统诊断报告。重新打开工作台不会重复发送消息。",
+        buttons: ["关闭窗口", "重新打开"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (choice !== 1) return window.destroy();
+    }
+    recovering = true;
+    installMenu();
+    load();
+  });
+  load();
+}
+
 function present() {
   if (!app.isReady()) return;
   if (main) {
@@ -69,7 +126,7 @@ function present() {
       void checkSandbox(window.webContents, () => rejectedByMain);
     });
   }
-  void window.loadURL(page);
+  loadWorkspace(window);
 }
 
 function localWorkspace() {
@@ -97,19 +154,24 @@ function localWorkspace() {
       pick: async () => {
         const owner = main;
         if (!owner) return;
+        const renderer = owner.webContents.getOSProcessId();
+        const isCurrent = () =>
+          main === owner &&
+          !owner.webContents.isCrashed() &&
+          owner.webContents.getOSProcessId() === renderer;
         const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
           title: "选择项目文件夹",
           properties: ["openDirectory"],
         });
-        if (canceled || !filePaths[0] || owner !== main) return;
+        if (canceled || !filePaths[0] || !isCurrent()) return;
         const path = await realpath(filePaths[0]);
-        if (!(await stat(path)).isDirectory() || owner !== main) return;
+        if (!(await stat(path)).isDirectory() || !isCurrent()) return;
         return path;
       },
     },
     (view) => {
       const content = main?.webContents;
-      if (content && !content.isDestroyed() && content.getURL() === page)
+      if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
         content.send(updatesChannel, view);
     },
   );
@@ -147,14 +209,7 @@ function start() {
       throw error;
     }
   });
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      {
-        label: "Koto",
-        submenu: [{ label: "退出 Koto", role: "quit" }],
-      },
-    ]),
-  );
+  installMenu();
   app.on("activate", present);
   app.on("before-quit", (event) => {
     if (!main) return;

@@ -4,9 +4,57 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { join, basename } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const { app } = require("electron");
+const { app, BrowserWindow, dialog, Menu } = require("electron");
+
+async function crashRenderer(content, response = "auto") {
+  const owner = BrowserWindow.fromWebContents(content);
+  const oldProcess = content.getOSProcessId();
+  const oldMenu = Menu.getApplicationMenu();
+  let warning;
+  const original = dialog.showMessageBoxSync;
+  dialog.showMessageBoxSync = (window, options) => {
+    warning = { window, options };
+    return response === "retry" ? 1 : options.cancelId;
+  };
+  try {
+    const result = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("Renderer recovery timed out")), 5000);
+      function finish(outcome) {
+        clearTimeout(timer);
+        owner.off("closed", closed);
+        content.off("did-finish-load", loaded);
+        resolve(outcome);
+      }
+      const closed = () => finish("closed");
+      const loaded = () => finish("loaded");
+      owner.once("closed", closed);
+      content.once("did-finish-load", loaded);
+      content.forcefullyCrashRenderer();
+    });
+    if (response === "auto") assert.equal(warning, undefined);
+    else {
+      assert.equal(warning?.window, owner);
+      assert.match(warning.options.detail, /诊断/);
+      assert.equal(warning.options.defaultId, warning.options.cancelId);
+    }
+    if (response === "close") {
+      assert.equal(result, "closed");
+      assert.equal(BrowserWindow.getAllWindows().length, 0);
+      return;
+    }
+    assert.equal(result, "loaded");
+    assert.notEqual(content.getOSProcessId(), oldProcess);
+    assert.equal(BrowserWindow.getAllWindows().length, 1);
+    const menu = Menu.getApplicationMenu();
+    assert.notEqual(menu, oldMenu);
+    assert.ok(menu.items[0].submenu.items.some((item) => item.role === "quit"));
+  } finally {
+    dialog.showMessageBoxSync = original;
+  }
+}
 
 const [, , home, mode] = process.argv;
+const crash = process.argv.includes("--crash");
 assert.match(basename(home), /^koto-local-ui-[a-zA-Z0-9]{6}$/);
 assert.equal(fs.realpathSync(home), home);
 assert.equal(home, process.env.HOME);
@@ -57,7 +105,25 @@ async function check(content) {
    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,"edit this project");
    field.dispatchEvent(new Event("input",{bubbles:true}));
   })()`);
+    if (crash) {
+      await waitFor(
+        "saved draft",
+        'window.koto.local({kind:"read"}).then(v=>v.composer?.prompt==="edit this project" && v.composer.model==="fixture")',
+      );
+      await crashRenderer(content);
+      await waitFor(
+        "restored draft",
+        'document.querySelector("textarea")?.value==="edit this project"',
+      );
+    }
     await click("发送");
+    if (crash) {
+      const pending = 'window.koto.local({kind:"read"}).then(v=>v.connected && v.pending)';
+      await waitFor("pending submission", pending);
+      await crashRenderer(content, "retry");
+      await waitFor("restored pending submission", pending);
+      fs.writeFileSync(join(home, "pending"), "");
+    }
     await waitFor(
       "created",
       'document.querySelector("[data-kind=user]")?.textContent==="edit this project" && !document.querySelector("[role=status]")',
@@ -67,6 +133,14 @@ async function check(content) {
       "stream",
       'document.querySelector("[data-kind=assistant]")?.textContent==="writing" && document.querySelector("[data-kind=step]")?.textContent.includes("write file")',
     );
+    if (crash) {
+      await crashRenderer(content, "retry");
+      await waitFor(
+        "restored stream",
+        'document.querySelector("[data-kind=assistant]")?.textContent==="writing" && document.querySelector("[data-kind=step]")?.textContent.includes("write file")',
+      );
+      assert.equal((await js('window.koto.local({kind:"read"})')).connected, true);
+    }
     fs.writeFileSync(join(home, "streamed"), "");
     await waitFor(
       "reply after tool",
@@ -102,6 +176,7 @@ async function check(content) {
       ["assistant", "writing done"],
     ],
   );
+  if (crash && mode === "first") await crashRenderer(content, "close");
   fs.writeFileSync(join(home, mode), "", { flag: "wx" });
   console.log("Local desktop UI verified:", mode);
 }
