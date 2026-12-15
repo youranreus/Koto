@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { DesktopProfile } from "../apps/desktop/src/profile.ts";
+import { DesktopWorkspace } from "../apps/desktop/src/workspace.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
@@ -262,4 +264,151 @@ it("keeps the other machine writable when either half of a live dual connection 
   const localPath = join(dir, "direct-project");
   mkdirSync(localPath);
   expect((await local.registerProject(localPath)).machineId).toBe(a.machineId);
+});
+
+it("routes desktop pairing, first sends and follow-ups, retaining offline history after credential rejection", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const prompts: string[] = [];
+  let cwd: string | undefined;
+  const remote = await attach(server, dir, "isolated", {
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async probe() {
+      return {
+        status: "ready",
+        models: [{ id: "fixture", name: "Fixture", supportedThinkingLevels: [] }],
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async createSession(input) {
+      cwd = input.cwd;
+      return {
+        harnessId: "codex",
+        harnessSessionId: "test",
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw Error("unexpected resume");
+    },
+    async prompt({ prompt }, cb) {
+      prompts.push(prompt);
+      cb.onTextDelta(`response-${prompt}`);
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession() {},
+    isSessionLoaded() {
+      return !!cwd;
+    },
+    async dispose() {},
+  });
+  await remote.machine.getHarnessCatalogManager().refreshCatalog(["codex"]);
+  const root = join(dir, "test-profile");
+  mkdirSync(root, { mode: 0o700 });
+  let key = "";
+  const profile = () =>
+    new DesktopProfile(join(root, "connections"), {
+      isEncryptionAvailable: () => true,
+      encryptString: (value) => {
+        key = value;
+        return Buffer.from("sealed");
+      },
+      decryptString: () => key,
+    });
+  let localAttempts = 0;
+  let invalid = false;
+  let confirmed = false;
+  const launch = () => {
+    const app = new DesktopWorkspace(
+      root,
+      profile(),
+      {
+        connect: async () => {
+          localAttempts++;
+          throw Error("local not permitted");
+        },
+        pick: async () => {
+          throw Error("pick not permitted");
+        },
+        // Production requires HTTPS. Inject only the loopback transport at the I/O boundary.
+        clipboard: () => "koto://enroll?hub=https%3A%2F%2Fhub.example&code=temporary&role=client",
+        confirm: (origin) => {
+          confirmed = origin === "https://hub.example";
+          return confirmed;
+        },
+        enroll: async () => {
+          if (!confirmed) throw Error("not confirmed");
+          return enrollHub(enrollUri, "test", options);
+        },
+        open: (auth, excludeMachineIds) =>
+          connectHub(invalid ? { ...auth, credential: crypto.randomUUID() } : auth, {
+            ...options,
+            excludeMachineIds,
+          }),
+      },
+      () => {},
+    );
+    cleanup.push(() => app.close());
+    app.start();
+    return app;
+  };
+  const app = launch();
+  const read = () => app.run({ kind: "read" });
+  const mode = await app.run({
+    kind: "mode",
+    mode: "remote",
+    targetKey: (await read()).targetKey ?? "",
+  });
+  const paired = await app.run({ kind: "pair", targetKey: mode.targetKey ?? "" });
+  expect(paired).toMatchObject({
+    connected: true,
+    machineId: remote.machineId,
+    hubStatus: "connected",
+  });
+  expect(JSON.stringify(paired)).not.toContain(profile().credentials?.credential);
+  const projectId = paired.projects.find((p) => p.path === remote.project)?.id;
+  if (!projectId || !paired.targetKey) throw Error("missing remote project");
+  const targetKey = paired.targetKey;
+  await app.run({ kind: "select", projectId, targetKey });
+  const sent = await app.run({
+    kind: "send",
+    projectId,
+    targetKey,
+    harnessId: "codex",
+    model: "fixture",
+    prompt: "first",
+  });
+  expect(sent.error).toBeUndefined();
+  if (!sent.sessionId) throw Error("missing session");
+  const sessionId = sent.sessionId;
+  await expect.poll(async () => (await read()).turnActive).toBe(false);
+  await app.run({ kind: "prompt", targetKey, sessionId, prompt: "next" });
+  await expect
+    .poll(async () =>
+      (await read()).rows.filter((row) => row.kind === "assistant").map((row) => row.text),
+    )
+    .toEqual(["response-first", "response-next"]);
+  expect(cwd).toBe(remote.project);
+  app.close();
+  const online = launch();
+  await expect.poll(async () => (await online.run({ kind: "read" })).connected).toBe(true);
+  await expect.poll(async () => (await online.run({ kind: "read" })).detail).toBe("ready");
+  online.close();
+  invalid = true;
+  const offline = launch();
+  await expect.poll(async () => (await offline.run({ kind: "read" })).hubStatus).toBe("reconnect");
+  const cached = await offline.run({ kind: "read" });
+  expect(cached.connected).toBe(false);
+  expect(cached.rows.filter((row) => row.kind === "assistant")).toHaveLength(2);
+  const edited = await offline.run({
+    kind: "draft",
+    projectId,
+    sessionId,
+    targetKey: cached.targetKey ?? "",
+    prompt: "offline",
+  });
+  expect(edited.composer?.prompt).toBe("offline");
+  expect(prompts).toEqual(["first", "next"]);
+  expect(localAttempts).toBe(0);
 });
