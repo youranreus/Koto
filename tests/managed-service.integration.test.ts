@@ -43,6 +43,9 @@ test("a healthy CLI keeps ownership when connecting and an unconfirmed exit bloc
   expect(stopped).toHaveBeenCalledWith("local_drain");
   expect(host.register).not.toHaveBeenCalled();
   // The daemon stopped, but its host process (this worker) is still alive.
+  const retry = { ...host, register: vi.fn(() => "failed" as const) };
+  await expect(manageService("embedded", "enable", retry)).rejects.toThrow("退出");
+  expect(retry.register).not.toHaveBeenCalled();
   await expect(manageService("embedded", "connect", host, offer)).rejects.toThrow("尚未启动");
 }, 15000);
 

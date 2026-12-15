@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstatSync } from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import {
   connectLoopback,
   type LocalConnection,
+  PrivateJsonFile,
   preflightLocalStop,
   requestLocalStop,
 } from "@koto/client-core";
@@ -106,6 +107,39 @@ function checkRegistration(status: NativeStatus["service"]) {
     throw new ManagedError("无法确认托管状态，请检查 Koto 是否安装在应用程序文件夹中。");
 }
 
+// The daemon can remove discovery and release the lock before its process
+// exits. Persist the PID before commit, including when its reply may be lost.
+function pendingExit(data: string, committingPid?: number) {
+  const name = "desktop-pending-exit.json";
+  const kind = "koto-cli-exit-v1";
+  try {
+    const record = new PrivateJsonFile(data, name, (value) => {
+      if (
+        !value ||
+        typeof value !== "object" ||
+        Object.keys(value).length !== 2 ||
+        !("kind" in value) ||
+        value.kind !== kind ||
+        !("pid" in value) ||
+        typeof value.pid !== "number" ||
+        !Number.isInteger(value.pid) ||
+        value.pid <= 0 ||
+        value.pid > 2147483647
+      )
+        throw new ManagedError(notExited);
+      return { kind, pid: value.pid };
+    });
+    const previous = record.load();
+    if (previous && previous.pid !== committingPid) {
+      if (!exited(previous.pid)) throw new ManagedError(notExited);
+      unlinkSync(join(data, name));
+    }
+    if (committingPid !== undefined) record.save({ kind, pid: committingPid });
+  } catch {
+    throw new ManagedError(notExited);
+  }
+}
+
 // An absent descriptor alone cannot prove shutdown. Verify both launch agents
 // and the read-only single-instance database before asking macOS to register.
 export function checkStopped(home: string, oldPid?: number) {
@@ -125,6 +159,7 @@ export function checkStopped(home: string, oldPid?: number) {
     )
       throw new ManagedError(notExited);
   }
+  pendingExit(data);
   if (exists(join(data, "daemon.json"))) throw new ManagedError(notExited);
   const file = join(data, "daemon-owner.sqlite");
   const lock = exists(file);
@@ -183,6 +218,7 @@ async function stopExternal(host: Host, target: Discovery, probe: LocalConnectio
   if (!send) throw new ManagedError("外部 CLI 不支持安全停止，已推迟接管。");
   probe.requestDrain = async (params) => {
     if (params.action === "begin" || params.action === "commit") await verify();
+    if (params.action === "commit") pendingExit(join(host.home, ".koto/userdata"), target.pid);
     return send(params);
   };
   if ((await requestLocalStop(probe, { mode: "defer" })) !== "accepted")

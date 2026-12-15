@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -211,4 +219,51 @@ test("a confirmed idle takeover sends a non-forced commit and verifies process e
   });
   expect(kill).toHaveBeenCalledWith(process.pid, 0);
   expect(kill).toHaveBeenCalledBefore(io.register);
+});
+
+test("a lost takeover acknowledgement blocks enable after restart until the CLI process exits", async ({
+  onTestFinished,
+}) => {
+  const { io, requestDrain, descriptor } = external();
+  const send = requestDrain.getMockImplementation();
+  if (!send) throw Error();
+  requestDrain.mockImplementation(async (params) => {
+    if (params.action === "commit") {
+      rmSync(descriptor);
+      throw Error("connection lost");
+    }
+    return send(params);
+  });
+  await expect(manageService("embedded", "takeover", io)).rejects.toThrow();
+  vi.resetModules();
+  const restarted = await import("./managed.ts");
+  await expect(restarted.manageService("embedded", "enable", { ...io })).rejects.toThrow("退出");
+  expect(io.register).not.toHaveBeenCalled();
+  const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(Error(), { code: "ESRCH" });
+  });
+  onTestFinished(() => {
+    kill.mockRestore();
+  });
+  await expect(restarted.manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  expect(io.register).toHaveBeenCalledOnce();
+  kill.mockRestore();
+  await expect(restarted.manageService("embedded", "enable", io)).rejects.toThrow("批准");
+});
+
+test("an unrelated PID file cannot be overwritten or treated as permission to stop the CLI", async () => {
+  const { io, requestDrain } = external();
+  const path = join(io.home, ".koto/userdata/desktop-pending-exit.json");
+  const mine = JSON.stringify({ pid: process.pid, note: "mine" });
+  writeFileSync(path, mine, { mode: 0o600 });
+  io.current = () => !requestDrain.mock.calls.some(([p]) => p.action === "commit");
+  await expect(manageService("embedded", "takeover", io)).rejects.toThrow();
+  expect(readFileSync(path, "utf8")).toBe(mine);
+  expect(requestDrain.mock.calls.map(([p]) => p.action)).toEqual([
+    "preflight",
+    "preflight",
+    "begin",
+    "cancel",
+  ]);
+  expect(io.register).not.toHaveBeenCalled();
 });
