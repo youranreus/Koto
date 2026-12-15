@@ -148,3 +148,26 @@ J59 ✓  59 browser/workspace.spec.ts:1236:1 › terminal drawer moves and colla
 J60 ✓  60 browser/workspace.spec.ts:1370:1 › setup, menu settings, protected Escape, cancel, retry and remove key (1.1s)
 J61 ✓  61 browser/workspace.spec.ts:1499:1 › local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain (893ms)
 J62 ✓  62 browser/workspace.spec.ts:1599:1 › remote setup can switch to local and continue without tools or disk access (463ms)
+
+2026-12-16 · d21848f · P5/issue115.3csQi8/d21848f/ · 临时 HOME 与 TMPDIR，工具版本同上。
+主仓以 f8f7ea6 为基线。保留 #114 的 CSP 和滚动锁检查。根与桌面 tsc --noEmit、Biome 检查通过。
+O · suite 355/355，focus 3/3。N · browser 67/67。以下编号对应摘录，原日志按用例名检索。
+node_modules/.bin/vitest run --maxWorkers=1 --reporter=verbose apps/desktop/src packages/client-core/src
+node_modules/.bin/vitest run --maxWorkers=1 --reporter=verbose tests/client-hub.integration.test.ts -t 'restores pinned worktree|reads complete matching revisions|runs desktop actions'
+(cd apps/desktop && node scripts/build.ts && node_modules/.bin/playwright test --workers=1)
+另跑 pnpm --filter @koto/desktop visual，4/4 通过。候选图与 checks.txt 在 P5/visual-115/d21848fff5-4mMtlx/，尚未确认为基线。
+14.32 初测得到文件不存在或权限提示。增加预览超限提示后重试成功。18.13 只模拟退出和断开，未请求系统停服。
+O1 ✓ apps/desktop/src/workspace.test.ts > reports the running bundle at /Applications/KotoMac.app 1ms
+O2 ✓ apps/desktop/src/workspace.test.ts > reports the running bundle at /tmp/隔离/KotoMac.app 0ms
+O3 ✓ apps/desktop/src/workspace.test.ts > assistant attachments stay on Hub when local disconnects and an expired receipt preserves both the failed file and history 171ms
+O4 ✓ tests/client-hub.integration.test.ts > restores pinned worktree files and review across a desktop restart without killing either PTY 1413ms
+O5 ✓ apps/desktop/src/system-main.test.ts > cold launch, menu actions, IME priority, window close, warm activation, cancelled and confirmed quit 58ms
+O6 ✓ apps/desktop/src/workspace.test.ts > closing the embedded workspace disconnects without a stop or drain request 64ms
+O7 ✓ apps/desktop/src/workspace.test.ts > closing the cli workspace disconnects without a stop or drain request 61ms
+N1 ✓  44 browser/visual.spec.ts:110:1 › scrolling assistant preferences leaves the entire save bar opaque (570ms)
+N2 ✓  45 browser/visual.spec.ts:156:3 › 19.01 / 19.13 fixed desktop and reduced motion • light (876ms)
+N3 ✓  46 browser/visual.spec.ts:156:3 › 19.01 / 19.13 fixed desktop and reduced motion • dark (865ms)
+N4 ✓  47 browser/visual.spec.ts:197:1 › 19.08 scaled desktop preserves usable panes and focus (703ms)
+N5 ✓  64 browser/workspace.spec.ts:1328:1 › setup, menu settings, protected Escape, cancel, retry and remove key (1.1s)
+N6 ✓  65 browser/workspace.spec.ts:1472:1 › local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain (866ms)
+N7 ✓  67 browser/workspace.spec.ts:1616:1 › file and change trees keep independent visibility, widths and folders across pages and sessions (1.6s)
