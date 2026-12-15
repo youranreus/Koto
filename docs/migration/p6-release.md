@@ -2,7 +2,7 @@
 
 2026-12-16 · [#117](https://github.com/youranreus/Koto/issues/117) · **不放行。保留冻结的 KotoMac，未达到 P3 自用条件，禁止发布。** 三批 Electron 签名样本及镜像均未通过生产检查。即使补齐公证，旧端复测、系统服务、真实编码、多机和 iOS、三组对照、视觉确认与用户亲验仍缺证。
 
-按 [#97](https://github.com/youranreus/Koto/issues/97)、[#96](https://github.com/youranreus/Koto/issues/96#issuecomment-7729334360) 和 [#89](https://github.com/youranreus/Koto/issues/89#issuecomment-7726370391) 核对。下列核验包括 #115 的[工作台联验](p5-workbench.md)、#116 的[双版本演练](p6-update-signed.md)及[隔离回归](p6-regression.md)、`30c137d` 的签名复验与 #117 的[开发测量](p6-measurements.md)。尚无已验收的 Release 候选版本。此页只记录结论，不执行发布。
+按 [#97](https://github.com/youranreus/Koto/issues/97)、[#96](https://github.com/youranreus/Koto/issues/96#issuecomment-7729334360) 和 [#89](https://github.com/youranreus/Koto/issues/89#issuecomment-7726370391) 核对。本次判定采用 #115 的[工作台联验](p5-workbench.md)、#116 的[双版本演练](p6-update-signed.md)和 #117 的[集成回归](p6-regression.md)及[开发测量](p6-measurements.md)。最新签名样本来自 `30c137d`，集成回归基于 `6d180d0`。两者的 `apps/desktop/src/` 无差异，后者增加了测量和测试驱动改动，未用该提交重建签名样本。尚无已验收的 Release 候选版本。此页只记录结论，不执行发布。
 
 ## 按阶段查缺
 
@@ -29,13 +29,17 @@
 | P5 #114 | [配置与服务](p5-settings.md) | 系统权限、注册、链接保护、停服超时保留数据和设置底栏 |
 | P5 #115 | [逐项矩阵](p5-comparison.md)、[离线摘录](p5-offline.txt)与 [cdb75b5 的工作台联验](p5-workbench.md) | 三组同机对照、跨重启工作台恢复。首版对比未获认可，浅色和深色分别待验 |
 | P6 #116 | `3b6be1f` 隔离回归与 `30c137d` 签名复验，**生产检查失败** | 两份可安装公证包，真实手动升级、排空、故障恢复及数据完整性 |
-| P6 #117 | [开发测量与采样方法](p6-measurements.md) | 用户亲验 Release、记录冷启和进程组内存、安装包字节数，异常修复复验，重新判定 |
+| P6 #117 | `6d180d0` 的 25 步隔离回归和[开发测量](p6-measurements.md)通过 | 用户亲验 Release、记录冷启和进程组内存、安装包字节数，异常修复复验，重新判定 |
 
 ## 本轮核验范围
 
-在构建机 `~/Library/Application Support/KotoMigration/` 下对 P0–P5 归档至 `P5/20261216-cdb75b5` 的 `P*/2026*/SHA256SUMS`，以及 `P6/20261216-3bc2f97`、`P6/20261216-3b6be1f`、`P6/20261216-30c137d` 三次签名演练与 `P6/20261216-3b6be1f-regression` 隔离回归的同名清单，在各自目录执行 `shasum -a 256 -c SHA256SUMS`。共 48 份清单，1,482 条均匹配。按清单数／条目数分别为 P0 1／16、P1 3／65、P3 4／72、P4 6／158、P5 30／1,058、P6 4／113。含早期失败记录和重复产物，校验只证明文件与清单一致。未见独立 P2 清单。
+在构建机 `~/Library/Application Support/KotoMigration/` 下对 P0–P5 归档至 `P5/20261216-cdb75b5` 的 `P*/2026*/SHA256SUMS`，以及 `P6/20261216-3bc2f97`、`P6/20261216-3b6be1f`、`P6/20261216-30c137d` 三次签名演练与 `P6/20261216-3b6be1f-regression`、`P6/20261216-6d180d0-regression` 两次隔离回归的同名清单，在各自目录执行 `shasum -a 256 -c SHA256SUMS`。共 49 份清单，1,547 条均匹配。按清单数／条目数分别为 P0 1／16、P1 3／65、P3 4／72、P4 6／158、P5 30／1,058、P6 5／178。含早期失败记录和重复产物，校验只证明文件与清单一致。未见独立 P2 清单。
 
-`git diff --exit-code 87d3685 30c137d -- apple packages/protocol packages/design-tokens packages/diff-web` 无差异，可追溯至 [#114 的 Apple 记录](p5-settings.md)。`3b6be1f` 的隔离回归 21 步通过，全仓 1,012 项通过、1 项真实 agy 用例跳过。该轮复核已有 Apple 证据，未重跑 Swift 测试与归档。后续改动仍需集成回归。以 `29b56b7` 的矩阵计，对话与任务 154、ADE 与 Git 及终端 114、设置与系统集成 142，共 410 个唯一动作全部待验证，旧端列 371 项为“未测”。其余含历史、静态风险和服务探测，仍需同机核对。复核命令在仓库根目录执行。
+[隔离回归](p6-regression.md)中，`3b6be1f` 的 21 步和 `6d180d0` 的 25 步均通过。后者全仓 Vitest 通过 1,024 项，跳过 1 项真实 agy 用例。桌面与设计包的浏览器测试各跑两轮，分别通过 138、42 项。协议、令牌与离线差异页面重建无漂移。`git diff --exit-code 87d3685 6d180d0 -- apple packages/protocol packages/design-tokens packages/diff-web` 无差异。复核了 [#114 的 Apple 记录](p5-settings.md) 29 份和 8 份生成及离线资源，未重跑 Swift 测试或归档。
+
+`6d180d0` 在普通 Electron 中用临时配置和测试工具复跑测量、断线与丢回执，每个场景只写入一次。空配置与重开各采一次主窗口加载耗时、客户端整组 RSS 和 Machine RSS，详见[开发样本](p6-measurements.md)。未测正式安装包冷启至可交互的时间，也未据此判定长时内存表现。两轮截图与 #115 候选图一致，用户对首版的异议仍未解决。
+
+以 `29b56b7` 的矩阵计，对话与任务 154、ADE 与 Git 及终端 114、设置与系统集成 142，共 410 个唯一动作全部待验证，旧端列 371 项为“未测”。其余含历史、静态风险和服务探测，仍需同机核对。复核命令在仓库根目录执行。
 
 ```sh
 git show 29b56b7:docs/migration/p5-comparison.md | awk -F'|' '
@@ -101,7 +105,7 @@ END { for (g in rows) print g,rows[g]
 
 `30c137d` 的 regression.log 记录 7 个文件共 78 项测试通过。该版补充准备失败时的原包复验，调整了[恢复提示](../../apps/desktop/src/update-main.ts)。按[手动恢复流程](../release/desktop-update-recovery.md)，只有已核验保留或恢复原应用才提示按需恢复服务。交换结果不明时保留两个版本及数据，先核验版本与签名，确认前不启动服务。
 
-本轮在 `4d54346` 执行 `pnpm exec vitest run tests/desktop-metrics.test.ts apps/desktop/src/update-main.test.ts`，两个文件 14 项通过，仅覆盖测量逻辑及更新流程替身。
+早期在 `4d54346` 执行 `pnpm exec vitest run tests/desktop-metrics.test.ts apps/desktop/src/update-main.test.ts`，两个文件 14 项通过，仅覆盖测量逻辑及更新流程替身。
 
 ### 跨批次重建可能要求停服
 
