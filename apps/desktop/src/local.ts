@@ -5,11 +5,13 @@ import {
   type LocalSnapshot,
   permissionDecisions,
   type RuntimeRequest,
+  runtimeQuestions,
 } from "@koto/client-core";
 import type { Intent, View } from "./access.ts";
 import {
   decisionLabels,
   type FirstMessage,
+  isDecision,
   type LocalView,
   type RequestCard,
 } from "./onboarding-types.ts";
@@ -37,14 +39,36 @@ function tools(catalog: Catalog) {
   }));
 }
 
+function requestTitle(title: string) {
+  if (title === "Input required") return "请补充信息";
+  if (title.endsWith(": Input required"))
+    return title.replace(/: Input required$/, " 需要补充信息");
+  if (title === "Apply file changes") return "应用文件更改";
+  if (title === "Run command") return "运行命令";
+  if (title === "Tool Call") return "调用工具";
+  return title
+    .replace(/^Run command: /, "运行命令：")
+    .replace(/^Modify files in /, "修改以下目录中的文件：");
+}
+
 function card(request: RuntimeRequest): RequestCard {
   const { sessionId, turnId, requestId, title, message, kind } = request;
-  const header = { sessionId, turnId, requestId, title, message };
-  if (kind === "permission") return { ...header, kind, decisions: permissionDecisions(request) };
+  const header = { sessionId, turnId, requestId, title: requestTitle(title), message };
+  if (kind === "permission")
+    return {
+      ...header,
+      kind,
+      decisions: permissionDecisions(request),
+      permanentRefusal: !request.options.some(
+        (option) =>
+          (option.kind === "reject_once" || option.kind === "decline") &&
+          (!option.decision || option.decision === "decline"),
+      ),
+    };
   const choices = request.options
     .filter((option) => option.kind === "choice" && !option.decision)
     .map(({ optionId, name }) => ({ id: optionId, name }));
-  return { ...header, kind, choices };
+  return { ...header, kind, choices, questions: runtimeQuestions(request) };
 }
 
 export function transcript({
@@ -102,14 +126,10 @@ export function transcript({
         const request = frame.payload.request;
         if (!request || typeof request !== "object" || Array.isArray(request)) break;
         const { kind, status, decision } = request;
-        if (status === "cancelled") add(String(frame.seq), "step", "请求已取消");
-        else if (
-          status === "resolved" &&
-          (decision === "accept" ||
-            decision === "acceptForSession" ||
-            decision === "acceptAlways" ||
-            decision === "decline")
-        ) {
+        if (status === "cancelled") {
+          if (kind === "permission") add(String(frame.seq), "step", "权限请求已取消");
+          if (kind === "elicitation") add(String(frame.seq), "step", "补充提问已取消");
+        } else if (status === "resolved" && isDecision(decision)) {
           if (kind === "permission")
             add(String(frame.seq), "step", `权限请求 · ${decisionLabels[decision]}`);
           if (kind === "elicitation")
@@ -245,6 +265,17 @@ export class LocalDesktop {
   async run(intent: Intent): Promise<View> {
     if (intent.kind === "read") return this.view();
     if (this.busy) return { ...this.view(), error: "操作进行中，请稍后重试" };
+    const answering =
+      intent.kind === "answer"
+        ? this.client
+            .snapshot()
+            .runtimeRequests.find(
+              (r) =>
+                r.requestId === intent.requestId &&
+                r.turnId === intent.turnId &&
+                r.sessionId === intent.sessionId,
+            )?.kind
+        : undefined;
     this.busy = true;
     try {
       switch (intent.kind) {
@@ -306,7 +337,15 @@ export class LocalDesktop {
         (("code" in cause && cause.code === "already_resolved") ||
           cause.message === "expired_request")
       )
-        return { ...view, error: "请求已处理或已过期。" };
+        return {
+          ...view,
+          error:
+            answering === "permission"
+              ? "权限请求已处理或已过期。"
+              : answering === "elicitation"
+                ? "补充提问已处理或已过期。"
+                : "已处理或已过期，请刷新会话。",
+        };
       if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
         return { ...view, error: "本次执行已结束或无法停止。" };
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };

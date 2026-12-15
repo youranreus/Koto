@@ -1,19 +1,27 @@
 // This driver runs only in the test process after the actual window shows the first user message.
 const assert = require("node:assert/strict");
 module.exports = async function runtimeUI({ mode, js, waitFor, click, visible }) {
-  const question = mode === "ask" || mode === "text";
+  const question = mode === "ask" || mode === "text" || mode === "multi";
   const selector = question ? 'section[aria-label="补充提问"]' : 'section[aria-label="权限请求"]';
   await waitFor(
     "runtime card",
-    `document.querySelector('${selector}')?.textContent.includes("Edit file")`,
+    `document.querySelector('${selector}')?.textContent.includes("运行命令：git status")`,
   );
   if (question) {
-    if (mode === "ask") await click("Test only");
+    if (mode === "ask" || mode === "multi") await click("Test only");
     await js(`(()=>{
-      const field=document.querySelector('textarea[aria-label="回答"]');
+      const fields=document.querySelectorAll('${selector} textarea');
+      const field=fields[0];
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,"review only");
       field.dispatchEvent(new Event("input",{bubbles:true}));
     })()`);
+    if (mode === "multi") {
+      await js(`(()=>{
+        const second = document.querySelector('textarea[aria-label="说明原因"]');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(second,"confirm");
+        second.dispatchEvent(new Event("input",{bubbles:true}));
+      })()`);
+    }
     await click("提交回答");
   } else {
     assert.deepEqual(
@@ -43,6 +51,7 @@ module.exports = async function runtimeUI({ mode, js, waitFor, click, visible })
     peer: "权限请求 · 拒绝",
     stop: "本次执行已停止",
     ask: "补充提问已回答",
+    multi: "补充提问已回答",
   }[mode];
   await waitFor(
     expected,

@@ -417,8 +417,26 @@ function Request({
 }) {
   const { sessionId, turnId, requestId } = request;
   const target = { sessionId, turnId, requestId };
-  const [text, setText] = useState("");
-  const [choice, setChoice] = useState("");
+  const [inputs, setInputs] = useState(new Map<string, { text: string; choice: string }>());
+  const questions =
+    request.kind === "permission"
+      ? []
+      : (request.questions ?? [
+          {
+            id: "",
+            question: "",
+            options: request.choices.map((item) => ({ label: item.id, description: item.name })),
+          },
+        ]);
+  const answers = questions.map(({ id }) => {
+    const input = inputs.get(id);
+    return {
+      id,
+      ...(input?.choice ? { selectedOptionId: input.choice } : {}),
+      ...(input?.text.trim() ? { text: input.text.trim() } : {}),
+    };
+  });
+  const [first] = answers;
   return (
     <section
       className={styles.request}
@@ -426,7 +444,10 @@ function Request({
     >
       <span>{request.kind === "permission" ? "权限请求" : "补充提问"}</span>
       <h3>{request.title}</h3>
-      {request.message && <p>{request.message}</p>}
+      {request.message &&
+        (request.kind === "permission" || request.message !== request.questions?.[0]?.question) && (
+          <p>{request.message}</p>
+        )}
       {request.kind === "permission" ? (
         <div className={styles.actions}>
           {request.decisions.map((decision) => (
@@ -435,36 +456,49 @@ function Request({
               key={decision}
               onClick={() => onAnswer?.({ ...target, decision })}
             >
-              {decisionLabels[decision]}
+              {decision === "decline" && request.permanentRefusal
+                ? "始终拒绝"
+                : decisionLabels[decision]}
             </Button>
           ))}
-          {!request.decisions.length && <span>暂不支持此请求，请停止当前任务。</span>}
+          {!request.decisions.length && <span>暂不支持此权限请求，请停止当前任务。</span>}
         </div>
       ) : (
         <>
-          {request.choices.length > 0 && (
-            <ChoiceGroup.Root
-              aria-label="选择答案"
-              disabled={disabled}
-              value={choice}
-              onValueChange={setChoice}
-            >
-              {request.choices.map((item) => (
-                <ChoiceGroup.Item key={item.id} value={item.id}>
-                  {item.name}
-                </ChoiceGroup.Item>
-              ))}
-              <ChoiceGroup.Item value="">自行填写</ChoiceGroup.Item>
-            </ChoiceGroup.Root>
-          )}
-          <TextArea
-            rows={2}
-            disabled={disabled}
-            value={text}
-            aria-label="回答"
-            placeholder={choice ? "补充说明（选填）" : "填写回答"}
-            onChange={(event) => setText(event.currentTarget.value)}
-          />
+          {questions.length === 0 && <p>暂不支持此提问格式，请拒绝或停止当前任务。</p>}
+          {questions.map(({ id, question, options }, index) => {
+            const current = inputs.get(id) ?? { text: "", choice: "" };
+            const update = (patch: Partial<typeof current>) =>
+              setInputs((previous) => new Map(previous).set(id, { ...current, ...patch }));
+            return (
+              <div key={id}>
+                {question && question !== request.title && <p>{question}</p>}
+                {!!options?.length && (
+                  <ChoiceGroup.Root
+                    aria-label={questions.length === 1 ? "选择答案" : question}
+                    disabled={disabled}
+                    value={current.choice}
+                    onValueChange={(choice) => update({ choice })}
+                  >
+                    {options.map((option) => (
+                      <ChoiceGroup.Item key={option.label} value={option.label}>
+                        {request.questions ? option.label : option.description || option.label}
+                      </ChoiceGroup.Item>
+                    ))}
+                    <ChoiceGroup.Item value="">自行填写</ChoiceGroup.Item>
+                  </ChoiceGroup.Root>
+                )}
+                <TextArea
+                  rows={2}
+                  disabled={disabled}
+                  value={current.text}
+                  aria-label={questions.length === 1 ? "回答" : question || `回答 ${index + 1}`}
+                  placeholder={current.choice ? "补充说明（选填）" : "填写回答"}
+                  onChange={(event) => update({ text: event.currentTarget.value })}
+                />
+              </div>
+            );
+          })}
           <div className={styles.actions}>
             <Button
               disabled={disabled}
@@ -474,13 +508,19 @@ function Request({
             </Button>
             <Button
               variant="primary"
-              disabled={disabled || (!choice && !text.trim())}
+              disabled={disabled || !first || answers.some((a) => !a.selectedOptionId && !a.text)}
               onClick={() =>
                 onAnswer?.({
                   ...target,
                   decision: "accept",
-                  ...(choice ? { selectedOptionId: choice } : {}),
-                  ...(text.trim() ? { text: text.trim() } : {}),
+                  ...(answers.length > 1
+                    ? { answers }
+                    : {
+                        ...(first?.selectedOptionId
+                          ? { selectedOptionId: first.selectedOptionId }
+                          : {}),
+                        ...(first?.text ? { text: first.text } : {}),
+                      }),
                 })
               }
             >

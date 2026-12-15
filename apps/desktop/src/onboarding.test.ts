@@ -310,3 +310,44 @@ it("clears the editor cache after confirmation and never restores content into a
   render({ session: undefined, detail: "idle" });
   expect(document.querySelector("textarea")?.value).toBe("");
 });
+
+it("requires one answer per question and submits the note with the selected option", () => {
+  props.onAnswer = vi.fn();
+  render({
+    ...active,
+    requests: [
+      {
+        ...request,
+        kind: "elicitation",
+        title: "部署",
+        choices: [],
+        questions: [
+          { id: "env", question: "选择环境", options: [{ label: "测试环境" }] },
+          { id: "reason", question: "说明原因" },
+        ],
+      },
+    ],
+  });
+  click("测试环境");
+  typeDraft("只读");
+  click("提交回答");
+  expect(props.onAnswer).not.toHaveBeenCalled();
+  const input = document.querySelectorAll("textarea")[1];
+  if (!input) throw Error("missing question");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      input,
+      "检查差异",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  click("提交回答");
+  expect(props.onAnswer).toHaveBeenCalledWith({
+    ...request,
+    decision: "accept",
+    answers: [
+      { id: "env", selectedOptionId: "测试环境", text: "只读" },
+      { id: "reason", text: "检查差异" },
+    ],
+  });
+});

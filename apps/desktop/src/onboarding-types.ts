@@ -1,4 +1,4 @@
-import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
+import type { LocalDraft, RuntimeAnswer, RuntimeQuestion, TurnTarget } from "@koto/client-core";
 import type { ReactNode } from "react";
 
 export type RequestCard = TurnTarget & {
@@ -6,8 +6,16 @@ export type RequestCard = TurnTarget & {
   title: string;
   message?: string | undefined;
 } & (
-    | { kind: "permission"; decisions: readonly RuntimeAnswer["decision"][] }
-    | { kind: "elicitation"; choices: readonly { id: string; name: string }[] }
+    | {
+        kind: "permission";
+        permanentRefusal?: boolean;
+        decisions: readonly RuntimeAnswer["decision"][];
+      }
+    | {
+        kind: "elicitation";
+        questions?: readonly RuntimeQuestion[] | undefined;
+        choices: readonly { id: string; name: string }[];
+      }
   );
 
 export const decisionLabels = {
@@ -16,6 +24,10 @@ export const decisionLabels = {
   acceptAlways: "始终允许",
   decline: "拒绝",
 } satisfies Record<RuntimeAnswer["decision"], string>;
+
+export function isDecision(value: unknown): value is RuntimeAnswer["decision"] {
+  return typeof value === "string" && Object.hasOwn(decisionLabels, value);
+}
 
 export interface LocalView {
   stopTarget?: TurnTarget | undefined;

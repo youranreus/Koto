@@ -12,7 +12,7 @@
 set -e
 pnpm install --frozen-lockfile
 pnpm --filter @koto/desktop build
-for mode in allow session always decline stop peer ask text; do
+for mode in allow session always decline stop peer ask text multi; do
   node tests/desktop-local.ts --runtime "$mode"
 done
 node tests/desktop-local.ts --crash
@@ -22,7 +22,7 @@ pnpm exec vitest run tests/client-runtime.integration.test.ts tests/client-loopb
 
 ## 审批与停止
 
-[窗口驱动](../../apps/desktop/scripts/runtime-ui.cjs)在用户消息出现后等待审批卡，通过界面操作，核对卡片收起、停止按钮消失和会话内的处理结果。[测试适配器](../../tests/fixtures/runtime-ui.ts)记录每次调用和答复，通过另一条回环连接核对会话快照。八种场景均通过。每次仅收到一次原始指令 `edit this project`，正式历史只有一条用户消息和一次请求裁决，结束后无活跃回合或待处理请求。
+[窗口驱动](../../apps/desktop/scripts/runtime-ui.cjs)在用户消息出现后等待审批卡，通过界面操作，核对卡片收起、停止按钮消失和会话内的处理结果。[测试适配器](../../tests/fixtures/runtime-ui.ts)记录每次调用和答复，通过另一条回环连接核对会话快照。初次八种场景通过。审查修复后增加多题样本，九种场景复测均通过。每次仅收到一次原始指令 `edit this project`，正式历史只有一条用户消息和一次请求裁决，结束后无活跃回合或待处理请求。
 
 | 样本与操作 | 预期及实测 |
 | --- | --- |
@@ -34,6 +34,9 @@ pnpm exec vitest run tests/client-runtime.integration.test.ts tests/client-loopb
 | peer · 卡片可见后由另一条连接拒绝 | 本窗口同步收起卡片并显示拒绝，没有写入 |
 | ask · 选 Test only 并提交补充说明 | 收到 env 和 selectedOptionId 均为 test，text 为 review only，没有写入 |
 | text · 无选项时自由回答 | 收到 mode 和 text 均为 review only，没有写入 |
+| multi · 首题选 Test only 并附言，第二题自由回答 | env 收到 Test only 和 review only，reason 收到 confirm，没有写入 |
+
+[回环集成](../../tests/client-runtime.integration.test.ts)另用实际 Codex 适配器连接测试 app-server，验证两道题分别收到了选项与附言、独立的文字回答。缺题、重复回答同一题和虚构选项均未提交。ACP 权限样本覆盖始终拒绝、两种单次拒绝标识及选项并存时优先单次拒绝。
 
 授权范围测试只验证本次答复传递和执行次数。另一条回环连接模拟第二个客户端，跨设备实测仍待开展。
 

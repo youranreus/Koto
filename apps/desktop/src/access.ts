@@ -1,6 +1,6 @@
 import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
 import type { NativeStatus } from "./native.ts";
-import type { FirstMessage, LocalView } from "./onboarding-types.ts";
+import { type FirstMessage, isDecision, type LocalView } from "./onboarding-types.ts";
 import { validPastes } from "./paste.ts";
 
 export const page = "koto-app://desktop/index.html";
@@ -48,6 +48,24 @@ function trusted(owner: Sender | undefined, event: Request) {
 function nonempty(value: unknown): value is string {
   return typeof value === "string" && !!value.trim();
 }
+function validAnswers(value: unknown): value is NonNullable<RuntimeAnswer["answers"]> {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (item) =>
+        !!item &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        Object.keys(item).every((key) => ["id", "selectedOptionId", "text"].includes(key)) &&
+        nonempty(item.id) &&
+        (item.selectedOptionId === undefined || nonempty(item.selectedOptionId)) &&
+        (item.text === undefined || nonempty(item.text)) &&
+        (item.selectedOptionId !== undefined || item.text !== undefined),
+    )
+  );
+}
+
 export function localIntent(
   owner: Sender | undefined,
   event: Request,
@@ -65,10 +83,8 @@ export function parseIntent(request: unknown): Intent {
     string,
     unknown
   >;
-  const { sessionId, turnId, requestId, decision, selectedOptionId, text } = request as Record<
-    string,
-    unknown
-  >;
+  const { sessionId, turnId, requestId, decision, selectedOptionId, text, answers } =
+    request as Record<string, unknown>;
   switch (kind) {
     case "stop":
       if (keys.length === 3 && nonempty(sessionId) && nonempty(turnId))
@@ -84,16 +100,19 @@ export function parseIntent(request: unknown): Intent {
             "requestId",
             "decision",
             "selectedOptionId",
+            "answers",
             "text",
           ].includes(k),
         ) &&
         nonempty(sessionId) &&
         nonempty(turnId) &&
         nonempty(requestId) &&
-        (decision === "accept" ||
-          decision === "acceptForSession" ||
-          decision === "acceptAlways" ||
-          decision === "decline") &&
+        isDecision(decision) &&
+        (answers === undefined ||
+          (decision === "accept" &&
+            selectedOptionId === undefined &&
+            text === undefined &&
+            validAnswers(answers))) &&
         (selectedOptionId === undefined || nonempty(selectedOptionId)) &&
         (text === undefined || nonempty(text)) &&
         (decision === "accept" || (selectedOptionId === undefined && text === undefined))
@@ -104,6 +123,7 @@ export function parseIntent(request: unknown): Intent {
           turnId,
           requestId,
           decision,
+          ...(answers ? { answers } : {}),
           ...(selectedOptionId ? { selectedOptionId } : {}),
           ...(text ? { text } : {}),
         };

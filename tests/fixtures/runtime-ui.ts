@@ -23,6 +23,11 @@ const outcomes = {
     action: "accept",
     content: { mode: "review only", text: "review only" },
   },
+  multi: {
+    outcome: "elicitation_response",
+    action: "accept",
+    content: { env: ["Test only", "review only"], reason: "confirm" },
+  },
   ask: {
     outcome: "elicitation_response",
     action: "accept",
@@ -62,30 +67,43 @@ export function runtimeScenario(
       sessionId = input.sessionId;
       prompts.push(input.prompt);
       assert.ok(callbacks.onPermissionRequest);
-      const common = { harnessSessionId: input.harnessSessionId, title: "Edit file" };
+      const common = { harnessSessionId: input.harnessSessionId, title: "Run command: git status" };
       const answer = callbacks.onPermissionRequest(
-        mode === "text"
+        mode === "multi"
           ? {
               ...common,
               kind: "elicitation",
-              options: [],
+              options: [{ optionId: "Test only", kind: "choice", name: "Test only" }],
               requestedSchema: {
                 type: "object",
-                questions: [{ id: "mode", question: "choose mode" }],
+                questions: [
+                  { id: "env", question: "选择环境", options: [{ label: "Test only" }] },
+                  { id: "reason", question: "说明原因", options: null },
+                ],
               },
             }
-          : mode === "ask"
+          : mode === "text"
             ? {
                 ...common,
                 kind: "elicitation",
-                options: [{ optionId: "test", kind: "choice", name: "Test only" }],
+                options: [],
                 requestedSchema: {
                   type: "object",
-                  properties: { env: { type: "string", enum: ["test", "production"] } },
-                  required: ["env"],
+                  questions: [{ id: "mode", question: "choose mode" }],
                 },
               }
-            : { ...common, kind: "permission", options: buildStandardApprovalOptions() },
+            : mode === "ask"
+              ? {
+                  ...common,
+                  kind: "elicitation",
+                  options: [{ optionId: "test", kind: "choice", name: "Test only" }],
+                  requestedSchema: {
+                    type: "object",
+                    properties: { env: { type: "string", enum: ["test", "production"] } },
+                    required: ["env"],
+                  },
+                }
+              : { ...common, kind: "permission", options: buildStandardApprovalOptions() },
       );
       if (mode === "peer") {
         await gate("visible");

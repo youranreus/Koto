@@ -305,7 +305,22 @@ test("accepts only targeted decisions, single-turn stops and local draft edits",
   const stop = { kind: "stop", sessionId: "s", turnId: "t" };
   const answer = { ...stop, kind: "answer", requestId: "r", decision: "accept", text: "继续" };
   const draft = { kind: "draft", projectId: "p", prompt: "" };
-  for (const input of [stop, answer, draft]) expect(parse(input)).toEqual(input);
+  const multi = {
+    ...stop,
+    kind: "answer",
+    requestId: "r",
+    decision: "accept",
+    answers: [{ id: "q", text: "yes" }],
+  };
+  for (const input of [stop, answer, draft, multi]) expect(parse(input)).toEqual(input);
+  for (const input of [
+    { ...multi, answers: [{ id: "q", text: "yes", command: "run" }] },
+    { ...multi, answers: [] },
+    { ...multi, decision: "decline" },
+    { ...multi, text: "mixed" },
+    { ...multi, answers: [{ id: "q", text: " " }] },
+  ])
+    expect(() => parse(input)).toThrow();
   for (const input of [
     { ...stop, text: "附带内容" },
     { ...stop, turnId: " " },
