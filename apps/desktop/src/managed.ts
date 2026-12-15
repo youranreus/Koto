@@ -32,7 +32,7 @@ export class ManagedError extends Error {
   override name = "ManagedError";
 }
 
-async function discover(home: string) {
+export async function discover(home: string) {
   try {
     return await readDiscovery(home);
   } catch (error) {
@@ -93,7 +93,7 @@ function checkRegistration(status: NativeStatus["service"]) {
 
 // An absent descriptor alone cannot prove shutdown. Verify both launch agents
 // and the read-only single-instance database before asking macOS to register.
-function checkStopped(home: string, oldPid?: number) {
+export function checkStopped(home: string, oldPid?: number) {
   if (oldPid !== undefined) {
     try {
       process.kill(oldPid, 0);

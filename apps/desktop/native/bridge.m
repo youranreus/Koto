@@ -40,6 +40,17 @@ static napi_value registerAgent(napi_env env, napi_callback_info info) {
     }
 }
 
+static napi_value unregisterAgent(napi_env env, napi_callback_info info) {
+    @autoreleasepool {
+        SMAppService *current = agent();
+        BOOL ok = current && current.status == SMAppServiceStatusEnabled &&
+                  [current unregisterAndReturnError:nil];
+        napi_value value;
+        if (napi_get_boolean(env, ok, &value) != napi_ok) return NULL;
+        return value;
+    }
+}
+
 static napi_value browsers(napi_env env, napi_callback_info info) {
     @autoreleasepool {
         NSURL *scheme = [NSURL URLWithString:@"https://example.invalid/"];
@@ -121,6 +132,7 @@ NAPI_MODULE_INIT() {
     const napi_property_descriptor methods[] = {
         {.utf8name = "service", .method = service},
         {.utf8name = "register", .method = registerAgent},
+        {.utf8name = "unregister", .method = unregisterAgent},
         {.utf8name = "browsers", .method = browsers},
         {.utf8name = "disk", .method = disk},
         {.utf8name = "automation", .method = automation},

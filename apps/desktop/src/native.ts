@@ -24,7 +24,7 @@ interface Native {
   register(): boolean;
 }
 
-function load(): Native {
+function load(): Native & { unregister(): boolean } {
   const path = join(process.resourcesPath, "koto-native.node");
   return createRequire(path)(path);
 }
@@ -81,7 +81,7 @@ function freshAccount(): boolean {
   );
 }
 
-function freeLoginDomain(): boolean {
+export function freeLoginDomain(): boolean {
   const { uid, homedir } = userInfo();
   if (process.env.KOTO_HOME !== undefined || process.env.HOME !== homedir || uid <= 0) return false;
   const launchctl = (...args: string[]) =>
@@ -191,6 +191,10 @@ export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {
     if (adapter.service() !== "notRegistered" || !freeLoginDomain() || !safe()) return "blocked";
     return adapter.register() ? adapter.service() : "failed";
   }, "failed");
+}
+
+export function unregisterEmbedded() {
+  return probe(() => load().unregister(), false);
 }
 
 export function installedBrowsers(): string[] {
