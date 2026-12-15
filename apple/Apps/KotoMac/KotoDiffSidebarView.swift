@@ -47,6 +47,11 @@ struct KotoDiffSidebarView: View {
                                 subtitle: target.path ?? "可切换范围查看其他变更"
                             )
                         } else {
+                            if model.activeDiffPatch?.truncated == true {
+                                Text("变更内容过长，仅显示已完整加载的行")
+                                    .font(KotoDesignTokens.Typography.caption)
+                                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                            }
                             diffWebContent
                         }
                     }
@@ -420,7 +425,7 @@ struct KotoDiffSidebarView: View {
 
             Spacer(minLength: 0)
 
-            Button("加入草稿") {
+            Button("引用追问") {
                 model.injectLineSelectionIntoComposer(selection)
             }
             .buttonStyle(KotoCapsuleButtonStyle(variant: .accent, size: .sm))
@@ -449,16 +454,23 @@ struct KotoDiffSidebarView: View {
     private struct DiffRenderID: Hashable {
         let target: UUID
         let hash: String
+
+        @MainActor
+        func isCurrent(in model: KotoMacWorkbenchModel) -> Bool {
+            model.currentPane?.workbench.diff.id == target && model.activeDiffPatch?.diffHash == hash
+        }
     }
 
     private var diffWebContent: some View {
         ZStack {
             if let target = model.currentPane?.workbench.diff, let sessionID = model.selectedSession?.sessionId,
                let patch = model.activeDiffPatch {
+                let render = DiffRenderID(target: target.id, hash: patch.diffHash)
                 KotoDiffWebIslandView(
-                    patch: patch.patch,
+                    patch: patch.reviewPatch,
                     scrollY: target.scrollY,
                     onScroll: { y in
+                        guard render.isCurrent(in: model) else { return }
                         model.store.saveDiffScroll(y, targetID: target.id, sessionID: sessionID)
                     },
                     path: patch.path,
@@ -467,23 +479,20 @@ struct KotoDiffSidebarView: View {
                     readOnly: model.isActiveTargetReadOnly,
                     hasActiveSelection: model.activeLineSelection != nil,
                     onLineSelectionChanged: { selection in
-                        guard model.currentPane?.workbench.diff.id == target.id,
-                              model.activeDiffPatch?.diffHash == patch.diffHash else { return }
+                        guard render.isCurrent(in: model) else { return }
                         if let selection, selection.diffHash != patch.diffHash { return }
                         model.activeLineSelection = selection
                     },
                     onQuoteSelection: { selection in
-                        guard model.currentPane?.workbench.diff.id == target.id,
-                              model.activeDiffPatch?.diffHash == patch.diffHash else { return }
+                        guard render.isCurrent(in: model) else { return }
                         model.injectLineSelectionIntoComposer(selection)
                     },
                     onRenderError: { message in
-                        guard model.currentPane?.workbench.diff.id == target.id,
-                              model.activeDiffPatch?.diffHash == patch.diffHash else { return }
+                        guard render.isCurrent(in: model) else { return }
                         model.diffErrorMessage = message
                     }
                 )
-                .id(DiffRenderID(target: target.id, hash: patch.diffHash))
+                .id(render)
                 .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous))
             }
 

@@ -17,6 +17,7 @@ import {
 import { LocalLoopbackAdapter, sessionChannel } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
+import { MAX_PATCH_BYTES } from "./git-diff-manager.ts";
 import type { HarnessAdapter } from "./harness/adapter.ts";
 
 function createStubAdapter(harnessId: HarnessId): HarnessAdapter {
@@ -333,6 +334,29 @@ describe("koto-machine git diff & file-level actions integration", () => {
           { clientActionId: randomUUID() },
         ),
       ).rejects.toThrow(/escapes repository root|Invalid file path/i);
+
+      // A long line must not become a selectable partial line, including in the combined cache.
+      writeFileSync(
+        join(repoDir, "long.txt"),
+        "complete\npartial".concat("x".repeat(MAX_PATCH_BYTES)),
+      );
+      const large = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      const fileHash = large.files[0]?.diffHash;
+      if (!fileHash) throw new Error("Missing long.txt diff hash");
+      for (const target of [
+        { path: "long.txt", diffHash: fileHash },
+        { diffHash: large.diffHash },
+        { scope: "unstaged" },
+      ]) {
+        const result = sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", { sessionId, ...target }),
+        );
+        expect(result.truncated).toBe(true);
+        expect(result.byteLength).toBeGreaterThan(MAX_PATCH_BYTES);
+        expect(result.patch.endsWith("+complete\n")).toBe(true);
+      }
 
       // 10. Event stream invariant: session.diff.updated never contains raw patch text
       const diffEvents = sessionEvents.filter((e) => e.event === "session.diff.updated");

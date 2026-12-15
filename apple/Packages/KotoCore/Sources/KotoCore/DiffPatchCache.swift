@@ -168,3 +168,12 @@ public struct DiffLineSelectionQuote: Codable, Sendable, Equatable {
         ComposerQuoteFormatting.appending(formattedComposerQuote() + "\n", to: existingDraft)
     }
 }
+
+extension KotoSessionDiffPatchResult {
+    /// Older Machines may cut off in the middle of a line. Never quote that fragment.
+    public var reviewPatch: String {
+        guard truncated, patch.utf8.last != 10 else { return patch }
+        guard let newline = patch.utf8.lastIndex(of: 10) else { return "" }
+        return String(decoding: patch.utf8[...newline], as: UTF8.self)
+    }
+}

@@ -202,12 +202,38 @@ function truncatePatchUtf8(
   if (buf.byteLength <= maxBytes) {
     return { patch: rawPatch, truncated: false, byteLength: buf.byteLength };
   }
-  const sliced = buf.subarray(0, maxBytes).toString("utf8");
+  // Pierre treats an unterminated final line as selectable source.
+  const prefix = buf.subarray(0, maxBytes);
+  const sliced = prefix.subarray(0, prefix.lastIndexOf(0x0a) + 1).toString("utf8");
   return {
     patch: sliced,
     truncated: true,
     byteLength: buf.byteLength,
   };
+}
+
+// Combine only a contiguous prefix. A truncated per-file patch must not lose
+// its warning when the already shortened text fits in the session response.
+class PatchPreview {
+  private readonly parts: string[] = [];
+  private byteLength = 0;
+
+  private readonly limit: number;
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  append(file: ComputedPatch): void {
+    if (file.byteLength === 0) return;
+    if (this.byteLength < this.limit) this.parts.push(file.patch);
+    this.byteLength += file.byteLength + (this.byteLength > 0 ? 1 : 0);
+  }
+
+  result() {
+    const { patch } = truncatePatchUtf8(this.parts.join("\n"), this.limit);
+    return { patch, truncated: this.byteLength > this.limit, byteLength: this.byteLength };
+  }
 }
 
 export class GitDiffManager {
@@ -472,7 +498,7 @@ export class GitDiffManager {
     const entries = parsePorcelainStatusZ(statusRes.stdout);
 
     const files: GitDiffFileSummary[] = [];
-    const allPatches: string[] = [];
+    const allPatches = new PatchPreview(this.maxPatchBytes);
     const hashParts: string[] = [];
     let totalAdditions = 0;
     let totalDeletions = 0;
@@ -504,9 +530,7 @@ export class GitDiffManager {
       };
       files.push(fileSummary);
 
-      if (computed.patch.length > 0) {
-        allPatches.push(computed.patch);
-      }
+      allPatches.append(computed);
       hashParts.push(formatEntryHashPart(entry, computed.diffHash));
 
       // Pre-populate per-file patch cache for immediate diffHash hits
@@ -523,7 +547,6 @@ export class GitDiffManager {
       });
     }
 
-    const combinedRawPatch = allPatches.join(allPatches.length > 1 ? "\n" : "");
     const summaryDiffHash = sha256Hex(hashParts.join("\n"));
 
     // Pre-populate session-level combined patch cache
@@ -531,7 +554,7 @@ export class GitDiffManager {
       patch: combinedPatch,
       truncated: combinedTruncated,
       byteLength: combinedByteLength,
-    } = truncatePatchUtf8(combinedRawPatch, this.maxPatchBytes);
+    } = allPatches.result();
     this.setCachedPatch({
       sessionId,
       diffHash: summaryDiffHash,
@@ -626,7 +649,7 @@ export class GitDiffManager {
     }
 
     // Whole-session patch for the requested scope
-    const patches: string[] = [];
+    const patches = new PatchPreview(this.maxPatchBytes);
     const hashParts: string[] = [];
     let anyBinary = false;
     for (const entry of entries) {
@@ -634,14 +657,11 @@ export class GitDiffManager {
       if (computed.isBinary) {
         anyBinary = true;
       }
-      if (computed.patch.length > 0) {
-        patches.push(computed.patch);
-      }
+      patches.append(computed);
       hashParts.push(formatEntryHashPart(entry, computed.diffHash));
     }
 
-    const combinedRaw = patches.join(patches.length > 1 ? "\n" : "");
-    const { patch, truncated, byteLength } = truncatePatchUtf8(combinedRaw, this.maxPatchBytes);
+    const { patch, truncated, byteLength } = patches.result();
     const diffHash = sha256Hex(hashParts.join("\n"));
 
     const result = sessionDiffPatchResultSchema.parse({

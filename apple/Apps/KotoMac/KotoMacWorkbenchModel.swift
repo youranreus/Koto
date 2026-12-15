@@ -2844,18 +2844,18 @@ final class KotoMacWorkbenchModel {
 
     func setDiffScope(_ scope: KotoGitFileScope) {
         guard diffScope != scope else { return }
-        selectDiffFile(selectedDiffFilePath, scope: scope)
+        changeDiffTarget { store.setWorkbenchDiffScope(scope, sessionID: $0) }
     }
 
-    func selectDiffFile(_ path: String?, scope: KotoGitFileScope? = nil) {
+    func selectDiffFile(_ path: String?) {
+        changeDiffTarget { store.selectWorkbenchDiff(path: path, scope: diffScope, sessionID: $0) }
+    }
+
+    private func changeDiffTarget(_ update: (String) -> Void) {
         guard let id = selectedSession?.sessionId else { return }
         let needsRefresh = isLoadingDiffSummary || activeDiffSummary == nil
         resetDiffRequests()
-        if let scope {
-            store.setWorkbenchDiffScope(scope, sessionID: id)
-        } else {
-            store.selectWorkbenchDiff(path: path, scope: diffScope, sessionID: id)
-        }
+        update(id)
         let target = currentPane?.workbench.diff.id
         Task {
             guard selectedSession?.sessionId == id, currentPane?.workbench.diff.id == target else { return }

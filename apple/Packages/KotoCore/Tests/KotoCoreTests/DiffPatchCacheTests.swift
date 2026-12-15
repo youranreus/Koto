@@ -22,6 +22,15 @@ private final class AtomicCounter: @unchecked Sendable {
 
 @Suite("Diff Patch Cache & Line Quote Formatting")
 struct DiffPatchCacheTests {
+    @Test("Only complete lines of a truncated patch are available for review")
+    func truncatedReview() {
+        let version = KotoSessionDiffPatchResult(
+            sessionId: "session", diffHash: "v", scope: .all, patch: "@@ -1 +1,2 @@\n-old\n+new\n+par",
+            isBinary: false, truncated: true, byteLength: 50, generatedAt: "2026-12-10T10:00:00.000Z"
+        )
+        #expect(version.reviewPatch == "@@ -1 +1,2 @@\n-old\n+new\n")
+    }
+
     @Test("DiffPatchCache hits by diffHash and evicts LRU entries")
     func diffPatchCacheHitsAndEvictsLRU() {
         var cache = DiffPatchCache(maxEntries: 2)
