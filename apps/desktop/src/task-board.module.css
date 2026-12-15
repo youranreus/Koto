@@ -1,0 +1,130 @@
+.board,
+.column,
+.editor,
+.card,
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.board {
+  padding: var(--koto-spacing-md);
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  flex-wrap: wrap;
+}
+.row strong {
+  margin-inline-end: auto;
+}
+.row input {
+  flex: 1;
+  min-width: 142px;
+}
+.row label,
+.board small {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+}
+.lanes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(196px, 1fr));
+  gap: var(--koto-spacing-md);
+  min-height: 0;
+  overflow: auto;
+}
+.board[data-compact="true"] .lanes {
+  display: flex;
+  flex-direction: column;
+}
+.column {
+  padding: var(--koto-spacing-md);
+  background: var(--koto-bg-pane);
+  border-radius: var(--koto-radius-lg);
+  overflow: auto;
+}
+.board[data-compact="true"] .column {
+  overflow: visible;
+}
+.column h3 {
+  font-size: var(--koto-font-size-base);
+  margin: 0;
+}
+.column > small {
+  text-align: center;
+  padding: var(--koto-spacing-xl) 0;
+}
+.card {
+  color: inherit;
+  text-align: start;
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-md);
+  padding: var(--koto-spacing-md);
+  font: inherit;
+  cursor: pointer;
+}
+.card:hover {
+  background: var(--koto-fill-hover);
+}
+.card span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--koto-text-secondary);
+}
+.card b {
+  background: var(--koto-bg-pane);
+  border-radius: var(--koto-radius-xs);
+  padding-inline: var(--koto-spacing-xs);
+}
+.card [data-priority="urgent"],
+.board [role="alert"],
+.editor [role="alert"] {
+  color: var(--koto-status-danger-text);
+}
+.editor.editor {
+  width: 560px;
+  gap: var(--koto-spacing-md);
+}
+.editor h2 {
+  margin-right: auto;
+}
+.editor p {
+  margin: 0;
+}
+.editor label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xs);
+}
+.editor input,
+.editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+}
+.editor details,
+.editor section {
+  border-top: 1px solid var(--koto-border-tertiary);
+  padding-top: var(--koto-spacing-sm);
+}
+.editor summary {
+  cursor: pointer;
+}
+.editor .stack {
+  padding-top: var(--koto-spacing-sm);
+}
+.editor small {
+  color: var(--koto-text-secondary);
+}
+.editor section button {
+  align-self: flex-end;
+}
