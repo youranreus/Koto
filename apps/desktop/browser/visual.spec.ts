@@ -32,6 +32,26 @@ async function openWorkspace(page: Page) {
     },
     {
       ...view,
+      directory: {
+        locations: [
+          { machineId: "one", machine: "工作室", online: true, projects: [...view.projects] },
+        ],
+        items: [
+          {
+            machineId: "one",
+            machine: "工作室",
+            online: true,
+            projectId: "repo",
+            project: "Koto",
+            sessionId: "session",
+            title: "恢复工作台",
+            tool: "Codex",
+            path: "/workspace/worktrees/sidebar",
+            settled: false,
+            updatedAt: "2026-12-15T01:01:01Z",
+          },
+        ],
+      },
       assistantName: "小满",
       assistant: {
         connected: true,
@@ -46,6 +66,7 @@ async function openWorkspace(page: Page) {
         stream: undefined,
         groups: (["user", "assistant"] as const).map((role) => ({
           role,
+          ...(role === "assistant" && { finalReplyId: role }),
           messages: [
             {
               role,
@@ -125,6 +146,10 @@ async function checkPanes(page: Page) {
   expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(editor.x);
   expect(editor.x + editor.width).toBeLessThanOrEqual(tabs.x);
   expect(sidebar.x).toBe(0);
+  await expect(page.locator("[data-composer]")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -164,6 +189,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       Reflect.get(window, "dispatch")({ kind: "command", command: "assistant" }),
     );
     await expect(page.getByText("帮我梳理今天的工作。")).toBeVisible();
+    await expect(page.getByText("先检查工作台的页签顺序")).toBeVisible();
     await capture("assistant");
   });
 }

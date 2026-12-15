@@ -70,10 +70,14 @@
 .lane:has(> .transcript) {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   height: 100%;
 }
 .lane:has(> .transcript) > :not(.transcript) {
   flex-shrink: 0;
+}
+.lane:has(> .transcript) > .directory {
+  margin-block: 0;
 }
 .transcript {
   min-height: 160px;
