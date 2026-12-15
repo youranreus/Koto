@@ -5,8 +5,8 @@ import {
   ATTACHMENT_PASTE_TEXT_THRESHOLD_BYTES,
   attachmentUploadResponseSchema,
 } from "@koto/protocol";
-import { LOOPBACK_HOST } from "@koto/transport";
 import { z } from "zod";
+import type { AttachmentInput } from "./attachments.ts";
 import type { LocalConnection } from "./types.ts";
 
 export const pastedTextsSchema = z
@@ -26,19 +26,22 @@ export async function uploadPastes(
 ) {
   const texts = pastedTextsSchema.parse(pastedTexts);
   const ids: string[] = [];
+  let deadline = Infinity;
   for (const text of texts) {
-    if (!connection.connected || !connection.uploadText || !isCurrent())
+    if (!connection.connected || !connection.uploadText || !isCurrent() || deadline <= Date.now())
       throw Error("invalid_upload_target");
     const filename = `粘贴的文本-${ids.length + 1}.txt`;
     const { attachment } = attachmentUploadResponseSchema.parse(
       await connection.uploadText(text, filename),
     );
+    deadline = Math.min(deadline, Date.parse(attachment.expiresAt));
     if (
       !connection.connected ||
       !isCurrent() ||
       attachment.status !== "available" ||
       attachment.expiredAt ||
-      Date.parse(attachment.expiresAt) <= Date.now() ||
+      deadline <= Date.now() ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(attachment.attachmentId) ||
       attachment.source !== "paste_text" ||
       attachment.kind !== "text" ||
       attachment.mimeType !== "text/plain" ||
@@ -53,18 +56,22 @@ export async function uploadPastes(
   return ids;
 }
 
-export async function postText(port: number, token: string, text: string, filename: string) {
-  const res = await fetch(`http://${LOOPBACK_HOST}:${port}/api/v1/attachments`, {
+export function textInput(text: string, filename: string): AttachmentInput {
+  return { filename, mimeType: "text/plain", source: "paste_text", bytes: Buffer.from(text) };
+}
+
+export async function postAttachment(base: string, token: string, input: AttachmentInput) {
+  const res = await fetch(new URL("/api/v1/attachments", base), {
     method: "POST",
     redirect: "error",
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(30000),
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": "text/plain",
-      "X-Koto-Filename": encodeURIComponent(filename),
-      "X-Koto-Attachment-Source": "paste_text",
+      "Content-Type": input.mimeType,
+      "X-Koto-Filename": encodeURIComponent(input.filename),
+      "X-Koto-Attachment-Source": input.source,
     },
-    body: text,
+    body: new Uint8Array(input.bytes),
   });
   if (res.status !== 201) throw Error("upload_failed");
   return res.json();

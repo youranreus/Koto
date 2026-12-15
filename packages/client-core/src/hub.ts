@@ -21,7 +21,9 @@ import {
   type StreamMux,
   WssOutboundAdapter,
 } from "@koto/transport";
+import type { AttachmentInput } from "./attachments.ts";
 import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
+import { postAttachment, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
 export type HubCredentials = HubEnrollResponse & { role: "client" };
@@ -332,23 +334,10 @@ async function remoteMachine(
   }
   const { machine } = machineStatusResultSchema.parse(await request("machine.status", {}));
   if (!sameMachine(machine, target)) throw invalid();
-  async function uploadText(text: string, filename: string) {
+  async function uploadAttachment(input: AttachmentInput) {
     if (!connected() || !synchronized()) throw invalid();
-    const res = await fetch(new URL("/api/v1/attachments", auth.hubUrl), {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(30000),
-      headers: {
-        Authorization: `Bearer ${auth.credential}`,
-        "Content-Type": "text/plain",
-        "X-Koto-Attachment-Source": "paste_text",
-        "X-Koto-Filename": encodeURIComponent(filename),
-      },
-      body: text,
-    });
-    if (res.status !== 201) throw Error("hub_upload_failed");
-    const uploaded: unknown = await res.json();
-    if (!connected()) throw invalid();
+    const uploaded: unknown = await postAttachment(auth.hubUrl, auth.credential, input);
+    if (!connected() || !synchronized()) throw invalid();
     return uploaded;
   }
   const subscribe: LocalConnection["subscribe"] = async (
@@ -466,7 +455,8 @@ async function remoteMachine(
       return connected();
     },
     request,
-    uploadText,
+    uploadAttachment,
+    uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
     subscribe,
     onClose(listener) {
       listeners.add(listener);

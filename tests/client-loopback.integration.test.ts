@@ -13,6 +13,7 @@ import { afterEach, expect, it } from "vitest";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
+import { AttachmentVault } from "../packages/client-core/src/attachments.ts";
 import {
   connectLoopback,
   FileLocalStorage,
@@ -498,5 +499,40 @@ it("keeps a real session created before attachment rejection while another proje
     await expect.poll(() => prompts).toBe(1);
   } finally {
     client.disconnect();
+  }
+});
+
+it("round-trips binary copies alongside a large paste on the authenticated Machine", async () => {
+  const { project, discovery } = await startMachine();
+  const connection = await connectLoopback(discovery);
+  try {
+    const vault = new AttachmentVault(join(project, "state"));
+    const bytes = new Uint8Array([0, 255, 1]);
+    const ref = vault.importBytes({
+      filename: "数据.bin",
+      mimeType: "application/octet-stream",
+      source: "upload",
+      bytes,
+    });
+    const refs = [
+      ref,
+      ...[10 * 1024 * 1024, 1, 2].map((size) =>
+        vault.importBytes({
+          filename: `数据-${size}.bin`,
+          mimeType: "application/octet-stream",
+          source: "upload",
+          bytes: new Uint8Array(size),
+        }),
+      ),
+    ];
+    const ids = await vault.upload(connection, refs, () => true, ["文".repeat(12000)]);
+    expect(new Set(ids).size).toBe(5);
+    const [id] = ids;
+    const response = await fetch(`http://127.0.0.1:${discovery.port}/api/v1/attachments/${id}`, {
+      headers: { Authorization: `Bearer ${discovery.loopbackToken}` },
+    });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  } finally {
+    connection.close();
   }
 });

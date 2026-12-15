@@ -10,6 +10,7 @@ import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
 import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
+import { AttachmentVault } from "../packages/client-core/src/attachments.ts";
 import { connectHub, enrollHub } from "../packages/client-core/src/hub.ts";
 import {
   connectLoopback,
@@ -648,4 +649,28 @@ it("routes desktop pairing, first sends and follow-ups, retaining offline histor
   expect(edited.composer?.prompt).toBe("offline");
   expect(prompts).toEqual(["first", "next"]);
   expect(localAttempts).toBe(0);
+});
+
+it("round-trips clipboard bytes over the paired Hub and rejects a closed target", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const remote = await attach(server, dir, "attachments");
+  const credentials = await enrollHub(enrollUri, "test", options);
+  const hub = await connectHub(credentials, options);
+  cleanup.push(() => hub.close());
+  const connection = await hub.openMachine(remote.machineId);
+  const vault = new AttachmentVault(join(dir, "vault"));
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
+  const ref = vault.importBytes({
+    filename: "截图.png",
+    mimeType: "image/png",
+    source: "paste_image",
+    bytes,
+  });
+  const [id] = await vault.upload(connection, [ref], () => true);
+  const response = await fetch(new URL(`/api/v1/attachments/${id}`, credentials.hubUrl), {
+    headers: { Authorization: `Bearer ${credentials.credential}` },
+  });
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  connection.close();
+  await expect(vault.upload(connection, [ref], () => true)).rejects.toThrow();
 });

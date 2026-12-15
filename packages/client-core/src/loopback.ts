@@ -17,7 +17,8 @@ import {
   type StreamMux,
   sessionChannel,
 } from "@koto/transport";
-import { postText } from "./pastes.ts";
+import type { AttachmentInput } from "./attachments.ts";
+import { postAttachment, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
 function invalidTarget() {
@@ -58,13 +59,21 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
     ) {
       throw invalidTarget();
     }
+    const connected = () => connection.channel.state === "open" && mux.state === "open";
+    async function uploadAttachment(input: AttachmentInput) {
+      if (!connected()) throw invalidTarget();
+      const result = await postAttachment(`http://${LOOPBACK_HOST}:${port}`, loopbackToken, input);
+      if (!connected()) throw invalidTarget();
+      return result;
+    }
     return {
       machineId,
       epochId,
       get connected() {
-        return connection.channel.state === "open" && mux.state === "open";
+        return connected();
       },
-      uploadText: (text, filename) => postText(port, loopbackToken, text, filename),
+      uploadAttachment,
+      uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
       async request(method, params, clientActionId) {
         return mux.request(
           method,
