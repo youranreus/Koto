@@ -32,6 +32,7 @@ export * from "./attachments.ts";
 import { Terminals } from "./terminals.ts";
 
 export type { TerminalItem, TerminalLayout } from "./terminals.ts";
+
 import { configureProjects, type ProjectRequest } from "./project-settings.ts";
 
 export {
