@@ -115,10 +115,10 @@ public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
         return snapshot.content.components(separatedBy: "\n")
     }
 
-    // The existing bounded read may return a partial last line. Avoid quoting it as a full line.
+    // Never present a fragment at either page boundary as a complete source line.
     public var canQuoteSelection: Bool {
         guard let selection else { return false }
-        return selection.lowerBound >= snapshot.startLine
+        return selection.lowerBound >= snapshot.startLine + (snapshot.firstLinePartial == true ? 1 : 0)
             && selection.upperBound <= snapshot.endLine - ((snapshot.lastLinePartial ?? snapshot.truncated) ? 1 : 0)
     }
 }

@@ -151,11 +151,12 @@ struct ComposerMentionsStoreTests {
         let line = params.startLine ?? 1
         let result = KotoProjectFileReadResult(
             projectId: params.projectId, machineId: machineID, path: params.path,
-            startLine: line, endLine: line, totalLines: line, content: content,
+            startLine: line, endLine: line, totalLines: line,
+            revision: content == "replaced" ? "v2" : "v1", content: content,
             truncated: false, byteLength: content.utf8.count
         )
         let response = KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))
-        if params.path == "slow.swift" {
+        if params.path == "slow.swift" || params.findText == "delayed" {
             recorded.deferFileResponse { connection.pushServerFrame(.res(response)) }
         } else {
             connection.pushServerFrame(.res(response))
@@ -527,6 +528,35 @@ struct ComposerMentionsStoreTests {
         #expect(store.sessionFilePanes[remote.sessionId]?.failure == .offline)
         #expect(recorded.remoteCount(method: "project.file.read") == 1)
         #expect(recorded.localCount(method: "project.file.read") == 0)
+    }
+
+    @Test(arguments: ["machine-local", "machine-remote"])
+    func sourceLookupKeepsItsVersionAndIgnoresDelayedResponses(machineID: String) async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: machineID)
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        recorded.setFileText("first", sessionID: id)
+        let location = try #require(KotoSessionFileLocation(path: "read.log", lines: 402...402))
+        await store.openSessionFile(location, sessionID: id)
+        let older = Task { await store.readSource(.find("delayed", backwards: false, repeatSearch: false), sessionID: id) }
+        let pending = await waitUntilMain { recorded.hasPendingFileResponse }
+        try #require(pending)
+        recorded.setFileText("current", sessionID: id)
+        let outcome = await store.readSource(.find("current", backwards: true, repeatSearch: false), sessionID: id)
+        #expect(outcome == .loaded)
+        recorded.releaseFileResponse()
+        #expect(await older.value == .superseded)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.targetLines == 402...402)
+        store.selectSessionFileLine(402, extending: false, sessionID: id)
+        recorded.setFileText("replaced", sessionID: id)
+        let changed = await store.readSource(.find("replaced", backwards: false, repeatSearch: false), sessionID: id)
+        #expect(changed == .changed)
+        #expect(store.quoteSessionFileSelection(sessionID: id))
+        #expect(store.composerDraft(for: id).contains("read.log#L402"))
+        #expect(store.composerDraft(for: id).contains("current"))
     }
 
     @Test func fileBrowserReusesOnePreviewAndRetainsPinnedFiles() async throws {
