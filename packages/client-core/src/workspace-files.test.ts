@@ -1,0 +1,87 @@
+import { PROJECT_FILE_CHUNK_BYTES } from "@koto/protocol";
+import { expect, test } from "vitest";
+import type { LocalConnection } from "./types.ts";
+import { workspaceFiles } from "./workspace-files.ts";
+
+const scope = { machineId: "machine", projectId: "repo", sessionId: "session" };
+const sample = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAukB9pNShkAAAAAASUVORK5CYII=",
+  "base64",
+);
+function files(bytes: Buffer, alter?: (offset: number) => Record<string, unknown>) {
+  const connection: Pick<LocalConnection, "request"> = {
+    async request(method, { offset, path }) {
+      if (typeof offset !== "number") throw Error("missing offset");
+      expect(method).toBe("project.file.chunk");
+      return {
+        ...scope,
+        path,
+        revision: "a",
+        offset,
+        size: bytes.length,
+        data: bytes.subarray(offset, offset + PROJECT_FILE_CHUNK_BYTES).toString("base64"),
+        ...alter?.(offset),
+      };
+    },
+  };
+  return workspaceFiles(connection, { ...scope, cwd: "/repo" }, () => {});
+}
+
+test("only recognized file types with matching signatures leave the reader as preview bytes", async () => {
+  expect(await files(sample).read("image.PNG")).toMatchObject({
+    kind: "image",
+    mime: "image/png",
+    base64: sample.toString("base64"),
+  });
+  const pdf = Buffer.from("%PDF-1.7\n%%EOF");
+  expect(await files(pdf).read("notes.pdf")).toMatchObject({
+    kind: "pdf",
+    mime: "application/pdf",
+  });
+  await expect(files(sample).read("image.pdf")).rejects.toThrow();
+  await expect(files(sample).read("image.svg")).rejects.toThrow();
+  await expect(files(Buffer.from("<svg/>")).read("image.jpg")).rejects.toThrow();
+  await expect(files(Buffer.from([255, 0, 23])).read("bad.md")).rejects.toThrow();
+  expect(await files(Buffer.from("<svg/>")).read("a.svg")).toMatchObject({
+    kind: "text",
+    text: "<svg/>",
+  });
+  expect(await files(Buffer.alloc(0)).read("empty")).toMatchObject({
+    kind: "text",
+    text: "",
+    byteLength: 0,
+  });
+});
+
+test("a changed, incomplete, reordered or interrupted range cannot produce a document", async () => {
+  const bytes = Buffer.alloc(PROJECT_FILE_CHUNK_BYTES + 7, "a");
+  for (const change of [
+    { machineId: "peer" },
+    { projectId: "different" },
+    { sessionId: "other" },
+    { revision: "changed" },
+    { offset: 0 },
+    { size: bytes.length + 1 },
+    { path: "other.md" },
+    { data: "" },
+    { data: "not base64" },
+  ]) {
+    await expect(
+      files(bytes, (offset) => (offset ? change : {})).read("notes.md"),
+    ).rejects.toThrow();
+  }
+  const interrupted = files(bytes, (offset) => {
+    if (offset) throw Error("offline");
+    return {};
+  });
+  await expect(interrupted.read("notes.md")).rejects.toThrow("offline");
+  const abort = new AbortController();
+  const offsets: number[] = [];
+  const cancelled = files(bytes, (offset) => {
+    offsets.push(offset);
+    abort.abort();
+    return {};
+  });
+  await expect(cancelled.read("notes.md", { signal: abort.signal })).rejects.toThrow();
+  expect(offsets).toEqual([0]);
+});

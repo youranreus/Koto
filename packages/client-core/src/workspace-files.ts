@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
-
+import { extname } from "node:path";
 import {
   type CodingSession,
   PROJECT_FILE_CHUNK_BYTES,
@@ -26,7 +26,40 @@ function validPath(path: string) {
   );
 }
 
+// Only the requested format is eligible. Never infer active content from an
+// extension, or promote a mismatched response into a different preview type.
+const tiff = (header: string) => header.startsWith("II*\0") || header.startsWith("MM\0*");
+const previews = new Map<string, [string, RegExp | ((header: string) => boolean)]>([
+  [".png", ["image/png", (header) => header.startsWith("\x89PNG\r\n\x1a\n")]],
+  [".jpg", ["image/jpeg", /^\xff\xd8\xff/]],
+  [".jpeg", ["image/jpeg", /^\xff\xd8\xff/]],
+  [".gif", ["image/gif", /^GIF8[79]a/]],
+  [".webp", ["image/webp", /^RIFF.{4}WEBP/s]],
+  [".tiff", ["image/tiff", tiff]],
+  [".tif", ["image/tiff", tiff]],
+  [".bmp", ["image/bmp", /^BM/]],
+  [".heic", ["image/heic", /^.{4}ftyp(?:heic|heix|hevc|hevx)/s]],
+  [".heif", ["image/heif", /^.{4}ftyp(?:heic|heix|hevc|hevx|mif1|msf1)/s]],
+  [".avif", ["image/avif", /^.{4}ftyp(?:avif|avis)/s]],
+  [".pdf", ["application/pdf", /^%PDF-\d\.\d/]],
+]);
+
 function document(path: string, revision: string, bytes: Buffer): WorkspaceDocument {
+  const preview = previews.get(extname(path).toLowerCase());
+  if (preview) {
+    const [mime, signature] = preview;
+    const header = bytes.toString("latin1", 0, 12);
+    if (!(typeof signature === "function" ? signature(header) : signature.test(header)))
+      throw Error("invalid_preview");
+    return {
+      path,
+      revision,
+      byteLength: bytes.length,
+      kind: mime === "application/pdf" ? "pdf" : "image",
+      mime,
+      base64: bytes.toString("base64"),
+    };
+  }
   if (!isUtf8(bytes) || bytes.includes(0)) throw Error("unsupported_file");
   return { path, revision, byteLength: bytes.length, kind: "text", text: bytes.toString("utf8") };
 }
@@ -41,8 +74,8 @@ export interface WorkspaceFiles {
 }
 
 export function workspaceFiles(
-  connection: LocalConnection,
-  session: CodingSession,
+  connection: Pick<LocalConnection, "request">,
+  session: Pick<CodingSession, "machineId" | "projectId" | "sessionId" | "cwd">,
   assertCurrent: () => void,
 ): WorkspaceFiles {
   const { machineId, projectId, sessionId, cwd: expectedCwd } = session;

@@ -25,6 +25,11 @@ private struct GoldenVectorsFile: Decodable {
         let snapshot: KotoJSONValue
     }
 
+    struct FileChunkVector: Decodable {
+        let params: KotoJSONValue
+        let result: KotoJSONValue
+    }
+
     struct ResyncPayloadVector: Decodable {
         let name: String
         let payload: KotoJSONValue
@@ -66,6 +71,7 @@ private struct GoldenVectorsFile: Decodable {
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
     let machineDirectorySnapshots: [MachineDirectorySnapshotVector]
+    let fileChunks: [FileChunkVector]
     let resyncPayloads: [ResyncPayloadVector]
     let sessionSnapshots: [SessionSnapshotVector]
     let sessionRichEvents: SessionRichEventsVectors
@@ -211,6 +217,22 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(decodedEnroll == .unknown("future-enroll-role"))
     let reencodedEnroll = try encoder.encode(decodedEnroll)
     #expect(reencodedEnroll == unknownEnrollData)
+}
+
+@Test func fileChunkGoldenVectorsRoundTripWithoutChangingPageRequests() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    #expect(!vectors.fileChunks.isEmpty)
+    for entry in vectors.fileChunks {
+        let params = try decoder.decode(KotoProjectFileChunkParams.self, from: encoder.encode(entry.params))
+        let result = try decoder.decode(KotoProjectFileChunkResult.self, from: encoder.encode(entry.result))
+        #expect(try reencodeAsJSONValue(params) == entry.params)
+        #expect(try reencodeAsJSONValue(result) == entry.result)
+    }
+    let json = Data(#"{"projectId":"repo","sessionId":"one","path":"main.swift","startLine":401}"#.utf8)
+    let page = try decoder.decode(KotoProjectFileReadParams.self, from: json)
+    #expect(try reencodeAsJSONValue(page) == decoder.decode(KotoJSONValue.self, from: json))
 }
 
 @Test func goldenVectorMachineSnapshotsAndResyncPayloadsRoundTripLosslessly() throws {
