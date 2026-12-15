@@ -14,11 +14,16 @@ export function Onboarding(props: OnboardingProps) {
   const [later, setLater] = useState(false);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const project = view.projects.find((item) => item.id === view.projectId);
-  const draft = project ? drafts.get(project.id) : undefined;
+  const draft = project ? (drafts.get(project.id) ?? view.failed) : undefined;
   const update = (next: Draft) => {
     if (project) setDrafts((current) => new Map(current).set(project.id, next));
   };
-  const hasSession = Boolean(view.session || view.pending || view.detail !== "idle");
+  const hasSession = Boolean(
+    view.failed?.created || view.session || view.pending || view.detail !== "idle",
+  );
+  const editor = project && view.connected && !view.pending && (
+    <Composer {...props} draft={draft ?? { prompt: "" }} projectId={project.id} update={update} />
+  );
   return (
     <section className={styles.layout}>
       <aside className={styles.sidebar}>{props.status}</aside>
@@ -52,7 +57,15 @@ export function Onboarding(props: OnboardingProps) {
             </>
           ))}
         {hasSession ? (
-          <Transcript {...props} />
+          <>
+            <Transcript {...props} />
+            {view.failed && !view.pending && (
+              <>
+                <p role="status">首条消息未发送，草稿已保留。</p>
+                {editor}
+              </>
+            )}
+          </>
         ) : (
           view.connected && (
             <>
@@ -82,12 +95,7 @@ export function Onboarding(props: OnboardingProps) {
                   <p className={styles.directory}>
                     工作目录 <bdi>{project.path}</bdi>
                   </p>
-                  <Composer
-                    {...props}
-                    draft={draft ?? { prompt: "" }}
-                    projectId={project.id}
-                    update={update}
-                  />
+                  {editor}
                 </>
               )}
             </>
@@ -114,6 +122,7 @@ function Composer({
   const model = draft.model;
   const ready =
     !busy &&
+    (!view.failed?.created || view.detail === "ready") &&
     harness &&
     draft.prompt.trim() &&
     (!model || harness.models.some((item) => item.id === model));
@@ -132,7 +141,7 @@ function Composer({
       <ChoiceGroup.Root
         aria-label="智能体"
         value={harness?.id ?? ""}
-        disabled={busy}
+        disabled={busy || view.failed?.created}
         onValueChange={(harnessId) => update({ prompt: draft.prompt, harnessId })}
       >
         {view.harnesses.map((item) => (
@@ -149,7 +158,7 @@ function Composer({
           <ChoiceGroup.Root
             aria-label="模型"
             value={model ?? ""}
-            disabled={busy}
+            disabled={busy || view.failed?.created}
             onValueChange={(id) =>
               update({ prompt: draft.prompt, harnessId: harness.id, ...(id ? { model: id } : {}) })
             }

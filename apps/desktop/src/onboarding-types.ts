@@ -14,9 +14,19 @@ export interface LocalView {
   rows: readonly { id: string; kind: "user" | "step" | "assistant"; text: string }[];
   detail: "idle" | "loading" | "ready" | "failed";
   pending: boolean;
+  failed?:
+    | {
+        prompt: string;
+        harnessId?: string;
+        model?: string;
+        created: boolean;
+        pastedTexts?: string[] | undefined;
+      }
+    | undefined;
 }
 export interface FirstMessage {
   projectId: string;
+  pastedTexts?: string[] | undefined;
   harnessId: string;
   model?: string;
   prompt: string;

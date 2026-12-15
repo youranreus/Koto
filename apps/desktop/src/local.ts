@@ -34,7 +34,10 @@ export function transcript({
   events,
   draft,
   pending,
-}: Pick<LocalSnapshot, "events" | "draft" | "pending">): LocalView["rows"] {
+  order = [],
+}: Pick<LocalSnapshot, "events" | "draft" | "pending"> & {
+  order?: readonly string[];
+}): LocalView["rows"] {
   const rows = new Map<string, LocalView["rows"][number]>();
   function add(id: string, kind: "step" | "assistant" | "user", text: unknown) {
     if (typeof text === "string" && text) rows.set(id, { id, kind, text });
@@ -59,13 +62,20 @@ export function transcript({
     const { turnId, text, toolCall } = frame.payload;
     switch (frame.event) {
       case "session.user_message":
-        add(String(frame.seq), "user", text);
+        add(
+          String(frame.seq),
+          "user",
+          text ||
+            (Array.isArray(frame.payload.attachments) && frame.payload.attachments.length
+              ? "粘贴的文本.txt"
+              : ""),
+        );
         break;
       case "session.assistant_message":
-        add(String(frame.seq), "assistant", text);
+        add(`${turnId}:reply`, "assistant", text);
         break;
       case "session.thinking":
-        add(String(frame.seq), "step", text);
+        add(`${turnId}:thinking`, "step", text);
         break;
       case "session.tool_call":
       case "session.tool_call.updated":
@@ -83,12 +93,20 @@ export function transcript({
     }
   }
   if (draft) {
-    add("thinking", "step", draft.thinking);
+    add(`${draft.turnId}:thinking`, "step", draft.thinking);
     for (const call of draft.toolCalls) step(draft.turnId, call);
-    add("reply", "assistant", draft.text);
+    add(`${draft.turnId}:reply`, "assistant", draft.text);
   }
-  if (pending) add("pending", "user", pending.input.prompt);
-  return [...rows.values()];
+  if (pending) add("pending", "user", pending.input.prompt || "粘贴的文本.txt");
+  // Durable replies are emitted after tools. Replace only the corresponding
+  // slots so that older turns and user messages retain their positions.
+  const streamed = new Set(order.filter((id) => rows.has(id)));
+  const ids = streamed.values();
+  return [...rows.values()].map((row) => {
+    if (!streamed.has(row.id)) return row;
+    const slot = ids.next();
+    return slot.done ? row : (rows.get(slot.value) ?? row);
+  });
 }
 
 export class LocalDesktop {
@@ -131,6 +149,13 @@ export class LocalDesktop {
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,
+      failed: state.failed && {
+        created: Boolean(state.failed.sessionId),
+        prompt: state.failed.input.prompt,
+        ...(state.failed.input.harnessId ? { harnessId: state.failed.input.harnessId } : {}),
+        ...(state.failed.input.model ? { model: state.failed.input.model } : {}),
+        pastedTexts: state.failed.pastedTexts,
+      },
     };
   }
   private async connect() {
@@ -142,9 +167,9 @@ export class LocalDesktop {
       if (epochId !== connection.epochId) throw Error();
       this.catalog = catalog.harnesses;
       await this.client.connect(connection);
-    } catch {
+    } catch (error) {
       connection.close();
-      throw Error();
+      throw error;
     }
   }
   private async send(input: FirstMessage) {
@@ -199,7 +224,11 @@ export class LocalDesktop {
           break;
       }
       return this.view();
-    } catch {
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "protocol_incompatible") {
+        this.client.disconnect();
+        return { ...this.view(), error: "Koto 与本机后台服务版本不兼容，请升级后重新连接" };
+      }
       const view = this.view();
       const error =
         intent.kind === "connect" || intent.kind === "enable"

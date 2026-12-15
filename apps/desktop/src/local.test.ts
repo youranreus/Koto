@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LocalClient, type LocalConnection } from "@koto/client-core";
+import { connectLoopback, LocalClient, type LocalConnection } from "@koto/client-core";
 import { expect, test } from "vitest";
 import { localIntent } from "./access.ts";
 import { readDiscovery } from "./discovery.ts";
@@ -215,4 +215,80 @@ test("a running tool changes in place and never discloses raw command payloads",
     ],
   });
   expect(rows.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "done"]);
+});
+
+test("local connection stops and directs the user to upgrade on incompatible protocol", async () => {
+  const desktop = new LocalDesktop(
+    new LocalClient({ storage: { load: () => undefined, save: () => {} } }),
+    {
+      enable: () => "enabled",
+      connect: () =>
+        connectLoopback({
+          ownerId: "owner",
+          machineId: "local",
+          pid: 1,
+          host: "127.0.0.1",
+          port: 5000,
+          wsUrl: "ws://127.0.0.1:5000",
+          loopbackToken: "secret",
+          epochId: "epoch",
+          protocolVersion: 999,
+          startedAt: "2026-12-15T00:00:00.000Z",
+        }),
+      pick: async () => undefined,
+    },
+    () => {},
+  );
+  for (const kind of ["connect", "enable"] as const) {
+    const result = await desktop.run({ kind });
+    expect(result.connected).toBe(false);
+    expect(result.error).toContain("升级");
+    expect(result.error).not.toContain("重试");
+  }
+});
+
+test("a streamed reply retains its position across tool updates and the authoritative reply", () => {
+  const timestamp = "2026-12-15T00:00:00.000Z";
+  const base = { type: "event", epochId: "epoch", channel: "session:s", timestamp } as const;
+  const toolCall = { toolCallId: "id", title: "读取文件", status: "in_progress" };
+  const state = {
+    order: ["t:reply", "t:tool:id"],
+    pending: undefined,
+    events: [
+      { ...base, seq: 1, event: "session.user_message", payload: { turnId: "t", text: "go" } },
+      { ...base, seq: 2, event: "session.tool_call", payload: { turnId: "t", toolCall } },
+    ],
+    draft: {
+      sessionId: "s",
+      turnId: "t",
+      text: "开始",
+      thinking: "",
+      toolCalls: [],
+      chunkIndex: 1,
+      updatedAt: timestamp,
+    },
+  };
+  const streaming = transcript(state);
+  expect(streaming.map((row) => row.text)).toEqual(["go", "开始", "执行中 · 读取文件"]);
+  const settled = transcript({
+    ...state,
+    draft: undefined,
+    events: [
+      ...state.events,
+      {
+        ...base,
+        seq: 3,
+        event: "session.tool_call.updated",
+        payload: { turnId: "t", toolCall: { ...toolCall, status: "completed" } },
+      },
+      {
+        ...base,
+        seq: 4,
+        event: "session.assistant_message",
+        payload: { turnId: "t", text: "完成" },
+      },
+    ],
+  });
+  expect(settled.map((row) => row.text)).toEqual(["go", "完成", "已完成 · 读取文件"]);
+  expect(settled.map((row) => row.id)).toEqual(streaming.map((row) => row.id));
 });
