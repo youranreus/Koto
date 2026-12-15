@@ -22,3 +22,17 @@ test("only the active document can request exact system actions", () => {
     expect(() => systemIntent(owner, event, [request])).toThrow();
   }
 });
+
+test("menu labels allow long Unicode names within the bounded system text channel", () => {
+  const menu = {
+    kind: "menu",
+    enabled: [],
+    modal: false,
+    activeSession: false,
+    assistantName: "🌟".repeat(33),
+  };
+  expect(systemIntent(owner, event, [menu])).toEqual(menu);
+  for (const assistantName of ["a".repeat(8193), "注入\n名称"]) {
+    expect(() => systemIntent(owner, event, [{ ...menu, assistantName }])).toThrow();
+  }
+});

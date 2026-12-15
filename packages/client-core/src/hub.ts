@@ -257,7 +257,11 @@ export async function connectHub(
           if (closed) return;
           const result = mindSettingsSchema.safeParse(raw);
           const label = result.success ? result.data.displayName?.trim() : undefined;
-          listener(label && label.length <= 64 && !/[\p{Cc}]/u.test(label) ? label : undefined);
+          if (!label || /[\p{Cc}]/u.test(label)) return listener(undefined);
+          // Retain a recognizable name even above the system IPC text limit.
+          if (label.length <= 8192) return listener(label);
+          const prefix = label.slice(0, 8191).replace(/[\uD800-\uDBFF]$/, "");
+          listener(`${prefix}…`);
         }
         async function read() {
           const request = ++revision;

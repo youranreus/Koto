@@ -41,8 +41,7 @@ export function parseSystemIntent(value: unknown): SystemIntent {
   switch (v.kind) {
     case "menu":
       if (
-        ((size === 4 && !("assistantName" in v)) ||
-          (size === 5 && validText(v.assistantName) && v.assistantName.length <= 64)) &&
+        ((size === 4 && !("assistantName" in v)) || (size === 5 && validText(v.assistantName))) &&
         typeof v.activeSession === "boolean" &&
         typeof v.modal === "boolean" &&
         Array.isArray(v.enabled) &&

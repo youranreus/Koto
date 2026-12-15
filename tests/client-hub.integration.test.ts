@@ -842,3 +842,39 @@ it("does not queue an offline vote or retry an expired request after a remote ca
   expect(spy).not.toHaveBeenCalled();
   await verify();
 });
+
+it("preserves long Unicode assistant names and elides oversized labels without splitting emoji", async () => {
+  const { enrollUri } = await setup();
+  const auth = await enrollHub(enrollUri, "test", options);
+  const hub = await connectHub(auth, options);
+  cleanup.push(() => hub.close());
+  const original = StreamMux.prototype.request;
+  let displayName = "🌟".repeat(33);
+  const wire = vi.spyOn(StreamMux.prototype, "request").mockImplementation(async function (
+    this: StreamMux,
+    method,
+    params,
+    options,
+  ) {
+    if (method !== "mind.settings.get") return original.call(this, method, params, options);
+    return {
+      settings: {
+        displayName,
+        model: "test",
+        provider: "demo",
+        apiKeyConfigured: false,
+        apiKeySource: "unset",
+        providerKeys: [],
+        soulMarkdown: "",
+        managedProfile: "main",
+        managedLockedKeys: [],
+        updatedAt: "2026-12-15T00:00:00.000Z",
+      },
+    };
+  });
+  cleanup.push(() => wire.mockRestore());
+  const read = () => new Promise<string | undefined>((resolve) => hub.onAssistantName?.(resolve));
+  expect(await read()).toBe(displayName);
+  displayName = "🌟".repeat(5000);
+  expect(await read()).toBe(`${"🌟".repeat(4095)}…`);
+});

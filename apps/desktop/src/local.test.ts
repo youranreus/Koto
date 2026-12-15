@@ -573,3 +573,50 @@ test("an obsolete approval without history invites a refresh without guessing it
   expect(result.error).toBe("此操作已失效，请刷新会话。");
   desktop.close();
 });
+
+test.each(["project.list", "harness.catalog.get"])(
+  "failed %s waits for its sibling before admitting another refresh",
+  async (failed) => {
+    const hold = Promise.withResolvers<void>();
+    let refreshing = false;
+    let requests = 0;
+    const connection: LocalConnection = {
+      machineId: "m",
+      epochId: "e",
+      connected: true,
+      close() {},
+      onClose: () => () => {},
+      subscribe: async () => {
+        throw Error();
+      },
+      request: async (method) => {
+        if (refreshing) {
+          requests++;
+          if (method === failed) throw Error("offline");
+          await hold.promise;
+        }
+        const common = { epochId: "e", machineSeq: 1 };
+        if (method === "project.list") return { ...common, projects: [] };
+        if (method === "harness.catalog.get")
+          return { ...common, catalog: { harnesses: [], updatedAt: "2026-12-15T00:00:00.000Z" } };
+        throw Error("unexpected request");
+      },
+    };
+    const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+    await client.connect(connection);
+    const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
+    refreshing = true;
+    const first = desktop.run({ kind: "refreshWorkspace" });
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = desktop.run({ kind: "refreshWorkspace" });
+    hold.resolve();
+    const [initial, next] = await Promise.all([first, second]);
+    expect(next.error).toContain("操作进行中");
+    expect(requests).toBe(2);
+    expect(initial.error).toBeTruthy();
+    refreshing = false;
+    expect((await desktop.run({ kind: "refreshWorkspace" })).error).toBeUndefined();
+    desktop.close();
+    client.disconnect();
+  },
+);

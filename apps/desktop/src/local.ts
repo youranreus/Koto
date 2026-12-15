@@ -617,9 +617,15 @@ export class LocalDesktop {
         case "send":
           await this.send(intent);
           break;
-        case "refreshWorkspace":
-          await Promise.all([this.client.refreshWorkspace(), this.loadCatalog()]);
+        case "refreshWorkspace": {
+          // Keep the workspace busy until both writers have finished, even if one fails early.
+          const results = await Promise.allSettled([
+            this.client.refreshWorkspace(),
+            this.loadCatalog(),
+          ]);
+          for (const result of results) if (result.status === "rejected") throw result.reason;
           break;
+        }
         case "refresh":
           await this.client.refreshSession(this.client.snapshot().historyTruncated);
           break;
