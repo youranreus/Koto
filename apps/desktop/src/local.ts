@@ -59,6 +59,16 @@ function requestTitle(title: string) {
 function card(request: RuntimeRequest): RequestCard {
   const { sessionId, turnId, requestId, title, message, kind } = request;
   const header = { sessionId, turnId, requestId, title: requestTitle(title), message };
+  if (
+    request.status !== "pending" ||
+    (kind !== "permission" && kind !== "elicitation") ||
+    request.options.some((option) =>
+      kind === "permission"
+        ? !permissionDecisions({ ...request, options: [option] }).length
+        : option.kind !== "choice" || option.decision !== undefined,
+    )
+  )
+    return { ...header, kind: "unsupported" };
   if (kind === "permission")
     return {
       ...header,
@@ -76,6 +86,14 @@ function card(request: RuntimeRequest): RequestCard {
   return { ...header, kind, choices, questions: runtimeQuestions(request) };
 }
 
+const toolStatuses = new Map([
+  ["completed", "已完成"],
+  ["failed", "失败"],
+  ["cancelled", "已取消"],
+  ["pending", "等待执行"],
+  ["in_progress", "执行中"],
+]);
+
 export function transcript({
   events,
   draft,
@@ -92,17 +110,14 @@ export function transcript({
     if (!value || typeof value !== "object" || typeof turn !== "string") return;
     const { toolCallId, title, status } = value as Record<string, unknown>;
     if (typeof toolCallId !== "string" || typeof title !== "string") return;
-    const label =
-      status === "completed"
-        ? "已完成"
-        : status === "failed"
-          ? "失败"
-          : status === "cancelled"
-            ? "已取消"
-            : status === "pending"
-              ? "等待执行"
-              : "执行中";
-    add(`${turn}:tool:${toolCallId}`, "step", `${label} · ${title}`);
+    const id = `${turn}:tool:${toolCallId}`;
+    const label = typeof status === "string" ? toolStatuses.get(status) : undefined;
+    rows.set(id, {
+      id,
+      kind: "step",
+      text: `${label ?? "状态未知"} · ${title}`,
+      ...(!label && typeof status === "string" ? { rawStatus: status } : {}),
+    });
   }
   for (const frame of events) {
     const { turnId, text, toolCall } = frame.payload;
@@ -178,7 +193,7 @@ export function transcript({
 export class LocalDesktop {
   private revision = 0;
   private catalog: Catalog = [];
-  private busy = false;
+  private busy: Intent | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly unsubscribe: () => void;
   private readonly client: LocalClient;
@@ -229,6 +244,7 @@ export class LocalDesktop {
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,
+      historyTruncated: state.historyTruncated,
       returnableId: state.returnableId,
       composer: state.composer,
       requests: state.runtimeRequests.map(card),
@@ -282,7 +298,12 @@ export class LocalDesktop {
   }
   async run(intent: Intent): Promise<View> {
     if (intent.kind === "read") return this.view();
-    if (this.busy) return { ...this.view(), error: "操作进行中，请稍后重试" };
+    let previous = this.busy;
+    if (
+      previous &&
+      ((intent.kind !== "select" && intent.kind !== "draft") || !this.client.snapshot().pending)
+    )
+      return { ...this.view(), error: "操作进行中，请稍后重试" };
     const answering =
       intent.kind === "answer"
         ? this.client
@@ -292,9 +313,11 @@ export class LocalDesktop {
                 r.requestId === intent.requestId &&
                 r.turnId === intent.turnId &&
                 r.sessionId === intent.sessionId,
-            )?.kind
+            )
         : undefined;
-    this.busy = true;
+    if (answering && card(answering).kind === "unsupported")
+      return { ...this.view(), error: "当前版本暂不支持这项请求。" };
+    this.busy = intent;
     try {
       switch (intent.kind) {
         case "enable": {
@@ -321,6 +344,8 @@ export class LocalDesktop {
           break;
         case "select":
           this.client.selectProject(intent.projectId);
+          // A switch detaches any outstanding send for the previous project.
+          previous = undefined;
           break;
         case "draft": {
           const { kind: _, ...draft } = intent;
@@ -345,11 +370,12 @@ export class LocalDesktop {
           await this.send(intent);
           break;
         case "refresh":
-          await this.client.refreshSession();
+          await this.client.refreshSession(this.client.snapshot().historyTruncated);
           break;
       }
       return this.view();
     } catch (cause) {
+      if (this.busy !== intent) return this.view();
       if (cause instanceof Error && "code" in cause && cause.code === "protocol_incompatible") {
         this.client.disconnect();
         return { ...this.view(), error: "Koto 与设备上的后台服务版本不兼容，请升级后重新连接" };
@@ -364,9 +390,9 @@ export class LocalDesktop {
         return {
           ...view,
           error:
-            answering === "permission"
+            answering?.kind === "permission"
               ? "权限请求已处理或已过期。"
-              : answering === "elicitation"
+              : answering?.kind === "elicitation"
                 ? "补充提问已处理或已过期。"
                 : "已处理或已过期，请刷新会话。",
         };
@@ -386,7 +412,7 @@ export class LocalDesktop {
             : "操作未完成，请检查设备连接后重试";
       return view.pending && intent.kind === "send" ? view : { ...view, error };
     } finally {
-      this.busy = false;
+      if (this.busy === intent) this.busy = previous;
     }
   }
 }

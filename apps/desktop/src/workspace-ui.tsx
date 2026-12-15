@@ -56,7 +56,7 @@ const initial: View = {
 
 export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   const [view, setView] = useState(initial);
-  const [busyKey, setBusyKey] = useState<string>();
+  const [operation, setOperation] = useState<{ targetKey: string; intent: Intent }>();
   const [statusKey, setStatusKey] = useState(0);
   const update = useCallback(
     (next: View) => setView((current) => (next.revision > current.revision ? next : current)),
@@ -73,10 +73,10 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   }, [bridge, update]);
 
   const { targetKey } = view;
-  const busy = !targetKey || busyKey === targetKey;
+  const busy = !targetKey || operation?.targetKey === targetKey;
   async function run(intent: Intent) {
     if (!targetKey) return;
-    if (intent.kind !== "draft") setBusyKey(targetKey);
+    if (intent.kind !== "draft") setOperation({ targetKey, intent });
     try {
       update(await bridge.local({ ...intent, targetKey }));
     } catch {
@@ -95,7 +95,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
       if (intent.kind === "enable" || intent.kind === "takeover")
         setStatusKey((value) => value + 1);
       if (intent.kind !== "draft")
-        setBusyKey((current) => (current === targetKey ? undefined : current));
+        setOperation((current) => (current?.intent === intent ? undefined : current));
     }
   }
   if (!targetKey) return view.error ? <p role="alert">{view.error}</p> : <p>正在打开工作台…</p>;

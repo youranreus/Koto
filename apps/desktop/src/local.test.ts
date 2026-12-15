@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectLoopback, LocalClient, type LocalConnection } from "@koto/client-core";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { localIntent } from "./access.ts";
 import { readDiscovery } from "./discovery.ts";
 import { LocalDesktop, transcript } from "./local.ts";
@@ -73,6 +73,7 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
     worktreeSetupCommand: "sensitive",
   };
   const writes: unknown[] = [];
+  const receipt = Promise.withResolvers<void>();
   const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
   const caps = {
     resumeSession: true,
@@ -98,7 +99,12 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
       throw Error();
     },
     request: async (method, params) => {
-      if (method === "project.list") return { projects: [project], epochId: "e", machineSeq: 1 };
+      if (method === "project.list")
+        return {
+          projects: [project, { ...project, projectId: "q", rootPath: "/other" }],
+          epochId: "e",
+          machineSeq: 1,
+        };
       if (method === "harness.catalog.get")
         return {
           epochId: "e",
@@ -118,7 +124,9 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
             ],
           },
         };
+      if (method === "session.list") return { sessions: [], epochId: "e", machineSeq: 1 };
       writes.push(params);
+      await receipt.promise;
       throw Error("sensitive");
     },
   };
@@ -143,7 +151,25 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
     expect((await desktop.run({ ...message, ...change })).error).toBeTruthy();
   }
   expect(writes).toEqual([]);
-  const uncertain = await desktop.run(message);
+  const sending = desktop.run(message);
+  const next = {
+    projectId: "p",
+    prompt: "follow-up",
+    pastedTexts: ["x".repeat(32769)],
+    harnessId: "codex",
+    model: "one",
+  };
+  const saved = await desktop.run({ kind: "draft", ...next });
+  expect(saved.error).toBeUndefined();
+  expect(saved.composer).toEqual(next);
+  const other = await desktop.run({ kind: "select", projectId: "q" });
+  expect(other.projectId).toBe("q");
+  const edited = await desktop.run({ kind: "draft", projectId: "q", prompt: "other" });
+  expect(edited.composer?.prompt).toBe("other");
+  receipt.resolve();
+  expect((await sending).error).toBeUndefined();
+  const uncertain = await desktop.run({ kind: "select", projectId: "p" });
+  expect(uncertain.composer).toEqual(next);
   expect(uncertain.pending).toBe(true);
   expect(JSON.stringify(uncertain)).not.toContain("sensitive");
   await desktop.run(message);
@@ -351,4 +377,62 @@ test("stale answers and stops fail closed before any connection", async () => {
   expect(
     (await desktop.run({ ...target, kind: "answer", requestId: "r", decision: "accept" })).error,
   ).toBeTruthy();
+});
+
+test("unknown tool status stays available without suggesting execution", () => {
+  const rows = transcript({
+    draft: undefined,
+    pending: undefined,
+    events: [
+      {
+        type: "event",
+        epochId: "e",
+        channel: "session:s",
+        timestamp: "2026-12-15T00:00:00.000Z",
+        seq: 1,
+        event: "session.tool_call",
+        payload: {
+          turnId: "t",
+          toolCall: { toolCallId: "id", title: "读取文件", status: "future_state" },
+        },
+      },
+    ],
+  });
+  expect(rows).toMatchObject([{ text: "状态未知 · 读取文件", rawStatus: "future_state" }]);
+});
+
+test("unrecognized approvals offer no action and cannot be answered via IPC", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
+  const answer = vi.spyOn(client, "respondRuntime").mockResolvedValue();
+  const target = { requestId: "r", sessionId: "s", turnId: "t" };
+  const state = client.snapshot();
+  const snapshot = vi.spyOn(client, "snapshot");
+  for (const change of [
+    { kind: "future_approval" },
+    { status: "deferred" },
+    {
+      options: [
+        { optionId: "yes", kind: "allow_once", name: "允许" },
+        { optionId: "maybe", kind: "future_choice", name: "未知" },
+      ],
+    },
+  ]) {
+    const request = JSON.parse(
+      JSON.stringify({
+        ...target,
+        title: "申请权限",
+        status: "pending",
+        kind: "permission",
+        options: [],
+        ...change,
+      }),
+    );
+    snapshot.mockReturnValue({ ...state, runtimeRequests: [request] });
+    expect(desktop.view().requests).toMatchObject([{ kind: "unsupported" }]);
+    expect(
+      (await desktop.run({ kind: "answer", ...target, decision: "accept" })).error,
+    ).toBeTruthy();
+    expect(answer).not.toHaveBeenCalled();
+  }
 });

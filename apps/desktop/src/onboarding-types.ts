@@ -6,6 +6,7 @@ export type RequestCard = TurnTarget & {
   title: string;
   message?: string | undefined;
 } & (
+    | { kind: "unsupported" }
     | {
         kind: "permission";
         permanentRefusal?: boolean;
@@ -46,9 +47,15 @@ export interface LocalView {
     models: readonly { id: string; name: string }[];
   }[];
   session?: { title: string; cwd: string } | undefined;
-  rows: readonly { id: string; kind: "user" | "step" | "assistant"; text: string }[];
+  rows: readonly {
+    id: string;
+    kind: "user" | "step" | "assistant";
+    text: string;
+    rawStatus?: string;
+  }[];
   detail: "idle" | "loading" | "ready" | "failed";
   pending: boolean;
+  historyTruncated?: boolean;
   returnableId?: string | undefined;
   composer?: LocalDraft | undefined;
   failed?:

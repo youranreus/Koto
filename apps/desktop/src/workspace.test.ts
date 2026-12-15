@@ -289,3 +289,40 @@ test("an in-flight service takeover cannot continue once a remote target is sele
   expect((await pending).targetKey).toBe(remote.targetKey);
   expect(canRegister).toBe(false);
 });
+
+test("authenticated local identity unlocks Hub even while project discovery retries", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli" });
+  p.pair(auth);
+  const io = services();
+  const unavailable = machine("mac");
+  unavailable.request = async () => {
+    throw Error("project.list unavailable");
+  };
+  io.connect.mockResolvedValueOnce(unavailable).mockResolvedValueOnce(machine("mac"));
+  io.open.mockResolvedValue(hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(io.open).toHaveBeenCalledWith(auth, ["mac"]);
+  const initial = await app.run({ kind: "read" });
+  expect(initial.connected).toBe(false);
+  const remote = await app.run({
+    kind: "switch",
+    machineId: "other",
+    targetKey: initial.targetKey ?? "",
+  });
+  expect(remote.connected).toBe(true);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(io.connect).toHaveBeenCalledTimes(2);
+  expect(io.open).toHaveBeenCalledOnce();
+  expect((await app.run({ kind: "read" })).machineId).toBe("other");
+});

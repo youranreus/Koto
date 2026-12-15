@@ -16,12 +16,13 @@ export function Onboarding(props: OnboardingProps) {
   const [later, setLater] = useState(false);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const project = view.projects.find((item) => item.id === view.projectId);
+  const hasDetails = !!view.session;
   const sessionId = view.session && view.sessionId;
   const projectTarget = project && JSON.stringify([project.id, project.path]);
   const target = sessionId ? JSON.stringify([projectTarget, sessionId]) : projectTarget;
   const draft = target ? (drafts.get(target) ?? view.composer ?? view.failed) : undefined;
   useEffect(() => {
-    if (!projectTarget || !target || !view.session) return;
+    if (!projectTarget || !target || (!hasDetails && !view.pending)) return;
     setDrafts((current) => {
       if (!current.has(projectTarget) && !(view.pending && current.has(target))) return current;
       const next = new Map(current);
@@ -29,7 +30,7 @@ export function Onboarding(props: OnboardingProps) {
       if (view.pending) next.delete(target);
       return next;
     });
-  }, [target, projectTarget, view.session, view.pending]);
+  }, [target, projectTarget, hasDetails, view.pending]);
   const update = (next: Draft) => {
     if (!project || !target) return;
     setDrafts((current) => new Map(current).set(target, next));
@@ -46,7 +47,26 @@ export function Onboarding(props: OnboardingProps) {
   const hasSession = Boolean(
     view.failed?.created || view.session || view.pending || view.detail !== "idle",
   );
-  const editor = project && !view.pending && (
+  const projects = (
+    <ChoiceGroup.Root
+      aria-label="项目"
+      value={project?.id ?? ""}
+      onValueChange={props.onSelectProject}
+      disabled={busy && !view.pending}
+    >
+      {view.projects.map((item) => (
+        <ChoiceGroup.Item
+          key={item.id}
+          value={item.id}
+          title={item.path}
+          aria-label={`${item.name} ${item.path}`}
+        >
+          {item.name}
+        </ChoiceGroup.Item>
+      ))}
+    </ChoiceGroup.Root>
+  );
+  const editor = project && (
     <Composer
       key={target}
       {...props}
@@ -102,10 +122,13 @@ export function Onboarding(props: OnboardingProps) {
               </div>
             </>
           ))}
+        {(hasSession || !view.connected) &&
+          view.projects.some((item) => item.id !== project?.id) &&
+          projects}
         {hasSession ? (
           <>
             <Transcript {...props} />
-            {sessionId && !view.failed && props.onPrompt && editor}
+            {(view.pending || (sessionId && !view.failed && props.onPrompt)) && editor}
             {view.failed && !view.pending && (
               <>
                 <p role="status">
@@ -130,23 +153,7 @@ export function Onboarding(props: OnboardingProps) {
           view.connected && (
             <>
               <h2>选择项目</h2>
-              <ChoiceGroup.Root
-                aria-label="项目"
-                value={project?.id ?? ""}
-                onValueChange={props.onSelectProject}
-                disabled={busy}
-              >
-                {view.projects.map((item) => (
-                  <ChoiceGroup.Item
-                    key={item.id}
-                    value={item.id}
-                    title={item.path}
-                    aria-label={`${item.name} ${item.path}`}
-                  >
-                    {item.name}
-                  </ChoiceGroup.Item>
-                ))}
-              </ChoiceGroup.Root>
+              {projects}
               {view.remote ? (
                 view.projects.length === 0 && <p>该设备上还没有项目</p>
               ) : (
@@ -188,8 +195,10 @@ function Composer({
   const [pasteError, setPasteError] = useState("");
   const pastedTexts = draft.pastedTexts ?? [];
   const sessionId = view.session && view.sessionId;
+  const editingDisabled = busy && !view.pending;
   const ready =
     view.connected &&
+    !view.pending &&
     !busy &&
     (draft.prompt.trim() || pastedTexts.length > 0) &&
     (sessionId
@@ -228,7 +237,7 @@ function Composer({
           <ChoiceGroup.Root
             aria-label="智能体"
             value={harness?.id ?? ""}
-            disabled={busy || view.failed?.created}
+            disabled={editingDisabled || view.failed?.created}
             onValueChange={(harnessId) => update({ prompt: draft.prompt, pastedTexts, harnessId })}
           >
             {view.harnesses.map((item) => (
@@ -245,7 +254,7 @@ function Composer({
               <ChoiceGroup.Root
                 aria-label="模型"
                 value={model ?? ""}
-                disabled={busy || view.failed?.created}
+                disabled={editingDisabled || view.failed?.created}
                 onValueChange={(id) =>
                   update({
                     prompt: draft.prompt,
@@ -279,7 +288,7 @@ function Composer({
                   <Button
                     variant="quiet"
                     size="sm"
-                    disabled={busy}
+                    disabled={editingDisabled}
                     aria-label={`移除${filename}`}
                     onClick={() => {
                       update({ ...draft, pastedTexts: pastedTexts.filter((_, i) => i !== index) });
@@ -302,7 +311,7 @@ function Composer({
           aria-label={sessionId ? "继续会话" : "首条消息"}
           rows={3}
           placeholder={sessionId ? "输入消息…" : "希望在这个项目里完成什么？"}
-          disabled={busy}
+          disabled={editingDisabled}
           value={draft.prompt}
           onChange={(event) => update({ ...draft, prompt: event.target.value })}
           onPaste={(event) => {
@@ -393,6 +402,17 @@ function Transcript({
           </Button>
         </div>
       )}
+      {view.historyTruncated && (
+        <div className={styles.actions}>
+          <span>仅显示最近的会话记录。</span>
+          <Button
+            disabled={!view.connected || busy || view.pending || view.detail === "loading"}
+            onClick={onRefresh}
+          >
+            加载更早的记录
+          </Button>
+        </div>
+      )}
       <article aria-label="会话消息" className={styles.transcript}>
         {view.rows.map((row) => (
           <p data-kind={row.kind} key={row.id}>
@@ -400,14 +420,20 @@ function Transcript({
           </p>
         ))}
       </article>
-      {view.requests?.map((request) => (
-        <Request
-          key={JSON.stringify([request.sessionId, request.turnId, request.requestId])}
-          request={request}
-          disabled={busy || !view.connected || view.detail !== "ready" || !onAnswer}
-          onAnswer={onAnswer}
-        />
-      ))}
+      {view.requests?.map((request) =>
+        request.kind === "unsupported" ? (
+          <p key={request.requestId} role="status">
+            当前版本暂不支持这项请求。
+          </p>
+        ) : (
+          <Request
+            key={JSON.stringify([request.sessionId, request.turnId, request.requestId])}
+            request={request}
+            disabled={busy || !view.connected || view.detail !== "ready" || !onAnswer}
+            onAnswer={onAnswer}
+          />
+        ),
+      )}
       {view.stopTarget && (
         <Button
           disabled={busy || !view.connected || view.detail !== "ready" || !onStop}
@@ -451,7 +477,7 @@ function Request({
   disabled,
   onAnswer,
 }: {
-  request: RequestCard;
+  request: Exclude<RequestCard, { kind: "unsupported" }>;
   disabled: boolean;
   onAnswer: OnboardingProps["onAnswer"];
 }) {

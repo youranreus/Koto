@@ -147,11 +147,30 @@ it("shows ordered updates and the actual working directory, without offering a s
   expect(document.body.textContent).toContain("done");
 });
 it("disables new writes while confirmation is pending, including after a disconnect", () => {
-  render({ ...connected, projectId: project.id, pending: true });
-  expect(document.querySelector("textarea")).toBeNull();
+  props.onDraft = vi.fn();
+  render({ ...connected, projectId: project.id });
+  typeDraft("上条消息");
+  render({ pending: true });
+  expect(document.querySelector("textarea")?.value).toBe("");
+  click("Codex");
+  click("Small");
+  typeDraft("下条消息");
+  const text = "文".repeat(10923);
+  expect(paste(text)).toBe(true);
+  click("发送");
+  expect(props.onSend).not.toHaveBeenCalled();
+  expect(props.onDraft).toHaveBeenLastCalledWith({
+    projectId: project.id,
+    prompt: "下条消息",
+    harnessId: "codex",
+    model: "small",
+    pastedTexts: [text],
+  });
   expect(document.body.textContent).toContain("等待确认");
   render({ connected: false });
   expect(document.body.textContent).toContain("等待确认");
+  click("Other");
+  expect(props.onSelectProject).toHaveBeenCalledWith("two");
 });
 
 function paste(text: string) {
@@ -411,4 +430,42 @@ it("offers a retry on a remote device without cached projects", () => {
   render({ remote: true, machineId: "A" });
   click("重新连接");
   expect(props.onConnect).toHaveBeenCalledOnce();
+});
+
+it("switches cached projects offline with and without a session and keeps the next draft while waiting", () => {
+  props.onDraft = vi.fn();
+  props.onPrompt = vi.fn();
+  render({ ...connected, connected: false, projectId: project.id });
+  click("Other");
+  expect(props.onSelectProject).toHaveBeenCalledWith("two");
+  props.busy = true;
+  render({ ...active, connected: false, sessionId: "A", pending: true, stopTarget: undefined });
+  const input = typeDraft("下条");
+  expect(input.disabled).toBe(false);
+  expect(props.onDraft).toHaveBeenCalledWith({ sessionId: "A", projectId: "one", prompt: "下条" });
+  render({ session: { ...active.session } });
+  expect(input.value).toBe("下条");
+  click("Other");
+  expect(props.onSelectProject).toHaveBeenCalledTimes(2);
+  props.busy = false;
+  render({ connected: true });
+  click("发送");
+  expect(props.onPrompt).not.toHaveBeenCalled();
+  render({ pending: false });
+  click("发送");
+  expect(props.onPrompt).toHaveBeenCalledWith({ sessionId: "A", prompt: "下条" });
+  click("Other");
+  expect(props.onSelectProject).toHaveBeenCalledTimes(3);
+});
+
+it("labels incomplete history offline and offers replay only once connected", () => {
+  render({ ...active, connected: false, historyTruncated: true });
+  expect(document.body.textContent).toContain("仅显示最近的会话记录");
+  click("加载更早的记录");
+  expect(props.onRefresh).not.toHaveBeenCalled();
+  render({ connected: true });
+  click("加载更早的记录");
+  expect(props.onRefresh).toHaveBeenCalledOnce();
+  render({ historyTruncated: false });
+  expect(document.body.textContent).not.toContain("仅显示最近的会话记录");
 });

@@ -49,7 +49,6 @@ export class DesktopWorkspace {
   private dual!: DualClient;
   private active!: LocalDesktop;
   private machine: string | undefined;
-  private identified = false;
   private repair = false;
   private incompatibleHub = false;
   private takeover = false;
@@ -86,7 +85,6 @@ export class DesktopWorkspace {
   private reset() {
     this.close();
     this.closed = false;
-    this.identified = false;
     this.takeover = false;
     this.failure = undefined;
     this.connecting = undefined;
@@ -160,7 +158,7 @@ export class DesktopWorkspace {
   private hubStatus(): HubStatus {
     if (this.repair) return "reconnect";
     if (!this.profile.credentials) return "unpaired";
-    if (this.mode !== "remote" && !this.identified) return "waiting";
+    if (this.mode !== "remote" && !this.dual.snapshot().identified) return "waiting";
     return this.dual.snapshot().hubConnected ? "connected" : "offline";
   }
   private wrap(view: View): View {
@@ -259,7 +257,6 @@ export class DesktopWorkspace {
       }
       await dual.connectLocal(connection);
       if (dual !== this.dual || this.closed) return;
-      this.identified = true;
       if (!this.remote) this.failure = undefined;
       this.localDelay = 1000;
       if (this.profile.credentials) void this.link();
@@ -268,6 +265,7 @@ export class DesktopWorkspace {
     this.connecting = task()
       .catch((error) => {
         if (!isCurrent()) return;
+        if (dual.snapshot().identified && this.profile.credentials) void this.link();
         const incompatible = error?.code === "protocol_incompatible";
         if (incompatible) this.localWanted = false;
         if (!this.remote)
@@ -289,7 +287,13 @@ export class DesktopWorkspace {
     if (this.linking) return this.linking;
     const auth = this.profile.credentials;
     const dual = this.dual;
-    if (!auth || this.repair || this.closed || (this.mode !== "remote" && !this.identified)) return;
+    if (
+      !auth ||
+      this.repair ||
+      this.closed ||
+      (this.mode !== "remote" && !this.dual.snapshot().identified)
+    )
+      return;
     clearTimeout(this.hubTimer);
     this.hubTimer = undefined;
     this.incompatibleHub = false;
