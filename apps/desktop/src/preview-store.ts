@@ -32,7 +32,7 @@ export class PreviewStore {
     while (this.documents.size > 4) this.documents.delete(this.documents.keys().next().value ?? "");
     return url;
   }
-  serve({ url, method }: Request) {
+  serve({ url, method }: Request): Response {
     const entry = this.documents.get(url);
     if (!entry || method !== "GET" || !entry.current()) return new Response(null, { status: 403 });
     if (entry.mime.startsWith("text/")) this.documents.delete(url);
