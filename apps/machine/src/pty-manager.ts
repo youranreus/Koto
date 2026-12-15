@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
 import {
+  type HubPtySpawnParams,
   type JsonObject,
   type PtyCloseParams,
   type PtyCloseReason,
@@ -12,7 +13,6 @@ import {
   type PtyExitedPayload,
   type PtyResizeParams,
   type PtyResizeResult,
-  type PtySpawnParams,
   type PtySpawnResult,
   ptyCloseResultSchema,
   ptyExitedPayloadSchema,
@@ -599,10 +599,9 @@ export class PtyManager {
   }
 
   spawnPty(
-    params: PtySpawnParams,
+    params: HubPtySpawnParams,
     connection: TransportConnection,
     mux: StreamMux,
-    hubPtyId?: unknown,
   ): PtySpawnResult {
     this.assertConnectionAllowed(connection);
 
@@ -620,8 +619,8 @@ export class PtyManager {
     });
 
     const ptyId =
-      !connection.isLocal && typeof hubPtyId === "string" && /^pty_[0-9a-f]{32}$/.test(hubPtyId)
-        ? hubPtyId
+      !connection.isLocal && params.hubPtyId
+        ? params.hubPtyId
         : `pty_${randomUUID().replaceAll("-", "")}`;
     if (this.entries.has(ptyId) || mux.getPty(ptyId)) {
       throw new KotoTransportError(createKotoError("forbidden", "终端已存在", false));
@@ -917,7 +916,7 @@ export class PtyManager {
     }
   }
 
-  private resolveTargetDirectory(params: PtySpawnParams): {
+  private resolveTargetDirectory(params: HubPtySpawnParams): {
     readonly cwd: string;
     readonly sessionId?: string;
     readonly projectId?: string;

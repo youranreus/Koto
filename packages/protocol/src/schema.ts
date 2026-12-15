@@ -317,6 +317,7 @@ import {
   mindUnknownTurnSchema,
 } from "./mind.ts";
 import {
+  hubPtySpawnParamsSchema,
   ptyCloseParamsSchema,
   ptyCloseReasonSchema,
   ptyCloseResultSchema,
@@ -641,6 +642,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionGitCheckoutResultSchema, { id: "SessionGitCheckoutResult" });
   registry.add(ptyEventTypeSchema, { id: "PtyEventType" });
   registry.add(ptyCloseReasonSchema, { id: "PtyCloseReason" });
+  registry.add(hubPtySpawnParamsSchema, { id: "HubPtySpawnParams" });
   registry.add(ptySpawnParamsSchema, { id: "PtySpawnParams" });
   registry.add(ptySpawnResultSchema, { id: "PtySpawnResult" });
   registry.add(ptyResizeParamsSchema, { id: "PtyResizeParams" });

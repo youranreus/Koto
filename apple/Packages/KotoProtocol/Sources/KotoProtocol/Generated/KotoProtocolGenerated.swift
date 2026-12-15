@@ -5354,6 +5354,37 @@ public struct KotoHubProjectsListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
+    public let sessionId: String?
+    public let projectId: String?
+    public let cwd: String?
+    public let cols: Int?
+    public let rows: Int?
+    public let shell: String?
+    public let term: String?
+    public let hubPtyId: String?
+
+    public init(
+        sessionId: String? = nil,
+        projectId: String? = nil,
+        cwd: String? = nil,
+        cols: Int? = nil,
+        rows: Int? = nil,
+        shell: String? = nil,
+        term: String? = nil,
+        hubPtyId: String? = nil
+    ) {
+        self.sessionId = sessionId
+        self.projectId = projectId
+        self.cwd = cwd
+        self.cols = cols
+        self.rows = rows
+        self.shell = shell
+        self.term = term
+        self.hubPtyId = hubPtyId
+    }
+}
+
 public struct KotoHubRepoGroup: Codable, Sendable, Equatable {
     public let repoIdentity: String
     public let projects: [KotoProject]

@@ -3211,6 +3211,47 @@
       ],
       "type": "object"
     },
+    "HubPtySpawnParams": {
+      "$id": "#/$defs/HubPtySpawnParams",
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 1000,
+          "minimum": 2,
+          "type": "integer"
+        },
+        "cwd": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubPtyId": {
+          "pattern": "^pty_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "shell": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "term": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "HubRepoGroup": {
       "$id": "#/$defs/HubRepoGroup",
       "additionalProperties": false,

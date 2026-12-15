@@ -2432,6 +2432,22 @@ export class HubDaemon {
     });
   }
 
+  private forwardPty(
+    connection: TransportConnection,
+    store: HubStore,
+    machineId: string,
+    method: string,
+    params: JsonObject = {},
+  ) {
+    return this.ptyRelay.forward(
+      this.activeConnections.get(connection)?.mux,
+      this.proxyRouter.getConnectedMachine(machineId),
+      method,
+      params,
+      (payload) => this.proxyRouter.forwardRpc({ store, machineId, method, params: payload }),
+    );
+  }
+
   private async handleRpcRequest(
     req: ReqFrame,
     device: HubDeviceSummary,
@@ -2824,19 +2840,12 @@ export class HubDaemon {
           );
         }
         if (isPtyRpcMethod(params.method)) {
-          const store = this.store;
-          return this.ptyRelay.forward(
-            this.activeConnections.get(connection)?.mux,
-            this.proxyRouter.getConnectedMachine(params.machineId),
+          return this.forwardPty(
+            connection,
+            this.store,
+            params.machineId,
             params.method,
-            params.params ?? {},
-            (payload) =>
-              this.proxyRouter.forwardRpc({
-                store,
-                machineId: params.machineId,
-                method: params.method,
-                params: payload,
-              }),
+            params.params,
           );
         }
         const proxied = await this.proxyRouter.forwardRpc({
@@ -3323,20 +3332,7 @@ export class HubDaemon {
             req.params,
           );
           if (isPtyRpcMethod(req.method)) {
-            const store = this.store;
-            return this.ptyRelay.forward(
-              this.activeConnections.get(connection)?.mux,
-              this.proxyRouter.getConnectedMachine(machineId),
-              req.method,
-              forwardedParams ?? {},
-              (payload) =>
-                this.proxyRouter.forwardRpc({
-                  store,
-                  machineId: machineId,
-                  method: req.method,
-                  params: payload,
-                }),
-            );
+            return this.forwardPty(connection, this.store, machineId, req.method, forwardedParams);
           }
           const proxiedResult = await this.proxyRouter.forwardRpc({
             store: this.store,

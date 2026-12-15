@@ -13,6 +13,7 @@ import {
   harnessCatalogRefreshParamsSchema,
   harnessCatalogRefreshResultSchema,
   harnessSkillsListParamsSchema,
+  hubPtySpawnParamsSchema,
   type JsonObject,
   type JsonValue,
   type MachineDirectorySnapshot,
@@ -3102,11 +3103,15 @@ export class MachineDaemon {
               createKotoError("internal_error", "PTY manager is not initialized", true),
             );
           }
-          const parsed = ptySpawnParamsSchema.safeParse(req.params ?? {});
+          const schema = connection.isLocal ? ptySpawnParamsSchema : hubPtySpawnParamsSchema;
+          const parsed = schema.safeParse(req.params ?? {});
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
+          }
+          if (parsed.data.sessionId && this.sessions?.isDrainingSession(parsed.data.sessionId)) {
+            throw new KotoTransportError(createKotoError("forbidden", "会话正在关闭", false));
           }
           const ptyManager = this.ptyManager;
           return this.executePtyOperation(
@@ -3116,7 +3121,7 @@ export class MachineDaemon {
               ...(parsed.data.projectId !== undefined ? { projectId: parsed.data.projectId } : {}),
               ...(parsed.data.sessionId !== undefined ? { sessionId: parsed.data.sessionId } : {}),
             },
-            () => ptyManager.spawnPty(parsed.data, connection, mux, req.params?.hubPtyId),
+            () => ptyManager.spawnPty(parsed.data, connection, mux),
           ) as unknown as JsonObject;
         }
 

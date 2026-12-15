@@ -182,7 +182,7 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
   });
 
   it("settling one session closes all its terminals and leaves the other session usable", async () => {
-    const { projectDir, discovery } = await startDaemon();
+    const { projectDir, discovery, ptyBackend } = await startDaemon();
     const { mux } = await connectClient(discovery.wsUrl, discovery.loopbackToken);
     const reg = (await mux.request("project.register", { rootPath: projectDir, name: "PTY" })) as {
       project: { projectId: string };
@@ -205,7 +205,30 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     const first = await spawn(a);
     const second = await spawn(a);
     const other = await spawn(b);
-    await mux.request("session.settle", { sessionId: a }, { clientActionId: "settle-a" });
+    const secondClient = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const draining = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const process = ptyBackend.spawned[0];
+    if (!process) throw new Error("missing PTY");
+    process.waitForExit = async () => {
+      draining.resolve();
+      await release.promise;
+    };
+    const settlement = mux.request(
+      "session.settle",
+      { sessionId: a },
+      { clientActionId: "settle-a" },
+    );
+    try {
+      await draining.promise;
+      await expect(secondClient.mux.request("pty.spawn", { sessionId: a })).rejects.toMatchObject({
+        kotoError: { code: "forbidden" },
+      });
+    } finally {
+      release.resolve();
+      await settlement;
+      secondClient.conn.close();
+    }
     const resize = (ptyId: string) => mux.request("pty.resize", { ptyId, cols: 95, rows: 25 });
     for (const id of [first, second]) {
       await expect(resize(id)).rejects.toMatchObject({ kotoError: { code: "not_found" } });

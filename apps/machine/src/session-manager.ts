@@ -2058,6 +2058,25 @@ export class SessionManager {
     );
   }
 
+  // Fence terminal creation until the final session state has been published.
+  private readonly drainingSessions = new Set<string>();
+
+  isDrainingSession(sessionId: string): boolean {
+    return this.drainingSessions.has(sessionId);
+  }
+
+  private async withSessionDrain<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    if (this.drainingSessions.has(sessionId)) {
+      throw new KotoTransportError(createKotoError("conflict", "会话正在关闭", true));
+    }
+    this.drainingSessions.add(sessionId);
+    try {
+      return await operation();
+    } finally {
+      this.drainingSessions.delete(sessionId);
+    }
+  }
+
   async settleSession(
     params: SessionSettleParams,
     clientActionId?: string,
@@ -2066,7 +2085,10 @@ export class SessionManager {
       "session.settle",
       clientActionId,
       (cached) => sessionSettleResultSchema.parse(cached),
-      () => this.executeSettleSession(params, clientActionId),
+      () =>
+        this.withSessionDrain(params.sessionId, () =>
+          this.executeSettleSession(params, clientActionId),
+        ),
     );
   }
 
@@ -2266,7 +2288,10 @@ export class SessionManager {
       "session.delete",
       clientActionId,
       (cached) => sessionDeleteResultSchema.parse(cached),
-      () => this.executeDeleteSession(params, clientActionId),
+      () =>
+        this.withSessionDrain(params.sessionId, () =>
+          this.executeDeleteSession(params, clientActionId),
+        ),
     );
   }
 

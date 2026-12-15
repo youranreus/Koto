@@ -715,6 +715,8 @@ export {
   mindUnknownTurnSchema,
 } from "./mind.ts";
 export {
+  type HubPtySpawnParams,
+  hubPtySpawnParamsSchema,
   PTY_CLOSE_REASONS,
   PTY_EVENT_TYPES,
   type PtyCloseParams,

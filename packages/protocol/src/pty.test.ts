@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hubPtySpawnParamsSchema,
   PTY_CLOSE_REASONS,
   PTY_EVENT_TYPES,
   ptyCloseParamsSchema,
@@ -37,6 +38,15 @@ describe("PTY protocol schemas", () => {
     });
     expect(result.channel).toBe("pty:pty-1");
     expect(result.pid).toBe(4242);
+  });
+
+  it("accepts reserved stream IDs only in the Hub to Machine schema", () => {
+    const params = { sessionId: "s", hubPtyId: "pty_0123456789abcdef0123456789abcdef" };
+    expect(ptySpawnParamsSchema.parse(params)).toEqual({ sessionId: "s" });
+    expect(hubPtySpawnParamsSchema.parse(params)).toEqual(params);
+    expect(hubPtySpawnParamsSchema.safeParse({ ...params, hubPtyId: "invalid" }).success).toBe(
+      false,
+    );
   });
 
   it("rejects out-of-range terminal dimensions", () => {

@@ -29,6 +29,16 @@ export const ptySpawnParamsSchema = z.object({
 });
 export type PtySpawnParams = z.infer<typeof ptySpawnParamsSchema>;
 
+// Only the authenticated Hub may reserve a stream before the first shell output.
+// An older Hub may omit the reservation.
+export const hubPtySpawnParamsSchema = ptySpawnParamsSchema.extend({
+  hubPtyId: z
+    .string()
+    .regex(/^pty_[0-9a-f]{32}$/)
+    .optional(),
+});
+export type HubPtySpawnParams = z.infer<typeof hubPtySpawnParamsSchema>;
+
 export const ptySpawnResultSchema = z.object({
   ptyId: nonEmptyString,
   channel: nonEmptyString,
