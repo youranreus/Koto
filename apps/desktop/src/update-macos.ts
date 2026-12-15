@@ -1,7 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
-import { readdir, readFile, readlink, realpath } from "node:fs/promises";
+import { constants, lstatSync, realpathSync } from "node:fs";
+import { open, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { PrivateJsonFile } from "@koto/client-core";
@@ -73,18 +73,100 @@ export async function verifyImage(path: string) {
 }
 async function runtime(path: string, requirement: string) {
   await verify(path, requirement);
-  const { stderr } = await systemTool("/usr/bin/codesign", ["--display", "--verbose=4", path]);
+  return codeDirectory(path);
+}
+async function codeDirectory(path: string, arch: string[] = []) {
+  const { stderr } = await systemTool("/usr/bin/codesign", [
+    "--display",
+    "--verbose=4",
+    ...arch,
+    path,
+  ]);
   const seal = /^CDHash=([a-f\d]{40,64})$/m.exec(stderr)?.[1];
   if (!seal || !/^CodeDirectory .*flags=.*\bruntime\b/m.test(stderr)) throw Error();
   return seal;
 }
+// Verify code by file format, including non-executable files and extensionless helpers.
+// Only the official SDK's native CLI retains its vendor identity.
+const claude =
+  /^Resources\/koto-machine\/app\/node_modules\/\.pnpm\/@anthropic-ai\+claude-agent-sdk-darwin-(arm64|x64)@\d+\.\d+\.\d+\/node_modules\/@anthropic-ai\/claude-agent-sdk-darwin-\1\/claude$/;
+const anthropic =
+  'anchor apple generic and identifier "com.anthropic.claude-code" and certificate leaf[subject.OU] = "Q6L2SF6YDW" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
+const thin = new Set([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe]);
+const fat = new Set([0xcafebabe, 0xcafebabf, 0xbebafeca, 0xbfbafeca]);
+async function magic(path: string) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(4), 0, 4, 0);
+    return bytesRead === 4 ? buffer.readUInt32BE() : 0;
+  } finally {
+    await file.close();
+  }
+}
+// Recursive readdir can descend through pnpm and framework aliases. Validate
+// links in place and visit the physical directory tree exactly once.
+async function tree(root: string) {
+  const directories = [root];
+  const paths: string[] = [];
+  for (const directory of directories) {
+    for (const item of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, item.name);
+      if (item.isDirectory()) directories.push(path);
+      else if (item.isSymbolicLink()) {
+        if (relative(root, await realpath(path)).startsWith("..")) throw Error();
+      } else if (!item.isFile()) throw Error();
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+async function nestedSeals(contents: string, report?: (name: string, seal: string) => void) {
+  const seals = new Map<string, string>();
+  const files = await tree(contents);
+  // Bound concurrent open files even for large pnpm trees.
+  for (let i = 0; i < files.length; i += 32) {
+    await Promise.all(
+      files.slice(i, i + 32).map(async (path) => {
+        if (!lstatSync(path).isFile()) return;
+        const name = relative(contents, path);
+        const header = await magic(path);
+        const vendor = claude.test(name);
+        if (!thin.has(header) && !fat.has(header)) {
+          if (vendor || /\.(node|dylib|so)$/.test(name)) throw Error();
+          return;
+        }
+        const requirement = vendor ? anthropic : team;
+        let seal: string;
+        if (fat.has(header)) {
+          const { stdout } = await systemTool("/usr/bin/lipo", ["-archs", path]);
+          const arches = stdout.trim().split(/\s+/);
+          if (!arches.every((arch) => /^\w+$/.test(arch))) throw Error();
+          await verify(path, requirement);
+          const slices = [];
+          for (const arch of arches) slices.push(await codeDirectory(path, ["--arch", arch]));
+          seal = slices.join(",");
+        } else seal = await runtime(path, requirement);
+        seals.set(path, seal);
+        report?.(name, seal);
+      }),
+    );
+  }
+  for (const name of [
+    "MacOS/KotoMac",
+    "Resources/koto-native.node",
+    "Resources/koto-machine/bin/node",
+    "Resources/koto-machine/koto-machine-launcher",
+  ]) {
+    if (!seals.has(join(contents, name))) throw Error();
+  }
+  return seals;
+}
+
 async function payloadDigest(contents: string, seals: Map<string, string>) {
   const root = join(contents, "Resources/koto-machine");
   const hash = createHash("sha256");
   hash.update(await readFile(join(contents, "Library/LaunchAgents/dev.koto.machine.plist")));
-  for (const name of (await readdir(root, { recursive: true, withFileTypes: true }))
-    .map((item) => relative(root, join(item.parentPath, item.name)))
-    .sort()) {
+  for (const name of (await tree(root)).map((item) => relative(root, item)).sort()) {
     const path = join(root, name);
     const entry = lstatSync(path);
     const seal = seals.get(path);
@@ -103,22 +185,37 @@ async function payloadDigest(contents: string, seals: Map<string, string>) {
 }
 // Scope trust to this transaction. Always verify the code locally, even if the
 // network drops after stopping the service or swapping the two bundles.
-export function bundleInspector() {
+export function bundleInspector(report?: (name: string, seal: string) => void) {
   const notarized = new Set<string>();
-  return (path: string) => inspect(path, notarized);
+  return async (path: string) => {
+    const release = await inspectLocalBundle(path, report);
+    if (!notarized.has(release.seal)) {
+      await systemTool("/usr/bin/codesign", ["--verify", "--check-notarization", path]);
+      await systemTool("/usr/sbin/spctl", [
+        "--assess",
+        "--type",
+        "execute",
+        "--ignore-cache",
+        path,
+      ]);
+      if ((await runtime(path, signature.requirement)) !== release.seal) throw Error();
+      notarized.add(release.seal);
+    }
+    return release;
+  };
 }
 export function inspectBundle(path: string) {
   return bundleInspector()(path);
 }
-async function inspect(path: string, notarized: Set<string>): Promise<Release> {
+// Local evidence only. Installation always requires bundleInspector and Gatekeeper.
+export async function inspectLocalBundle(
+  path: string,
+  report?: (name: string, seal: string) => void,
+): Promise<Release> {
   if (resolve(path) !== path || (await realpath(path)) !== path || !lstatSync(path).isDirectory())
     throw Error();
   const contents = join(path, "Contents");
   const seal = await runtime(path, signature.requirement);
-  if (!notarized.has(seal)) {
-    await systemTool("/usr/bin/codesign", ["--verify", "--check-notarization", path]);
-    await systemTool("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", path]);
-  }
   const plist = join(contents, "Info.plist");
   const value = async (key: string) =>
     (await systemTool("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist])).stdout.trim();
@@ -161,29 +258,16 @@ async function inspect(path: string, notarized: Set<string>): Promise<Release> {
     if (item.endsWith(".framework") || item.endsWith(".app"))
       await runtime(join(frameworks, item), team);
   }
-  const seals = new Map<string, string>();
-  for (const binary of [
-    join(resources, "koto-native.node"),
-    join(machine, "bin/node"),
-    join(machine, "koto-machine-launcher"),
-  ]) {
-    seals.set(binary, await runtime(binary, team));
-  }
-  for (const item of await readdir(machine, { recursive: true, withFileTypes: true })) {
-    if (item.isFile() && /\.(node|dylib|so)$/.test(item.name)) {
-      const file = join(item.parentPath, item.name);
-      seals.set(file, await runtime(file, team));
-    }
-  }
+  const seals = await nestedSeals(contents, report);
   const payload = await payloadDigest(contents, seals);
   if ((await runtime(path, signature.requirement)) !== seal) throw Error();
-  notarized.add(seal);
   return { version, payload, seal };
 }
 
 const phases = [
   "approved",
   "stopRequested",
+  "stopCommitted",
   "exited",
   "unregistering",
   "unregistered",

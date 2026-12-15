@@ -1,29 +1,26 @@
-// Offline transaction exercise only. Never install, launch, or register either fixture.
+// Transaction exercise on private copies only. Never install, launch, or register either fixture.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
   appendFileSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   openAsBlob,
   readdirSync,
-  readFileSync,
-  readlinkSync,
   realpathSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import signature from "../apps/desktop/native/signature.json" with { type: "json" };
-import { installUpdate, type Slot } from "../apps/desktop/src/update.ts";
+import { installUpdate, recoverUpdate, type Slot } from "../apps/desktop/src/update.ts";
 import {
+  bundleInspector,
   exchangeBundles,
-  inspectBundle,
+  inspectLocalBundle,
   systemTool,
   verifyImage,
 } from "../apps/desktop/src/update-macos.ts";
 import { downloadRelease } from "../apps/desktop/src/update-source.ts";
+import { seedUpdateData } from "./desktop-update-data.ts";
 
 const base = realpathSync(".git/p6");
 assert.ok(base.startsWith("/private/tmp/"));
@@ -31,87 +28,27 @@ const name = `KotoMac-${process.arch}.dmg`;
 const image = join(base, name);
 const originalBundle = join(base, "1/KotoMac.app");
 const nextBundle = join(base, "2/KotoMac.app");
-if (process.argv[2] === "--production") {
-  const checks = await Promise.allSettled([
-    inspectBundle(originalBundle),
-    inspectBundle(nextBundle),
-    verifyImage(image),
-  ]);
-  for (const result of checks) {
-    if (result.status === "rejected") {
-      console.error(result.reason);
-      process.exitCode = 1;
-    } else console.log("Production inspection passed", result.value);
-  }
-  process.exit(process.exitCode ?? 0);
-}
-assert.equal(process.argv[2], "--offline");
+const production = process.argv[2] === "--production";
+assert.ok(production || process.argv[2] === "--offline");
 const team = signature.requirement.replace('identifier "dev.koto.mac" and ', "");
-async function verify(path: string, requirement: string) {
-  await systemTool("/usr/bin/codesign", [
-    "--verify",
-    "--deep",
-    "--strict",
-    `-R=${requirement}`,
-    path,
-  ]);
-  const { stderr } = await systemTool("/usr/bin/codesign", ["-dvvv", path]);
-  assert.match(stderr, /^CodeDirectory .*\(runtime\)/m);
-  const hash = /^CDHash=(\w+)$/m.exec(stderr)?.[1];
-  assert.ok(hash);
-  return hash;
+function audit(bundle: string) {
+  const report = (file: string, seal: string) => console.log(bundle, seal, file);
+  return production ? bundleInspector(report)(bundle) : inspectLocalBundle(bundle, report);
 }
-
-function* files(root: string): Generator<string> {
-  for (const item of readdirSync(root, { withFileTypes: true })) {
-    const path = join(root, item.name);
-    yield path;
-    if (item.isDirectory()) yield* files(path);
-  }
+const checks = await Promise.allSettled([
+  audit(originalBundle),
+  audit(nextBundle),
+  production ? verifyImage(image) : Promise.resolve(),
+] as const);
+for (const check of checks) {
+  if (check.status === "rejected") console.error(check.reason);
+  else if (check.value) console.log(check.value);
 }
-
-async function audit(bundle: string) {
-  const seal = await verify(bundle, signature.requirement);
-  const contents = join(bundle, "Contents");
-  const version = (
-    await systemTool("/usr/bin/plutil", [
-      "-extract",
-      "CFBundleShortVersionString",
-      "raw",
-      join(contents, "Info.plist"),
-    ])
-  ).stdout.trim();
-  const machine = join(contents, "Resources/koto-machine");
-  const digest = createHash("sha256").update(
-    readFileSync(join(contents, "Library/LaunchAgents/dev.koto.machine.plist")),
-  );
-  for (const path of [...files(contents)].sort()) {
-    const name = relative(contents, path);
-    const stat = lstatSync(path);
-    let cdhash: string | undefined;
-    if (
-      stat.isFile() &&
-      (stat.mode & 0o111 || /\.(node|so|dylib)$/.test(name)) &&
-      (await systemTool("/usr/bin/file", ["-b", path])).stdout.includes("Mach-O")
-    ) {
-      const vendor = name.startsWith("Resources/koto-machine/app/") && name.endsWith("/claude");
-      cdhash = await verify(path, vendor ? team.replace("UT6A2M8G3J", "Q6L2SF6YDW") : team);
-      console.log(version, cdhash, name);
-    }
-    if (name.startsWith("Resources/koto-machine/")) {
-      digest.update(JSON.stringify([name, stat.mode, cdhash ?? stat.size]));
-      if (stat.isSymbolicLink()) {
-        assert.ok(!relative(machine, realpathSync(path)).startsWith(".."));
-        digest.update(readlinkSync(path));
-      } else if (stat.isFile() && !cdhash) digest.update(readFileSync(path));
-    }
-  }
-  const release = { version, seal, payload: digest.digest("hex") };
-  console.log(release);
-  return release;
-}
-const previous = await audit(originalBundle);
-const candidate = await audit(nextBundle);
+const [before, after, dmg] = checks;
+if (before.status !== "fulfilled" || after.status !== "fulfilled" || dmg.status !== "fulfilled")
+  throw Error("Bundle or disk image inspection failed");
+const previous = before.value;
+const candidate = after.value;
 assert.equal(previous.version, "0.0.1");
 assert.equal(candidate.version, "0.0.2");
 assert.notEqual(previous.seal, candidate.seal);
@@ -158,6 +95,7 @@ async function exerciseDownload() {
   assert.equal(hash, await sha(image));
   await systemTool("/usr/bin/hdiutil", ["verify", release.path]);
   await systemTool("/usr/bin/codesign", ["--verify", "--strict", `-R=${team}`, release.path]);
+  if (production) await verifyImage(release.path);
   console.log("Declined, truncated, then downloaded signed image", hash);
 }
 try {
@@ -170,23 +108,20 @@ try {
 async function exerciseTransactions() {
   const paths = { installed: join(root, "KotoMac.app"), staged: join(root, "stage/KotoMac.app") };
   mkdirSync(join(root, "stage"));
-  const data = join(root, "session.json");
-  const original = '{"session":"local-fixture","draft":"keep","pending":[7]}';
-  writeFileSync(data, original);
+  const checkData = seedUpdateData(root);
+  checkData();
   const copy = (slot: Slot) =>
     systemTool("/usr/bin/ditto", [slot === "installed" ? originalBundle : nextBundle, paths[slot]]);
-  const read = async (slot: Slot) => {
-    const seal = await verify(paths[slot], signature.requirement);
-    const known = [previous, candidate].find((release) => release.seal === seal);
-    assert.ok(known);
-    return known;
-  };
+  const inspect = production ? bundleInspector() : inspectLocalBundle;
+  const read = (slot: Slot) => inspect(paths[slot]);
   await copy("staged");
   for (const [scenario, expected] of [
     ["no previous", ""],
     ["tampered", ""],
     ["decline", "confirm"],
     ["timeout", "confirm drain"],
+    ["swap failure", "confirm keep swap"],
+    ["service recovery", "confirm drain swap probe swap resume"],
     ["interrupted", "confirm keep swap probe swap resume"],
     ["compatible", "confirm keep swap probe restart"],
   ] as const) {
@@ -200,12 +135,14 @@ async function exerciseTransactions() {
       await copy("staged");
     }
     const events: string[] = [];
+    let service: "accepting" | "draining" | "stopped" = "accepting";
+    const changedPayload = scenario === "timeout" || scenario === "service recovery";
     const result = await installUpdate({
       current: () => true,
       async inspect(slot) {
         const release = await read(slot);
-        // The timeout case injects an incompatible service at the preflight boundary.
-        return scenario === "timeout" && slot === "staged"
+        // Inject an incompatible service by seal so the change follows the candidate across swaps.
+        return changedPayload && release.seal === candidate.seal
           ? { ...release, payload: "changed" }
           : release;
       },
@@ -216,18 +153,32 @@ async function exerciseTransactions() {
       },
       async prepare(changed) {
         events.push(changed ? "drain" : "keep");
-        return changed ? { ok: false, message: "timeout" } : { ok: true, message: "" };
+        assert.equal(changed, changedPayload);
+        if (changed) {
+          service = "draining";
+          if (scenario === "timeout") {
+            service = "accepting";
+            return { ok: false, message: "timeout" };
+          }
+          service = "stopped";
+        }
+        return { ok: true, message: "" };
       },
       swap() {
         events.push("swap");
+        if (scenario === "swap failure") throw Error("injected exchange failure");
         exchangeBundles(process.execPath, paths.installed, paths.staged);
+        checkData();
       },
       async launch() {
         events.push("probe");
-        if (scenario === "interrupted") throw Error("injected launch failure");
+        if (scenario === "interrupted" || scenario === "service recovery")
+          throw Error("injected launch failure");
       },
       resume() {
         events.push("resume");
+        if (changedPayload) assert.equal(service, "stopped");
+        service = "accepting";
         return true;
       },
       scheduleRestart() {
@@ -237,10 +188,48 @@ async function exerciseTransactions() {
     assert.equal(events.join(" "), expected);
     assert.equal(result.ok, scenario === "compatible");
     if (scenario === "no previous") assert.match(result.message, /重新安装/);
-    else assert.equal(await read("installed"), result.ok ? candidate : previous);
+    else assert.deepEqual(await read("installed"), result.ok ? candidate : previous);
     if (events.includes("swap"))
-      assert.equal(await read("staged"), result.ok ? previous : candidate);
-    assert.equal(readFileSync(data, "utf8"), original);
-    console.log(scenario, events.join(" "), result.message);
+      assert.deepEqual(await read("staged"), result.ok ? previous : candidate);
+    checkData();
+    assert.equal(service, "accepting");
+    console.log(
+      scenario,
+      events.join(" "),
+      result.message,
+      "service stub:",
+      service,
+      "Machine session, queued turn, draft and pending action intact",
+    );
   }
+  // Simulate manual recovery after a restart failed outside the updater.
+  const events: string[] = [];
+  const restored = await recoverUpdate({
+    inspect: read,
+    confirm(installed, backup) {
+      assert.deepEqual(installed, candidate);
+      assert.deepEqual(backup, previous);
+      events.push("confirm");
+      return true;
+    },
+    checkIdle(changed) {
+      assert.equal(changed, false);
+      events.push("idle");
+    },
+    swap() {
+      events.push("swap");
+      exchangeBundles(process.execPath, paths.installed, paths.staged);
+    },
+  });
+  assert.equal(restored.ok, true);
+  assert.deepEqual(events, ["confirm", "idle", "swap"]);
+  assert.deepEqual(await read("installed"), previous);
+  assert.deepEqual(await read("staged"), candidate);
+  checkData();
+  console.log(
+    "Manual recovery with idle service stub",
+    events.join(" "),
+    previous.version,
+    "restored, data intact",
+  );
 }
