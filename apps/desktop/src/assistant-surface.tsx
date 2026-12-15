@@ -74,6 +74,17 @@ function Messages({
   onLink: Props["onLink"];
 }) {
   const rows: TranscriptRow[] = [];
+  // A durable message acquires a server ID. Keep the turn identity of the
+  // streamed reply and reasoning, even when the turn also contains tool rows.
+  const replies = new Map<string, string>();
+  const thoughts = new Map<string, string>();
+  for (const group of data.groups) {
+    for (const m of group.messages) {
+      if (!m.turnId || m.role !== "assistant") continue;
+      if (m.text.trim()) replies.set(m.turnId, m.messageId);
+      if (m.reasoning) thoughts.set(m.turnId, m.messageId);
+    }
+  }
   for (const group of data.groups) {
     for (const message of group.messages) {
       const status =
@@ -89,7 +100,10 @@ function Messages({
       const id = message.messageId;
       if (message.reasoning)
         rows.push({
-          id: `reason:${id}`,
+          id:
+            message.turnId && thoughts.get(message.turnId) === id
+              ? `reason-turn:${message.turnId}`
+              : `reason:${id}`,
           kind: "step",
           title: "思考过程",
           text: message.reasoning,
@@ -97,7 +111,10 @@ function Messages({
         });
       const step = group.role === "assistant" && id !== group.finalReplyId;
       rows.push({
-        id: `message:${id}`,
+        id:
+          message.turnId && replies.get(message.turnId) === id
+            ? `reply-turn:${message.turnId}`
+            : `message:${id}`,
         kind: step ? "step" : group.role === "user" ? "user" : "assistant",
         ...(step && { title: message.role === "tool" ? "工具操作" : "回复步骤" }),
         text: message.text,
@@ -125,14 +142,14 @@ function Messages({
   if (data.stream) {
     if (data.stream.reasoning)
       rows.push({
-        id: "stream:reason",
+        id: data.stream.turnId ? `reason-turn:${data.stream.turnId}` : "stream:reason",
         kind: "step",
         title: "思考过程",
         text: data.stream.reasoning,
         status: "running",
       });
     rows.push({
-      id: "stream:reply",
+      id: data.stream.turnId ? `reply-turn:${data.stream.turnId}` : "stream:reply",
       kind: "assistant",
       text: data.stream.text,
       status: "running",

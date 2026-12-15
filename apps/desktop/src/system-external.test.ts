@@ -15,6 +15,7 @@ function fixture(after: (fn: () => void) => void) {
     sessionId: "s",
     session: { cwd: root },
     detail: "ready",
+    rows: [{ text: "[本机](http://[::1]:3000) http://localhost:3000/" }],
     machineId: "device",
     projectId: "p",
   };
@@ -62,6 +63,7 @@ test("remote links cannot target the local machine in any common representation"
   await visit("https://example.org");
   expect(io.open).toHaveBeenCalledWith("https://example.org/");
   view.remote = false;
+  expect((await visit("http://localhost:3000/admin")).message).toBeTruthy();
   const source = parseSystemIntent({
     kind: "web",
     targetKey: "k",

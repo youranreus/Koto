@@ -24,6 +24,7 @@ import {
   useState,
 } from "react";
 import styles from "./composer.module.css";
+import { skillMentions, workspacePath } from "./mentions.ts";
 
 export type Completion = { label: string; detail?: string; token: string };
 export type Trigger = { kind: "file" | "skill" | "slash"; query: string };
@@ -39,10 +40,24 @@ type Props = {
   onPaste?: ClipboardEventHandler<HTMLDivElement>;
   complete?: Complete | undefined;
   context?: string;
+  skillNames?: readonly string[] | undefined;
 };
-function $load(text: string) {
+const noSkills: readonly string[] = [];
+function $load(text: string, names: readonly string[] = noSkills) {
   const line = $createParagraphNode();
-  if (text) line.append($createTextNode(text));
+  const ranges = skillMentions(text, names);
+  for (const match of text.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+)\)/gu)) {
+    if (workspacePath(match[1] ?? ""))
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  let offset = 0;
+  for (const { start, end } of ranges.sort((a, b) => a.start - b.start)) {
+    if (start < offset) continue;
+    if (start > offset) line.append($createTextNode(text.slice(offset, start)));
+    line.append($createTextNode(text.slice(start, end)).setMode("token"));
+    offset = end;
+  }
+  if (offset < text.length) line.append($createTextNode(text.slice(offset)));
   $getRoot().clear().append(line);
 }
 function $trigger() {
@@ -81,6 +96,7 @@ function Editor({
   panel,
   disabled,
   context,
+  skillNames = noSkills,
 }: Props) {
   const [editor] = useLexicalComposerContext();
   const props = useRef({ onChange, complete });
@@ -107,9 +123,35 @@ function Editor({
     if (current.current === value) return;
     current.current = value;
     setTrigger(undefined);
-    editor.update(() => $load(value), { tag: SKIP_DOM_SELECTION_TAG, discrete: true });
+    editor.update(() => $load(value, skillNames), { tag: SKIP_DOM_SELECTION_TAG, discrete: true });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-  }, [editor, value]);
+  }, [editor, value, skillNames]);
+  // A catalog may arrive after the draft. Do not reload text or invalidate edits.
+  useLayoutEffect(() => {
+    editor.update(
+      () => {
+        for (const node of $getRoot().getAllTextNodes()) {
+          if (node.isComposing()) continue;
+          const text = node.getTextContent();
+          if (!text.includes("$")) continue;
+          if (node.isToken()) {
+            if (text.startsWith("$") && !skillNames.includes(text.slice(1))) node.setMode("normal");
+            continue;
+          }
+          const matches = skillMentions(text, skillNames);
+          if (!matches.length) continue;
+          const parts = node.splitText(...matches.flatMap(({ start, end }) => [start, end]));
+          let offset = 0;
+          const starts = new Set(matches.map((m) => m.start));
+          for (const part of parts) {
+            if (starts.has(offset)) part.setMode("token");
+            offset += part.getTextContentSize();
+          }
+        }
+      },
+      { tag: SKIP_DOM_SELECTION_TAG },
+    );
+  }, [editor, skillNames]);
   useLayoutEffect(
     () =>
       editor.registerUpdateListener(({ editorState }) => {
@@ -274,7 +316,7 @@ export function ComposerEditor(props: Props) {
         onError(error) {
           throw error;
         },
-        editorState: () => $load(props.value),
+        editorState: () => $load(props.value, props.skillNames),
       }}
     >
       <Editor {...props} />

@@ -321,6 +321,7 @@ test("streaming preserves text around tools until the durable reply takes sequen
     ],
   });
   expect(settled.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "完成"]);
+  expect(settled[2]?.id).toBe(streaming[3]?.id);
   expect(settled[1]?.id).toBe(streaming[2]?.id);
   expect(streaming.map((row) => row.status)).toEqual([undefined, "running", "running", "running"]);
   expect(settled[1]?.status).toBe("success");

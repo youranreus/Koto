@@ -274,10 +274,13 @@ export function transcript({
   if (!draft) return [...rows.values()];
   const streamed = new Set(order.map(({ id }) => id).filter((id) => rows.has(id)));
   const ids = streamed.values();
+  // The live tail becomes the durable reply. Earlier fragments stay distinct around tools.
+  const tail = order.findLast((part) => part.text)?.id;
   return [...rows.values()].map((row) => {
     if (!streamed.has(row.id)) return row;
     const slot = ids.next();
-    return slot.done ? row : (rows.get(slot.value) ?? row);
+    const part = slot.done ? row : (rows.get(slot.value) ?? row);
+    return part.id === tail ? { ...part, id: `${draft.turnId}:reply` } : part;
   });
 }
 
@@ -484,14 +487,7 @@ export class LocalDesktop {
   async complete(input: import("./access.ts").CompletionQuery) {
     const tool = this.catalog.find((h) => h.harnessId === input.harnessId && h.enabled);
     if (input.kind !== "file" && !tool) return [];
-    const matches = await this.client.complete(input);
-    const commands =
-      input.kind === "slash"
-        ? (tool?.capabilities.slashCommands ?? [])
-            .filter((name) => name.toLowerCase().includes(input.query.toLowerCase()))
-            .map((name) => ({ label: name, detail: "命令", token: `/${name}` }))
-        : [];
-    return [...commands, ...matches].slice(0, 50);
+    return this.client.complete(input, tool?.capabilities.slashCommands);
   }
   async loadCatalog() {
     this.catalog = await this.client.requestCatalog();

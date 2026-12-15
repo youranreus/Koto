@@ -25,3 +25,19 @@ test("中文组词、候选确认、撤销重做与换行按序处理", async ({
     await expect(page.getByTestId(name)).toHaveText("请看[app.ts](src/app.ts) \n$te");
   }
 });
+
+test("恢复的相对路径与已发现技能仍是原子节点，普通变量仍可逐字编辑", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--restored&viewMode=story");
+  const input = page.getByRole("textbox", { name: "恢复消息" });
+  await page.getByRole("button", { name: "加载技能" }).click();
+  await input.click();
+  await input.press("End");
+  await input.press("Backspace");
+  await expect(input).toHaveText("$PATH $review ");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await expect(input).toHaveText("$PATH ");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await expect(input).toHaveText("$PAT");
+});

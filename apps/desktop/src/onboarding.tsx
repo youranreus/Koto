@@ -53,6 +53,36 @@ export function Onboarding(props: OnboardingProps) {
   const draft = target
     ? (drafts.get(target) ?? saved ?? (view.failed?.id ? undefined : view.failed))
     : undefined;
+  const complete = props.complete;
+  const { targetKey, connected, projectId } = view;
+  const harnessId = view.strategy?.harnessId ?? draft?.harnessId;
+  const worktreeId = draft && "worktreeId" in draft ? draft.worktreeId : undefined;
+  const scope = JSON.stringify([targetKey, target, harnessId, worktreeId]);
+  const [catalog, setCatalog] = useState<{ scope: string; names: string[] }>();
+  const skillNames = catalog?.scope === scope ? catalog.names : undefined;
+  useEffect(() => {
+    if (!complete || !targetKey || !projectId || !harnessId || !connected) return;
+    let active = true;
+    void complete({
+      kind: "catalog",
+      query: "",
+      targetKey,
+      projectId,
+      harnessId,
+      ...(worktreeId && { worktreeId }),
+      ...(sessionId && { sessionId }),
+    }).then(
+      (items) => {
+        if (active) setCatalog({ scope, names: items.map((item) => item.label) });
+      },
+      () => {
+        if (active) setCatalog(undefined);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [complete, targetKey, projectId, sessionId, harnessId, worktreeId, connected, scope]);
   useEffect(() => {
     if (!projectTarget || !target || (!hasDetails && !view.pending)) return;
     setDrafts((current) => {
@@ -137,6 +167,7 @@ export function Onboarding(props: OnboardingProps) {
       <Composer
         key={target}
         {...props}
+        skillNames={skillNames}
         draft={draft ?? { prompt: "" }}
         projectId={project.id}
         update={update}
@@ -193,7 +224,7 @@ export function Onboarding(props: OnboardingProps) {
         projects}
       {hasSession ? (
         <>
-          <Transcript {...props} />
+          <Transcript {...props} skillNames={skillNames} />
           {(view.pending || view.failed || (sessionId && props.onPrompt)) && editor}
         </>
       ) : !view.connected && project ? (
@@ -338,6 +369,7 @@ function Failure({
 }
 
 function Composer({
+  skillNames,
   panel,
   complete,
   view,
@@ -350,6 +382,7 @@ function Composer({
   onComposerAction,
   onSessionAction,
 }: OnboardingProps & {
+  skillNames?: readonly string[] | undefined;
   draft: Draft;
   projectId: string;
   update: (next: Draft) => void;
@@ -569,6 +602,7 @@ function Composer({
           </p>
         )}
         <ComposerEditor
+          skillNames={skillNames}
           label={sessionId ? "继续会话" : "首条消息"}
           panel={panel}
           context={JSON.stringify([
@@ -679,6 +713,7 @@ function ReturnToDraft({ busy, onConfirm }: { busy: boolean; onConfirm: () => vo
 }
 
 function Transcript({
+  skillNames,
   onLink,
   view,
   busy,
@@ -688,7 +723,7 @@ function Transcript({
   onStop,
   onReturnToDraft,
   onComposerAction,
-}: OnboardingProps) {
+}: OnboardingProps & { skillNames?: readonly string[] | undefined }) {
   const sessionId = editorSession(view);
   const { projectId, manualReturnId } = view;
   const returnableId = manualReturnId ?? view.returnableId;
@@ -723,6 +758,7 @@ function Transcript({
         <ReadingLane
           key={JSON.stringify([view.targetKey, projectId, sessionId])}
           mode="coding"
+          skillNames={skillNames}
           {...(onLink && { onLink })}
           rows={view.rows.map((row) => ({
             ...row,

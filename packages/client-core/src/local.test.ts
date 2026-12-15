@@ -2159,6 +2159,15 @@ test("composer completion derives the directory from the active project and with
   await expect(client.complete({ ...target, kind: "file", query: "src" })).resolves.toEqual([
     { label: "app.ts", detail: "src/app.ts", token: "[app.ts](src/app.ts)" },
   ]);
+  const slash = await client.complete(
+    { ...target, kind: "slash", query: "test" },
+    Array.from({ length: 60 }, (_, i) => `test-${i}`),
+  );
+  expect(slash[0]?.token).toBe("$test");
+  expect(slash).toHaveLength(50);
+  expect(await client.complete({ ...target, kind: "catalog", query: "" })).toEqual([
+    { label: "test", token: "$test", detail: "" },
+  ]);
   await expect(client.complete({ ...target, kind: "skill", query: "te" })).resolves.toEqual([
     { label: "test", detail: "运行", token: "$test" },
   ]);

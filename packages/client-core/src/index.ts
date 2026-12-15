@@ -503,14 +503,17 @@ export class LocalClient {
       throw Error("wrong_project");
     return { branches, worktrees: list.worktrees.filter((w) => w.status === "active") };
   }
-  async complete(input: {
-    projectId: string;
-    sessionId?: string;
-    worktreeId?: string;
-    harnessId?: string;
-    kind: "skill" | "file" | "slash";
-    query: string;
-  }) {
+  async complete(
+    input: {
+      projectId: string;
+      sessionId?: string;
+      worktreeId?: string;
+      harnessId?: string;
+      kind: "skill" | "file" | "slash" | "catalog";
+      query: string;
+    },
+    commands: readonly string[] = [],
+  ) {
     const connection = this.online();
     const generation = this.generation;
     const { project, session, composer } = this.snapshot();
@@ -560,7 +563,11 @@ export class LocalClient {
             "[" +
             basename.replaceAll("]", "\\]") +
             "](" +
-            relativePath.replaceAll("(", "\\(").replaceAll(")", "\\)") +
+            relativePath
+              .replaceAll("%", "%25")
+              .replaceAll(" ", "%20")
+              .replaceAll("(", "%28")
+              .replaceAll(")", "%29") +
             ")",
         }));
     }
@@ -572,23 +579,38 @@ export class LocalClient {
     current();
     if (result.cwd !== cwd || result.harnessId !== harnessId) throw Error("wrong_directory");
     const needle = query.toLowerCase().replace(/^skill:/, "");
-    return result.skills
+    const choices = result.skills
       .filter(
-        (s) => !/[\s]/.test(s.name) && `${s.name} ${s.description}`.toLowerCase().includes(needle),
+        (s) => !/\s/.test(s.name) && `${s.name} ${s.description}`.toLowerCase().includes(needle),
       )
-      .sort(
-        (a, b) =>
-          Number(b.name.toLowerCase().startsWith(needle)) -
-            Number(a.name.toLowerCase().startsWith(needle)) ||
-          Number(b.scope === "project") - Number(a.scope === "project") ||
-          a.name.localeCompare(b.name),
-      )
-      .slice(0, 50)
-      .map(({ name, description }) => ({
+      .map(({ name, description, scope }) => ({
         label: name,
-        detail: description.slice(0, 160),
+        detail: input.kind === "catalog" ? "" : description.slice(0, 160),
         token: `$${name}`,
+        project: scope === "project",
       }));
+    if (input.kind === "slash") {
+      for (const name of commands) {
+        if (name.toLowerCase().includes(needle))
+          choices.push({ label: name, detail: "命令", token: `/${name}`, project: false });
+      }
+    }
+    function score(label: string) {
+      const name = label.toLowerCase();
+      return name === needle ? 2 : Number(name.startsWith(needle));
+    }
+    choices.sort(
+      (a, b) =>
+        score(b.label) - score(a.label) ||
+        Number(b.project) - Number(a.project) ||
+        a.label.localeCompare(b.label),
+    );
+    const unique = new Map<string, { label: string; detail: string; token: string }>();
+    for (const { label, detail, token } of choices) {
+      if (!unique.has(token)) unique.set(token, { label, detail, token });
+      if (input.kind !== "catalog" && unique.size === 50) break;
+    }
+    return [...unique.values()];
   }
   async requestCatalog() {
     const connection = this.online();

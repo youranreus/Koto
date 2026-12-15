@@ -14,6 +14,7 @@ type Target = {
   sessionId?: string | undefined;
   session?: { cwd: string } | undefined;
   detail: string;
+  rows: readonly { text: string }[];
 };
 interface SystemIO {
   target(): Target | undefined;
@@ -30,17 +31,35 @@ local.addSubnet("127.0.0.0", 8);
 local.addAddress("0.0.0.0");
 local.addAddress("::1", "ipv6");
 local.addAddress("::", "ipv6");
-function externalUrl(raw: string, remote: boolean) {
+// The renderer can omit its assistant flag. Only allow a loopback URL that
+// also occurs in the active local transcript held by Main, never a prefix.
+function localSource(target: Target, url: URL) {
+  if (
+    target.remote !== false ||
+    !target.connected ||
+    !target.machineId ||
+    !target.sessionId ||
+    target.detail !== "ready"
+  )
+    return false;
+  return target.rows.some(({ text }) => {
+    for (const [link] of text.matchAll(/https?:\/\/[^\s<>"'()]+/gi)) {
+      if (URL.parse(link)?.href === url.href) return true;
+    }
+    return false;
+  });
+}
+function externalUrl(raw: string, target: Target, assistant = false) {
   if (!/^https?:\/\/[^/\\]/i.test(raw) || raw.includes("\\")) throw Error();
   const url = new URL(raw);
   if (url.username || url.password) throw Error();
   const host = url.hostname.replace(/\.+$/, "");
   if (
-    remote &&
     (!host ||
       /(^|\.)localhost$/.test(host) ||
       local.check(host) ||
-      (host.startsWith("[") && local.check(host.slice(1, -1), "ipv6")))
+      (host.startsWith("[") && local.check(host.slice(1, -1), "ipv6"))) &&
+    (assistant || !localSource(target, url))
   )
     throw Error();
   return url.href;
@@ -151,10 +170,7 @@ export class ExternalTools {
         const resolve = () => {
           const target = this.io.target();
           if (!target || intent.targetKey !== target.targetKey) throw Error();
-          return externalUrl(
-            intent.url,
-            intent.assistant || target.remote !== false || !target.connected || !target.machineId,
-          );
+          return externalUrl(intent.url, target, intent.assistant);
         };
         const url = resolve();
         return await this.open(url, this.browsers().browserId, () => resolve() === url);

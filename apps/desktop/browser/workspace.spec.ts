@@ -309,6 +309,24 @@ test("one assistant surface handles shell commands, native task links, streaming
               actions.push(a.kind);
               if (a.kind === "draft") state.draft.text = a.text;
               if (a.kind === "interrupt") {
+                state.groups.push({
+                  role: "assistant",
+                  finalReplyId: "final",
+                  messages: [
+                    {
+                      sessionId: "s",
+                      turnId: "active",
+                      messageId: "final",
+                      role: "assistant",
+                      status: "complete",
+                      text: "**正在核对…**完成",
+                      reasoning: "查看资料",
+                      attachments: [],
+                      references: [],
+                      createdAt: "2026-12-15T00:00:01Z",
+                    },
+                  ],
+                });
                 state.stream = undefined;
                 state.status = undefined;
               }
@@ -362,7 +380,7 @@ test("one assistant surface handles shell commands, native task links, streaming
             finalReplyId: "first",
           },
         ],
-        stream: { text: "**正在核对…**", reasoning: "" },
+        stream: { turnId: "active", text: "**正在核对…**", reasoning: "查看资料" },
         pending: {
           clientActionId: "old",
           input: {
@@ -420,7 +438,16 @@ test("one assistant surface handles shell commands, native task links, streaming
     "true",
   );
   await expect(transcript.getByText("执行异常")).toBeVisible();
+  const thought = transcript.getByRole("button", { name: "思考过程" });
+  await thought.click();
+  await thought.click();
+  const live = await transcript
+    .locator("[data-message-id]")
+    .filter({ hasText: "正在核对…" })
+    .elementHandle();
   await button("停止小满回复").click();
+  await expect(thought).toHaveAttribute("aria-expanded", "true");
+  expect(await live?.evaluate((node) => node.isConnected)).toBe(true);
   await button("来源不可用").click();
   await expect(page.getByRole("alert")).toContainText("来源已失效");
   await button("关闭提示").click();

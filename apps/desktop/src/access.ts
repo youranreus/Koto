@@ -432,7 +432,8 @@ export function parseCompletion(args: unknown[]): CompletionQuery {
     ![input.harnessId, input.sessionId, input.worktreeId].every(
       (id) => id === undefined || nonempty(id),
     ) ||
-    !["file", "slash", "skill"].includes(input.kind) ||
+    !["file", "slash", "skill", "catalog"].includes(input.kind) ||
+    (input.kind === "catalog" && input.query !== "") ||
     typeof input.query !== "string" ||
     input.query.length > 200
   )

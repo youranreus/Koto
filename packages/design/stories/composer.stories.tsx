@@ -35,3 +35,23 @@ export function Both() {
     </DesignProvider>
   );
 }
+
+export function Restored() {
+  const [names, load] = useState<string[]>([]);
+  const [value, set] = useState("$PATH $review [file.md](src/file.md)");
+  return (
+    <DesignProvider>
+      <ComposerEditor
+        label="恢复消息"
+        placeholder="输入消息"
+        value={value}
+        skillNames={names}
+        onChange={set}
+        onSubmit={() => {}}
+      />
+      <button type="button" onClick={() => load(["review"])}>
+        加载技能
+      </button>
+    </DesignProvider>
+  );
+}
