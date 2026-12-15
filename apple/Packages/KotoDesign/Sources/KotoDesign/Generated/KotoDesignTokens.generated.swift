@@ -103,6 +103,21 @@ public enum KotoGeneratedTokens: Sendable {
         public static let transcript: CGFloat = 6
     }
 
+    public enum Workbench: Sendable {
+        public static let tabBarHeight: CGFloat = 40
+        public static let tabHeight: CGFloat = 26
+        public static let tabMaxWidth: CGFloat = 160
+        public static let toolbarHeight: CGFloat = 44
+        public static let treeWidth: CGFloat = 160
+        public static let treeRowHeight: CGFloat = 28
+        public static let treeFontSize: CGFloat = 14
+        public static let diffHeaderHeight: CGFloat = 36
+        public static let codeFontSize: CGFloat = 12
+        public static let codeLineHeight: CGFloat = 20
+        public static let menuRowHeight: CGFloat = 32
+        public static let menuWidth: CGFloat = 240
+    }
+
     public enum ADE: Sendable {
         public static let laneMaxWidth: CGFloat = 780
         public static let laneWideMaxWidth: CGFloat = 1200
@@ -128,6 +143,22 @@ public enum KotoGeneratedTokens: Sendable {
     }
 
     public enum Surfaces: Sendable {
+        public static let workbench = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x1B1B1B, alpha: 1.0)
+        )
+        public static let workbenchHover = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xF6F6F6, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x282828, alpha: 1.0)
+        )
+        public static let workbenchSelected = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xECECEC, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x393939, alpha: 1.0)
+        )
+        public static let workbenchDivider = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xE9E9E9, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x343434, alpha: 1.0)
+        )
         public static let sidebar = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 1.0),
             dark: KotoTokenRGBA(rgb: 0x0E0E0E, alpha: 1.0)
@@ -383,6 +414,30 @@ public enum KotoGeneratedTokens: Sendable {
     }
 
     public enum Status: Sendable {
+        public static let addition = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x008554, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x65D9A1, alpha: 1.0)
+        )
+        public static let deletion = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xCF3443, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0xFF8790, alpha: 1.0)
+        )
+        public static let additionLine = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xDEF6EB, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x14382B, alpha: 1.0)
+        )
+        public static let deletionLine = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFDEE1, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x47262C, alpha: 1.0)
+        )
+        public static let additionInline = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x14C776, alpha: 0.251),
+            dark: KotoTokenRGBA(rgb: 0x14C776, alpha: 0.251)
+        )
+        public static let deletionInline = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xEF505C, alpha: 0.251),
+            dark: KotoTokenRGBA(rgb: 0xEF505C, alpha: 0.251)
+        )
         public static let online = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0x10AB61, alpha: 1.0),
             dark: KotoTokenRGBA(rgb: 0x0E9F5A, alpha: 1.0)

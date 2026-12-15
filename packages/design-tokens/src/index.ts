@@ -39,6 +39,7 @@ export interface KotoDesignTokenDocument {
     readonly scale: Record<string, TypeScaleEntry>;
     readonly lineSpacing: Record<string, number>;
   };
+  readonly workbench: Record<string, number>;
   readonly ade: Record<string, number>;
   readonly colors: {
     readonly surfaces: Record<string, AdaptiveColor>;
@@ -160,6 +161,9 @@ export function generateCssTokens(tokens: KotoDesignTokenDocument): string {
   for (const [key, entry] of Object.entries(tokens.typography.scale)) {
     lines.push(`  --koto-font-size-${toKebabCase(key)}: ${entry.size}px;`);
     lines.push(`  --koto-line-height-${toKebabCase(key)}: ${entry.lineHeight}px;`);
+  }
+  for (const [key, val] of Object.entries(tokens.workbench)) {
+    lines.push(`  --koto-workbench-${toKebabCase(key)}: ${val}px;`);
   }
   for (const [key, val] of Object.entries(tokens.ade)) {
     const unit = key.endsWith("Ms") ? "ms" : "px";
@@ -313,6 +317,12 @@ ${typeScaleLines}
 
     public enum LineSpacing: Sendable {
 ${lineSpacingLines}
+    }
+
+    public enum Workbench: Sendable {
+${Object.entries(tokens.workbench)
+  .map(([key, val]) => `        public static let ${key}: CGFloat = ${val}`)
+  .join("\n")}
     }
 
     public enum ADE: Sendable {

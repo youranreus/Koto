@@ -105,3 +105,27 @@ describe("@koto/design-tokens", () => {
     expect(diffWebIndex).toContain("KOTO_TOKENS_CSS");
   });
 });
+
+it("exposes workbench geometry and distinct neutral interaction states in both themes", () => {
+  const { workbench, colors } = loadDesignTokens();
+  expect(workbench).toMatchObject({
+    tabBarHeight: 40,
+    tabHeight: 26,
+    tabMaxWidth: 160,
+    toolbarHeight: 44,
+    treeWidth: 160,
+    treeRowHeight: 28,
+    treeFontSize: 14,
+    diffHeaderHeight: 36,
+    codeFontSize: 12,
+    codeLineHeight: 20,
+    menuRowHeight: 32,
+  });
+  for (const mode of ["light", "dark"] as const) {
+    const levels = ["workbench", "workbenchHover", "workbenchSelected"].map(
+      (key) => parseHexColor(colors.surfaces[key]?.[mode] ?? "").r,
+    );
+    expect(new Set(levels).size).toBe(3);
+    expect(levels).toEqual([...levels].sort((a, b) => (mode === "dark" ? a - b : b - a)));
+  }
+});
