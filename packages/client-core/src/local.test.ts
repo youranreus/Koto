@@ -747,6 +747,33 @@ test("a late rejection cannot overturn a receipt already recovered by a manual r
   expect(client.snapshot().failed).toBeUndefined();
 });
 
+const uploadText = async (text: string, filename: string) => ({
+  attachment: {
+    attachmentId: "attachment",
+    filename,
+    source: "paste_text",
+    kind: "text",
+    status: "available",
+    mimeType: "text/plain",
+    sizeBytes: Buffer.byteLength(text),
+    sha256: createHash("sha256").update(text).digest("hex"),
+    createdAt: timestamp,
+    expiresAt: "2099-12-15T11:00:00.000Z",
+  },
+});
+
+test("switching away during an upload cancels the pending send", async () => {
+  const client = new LocalClient({ storage: memory() });
+  await client.connect(connection({ uploadText }));
+  client.selectProject("p");
+  const sending = client.createSession({ prompt: "send", model: "mini", harnessId: "codex" }, [
+    "草稿".repeat(6000),
+  ]);
+  client.invalidateUploads();
+  await expect(sending).rejects.toThrow("invalid_upload_response");
+  expect(client.snapshot().pending).toBeUndefined();
+});
+
 test("a rejected first message remains editable after a project switch and restart", async () => {
   const storage = memory();
   const client = new LocalClient({ storage });
@@ -754,20 +781,7 @@ test("a rejected first message remains editable after a project switch and resta
   const input = { prompt: "fix me", model: "mini", harnessId: "codex" as const };
   const paste = "草稿".repeat(6000);
   const channel = connection({
-    uploadText: async (text, filename) => ({
-      attachment: {
-        attachmentId: "attachment",
-        filename,
-        source: "paste_text",
-        kind: "text",
-        status: "available",
-        mimeType: "text/plain",
-        sizeBytes: Buffer.byteLength(text),
-        sha256: createHash("sha256").update(text).digest("hex"),
-        createdAt: timestamp,
-        expiresAt: "2099-12-15T11:00:00.000Z",
-      },
-    }),
+    uploadText,
     request: async (method) => {
       if (method === "project.list") return { ...directory, projects };
       throw new KotoTransportError(createKotoError("forbidden", "blocked", false));
@@ -979,4 +993,51 @@ test("a late empty scan cannot override a newer failed check", async () => {
   await expect(edit).rejects.toThrow();
   expect(client.snapshot().returnableId).toBeUndefined();
   expect(storage.load()?.pending?.clientActionId).toBe("action");
+});
+
+test("a follow-up is pinned to the active session and persists before send; offline drafts cannot be redirected", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const commands: string[] = [];
+  const open = () =>
+    connection({
+      async request(method, params, id) {
+        if (method === "project.list") return directory;
+        commands.push(method);
+        if (method === "session.create") return created;
+        expect(storage.load()?.pending).toMatchObject({
+          clientActionId: id,
+          sessionId: "s",
+          input: { prompt: "continue" },
+        });
+        expect(params).toMatchObject({ sessionId: "s", prompt: "continue" });
+        return {
+          sessionId: "s",
+          epochId: "epoch",
+          sessionSeq: 2,
+          queued: true,
+          turn: { ...turn, prompt: "continue" },
+        };
+      },
+      async subscribe(_, __, receive) {
+        receive(snapshot);
+        return () => {};
+      },
+    });
+  await client.connect(open());
+  client.selectProject("p");
+  await client.createSession({ harnessId: "codex", prompt: "go" });
+  client.disconnect();
+  const draft = { projectId: "p", sessionId: "s", prompt: "continue" };
+  expect(() => client.saveDraft({ ...draft, sessionId: "wrong" })).toThrow();
+  client.saveDraft(draft);
+  const restarted = new LocalClient({ storage });
+  expect(restarted.snapshot().composer).toEqual(draft);
+  await expect(restarted.promptSession(draft)).rejects.toThrow();
+  await restarted.connect(open());
+  await expect(restarted.promptSession({ ...draft, sessionId: "wrong" })).rejects.toThrow();
+  await restarted.promptSession(draft);
+  expect(restarted.snapshot().composer).toBeUndefined();
+  expect(restarted.snapshot().pending).toBeUndefined();
+  expect(commands).toEqual(["session.create", "session.prompt"]);
 });

@@ -12,6 +12,7 @@ import { KotoTransportError } from "@koto/transport";
 import { uploadPastes } from "./pastes.ts";
 import { findReceipt, matchesCreation } from "./receipts.ts";
 import {
+  type History,
   type LocalCreate,
   type LocalDraft,
   type LocalRecord,
@@ -51,11 +52,13 @@ export type {
 } from "./record.ts";
 export type { LocalConnection } from "./types.ts";
 
-function otherDrafts({ drafts, project }: LocalRecord) {
+function otherDrafts({ drafts, project, session }: LocalRecord) {
   return (
     drafts?.filter(
       ({ value, rootPath }) =>
-        value.projectId !== project.projectId || rootPath !== project.rootPath,
+        value.projectId !== project.projectId ||
+        rootPath !== project.rootPath ||
+        value.sessionId !== session?.sessionId,
     ) ?? []
   );
 }
@@ -79,6 +82,7 @@ export class LocalClient {
   private ready = false;
   private projects: Project[] = [];
   private record: LocalRecord | undefined;
+  private savedHistory: History | undefined;
   private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
   private stopClose: (() => void) | undefined;
@@ -88,12 +92,57 @@ export class LocalClient {
     this.newId = options.newId ?? randomUUID;
     const record = this.storage.load();
     this.record = record === undefined ? undefined : localRecordSchema.parse(record);
+    const target = this.record?.session;
+    if (target) {
+      try {
+        const history = this.storage.history?.load();
+        if (
+          history &&
+          history.epochId === this.record?.epochId &&
+          history.session.sessionId === target.sessionId &&
+          history.session.machineId === target.machineId &&
+          history.session.projectId === target.projectId &&
+          history.session.cwd === target.cwd &&
+          history.session.sessionSeq >= target.sessionSeq
+        )
+          this.savedHistory = history;
+      } catch {
+        // The replaceable transcript cannot prevent recovery of a pending write.
+      }
+    }
   }
   subscribe(listener: (snapshot: LocalSnapshot) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
+  private cacheFeed() {
+    const feed = this.feed;
+    if (
+      !this.storage.history ||
+      !feed ||
+      this.record?.session?.sessionId !== feed.session.sessionId
+    )
+      return;
+    const { session, events } = feed;
+    if (
+      this.savedHistory?.session.sessionId === session.sessionId &&
+      this.savedHistory.session.sessionSeq === session.sessionSeq
+    )
+      return;
+    const history = {
+      epochId: this.record.epochId,
+      session: { ...session },
+      events: events.slice(-200),
+    };
+    try {
+      this.storage.history.save(history);
+      this.savedHistory = history;
+    } catch {
+      // Never turn a confirmed send into an unknown write because a cache update failed.
+    }
+  }
   private publish() {
+    this.cacheFeed();
     for (const listener of this.listeners) listener(this.snapshot());
   }
   private save(record: LocalRecord) {
@@ -103,19 +152,23 @@ export class LocalClient {
     this.checkedPending = undefined;
     this.publish();
   }
+  get connected() {
+    return this.ready && this.connection?.connected === true;
+  }
   snapshot() {
     return structuredClone({
       machineId: this.connection?.machineId ?? this.record?.project.machineId,
-      connected: this.ready && this.connection?.connected === true,
+      connected: this.connected,
       projects:
         this.projects.length || !this.record || this.ready ? this.projects : [this.record.project],
       composer: this.record?.drafts?.find(
         ({ rootPath, value }) =>
           rootPath === this.record?.project.rootPath &&
-          value.projectId === this.record.project.projectId,
+          value.projectId === this.record.project.projectId &&
+          value.sessionId === this.record.session?.sessionId,
       )?.value,
       project: this.record?.project,
-      session: this.feed?.session ?? this.record?.session,
+      session: this.feed?.session ?? this.savedHistory?.session ?? this.record?.session,
       pending: this.record?.pending,
       returnableId:
         this.ready && this.connection?.connected && this.record?.pending === this.checkedPending
@@ -123,7 +176,7 @@ export class LocalClient {
           : undefined,
       failed: this.record?.failed,
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
-      events: this.feed?.events ?? [],
+      events: this.feed?.events ?? this.savedHistory?.events ?? [],
       order: this.feed?.order ?? [],
       draft: this.feed?.draft,
       detail: this.detail,
@@ -249,22 +302,53 @@ export class LocalClient {
       !record ||
       record.project.projectId !== value.projectId ||
       record.pending ||
-      (record.session && !record.failed)
+      record.session?.sessionId !== value.sessionId
     )
       throw Error("wrong_draft_target");
     const drafts = otherDrafts(record);
     drafts.push({ rootPath: record.project.rootPath, value });
     this.save({ ...record, drafts });
   }
+  async promptSession(
+    input: { sessionId: string; prompt: string },
+    pastedTexts?: readonly string[],
+  ) {
+    const session = this.record?.session;
+    if (
+      !session ||
+      session.sessionId !== input.sessionId ||
+      this.detail !== "ready" ||
+      this.feed?.session.sessionId !== input.sessionId
+    )
+      throw Error("wrong_session");
+    return this.submit(
+      {
+        prompt: input.prompt,
+        harnessId: session.harnessId,
+        ...(session.worktreeId ? { worktreeId: session.worktreeId } : {}),
+      },
+      pastedTexts,
+      session.sessionId,
+    );
+  }
   async createSession(input: LocalCreate, pastedTexts?: readonly string[]) {
+    if (this.record?.session) throw Error("cannot_create");
+    return this.submit(input, pastedTexts);
+  }
+  private uploadGeneration = 0;
+  invalidateUploads() {
+    this.uploadGeneration++;
+  }
+  private async submit(input: LocalCreate, pastedTexts?: readonly string[], followUp?: string) {
     const connection = this.online();
     const record = this.record;
-    const retry = record?.failed?.sessionId;
+    const retry = followUp ?? record?.failed?.sessionId;
     if (
       !record ||
       record.pending ||
       (record.session && !retry) ||
-      (retry &&
+      (!followUp &&
+        retry &&
         (this.detail !== "ready" ||
           this.feed?.session.sessionId !== retry ||
           input.harnessId !== record.failed?.input.harnessId ||
@@ -277,8 +361,12 @@ export class LocalClient {
       throw new Error("cannot_create");
     if (pastedTexts?.length) {
       if (input.attachmentIds?.length) throw new Error("mixed_attachments");
+      const generation = this.uploadGeneration;
       const current = () =>
-        this.online() === connection && this.record === record && !this.registering;
+        generation === this.uploadGeneration &&
+        this.online() === connection &&
+        this.record === record &&
+        !this.registering;
       const attachmentIds = await uploadPastes(connection, pastedTexts, current);
       if (!current()) throw new Error("invalid_upload_target");
       input = { ...input, attachmentIds };
@@ -427,6 +515,7 @@ export class LocalClient {
   private clearFeed() {
     this.endSubscription();
     this.feed = undefined;
+    this.savedHistory = undefined;
     this.detail = "idle";
   }
   private async reconcile(
@@ -500,7 +589,14 @@ export class LocalClient {
     const drafts = otherDrafts(record);
     drafts.push({
       rootPath: record.project.rootPath,
-      value: { projectId, prompt, harnessId, model, pastedTexts: pending.pastedTexts },
+      value: {
+        projectId,
+        prompt,
+        harnessId,
+        model,
+        pastedTexts: pending.pastedTexts,
+        ...(record.session ? { sessionId: record.session.sessionId } : {}),
+      },
     });
     // An uncertain prompt already bound to a session can only be retried there.
     this.save({
@@ -522,7 +618,7 @@ export class LocalClient {
   private async subscribeSession(forceSnapshot: boolean) {
     const connection = this.online();
     const record = this.record;
-    const session = this.feed?.session ?? record?.session;
+    const session = this.feed?.session ?? this.savedHistory?.session ?? record?.session;
     const sessionId = session?.sessionId ?? record?.failed?.sessionId;
     if (!record || !sessionId) throw new Error("missing_session");
     this.endSubscription();
@@ -618,4 +714,4 @@ export {
 export { DualClient } from "./dual.ts";
 
 export * from "./hub.ts";
-export { FileLocalStorage } from "./storage.ts";
+export { FileLocalStorage, PrivateJsonFile } from "./storage.ts";

@@ -12,7 +12,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { type LocalRecord, type LocalStorage, localRecordSchema } from "./record.ts";
+import {
+  type History,
+  historySchema,
+  type LocalRecord,
+  type LocalStorage,
+  localRecordSchema,
+} from "./record.ts";
 
 /** Main supplies a dedicated subdirectory of the new desktop profile. */
 export class PrivateJsonFile<T> {
@@ -76,7 +82,11 @@ export class PrivateJsonFile<T> {
 }
 
 export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements LocalStorage {
+  readonly history: PrivateJsonFile<History>;
   constructor(directory: string) {
     super(directory, "local.json", (value) => localRecordSchema.parse(value));
+    this.history = new PrivateJsonFile(directory, "history.json", (value) =>
+      historySchema.parse(value),
+    );
   }
 }

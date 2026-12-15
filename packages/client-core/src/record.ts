@@ -1,4 +1,9 @@
-import { codingSessionSchema, projectSchema, sessionCreateParamsSchema } from "@koto/protocol";
+import {
+  codingSessionSchema,
+  eventFrameSchema,
+  projectSchema,
+  sessionCreateParamsSchema,
+} from "@koto/protocol";
 import { z } from "zod";
 import { pastedTextsSchema } from "./pastes.ts";
 
@@ -20,6 +25,7 @@ export const localCreateSchema = sessionCreateParamsSchema
 export type LocalCreate = z.infer<typeof localCreateSchema>;
 
 export const localDraftSchema = z.strictObject({
+  sessionId: z.string().min(1).optional(),
   projectId: z.string().min(1),
   prompt: z.string(),
   harnessId: z.string().min(1).optional(),
@@ -67,7 +73,27 @@ export const localRecordSchema = z
   );
 export type LocalRecord = z.infer<typeof localRecordSchema>;
 
+// A read-only transcript is never used as an authorization or as a live cursor.
+// Pending requests and credentials do not belong in the transcript.
+export const historySchema = z
+  .strictObject({
+    epochId: z.string().min(1),
+    session: codingSessionSchema,
+    events: z.array(eventFrameSchema).max(200),
+  })
+  .refine(({ session, epochId, events }) =>
+    events.every(
+      (e, i) =>
+        e.epochId === epochId &&
+        e.channel === `session:${session.sessionId}` &&
+        (e.payload.sessionId === undefined || e.payload.sessionId === session.sessionId) &&
+        e.seq <= session.sessionSeq &&
+        (i === 0 || e.seq === 1 + (events[i - 1]?.seq ?? 0)),
+    ),
+  );
+export type History = z.infer<typeof historySchema>;
 export interface LocalStorage {
+  readonly history?: { load(): History | undefined; save(history: History): void };
   load(): LocalRecord | undefined;
   save(record: LocalRecord): void;
 }

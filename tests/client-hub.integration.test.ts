@@ -10,6 +10,7 @@ import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
 import { connectHub, enrollHub } from "../packages/client-core/src/hub.ts";
 import {
   connectLoopback,
+  DualClient,
   FileLocalStorage,
   LocalClient,
 } from "../packages/client-core/src/index.ts";
@@ -102,7 +103,7 @@ async function attach(server: HubDaemon, dir: string, label: string, adapter?: H
   const project = join(dir, `${label}-repo`);
   mkdirSync(project);
   await local.request("project.register", { rootPath: project }, crypto.randomUUID());
-  return { machineId, machine, project, local };
+  return { machineId, machine, project, local, discovery };
 }
 it("filters local identity on initial and live directories and revokes only an offline target", async () => {
   const { server, enrollUri, dir } = await setup();
@@ -193,20 +194,72 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   expect(readFileSync(join(b.project, "changed.txt"), "utf8")).toBe("first");
   finish.resolve();
   await expect.poll(() => published).toBe(1);
-  await machine.request(
-    "session.prompt",
-    { sessionId: session.sessionId, prompt: "next" },
-    crypto.randomUUID(),
-  );
+  await first.promptSession({ sessionId: session.sessionId, prompt: "next" });
   await expect.poll(() => published).toBe(2);
   client.close();
   await expect.poll(() => first.snapshot().connected).toBe(false);
   const next = await connectHub(credential, options);
   cleanup.push(() => next.close());
   const reopened = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
+  const draft = {
+    sessionId: session.sessionId,
+    projectId: project.projectId,
+    prompt: "offline follow-up",
+  };
+  expect(reopened.snapshot().connected).toBe(false);
+  expect(
+    reopened.snapshot().events.filter((e) => e.event === "session.assistant_message"),
+  ).toHaveLength(2);
+  reopened.saveDraft(draft);
+  await expect(reopened.promptSession(draft)).rejects.toThrow();
   await reopened.connect(await next.openMachine(b.machineId));
+  expect(reopened.snapshot().composer).toEqual(draft);
   expect(
     reopened.snapshot().events.filter((e) => e.event === "session.assistant_message"),
   ).toHaveLength(2);
   expect(commands).toEqual(["first", "next"]);
+});
+
+it("keeps the other machine writable when either half of a live dual connection drops", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const a = await attach(server, dir, "direct");
+  const b = await attach(server, dir, "indirect");
+  const credentials = await enrollHub(enrollUri, "client", options);
+  const local = new LocalClient({ storage: new FileLocalStorage(join(dir, "direct-client")) });
+  const routes = new DualClient({
+    mode: "dual",
+    local,
+    remote: () => new LocalClient({ storage: new FileLocalStorage(join(dir, "remote-client")) }),
+  });
+  cleanup.push(() => routes.disconnect());
+  let subscriptions = 0;
+  const login = async (excludeMachineIds: readonly string[]) => {
+    subscriptions++;
+    const hub = await connectHub(credentials, { ...options, excludeMachineIds });
+    expect(hub.directory().excludedMachineIds).toEqual([a.machineId]);
+    expect(hub.directory().machines.map((m) => m.machineId)).toEqual([b.machineId]);
+    return hub;
+  };
+  await routes.connectHub(credentials.hubId, login);
+  expect(subscriptions).toBe(0);
+  await routes.connectLocal(a.local);
+  await expect.poll(() => routes.snapshot().hubConnected).toBe(true);
+  const remote = await routes.open(b.machineId);
+  expect(remote.snapshot().projects.map((p) => p.rootPath)).toEqual([b.project]);
+  expect((await routes.open(a.machineId)).snapshot().projects.map((p) => p.rootPath)).toEqual([
+    a.project,
+  ]);
+  a.local.close();
+  await expect.poll(() => local.snapshot().connected).toBe(false);
+  await expect(routes.open(a.machineId)).rejects.toThrow();
+  const second = join(dir, "second-project");
+  mkdirSync(second);
+  expect((await remote.registerProject(second)).machineId).toBe(b.machineId);
+  await routes.connectLocal(await connectLoopback(a.discovery));
+  routes.disconnectHub();
+  expect(remote.snapshot().connected).toBe(false);
+  await expect(remote.registerProject(second)).rejects.toThrow();
+  const localPath = join(dir, "direct-project");
+  mkdirSync(localPath);
+  expect((await local.registerProject(localPath)).machineId).toBe(a.machineId);
 });

@@ -146,3 +146,32 @@ test("an old Hub login cannot attach after the instance is retired", async () =>
   expect(closed).toBe(true);
   expect(routes.snapshot().hubConnected).toBe(false);
 });
+
+test("a delayed remote open cannot replace a newer connection after a presence gap", async () => {
+  const broker = hub(["b"]);
+  let broadcast!: (value: HubDirectorySnapshot) => void;
+  const slow = Promise.withResolvers<LocalConnection>();
+  let calls = 0;
+  const active = connection("b");
+  const routes = new DualClient({ mode: "remote", local: client(), remote: client });
+  await routes.connectHub("h", async () => ({
+    ...broker.service,
+    onDirectory(fn) {
+      broadcast = fn;
+      return () => {};
+    },
+    async openMachine() {
+      return ++calls === 1 ? slow.promise : active;
+    },
+  }));
+  const old = routes.open("b");
+  broadcast({ ...broker.service.directory(), machines: [] });
+  broadcast(broker.service.directory());
+  await routes.open("b");
+  const stale = connection("b");
+  slow.resolve(stale);
+  await expect(old).rejects.toThrow();
+  expect(stale.connected).toBe(false);
+  expect(active.connected).toBe(true);
+  routes.disconnect();
+});

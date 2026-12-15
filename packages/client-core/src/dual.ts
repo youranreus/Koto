@@ -58,14 +58,14 @@ export class DualClient {
       machineId,
       name,
       local: false,
-      connected: this.clients.get(machineId)?.snapshot().connected ?? false,
+      connected: this.clients.get(machineId)?.connected ?? false,
     }));
     if (this.localId)
       machines.unshift({
         machineId: this.localId,
         name: this.localId,
         local: true,
-        connected: this.options.local.snapshot().connected,
+        connected: this.options.local.connected,
       });
     return {
       mode: this.options.mode,
@@ -129,11 +129,21 @@ export class DualClient {
     for (const machine of directory.machines) {
       if (machine.machineId === this.localId) continue;
       this.names.set(machine.machineId, machine.name);
-      if (machine.status === "online") this.online.set(machine.machineId, machine);
+      if (machine.status === "online") {
+        // Preserve the identity of this uninterrupted presence. Even an identical
+        // handshake after an offline transition must invalidate pending opens.
+        const old = previous.get(machine.machineId);
+        this.online.set(
+          machine.machineId,
+          old && old.epochId === machine.epochId && old.startedAt === machine.startedAt
+            ? old
+            : { ...machine },
+        );
+      }
     }
     for (const [id, before] of previous) {
       const after = this.online.get(id);
-      if (!after || after.epochId !== before.epochId || after.startedAt !== before.startedAt) {
+      if (after !== before) {
         this.opening.delete(id);
         this.clients.get(id)?.disconnect();
       }
@@ -163,7 +173,7 @@ export class DualClient {
     const client = this.select(machineId);
     const opening = this.opening.get(machineId);
     if (opening) return opening;
-    if (client.snapshot().connected) return client;
+    if (client.connected) return client;
     const hub = this.hub;
     const machine = this.online.get(machineId);
     if (machineId === this.localId || !hub || !machine) throw Error("offline");
@@ -176,14 +186,12 @@ export class DualClient {
     }
   }
   private async attach(client: LocalClient, hub: HubClient, machine: MachineState) {
-    const { machineId, epochId, startedAt } = machine;
+    const { machineId, epochId } = machine;
     const connection = await hub.openMachine(machineId);
     const target = this.online.get(machineId);
     if (
       this.hub !== hub ||
-      !target ||
-      target.epochId !== epochId ||
-      target.startedAt !== startedAt ||
+      target !== machine ||
       connection.machineId !== machineId ||
       connection.epochId !== epochId
     ) {
