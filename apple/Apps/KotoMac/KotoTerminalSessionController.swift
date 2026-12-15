@@ -125,10 +125,10 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         terminalView.feed(text: "\u{001B}[2J\u{001B}[H")
     }
 
-    func ensureStarted(store: KotoStore) async {
+    func ensureStarted(store: KotoStore, runCommand: String? = nil) async {
         activeStore = store
         guard !disposed, status == .idle else { return }
-        await startPty(store: store)
+        await startPty(store: store, runCommand: runCommand)
     }
 
     func dispose(store: KotoStore) {
@@ -166,7 +166,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         }
     }
 
-    private func startPty(store: KotoStore) async {
+    private func startPty(store: KotoStore, runCommand: String? = nil) async {
         guard !disposed, store.isSessionWritable(sessionId) else {
             status = .disconnected("设备离线")
             errorMessage = "设备离线，终端暂不可用"
@@ -200,6 +200,7 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
                 spawned = try await store.spawnPty(
                     KotoPtySpawnParams(
                         instanceId: id.uuidString,
+                        runCommand: runCommand,
                         sessionId: sessionId,
                         cwd: initialDirectory,
                         cols: cols,
@@ -210,6 +211,15 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             }
             guard startID == request else {
                 _ = try? await store.closePty(KotoPtyCloseParams(ptyId: spawned.ptyId), machineId: machineId)
+                return
+            }
+            if runCommand != nil, spawned.runStarted != true {
+                // Older devices strip unknown parameters and start an ordinary shell.
+                recovery.requestClose(record, streamID: spawned.ptyId, store: store)
+                hasInstance = false
+                let message = "此设备不支持运行操作，请更新设备上的 Koto"
+                status = .failed(message)
+                errorMessage = message
                 return
             }
             self.ptyId = spawned.ptyId

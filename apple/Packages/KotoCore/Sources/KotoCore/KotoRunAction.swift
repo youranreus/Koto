@@ -6,17 +6,11 @@ public struct KotoRunAction: Codable, Equatable, Sendable {
     public let command: String
     public let directory: String?
 
-    /// Replace the fresh interactive shell so its exit event carries the action's status.
-    public var launchInput: Data {
-        let literal = command.replacingOccurrences(of: "'", with: "'\\''")
-        return Data("exec /bin/sh -c '\(literal)'\r".utf8)
-    }
-
     public init?(name: String, command: String, directory: String = "") {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let directory = directory.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !command.contains("\0") else { return nil }
+              command.utf16.count <= 32_768, !command.contains("\0") else { return nil }
         self.name = name
         self.command = command
         self.directory = directory.isEmpty ? nil : directory

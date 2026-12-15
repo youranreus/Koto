@@ -1211,15 +1211,8 @@ final class KotoMacWorkbenchModel {
             showWorkbenchTab(.terminal(controller.id))
         }
         // Starting belongs to the instance, independent of the view's task lifetime.
-        Task {
-            await controller.ensureStarted(store: store)
-            // Only a user-created instance can launch an action. Recovery never replays it.
-            guard let action, terminal(controller.id, in: id) === controller, controller.status == .running,
-                  let pty = controller.ptyId else { return }
-            do {
-                try await store.sendPtyInput(ptyId: pty, data: action.launchInput, machineId: controller.machineId)
-            } catch { showGlobalFeedback("命令发送失败，请检查终端连接", isError: true) }
-        }
+        // Only the initial, user-requested spawn carries a command. Reattachment never replays it.
+        Task { await controller.ensureStarted(store: store, runCommand: action?.command) }
         return controller
     }
 

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -465,6 +466,52 @@ describe("koto-machine local loopback PTY integration", () => {
     await expect(next.request("pty.attach", target)).rejects.toMatchObject({
       kotoError: { code: "not_found" },
     });
+  });
+
+  it("starts run actions in the authorized directory without running a login profile", async () => {
+    const { clientMux, baseDir, target } = await startSessionTerminalFixture();
+    const project = realpathSync(join(baseDir, "..", "project"));
+    const dir = "apps 'one' $(touch injected)";
+    mkdirSync(join(project, dir));
+    const login = join(baseDir, "redirect-shell");
+    writeFileSync(login, "#!/bin/sh\ncd /tmp\nexec /bin/sh\n", { mode: 0o755 });
+    const spawned = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", {
+        ...target,
+        cwd: dir,
+        shell: login,
+        runCommand: "pwd; printf 'ok'\nexit 7",
+      }),
+    );
+    const stream = clientMux.openPty(spawned.ptyId);
+    let output = "";
+    stream.onData((bytes) => {
+      output += textDecoder.decode(bytes);
+    });
+    const events: EphemeralFrame[] = [];
+    clientMux.onChannelEphemeral(`pty:${spawned.ptyId}`, (frame) => {
+      events.push(frame);
+    });
+    expect(spawned.runStarted).toBe(true);
+    await waitForCondition(() => events.length > 0);
+    expect(output).toContain(join(project, dir));
+    expect(output).toContain("ok");
+    expect(ptyExitedPayloadSchema.parse(events[0]?.payload).exitCode).toBe(7);
+    expect(existsSync(join(project, dir, "injected"))).toBe(false);
+    await expect(
+      clientMux.request("pty.spawn", {
+        ...target,
+        cwd: "missing",
+        runCommand: "touch unexpected",
+      }),
+    ).rejects.toMatchObject({ kotoError: { code: "not_found" } });
+    await expect(
+      clientMux.request("pty.spawn", { ...target, cwd: "..", runCommand: "touch unexpected" }),
+    ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    await expect(
+      clientMux.request("pty.spawn", { cwd: project, runCommand: "touch unexpected" }),
+    ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
+    expect(existsSync(join(project, "unexpected"))).toBe(false);
   });
 
   it("accepts old Hub stream reservations without granting an anonymous recovery identity", async () => {

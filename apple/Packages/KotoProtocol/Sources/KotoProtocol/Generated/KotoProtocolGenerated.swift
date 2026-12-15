@@ -5381,6 +5381,7 @@ public struct KotoHubPtyAttachParams: Codable, Sendable, Equatable {
 
 public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
     public let instanceId: String?
+    public let runCommand: String?
     public let sessionId: String?
     public let projectId: String?
     public let cwd: String?
@@ -5393,6 +5394,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
 
     public init(
         instanceId: String? = nil,
+        runCommand: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
         cwd: String? = nil,
@@ -5404,6 +5406,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
         hubPtyId: String? = nil
     ) {
         self.instanceId = instanceId
+        self.runCommand = runCommand
         self.sessionId = sessionId
         self.projectId = projectId
         self.cwd = cwd
@@ -9011,6 +9014,7 @@ public struct KotoPtyResizeResult: Codable, Sendable, Equatable {
 
 public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
     public let instanceId: String?
+    public let runCommand: String?
     public let sessionId: String?
     public let projectId: String?
     public let cwd: String?
@@ -9021,6 +9025,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
 
     public init(
         instanceId: String? = nil,
+        runCommand: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
         cwd: String? = nil,
@@ -9030,6 +9035,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
         term: String? = nil
     ) {
         self.instanceId = instanceId
+        self.runCommand = runCommand
         self.sessionId = sessionId
         self.projectId = projectId
         self.cwd = cwd
@@ -9041,6 +9047,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
+    public let runStarted: Bool?
     public let ptyId: String
     public let channel: String
     public let sessionId: String?
@@ -9053,6 +9060,7 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
     public let startedAt: String
 
     public init(
+        runStarted: Bool? = nil,
         ptyId: String,
         channel: String,
         sessionId: String? = nil,
@@ -9064,6 +9072,7 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
         pid: Int,
         startedAt: String
     ) {
+        self.runStarted = runStarted
         self.ptyId = ptyId
         self.channel = channel
         self.sessionId = sessionId

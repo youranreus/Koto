@@ -21,21 +21,15 @@ struct RunActionTests {
         #expect(sent == [Data("echo hello\necho bye\r".utf8)])
         #expect(first.draft == nil)
     }
-    #if os(macOS)
-    @Test func activeRunActionExitsWithTheCommandStatus() throws {
-        let action = try #require(KotoRunAction(name: "验证", command: "printf 'it worked'\nexit 7", directory: "ui"))
-        #expect(action.directory == "ui")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-c", String(decoding: action.launchInput.dropLast(), as: UTF8.self)]
-        let output = Pipe()
-        process.standardOutput = output
-        try process.run()
-        process.waitUntilExit()
-        #expect(process.terminationStatus == 7)
-        #expect(output.fileHandleForReading.readDataToEndOfFile() == Data("it worked".utf8))
+
+    @Test func activeRunActionKeepsTheDirectorySeparateFromTheLiteralCommand() throws {
+        let command = "printf 'it worked'\nexit 7"
+        let action = try #require(KotoRunAction(name: "验证", command: command, directory: "apps 'one' $(date)"))
+        #expect(action.directory == "apps 'one' $(date)")
+        #expect(action.command == command)
+        #expect(KotoRunAction(name: "无效", command: "pwd\0exit") == nil)
+        #expect(KotoRunAction(name: "超限", command: String(repeating: "x", count: 32_769)) == nil)
     }
-    #endif
 
     @Test func diagnosticUsesTerminalDirectoryWithinSession() {
         func location(_ text: String) -> KotoSessionFileLocation? {

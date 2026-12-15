@@ -22,6 +22,8 @@ export type PtyCloseReason = z.infer<typeof ptyCloseReasonSchema>;
 // Legacy clients without an instance identity retain disconnect cleanup.
 export const ptySpawnParamsSchema = z.object({
   instanceId: z.uuid().optional(),
+  // Only an explicit run action supplies a command. Attachment never replays it.
+  runCommand: nonEmptyString.max(32768).optional(),
   sessionId: nonEmptyString.optional(),
   projectId: nonEmptyString.optional(),
   cwd: nonEmptyString.optional(),
@@ -55,6 +57,7 @@ export const hubPtyAttachParamsSchema = ptyAttachParamsSchema.extend({
 export type HubPtyAttachParams = z.infer<typeof hubPtyAttachParamsSchema>;
 
 export const ptySpawnResultSchema = z.object({
+  runStarted: z.boolean().optional(),
   ptyId: nonEmptyString,
   channel: nonEmptyString,
   sessionId: nonEmptyString.optional(),

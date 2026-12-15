@@ -3284,6 +3284,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "runCommand": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "type": "string"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -8978,6 +8983,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "runCommand": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "type": "string"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -9027,6 +9037,9 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
           "type": "integer"
+        },
+        "runStarted": {
+          "type": "boolean"
         },
         "sessionId": {
           "minLength": 1,

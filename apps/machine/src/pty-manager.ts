@@ -55,6 +55,7 @@ export interface PtyProcess {
 }
 
 export interface PtySpawnBackendOptions {
+  readonly runCommand?: string;
   readonly shell: string;
   readonly cwd: string;
   readonly cols: number;
@@ -85,11 +86,19 @@ cols = int(sys.argv[4])
 
 pid, master_fd = pty.fork()
 if pid == 0:
-    os.chdir(cwd)
+    # The helper was launched with cwd already set. Never resolve the path
+    # again for actions, or a replacement symlink could redirect execution.
+    if len(sys.argv) > 5:
+        if os.getcwd() != cwd:
+            os._exit(126)
+    else:
+        os.chdir(cwd)
     try:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     except OSError:
         pass
+    if len(sys.argv) > 5:
+        os.execve("/bin/sh", ["sh", "-c", "--", sys.argv[5]], os.environ)
     argv0 = "-" + os.path.basename(shell)
     os.execvpe(shell, [argv0], os.environ)
     os._exit(127)
@@ -496,6 +505,7 @@ export class PythonPtyBackend implements PtyBackend {
         options.cwd,
         String(options.rows),
         String(options.cols),
+        ...(options.runCommand === undefined ? [] : [options.runCommand]),
       ],
       {
         cwd: options.cwd,
@@ -613,7 +623,14 @@ export class PtyManager {
     const { cwd, sessionId, projectId } = this.resolveTargetDirectory(params);
     const cols = params.cols ?? DEFAULT_PTY_COLS;
     const rows = params.rows ?? DEFAULT_PTY_ROWS;
-    const shell = resolveInteractiveShell(params.shell, this.defaultShell);
+    const { runCommand } = params;
+    if (runCommand !== undefined && (!sessionId || runCommand.includes("\0"))) {
+      throw new KotoTransportError(createKotoError("invalid_request", "无效的会话运行操作", false));
+    }
+    const shell =
+      runCommand === undefined
+        ? resolveInteractiveShell(params.shell, this.defaultShell)
+        : "/bin/sh";
     const term = params.term ?? DEFAULT_PTY_TERM;
 
     const env = this.getChildProcessEnv({
@@ -622,6 +639,12 @@ export class PtyManager {
       SHELL: shell,
       ...(process.env.LANG === undefined ? { LANG: "en_US.UTF-8" } : {}),
     });
+
+    if (runCommand !== undefined) {
+      env.PWD = cwd;
+      delete env.ENV;
+      delete env.BASH_ENV;
+    }
 
     // Older Hubs reserve a stream but do not attest a device. Allow the
     // session to run, with legacy disconnect cleanup and no later attachment.
@@ -632,7 +655,14 @@ export class PtyManager {
     const stream = this.openStream(mux, connection.isLocal ? undefined : params.hubPtyId);
     let proc: PtyProcess;
     try {
-      proc = this.backend.spawn({ shell, cwd, cols, rows, env });
+      proc = this.backend.spawn({
+        shell,
+        cwd,
+        cols,
+        rows,
+        env,
+        ...(runCommand === undefined ? {} : { runCommand }),
+      });
     } catch (err) {
       stream.close(
         isKotoTransportError(err)
@@ -666,7 +696,8 @@ export class PtyManager {
     this.entries.add(entry);
     if (entry.instanceId) this.instances.set(entry.instanceId, entry);
     entry.unsubExit = proc.onExit((info) => this.finalizeEntry(entry, info));
-    return this.bind(entry, connection, mux, stream);
+    const result = this.bind(entry, connection, mux, stream);
+    return runCommand === undefined ? result : { ...result, runStarted: true };
   }
 
   attachPty(
