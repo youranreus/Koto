@@ -8130,6 +8130,10 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
     public let sessionId: String?
     public let startLine: Int?
     public let endLine: Int?
+    public let revision: String?
+    public let lineByteOffset: Int?
+    public let findText: String?
+    public let backwards: Bool?
     public let maxBytes: Int?
     public let actor: KotoRpcActorKind?
     public let sourceMindSessionId: String?
@@ -8140,6 +8144,10 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
         sessionId: String? = nil,
         startLine: Int? = nil,
         endLine: Int? = nil,
+        revision: String? = nil,
+        lineByteOffset: Int? = nil,
+        findText: String? = nil,
+        backwards: Bool? = nil,
         maxBytes: Int? = nil,
         actor: KotoRpcActorKind? = nil,
         sourceMindSessionId: String? = nil
@@ -8149,6 +8157,10 @@ public struct KotoProjectFileReadParams: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.startLine = startLine
         self.endLine = endLine
+        self.revision = revision
+        self.lineByteOffset = lineByteOffset
+        self.findText = findText
+        self.backwards = backwards
         self.maxBytes = maxBytes
         self.actor = actor
         self.sourceMindSessionId = sourceMindSessionId
@@ -8163,6 +8175,9 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
     public let endLine: Int
     public let totalLines: Int
     public let lastLinePartial: Bool?
+    public let firstLinePartial: Bool?
+    public let lineByteOffset: Int?
+    public let revision: String?
     public let content: String
     public let truncated: Bool
     public let byteLength: Int
@@ -8176,6 +8191,9 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
         endLine: Int,
         totalLines: Int,
         lastLinePartial: Bool? = nil,
+        firstLinePartial: Bool? = nil,
+        lineByteOffset: Int? = nil,
+        revision: String? = nil,
         content: String,
         truncated: Bool,
         byteLength: Int,
@@ -8188,6 +8206,9 @@ public struct KotoProjectFileReadResult: Codable, Sendable, Equatable {
         self.endLine = endLine
         self.totalLines = totalLines
         self.lastLinePartial = lastLinePartial
+        self.firstLinePartial = firstLinePartial
+        self.lineByteOffset = lineByteOffset
+        self.revision = revision
         self.content = content
         self.truncated = truncated
         self.byteLength = byteLength

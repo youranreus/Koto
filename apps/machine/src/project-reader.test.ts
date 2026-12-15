@@ -22,7 +22,48 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     }
   });
 
-  it("reads bounded file snippets and enforces strict path traversal and symlink escape protection", () => {
+  it("pages beyond 2 MiB, finds matches in both directions and rejects stale pages", async () => {
+    const root = makeTempDir("koto-page-");
+    const store = new MachineStore({ dbPath: join(root, "machine.db"), machineId: "page-reader" });
+    try {
+      const { project } = store.registerProject({ rootPath: root, name: "Page" });
+      const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+      const file = { projectId: project.projectId, path: "large.log" };
+      const path = join(root, file.path);
+      writeFileSync(path, `first match\n${"x".repeat(2097151)}中\n你好match\nlast match`);
+      const page = await reader.readProjectFile({ ...file, startLine: 3, maxBytes: 4 });
+      expect(page.content).toBe("你");
+      expect(page.lastLinePartial).toBe(true);
+      expect(page.revision).toBeTruthy();
+      const next = await reader.readProjectFile({
+        ...file,
+        startLine: 3,
+        lineByteOffset: 3,
+        revision: page.revision,
+      });
+      expect(next.content).toBe("好match\nlast match");
+      expect(next.firstLinePartial).toBe(true);
+      const found = await reader.readProjectFile({ ...file, findText: "match", startLine: 2 });
+      expect(found.startLine).toBe(3);
+      const back = await reader.readProjectFile({
+        ...file,
+        findText: "match",
+        startLine: 2,
+        backwards: true,
+      });
+      expect(back.startLine).toBe(1);
+      writeFileSync(path, "new");
+      await expect(
+        reader.readProjectFile({ ...file, revision: page.revision }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      writeFileSync(path, Buffer.from([255, 255]));
+      await expect(reader.readProjectFile(file)).rejects.toMatchObject({ code: "invalid_request" });
+    } finally {
+      store.close();
+    }
+  });
+
+  it("reads bounded file snippets and enforces strict path traversal and symlink escape protection", async () => {
     const baseDir = makeTempDir("koto-reader-db-");
     const projectDir = makeTempDir("koto-reader-proj-");
     const outsideDir = makeTempDir("koto-reader-outside-");
@@ -50,7 +91,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       const reader = new ProjectReadManager({ store, getEnv: () => process.env });
 
       // 1. Valid bounded line slice
-      const snippet = reader.readProjectFile({
+      const snippet = await reader.readProjectFile({
         projectId: project.projectId,
         path: "src/example.ts",
         startLine: 2,
@@ -64,7 +105,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       expect(snippet.encoding).toBe("utf-8");
 
       // 2. Byte truncation without corrupting UTF-8
-      const truncated = reader.readProjectFile({
+      const truncated = await reader.readProjectFile({
         projectId: project.projectId,
         path: "src/example.ts",
         startLine: 1,
@@ -78,7 +119,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
 
       // 3. Binary file rejected
       try {
-        reader.readProjectFile({ projectId: project.projectId, path: "src/binary.bin" });
+        await reader.readProjectFile({ projectId: project.projectId, path: "src/binary.bin" });
         expect.unreachable("Should reject binary file");
       } catch (err) {
         expect(isKotoTransportError(err)).toBe(true);
@@ -90,7 +131,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       // 4. Relative path traversal rejected
       for (const badPath of ["../secret.txt", "src/../../outside.txt"]) {
         try {
-          reader.readProjectFile({ projectId: project.projectId, path: badPath });
+          await reader.readProjectFile({ projectId: project.projectId, path: badPath });
           expect.unreachable(`Should reject traversal path ${badPath}`);
         } catch (err) {
           expect(isKotoTransportError(err)).toBe(true);
@@ -102,7 +143,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
 
       // 5. Absolute path rejected
       try {
-        reader.readProjectFile({ projectId: project.projectId, path: secretOutside });
+        await reader.readProjectFile({ projectId: project.projectId, path: secretOutside });
         expect.unreachable("Should reject absolute path");
       } catch (err) {
         expect(isKotoTransportError(err)).toBe(true);
@@ -113,7 +154,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
 
       // 6. File symlink escaping project root rejected
       try {
-        reader.readProjectFile({ projectId: project.projectId, path: "src/escape-file.txt" });
+        await reader.readProjectFile({ projectId: project.projectId, path: "src/escape-file.txt" });
         expect.unreachable("Should reject file symlink escape");
       } catch (err) {
         expect(isKotoTransportError(err)).toBe(true);
@@ -124,7 +165,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
 
       // 7. Directory symlink escaping project root rejected
       try {
-        reader.readProjectFile({
+        await reader.readProjectFile({
           projectId: project.projectId,
           path: "src/escape-dir/secret.txt",
         });
@@ -140,7 +181,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     }
   });
 
-  it("distinguishes an unreadable file from a missing file", () => {
+  it("distinguishes an unreadable file from a missing file", async () => {
     const baseDir = makeTempDir("koto-reader-permission-db-");
     const projectDir = makeTempDir("koto-reader-permission-proj-");
     const protectedPath = join(projectDir, "protected.txt");
@@ -155,18 +196,22 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       const { project } = store.registerProject({ rootPath: projectDir, name: "Permissions" });
       const reader = new ProjectReadManager({ store, getEnv: () => process.env });
       const read = (path: string) => reader.readProjectFile({ projectId: project.projectId, path });
-      expect(read(" spaced.txt ").content).toBe("exact filename");
-      expect(() => read("missing.txt")).toThrow(expect.objectContaining({ code: "not_found" }));
+      expect((await read(" spaced.txt ")).content).toBe("exact filename");
+      await expect(read("missing.txt")).rejects.toThrow(
+        expect.objectContaining({ code: "not_found" }),
+      );
       if (process.platform !== "win32" && process.getuid?.() !== 0) {
         chmodSync(protectedPath, 0o000);
-        expect(() => read("protected.txt")).toThrow(expect.objectContaining({ code: "forbidden" }));
+        await expect(read("protected.txt")).rejects.toThrow(
+          expect.objectContaining({ code: "forbidden" }),
+        );
       }
     } finally {
       store.close();
     }
   });
 
-  it("allows valid in-root filenames starting with '..' like '..config' while still blocking parent traversal", () => {
+  it("allows valid in-root filenames starting with '..' like '..config' while still blocking parent traversal", async () => {
     const baseDir = makeTempDir("koto-reader-dotdot-db-");
     const projectDir = makeTempDir("koto-reader-dotdot-proj-");
 
@@ -183,7 +228,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       const { project } = store.registerProject({ rootPath: projectDir, name: "DotDotProj" });
       const reader = new ProjectReadManager({ store, getEnv: () => process.env });
 
-      const rootDotDot = reader.readProjectFile({
+      const rootDotDot = await reader.readProjectFile({
         projectId: project.projectId,
         path: "..config",
       });
@@ -191,7 +236,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       expect(rootDotDot.content).toContain("root_double_dot=true");
       expect(rootDotDot.truncated).toBe(false);
 
-      const nestedDotDot = reader.readProjectFile({
+      const nestedDotDot = await reader.readProjectFile({
         projectId: project.projectId,
         path: "src/..config",
       });
@@ -201,7 +246,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       // Bare ".." and "../..config" MUST still be rejected as parent traversal
       for (const badPath of ["..", "../..config"]) {
         try {
-          reader.readProjectFile({ projectId: project.projectId, path: badPath });
+          await reader.readProjectFile({ projectId: project.projectId, path: badPath });
           expect.unreachable(`Should reject traversal path ${badPath}`);
         } catch (err) {
           expect(isKotoTransportError(err)).toBe(true);
@@ -215,7 +260,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     }
   });
 
-  it("reports truncated=true when endLine is omitted on a file with more than 400 lines", () => {
+  it("reports truncated=true when endLine is omitted on a file with more than 400 lines", async () => {
     const baseDir = makeTempDir("koto-reader-long-db-");
     const projectDir = makeTempDir("koto-reader-long-proj-");
 
@@ -232,7 +277,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       const reader = new ProjectReadManager({ store, getEnv: () => process.env });
 
       // Omitted endLine on 450-line file caps at 400 lines -> truncated MUST be true
-      const firstPage = reader.readProjectFile({
+      const firstPage = await reader.readProjectFile({
         projectId: project.projectId,
         path: "long.txt",
       });
@@ -243,7 +288,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       expect(firstPage.lastLinePartial).toBe(false);
 
       // Starting at line 51 with omitted endLine reaches line 450 (exact 400 lines, hits EOF) -> truncated MUST be false
-      const tailPage = reader.readProjectFile({
+      const tailPage = await reader.readProjectFile({
         projectId: project.projectId,
         path: "long.txt",
         startLine: 51,

@@ -7624,9 +7624,23 @@
         "actor": {
           "$ref": "#/$defs/RpcActorKind"
         },
+        "backwards": {
+          "type": "boolean"
+        },
         "endLine": {
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "findText": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^[^\\r\\n]+$",
+          "type": "string"
+        },
+        "lineByteOffset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
           "type": "integer"
         },
         "maxBytes": {
@@ -7639,6 +7653,10 @@
           "type": "string"
         },
         "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
           "minLength": 1,
           "type": "string"
         },
@@ -7683,8 +7701,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "firstLinePartial": {
+          "type": "boolean"
+        },
         "lastLinePartial": {
           "type": "boolean"
+        },
+        "lineByteOffset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
         },
         "machineId": {
           "minLength": 1,
@@ -7695,6 +7721,10 @@
           "type": "string"
         },
         "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
           "minLength": 1,
           "type": "string"
         },

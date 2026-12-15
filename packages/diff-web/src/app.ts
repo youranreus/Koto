@@ -7,6 +7,7 @@ import {
   type DiffWebViewMode,
   extractLineSelectionFromFileDiff,
 } from "./bridge.ts";
+import { showSource, updateSource } from "./source.ts";
 import { DIFF_WEB_BUNDLE_VERSION } from "./version.ts";
 
 interface WebKitMessageHandler {
@@ -18,9 +19,11 @@ declare global {
     webkit?: {
       messageHandlers?: {
         kotoDiff?: WebKitMessageHandler;
+        kotoSource?: WebKitMessageHandler;
       };
     };
     KotoDiffBridge?: KotoDiffBridgeController;
+    KotoSource?: { showSource: typeof showSource; updateSource: typeof updateSource };
   }
 }
 
@@ -268,6 +271,7 @@ class KotoDiffBridgeController {
 const controller = new KotoDiffBridgeController();
 if (typeof window !== "undefined") {
   window.KotoDiffBridge = controller;
+  window.KotoSource = { showSource, updateSource };
 }
 if (typeof document !== "undefined") {
   const mountNow = () => {

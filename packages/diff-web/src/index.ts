@@ -161,6 +161,44 @@ body {
   color: var(--koto-text-secondary);
 }
 
+#koto-diff-root.koto-source {
+  padding: 0;
+  background: var(--koto-bg-pane);
+  min-width: max-content;
+}
+
+.koto-source pre {
+  margin: 0;
+  font: var(--koto-font-size-code-block)/var(--koto-line-height-code-block) var(--koto-font-mono);
+}
+
+.koto-source code {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  font: inherit;
+  cursor: pointer;
+}
+
+.koto-source [data-gutter] {
+  position: sticky;
+  left: 0;
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  text-align: right;
+}
+
+.koto-source [data-line], .koto-source [data-column-number] {
+  height: var(--koto-line-height-code-block);
+  padding-inline: var(--koto-spacing-sm);
+}
+
+.koto-source .target { background: var(--koto-fill-hover); }
+.koto-source .selected { background: var(--koto-accent-link-hover); }
+[data-theme="light"] .koto-source span { color: var(--diffs-token-light, inherit); }
+[data-theme="dark"] .koto-source span { color: var(--diffs-token-dark, inherit); }
+
 .koto-diff-empty[hidden] {
   display: none;
 }

@@ -1,10 +1,9 @@
 import { execFile } from "node:child_process";
-import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
-  PROJECT_FILE_READ_MAX_BYTES,
-  PROJECT_FILE_READ_MAX_LINES,
   type ProjectDirectoryListParams,
   type ProjectDirectoryListResult,
   type ProjectFileReadParams,
@@ -16,12 +15,12 @@ import {
   projectGitStatusResultSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
+import { readSourcePage } from "./source-page.ts";
 import type { MachineStore } from "./store.ts";
 
 const execFileAsync = promisify(execFile);
 
 export const DEFAULT_PROJECT_READ_GIT_TIMEOUT_MS = 15_000;
-const MAX_SOURCE_SCAN_BYTES = 2 * 1024 * 1024; // 2 MiB hard read cap per RPC
 
 export interface ProjectReadManagerOptions {
   readonly store: MachineStore;
@@ -29,46 +28,25 @@ export interface ProjectReadManagerOptions {
   readonly gitTimeoutMs?: number;
 }
 
-function truncateUtf8ToBytes(
-  text: string,
-  maxBytes: number,
-): {
-  readonly text: string;
-  readonly truncated: boolean;
-  readonly byteLength: number;
-} {
-  const buf = Buffer.from(text, "utf8");
-  if (buf.byteLength <= maxBytes) {
-    return { text, truncated: false, byteLength: buf.byteLength };
-  }
-  // Walk backwards from maxBytes to avoid splitting a multi-byte UTF-8 sequence.
-  let cut = maxBytes;
-  while (cut > 0 && ((buf[cut] ?? 0) & 0xc0) === 0x80) {
-    cut -= 1;
-  }
-  const sliced = buf.subarray(0, cut).toString("utf8");
-  return {
-    text: sliced,
-    truncated: true,
-    byteLength: Buffer.byteLength(sliced, "utf8"),
-  };
-}
-
 function withSourceFileErrors<T>(operation: () => T): T {
   try {
     return operation();
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === "EACCES" || code === "EPERM") {
-      throw new KotoTransportError(
-        createKotoError("forbidden", "Permission denied reading source", false),
-      );
-    }
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      throw new KotoTransportError(createKotoError("not_found", "Source path not found", false));
-    }
-    throw error;
+    return sourceFileError(error);
   }
+}
+
+function sourceFileError(error: unknown): never {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code === "EACCES" || code === "EPERM") {
+    throw new KotoTransportError(
+      createKotoError("forbidden", "Permission denied reading source", false),
+    );
+  }
+  if (code === "ENOENT" || code === "ENOTDIR") {
+    throw new KotoTransportError(createKotoError("not_found", "Source path not found", false));
+  }
+  throw error;
 }
 
 function isOutsideRoot(realRoot: string, targetPath: string): boolean {
@@ -223,7 +201,7 @@ export class ProjectReadManager {
     return { ...params, machineId, entries };
   }
 
-  readProjectFile(params: ProjectFileReadParams): ProjectFileReadResult {
+  async readProjectFile(params: ProjectFileReadParams): Promise<ProjectFileReadResult> {
     const target = this.resolveTargetDirectory(params.projectId, params.sessionId);
     const rawPath = params.path;
 
@@ -276,99 +254,23 @@ export class ProjectReadManager {
       );
     }
 
-    const startLine = params.startLine ?? 1;
-    const maxAllowedEndLine = startLine + PROJECT_FILE_READ_MAX_LINES - 1;
-    if (params.endLine !== undefined && params.endLine < startLine) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `endLine (${params.endLine}) must be >= startLine (${startLine})`,
-          false,
-        ),
-      );
-    }
-    const effectiveEndLine =
-      params.endLine === undefined
-        ? maxAllowedEndLine
-        : Math.min(params.endLine, maxAllowedEndLine);
-    const maxBytes = Math.min(
-      params.maxBytes ?? PROJECT_FILE_READ_MAX_BYTES,
-      PROJECT_FILE_READ_MAX_BYTES,
-    );
-
-    const bytesToRead = Math.min(st.size, MAX_SOURCE_SCAN_BYTES);
-    const rawBuffer = Buffer.allocUnsafe(bytesToRead);
-    let bytesRead = 0;
-    let fd: number | null = null;
+    const file = await open(realFilePath, "r").catch(sourceFileError);
     try {
-      fd = withSourceFileErrors(() => openSync(realFilePath, "r"));
-      while (bytesRead < bytesToRead) {
-        const n = readSync(fd, rawBuffer, bytesRead, bytesToRead - bytesRead, bytesRead);
-        if (n <= 0) {
-          break;
-        }
-        bytesRead += n;
+      const opened = await file.stat();
+      if (st.dev !== opened.dev || st.ino !== opened.ino) {
+        throw new KotoTransportError(
+          createKotoError("conflict", "File changed while opening", false),
+        );
       }
+      return projectFileReadResultSchema.parse({
+        projectId: target.projectId,
+        machineId: target.machineId,
+        path: relative(target.cwd, realFilePath).replaceAll("\\", "/"),
+        ...(await readSourcePage(file, params)),
+      });
     } finally {
-      if (fd !== null) {
-        closeSync(fd);
-      }
+      await file.close();
     }
-
-    const sampled = rawBuffer.subarray(0, bytesRead);
-    // Reject binary files containing NUL bytes
-    if (sampled.includes(0)) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `File "${params.path}" appears to be binary and cannot be read as UTF-8 text`,
-          false,
-          { projectId: target.projectId, path: params.path },
-        ),
-      );
-    }
-
-    const scanTruncated = st.size > MAX_SOURCE_SCAN_BYTES;
-    const decoded = sampled.toString("utf8");
-    const allLines = decoded.length === 0 ? [] : decoded.split(/\r?\n/);
-    const totalLines = allLines.length;
-
-    const slicedLines =
-      startLine > totalLines ? [] : allLines.slice(startLine - 1, effectiveEndLine);
-    const joined = slicedLines.join("\n");
-    const bounded = truncateUtf8ToBytes(joined, maxBytes);
-
-    const actualEndLine =
-      slicedLines.length === 0
-        ? 0
-        : startLine +
-          (bounded.truncated ? bounded.text.split("\n").length : slicedLines.length) -
-          1;
-    const lineCapped =
-      params.endLine === undefined
-        ? startLine <= totalLines && actualEndLine < totalLines
-        : params.endLine > maxAllowedEndLine && totalLines > maxAllowedEndLine;
-    const lastLinePartial =
-      actualEndLine > 0 &&
-      ((bounded.truncated &&
-        bounded.text.length < joined.length &&
-        joined[bounded.text.length] !== "\n") ||
-        (scanTruncated && actualEndLine === totalLines));
-    const normalizedRelPath = relative(target.cwd, realFilePath).replaceAll("\\", "/");
-
-    return projectFileReadResultSchema.parse({
-      projectId: target.projectId,
-      machineId: target.machineId,
-      path: normalizedRelPath,
-      startLine,
-      endLine: actualEndLine,
-      totalLines,
-      lastLinePartial,
-      content: bounded.text,
-      truncated: bounded.truncated || lineCapped || scanTruncated,
-      byteLength: bounded.byteLength,
-      encoding: "utf-8",
-    });
   }
 
   async getProjectGitStatus(params: ProjectGitStatusParams): Promise<ProjectGitStatusResult> {

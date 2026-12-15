@@ -398,6 +398,15 @@ export const projectFileReadParamsSchema = z.object({
   sessionId: nonEmptyString.optional(),
   startLine: positiveInt.optional(),
   endLine: positiveInt.optional(),
+  revision: nonEmptyString.optional(),
+  lineByteOffset: nonNegativeInt.optional(),
+  findText: z
+    .string()
+    .min(1)
+    .max(1024)
+    .regex(/^[^\r\n]+$/)
+    .optional(),
+  backwards: z.boolean().optional(),
   maxBytes: z.number().int().min(1).max(PROJECT_FILE_READ_MAX_BYTES).optional(),
   actor: rpcActorKindSchema.optional(),
   sourceMindSessionId: nonEmptyString.optional(),
@@ -412,6 +421,9 @@ export const projectFileReadResultSchema = z.object({
   endLine: nonNegativeInt,
   totalLines: nonNegativeInt,
   lastLinePartial: z.boolean().optional(),
+  firstLinePartial: z.boolean().optional(),
+  lineByteOffset: nonNegativeInt.optional(),
+  revision: nonEmptyString.optional(),
   content: z.string(),
   truncated: z.boolean(),
   byteLength: nonNegativeInt,

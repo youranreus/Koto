@@ -2263,7 +2263,7 @@ export class MachineDaemon {
             isLocal: connection.isLocal,
           };
           guard.assertOnlineSourceReadAllowed(readAuditMeta);
-          const readResult = this.projectReader.readProjectFile(parsed.data);
+          const readResult = await this.projectReader.readProjectFile(parsed.data);
           guard.recordOnlineSourceReadAllowed(readAuditMeta);
           return readResult as unknown as JsonObject;
         }

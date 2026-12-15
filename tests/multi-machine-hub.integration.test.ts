@@ -473,6 +473,31 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
     expect(fileSnippet.content).toContain("hello from remote machine");
     expect(fileSnippet.machineId).toBe(enrolledB.machineId);
 
+    const remoteFile = { projectId: regProjB.project.projectId, path: "large.log" };
+    const log = join(repoB, remoteFile.path);
+    writeFileSync(log, `${"x".repeat(2097151)}中\n你好 world`);
+    const remotePage = (await clientAllMux.request("project.file.read", {
+      ...remoteFile,
+      startLine: 2,
+      maxBytes: 4,
+    })) as unknown as ProjectFileReadResult;
+    expect(remotePage.content).toBe("你");
+    expect(remotePage.lastLinePartial).toBe(true);
+    if (!remotePage.revision) throw new Error("Missing remote revision");
+    expect(
+      await clientAllMux.request("project.file.read", {
+        ...remoteFile,
+        startLine: 2,
+        lineByteOffset: 3,
+        revision: remotePage.revision,
+      }),
+    ).toMatchObject({ content: "好 world", firstLinePartial: true });
+    writeFileSync(log, "different version");
+    await expect(
+      clientAllMux.request("project.file.read", { ...remoteFile, revision: remotePage.revision }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    rmSync(log);
+
     // Symlink escape rejected with forbidden
     await expect(
       clientAllMux.request("project.file.read", {
