@@ -371,15 +371,17 @@ export class SessionManager {
       return execute();
     }
 
-    const cached = this.store.getCachedClientAction(clientActionId, action);
-    if (cached !== null) {
-      return Promise.resolve(parseCached(cached));
-    }
-
+    // Creation reserves the action before the harness is ready. Concurrent callers
+    // must wait for its final result, never return the partial receipt.
     const key = `${action}:${clientActionId}`;
     const inFlight = this.inFlightClientActions.get(key);
     if (inFlight !== undefined) {
       return inFlight as Promise<T>;
+    }
+
+    const cached = this.store.getCachedClientAction(clientActionId, action);
+    if (cached !== null) {
+      return Promise.resolve(parseCached(cached));
     }
 
     const promise = execute().finally(() => {
@@ -735,12 +737,25 @@ export class SessionManager {
     params: SessionCreateParams,
     clientActionId?: string,
   ): Promise<SessionCreateResult> {
-    return this.runWithClientActionIdempotency(
+    const result = await this.runWithClientActionIdempotency(
       "session.create",
       clientActionId,
       (cached) => sessionCreateResultSchema.parse(cached),
       () => this.executeCreateSession(params, clientActionId),
     );
+    if (result.session.projectId !== params.projectId) {
+      throw new KotoTransportError(
+        createKotoError("conflict", "Creation belongs to another project", false),
+      );
+    }
+    if ((params.prompt !== undefined || (params.attachmentIds?.length ?? 0) > 0) && !result.turn) {
+      throw new KotoTransportError(
+        createKotoError("conflict", "Session exists without a confirmed first turn", false, {
+          sessionId: result.session.sessionId,
+        }),
+      );
+    }
+    return result;
   }
 
   private async executeCreateSession(
@@ -821,6 +836,7 @@ export class SessionManager {
     const sourceDispatchProposalId =
       params.sourceDispatchProposalId ?? params.mindDispatch?.sourceDispatchProposalId;
 
+    const withFirstTurn = params.prompt !== undefined || (params.attachmentIds?.length ?? 0) > 0;
     const created = this.store.createSession({
       projectId: project.projectId,
       harnessId,
@@ -844,7 +860,9 @@ export class SessionManager {
         : {}),
       capabilities: initialCapabilities,
       harnessLoaded: false,
-      // Save clientActionId after optional initial prompt so replay returns full result
+      // Reserve the creation id with the session. A rejected first turn must not
+      // allow another session to be created when the same action is retried.
+      ...(withFirstTurn && clientActionId !== undefined ? { clientActionId } : {}),
     });
 
     if (created.event !== undefined) {
@@ -909,16 +927,26 @@ export class SessionManager {
     let initialTurn: SessionTurn | undefined;
     let sessionSeq = session.sessionSeq;
 
-    if (
-      params.prompt !== undefined ||
-      (params.attachmentIds !== undefined && params.attachmentIds.length > 0)
-    ) {
-      const promptRes = await this.promptSession({
-        sessionId: session.sessionId,
-        prompt: params.prompt ?? "",
-        ...(params.attachmentIds !== undefined ? { attachmentIds: params.attachmentIds } : {}),
-        runtimeMode,
-        interactionMode,
+    if (withFirstTurn) {
+      const promptRes = await this.executePromptSession(
+        {
+          sessionId: session.sessionId,
+          prompt: params.prompt ?? "",
+          ...(params.attachmentIds !== undefined ? { attachmentIds: params.attachmentIds } : {}),
+          runtimeMode,
+          interactionMode,
+        },
+        clientActionId,
+        "session.create",
+      ).catch((error: unknown) => {
+        if (!(error instanceof KotoTransportError)) throw error;
+        throw new KotoTransportError(
+          {
+            ...error.kotoError,
+            details: { ...error.details, sessionId: session.sessionId },
+          },
+          { cause: error },
+        );
       });
       initialTurn = promptRes.turn;
       sessionSeq = promptRes.sessionSeq;
@@ -1505,6 +1533,7 @@ export class SessionManager {
   private async executePromptSession(
     params: SessionPromptParams,
     clientActionId?: string,
+    action: "session.create" | "session.prompt" = "session.prompt",
   ): Promise<SessionPromptResult> {
     const session = this.store.getSession(params.sessionId);
     if (session === undefined) {
@@ -1567,6 +1596,7 @@ export class SessionManager {
 
     // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn (text-only)
     if (
+      action === "session.prompt" &&
       hasActiveTurn &&
       attachmentIds.length === 0 &&
       session.capabilities.steerTurn &&
@@ -1649,7 +1679,7 @@ export class SessionManager {
       ...(effectiveThinkingLevel !== undefined ? { thinkingLevel: effectiveThinkingLevel } : {}),
       queued: shouldQueue,
       ...(autoTitle !== undefined ? { autoTitle } : {}),
-      ...(clientActionId !== undefined ? { clientActionId } : {}),
+      ...(clientActionId !== undefined ? { clientActionId, action } : {}),
     });
 
     if (outcome.deduplicated) {

@@ -344,6 +344,7 @@ export interface EnqueueSessionTurnInput {
   readonly thinkingLevel?: string;
   readonly queued: boolean;
   readonly autoTitle?: string;
+  readonly action?: "session.create" | "session.prompt";
   readonly clientActionId?: string;
 }
 
@@ -1736,7 +1737,12 @@ export class MachineStore {
         this.recordClientActionInTx(
           input.clientActionId,
           "session.create",
-          { session, epochId: this.epochId, machineSeq: inserted.seq },
+          {
+            session,
+            epochId: this.epochId,
+            machineSeq: inserted.seq,
+            sessionSeq: session.sessionSeq,
+          },
           nowMs,
         );
       }
@@ -1875,7 +1881,17 @@ export class MachineStore {
   ): EnqueueSessionTurnOutcome {
     this.assertOpen();
 
-    if (input.clientActionId !== undefined) {
+    if (input.clientActionId !== undefined && input.action === "session.create") {
+      const receipt = this.lookupClientAction(input.clientActionId, "session.create", nowMs) as {
+        session: CodingSession;
+        turn?: SessionTurn;
+      } | null;
+      if (receipt?.session.sessionId !== input.sessionId || receipt.turn !== undefined) {
+        throw new KotoTransportError(
+          createKotoError("conflict", "Invalid initial turn reservation", false),
+        );
+      }
+    } else if (input.clientActionId !== undefined) {
       const cached = this.lookupClientAction(input.clientActionId, "session.prompt", nowMs);
       if (cached !== null) {
         const parsed = cached as {
@@ -2064,14 +2080,22 @@ export class MachineStore {
       if (input.clientActionId !== undefined) {
         this.recordClientActionInTx(
           input.clientActionId,
-          "session.prompt",
-          {
-            sessionId: input.sessionId,
-            turn,
-            queued: input.queued,
-            epochId: this.epochId,
-            sessionSeq: latestSessionSeq,
-          },
+          input.action ?? "session.prompt",
+          input.action === "session.create"
+            ? {
+                session,
+                turn,
+                epochId: this.epochId,
+                machineSeq: machineEvent.seq,
+                sessionSeq: latestSessionSeq,
+              }
+            : {
+                sessionId: input.sessionId,
+                turn,
+                queued: input.queued,
+                epochId: this.epochId,
+                sessionSeq: latestSessionSeq,
+              },
           nowMs,
         );
       }

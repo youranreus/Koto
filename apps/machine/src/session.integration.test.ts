@@ -10,8 +10,10 @@ import {
   type SessionCancelResult,
   type SessionCreateResult,
   type SessionGetResult,
+  type SessionListResult,
   type SessionPromptResult,
   type SessionResyncRequiredPayload,
+  type SessionSnapshot,
   type SessionSubscribeAckResult,
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
@@ -254,6 +256,107 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     expect(c2Events.some((e) => e.event === "session.tool_call.updated")).toBe(true);
 
     await c2.conn.close();
+  });
+
+  it("recovers an initial create prompt by action id from read-only history after losing its reply", async () => {
+    const { projectDir, discovery, daemon, baseDir } = await startFakeAcpDaemon();
+    const writer = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const { project } = (await writer.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+    const params = { projectId: project.projectId, prompt: "first prompt" };
+    const action = { clientActionId: "lost-reply" };
+    // Deliberately discard the result: the new connection knows no session id.
+    await writer.mux.request("session.create", params, action);
+    await writer.conn.close();
+
+    await daemon.shutdown({ drainTimeoutMs: 2000 });
+    const { discovery: reopened } = await startFakeAcpDaemon({ baseDir });
+    const reader = await connectClient(reopened.wsUrl, reopened.loopbackToken);
+    const listed = (await reader.mux.request("session.list", {
+      projectId: project.projectId,
+    })) as SessionListResult;
+    expect(listed.sessions).toHaveLength(1);
+    const sessionId = listed.sessions[0]?.sessionId;
+    if (!sessionId) throw Error("Expected a created session");
+    const snapshot = (await reader.mux.request("session.snapshot", {
+      sessionId,
+    })) as SessionSnapshot;
+    expect(snapshot.epochId).toBe(listed.epochId);
+    expect(snapshot.recentEvents.filter((event) => event.event === "session.user_message")).toEqual(
+      [
+        expect.objectContaining({
+          ...action,
+          payload: expect.objectContaining({ ...action, sessionId, text: params.prompt }),
+        }),
+      ],
+    );
+    const replay = (await reader.mux.request(
+      "session.create",
+      params,
+      action,
+    )) as SessionCreateResult;
+    expect(replay.turn).toMatchObject({ ...action, sessionId });
+    await expect(
+      reader.mux.request("session.prompt", { sessionId, prompt: "other" }, action),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "conflict",
+    );
+    await reader.conn.close();
+  });
+
+  it("does not replay an initial create after the session exists but attachments failed", async () => {
+    const { projectDir, discovery } = await startFakeAcpDaemon();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const { project } = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+    const action = { clientActionId: "missing-attachment" };
+    const params = {
+      projectId: project.projectId,
+      prompt: "must not send",
+      attachmentIds: ["missing"],
+    };
+    const failure = await client.mux
+      .request("session.create", params, action)
+      .catch((e: unknown) => e);
+    expect(failure).toMatchObject({
+      kotoError: { code: "not_found", details: { sessionId: expect.any(String) } },
+    });
+    await expect(client.mux.request("session.create", params, action)).rejects.toSatisfy(
+      (e: unknown) => isKotoTransportError(e) && e.kotoError.code === "conflict",
+    );
+    const listed = (await client.mux.request("session.list", {
+      projectId: project.projectId,
+    })) as SessionListResult;
+    expect(listed.sessions).toHaveLength(1);
+    const sessionId = listed.sessions[0]?.sessionId;
+    if (!sessionId) throw Error("Expected a created session");
+    expect(failure).toMatchObject({ kotoError: { details: { sessionId } } });
+    const snapshot = (await client.mux.request("session.snapshot", {
+      sessionId,
+    })) as SessionSnapshot;
+    expect(
+      snapshot.recentEvents.filter((event) => event.event === "session.user_message"),
+    ).toHaveLength(0);
+    const retried = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "corrected" },
+      { clientActionId: "explicit-retry" },
+    )) as SessionPromptResult;
+    expect(retried.turn.clientActionId).toBe("explicit-retry");
+    const confirmed = (await client.mux.request("session.snapshot", {
+      sessionId,
+    })) as SessionSnapshot;
+    expect(
+      confirmed.recentEvents.filter((event) => event.event === "session.user_message"),
+    ).toEqual([
+      expect.objectContaining({
+        clientActionId: "explicit-retry",
+        payload: expect.objectContaining({ sessionId, text: "corrected" }),
+      }),
+    ]);
+    await client.conn.close();
   });
 
   it("queues concurrent prompts when steerTurn is absent, supports cancellation, and enforces 24h clientActionId idempotency", async () => {
@@ -863,6 +966,8 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
 
   it("coalesces concurrent session.create calls with the same clientActionId so only 1 session and 1 subprocess are created", async () => {
     let createCalls = 0;
+    let promptCalls = 0;
+    const release = Promise.withResolvers<void>();
     const caps = harnessCapabilitiesSchema.parse({
       resumeSession: true,
       loadSession: false,
@@ -884,7 +989,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       getDefaultCapabilities: () => caps,
       async createSession(input) {
         createCalls += 1;
-        await new Promise((r) => setTimeout(r, 80));
+        await release.promise;
         loaded.add(input.sessionId);
         return {
           harnessId: "antigravity",
@@ -901,6 +1006,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
         };
       },
       async prompt() {
+        promptCalls++;
         return { stopReason: "end_turn" };
       },
       async cancel() {},
@@ -924,19 +1030,33 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       rootPath: projectDir,
     })) as { project: { projectId: string } };
 
-    const [res1, res2] = (await Promise.all([
-      client.mux.request(
-        "session.create",
-        { projectId: regRes.project.projectId, title: "Concurrent Create" },
-        { clientActionId: "concurrent-create-idemp" },
-      ),
-      client.mux.request(
-        "session.create",
-        { projectId: regRes.project.projectId, title: "Concurrent Create" },
-        { clientActionId: "concurrent-create-idemp" },
-      ),
-    ])) as [SessionCreateResult, SessionCreateResult];
+    const params = {
+      projectId: regRes.project.projectId,
+      title: "Concurrent Create",
+      prompt: "single execution",
+    };
+    const action = { clientActionId: "concurrent-create-idemp" };
+    // Disconnect the first caller after the session was created but before the
+    // harness returns. The other requests must join the same in-flight action.
+    const writer = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const discarded = expect(
+      writer.mux.request("session.create", params, action),
+    ).rejects.toThrow();
+    await waitFor(() => createCalls > 0);
+    await writer.conn.close();
+    await discarded;
+    const joined = Promise.all([
+      client.mux.request("session.create", params, action),
+      client.mux.request("session.create", params, action),
+    ]);
+    await client.mux.request("session.list", { projectId: params.projectId });
+    release.resolve();
+    const [res1, res2] = (await joined) as [SessionCreateResult, SessionCreateResult];
 
+    await waitFor(() => promptCalls > 0);
+    expect(promptCalls).toBe(1);
+    expect(res1.turn?.clientActionId).toBe("concurrent-create-idemp");
+    expect(res2.turn?.turnId).toBe(res1.turn?.turnId);
     expect(createCalls).toBe(1);
     expect(res1.session.sessionId).toBe(res2.session.sessionId);
     expect(daemon.getStore().listSessions(regRes.project.projectId)).toHaveLength(1);
