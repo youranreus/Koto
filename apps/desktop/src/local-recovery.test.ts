@@ -114,6 +114,15 @@ test("unknown messages need an explicit warning before editing and cannot be ret
   act(() => find("确认退回")?.click());
   expect(props.onReturnToDraft).toHaveBeenCalledWith("p", "b");
   expect(props.onSend).not.toHaveBeenCalled();
+  props.view = { ...props.view, returnableId: undefined, manualReturnId: "review" };
+  render();
+  expect(find("核对发送结果")).toBeUndefined();
+  expect(document.body.textContent).toContain("请先手动核对");
+  act(() => find("退回编辑")?.click());
+  expect(props.onReturnToDraft).toHaveBeenCalledTimes(1);
+  act(() => find("确认退回")?.click());
+  expect(props.onReturnToDraft).toHaveBeenCalledWith("p", "review");
+  expect(props.onSend).not.toHaveBeenCalled();
   props.view = { ...props.view, connected: false };
   render();
   expect(find("退回编辑")).toBeUndefined();

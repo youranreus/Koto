@@ -56,6 +56,7 @@ export interface LocalView {
   detail: "idle" | "loading" | "ready" | "failed";
   pending: boolean;
   historyTruncated?: boolean;
+  manualReturnId?: string | undefined;
   returnableId?: string | undefined;
   composer?: LocalDraft | undefined;
   failed?:

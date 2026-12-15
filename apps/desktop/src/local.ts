@@ -245,6 +245,7 @@ export class LocalDesktop {
       detail: state.detail,
       pending: !!state.pending,
       historyTruncated: state.historyTruncated,
+      manualReturnId: state.manualReturnId,
       returnableId: state.returnableId,
       composer: state.composer,
       requests: state.runtimeRequests.map(card),

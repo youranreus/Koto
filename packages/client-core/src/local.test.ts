@@ -1152,6 +1152,15 @@ test("a matching pending action in a new epoch is never inferred or resent", asy
   expect(client.snapshot().pending?.clientActionId).toBe("action");
   expect(client.snapshot().returnableId).toBeUndefined();
   expect(client.snapshot().connected).toBe(true);
+  const manual = client.snapshot().manualReturnId;
+  if (!manual) throw Error("manual review unavailable");
+  await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+  await expect(client.createSession({ prompt: "retry" })).rejects.toThrow();
+  await client.returnToDraft("p", manual);
+  expect(calls).toEqual(["project.list"]);
+  expect(storage.load()?.epochId).toBe("fresh");
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().composer?.prompt).toBe("go");
 });
 
 test("cold selection preserves older observed text across project switches and a short fresh snapshot", async ({
@@ -1269,4 +1278,115 @@ test("cursor zero replays a missing prefix without reapplying old events to live
   expect(client.snapshot().historyTruncated).toBe(false);
   expect(client.snapshot().session?.activeTurnId).not.toBe("obsolete");
   expect(client.snapshot().events.map((e) => e.seq)).toEqual([1, 2]);
+});
+
+test.each([false, true])(
+  "a late creation failure stays with its project (returned early %s)",
+  async (early) => {
+    const storage = memory();
+    const client = new LocalClient({ storage, newId: () => "action" });
+    const late = Promise.withResolvers<unknown>();
+    const projects = [project, { ...project, projectId: "p2", rootPath: "/two" }];
+    const reader = history(async () => snapshot);
+    await client.connect({
+      ...reader,
+      request: async (method, params, id) => {
+        if (method === "project.list") return { ...directory, projects };
+        if (method === "session.create") return late.promise;
+        return reader.request(method, params, id);
+      },
+      subscribe: async (_id, _event, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    });
+    client.selectProject("p");
+    const sending = client.createSession({ prompt: "go" });
+    client.selectProject("p2");
+    client.saveDraft({ projectId: "p2", prompt: "other" });
+    if (early) {
+      client.selectProject("p");
+      await client.refreshSession();
+      expect(client.snapshot().returnableId).toBeUndefined();
+      await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+    }
+    late.reject(
+      new KotoTransportError(createKotoError("internal_error", "failed", true, { sessionId: "s" })),
+    );
+    await expect(sending).rejects.toThrow("failed");
+    if (!early) {
+      expect(client.snapshot().failed).toBeUndefined();
+      expect(client.snapshot().composer?.prompt).toBe("other");
+      expect(storage.load()?.inactive?.[0]?.failed?.sessionId).toBe("s");
+      client.selectProject("p");
+    }
+    expect(client.snapshot().pending).toBeUndefined();
+    expect(client.snapshot().failed?.sessionId).toBe("s");
+  },
+);
+
+test("manual review is unavailable offline, on a replaced project or after another reset with stale confirmation", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const service = (epochId: string, rootPath = project.rootPath) =>
+    connection({
+      epochId,
+      request: async () => ({ ...directory, epochId, projects: [{ ...project, rootPath }] }),
+    });
+  await client.connect(service("new"));
+  const manual = client.snapshot().manualReturnId;
+  if (!manual) throw Error("missing manual review");
+  client.disconnect();
+  expect(client.snapshot().manualReturnId).toBeUndefined();
+  await expect(client.returnToDraft("p", manual)).rejects.toThrow();
+  await client.connect(service("new", "/changed"));
+  expect(client.snapshot().manualReturnId).toBeUndefined();
+  await expect(client.returnToDraft("p", manual)).rejects.toThrow();
+  await client.connect(service("third"));
+  await expect(client.returnToDraft("p", manual)).rejects.toThrow();
+  expect(client.snapshot().pending?.clientActionId).toBe("action");
+});
+
+test("manual recovery keeps a follow-up bound to its original session and preserves later edits", async () => {
+  const storage = memory();
+  storage.save({
+    version: 1,
+    project,
+    session,
+    epochId: "epoch",
+    pending: {
+      sessionId: "s",
+      clientActionId: "action",
+      createdAt: timestamp,
+      input: { prompt: "go" },
+    },
+  });
+  const client = new LocalClient({ storage });
+  const calls: string[] = [];
+  await client.connect(
+    connection({
+      epochId: "fresh",
+      request: async (method) => {
+        calls.push(method);
+        return { ...directory, epochId: "fresh" };
+      },
+      subscribe: async (id, _event, base) => {
+        calls.push(id);
+        base({ ...snapshot, epochId: "fresh", recentEvents: [] });
+        return () => {};
+      },
+    }),
+  );
+  const manual = client.snapshot().manualReturnId;
+  if (!manual) throw Error("missing manual review");
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "next" });
+  await client.returnToDraft("p", manual);
+  expect(calls).toEqual(["project.list", "s"]);
+  expect(client.snapshot()).toMatchObject({
+    detail: "ready",
+    composer: { prompt: "next" },
+    failed: { sessionId: "s", unconfirmed: true, input: { prompt: "go" } },
+  });
+  expect(storage.load()?.epochId).toBe("fresh");
+  await expect(client.createSession({ prompt: "wrong" })).rejects.toThrow();
 });

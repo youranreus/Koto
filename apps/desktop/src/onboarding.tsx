@@ -385,7 +385,8 @@ function Transcript({
   onStop,
   onReturnToDraft,
 }: OnboardingProps) {
-  const { projectId, returnableId } = view;
+  const { projectId, manualReturnId } = view;
+  const returnableId = manualReturnId ?? view.returnableId;
   return (
     <>
       <h2>{view.session?.title || "新建会话"}</h2>
@@ -447,9 +448,15 @@ function Transcript({
       {view.pending && (
         <>
           <p role="status">消息正在等待确认，请勿重复发送。</p>
-          <Button disabled={busy || !view.connected} onClick={onRefresh}>
-            核对发送结果
-          </Button>
+          {manualReturnId ? (
+            <p>
+              后台服务已重启，无法自动确认消息是否送达。请先手动核对会话记录和项目中的更改，再决定是否退回编辑。
+            </p>
+          ) : (
+            <Button disabled={busy || !view.connected} onClick={onRefresh}>
+              核对发送结果
+            </Button>
+          )}
           {view.connected && projectId && returnableId && onReturnToDraft && (
             <ReturnToDraft
               key={returnableId}

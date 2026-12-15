@@ -84,6 +84,7 @@ export class LocalClient {
   private projects: Project[] = [];
   private record: LocalRecord | undefined;
   private savedHistory: History | undefined;
+  private readonly sending = new Map<string, LocalConnection>();
   private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
   private stopClose: (() => void) | undefined;
@@ -161,6 +162,21 @@ export class LocalClient {
   get connected() {
     return this.ready && this.connection?.connected === true;
   }
+  // A new service history cannot prove what happened in the old one. Bind
+  // manual confirmation to both histories so an open dialog cannot cross a reset.
+  private manualReturnId() {
+    const record = this.record;
+    const connection = this.connection;
+    if (
+      !record?.pending ||
+      !this.connected ||
+      !connection ||
+      record.epochId === connection.epochId ||
+      !this.listed(record)
+    )
+      return undefined;
+    return JSON.stringify([record.pending.clientActionId, record.epochId, connection.epochId]);
+  }
   snapshot() {
     const events = this.feed?.events ?? this.savedHistory?.events ?? [];
     const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
@@ -178,6 +194,7 @@ export class LocalClient {
       project: this.record?.project,
       session,
       pending: this.record?.pending,
+      manualReturnId: this.manualReturnId(),
       returnableId:
         this.ready && this.connection?.connected && this.record?.pending === this.checkedPending
           ? this.checkedPending?.clientActionId
@@ -428,11 +445,48 @@ export class LocalClient {
       drafts: otherDrafts(record),
     };
     this.save({ ...submitted, failed: undefined, pending });
-    const stillPending = () =>
-      this.record?.pending?.clientActionId === pending.clientActionId &&
-      this.connection === connection &&
-      connection.connected;
-    if (!stillPending()) throw new Error("disconnected");
+    // The user can switch projects while the request is in flight. Apply its
+    // result only to the original operation, even if it is no longer selected.
+    const settle = async (
+      result:
+        | { session: NonNullable<LocalRecord["session"]> }
+        | { failed: NonNullable<LocalRecord["failed"]> },
+    ) => {
+      const current = this.record;
+      if (!current || this.connection !== connection || !connection.connected) return false;
+      const matches = (item: Pick<LocalRecord, "project" | "epochId" | "pending">) =>
+        item.project.machineId === record.project.machineId &&
+        item.project.projectId === record.project.projectId &&
+        item.project.rootPath === record.project.rootPath &&
+        item.epochId === record.epochId &&
+        item.pending?.clientActionId === pending.clientActionId;
+      const update = (item: LocalRecord) =>
+        "session" in result
+          ? this.confirmed(item, result.session)
+          : { ...item, pending: undefined, failed: result.failed };
+      if (matches(current)) {
+        this.save(update(current));
+        if ("session" in result || result.failed.sessionId) await this.refreshSession();
+        return true;
+      }
+      const target = current.inactive?.find(matches);
+      if (!target) return false;
+      const { session, failed, drafts } = update({
+        ...current,
+        ...target,
+        session: target.session,
+      });
+      this.save({
+        ...current,
+        drafts,
+        inactive: current.inactive?.map((item) =>
+          item === target ? { ...item, session, failed, pending: undefined } : item,
+        ),
+      });
+      return true;
+    };
+    if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
+    this.sending.set(pending.clientActionId, connection);
     let response: ReturnType<typeof sessionCreateResultSchema.parse>;
     try {
       if (retry) {
@@ -443,19 +497,12 @@ export class LocalClient {
           await connection.request("session.prompt", params, pending.clientActionId),
         );
         if (
-          !stillPending() ||
           result.epochId !== connection.epochId ||
           result.sessionId !== retry ||
           result.turn.sessionId !== retry
         )
           throw new Error("wrong_session");
-        this.save({
-          ...(this.record ?? submitted),
-          pending: undefined,
-          session,
-          failed: undefined,
-        });
-        await this.refreshSession();
+        if (!(await settle({ session }))) throw new Error("wrong_session");
         return session;
       }
       response = sessionCreateResultSchema.parse(
@@ -467,7 +514,7 @@ export class LocalClient {
       );
     } catch (error) {
       // A transport failure does not imply rejection. Keep the original operation for reconciliation.
-      if (stillPending() && error instanceof KotoTransportError) {
+      if (error instanceof KotoTransportError) {
         const sessionId = error.details?.sessionId;
         const rejected = [
           "forbidden",
@@ -482,28 +529,24 @@ export class LocalClient {
           sessionId &&
           (rejected || error.code === "internal_error")
         ) {
-          this.save({
-            ...(this.record ?? submitted),
-            pending: undefined,
-            failed: { ...pending, sessionId },
-          });
-          await this.refreshSession();
+          await settle({ failed: { ...pending, sessionId } });
         } else if (rejected) {
-          this.save({ ...(this.record ?? submitted), pending: undefined, failed: pending });
+          await settle({ failed: pending });
         }
       }
       throw error;
+    } finally {
+      if (this.sending.get(pending.clientActionId) === connection)
+        this.sending.delete(pending.clientActionId);
     }
     const session = response.session;
     if (
-      !stillPending() ||
       response.epochId !== connection.epochId ||
       response.turn?.sessionId !== session.sessionId ||
       !matchesCreation(session, record.project, pending.input)
     )
       throw new Error("wrong_session");
-    this.save(this.confirmed(this.record ?? submitted, session));
-    await this.refreshSession();
+    if (!(await settle({ session }))) throw new Error("wrong_session");
     return session;
   }
   private confirmed(
@@ -609,7 +652,8 @@ export class LocalClient {
     );
     if (!current()) return "incomplete";
     if (result.status !== "confirmed") {
-      if (result.status === "missing") this.checkedPending = this.record?.pending;
+      if (result.status === "missing" && this.sending.get(pending.clientActionId) !== connection)
+        this.checkedPending = this.record?.pending;
       this.publish();
       return result.status;
     }
@@ -626,24 +670,23 @@ export class LocalClient {
     const connection = this.online();
     const record = this.record;
     const pending = record?.pending;
+    const manual = !!pendingId && this.manualReturnId() === pendingId;
     if (
       !pending ||
-      pending !== this.checkedPending ||
-      pending.clientActionId !== pendingId ||
       record.project.projectId !== projectId ||
-      !this.projects.some(
-        (project) =>
-          project.projectId === projectId && project.rootPath === record.project.rootPath,
-      )
+      !this.listed(record) ||
+      (!manual && (pending !== this.checkedPending || pending.clientActionId !== pendingId))
     )
       throw Error("wrong_pending_target");
 
-    // A receipt may arrive while the user is reading the duplicate-send warning.
-    const outcome = await this.reconcile(connection);
-    if (this.online() !== connection) throw Error("offline");
-    if (outcome === "confirmed") return this.refreshSession();
-    if (outcome !== "missing" || record !== this.record || pending !== this.checkedPending)
-      throw Error("receipt_unavailable");
+    if (!manual) {
+      // A receipt may arrive while the user is reading the duplicate-send warning.
+      const outcome = await this.reconcile(connection);
+      if (this.online() !== connection) throw Error("offline");
+      if (outcome === "confirmed") return this.refreshSession();
+      if (outcome !== "missing" || record !== this.record || pending !== this.checkedPending)
+        throw Error("receipt_unavailable");
+    }
 
     const { prompt, harnessId, model } = pending.input;
     const drafts = otherDrafts(record);
@@ -663,6 +706,7 @@ export class LocalClient {
     // An uncertain prompt already bound to a session can only be retried there.
     this.save({
       ...record,
+      epochId: pending.sessionId ? record.epochId : connection.epochId,
       drafts: keepDraft ? record.drafts : drafts,
       pending: undefined,
       failed: pending.sessionId || keepDraft ? { ...pending, unconfirmed: true } : undefined,

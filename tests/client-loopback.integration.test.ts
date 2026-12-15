@@ -341,6 +341,38 @@ it("reconciles a lost creation reply including a paste on a fresh client using o
     writer.disconnect();
   }
 
+  // The very same operation is visible on Machine. A cached action from
+  // another epoch must still require manual review and never cause a write.
+  const cached = storage.load();
+  if (!cached?.pending) throw Error("missing pending action");
+  const old = new FileLocalStorage(join(project, "..", "previous"));
+  old.save({ ...cached, epochId: "previous-epoch" });
+  const manualReader = new LocalClient({ storage: old });
+  const live = await connectLoopback(discovery);
+  const requests: string[] = [];
+  try {
+    await manualReader.connect({
+      ...live,
+      async request(method, params, action) {
+        requests.push(method);
+        return live.request(method, params, action);
+      },
+    });
+    expect(manualReader.snapshot().pending).toEqual(cached.pending);
+    const manualId = manualReader.snapshot().manualReturnId;
+    if (!manualId) throw Error("missing manual return");
+    await manualReader.returnToDraft(cached.project.projectId, manualId);
+    expect(manualReader.snapshot().composer).toMatchObject({
+      prompt: "write once",
+      pastedTexts: [paste],
+    });
+    expect(manualReader.snapshot().session).toBeUndefined();
+    expect(requests).toEqual(["project.list"]);
+    expect(executions).toBe(1);
+  } finally {
+    manualReader.disconnect();
+  }
+
   const reader = new LocalClient({ storage: new FileLocalStorage(stateFile) });
   const reads: string[] = [];
   const reopened = await connectLoopback(discovery);
@@ -402,6 +434,68 @@ it("restores project drafts offline and accepts a newer authenticated epoch on a
     } finally {
       restored.disconnect();
     }
+  } finally {
+    client.disconnect();
+  }
+});
+
+it("keeps a real session created before attachment rejection while another project is selected", async () => {
+  let prompts = 0;
+  const { project, discovery, stateFile } = await startMachine({
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession() {
+      return {
+        harnessId: "codex",
+        harnessSessionId: "retry",
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw Error("unexpected resume");
+    },
+    async prompt() {
+      prompts++;
+      return { stopReason: "end_turn" };
+    },
+    async cancel() {},
+    async unloadSession() {},
+    isSessionLoaded() {
+      return true;
+    },
+    async dispose() {},
+  });
+  const client = new LocalClient({ storage: new FileLocalStorage(stateFile) });
+  const connection = await connectLoopback(discovery);
+  const writes: string[] = [];
+  try {
+    await client.connect({
+      ...connection,
+      async request(method, params, action) {
+        if (method === "session.create" || method === "session.prompt") writes.push(method);
+        return connection.request(method, params, action);
+      },
+    });
+    const other = join(project, "..", "other");
+    mkdirSync(other);
+    const b = await client.registerProject(other);
+    const a = await client.registerProject(project);
+    const sending = client.createSession({
+      prompt: "try",
+      harnessId: "codex",
+      attachmentIds: ["missing"],
+    });
+    client.selectProject(b.projectId);
+    await expect(sending).rejects.toMatchObject({ code: "not_found" });
+    expect(client.snapshot().failed).toBeUndefined();
+    client.selectProject(a.projectId);
+    const id = client.snapshot().failed?.sessionId;
+    expect(id).toBeTruthy();
+    await expect.poll(() => client.snapshot().detail).toBe("ready");
+    const retried = await client.createSession({ prompt: "retry", harnessId: "codex" });
+    expect(retried.sessionId).toBe(id);
+    expect(writes).toEqual(["session.create", "session.prompt"]);
+    await expect.poll(() => prompts).toBe(1);
   } finally {
     client.disconnect();
   }
