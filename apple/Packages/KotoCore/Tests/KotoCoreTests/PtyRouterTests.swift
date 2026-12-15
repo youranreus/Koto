@@ -5,6 +5,18 @@ import KotoProtocol
 
 @Suite("PTY Binary Frame Codec & ConnectionRouter PTY Routing")
 struct PtyRouterTests {
+    @Test func remoteTerminalLinksDoNotOpenLocalServices() throws {
+        for host in ["localhost", "LOCALHOST.", "dev.localhost", "127.0.0.1", "127.1", "0.0.0.0",
+                     "2130706433", "[::1]", "[::]", "[::ffff:127.0.0.1]", "[0:0:0:0:0:0:0:1]"] {
+            let url = try #require(URL(string: "http://\(host):3000"))
+            #expect(!KotoTerminalLink.canOpen(url, isLocal: false))
+            #expect(KotoTerminalLink.canOpen(url, isLocal: true))
+        }
+        #expect(KotoTerminalLink.canOpen(try #require(URL(string: "https://example.com")), isLocal: false))
+        #expect(!KotoTerminalLink.canOpen(URL(fileURLWithPath: "/tmp/example"), isLocal: false))
+    }
+
+
     @Test("PtyBinaryFrameCodec round-trips DATA, CREDIT, and CLOSE frames")
     func codecRoundTrips() throws {
         let payload = Data("hello \u{001B}[32mworld\u{001B}[0m\r\n".utf8)

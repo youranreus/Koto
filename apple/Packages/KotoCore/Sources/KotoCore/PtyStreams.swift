@@ -127,33 +127,16 @@ final class PtyStreams {
         var events = pendingPtyEvents[ptyId] ?? []
         var bufferedBytes = pendingPtyBufferedBytes[ptyId] ?? 0
 
-        switch event {
-        case .data(let payload):
-            events.append(event)
-            bufferedBytes += payload.count
-            while events.count > Self.maxPendingPtyEventsPerStream || bufferedBytes > Self.maxPendingPtyBytesPerStream {
-                if let dropIdx = events.firstIndex(where: {
-                    if case .data = $0 { return true }
-                    return false
-                }) {
-                    if case .data(let dropped) = events.remove(at: dropIdx) {
-                        bufferedBytes = max(0, bufferedBytes - dropped.count)
-                    }
-                } else {
-                    break
-                }
+        events.append(event)
+        if case .data(let payload) = event { bufferedBytes += payload.count }
+        while events.count > Self.maxPendingPtyEventsPerStream || bufferedBytes > Self.maxPendingPtyBytesPerStream {
+            guard let index = events.firstIndex(where: {
+                if case .data = $0 { return true }
+                return false
+            }) else { break }
+            if case .data(let dropped) = events.remove(at: index) {
+                bufferedBytes -= dropped.count
             }
-        case .exited, .closed:
-            if events.count >= Self.maxPendingPtyEventsPerStream,
-               let dropIdx = events.firstIndex(where: {
-                   if case .data = $0 { return true }
-                   return false
-               }) {
-                if case .data(let dropped) = events.remove(at: dropIdx) {
-                    bufferedBytes = max(0, bufferedBytes - dropped.count)
-                }
-            }
-            events.append(event)
         }
 
         pendingPtyEvents[ptyId] = events

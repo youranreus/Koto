@@ -11,12 +11,11 @@ struct KotoMacWorkbenchView: View {
     @Bindable var model: KotoMacWorkbenchModel
     @Namespace private var headerMorphNamespace
     @AppStorage("workbench.panelWidth") private var panelWidth = 480.0
-    @State private var maximizedSession: String?
     @State private var dragWidth: CGFloat?
 
     private var maximized: Bool {
         !model.isMindViewActive && model.currentPane?.isVisible == true
-            && maximizedSession == model.selectedSession?.sessionId
+            && model.maximizedSession == model.selectedSession?.sessionId
     }
 
     var body: some View {
@@ -97,7 +96,7 @@ struct KotoMacWorkbenchView: View {
                                             .onEnded { _ in dragWidth = nil })
                                 }
                                 KotoWorkbenchPanel(model: model, session: session, pane: pane, maximized: maximized) {
-                                    maximizedSession = maximized ? nil : session.sessionId
+                                    model.maximizedSession = maximized ? nil : session.sessionId
                                 }
                                 .frame(width: maximized ? geometry.size.width : width)
                                 .id(session.sessionId)
@@ -117,7 +116,7 @@ struct KotoMacWorkbenchView: View {
                 }
             }
             .onChange(of: model.currentPane?.isVisible) { _, visible in
-                if visible != true { maximizedSession = nil }
+                if visible != true { model.maximizedSession = nil }
             }
             .animation(KotoMotion.drawer(reduceMotion: reduceMotion), value: model.isDiffSidebarOpen)
             .animation(

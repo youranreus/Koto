@@ -316,7 +316,9 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
 
     nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
         guard let url = URL(string: link) else { return }
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self, let store = self.activeStore, !self.disposed,
+                  KotoTerminalLink.canOpen(url, isLocal: store.isLocalMachine(self.machineId)) else { return }
             NSWorkspace.shared.open(url)
         }
     }

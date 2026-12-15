@@ -212,6 +212,7 @@ final class KotoMacWorkbenchModel {
 
     // MARK: - Bottom Interactive PTY Terminal Drawer State
 
+    var maximizedSession: String?
     private var bottomTerminalSessions: Set<String> = []
     private var bottomSelection: [String: UUID] = [:]
     private var terminalControllers: [String: [KotoTerminalSessionController]] = [:]
@@ -1165,6 +1166,7 @@ final class KotoMacWorkbenchModel {
     }
 
     func selectBottomTerminal(_ controller: KotoTerminalSessionController) {
+        maximizedSession = nil
         bottomSelection[controller.sessionId] = controller.id
         bottomTerminalSessions.insert(controller.sessionId)
     }
