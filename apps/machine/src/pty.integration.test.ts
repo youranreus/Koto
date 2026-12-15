@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -433,6 +441,31 @@ describe("koto-machine local loopback PTY integration", () => {
     const target = { sessionId: session.sessionId, instanceId: crypto.randomUUID() };
     return { daemon, clientMux, baseDir, target };
   }
+
+  it("can reattach and close a detached shell after its workspace was renamed", async () => {
+    const { daemon, clientMux, target } = await startSessionTerminalFixture();
+    const first = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { ...target, shell: "/bin/sh" }),
+    );
+    clientMux.close();
+    renameSync(first.cwd, `${first.cwd}-moved`);
+    const next = await reconnect(daemon);
+    await expect(next.request("pty.spawn", { sessionId: target.sessionId })).rejects.toMatchObject({
+      kotoError: { code: "not_found" },
+    });
+    await expect(
+      next.request("pty.attach", { ...target, sessionId: "other" }),
+    ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    const resumed = ptySpawnResultSchema.parse(await next.request("pty.attach", target));
+    expect(resumed.pid).toBe(first.pid);
+    expect(await next.request("pty.close", { ptyId: resumed.ptyId })).toMatchObject({
+      closed: true,
+    });
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+    await expect(next.request("pty.attach", target)).rejects.toMatchObject({
+      kotoError: { code: "not_found" },
+    });
+  });
 
   it("accepts old Hub stream reservations without granting an anonymous recovery identity", async () => {
     const { daemon, clientMux, target } = await startSessionTerminalFixture();

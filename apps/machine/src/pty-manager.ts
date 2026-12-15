@@ -686,10 +686,8 @@ export class PtyManager {
     ) {
       throw new KotoTransportError(createKotoError("forbidden", "无法连接此终端", false));
     }
-    this.resolveTargetDirectory({
-      sessionId: params.sessionId,
-      ...(entry.projectId ? { projectId: entry.projectId } : {}),
-    });
+    // A running shell survives a moved workspace. Recheck ownership, not the spawn path.
+    this.requireActiveSession(params.sessionId, entry.projectId);
     const stream = this.openStream(mux, "hubPtyId" in params ? params.hubPtyId : undefined);
     this.detach(entry);
     return this.bind(entry, connection, mux, stream);
@@ -930,27 +928,30 @@ export class PtyManager {
     this.detach(entry);
   }
 
+  private requireActiveSession(sessionId: string, projectId: string | undefined) {
+    const session = this.store.getSession(sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Session "${sessionId}" not found`, false, { sessionId }),
+      );
+    }
+    if (
+      session.status === "settled" ||
+      session.status === "archived" ||
+      (projectId !== undefined && projectId !== session.projectId)
+    ) {
+      throw new KotoTransportError(createKotoError("forbidden", "当前会话无法使用终端", false));
+    }
+    return session;
+  }
+
   private resolveTargetDirectory(params: HubPtySpawnParams): {
     readonly cwd: string;
     readonly sessionId?: string;
     readonly projectId?: string;
   } {
     if (params.sessionId !== undefined) {
-      const session = this.store.getSession(params.sessionId);
-      if (session === undefined) {
-        throw new KotoTransportError(
-          createKotoError("not_found", `Session "${params.sessionId}" not found`, false, {
-            sessionId: params.sessionId,
-          }),
-        );
-      }
-      if (
-        session.status === "settled" ||
-        session.status === "archived" ||
-        (params.projectId !== undefined && params.projectId !== session.projectId)
-      ) {
-        throw new KotoTransportError(createKotoError("forbidden", "当前会话无法使用终端", false));
-      }
+      const session = this.requireActiveSession(params.sessionId, params.projectId);
       return {
         cwd: this.workspaceDirectory(session.cwd, params.cwd),
         sessionId: session.sessionId,
