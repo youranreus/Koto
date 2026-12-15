@@ -263,3 +263,49 @@ it("opens files via the enabled shortcut and restores a pinned file without savi
   await click("关闭全部文件");
   expect(calls.at(-1)).toMatchObject({ kind: "layout", layout: { pinned: [] } });
 });
+
+it("drops late workspace reads and never reuses a result from a same-named file on another checkout", async () => {
+  const waiting = Promise.withResolvers<import("./file-access.ts").FileResult>();
+  const files: import("./file-access.ts").FileBridge = async (input) => {
+    if (input.kind === "list")
+      return { kind: "list", entries: [{ name: "same.md", directory: false }] };
+    if (input.scope === "a".repeat(64)) return waiting.promise;
+    return { kind: "error", message: "无法打开此文件。" };
+  };
+  const bridge: DesktopBridge = {
+    files,
+    readStatus: vi.fn(),
+    listen(fn) {
+      emit = fn;
+      return () => {};
+    },
+    local: async (input) => {
+      calls.push(input);
+      return view;
+    },
+  };
+  await act(async () => root.render(createElement(Workspace, { bridge })));
+  await click("浏览会话文件");
+  await click("打开 same.md");
+  await click("固定页签");
+  expect(document.body.textContent).toContain("正在打开文件");
+  view = {
+    ...view,
+    revision: 2,
+    sessionId: "s2",
+    session: { title: "分支", cwd: "/branch2" },
+    workbench: { scope: "b".repeat(64), layout: defaultLayout() },
+  };
+  await act(async () => emit(view));
+  await click("浏览会话文件");
+  await click("打开 same.md");
+  await act(async () =>
+    waiting.resolve({
+      kind: "read",
+      document: { kind: "text", path: "same.md", revision: "old", byteLength: 7, text: "foreign" },
+    }),
+  );
+  expect(document.body.textContent).toContain("无法打开此文件");
+  expect(JSON.stringify(calls)).not.toContain("old");
+  expect(document.body.textContent).not.toContain("foreign");
+});

@@ -79,7 +79,9 @@ export function parseSystemIntent(value: unknown): SystemIntent {
       break;
     case "file":
       if (
-        size === 5 &&
+        size === 6 &&
+        validText(v.scope) &&
+        /^[a-f0-9]{64}$/.test(v.scope) &&
         validText(v.targetKey) &&
         validText(v.sessionId) &&
         validText(v.path) &&

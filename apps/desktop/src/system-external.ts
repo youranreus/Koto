@@ -13,6 +13,7 @@ type Target = {
   projectId?: string | undefined;
   sessionId?: string | undefined;
   session?: { cwd: string } | undefined;
+  workbench?: { scope: string } | undefined;
   detail: string;
   rows: readonly { text: string }[];
 };
@@ -117,6 +118,8 @@ export class ExternalTools {
         !current.connected ||
         current.targetKey !== intent.targetKey ||
         current.sessionId !== intent.sessionId ||
+        !intent.scope ||
+        current.workbench?.scope !== intent.scope ||
         !current.machineId ||
         !current.projectId ||
         current.detail !== "ready" ||

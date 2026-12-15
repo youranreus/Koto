@@ -14,6 +14,7 @@ function fixture(after: (fn: () => void) => void) {
     remote: true,
     sessionId: "s",
     session: { cwd: root },
+    workbench: { scope: "a".repeat(64) },
     detail: "ready",
     rows: [{ text: "[本机](http://[::1]:3000) http://localhost:3000/" }],
     machineId: "device",
@@ -118,6 +119,7 @@ test("editors open only verified local session files, with a safe fallback", asy
     targetKey: "k",
     sessionId: "s",
     path: "file.ts",
+    scope: "a".repeat(64),
     editor: "cursor",
   } as const;
   writeFileSync(join(root, file.path), "local");
@@ -125,6 +127,7 @@ test("editors open only verified local session files, with a safe fallback", asy
   await tools.run(file);
   view.remote = false;
   await tools.run({ ...file, sessionId: "other" });
+  await tools.run({ ...file, scope: "b".repeat(64) });
   await tools.run({ ...file, path: "escape" });
   view.connected = false;
   await tools.run(file);

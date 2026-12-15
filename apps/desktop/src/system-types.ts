@@ -35,6 +35,7 @@ export type SystemIntent =
   | { kind: "terminal"; action: "install" | "login"; harness: "claude" | "codex" }
   | {
       kind: "file";
+      scope: string;
       targetKey: string;
       sessionId: string;
       path: string;

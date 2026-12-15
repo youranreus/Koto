@@ -287,7 +287,10 @@ function DocumentView({
       }}
       onQuote={(first, last, text) => {
         if (!text || first < 1 || last < first) return;
-        props.append(`${link(path, first, last)}\n${text.replace(/^/gm, "> ")}`);
+        let fence = "```";
+        for (const run of text.matchAll(/`{3,}/g))
+          if (run[0].length >= fence.length) fence = `${run[0]}\``;
+        props.append(`${link(path, first, last)}\n${fence}\n${text}\n${fence}`);
       }}
     />
   );
@@ -316,6 +319,7 @@ export function FilePanel(props: FilePanelProps) {
     void bridge
       .system({
         kind: "file",
+        scope: target.scope,
         targetKey: target.targetKey,
         sessionId: target.sessionId,
         path: location.path,
