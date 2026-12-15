@@ -131,7 +131,10 @@ extension KotoStore {
 
     public func showWorkbenchTab(_ tab: KotoWorkbenchTab, sessionID: String) {
         var pane = sessionFilePanes[sessionID] ?? .init()
-        if case .file(let path?) = tab, !pane.tabs.contains(where: { $0.path == path }) { return }
+        if case .file(let path?) = tab {
+            guard pane.tabs.contains(where: { $0.path == path }) else { return }
+            pane.browser.reveal(path, directory: false)
+        }
         pane.workbench.show(tab)
         pane.requestID = nil
         pane.pendingLocation = nil
@@ -143,12 +146,16 @@ extension KotoStore {
     public func closeWorkbenchTab(_ tab: KotoWorkbenchTab, sessionID: String) {
         guard var pane = sessionFilePanes[sessionID] else { return }
         if case .file(let path?) = tab { pane.tabs.removeAll { $0.path == path } }
-        if pane.workbench.selected == tab {
+        let wasSelected = pane.workbench.selected == tab
+        if wasSelected {
             pane.requestID = nil
             pane.pendingLocation = nil
             pane.failure = nil
         }
         pane.workbench.close(tab)
+        if wasSelected, let path = pane.selectedPath {
+            pane.browser.reveal(path, directory: false)
+        }
         sessionFilePanes[sessionID] = pane
     }
 }

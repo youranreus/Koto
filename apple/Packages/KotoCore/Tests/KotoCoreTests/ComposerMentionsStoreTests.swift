@@ -637,6 +637,30 @@ struct ComposerMentionsStoreTests {
         #expect(store.sessionFilePanes[id]?.browser.focusedDirectory == "src/demo")
     }
 
+    @Test func switchingAndClosingTabsRefocusesTheSelectedFileAfterDirectoryBrowsing() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        store.showWorkbenchTab(.file(nil), sessionID: id)
+        let first = try #require(KotoSessionFileLocation(path: "Sources/first.swift"))
+        let second = try #require(KotoSessionFileLocation(path: "second.swift"))
+        await store.openSessionFile(first, sessionID: id, pinned: true)
+        #expect(store.sessionFilePanes[id]?.workbench.order == [.file(first.path)])
+        #expect(store.sessionFilePanes[id]?.workbench.pinned == [.file(first.path)])
+        await store.openSessionFile(second, sessionID: id)
+        store.toggleSessionDirectory("Sources", sessionID: id)
+        store.showWorkbenchTab(.file(first.path), sessionID: id)
+        #expect(store.sessionFilePanes[id]?.browser.focusedDirectory == nil)
+        #expect(store.sessionFilePanes[id]?.browser.expanded.contains("Sources") == true)
+        store.toggleSessionDirectory("docs", sessionID: id)
+        store.closeWorkbenchTab(.file(first.path), sessionID: id)
+        #expect(store.sessionFilePanes[id]?.selectedPath == second.path)
+        #expect(store.sessionFilePanes[id]?.browser.focusedDirectory == nil)
+    }
+
     @Test func olderFileReadDoesNotReplaceNewerSelection() async throws {
         let recorded = RecordedRPCs()
         let (store, cleanup) = try await makeDualStore(recorded: recorded)

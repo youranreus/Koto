@@ -211,6 +211,11 @@ private struct SessionDirectoryRows: View {
     let path: String
     let depth: Int
 
+    private func open(_ path: String, pinned: Bool) {
+        guard let location = KotoSessionFileLocation(path: path) else { return }
+        Task { await store.openSessionFile(location, sessionID: sessionID, pinned: pinned) }
+    }
+
     var body: some View {
         LazyVStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xxs) {
             if pane.browser.failures[path] != nil {
@@ -222,26 +227,32 @@ private struct SessionDirectoryRows: View {
                 ForEach(entries, id: \.name) { entry in
                     let child = path == "." ? entry.name : path + "/" + entry.name
                     let expanded = pane.browser.expanded.contains(child)
-                    Button {
+                    let row = HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                        KotoIcon(entry.directory ? (expanded ? .chevronDown : .chevronRight) : .file, size: KotoDesignTokens.Icon.Size.xs)
+                        Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(.leading, CGFloat(depth) * KotoDesignTokens.Spacing.sm)
+                    .padding(KotoDesignTokens.Spacing.xxs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((pane.browser.focusedDirectory ?? pane.selectedPath) == child ? KotoDesignTokens.Colors.fillHover : .clear,
+                                in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+                    .contentShape(Rectangle())
+                    Group {
                         if entry.directory {
-                            store.toggleSessionDirectory(child, sessionID: sessionID)
-                        } else if let location = KotoSessionFileLocation(path: child) {
-                            let event = NSApp.currentEvent
-                            let doubleClick = event?.type == .leftMouseUp && (event?.clickCount ?? 0) > 1
-                            let pin = doubleClick || NSEvent.modifierFlags.contains(.command)
-                            Task { await store.openSessionFile(location, sessionID: sessionID, pinned: pin) }
+                            Button { store.toggleSessionDirectory(child, sessionID: sessionID) } label: { row }
+                        } else {
+                            // Resolve the click count before opening the preview shrinks the full-width tree.
+                            row.gesture(
+                                TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { click in
+                                    switch click {
+                                    case .first: open(child, pinned: true)
+                                    case .second: open(child, pinned: NSEvent.modifierFlags.contains(.command))
+                                    }
+                                }
+                            )
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { open(child, pinned: false) }
                         }
-                    } label: {
-                        HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                            KotoIcon(entry.directory ? (expanded ? .chevronDown : .chevronRight) : .file, size: KotoDesignTokens.Icon.Size.xs)
-                            Text(verbatim: entry.name).lineLimit(1).truncationMode(.middle)
-                        }
-                        .padding(.leading, CGFloat(depth) * KotoDesignTokens.Spacing.sm)
-                        .padding(KotoDesignTokens.Spacing.xxs)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background((pane.browser.focusedDirectory ?? pane.selectedPath) == child ? KotoDesignTokens.Colors.fillHover : .clear,
-                                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
-                        .contentShape(Rectangle())
                     }
                     .id(child)
                     .buttonStyle(.plain)
