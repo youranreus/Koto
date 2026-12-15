@@ -32,9 +32,11 @@ async function scan(
   const matches: Matches = [];
   try {
     if (!(await file.stat()).isFile()) return [];
-    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     let line = 1;
     let prefix = "";
+    let skippedBytes = 0;
+    let lineByteOffset = 0;
     let excerpt: string | undefined;
     let partial = false;
     const bytes = Buffer.allocUnsafe(65536);
@@ -50,6 +52,7 @@ async function scan(
         if (excerpt === undefined) {
           const offset = whole.indexOf(query);
           if (offset >= 0) {
+            lineByteOffset = skippedBytes + Buffer.byteLength(whole.slice(0, offset));
             const from = Math.max(0, offset - 120);
             excerpt = whole.length > maxLine ? whole.slice(from, from + maxLine) : whole;
           }
@@ -58,15 +61,26 @@ async function scan(
         }
         partial ||= whole.length > maxLine;
         if (end < 0 && bytesRead) {
-          prefix = whole.slice(-maxLine);
+          // Keep the overlap on a scalar boundary so byte counts survive split emoji.
+          let cut = Math.max(0, whole.length - maxLine);
+          if (cut && /[\uDC00-\uDFFF]/.test(whole.charAt(cut))) cut--;
+          skippedBytes += Buffer.byteLength(whole.slice(0, cut));
+          prefix = whole.slice(cut);
           break;
         }
         if (excerpt !== undefined) {
-          matches.push({ path, line, text: excerpt.toWellFormed().replace(/\r$/, ""), partial });
+          matches.push({
+            path,
+            line,
+            lineByteOffset,
+            text: excerpt.toWellFormed().replace(/\r$/, ""),
+            partial,
+          });
           if (matches.length >= limit) return matches;
         }
         if (!bytesRead) return matches;
         prefix = "";
+        skippedBytes = 0;
         partial = false;
         excerpt = undefined;
         line++;

@@ -365,6 +365,17 @@ export class MachineDaemon {
     return this.auditLogger;
   }
 
+  private async auditedSourceRead(
+    audit: Parameters<MachineDispatchGuard["assertOnlineSourceReadAllowed"]>[0],
+    read: () => unknown,
+  ): Promise<JsonObject> {
+    const guard = this.getDispatchGuard();
+    guard.assertOnlineSourceReadAllowed(audit);
+    const result = await read();
+    guard.recordOnlineSourceReadAllowed(audit);
+    return result as JsonObject;
+  }
+
   getDispatchGuard(): MachineDispatchGuard {
     if (this.dispatchGuard === null) {
       throw new Error("MachineDaemon has not been started");
@@ -2235,17 +2246,11 @@ export class MachineDaemon {
               createKotoError("invalid_request", "Invalid workspace search", false),
             );
           }
-          const guard = this.getDispatchGuard();
-          const audit = {
-            method: "project.search" as const,
-            ...parsed.data,
-            rawParams,
-            isLocal: connection.isLocal,
-          };
-          guard.assertOnlineSourceReadAllowed(audit);
-          const result = await this.projectReader.searchProject(parsed.data);
-          guard.recordOnlineSourceReadAllowed(audit);
-          return result as unknown as JsonObject;
+          const reader = this.projectReader;
+          return await this.auditedSourceRead(
+            { method: "project.search", ...parsed.data, rawParams, isLocal: connection.isLocal },
+            () => reader.searchProject(parsed.data),
+          );
         }
 
         case "project.directory.list": {
@@ -2261,17 +2266,16 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          const guard = this.getDispatchGuard();
-          const audit = {
-            method: "project.directory.list" as const,
-            ...parsed.data,
-            rawParams,
-            isLocal: connection.isLocal,
-          };
-          guard.assertOnlineSourceReadAllowed(audit);
-          const result = this.projectReader.listDirectory(parsed.data);
-          guard.recordOnlineSourceReadAllowed(audit);
-          return result;
+          const reader = this.projectReader;
+          return await this.auditedSourceRead(
+            {
+              method: "project.directory.list",
+              ...parsed.data,
+              rawParams,
+              isLocal: connection.isLocal,
+            },
+            () => reader.listDirectory(parsed.data),
+          );
         }
 
         case "project.file.read": {

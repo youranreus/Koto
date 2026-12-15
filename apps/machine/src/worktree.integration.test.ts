@@ -370,6 +370,24 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       await expect(
         client.mux.request("project.search", { ...search, path: "../" }),
       ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
+      const longPrefix = "中".repeat(45000);
+      writeFileSync(
+        join(expectedWorktreePath, "sources", "deep.log"),
+        `header\n${longPrefix}needle`,
+      );
+      expect(
+        await client.mux.request("project.search", { ...search, query: "needle" }),
+      ).toMatchObject({
+        matches: [
+          {
+            path: "sources/deep.log",
+            line: 2,
+            lineByteOffset: Buffer.byteLength(longPrefix),
+            partial: true,
+            text: expect.stringContaining("needle"),
+          },
+        ],
+      });
       const pendingSearch = client.mux.request("project.search", search);
       await client.mux.request("project.search.cancel", {
         projectId,
