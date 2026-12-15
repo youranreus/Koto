@@ -67,7 +67,16 @@
   border-radius: var(--koto-radius-menu-row);
   min-height: 5em;
 }
+.lane:has(> .transcript) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.lane:has(> .transcript) > :not(.transcript) {
+  flex-shrink: 0;
+}
 .transcript {
+  min-height: 160px;
   height: clamp(160px, 48vh, 1000px);
   margin: var(--koto-spacing-md) 0;
 }

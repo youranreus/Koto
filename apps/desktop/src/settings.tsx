@@ -1,6 +1,6 @@
 import { Button, Dialog, Input, Tabs, TextArea } from "@koto/design";
 import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "./access.ts";
 import { ModeChoice, PairingChoice } from "./devices.tsx";
 import {
@@ -240,6 +240,7 @@ export function Settings({
   const { view, busy, run } = props;
   const [step, setStep] = useState(0);
   const [tab, setTab] = useState("general");
+  const opener = useRef<HTMLElement | null>(null);
   const setup = commands.settings === "setup";
   const tabs = {
     general: "通用",
@@ -266,6 +267,15 @@ export function Settings({
       <Dialog.Content
         className={styles.modal}
         dismissOnOutside={false}
+        onOpenAutoFocus={() => {
+          opener.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!opener.current?.isConnected) return;
+          event.preventDefault();
+          opener.current.focus({ preventScroll: true });
+        }}
         onEscapeKeyDown={(e) => {
           if (commands.panel || commands.composing || e.isComposing || e.keyCode === 229)
             e.preventDefault();

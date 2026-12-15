@@ -95,7 +95,9 @@
   justify-content: flex-end;
   gap: var(--koto-spacing-sm);
   background: var(--koto-bg-canvas);
-  box-shadow: 0 -6px 0 var(--koto-bg-canvas);
+  box-shadow:
+    0 calc(-1 * var(--koto-spacing-xs)) 0 var(--koto-bg-canvas),
+    0 var(--koto-spacing-xs) 0 var(--koto-bg-canvas);
   padding: var(--koto-spacing-md) 0 var(--koto-spacing-xs);
   border-top: 1px solid var(--koto-border-tertiary);
 }

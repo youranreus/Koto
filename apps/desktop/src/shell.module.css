@@ -49,6 +49,8 @@
   font-size: var(--koto-font-size-base);
 }
 .lane {
+  box-sizing: border-box;
+  height: 100%;
   padding: var(--koto-spacing-xl) clamp(16px, 3vw, 48px);
 }
 .pages {
