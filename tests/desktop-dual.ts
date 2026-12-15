@@ -172,7 +172,7 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
       sessionId ??= input.sessionId;
       assert.equal(input.sessionId, sessionId);
       commands.push(input.prompt);
-      if (label === "other" && input.prompt === "two") {
+      if (label === "other" && input.prompt === "upload offline attachment") {
         assert.equal(input.attachments?.length, 1);
         const file = input.attachments[0];
         assert.ok(file);
@@ -180,7 +180,7 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
         assert.equal(readFileSync(file.filePath, "utf8"), sample);
         attachmentId = file.attachmentId;
       } else assert.equal(input.attachments?.length ?? 0, 0);
-      if (label === "other" && input.prompt === "three") {
+      if (label === "other" && input.prompt === "request permission") {
         assert.ok(callbacks.onPermissionRequest);
         const result = await callbacks.onPermissionRequest({
           kind: "permission",
@@ -206,14 +206,70 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
     },
     async dispose() {},
   };
+  // Cut TLS when Machine has produced a successful reply, before it can reach
+  // Hub. Preserve the original action ID to verify reconciliation after reconnect.
+  let lostActionId: string | undefined;
+  let disconnectBeforeReceipt: (() => void) | undefined;
+  // Delay only the desktop's competing response at the Machine's network boundary.
+  // Both clients submit against the pending card before either result is visible.
+  let deliverDecline: (() => void) | undefined;
+  function injectNetworkFaults(connection: TransportConnection) {
+    const { channel } = connection;
+    const subscribe = channel.onFrame.bind(channel);
+    const send = channel.send.bind(channel);
+    let receipt: { id: string; actionId: string } | undefined;
+    channel.send = (raw) => {
+      if (receipt && raw.kind === "text") {
+        const frame = JSON.parse(raw.data);
+        if (frame.type === "res" && frame.id === receipt.id) {
+          assert.equal(frame.ok, true);
+          assert.ok(disconnectBeforeReceipt);
+          lostActionId = receipt.actionId;
+          receipt = undefined;
+          disconnectBeforeReceipt();
+          disconnectBeforeReceipt = undefined;
+          return;
+        }
+      }
+      return send(raw);
+    };
+    channel.onFrame = (listener) =>
+      subscribe((raw) => {
+        if (raw.kind === "text") {
+          const frame = JSON.parse(raw.data);
+          if (
+            disconnectBeforeReceipt &&
+            frame.type === "req" &&
+            frame.method === "session.prompt"
+          ) {
+            assert.ok(frame.clientActionId);
+            assert.equal(frame.params.attachmentIds.length, 1);
+            receipt = { id: frame.id, actionId: frame.clientActionId };
+          }
+          if (frame.type === "req" && frame.method === "session.runtime_request.respond") {
+            assert.equal(frame.params.decision, "decline");
+            assert.equal(deliverDecline, undefined);
+            deliverDecline = () => listener(raw);
+            return;
+          }
+        }
+        listener(raw);
+      });
+  }
   // Count commands before idempotency can hide duplicate sends.
   class ObservedMachine extends MachineDaemon {
     loopbacks = 0;
+    localConnections = new Set<TransportConnection>();
     writes: string[] = [];
     approvals: string[] = [];
     override attachConnection(connection: TransportConnection) {
+      if (label === "other" && !connection.isLocal) injectNetworkFaults(connection);
       const mux = super.attachConnection(connection);
-      if (connection.isLocal) this.loopbacks++;
+      if (connection.isLocal) {
+        this.loopbacks++;
+        this.localConnections.add(connection);
+        connection.onClose(() => this.localConnections.delete(connection));
+      }
       mux.onControlFrame((frame) => {
         if (frame.type === "req" && frame.method === "session.runtime_request.respond")
           this.approvals.push(connection.isLocal ? "local" : "hub");
@@ -250,17 +306,34 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
   } finally {
     local.close();
   }
+  async function withSnapshot(
+    check: (
+      snapshot: ReturnType<typeof sessionSnapshotSchema.parse>,
+      peer: Awaited<ReturnType<typeof connectLoopback>>,
+    ) => Promise<void> | void,
+  ) {
+    assert.ok(sessionId);
+    const peer = await connectLoopback(discovery);
+    try {
+      await check(
+        sessionSnapshotSchema.parse(await peer.request("session.snapshot", { sessionId })),
+        peer,
+      );
+    } finally {
+      peer.close();
+    }
+  }
   return {
     machineId,
-    close,
     machine,
+    dropAttachmentReceipt(disconnect: () => void) {
+      disconnectBeforeReceipt = disconnect;
+    },
     async approve() {
-      assert.ok(sessionId);
-      const peer = await connectLoopback(discovery);
-      try {
-        const { pendingRuntimeRequests } = sessionSnapshotSchema.parse(
-          await peer.request("session.snapshot", { sessionId }),
-        );
+      const deadline = Date.now() + 5000;
+      while (!deliverDecline && Date.now() < deadline) await delay(10);
+      assert.ok(deliverDecline, "Expected a competing desktop decline");
+      await withSnapshot(async ({ pendingRuntimeRequests }, peer) => {
         assert.equal(pendingRuntimeRequests.length, 1);
         const requestId = pendingRuntimeRequests[0]?.requestId;
         assert.ok(requestId);
@@ -269,24 +342,18 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
           { sessionId, requestId, decision: "accept" },
           randomUUID(),
         );
-      } finally {
-        peer.close();
-      }
+      });
+      deliverDecline();
     },
     async verifyHistory() {
-      assert.ok(sessionId);
-      const observer = await connectLoopback(discovery);
-      try {
-        const snapshot = sessionSnapshotSchema.parse(
-          await observer.request("session.snapshot", { sessionId }),
-        );
+      await withSnapshot((snapshot) => {
         assert.equal(snapshot.pendingRuntimeRequests.length, 0);
         assert.equal(snapshot.session.activeTurnId, undefined);
-        assert.deepEqual(machine.approvals, label === "other" ? ["local"] : []);
+        assert.deepEqual(machine.approvals, label === "other" ? ["local", "hub"] : []);
         assert.equal(
           snapshot.recentEvents.filter((e) => e.event === "session.runtime_request.resolved")
             .length,
-          machine.approvals.length,
+          label === "other" ? 1 : 0,
         );
         const users = snapshot.recentEvents.filter((e) => e.event === "session.user_message");
         const replies = snapshot.recentEvents.filter(
@@ -306,15 +373,15 @@ async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "oth
         assert.equal(new Set(users.map((e) => e.clientActionId)).size, commands.length);
         if (label === "other") {
           assert.ok(attachmentId);
+          assert.ok(lostActionId);
+          assert.equal(users[1]?.clientActionId, lostActionId);
           const files = users[1]?.payload.attachments;
           assert.ok(Array.isArray(files));
           assert.equal(files.length, 1);
           assert.equal(attachmentMetadataSchema.parse(files[0]).attachmentId, attachmentId);
         }
         console.log(label, "confirmed sends and replies", users.length, replies.length);
-      } finally {
-        observer.close();
-      }
+      });
     },
     verify(expected: string[]) {
       const route = label === "direct" ? "local" : "hub";
@@ -415,22 +482,26 @@ async function scenario(home: string) {
       other.machine.waitForHubSynced(12000),
     ]);
   }
+  other.dropAttachmentReceipt(gatewayServer.pause);
   await launch(home, "cold", {
     online: async () => {
       direct.verify([]);
       other.verify(["one"]);
       await resume();
     },
+    reconcileAttachment: async () => {
+      assert.ok(existsSync(copy));
+      await resume();
+    },
   });
   direct.verify([]);
-  other.verify(["one", "two"]);
+  other.verify(["one", "upload offline attachment"]);
   assert.equal(existsSync(copy), false);
   assert.equal(direct.machine.loopbacks, loopbacks);
-  await launch(home, "dual", { offline: gatewayServer.pause });
+  await launch(home, "dual", { offline: gatewayServer.pause, recoverHub: resume });
   assert.ok(direct.machine.loopbacks > loopbacks);
   direct.verify(["alpha", "beta"]);
-  other.verify(["one", "two"]);
-  await resume();
+  other.verify(["one", "upload offline attachment"]);
   // A cached local ID is insufficient for a fresh launch. Keep both machines
   // online while hiding only the CLI discovery descriptor.
   const descriptor = join(home, ".koto/userdata/daemon.json");
@@ -438,20 +509,28 @@ async function scenario(home: string) {
   await launch(home, "independent", {
     identify() {
       direct.verify(["alpha", "beta"]);
-      other.verify(["one", "two"]);
+      other.verify(["one", "upload offline attachment"]);
       renameSync(`${descriptor}.hidden`, descriptor);
     },
-    async stopLocal() {
-      await direct.verifyHistory();
-      await direct.close();
+    stopLocal() {
+      assert.ok(direct.machine.getHubSyncClient()?.isSynced);
+      renameSync(descriptor, `${descriptor}.hidden`);
+      assert.ok(direct.machine.localConnections.size);
+      for (const connection of direct.machine.localConnections) connection.close();
     },
     approve: other.approve,
+    recoverLocal() {
+      assert.ok(direct.machine.getHubSyncClient()?.isSynced);
+      direct.verify(["alpha", "beta"]);
+      renameSync(`${descriptor}.hidden`, descriptor);
+    },
   });
   direct.verify(["alpha", "beta"]);
-  other.verify(["one", "two", "three"]);
+  other.verify(["one", "upload offline attachment", "request permission"]);
+  await direct.verifyHistory();
   await other.verifyHistory();
   console.log(
-    "HTTPS pairing, offline attachment, identity gate, CLI/Hub isolation, peer approval and exact writes passed",
+    "HTTPS pairing, lost attachment receipt, identity gate, independent CLI/Hub reconnects, competing approval and exact writes passed",
   );
 }
 if (signed || process.argv[2] === "--child") {

@@ -118,11 +118,26 @@ async function check(content) {
       await edit(text);
     }
     await click("发送");
-    if (text === "three") {
+    if (text === "upload offline attachment") {
+      await until("attachment needs reconciliation", async () => {
+        const view = await read();
+        return view.pending && view.hubStatus === "offline" && !view.connected;
+      });
+      await signal("reconcileAttachment");
+      await until("attachment connection restored", async () => (await read()).connected);
+    }
+    if (text === "request permission") {
       await until("remote permission", () =>
         js(`!!document.querySelector('section[aria-label="权限请求"] button:enabled')`),
       );
+      await js(`(()=>{
+        const button=[...document.querySelectorAll('section[aria-label="权限请求"] button:enabled')].find(b=>b.textContent.trim()==="拒绝");
+        button.click();
+      })()`);
       await signal("approve");
+      await until("lost race notice", () =>
+        js('document.body.innerText.includes("权限请求已在另一台设备处理。")'),
+      );
       await until("peer resolution", async () => {
         const view = await read();
         return (
@@ -131,6 +146,9 @@ async function check(content) {
             .length === 1
         );
       });
+      await until("permission card removed", () =>
+        js(`!document.querySelector('section[aria-label="权限请求"]')`),
+      );
     }
     await until("reply", () =>
       js(
@@ -158,9 +176,55 @@ async function check(content) {
     await until(
       "attachment reconciled",
       async () =>
-        (await read()).rows.filter((row) => row.kind === "user" && row.text === "two\noffline.txt")
-          .length === 1,
+        (await read()).rows.filter(
+          (row) => row.kind === "user" && row.text === "upload offline attachment\noffline.txt",
+        ).length === 1,
     );
+  }
+  async function tryBlocked(id, status) {
+    await switchTo(id, false);
+    await edit("must not send");
+    const frozen = await read();
+    assert.equal(frozen.mode, "cli");
+    assert.equal(frozen.hubStatus, status);
+    assert.equal(frozen.connected, false);
+    assert.ok(frozen.sessionId);
+    if (status === "waiting") assert.ok(frozen.machines.every((m) => !m.connected));
+    assert.ok(
+      await js(
+        '[...document.querySelectorAll("button:disabled")].some(b=>b.textContent.trim()==="发送")',
+      ),
+    );
+    const blocked = await js(
+      `window.koto.local(${JSON.stringify({
+        kind: "prompt",
+        targetKey: frozen.targetKey,
+        sessionId: frozen.sessionId,
+        prompt: "must not send",
+      })})`,
+    );
+    assert.ok(blocked.error && !blocked.pending);
+  }
+  async function reconnected() {
+    await switchTo(other);
+    await until("both devices restored", async () => {
+      const view = await read();
+      return (
+        view.hubStatus === "connected" &&
+        view.machines.length === 2 &&
+        view.machines.every((m) => m.connected) &&
+        view.machines.some((m) => m.local && m.machineId === direct) &&
+        view.machines.some((m) => !m.local && m.machineId === other)
+      );
+    });
+    await checkAttachment();
+    await switchTo(direct);
+    await until("deduplicated local history", async () => {
+      const rows = (await read()).rows;
+      return ["alpha", "beta"].every(
+        (text) => rows.filter((row) => row.kind === "user" && row.text === text).length === 1,
+      );
+    });
   }
   if (phase === "pair") {
     assert.equal((await read()).mode, "embedded");
@@ -205,7 +269,7 @@ async function check(content) {
     assert.equal(view.mode, "remote");
     assert.equal(view.connected, false);
     assert.equal(view.hubStatus, "offline");
-    await edit("two");
+    await edit("upload offline attachment");
     assert.ok(
       await js(
         '[...document.querySelectorAll("button:disabled")].some(b=>b.textContent.trim()==="发送")',
@@ -213,8 +277,8 @@ async function check(content) {
     );
     await signal("online");
     await until("remote reconnect", async () => (await read()).connected);
-    await restored("two");
-    await send("other", "two");
+    await restored("upload offline attachment");
+    await send("other", "upload offline attachment");
     await checkAttachment();
   } else if (phase === "dual") {
     await restored("");
@@ -238,9 +302,12 @@ async function check(content) {
     await restored("");
     await signal("offline");
     await until("disconnect", async () => !(await read()).connected);
+    await tryBlocked(other, "offline");
     await switchTo(direct);
     await edit("beta");
     await send("direct", "beta");
+    await signal("recoverHub");
+    await reconnected();
   } else if (phase === "independent") {
     await until(
       "waiting for verified identity",
@@ -250,27 +317,7 @@ async function check(content) {
       js('document.body.innerText.includes("done direct beta")'),
     );
     for (const id of [direct, other]) {
-      await switchTo(id, false);
-      await edit("must not send");
-      const frozen = await read();
-      assert.equal(frozen.mode, "cli");
-      assert.equal(frozen.hubStatus, "waiting");
-      assert.equal(frozen.connected, false);
-      assert.ok(frozen.sessionId && frozen.machines.every((m) => !m.connected));
-      assert.ok(
-        await js(
-          '[...document.querySelectorAll("button:disabled")].some(b=>b.textContent.trim()==="发送")',
-        ),
-      );
-      const blocked = await js(
-        `window.koto.local(${JSON.stringify({
-          kind: "prompt",
-          targetKey: frozen.targetKey,
-          sessionId: frozen.sessionId,
-          prompt: "must not send",
-        })})`,
-      );
-      assert.ok(blocked.error && !blocked.pending);
+      await tryBlocked(id, "waiting");
     }
     await switchTo(direct, false);
     await signal("identify");
@@ -283,8 +330,13 @@ async function check(content) {
     await until("local disconnect", async () =>
       (await read()).machines.some((m) => m.local && !m.connected),
     );
-    await edit("three");
-    await send("other", "three");
+    await tryBlocked(direct, "connected");
+    await switchTo(other);
+    await edit("request permission");
+    await send("other", "request permission");
+    await signal("recoverLocal");
+    await reconnected();
+    assert.equal((await read()).composer.prompt, "must not send");
   } else {
     throw Error("unknown phase");
   }
