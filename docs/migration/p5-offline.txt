@@ -171,3 +171,13 @@ N4 ✓  47 browser/visual.spec.ts:197:1 › 19.08 scaled desktop preserves usabl
 N5 ✓  64 browser/workspace.spec.ts:1328:1 › setup, menu settings, protected Escape, cancel, retry and remove key (1.1s)
 N6 ✓  65 browser/workspace.spec.ts:1472:1 › local setup re-probes permissions and tools, saves CLI arguments discretely and cancels a drain (866ms)
 N7 ✓  67 browser/workspace.spec.ts:1616:1 › file and change trees keep independent visibility, widths and folders across pages and sessions (1.6s)
+
+2026-12-16 · 213bc3d · P5/issue115.3csQi8/switch-213bc3d · 1660×950，无头 Chromium。
+N7 用 URL 与 sessionStorage 重建页面，文件树宽度只在重建前检查。N8 改用同一页面的视图通知，两次 A→B→A，设备和目标键不变。
+两棵树按文件树、变更树的顺序，A 设为 170、150，B 另设为 150、170。分别挂起 B 的目录、变更摘要请求，返回 A 后再放行。
+A 未显示 B 的目录项，过期摘要以 B 的会话标识关闭。再重载 A，复核两棵树的宽度和目录展开状态。未验证签名包或实际设备切换。
+(cd apps/desktop && node scripts/build.ts && node_modules/.bin/playwright test --workers=1 workspace.spec.ts -g 'file and change trees' --repeat-each=3)
+N8 ✓  1 browser/workspace.spec.ts:1616:1 › file and change trees restore both widths on live session switches and ignore late replies (1.8s)
+   ✓  2 browser/workspace.spec.ts:1616:1 › file and change trees restore both widths on live session switches and ignore late replies (1.8s)
+   ✓  3 browser/workspace.spec.ts:1616:1 › file and change trees restore both widths on live session switches and ignore late replies (1.7s)
+   3 passed (6.1s)
