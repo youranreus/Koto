@@ -13,11 +13,13 @@ it("creates isolated desktop comparison repositories and distinguishes identical
       });
     run();
     const sample = join(root, "sample");
-    const worktrees = execFileSync(
-      "git",
-      ["-C", join(sample, "a"), "worktree", "list", "--porcelain"],
-      { encoding: "utf8" },
-    );
+    const git = (dir: string, ...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: join(sample, dir),
+        env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+        encoding: "utf8",
+      });
+    const worktrees = git("a", "worktree", "list", "--porcelain");
     expect(worktrees).toContain("branch refs/heads/left");
     expect(worktrees).toContain("branch refs/heads/right");
     for (const dir of ["left", "right", "b"]) {
@@ -34,10 +36,8 @@ it("creates isolated desktop comparison repositories and distinguishes identical
     expect(size("attachments/limit.txt")).toBe(10485760);
     expect(size("attachments/too-large.txt")).toBe(10485761);
     for (let i = 1; i <= 6; i++) expect(size(`attachments/${i}.txt`)).toBeGreaterThan(0);
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-C", join(sample, "left"), ...args], { encoding: "utf8" });
-    expect(git("diff", "--numstat", "large.md")).toContain("65536\t1\tlarge.md");
-    expect(git("status", "--porcelain")).toContain("?? long.txt");
+    expect(git("left", "diff", "--numstat", "large.md")).toContain("65536\t1\tlarge.md");
+    expect(git("left", "status", "--porcelain")).toContain("?? long.txt");
     expect(run).toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });

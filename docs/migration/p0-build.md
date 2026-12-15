@@ -33,6 +33,9 @@ printf 'SWIFT_MAXIMUM_DETERMINISM = YES\nOTHER_SWIFT_FLAGS = $(inherited) -j3\n'
   for pkg in KotoProtocol KotoCore KotoDesign KotoDiffWeb; do
     swift test -j 3 --package-path "apple/Packages/$pkg" > "$d/$pkg.log" 2>&1
   done
+  xcodebuild -resolvePackageDependencies -workspace apple/Koto.xcworkspace \
+    -scheme KotoIOS -derivedDataPath apple/DerivedData \
+    -onlyUsePackageVersionsFromResolvedFile -jobs 3 > "$d/resolve-ios.log" 2>&1
   xcodebuild -workspace apple/Koto.xcworkspace -scheme KotoIOS -jobs 3 \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath apple/DerivedData \
     CODE_SIGNING_ALLOWED=NO build > "$d/simulator.log" 2>&1
@@ -44,6 +47,9 @@ printf 'SWIFT_MAXIMUM_DETERMINISM = YES\nOTHER_SWIFT_FLAGS = $(inherited) -j3\n'
   cd "$d/mac"
   sed 's/-j3$/-j3 -num-threads 3/' "$d/limits.xcconfig" > "$d/mac-limits.xcconfig"
   bash deploy/scripts/build-machine-payload.sh --output-dir "$d/payload" > "$d/payload.log" 2>&1
+  xcodebuild -resolvePackageDependencies -workspace apple/Koto.xcworkspace \
+    -scheme KotoMac -derivedDataPath apple/DerivedData \
+    -onlyUsePackageVersionsFromResolvedFile -jobs 3 > "$d/resolve.log" 2>&1
   export XCODE_XCCONFIG_FILE="$d/mac-limits.xcconfig" KOTO_SIGNING_STYLE=manual
   bash deploy/scripts/archive-macos.sh --skip-notarize --machine-payload-dir "$d/payload" \
     --output-dir "$d/mac-out" > "$d/mac.log" 2>&1

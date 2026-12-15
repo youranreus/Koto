@@ -20,19 +20,48 @@ git -C "$sample/left" diff --numstat
 
 ## 本次实测
 
-下表各行的“通过”仅限列出的自动化范围。测试名见文末日志，集成文件名省略 `.integration.test.ts`。新端预期遵循 [#97](https://github.com/youranreus/Koto/issues/97)。
+下表每行仅判定旧端自动化范围。L 编号对应文末本次旧端日志的原始行号，列出文件、用例名和结果。同一用例内的多个动作分别记录。新端预期依照 [#97](https://github.com/youranreus/Koto/issues/97)，实测均待补。
 
 | 前置和入口 | 操作 | 旧版实测 | 新端预期 | 证据与状态 |
 |---|---|---|---|---|
-| 临时 Hub 和两台 Machine | 注册、同步、断开正在读取的设备、离线检索、补齐 | 远程代理中断，保留离线检索，分批补齐 | 故障范围停止写入，其他设备继续工作 | tests/multi-machine-hub 通过 |
-| 两端会话 | 交接未提交和未推送内容，断开来源，再次提交同一操作 | 警告与来源关系可核对，幂等处理 | 明示源码未同步，保留来源 | tests/cross-machine-handoff 通过 |
-| 本机回环和临时 Git 仓库 | 创建工作树、检查实际工作目录、让 Harness 启动失败 | 使用工作树目录，失败回滚工作树及分支 | 另须保留全部输入和手填分支 | apps/machine/src/worktree 通过 |
-| 本机服务 | 读取托管信息、配对、请求停机 | 可读管理方与版本，停机回调触发 | 禁用旧停机接口做预检 | apps/machine/src/app-managed 通过 |
-| 编码消息 | 超过附件上限、过期清理 | 拒绝超限，过期后保留占位 | 失效阻止发送，重试不得漏附件 | apps/machine/src/attachment 通过 |
-| 文件读取 | 超 400 行、超 2 MiB、长行、改版后续读 | 返回分页与截断标志，旧版本续读报冲突 | 桌面自动取全同版内容，保留 iOS 旧路径 | apps/machine/src/project-reader.test.ts 通过 |
-| 临时仓库 | 未提交首版、子模块、确认期间改版、单份补丁过大 | 可见首次变更，阻止子模块和过时丢弃，其余文件可读 | 保留保护，桌面取全可读补丁 | apps/machine/src/git-diff 通过 |
-| 工作树终端 | 断开重连、跨会话接管、完成其中一个会话 | 原进程恢复，拒绝外来会话，仅释放所属终端 | 切换停靠位置也不重启 | apps/machine/src/pty、session-lifecycle 通过 |
-| 双路与模拟客户端 | 本机排重、双端审批竞争、紧急停止 | 通过路由和审批并发断言 | 实际客户端对齐权威结果 | tests/v1-e2e-acceptance 通过 |
+| 临时 Hub 与两台 Machine | 两端分别注册 | 均完成配对 | 身份明确后按设备路由 | L58 通过 |
+| 双机在线 | 通过 WSS 同步 | 两端数据均可见 | 去重且不丢远端会话 | L58 通过 |
+| 在线代理读取 | 中途断开目标设备 | 本次读取中断 | 不得改投另一设备 | L58 通过 |
+| 设备离线 | 搜索已同步内容 | 仍可命中离线会话 | 保留缓存阅读能力 | L58 通过 |
+| 离线产生事件 | 重连后检索新增内容 | 分批补齐后可命中 | 补齐前保持受影响范围只读 | L58 通过 |
+| 跨机交接 | 检查未提交变更 | 显示未提交警告 | 明确源码未同步 | L56 通过 |
+| 跨机交接 | 检查未推送提交 | 显示未推送警告 | 提示推送状态 | L56 通过 |
+| 交接来源离线 | 读取交接来源关系 | 保留来源指针 | 保留来源并提示失联 | L56 通过 |
+| 重复交接 | 复用 clientActionId | 按同一操作处理 | 不重复建会话 | L56 通过 |
+| 本机回环 | 新建工作树会话 | Harness 使用实际工作树目录 | 绑定工作树目录 | L59 通过 |
+| 初始化脚本失败 | 创建工作树 | 回滚工作树 | 退回完整草稿 | L51 通过 |
+| 初始化脚本超时 | 创建工作树 | 回滚工作树 | 允许保留原分支输入再试 | L51 通过 |
+| 新工作树 | 让 Harness 启动失败 | 回滚工作树及新分支 | 保留输入和手填分支 | L62 通过 |
+| 本机服务 | 读取发现文件 | 含管理方、可执行路径和版本 | 核验归属后再操作 | L64 通过 |
+| 本机回环 | 向运行中实例发起配对 | 配对成功 | 避免重复启动 | L66 通过 |
+| 临时服务 | 请求 machine.shutdown | 触发停机回调 | 不得用该接口预检 | L67 通过 |
+| 附件上传 | 超过单件 10 MiB | 拒绝超限文件 | 保留编辑态并提示 | L71 通过 |
+| 编码会话 | 一次附加六件 | 拒绝该消息 | 不漏件发送 | L72 通过 |
+| 编码会话 | 同时发送图片与文本附件 | ACP 收到两件 | 保持文件类型和数量 | L72 通过 |
+| 七天清理后 | 重新获取过期附件 | 返回 410 并标为 expired | 过期后阻止原样重发 | L72 通过 |
+| 七天清理后 | 重读历史消息 | 两件附件均保留过期占位 | 历史可读并提示失效 | L72 通过 |
+| 超过 400 行 | 省略结束行读取 | 标记 truncated | 桌面自动续读 | L79 通过 |
+| 超过 2 MiB | 跨页双向查找 | 双向均能定位 | 自动取全同版内容 | L74 通过 |
+| 读取期间改版 | 沿用旧版本续读 | 拒绝过时页 | 中止拼接并提示 | L74 通过 |
+| 含 CRLF 和 UTF-8 长行 | 深跳后向前读取 | 按字节分页可回读 | 保持行号与选区 | L75 通过 |
+| 无首次提交 | 查看部分暂存文件 | 统计两份补丁 | 呈现完整首次变更 | L23 通过 |
+| 子模块指针变化 | 丢弃变更 | 拒绝丢弃 | 禁止丢弃子模块 | L29 通过 |
+| 已跟踪文件 | 确认期间改写后丢弃 | 拒绝过时操作 | 重新审阅 | L31 通过 |
+| 未跟踪文件 | 确认期间改写后丢弃 | 拒绝过时操作 | 重新审阅 | L33 通过 |
+| 暂存区 | 确认期间改版后丢弃 | 拒绝过时操作 | 重新审阅 | L36 通过 |
+| 单份补丁超过 Git 输出限制 | 读取其他文件 | 其他文件仍可读 | 局部失败不影响其他文件 | L39 通过 |
+| 工作树会话 | 按会话启动终端 | 使用工作树目录 | 绑定实际会话目录 | L34 通过 |
+| 终端断线 | 多次重连 | 恢复原进程 | 不重跑命令 | L28 通过 |
+| 终端恢复 | 尝试跨会话接管 | 拒绝接管 | 不得跨会话复用 | L28 通过 |
+| 双会话终端 | 完成其中一个会话 | 只关闭所属终端 | 保留另一会话 | L65 通过 |
+| 双路模拟客户端 | 订阅 Hub | 本机从远端路径排除 | 只走本机回环 | L45 通过 |
+| 模拟 Mac 与 iOS | 竞争审批 | 仅一次裁决生效 | 按权威回执收起审批 | L45 通过 |
+| 全局紧急停止 | 检查中断范围 | 中断助理任务并保留本机会话 | 保持原有作用范围 | L45 通过 |
 
 ## 尚待旧版 Release 同机复测
 
@@ -66,18 +95,29 @@ git diff --exit-code 2eb57c5 -- packages apple
 <summary>旧版与全套测试摘录、命令退出码</summary>
 
 ```text
- ✓ apps/machine/src/pty.integration.test.ts > koto-machine local loopback PTY integration > spawns interactive PTY bound to project/session cwd, exchanges I/O, resizes, and closes cleanly 369ms
- ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > counts both patches for a partially staged file on an unborn branch 398ms
- ✓ tests/v1-e2e-acceptance.integration.test.ts > Koto v1.0 Release Gate & Full-Chain Acceptance (#59) > enforces Apple v1.0 delivery configuration, entitlements, URL schemes, and zero #available baseline 34ms
- ✓ apps/machine/src/worktree-manager.test.ts > WorktreeManager on real Git repositories > sanitizes branch names into safe slugs 1ms
- ✓ tests/cross-machine-handoff.integration.test.ts > Cross-Machine Handoff E2E Integration (Hub + Machine A + Machine B) > supports repoIdentity recommendation, live uncommitted/unpushed warnings, offline source fallback, lineage pointers, role gating, and clientActionId idempotency 947ms
- ✓ tests/multi-machine-hub.integration.test.ts > Dual-Machine + Hub end-to-end integration (#44) > runs dual-Machine enroll, outbound WSS sync, repoIdentity soft-aggregation, FTS5 offline search, online deep-read proxy, PTY hard block, mid-request disconnect, and chunked backfill 712ms
- ✓ apps/machine/src/worktree.integration.test.ts > MachineDaemon Worktree RPC & CodingSession isolation integration > orchestrates managed worktrees over loopback RPC, injects worktree path as standard cwd to all harnesses, and enforces dirty-check removal 458ms
- ✓ apps/machine/src/session-lifecycle.integration.test.ts > Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title > extracts deterministic auto-title by stripping Markdown/whitespace and capping at 40 chars 1ms
- ✓ apps/machine/src/app-managed.integration.test.ts > App-managed koto-machine discovery metadata and loopback lifecycle RPCs > publishes managedBy, executablePath, and version in userdata/daemon.json 69ms
- ✓ apps/machine/src/attachment.integration.test.ts > koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP passthrough > enforces Bearer auth, 10 MiB file limit, 12 MiB body limit, and 0700/0600 local permissions 110ms
- ✓ apps/machine/src/project-reader.test.ts > ProjectReadManager controlled online deep-read RPCs > pages beyond 2 MiB, finds matches in both directions and rejects stale pages 17ms
- ✓ apps/machine/src/project-files.test.ts > ProjectFileManager > indexes git repos honoring .gitignore and excluding .git internals, with fuzzy relevance ranking and truncation 47ms
+L23 ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > counts both patches for a partially staged file on an unborn branch 398ms
+L28 ✓ apps/machine/src/pty.integration.test.ts > koto-machine local loopback PTY integration > reconnects the original shell across repeated disconnects and refuses stale or foreign sessions 274ms
+L29 ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > versions gitlink changes in file and session patches and refuses discard 996ms
+L31 ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > refuses stale tracked discard after confirmation 226ms
+L33 ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > refuses stale untracked discard after confirmation 222ms
+L34 ✓ apps/machine/src/pty.integration.test.ts > koto-machine local loopback PTY integration > spawns PTY by sessionId bound to a managed Git Worktree and runs in the worktree cwd 244ms
+L36 ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > refuses stale index discard after confirmation 280ms
+L39 ✓ apps/machine/src/git-diff.integration.test.ts > koto-machine git diff & file-level actions integration > keeps other files readable when one tracked patch exceeds Git's output limit 300ms
+L45 ✓ tests/v1-e2e-acceptance.integration.test.ts > Koto v1.0 Release Gate & Full-Chain Acceptance (#59) > verifies unified M0-M4 live topology: dual-route exclusion, 3-track harnesses, localCeiling, macOS/iOS CAS + APNs collapse withdrawal, Panic Stop, and backup/restore epochId rotation 3149ms
+L51 ✓ apps/machine/src/worktree-manager.test.ts > WorktreeManager on real Git repositories > rolls back worktree creation when worktreeSetupCommand fails or times out 786ms
+L56 ✓ tests/cross-machine-handoff.integration.test.ts > Cross-Machine Handoff E2E Integration (Hub + Machine A + Machine B) > supports repoIdentity recommendation, live uncommitted/unpushed warnings, offline source fallback, lineage pointers, role gating, and clientActionId idempotency 947ms
+L58 ✓ tests/multi-machine-hub.integration.test.ts > Dual-Machine + Hub end-to-end integration (#44) > runs dual-Machine enroll, outbound WSS sync, repoIdentity soft-aggregation, FTS5 offline search, online deep-read proxy, PTY hard block, mid-request disconnect, and chunked backfill 712ms
+L59 ✓ apps/machine/src/worktree.integration.test.ts > MachineDaemon Worktree RPC & CodingSession isolation integration > orchestrates managed worktrees over loopback RPC, injects worktree path as standard cwd to all harnesses, and enforces dirty-check removal 458ms
+L62 ✓ apps/machine/src/worktree.integration.test.ts > MachineDaemon Worktree RPC & CodingSession isolation integration > automatically rolls back newly created managed worktree and branch when harness session startup fails 256ms
+L64 ✓ apps/machine/src/app-managed.integration.test.ts > App-managed koto-machine discovery metadata and loopback lifecycle RPCs > publishes managedBy, executablePath, and version in userdata/daemon.json 69ms
+L65 ✓ apps/machine/src/session-lifecycle.integration.test.ts > Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title > settling one session closes all its terminals and leaves the other session usable 185ms
+L66 ✓ apps/machine/src/app-managed.integration.test.ts > App-managed koto-machine discovery metadata and loopback lifecycle RPCs > enrolls the running daemon via local loopback machine.enroll RPC 74ms
+L67 ✓ apps/machine/src/app-managed.integration.test.ts > App-managed koto-machine discovery metadata and loopback lifecycle RPCs > accepts machine.shutdown over local loopback and invokes onShutdownRequested 102ms
+L71 ✓ apps/machine/src/attachment.integration.test.ts > koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP passthrough > enforces Bearer auth, 10 MiB file limit, 12 MiB body limit, and 0700/0600 local permissions 110ms
+L72 ✓ apps/machine/src/attachment.integration.test.ts > koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP passthrough > rejects > 5 attachments per message, passes image & text attachments to ACP, and preserves expired metadata placeholder after 7-day TTL cleanup 174ms
+L74 ✓ apps/machine/src/project-reader.test.ts > ProjectReadManager controlled online deep-read RPCs > pages beyond 2 MiB, finds matches in both directions and rejects stale pages 17ms
+L75 ✓ apps/machine/src/project-reader.test.ts > ProjectReadManager controlled online deep-read RPCs > reads immediately before a deep jump across byte-limited pages, CRLF and long UTF-8 lines 7ms
+L79 ✓ apps/machine/src/project-reader.test.ts > ProjectReadManager controlled online deep-read RPCs > reports truncated=true when endLine is omitted on a file with more than 400 lines 4ms
  Test Files  12 passed (12)
       Tests  64 passed (64)
 
