@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import {
@@ -25,8 +26,14 @@ async function identity(file: FileHandle) {
   };
 }
 
-// Count and locate in bounded blocks, including when a single line spans many
-// blocks. Do not keep a line index or the entire file resident in the daemon.
+interface SourceCursor {
+  line: number;
+  offset: number;
+  skip: number;
+}
+
+// Only retain the last possible page of line starts for reverse reads.
+// Even a single line spanning gigabytes never needs to be held in memory.
 async function locate(file: FileHandle, size: number, params: ProjectFileReadParams) {
   const from = params.startLine ?? 1;
   const needle = params.findText ? Buffer.from(params.findText) : undefined;
@@ -36,7 +43,9 @@ async function locate(file: FileHandle, size: number, params: ProjectFileReadPar
   let carry: Buffer = empty;
   let line = size === 0 ? 0 : 1;
   let lineStart = 0;
-  let target: { line: number; offset: number; skip: number } | undefined;
+  let target: SourceCursor | undefined;
+  const previous = new Map<number, number>();
+  const reverse = params.backwards && !needle && !params.lineByteOffset;
   let cursor = 0;
   while (cursor < size) {
     const { bytesRead } = await file.read(block, 0, Math.min(block.length, size - cursor), cursor);
@@ -52,6 +61,9 @@ async function locate(file: FileHandle, size: number, params: ProjectFileReadPar
     while (start <= bytesRead) {
       const lf = data.indexOf(10, start);
       const end = lf < 0 ? bytesRead : lf;
+      if (reverse && line < from && line >= from - PROJECT_FILE_READ_MAX_LINES) {
+        previous.set(line, lineStart);
+      }
       if (!needle && line === from && !target) {
         target = { line, offset: lineStart, skip: params.lineByteOffset ?? 0 };
       }
@@ -88,27 +100,11 @@ async function locate(file: FileHandle, size: number, params: ProjectFileReadPar
     }
     cursor += bytesRead;
   }
-  return { target, totalLines: line };
+  return { target, totalLines: line, previous };
 }
 
-export async function readSourcePage(file: FileHandle, params: ProjectFileReadParams) {
-  const { size, revision } = await identity(file);
-  if (params.revision && params.revision !== revision) changed();
-  const { target, totalLines } = await locate(file, size, params);
-  const startLine = target?.line ?? params.startLine ?? 1;
-  const lineByteOffset = target?.skip ?? 0;
-  const offset = target ? target.offset + lineByteOffset : size;
-  const limit = Math.min(
-    params.maxBytes ?? PROJECT_FILE_READ_MAX_BYTES,
-    PROJECT_FILE_READ_MAX_BYTES,
-  );
-  const maxEnd = startLine + PROJECT_FILE_READ_MAX_LINES - 1;
-  const end = Math.min(params.endLine ?? maxEnd, maxEnd);
-  if (end < startLine) invalid("Invalid line range");
-  // Include CRLF normalization overhead and lookahead past the final scalar.
-  const bytes = Buffer.allocUnsafe(
-    Math.min(size - offset, limit + PROJECT_FILE_READ_MAX_LINES + 4),
-  );
+async function readWindow(file: FileHandle, offset: number, length: number, revision: string) {
+  const bytes = Buffer.allocUnsafe(length);
   let count = 0;
   while (count < bytes.length) {
     const { bytesRead } = await file.read(bytes, count, bytes.length - count, offset + count);
@@ -116,6 +112,87 @@ export async function readSourcePage(file: FileHandle, params: ProjectFileReadPa
     count += bytesRead;
   }
   if ((await identity(file)).revision !== revision) changed();
+  return bytes;
+}
+
+// The cursor is exclusive. Prefer complete preceding lines. If the nearest
+// line alone exceeds the budget, take its UTF-8-aligned suffix instead.
+async function precedingPage(
+  file: FileHandle,
+  cursor: SourceCursor,
+  previous: Map<number, number>,
+  limit: number,
+  revision: string,
+  totalLines: number,
+) {
+  const fragment = cursor.skip > 0;
+  const endLine = fragment ? cursor.line : cursor.line - 1;
+  const end = cursor.offset + cursor.skip;
+  let startLine = endLine;
+  let lineStart = fragment ? cursor.offset : previous.get(endLine);
+  if (lineStart === undefined) invalid("No preceding page");
+  if (!fragment) {
+    for (const [line, offset] of previous) {
+      if (end - offset <= limit + 1) {
+        startLine = line;
+        lineStart = offset;
+        break;
+      }
+    }
+  }
+  // Keep both CR and LF until the actual terminator is known.
+  const offset = Math.max(lineStart, end - limit - (fragment ? 0 : 2));
+  const bytes = await readWindow(file, offset, end - offset, revision);
+  let length = bytes.length;
+  if (!fragment) {
+    length--;
+    if (bytes[length - 1] === 13) length--;
+  }
+  let skip = Math.max(0, length - limit);
+  while (skip < length && ((bytes[skip] ?? 0) & 0xc0) === 0x80) skip++;
+  if (length > 0 && skip === length) invalid("Byte budget cannot fit character");
+  if (!isUtf8(bytes.subarray(skip, length))) invalid("Offset splits UTF-8 character");
+  const lineByteOffset = offset + skip - lineStart;
+  const content = bytes.subarray(skip, length).toString("utf8").replaceAll("\r\n", "\n");
+  return {
+    revision,
+    startLine,
+    endLine,
+    totalLines,
+    lineByteOffset,
+    firstLinePartial: lineByteOffset > 0,
+    lastLinePartial: fragment,
+    content,
+    truncated: true,
+    byteLength: Buffer.byteLength(content),
+    encoding: "utf-8" as const,
+  };
+}
+
+export async function readSourcePage(file: FileHandle, params: ProjectFileReadParams) {
+  const { size, revision } = await identity(file);
+  if (params.revision && params.revision !== revision) changed();
+  const { target, totalLines, previous } = await locate(file, size, params);
+  const startLine = target?.line ?? params.startLine ?? 1;
+  const lineByteOffset = target?.skip ?? 0;
+  const offset = target ? target.offset + lineByteOffset : size;
+  const limit = Math.min(
+    params.maxBytes ?? PROJECT_FILE_READ_MAX_BYTES,
+    PROJECT_FILE_READ_MAX_BYTES,
+  );
+  if (target && params.backwards && !params.findText) {
+    return precedingPage(file, target, previous, limit, revision, totalLines);
+  }
+  const maxEnd = startLine + PROJECT_FILE_READ_MAX_LINES - 1;
+  const end = Math.min(params.endLine ?? maxEnd, maxEnd);
+  if (end < startLine) invalid("Invalid line range");
+  // Include CRLF normalization overhead and lookahead past the final scalar.
+  const bytes = await readWindow(
+    file,
+    offset,
+    Math.min(size - offset, limit + PROJECT_FILE_READ_MAX_LINES + 4),
+    revision,
+  );
   if (((bytes[0] ?? 0) & 0xc0) === 0x80) invalid("Offset splits UTF-8 character");
   const lines = target ? bytes.toString("utf8").split(/\r?\n/, end - startLine + 1) : [];
   const raw = Buffer.from(lines.join("\n"));

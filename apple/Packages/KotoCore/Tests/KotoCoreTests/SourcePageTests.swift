@@ -11,6 +11,9 @@ struct SourcePageTests {
             lastLinePartial: true, firstLinePartial: true, lineByteOffset: 12,
             revision: "version", content: "好\n中", truncated: true, byteLength: 7
         ))
+        #expect(tab.previousPage?.line == 401)
+        #expect(tab.previousPage?.byteOffset == 12)
+        #expect(tab.previousPage?.backwards == true)
         #expect(tab.nextPage?.line == 402)
         #expect(tab.nextPage?.byteOffset == 3)
         tab.selection = 401...401

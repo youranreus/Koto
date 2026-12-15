@@ -142,11 +142,13 @@ public struct KotoSessionFilePane: Equatable, Sendable {
 }
 
 extension KotoStore {
-    public func openSessionFile(_ location: KotoSessionFileLocation, sessionID: String, pinned: Bool = false) async {
-        await navigate(location, sessionID: sessionID, pinned: pinned, historyIndex: nil)
+    public func openSessionFile(
+        _ location: KotoSessionFileLocation, sessionID: String, pinned: Bool = false, lineByteOffset: Int? = nil
+    ) async {
+        await navigate(location, sessionID: sessionID, pinned: pinned, historyIndex: nil, lineByteOffset: lineByteOffset)
     }
 
-    func navigate(_ location: KotoSessionFileLocation, sessionID: String, pinned: Bool, historyIndex: Int?) async {
+    func navigate(_ location: KotoSessionFileLocation, sessionID: String, pinned: Bool, historyIndex: Int?, lineByteOffset: Int? = nil) async {
         guard let session = sessionsById[sessionID] else { return }
         if location.lines == nil, isMachineWritable(session.machineId),
            var pane = sessionFilePanes[sessionID], pane.tabs.contains(where: { $0.path == location.path }) {
@@ -175,7 +177,7 @@ extension KotoStore {
                 method: "project.file.read",
                 params: KotoProjectFileReadParams(
                     projectId: session.projectId, path: location.path, sessionId: sessionID,
-                    startLine: location.lines?.lowerBound
+                    startLine: location.lines?.lowerBound, lineByteOffset: lineByteOffset
                 )
             )
             guard !Task.isCancelled, var pane = sessionFilePanes[sessionID], pane.requestID == requestID else { return }

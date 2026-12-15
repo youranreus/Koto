@@ -15,7 +15,6 @@ struct KotoSourceReader: View {
 
     @State private var query = ""
     @State private var matched = ""
-    @State private var previous: [KotoSourcePosition] = []
     @State private var outcome: KotoSourceOutcome?
     @State private var operation: Task<Void, Never>?
     @State private var renderingFailed = false
@@ -64,8 +63,8 @@ struct KotoSourceReader: View {
                     }
                     if operation != nil { ProgressView().controlSize(.small) }
                     Spacer()
-                    if let position = previous.last ?? tab.previousPage {
-                        Button("上一段") { perform(.page(position), returning: true) }.kotoPointerCursor()
+                    if let position = tab.previousPage {
+                        Button("上一段") { perform(.page(position)) }.kotoPointerCursor()
                     }
                     if let position = tab.nextPage {
                         Button("下一段") { perform(.page(position)) }.kotoPointerCursor()
@@ -102,7 +101,7 @@ struct KotoSourceReader: View {
         perform(.find(query, backwards: backwards, repeatSearch: matched == query))
     }
 
-    private func perform(_ action: KotoSourceAction, returning: Bool = false) {
+    private func perform(_ action: KotoSourceAction) {
         operation?.cancel()
         operation = Task {
             let result = await store.readSource(action, sessionID: sessionID)
@@ -113,13 +112,8 @@ struct KotoSourceReader: View {
             switch action {
             case .find(let text, _, _):
                 matched = text
-                previous = []
-            case .page:
+            case .page, .reload:
                 matched = ""
-                if returning { _ = previous.popLast() } else { previous.append(tab.pageStart) }
-            case .reload:
-                matched = ""
-                previous = []
             }
         }
     }

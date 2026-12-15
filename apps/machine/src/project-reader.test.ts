@@ -68,6 +68,55 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
     }
   });
 
+  it("reads immediately before a deep jump across byte-limited pages, CRLF and long UTF-8 lines", async () => {
+    const root = makeTempDir("koto-reverse-");
+    const store = new MachineStore({ dbPath: join(root, "machine.db"), machineId: "page-reader" });
+    try {
+      const { project } = store.registerProject({ rootPath: root, name: "Page" });
+      const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+      const file = { projectId: project.projectId, path: "large.log" };
+      const prefix = "中".repeat(50000);
+      const lines = [
+        ...Array.from({ length: 500 }, (_, n) => String(n).padStart(1024, "x")),
+        `${prefix}MATCH`,
+        "end",
+      ];
+      writeFileSync(join(root, file.path), lines.join("\r\n"));
+      const page = await reader.readProjectFile({ ...file, backwards: true, startLine: 501 });
+      expect(page.endLine).toBe(500);
+      expect(page.startLine).toBeGreaterThan(400);
+      expect(page.content).toBe(lines.slice(page.startLine - 1, 500).join("\n"));
+      const tail = await reader.readProjectFile({ ...file, backwards: true, startLine: 502 });
+      expect(tail.startLine).toBe(501);
+      expect(tail.content.endsWith("中MATCH")).toBe(true);
+      expect(tail.firstLinePartial).toBe(true);
+      expect(tail.lastLinePartial).toBe(false);
+      const adjacent = await reader.readProjectFile({
+        ...file,
+        backwards: true,
+        startLine: 501,
+        lineByteOffset: tail.lineByteOffset,
+      });
+      expect(adjacent.lastLinePartial).toBe(true);
+      expect(adjacent.content).not.toContain("�");
+      expect((adjacent.lineByteOffset ?? 0) + adjacent.byteLength).toBe(tail.lineByteOffset);
+      const next = await reader.readProjectFile({
+        ...file,
+        startLine: 501,
+        lineByteOffset: (adjacent.lineByteOffset ?? 0) + adjacent.byteLength,
+      });
+      expect(next.content.startsWith(tail.content)).toBe(true);
+      const match = await reader.readProjectFile({
+        ...file,
+        startLine: 501,
+        lineByteOffset: 150000,
+      });
+      expect(match.content).toBe("MATCH\nend");
+    } finally {
+      store.close();
+    }
+  });
+
   it("reads bounded file snippets and enforces strict path traversal and symlink escape protection", async () => {
     const baseDir = makeTempDir("koto-reader-db-");
     const projectDir = makeTempDir("koto-reader-proj-");

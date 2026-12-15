@@ -4,6 +4,7 @@ import KotoProtocol
 public struct KotoSourcePosition: Equatable, Sendable {
     public let line: Int
     public let byteOffset: Int
+    var backwards = false
 }
 
 extension KotoSessionFileTab {
@@ -23,10 +24,7 @@ extension KotoSessionFileTab {
 
     public var previousPage: KotoSourcePosition? {
         guard snapshot.revision != nil, snapshot.startLine > 1 || pageStart.byteOffset > 0 else { return nil }
-        if pageStart.byteOffset > 0 {
-            return KotoSourcePosition(line: snapshot.startLine, byteOffset: 0)
-        }
-        return KotoSourcePosition(line: max(1, snapshot.startLine - 400), byteOffset: 0)
+        return KotoSourcePosition(line: pageStart.line, byteOffset: pageStart.byteOffset, backwards: true)
     }
 }
 
@@ -58,6 +56,7 @@ extension KotoStore {
         case .page(let position):
             line = position.line
             byteOffset = position.byteOffset
+            backwards = position.backwards
         case .reload:
             revision = nil
             line = 1
