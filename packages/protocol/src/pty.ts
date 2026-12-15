@@ -18,7 +18,10 @@ export const PTY_CLOSE_REASONS = [
 export const ptyCloseReasonSchema = z.enum(PTY_CLOSE_REASONS);
 export type PtyCloseReason = z.infer<typeof ptyCloseReasonSchema>;
 
+// The client persists this random instance identity across connections.
+// Legacy clients without an instance identity retain disconnect cleanup.
 export const ptySpawnParamsSchema = z.object({
+  instanceId: z.uuid().optional(),
   sessionId: nonEmptyString.optional(),
   projectId: nonEmptyString.optional(),
   cwd: nonEmptyString.optional(),
@@ -32,12 +35,24 @@ export type PtySpawnParams = z.infer<typeof ptySpawnParamsSchema>;
 // Only the authenticated Hub may reserve a stream before the first shell output.
 // An older Hub may omit the reservation.
 export const hubPtySpawnParamsSchema = ptySpawnParamsSchema.extend({
+  hubDeviceId: nonEmptyString.optional(),
   hubPtyId: z
     .string()
     .regex(/^pty_[0-9a-f]{32}$/)
     .optional(),
 });
 export type HubPtySpawnParams = z.infer<typeof hubPtySpawnParamsSchema>;
+
+export const ptyAttachParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  instanceId: z.uuid(),
+});
+export type PtyAttachParams = z.infer<typeof ptyAttachParamsSchema>;
+export const hubPtyAttachParamsSchema = ptyAttachParamsSchema.extend({
+  hubDeviceId: nonEmptyString,
+  hubPtyId: hubPtySpawnParamsSchema.shape.hubPtyId.unwrap(),
+});
+export type HubPtyAttachParams = z.infer<typeof hubPtyAttachParamsSchema>;
 
 export const ptySpawnResultSchema = z.object({
   ptyId: nonEmptyString,

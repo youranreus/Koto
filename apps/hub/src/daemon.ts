@@ -2440,7 +2440,7 @@ export class HubDaemon {
     params: JsonObject = {},
   ) {
     return this.ptyRelay.forward(
-      this.activeConnections.get(connection)?.mux,
+      this.activeConnections.get(connection),
       this.proxyRouter.getConnectedMachine(machineId),
       method,
       params,

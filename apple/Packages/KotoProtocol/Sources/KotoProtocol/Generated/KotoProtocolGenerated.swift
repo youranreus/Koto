@@ -5354,7 +5354,27 @@ public struct KotoHubProjectsListResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHubPtyAttachParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let instanceId: String
+    public let hubDeviceId: String
+    public let hubPtyId: String
+
+    public init(
+        sessionId: String,
+        instanceId: String,
+        hubDeviceId: String,
+        hubPtyId: String
+    ) {
+        self.sessionId = sessionId
+        self.instanceId = instanceId
+        self.hubDeviceId = hubDeviceId
+        self.hubPtyId = hubPtyId
+    }
+}
+
 public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
+    public let instanceId: String?
     public let sessionId: String?
     public let projectId: String?
     public let cwd: String?
@@ -5362,9 +5382,11 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
     public let rows: Int?
     public let shell: String?
     public let term: String?
+    public let hubDeviceId: String?
     public let hubPtyId: String?
 
     public init(
+        instanceId: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
         cwd: String? = nil,
@@ -5372,8 +5394,10 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
         rows: Int? = nil,
         shell: String? = nil,
         term: String? = nil,
+        hubDeviceId: String? = nil,
         hubPtyId: String? = nil
     ) {
+        self.instanceId = instanceId
         self.sessionId = sessionId
         self.projectId = projectId
         self.cwd = cwd
@@ -5381,6 +5405,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
         self.rows = rows
         self.shell = shell
         self.term = term
+        self.hubDeviceId = hubDeviceId
         self.hubPtyId = hubPtyId
     }
 }
@@ -8882,6 +8907,19 @@ public struct KotoProjectUpdatedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoPtyAttachParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let instanceId: String
+
+    public init(
+        sessionId: String,
+        instanceId: String
+    ) {
+        self.sessionId = sessionId
+        self.instanceId = instanceId
+    }
+}
+
 public struct KotoPtyCloseParams: Codable, Sendable, Equatable {
     public let ptyId: String
     public let signal: String?
@@ -8966,6 +9004,7 @@ public struct KotoPtyResizeResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
+    public let instanceId: String?
     public let sessionId: String?
     public let projectId: String?
     public let cwd: String?
@@ -8975,6 +9014,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
     public let term: String?
 
     public init(
+        instanceId: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
         cwd: String? = nil,
@@ -8983,6 +9023,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
         shell: String? = nil,
         term: String? = nil
     ) {
+        self.instanceId = instanceId
         self.sessionId = sessionId
         self.projectId = projectId
         self.cwd = cwd

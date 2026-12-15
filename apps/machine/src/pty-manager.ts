@@ -5,8 +5,10 @@ import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
 import {
+  type HubPtyAttachParams,
   type HubPtySpawnParams,
   type JsonObject,
+  type PtyAttachParams,
   type PtyCloseParams,
   type PtyCloseReason,
   type PtyCloseResult,
@@ -511,24 +513,26 @@ export class PythonPtyBackend implements PtyBackend {
 }
 
 interface ManagedPtyEntry {
-  readonly ptyId: string;
-  readonly channel: ReturnType<typeof ptyChannel>;
+  readonly instanceId: string | undefined;
+  readonly local: boolean;
+  readonly deviceId: string | undefined;
+  readonly startedAt: string;
   readonly sessionId?: string;
   readonly projectId?: string;
   readonly cwd: string;
   readonly shell: string;
   cols: number;
   rows: number;
-  readonly connection: TransportConnection;
-  readonly mux: StreamMux;
-  readonly stream: PtyStream;
+  binding: {
+    connection: TransportConnection;
+    mux: StreamMux;
+    stream: PtyStream;
+    unsubscribe: () => void;
+  } | null;
   readonly process: PtyProcess;
   closeReason: PtyCloseReason | null;
   disposed: boolean;
-  readonly unsubData: () => void;
-  readonly unsubExit: () => void;
-  readonly unsubStreamData: () => void;
-  readonly unsubStreamClose: () => void;
+  unsubExit: () => void;
 }
 
 export interface PtyManagerOptions {
@@ -564,8 +568,9 @@ export class PtyManager {
   private readonly getAllowRemoteTerminal: () => boolean;
   private readonly defaultShell: string | undefined;
   private readonly backend: PtyBackend;
-  private readonly entries = new Map<string, ManagedPtyEntry>();
-  private readonly ptyIdsByConnection = new Map<TransportConnection, Set<string>>();
+  private readonly entries = new Set<ManagedPtyEntry>();
+  private readonly instances = new Map<string, ManagedPtyEntry>();
+  private readonly streams = new Map<string, ManagedPtyEntry>();
 
   constructor(options: PtyManagerOptions) {
     this.store = options.store;
@@ -618,17 +623,15 @@ export class PtyManager {
       ...(process.env.LANG === undefined ? { LANG: "en_US.UTF-8" } : {}),
     });
 
-    const ptyId =
-      !connection.isLocal && params.hubPtyId
-        ? params.hubPtyId
-        : `pty_${randomUUID().replaceAll("-", "")}`;
-    if (this.entries.has(ptyId) || mux.getPty(ptyId)) {
-      throw new KotoTransportError(createKotoError("forbidden", "终端已存在", false));
+    if (
+      params.instanceId &&
+      (!sessionId ||
+        (!connection.isLocal && !params.hubDeviceId) ||
+        this.instances.has(params.instanceId))
+    ) {
+      throw new KotoTransportError(createKotoError("forbidden", "无法创建此终端", false));
     }
-    const channel = ptyChannel(ptyId);
-    const startedAt = new Date().toISOString();
-
-    const stream = mux.openPty(ptyId);
+    const stream = this.openStream(mux, connection.isLocal ? undefined : params.hubPtyId);
     let proc: PtyProcess;
     try {
       proc = this.backend.spawn({ shell, cwd, cols, rows, env });
@@ -646,105 +649,141 @@ export class PtyManager {
     }
 
     const entry: ManagedPtyEntry = {
-      ptyId,
-      channel,
+      instanceId: params.instanceId,
+      deviceId: connection.isLocal ? undefined : params.hubDeviceId,
+      local: connection.isLocal,
+      startedAt: new Date().toISOString(),
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(projectId !== undefined ? { projectId } : {}),
       cwd,
       shell,
       cols,
       rows,
-      connection,
-      mux,
-      stream,
+      binding: null,
       process: proc,
       closeReason: null,
       disposed: false,
-      unsubData: () => {},
       unsubExit: () => {},
-      unsubStreamData: () => {},
-      unsubStreamClose: () => {},
     };
+    this.entries.add(entry);
+    if (entry.instanceId) this.instances.set(entry.instanceId, entry);
+    entry.unsubExit = proc.onExit((info) => this.finalizeEntry(entry, info));
+    return this.bind(entry, connection, mux, stream);
+  }
 
-    const unsubStreamData = stream.onData((chunk) => {
-      if (!entry.disposed && (connection.isLocal || this.getAllowRemoteTerminal())) {
-        proc.write(chunk);
-      }
+  attachPty(
+    params: PtyAttachParams | HubPtyAttachParams,
+    connection: TransportConnection,
+    mux: StreamMux,
+  ): PtySpawnResult {
+    this.assertConnectionAllowed(connection);
+    const entry = this.instances.get(params.instanceId);
+    if (!entry || entry.closeReason || entry.disposed) {
+      throw new KotoTransportError(createKotoError("not_found", "原终端已失效", false));
+    }
+    if (
+      entry.sessionId !== params.sessionId ||
+      entry.local !== connection.isLocal ||
+      (!connection.isLocal && (!("hubDeviceId" in params) || params.hubDeviceId !== entry.deviceId))
+    ) {
+      throw new KotoTransportError(createKotoError("forbidden", "无法连接此终端", false));
+    }
+    this.resolveTargetDirectory({
+      sessionId: params.sessionId,
+      ...(entry.projectId ? { projectId: entry.projectId } : {}),
     });
+    const stream = this.openStream(mux, "hubPtyId" in params ? params.hubPtyId : undefined);
+    this.detach(entry);
+    return this.bind(entry, connection, mux, stream);
+  }
 
-    const unsubData = proc.onData((chunk) => {
-      if (entry.disposed || stream.state !== "open") {
-        return;
-      }
-      const sendPromise = stream.send(chunk);
-      if (stream.availableSendCreditBytes === 0) {
-        proc.pause();
-      }
-      void sendPromise.then(
+  private openStream(mux: StreamMux, reserved?: string) {
+    const id = reserved ?? `pty_${randomUUID().replaceAll("-", "")}`;
+    if (this.streams.has(id) || mux.getPty(id))
+      throw new KotoTransportError(createKotoError("forbidden", "终端已连接", false));
+    return mux.openPty(id);
+  }
+
+  private bind(
+    entry: ManagedPtyEntry,
+    connection: TransportConnection,
+    mux: StreamMux,
+    stream: PtyStream,
+  ): PtySpawnResult {
+    const proc = entry.process;
+    const ptyId = stream.ptyId;
+    const unsubInput = stream.onData((chunk) => {
+      if (
+        entry.binding?.stream === stream &&
+        !entry.closeReason &&
+        (connection.isLocal || this.getAllowRemoteTerminal())
+      )
+        proc.write(chunk);
+    });
+    const unsubOutput = proc.onData((chunk) => {
+      if (entry.binding?.stream !== stream || stream.state !== "open") return;
+      const sending = stream.send(chunk);
+      if (stream.availableSendCreditBytes === 0) proc.pause();
+      void sending.then(
         () => {
-          if (!entry.disposed && stream.state === "open" && stream.availableSendCreditBytes > 0) {
+          if (entry.binding?.stream === stream && stream.availableSendCreditBytes > 0)
             proc.resume();
-          }
         },
         (err) => {
-          if (entry.disposed) {
-            return;
-          }
-          const isSlowConsumer =
-            isKotoTransportError(err) && err.kotoError.code === "slow_consumer";
-          entry.closeReason = isSlowConsumer ? "slow_consumer" : "disconnected";
-          proc.kill("SIGHUP");
+          if (entry.binding?.stream === stream)
+            this.disconnectStream(
+              entry,
+              isKotoTransportError(err) && err.kotoError.code === "slow_consumer",
+            );
         },
       );
     });
-
-    const unsubStreamClose = stream.onClose((ev) => {
-      if (entry.disposed) {
-        return;
-      }
-      if (entry.closeReason === null) {
-        if (ev.error?.code === "slow_consumer") {
-          entry.closeReason = "slow_consumer";
-        } else if (ev.initiatedBy === "remote") {
-          entry.closeReason = "closed";
-        } else {
-          entry.closeReason = "disconnected";
-        }
-      }
-      proc.kill("SIGHUP");
+    const unsubClose = stream.onClose((ev) => {
+      if (entry.binding?.stream === stream)
+        this.disconnectStream(entry, ev.error?.code === "slow_consumer");
     });
-
-    const unsubExit = proc.onExit((info) => {
-      this.finalizeEntry(entry, info);
-    });
-
-    Object.assign(entry, {
-      unsubData,
-      unsubExit,
-      unsubStreamData,
-      unsubStreamClose,
-    });
-
-    this.entries.set(ptyId, entry);
-    let connSet = this.ptyIdsByConnection.get(connection);
-    if (connSet === undefined) {
-      connSet = new Set();
-      this.ptyIdsByConnection.set(connection, connSet);
-    }
-    connSet.add(ptyId);
-
+    entry.binding = {
+      connection,
+      mux,
+      stream,
+      unsubscribe: () => {
+        unsubInput();
+        unsubOutput();
+        unsubClose();
+      },
+    };
+    this.streams.set(ptyId, entry);
     return ptySpawnResultSchema.parse({
       ptyId,
-      channel,
-      ...(sessionId !== undefined ? { sessionId } : {}),
-      ...(projectId !== undefined ? { projectId } : {}),
-      cwd,
-      shell,
-      cols,
-      rows,
+      channel: ptyChannel(ptyId),
+      ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+      ...(entry.projectId ? { projectId: entry.projectId } : {}),
+      cwd: entry.cwd,
+      shell: entry.shell,
+      cols: entry.cols,
+      rows: entry.rows,
       pid: Math.max(1, proc.pid),
-      startedAt,
+      startedAt: entry.startedAt,
     });
+  }
+
+  private detach(entry: ManagedPtyEntry) {
+    const binding = entry.binding;
+    if (!binding) return;
+    entry.binding = null;
+    this.streams.delete(binding.stream.ptyId);
+    binding.unsubscribe();
+    if (binding.stream.state === "open") binding.stream.close();
+    // Detached processes must continue draining output without retaining old connections.
+    if (!entry.disposed) entry.process.resume();
+  }
+
+  private disconnectStream(entry: ManagedPtyEntry, slow = false) {
+    if (!slow) this.detach(entry);
+    if (!entry.closeReason && (slow || !entry.instanceId)) {
+      entry.closeReason = slow ? "slow_consumer" : "disconnected";
+      entry.process.kill("SIGHUP");
+    }
   }
 
   resizePty(params: PtyResizeParams, connection: TransportConnection): PtyResizeResult {
@@ -754,7 +793,7 @@ export class PtyManager {
     entry.rows = params.rows;
     entry.process.resize(params.cols, params.rows);
     return ptyResizeResultSchema.parse({
-      ptyId: entry.ptyId,
+      ptyId: params.ptyId,
       cols: entry.cols,
       rows: entry.rows,
     });
@@ -777,37 +816,23 @@ export class PtyManager {
     entry.closeReason = "closed";
     entry.process.kill(params.signal ?? "SIGHUP");
     return ptyCloseResultSchema.parse({
-      ptyId: entry.ptyId,
+      ptyId: params.ptyId,
       closed: true,
     });
   }
 
-  async closeAllForConnection(connection: TransportConnection): Promise<void> {
-    const ptyIds = this.ptyIdsByConnection.get(connection);
-    if (ptyIds === undefined || ptyIds.size === 0) {
-      return;
+  disconnect(connection: TransportConnection): void {
+    for (const entry of this.entries) {
+      if (entry.binding?.connection === connection) this.disconnectStream(entry);
     }
-    const exits: Promise<void>[] = [];
-    for (const ptyId of [...ptyIds]) {
-      const entry = this.entries.get(ptyId);
-      if (entry === undefined) {
-        continue;
-      }
-      if (entry.closeReason === null) {
-        entry.closeReason = "disconnected";
-      }
-      entry.process.kill("SIGHUP");
-      exits.push(entry.process.waitForExit(2_000));
-    }
-    await Promise.allSettled(exits);
-    this.ptyIdsByConnection.delete(connection);
   }
 
   revokeRemoteTerminals(): void {
-    for (const entry of this.entries.values()) {
-      if (!entry.connection.isLocal) {
+    for (const entry of this.entries) {
+      if (!entry.local) {
         entry.closeReason = "closed";
-        entry.stream.close();
+        this.detach(entry);
+        entry.process.kill("SIGHUP");
       }
     }
   }
@@ -848,17 +873,18 @@ export class PtyManager {
       this.finalizeEntry(entry, {});
     }
     this.entries.clear();
-    this.ptyIdsByConnection.clear();
+    this.streams.clear();
+    this.instances.clear();
   }
 
   private requireOwnedEntry(ptyId: string, connection: TransportConnection): ManagedPtyEntry {
-    const entry = this.entries.get(ptyId);
+    const entry = this.streams.get(ptyId);
     if (entry === undefined || entry.disposed) {
       throw new KotoTransportError(
         createKotoError("not_found", `PTY "${ptyId}" not found`, false, { ptyId }),
       );
     }
-    if (entry.connection !== connection) {
+    if (entry.binding?.connection !== connection) {
       throw new KotoTransportError(
         createKotoError("forbidden", `PTY "${ptyId}" belongs to another connection`, false, {
           ptyId,
@@ -873,23 +899,15 @@ export class PtyManager {
       return;
     }
     entry.disposed = true;
-    entry.unsubData();
     entry.unsubExit();
-    entry.unsubStreamData();
-    entry.unsubStreamClose();
-
-    this.entries.delete(entry.ptyId);
-    const connSet = this.ptyIdsByConnection.get(entry.connection);
-    if (connSet !== undefined) {
-      connSet.delete(entry.ptyId);
-      if (connSet.size === 0) {
-        this.ptyIdsByConnection.delete(entry.connection);
-      }
-    }
-
+    this.entries.delete(entry);
+    if (entry.instanceId) this.instances.delete(entry.instanceId);
+    if (!entry.binding) return;
+    const { mux, stream } = entry.binding;
+    const ptyId = stream.ptyId;
     const reason: PtyCloseReason = entry.closeReason ?? "exited";
     const payload: PtyExitedPayload = ptyExitedPayloadSchema.parse({
-      ptyId: entry.ptyId,
+      ptyId,
       ...(entry.sessionId !== undefined ? { sessionId: entry.sessionId } : {}),
       ...(info.exitCode !== undefined ? { exitCode: info.exitCode } : {}),
       ...(info.signal !== undefined ? { signal: info.signal } : {}),
@@ -897,11 +915,11 @@ export class PtyManager {
       exitedAt: new Date().toISOString(),
     });
 
-    if (entry.mux.state === "open") {
+    if (mux.state === "open") {
       try {
-        entry.mux.sendEphemeral({
+        mux.sendEphemeral({
           type: "ephemeral",
-          channel: entry.channel,
+          channel: ptyChannel(ptyId),
           event: "pty.exited",
           payload: payload as unknown as JsonObject,
           timestamp: payload.exitedAt,
@@ -911,9 +929,7 @@ export class PtyManager {
       }
     }
 
-    if (entry.stream.state === "open") {
-      entry.stream.close();
-    }
+    this.detach(entry);
   }
 
   private resolveTargetDirectory(params: HubPtySpawnParams): {

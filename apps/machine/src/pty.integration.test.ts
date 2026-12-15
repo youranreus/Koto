@@ -374,7 +374,7 @@ describe("koto-machine local loopback PTY integration", () => {
     });
   });
 
-  it("cleans up spawned PTYs automatically when client disconnects", async () => {
+  it("still releases legacy terminals without a session recovery ID on disconnect", async () => {
     const { daemon, projectDir, clientMux } = await startTestDaemon();
 
     const spawned = ptySpawnResultSchema.parse(
@@ -390,6 +390,91 @@ describe("koto-machine local loopback PTY integration", () => {
 
     clientMux.close();
     await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  async function reconnect(daemon: MachineDaemon) {
+    const info = daemon.getDiscoveryInfo();
+    if (!info) throw new Error("No active machine");
+    const connection = await new LocalLoopbackAdapter({
+      url: info.wsUrl,
+      token: info.loopbackToken,
+      handshake: { role: "client", capabilities: ["stream-mux", "pty"] },
+    }).connect();
+    const mux = connection.createStreamMux();
+    openMuxes.push(mux);
+    return mux;
+  }
+
+  it("reconnects the original shell across repeated disconnects and refuses stale or foreign sessions", async () => {
+    const { daemon, projectDir, clientMux, baseDir } = await startTestDaemon({
+      initGit: true,
+      harnessAdapters: new Map([["codex", createStubHarnessAdapter("codex")]]),
+    });
+    const { project } = projectRegisterResultSchema.parse(
+      await clientMux.request(
+        "project.register",
+        { rootPath: projectDir, name: "PTY" },
+        { clientActionId: "register" },
+      ),
+    );
+    const { session } = sessionCreateResultSchema.parse(
+      await clientMux.request(
+        "session.create",
+        { projectId: project.projectId, harnessId: "codex" },
+        { clientActionId: "create" },
+      ),
+    );
+    const target = { sessionId: session.sessionId, instanceId: crypto.randomUUID() };
+    const first = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { ...target, shell: "/bin/sh" }),
+    );
+    const stream = clientMux.openPty(first.ptyId);
+    let before = "";
+    stream.onData((chunk) => {
+      before += Buffer.from(chunk).toString();
+    });
+    await stream.send(Buffer.from("KOTO_TEST=alive; echo before-$$\n"));
+    await waitForCondition(() => /before-\d+/.test(before));
+    const shellPid = before.match(/before-(\d+)/)?.[1];
+    clientMux.close();
+    for (let round = 0; round < 2; round++) {
+      const next = await reconnect(daemon);
+      await expect(
+        next.request("pty.attach", { ...target, sessionId: "other" }),
+      ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+      const resumed = ptySpawnResultSchema.parse(await next.request("pty.attach", target));
+      expect(resumed.pid).toBe(first.pid);
+      expect(resumed.ptyId).not.toBe(first.ptyId);
+      const active = next.openPty(resumed.ptyId);
+      let output = "";
+      active.onData((chunk) => {
+        output += Buffer.from(chunk).toString();
+      });
+      await active.send(Buffer.from("echo after-$$-$KOTO_TEST\n"));
+      await waitForCondition(() => output.includes(`after-${shellPid}-alive`));
+      if (round === 1) {
+        await next.request("pty.close", { ptyId: resumed.ptyId });
+        await waitForCondition(() => active.state === "closed");
+        await expect(next.request("pty.attach", target)).rejects.toMatchObject({
+          kotoError: { code: "not_found" },
+        });
+        await next.request("pty.spawn", target);
+      }
+      next.close();
+    }
+    await daemon.shutdown({ drainTimeoutMs: 2000 });
+    const replacement = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shell: "/bin/sh",
+      shellCapturer: async () => ({ PATH: "/usr/bin:/bin" }),
+    });
+    daemons.push(replacement);
+    await replacement.start();
+    const next = await reconnect(replacement);
+    await expect(next.request("pty.attach", target)).rejects.toMatchObject({
+      kotoError: { code: "not_found" },
+    });
   });
 
   it("keeps control RPCs responsive during high-throughput PTY output", async () => {

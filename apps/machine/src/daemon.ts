@@ -13,6 +13,7 @@ import {
   harnessCatalogRefreshParamsSchema,
   harnessCatalogRefreshResultSchema,
   harnessSkillsListParamsSchema,
+  hubPtyAttachParamsSchema,
   hubPtySpawnParamsSchema,
   type JsonObject,
   type JsonValue,
@@ -66,6 +67,7 @@ import {
   projectSearchParamsSchema,
   projectUpdateParamsSchema,
   projectUpdateResultSchema,
+  ptyAttachParamsSchema,
   ptyCloseParamsSchema,
   ptyResizeParamsSchema,
   ptySpawnParamsSchema,
@@ -1520,7 +1522,7 @@ export class MachineDaemon {
       this.eventSubscribers.delete(connection);
       this.removeConnectionFromSessionSubscribers(connection);
       this.metricsMonitor?.removeConnection(connection);
-      void this.ptyManager?.closeAllForConnection(connection);
+      this.ptyManager?.disconnect(connection);
     });
 
     return mux;
@@ -3094,6 +3096,25 @@ export class MachineDaemon {
             parsed.data,
             clientActionId,
           )) as unknown as JsonObject;
+        }
+
+        case "pty.attach": {
+          this.assertAcceptingMutations();
+          const manager = this.ptyManager;
+          if (!manager)
+            throw new KotoTransportError(createKotoError("internal_error", "终端暂不可用", true));
+          const schema = connection.isLocal ? ptyAttachParamsSchema : hubPtyAttachParamsSchema;
+          const parsed = schema.safeParse(req.params);
+          if (!parsed.success)
+            throw new KotoTransportError(createKotoError("invalid_request", "缺少终端信息", false));
+          if (this.sessions?.isDrainingSession(parsed.data.sessionId)) {
+            throw new KotoTransportError(createKotoError("forbidden", "会话正在关闭", false));
+          }
+          return this.executePtyOperation(
+            connection,
+            { method: req.method, sessionId: parsed.data.sessionId },
+            () => manager.attachPty(parsed.data, connection, mux),
+          ) as unknown as JsonObject;
         }
 
         case "pty.spawn": {

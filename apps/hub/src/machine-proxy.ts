@@ -65,6 +65,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "session.git.commit_push",
   "session.git.checkout",
   "pty.spawn",
+  "pty.attach",
   "pty.resize",
   "pty.close",
 ]);

@@ -18,7 +18,6 @@ import {
   EVENTS_CHANNEL,
   isKotoTransportError,
   LocalLoopbackAdapter,
-  type StreamMux,
   WssOutboundAdapter,
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
@@ -393,7 +392,7 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     );
 
     // Helper to enroll & connect a paired Client to Hub
-    const connectClient = async (name: string): Promise<{ deviceId: string; mux: StreamMux }> => {
+    const connectClient = async (name: string) => {
       const issued = hub.issueLocalEnrollCode({ role: "client", label: name });
       const res = await fetch(`${listen.httpUrl}/api/v1/enroll`, {
         method: "POST",
@@ -402,22 +401,25 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
       });
       expect(res.status).toBe(200);
       const enrolled = (await res.json()) as { deviceId: string; credential: string };
-      const adapter = new WssOutboundAdapter({
-        url: listen.wsUrl,
-        token: enrolled.credential,
-        allowInsecureLoopbackWs: true,
-        role: "client",
-        deviceId: enrolled.deviceId,
-        capabilities: ["stream-mux"],
-        autoReconnect: false,
-      });
-      const conn = await adapter.connect();
-      const mux = conn.createStreamMux({ heartbeat: { enabled: false } });
-      cleanups.push(() => {
-        mux.close();
-        adapter.close();
-      });
-      return { deviceId: enrolled.deviceId, mux };
+      const reconnect = async () => {
+        const adapter = new WssOutboundAdapter({
+          url: listen.wsUrl,
+          token: enrolled.credential,
+          allowInsecureLoopbackWs: true,
+          role: "client",
+          deviceId: enrolled.deviceId,
+          capabilities: ["stream-mux"],
+          autoReconnect: false,
+        });
+        const conn = await adapter.connect();
+        const mux = conn.createStreamMux({ heartbeat: { enabled: false } });
+        cleanups.push(() => {
+          mux.close();
+          adapter.close();
+        });
+        return mux;
+      };
+      return { deviceId: enrolled.deviceId, mux: await reconnect(), reconnect };
     };
 
     const internalInfo = hub.getInternalLoopbackInfo();
@@ -484,12 +486,13 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
       { projectId, harnessId: "codex" },
       { clientActionId: "remote-terminal-session" },
     )) as { session: { sessionId: string } };
+    const target = { sessionId: session.sessionId, instanceId: crypto.randomUUID() };
     const owner = await connectClient("Owner");
     const other = await connectClient("Other");
     const { ptyId } = (await owner.mux.request("hub.machine.proxy", {
       machineId,
       method: "pty.spawn",
-      params: { sessionId: session.sessionId, shell: "/bin/sh" },
+      params: { ...target, shell: "/bin/sh" },
     })) as { ptyId: string };
     await expect(
       other.mux.request("hub.machine.proxy", {
@@ -508,11 +511,27 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
     });
     await stream.send(Buffer.from("echo $((400 + 79))\n"));
     await waitFor(() => output.includes("479"));
-    await owner.mux.request("hub.machine.proxy", {
+    await stream.send(Buffer.from("echo owner-$$\n"));
+    await waitFor(() => /owner-\d+/.test(output));
+    const pid = output.match(/owner-(\d+)/)?.[1];
+    owner.mux.close();
+    await expect(
+      other.mux.request("pty.attach", { machineId, ...target, hubDeviceId: owner.deviceId }),
+    ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    const resumed = await owner.reconnect();
+    const next = (await resumed.request("hub.machine.proxy", {
       machineId,
-      method: "pty.close",
-      params: { ptyId },
+      method: "pty.attach",
+      params: target,
+    })) as { ptyId: string };
+    const connected = resumed.openPty(next.ptyId);
+    connected.onData((chunk) => {
+      output += Buffer.from(chunk).toString();
     });
+    await connected.send(Buffer.from("echo resumed-$$\n"));
+    await waitFor(() => output.includes(`resumed-${pid}`));
+    resumed.close();
+    await localMux.request("machine.config.update", { allowRemoteTerminal: false });
     await waitFor(
       () => stream.state === "closed" && machine.getPtyManager().getActivePtyCount() === 0,
     );

@@ -3211,6 +3211,36 @@
       ],
       "type": "object"
     },
+    "HubPtyAttachParams": {
+      "$id": "#/$defs/HubPtyAttachParams",
+      "additionalProperties": false,
+      "properties": {
+        "hubDeviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "hubPtyId": {
+          "pattern": "^pty_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "instanceId": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "instanceId",
+        "hubDeviceId",
+        "hubPtyId"
+      ],
+      "type": "object"
+    },
     "HubPtySpawnParams": {
       "$id": "#/$defs/HubPtySpawnParams",
       "additionalProperties": false,
@@ -3224,8 +3254,17 @@
           "minLength": 1,
           "type": "string"
         },
+        "hubDeviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "hubPtyId": {
           "pattern": "^pty_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "instanceId": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
           "type": "string"
         },
         "projectId": {
@@ -8741,6 +8780,26 @@
       ],
       "type": "string"
     },
+    "PtyAttachParams": {
+      "$id": "#/$defs/PtyAttachParams",
+      "additionalProperties": false,
+      "properties": {
+        "instanceId": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "instanceId"
+      ],
+      "type": "object"
+    },
     "PtyCloseParams": {
       "$id": "#/$defs/PtyCloseParams",
       "additionalProperties": false,
@@ -8895,6 +8954,11 @@
         },
         "cwd": {
           "minLength": 1,
+          "type": "string"
+        },
+        "instanceId": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
           "type": "string"
         },
         "projectId": {

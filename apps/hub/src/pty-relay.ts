@@ -9,18 +9,19 @@ export class PtyRelay {
   private readonly owners = new Map<string, { client: StreamMux; machine: StreamMux }>();
 
   async forward(
-    client: StreamMux | undefined,
+    identity: { mux: StreamMux; device: { deviceId: string } } | undefined,
     machine: ConnectedMachineHandle | undefined,
     method: string,
     params: JsonObject,
     request: (params: JsonObject) => Promise<JsonValue | undefined>,
   ): Promise<JsonValue | undefined> {
-    if (client?.state !== "open") throw this.denied();
+    if (identity?.mux.state !== "open") throw this.denied();
+    const client = identity.mux;
     if (!machine?.allowRemoteTerminal) {
       // Keep policy denial and auditing in MachineProxyRouter.
       return request(params);
     }
-    if (method !== "pty.spawn") {
+    if (method !== "pty.spawn" && method !== "pty.attach") {
       const owner = typeof params.ptyId === "string" ? this.owners.get(params.ptyId) : undefined;
       if (owner?.client !== client || owner.machine !== machine.mux) throw this.denied();
       return request(params);
@@ -42,7 +43,11 @@ export class PtyRelay {
     });
     downstream.onClose(({ error }) => upstream.close(error));
     try {
-      const result = await request({ ...params, hubPtyId: id });
+      const result = await request({
+        ...params,
+        hubPtyId: id,
+        hubDeviceId: identity.device.deviceId,
+      });
       if (!result || typeof result !== "object" || Array.isArray(result) || result.ptyId !== id) {
         // An older Machine cannot use a reserved stream. End its orphaned shell.
         if (
