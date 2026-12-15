@@ -20,6 +20,14 @@ struct SessionFilesTests {
         #expect(KotoSessionFileLocation(url: try #require(URL(string: "/worktrees/feature-other/File.swift")), cwd: root) == nil)
     }
 
+    @Test func workspaceLinksCannotEscapeThroughEncodedParents() throws {
+        for link in ["../private.txt", "koto-session-file:/src/%2E%2E/%2E%2E/private.txt",
+                     "file:///worktrees/feature/../private.txt"] {
+            let url = try #require(URL(string: link))
+            #expect(KotoSessionFileLocation(url: url, cwd: "/worktrees/feature") == nil)
+        }
+    }
+
     @Test func agentPreviewRequiresAnExplicitRequestAndWorkspaceLink() {
         func preview(_ prompt: String, _ reply: String) -> String? {
             KotoSessionFileLocation.requestedPreview(prompt: prompt, reply: reply, cwd: "/work")?.path

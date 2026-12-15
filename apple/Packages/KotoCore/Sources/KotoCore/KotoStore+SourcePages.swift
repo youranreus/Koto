@@ -96,7 +96,7 @@ extension KotoStore {
             guard revision == nil || result.revision == revision else { return .changed }
             if query != nil, result.endLine == 0 { return .missing }
             let target = query == nil ? nil : result.startLine...result.startLine
-            current.tabs[index] = KotoSessionFileTab(snapshot: result, targetLines: target)
+            current.tabs[index] = KotoSessionFileTab(snapshot: result, targetLines: target, sourceOverride: true)
             current.workbench.scrollPositions[.file(tab.path)] = result.startLine
             sessionFilePanes[sessionID] = current
             return .loaded

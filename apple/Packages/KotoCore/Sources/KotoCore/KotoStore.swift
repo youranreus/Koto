@@ -23,7 +23,9 @@ public final class KotoStore {
     public internal(set) var isRefreshingHarnessCatalog: Bool = false
     public internal(set) var projectsById: [String: KotoProject] = [:]
     var strategyBatches: [String: [StrategyBatch]] = [:]
-    public internal(set) var sessionsById: [String: KotoCodingSession] = [:]
+    public internal(set) var sessionsById: [String: KotoCodingSession] = [:] {
+        didSet { invalidateMovedFilePanes() }
+    }
     public internal(set) var worktreesById: [String: KotoManagedWorktree] = [:]
     public internal(set) var sessionDetailsById: [String: SessionDetailState] = [:]
     @ObservationIgnored private var diffSummaryRequests: [String: UUID] = [:]

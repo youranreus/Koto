@@ -1,3 +1,4 @@
+import AppKit
 import KotoCore
 import KotoDesign
 import KotoProtocol
@@ -633,6 +634,8 @@ private struct KotoWorkbenchPanel: View {
     let pane: KotoSessionFilePane
     let maximized: Bool
     let toggleMaximize: () -> Void
+    @State private var overlay: WorkbenchTreeKind?
+    @State private var narrow = false
     @State private var showingMenu = false
     @State private var dragScope = UUID().uuidString
 
@@ -660,11 +663,19 @@ private struct KotoWorkbenchPanel: View {
                                accessibilityLabel: maximized ? "还原" : "最大化", action: toggleMaximize)
                 KotoIconButton(.chevronRight, size: .sm, accessibilityLabel: "收起工作台") { model.toggleWorkbench() }
             }
-            .padding(KotoDesignTokens.Spacing.xs)
-            .background(KotoDesignTokens.Colors.sidebarBackground)
+            .padding(.horizontal, KotoDesignTokens.Spacing.xs)
+            .frame(height: KotoDesignTokens.Workbench.tabBarHeight)
+            WorkbenchDivider()
             content
         }
-        .background(KotoDesignTokens.Colors.paneBackground)
+        .background(KotoDesignTokens.Colors.workbenchBackground)
+        .environment(\.workbenchNarrow, narrow)
+        .environment(\.workbenchOverlay, $overlay)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 480 } action: {
+            narrow = $0
+            overlay = nil
+        }
+        .onChange(of: pane.workbench.selected) { overlay = nil }
     }
 
     @ViewBuilder private var content: some View {
@@ -714,41 +725,44 @@ private struct KotoWorkbenchPanel: View {
     private func tabButton(_ tab: KotoWorkbenchTab) -> some View {
         let pinned = pane.workbench.pinned.contains(tab)
         let selected = pane.workbench.selected == tab
-        let label: String = switch tab {
-        case .file(let path): path.map { ($0 as NSString).lastPathComponent } ?? "文件"
-        case .diff: "变更审阅"
-        case .terminal(let key): model.terminal(key, in: session.sessionId)?.name ?? "终端"
-        }
-        return HStack(spacing: KotoDesignTokens.Spacing.xxs) {
-            Button {
-                model.showWorkbenchTab(tab)
-            } label: {
-                Text(verbatim: label)
-                    .lineLimit(1)
-                    .font(KotoDesignTokens.Typography.caption.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
-                    .frame(maxWidth: 160)
-                    .contentShape(Rectangle())
+        return WorkbenchTabItem(selected: selected, preview: !pinned && isFile(tab)) {
+            switch tab {
+            case .file(let path?):
+                KotoFileIcon(path: path).frame(width: 16, height: 16)
+                Text(verbatim: pane.workbench.fileTitle(path)).help(path)
+            case .file(nil):
+                KotoIcon(.folder, size: 16)
+                Text("文件")
+            case .diff:
+                KotoIcon(.layers, size: 16)
+                Text("变更审阅")
+            case .terminal(let key):
+                KotoIcon(.terminal, size: 16)
+                Text(verbatim: model.terminal(key, in: session.sessionId)?.name ?? "终端")
             }
-            .buttonStyle(.plain)
-            .kotoPointerCursor()
-            .help(label)
-            .simultaneousGesture(TapGesture(count: 2).onEnded {
-                if case .file(.some) = tab, !pinned {
+        } select: {
+            model.showWorkbenchTab(tab)
+        } close: {
+            model.closeWorkbenchTab(tab)
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if isFile(tab), !pinned { model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId) }
+        })
+        .contextMenu {
+            if case .file(let path?) = tab {
+                Button("复制路径") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(path, forType: .string)
+                }
+                Button(pinned ? "取消固定" : "固定页签") {
                     model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId)
                 }
-            })
-            if pinned || selected {
-                KotoIconButton(.pin, size: .xs, accessibilityLabel: pinned ? "取消固定" : "固定页签") {
-                    model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId)
-                }
-                .opacity(pinned ? 1 : 0.5)
+                Divider()
             }
-            KotoIconButton(.x, size: .xs, accessibilityLabel: "关闭页签") { model.closeWorkbenchTab(tab) }
+            Button("关闭其他页签") { close(.others, relativeTo: tab) }
+            Button("关闭右侧页签") { close(.right, relativeTo: tab) }
+            Button("关闭全部页签") { close(.all, relativeTo: tab) }
         }
-        .padding(KotoDesignTokens.Spacing.xxs)
-        .background(selected ? KotoDesignTokens.Colors.fillHover : .clear,
-                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
         .draggable(dragScope + String(tab.hashValue))
         .dropDestination(for: String.self) { items, _ in
             guard let source = pane.workbench.order.first(where: { dragScope + String($0.hashValue) == items.first })
@@ -756,5 +770,173 @@ private struct KotoWorkbenchPanel: View {
             model.store.moveWorkbenchTab(source, to: tab, sessionID: session.sessionId)
             return true
         }
+    }
+
+    private func isFile(_ tab: KotoWorkbenchTab) -> Bool {
+        if case .file(.some) = tab { return true }
+        return false
+    }
+
+    private func close(_ action: KotoWorkbenchClose, relativeTo tab: KotoWorkbenchTab) {
+        model.closeWorkbenchTabs(action, relativeTo: tab)
+    }
+}
+
+struct WorkbenchDivider: View {
+    var body: some View {
+        Rectangle().fill(KotoDesignTokens.Colors.workbenchDivider).frame(height: KotoDesignTokens.hairlineWidth)
+    }
+}
+
+struct WorkbenchTabItem<Label: View>: View {
+    let selected: Bool
+    var preview = false
+    @ViewBuilder let label: () -> Label
+    let select: () -> Void
+    let close: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: KotoDesignTokens.Spacing.xxs) {
+            Button(action: select) {
+                HStack(spacing: KotoDesignTokens.Spacing.xxs) { label() }
+                    .font(KotoDesignTokens.Typography.bodyCompact.weight(.regular))
+                    .italic(preview)
+                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(height: KotoDesignTokens.Workbench.tabHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .kotoPointerCursor()
+            KotoIconButton(.x, size: .xs, accessibilityLabel: "关闭页签", action: close)
+                .opacity(hovered ? 1 : 0)
+                .allowsHitTesting(hovered)
+        }
+        .padding(.leading, KotoDesignTokens.Spacing.sm)
+        .padding(.trailing, KotoDesignTokens.Spacing.xxs)
+        .frame(maxWidth: KotoDesignTokens.Workbench.tabMaxWidth)
+        .fixedSize(horizontal: true, vertical: false)
+        .background(selected ? KotoDesignTokens.Colors.workbenchSelected :
+                    (hovered ? KotoDesignTokens.Colors.workbenchHover : .clear),
+                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .overlay { MiddleClickTarget(action: close) }
+        .accessibilityAction(named: "关闭页签", close)
+    }
+}
+
+private struct MiddleClickTarget: NSViewRepresentable {
+    let action: () -> Void
+
+    final class Target: NSView {
+        var action: (() -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent, event.type == .otherMouseDown,
+                  event.buttonNumber == 2 else { return nil }
+            return super.hitTest(point)
+        }
+        override func otherMouseDown(with event: NSEvent) { action?() }
+    }
+
+    func makeNSView(context: Context) -> Target { Target() }
+    func updateNSView(_ view: Target, context: Context) { view.action = action }
+}
+
+enum WorkbenchTreeKind: String {
+    case files, changes
+
+    var visibilityKey: String { "workbench.\(rawValue).visible" }
+    var widthKey: String { "workbench.\(rawValue).width" }
+}
+
+extension EnvironmentValues {
+    @Entry var workbenchNarrow = false
+    @Entry var workbenchOverlay: Binding<WorkbenchTreeKind?> = .constant(nil)
+}
+
+struct WorkbenchTreeToggle: View {
+    let kind: WorkbenchTreeKind
+    @Environment(\.workbenchNarrow) private var narrow
+    @Environment(\.workbenchOverlay) private var overlay
+    @AppStorage private var visible: Bool
+
+    init(kind: WorkbenchTreeKind) {
+        self.kind = kind
+        _visible = AppStorage(wrappedValue: true, kind.visibilityKey)
+    }
+
+    var body: some View {
+        let active = narrow ? overlay.wrappedValue == kind : visible
+        let title = kind == .files ? "文件目录" : "变更列表"
+        let label = (active ? "隐藏" : "显示") + title
+        KotoIconButton(.panelRight, size: .sm, isActive: active, accessibilityLabel: label) {
+            if narrow { overlay.wrappedValue = active ? nil : kind }
+            else { visible.toggle() }
+        }
+        .help(label)
+    }
+}
+
+struct WorkbenchTreeSplit<Content: View, Tree: View>: View {
+    let kind: WorkbenchTreeKind
+    let content: Content
+    let tree: Tree
+    @Environment(\.workbenchNarrow) private var narrow
+    @Environment(\.workbenchOverlay) private var overlay
+    @AppStorage private var visible: Bool
+    @AppStorage private var width: Double
+    @State private var dragStart: CGFloat?
+
+    init(kind: WorkbenchTreeKind, @ViewBuilder content: () -> Content, @ViewBuilder tree: () -> Tree) {
+        self.kind = kind
+        self.content = content()
+        self.tree = tree()
+        _visible = AppStorage(wrappedValue: true, kind.visibilityKey)
+        _width = AppStorage(wrappedValue: Double(KotoDesignTokens.Workbench.treeWidth), kind.widthKey)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let limit = max(128, geometry.size.width - 300)
+            let actual = min(max(width, 128), limit)
+            HStack(spacing: 0) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !narrow && visible {
+                    tree.frame(width: actual)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .overlay(alignment: .leading) { handle(actual, limit: limit) }
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if narrow && overlay.wrappedValue == kind {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { overlay.wrappedValue = nil }
+                    tree.frame(width: min(max(width, KotoDesignTokens.Workbench.treeWidth), geometry.size.width * 0.8))
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .background(KotoDesignTokens.Colors.workbenchBackground)
+                        .kotoElevation(.popover)
+                        .onExitCommand { overlay.wrappedValue = nil }
+                }
+            }
+        }
+    }
+
+    private func handle(_ actual: CGFloat, limit: CGFloat) -> some View {
+        Rectangle().fill(KotoDesignTokens.Colors.workbenchDivider)
+            .frame(width: KotoDesignTokens.hairlineWidth)
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
+            .offset(x: -4)
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStart == nil { dragStart = actual }
+                    width = min(limit, max(128, (dragStart ?? actual) - value.translation.width))
+                }
+                .onEnded { _ in dragStart = nil })
     }
 }
