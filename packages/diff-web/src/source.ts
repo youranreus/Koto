@@ -5,7 +5,11 @@ import { FileRenderer } from "@pierre/diffs";
 export async function renderSource(path: string, content: string, startLine: number) {
   const renderer = new FileRenderer();
   try {
-    const result = await renderer.asyncRender({ name: path, contents: content });
+    // The offline bundle omits less common grammars (including .log).
+    // Keep labels, escaping and line selection even without a grammar.
+    const result = await renderer
+      .asyncRender({ name: path, contents: content })
+      .catch(() => renderer.asyncRender({ name: path, contents: content, lang: "text" }));
     for (const [offset, row] of result.column.entries()) {
       const number = startLine + offset;
       row.content.properties["data-line"] = number;
