@@ -157,7 +157,7 @@ function elicitation(request: RuntimeRequest, answer: RuntimeAnswer) {
     ...(selectedOptionId ? { selectedOptionId } : {}),
   };
 }
-function response(request: RuntimeRequest, answer: RuntimeAnswer) {
+export function prepareAnswer(request: RuntimeRequest, answer: RuntimeAnswer) {
   const { sessionId, requestId, decision } = answer;
   if (request.kind === "elicitation") return elicitation(request, answer);
   if (
@@ -175,15 +175,11 @@ function response(request: RuntimeRequest, answer: RuntimeAnswer) {
 export async function sendAnswer(
   connection: LocalConnection,
   request: RuntimeRequest,
-  answer: RuntimeAnswer,
+  answer: ReturnType<typeof prepareAnswer>,
   actionId: string,
 ) {
   const result = sessionRuntimeRequestRespondResultSchema.parse(
-    await connection.request(
-      "session.runtime_request.respond",
-      response(request, answer),
-      actionId,
-    ),
+    await connection.request("session.runtime_request.respond", answer, actionId),
   );
   if (
     result.epochId !== connection.epochId ||

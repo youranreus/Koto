@@ -34,6 +34,7 @@ import {
 import {
   answerSchema,
   cancelActive,
+  prepareAnswer,
   type RuntimeAnswer,
   sendAnswer,
   type TurnTarget,
@@ -762,23 +763,22 @@ export class LocalClient {
       this.deciding.has(answer.requestId)
     )
       throw Error("expired_request");
+    const response = prepareAnswer(request, answer);
     this.deciding.add(answer.requestId);
     try {
-      await sendAnswer(connection, request, answer, this.newId());
-    } catch (error) {
-      if (
-        error instanceof KotoTransportError &&
-        error.code === "already_resolved" &&
-        this.connection === connection &&
-        this.feed === feed
-      )
-        await this.refreshSession();
-      throw error;
+      await sendAnswer(connection, request, response, this.newId());
     } finally {
       this.deciding.delete(answer.requestId);
+      // A lost receipt can still mean Machine applied the answer. Reconcile by
+      // reading the same session before exposing a still-pending action again.
+      if (
+        this.connection === connection &&
+        this.detail === "ready" &&
+        this.feed?.session.sessionId === answer.sessionId &&
+        this.feed.runtime.has(answer.requestId)
+      )
+        await this.refreshSession();
     }
-    if (this.connection === connection && this.feed === feed && feed.runtime.has(answer.requestId))
-      await this.refreshSession();
   }
   private endSubscription() {
     this.generation++;

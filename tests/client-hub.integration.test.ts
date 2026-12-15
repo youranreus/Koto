@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { LocalDesktop } from "../apps/desktop/src/local.ts";
 import { DesktopProfile } from "../apps/desktop/src/profile.ts";
 import { DesktopWorkspace } from "../apps/desktop/src/workspace.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
@@ -18,13 +19,13 @@ import {
   FileLocalStorage,
   LocalClient,
 } from "../packages/client-core/src/index.ts";
-
 import {
   jsonObjectSchema,
   projectListResultSchema,
   sessionCreateResultSchema,
 } from "../packages/protocol/src/index.ts";
 import { StreamMux, WssServerAdapter } from "../packages/transport/src/index.ts";
+import { runtimeScenario } from "./fixtures/runtime-ui.ts";
 
 const options = { allowInsecureLoopback: true };
 const cleanup: (() => unknown)[] = [];
@@ -673,4 +674,171 @@ it("round-trips clipboard bytes over the paired Hub and rejects a closed target"
   expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   connection.close();
   await expect(vault.upload(connection, [ref], () => true)).rejects.toThrow();
+});
+
+async function pairedApproval(mode: "allow" | "decline" | "stop") {
+  const { server, dir, enrollUri } = await setup();
+  const scenario = runtimeScenario(mode, join(dir, "approval-repo"), async () => {});
+  const { machineId, local } = await attach(server, dir, "approval", {
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession() {
+      return {
+        harnessId: "codex",
+        harnessSessionId: "approval",
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw Error("unexpected resume");
+    },
+    prompt: scenario.prompt,
+    async cancel() {
+      scenario.cancel();
+    },
+    async unloadSession() {},
+    isSessionLoaded() {
+      return true;
+    },
+    async dispose() {},
+  });
+  scenario.connect(local);
+  const storage = new FileLocalStorage(join(dir, "first"));
+  const first = new LocalClient({ storage });
+  cleanup.push(() => first.disconnect());
+  await first.connect(local);
+  const project = first.snapshot().projects[0];
+  if (!project) throw Error("missing project");
+  first.selectProject(project.projectId);
+  const { sessionId } = await first.createSession({
+    prompt: "edit this project",
+    harnessId: "codex",
+    runtimeMode: "approval-required",
+  });
+  await expect.poll(() => first.snapshot().runtimeRequests.length).toBe(1);
+  const request = first.snapshot().runtimeRequests[0];
+  if (!request) throw Error("missing permission");
+  const target = { sessionId, turnId: request.turnId, requestId: request.requestId };
+  // Seed only the selection. Each profile must obtain its own live approval via its transport.
+  const other = new FileLocalStorage(join(dir, "second"));
+  const selection = storage.load();
+  if (!selection) throw Error("missing selection");
+  other.save(selection);
+  const second = new LocalClient({ storage: other });
+  const auth = await enrollHub(enrollUri, "approval", options);
+  async function connect() {
+    // Delay background samples to isolate explicit result reconciliation.
+    const hub = await connectHub(auth, { ...options, refreshMs: 60000 });
+    cleanup.push(() => hub.close());
+    const remote = await hub.openMachine(machineId);
+    await second.connect(remote);
+    return remote;
+  }
+  const remote = await connect();
+  cleanup.push(() => second.disconnect());
+  expect(second.snapshot().runtimeRequests).toEqual([request]);
+  return {
+    first,
+    second,
+    target,
+    local,
+    remote,
+    connect,
+    verify: async () => {
+      await expect.poll(() => first.snapshot().session?.activeTurnId).toBeUndefined();
+      await scenario.verify();
+    },
+  };
+}
+
+it("checks Machine after a lost proxied approval receipt before allowing another vote", async () => {
+  const { first, second, target, remote, connect, verify } = await pairedApproval("allow");
+  const request = remote.request;
+  const wire = vi.spyOn(StreamMux.prototype, "request");
+  cleanup.push(() => wire.mockRestore());
+  remote.request = async (method, params, id) => {
+    const result = await request(method, params, id);
+    if (method === "session.runtime_request.respond") throw Error("lost receipt");
+    return result;
+  };
+  await expect(second.respondRuntime({ ...target, decision: "accept" })).rejects.toThrow(
+    "lost receipt",
+  );
+  expect(second.snapshot().runtimeRequests).toEqual([]);
+  await expect(second.respondRuntime({ ...target, decision: "decline" })).rejects.toThrow(
+    "expired_request",
+  );
+  second.disconnect();
+  await connect();
+  expect(second.snapshot().runtimeRequests).toEqual([]);
+  expect(first.snapshot().runtimeRequests).toEqual([]);
+  expect(
+    wire.mock.calls.filter(
+      ([method, params]) =>
+        method === "hub.machine.proxy" && params?.method === "session.runtime_request.respond",
+    ),
+  ).toHaveLength(1);
+  await verify();
+});
+
+function approvalDesktop(client: LocalClient) {
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
+  cleanup.push(() => desktop.close());
+  return desktop;
+}
+
+it.each(["allow", "decline"] as const)(
+  "applies the first %s exactly once in a simultaneous Hub and loopback vote",
+  async (mode) => {
+    const { first, second, target, local, remote, verify } = await pairedApproval(mode);
+    const direct = approvalDesktop(first);
+    const proxied = approvalDesktop(second);
+    const delayed = mode === "allow" ? remote : local;
+    const request = delayed.request;
+    const release = Promise.withResolvers<void>();
+    cleanup.push(() => release.resolve());
+    delayed.request = async (method, params, id) => {
+      if (method === "session.runtime_request.respond") await release.promise;
+      return request(method, params, id);
+    };
+    const allow = direct.run({ kind: "answer", ...target, decision: "accept" });
+    const decline = proxied.run({ kind: "answer", ...target, decision: "decline" });
+    for (const app of [direct, proxied]) expect(app.view().requests).toHaveLength(1);
+    const [winner, loser] = mode === "allow" ? [allow, decline] : [decline, allow];
+    expect((await winner).error).toBeUndefined();
+    release.resolve();
+    expect(await loser).toMatchObject({ requests: [], error: "权限请求已在另一台设备处理。" });
+    await verify();
+    for (const app of [direct, proxied]) {
+      expect(app.view().requests).toEqual([]);
+      expect(app.view().rows).toContainEqual(
+        expect.objectContaining({
+          text: mode === "allow" ? "权限请求 · 允许本次" : "权限请求 · 拒绝",
+        }),
+      );
+    }
+  },
+);
+
+it("does not queue an offline vote or retry an expired request after a remote cancellation", async () => {
+  const { first, second, remote, target, connect, verify } = await pairedApproval("stop");
+  remote.close();
+  const answer = { ...target, decision: "accept" } as const;
+  await expect(second.respondRuntime(answer)).rejects.toThrow();
+  const connected = await connect();
+  expect(second.snapshot().runtimeRequests).toHaveLength(1);
+  const desktop = approvalDesktop(second);
+  await first.stopTurn({ sessionId: target.sessionId, turnId: target.turnId });
+  expect(await desktop.run({ kind: "answer", ...answer })).toMatchObject({
+    requests: [],
+    error: "权限请求已取消。",
+  });
+  const spy = vi.spyOn(connected, "request");
+  expect(await desktop.run({ kind: "answer", ...answer })).toMatchObject({
+    requests: [],
+    error: "权限请求已取消。",
+  });
+  await expect(second.respondRuntime(answer)).rejects.toThrow("expired_request");
+  expect(spy).not.toHaveBeenCalled();
+  await verify();
 });
