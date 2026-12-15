@@ -36,7 +36,7 @@ export interface DiffReviewProps {
     includeContext: boolean,
   ) => Promise<SessionDiffPatchResult>;
   state?: ReviewState | undefined;
-  onState: (state: ReviewState) => void;
+  onState: (state: ReviewState, scrolling?: boolean) => void;
   onQuote: Quote;
   onOpen?: (path: string) => void;
   actions?: (file: GitDiffFileSummary) => ReactNode;
@@ -691,10 +691,10 @@ export function DiffReview(props: DiffReviewProps) {
   useLayoutEffect(() => {
     locateSavedFile();
   }, []);
-  function change(patch: Partial<ReviewState>) {
+  function change(patch: Partial<ReviewState>, scrolling = false) {
     const next = { ...state, scope, reviewed: markers, ...patch };
     setState(next);
-    props.onState(next);
+    props.onState(next, scrolling);
   }
   const clearStale = useEffectEvent(() => {
     change({ reviewed: markers });
@@ -779,7 +779,7 @@ export function DiffReview(props: DiffReviewProps) {
           if (!file || !rect || !version) return;
           const y = Math.max(0, Math.round(top - rect.top));
           if (state.path !== file.path || state.version !== version || state.y !== y)
-            change({ path: file.path, version, y });
+            change({ path: file.path, version, y }, true);
         }}
       >
         <nav aria-label="变更树" className={styles.tree}>

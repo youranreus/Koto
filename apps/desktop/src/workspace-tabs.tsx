@@ -138,11 +138,11 @@ export function WorkspaceTabs({
             target={target}
             bridge={bridge.diff}
             saved={saved}
-            save={(review) => {
+            save={(review, scrolling) => {
               const previousReviews = saved
                 .filter((item) => item.branch !== review.branch || item.baseRef !== review.baseRef)
                 .slice(0, 12);
-              change({ ...layout, review, previousReviews }, true);
+              change({ ...layout, review, previousReviews }, scrolling);
             }}
             open={(path) => open({ path, line: 1 }, false)}
             append={appendReference}

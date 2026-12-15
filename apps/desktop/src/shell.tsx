@@ -50,11 +50,13 @@ function useLayout(view: View, bridge: DesktopBridge) {
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", finish, true);
     window.addEventListener("keyup", finish, true);
+    window.addEventListener("pagehide", finish);
     return () => {
       finish();
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", finish, true);
       window.removeEventListener("keyup", finish, true);
+      window.removeEventListener("pagehide", finish);
     };
   }, [scope]);
   const same = scope === edit.scope;

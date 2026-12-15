@@ -12,6 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { closedFiles } from "../apps/desktop/src/file-tabs.ts";
+import type { WorkspaceLayout } from "../apps/desktop/src/layout.ts";
 import { LocalDesktop } from "../apps/desktop/src/local.ts";
 import { DesktopProfile } from "../apps/desktop/src/profile.ts";
 import { terminalAction } from "../apps/desktop/src/terminal-actions.ts";
@@ -1427,4 +1429,175 @@ it("keeps multibyte paste and following input ordered across the PTY byte budget
     { timeout: 5000 },
   );
   await client.terminals.close(sessionId, id);
+}, 20000);
+
+it("restores pinned worktree files and review across a desktop restart without killing the PTY", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const machine = await attach(server, dir, "restore", codingHarness());
+  const { machineId, project } = machine;
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: project, stdio: "pipe" });
+  git("init", "-b", "main");
+  const path = "notes.md";
+  writeFileSync(join(project, path), "main only");
+  git("add", path);
+  git("-c", "user.name=Koto", "-c", "user.email=test@example.invalid", "commit", "-m", "base");
+  await machine.local.request(
+    "machine.config.update",
+    { allowRemoteTerminal: true },
+    crypto.randomUUID(),
+  );
+  const seed = new LocalClient({ storage: new FileLocalStorage(join(dir, "seed")) });
+  cleanup.push(() => seed.disconnect());
+  await seed.connect(machine.local);
+  const projectId = seed.snapshot().projects[0]?.projectId;
+  if (!projectId) throw Error("missing project");
+  const worktree = async (branch: string) => {
+    seed.startSession(projectId);
+    const session = await seed.createSession({
+      harnessId: "codex",
+      prompt: "ready",
+      createWorktree: { branch, createBranch: true, baseBranch: "main" },
+    });
+    await vi.waitFor(() => expect(seed.snapshot().session?.status).toBe("idle"));
+    writeFileSync(join(session.cwd, path), `${branch}${"\n".repeat(926)}`);
+    return session;
+  };
+  const left = await worktree("left");
+  const right = await worktree("right");
+  expect(left.cwd).not.toBe(right.cwd);
+  const root = join(dir, "desktop");
+  let credentials = "";
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text: string) => {
+      credentials = text;
+      return Buffer.from("test-only");
+    },
+    decryptString: () => credentials,
+  };
+  const profile = new DesktopProfile(root, cipher);
+  profile.save({ mode: "remote", machines: [] });
+  profile.pair(await enrollHub(enrollUri, "test", options));
+  const unavailable = (): never => {
+    throw Error("unexpected local access");
+  };
+  const chunks: Buffer[] = [];
+  function launch() {
+    const app = new DesktopWorkspace(
+      root,
+      new DesktopProfile(root, cipher),
+      {
+        terminalData: ({ data }) => chunks.push(Buffer.from(data)),
+        connect: unavailable,
+        pick: unavailable,
+        clipboard: unavailable,
+        confirm: unavailable,
+        enroll: unavailable,
+        open: (auth, excludeMachineIds) => connectHub(auth, { ...options, excludeMachineIds }),
+      },
+      () => {},
+    );
+    cleanup.push(() => app.close());
+    app.start();
+    return app;
+  }
+  const first = launch();
+  await vi.waitFor(() => expect(first.currentView().connected).toBe(true));
+  const sessionId = left.sessionId;
+  const selected = await first.run({
+    kind: "openProject",
+    targetKey: first.currentView().targetKey ?? "",
+    machineId,
+    projectId,
+    sessionId,
+  });
+  if (!selected.workbench || !selected.targetKey) throw Error("missing workbench");
+  const { scope } = selected.workbench;
+  const target = { scope, sessionId, targetKey: selected.targetKey };
+  const read = { kind: "read", readId: crypto.randomUUID(), path } as const;
+  const result = await first.files({ ...target, ...read });
+  if (result.kind !== "read") throw Error("missing file");
+  expect(result.document).toMatchObject({ text: `left${"\n".repeat(926)}` });
+  const { revision } = result.document;
+  const summary = await first.diff({ ...target, kind: "summary" });
+  if (summary.kind !== "summary") throw Error("missing review");
+  const version = summary.summary.files[0]?.diffHash;
+  if (!version) throw Error("missing version");
+  const layout: WorkspaceLayout = {
+    sidebar: { size: 240, mode: "collapsed" },
+    right: { size: 580, mode: "split" },
+    pinned: ["file:notes", "diff", "project"],
+    selected: "file:notes",
+    files: [{ id: "file:notes", history: [{ path, line: 402, revision }], index: 0 }],
+    review: {
+      baseRef: "",
+      branch: "left",
+      state: {
+        scope: "all",
+        split: true,
+        pendingOnly: false,
+        path,
+        version,
+        y: 42,
+        reviewed: [{ path, scope: "all", version }],
+      },
+    },
+  };
+  await first.run({ kind: "layout", targetKey: target.targetKey, scope, layout });
+  await first.terminal({ ...target, kind: "open" });
+  const item = first.currentView().terminals?.items[0];
+  if (!item?.pid) throw Error("missing terminal");
+  // The PTY process may be a helper. Verify the shell itself across restart and bulk close.
+  await first.terminal({ ...target, kind: "input", id: item.id, data: "echo before-$$\r" });
+  const output = () => Buffer.concat(chunks).toString();
+  await vi.waitFor(() => expect(output()).toMatch(/before-\d+/));
+  const shellPid = output().match(/before-(\d+)/)?.[1];
+  first.close();
+
+  const next = launch();
+  await vi.waitFor(() => expect(next.currentView().workbench).toEqual({ scope, layout }), {
+    timeout: 5000,
+  });
+  const targetKey = next.currentView().targetKey ?? "";
+  const restored = { scope, sessionId, targetKey };
+  await expect(next.files({ ...target, ...read })).rejects.toThrow();
+  expect(await next.files({ ...restored, ...read, revision })).toEqual(result);
+  expect(await next.diff({ ...restored, kind: "summary" })).toMatchObject({
+    summary: { branch: "left", files: [{ path, diffHash: version }] },
+  });
+  await vi.waitFor(() =>
+    expect(next.currentView().terminals?.items).toMatchObject([
+      { id: item.id, pid: item.pid, status: "live" },
+    ]),
+  );
+  await next.run({ kind: "layout", targetKey, scope, layout: closedFiles(layout) });
+  expect(next.currentView().workbench?.layout.pinned).toEqual(["diff", "project"]);
+  await next.terminal({ ...restored, kind: "input", id: item.id, data: "echo after-$$; pwd\r" });
+  await vi.waitFor(() => {
+    expect(output()).toContain(`after-${shellPid}`);
+    expect(output()).toContain(left.cwd);
+  });
+  await next.terminal({ ...restored, kind: "close", id: item.id });
+  writeFileSync(join(left.cwd, path), "changed");
+  expect(await next.files({ ...restored, ...read, revision })).toMatchObject({ kind: "error" });
+  rmSync(join(left.cwd, path));
+  expect(await next.files({ ...restored, ...read })).toMatchObject({ kind: "error" });
+  const other = await next.run({
+    kind: "openProject",
+    targetKey,
+    machineId,
+    projectId,
+    sessionId: right.sessionId,
+  });
+  expect(other.workbench?.layout.pinned).toEqual([]);
+  await expect(next.files({ ...restored, ...read })).rejects.toThrow();
+  await expect(next.run({ kind: "layout", scope, targetKey, layout })).rejects.toThrow();
+  expect(
+    await next.files({
+      ...read,
+      targetKey,
+      sessionId: right.sessionId,
+      scope: other.workbench?.scope ?? "",
+    }),
+  ).toMatchObject({ document: { text: `right${"\n".repeat(926)}` } });
 }, 20000);

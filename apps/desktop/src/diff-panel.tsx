@@ -23,7 +23,7 @@ export function DiffPanel({
   target: FileTarget;
   bridge: DiffBridge;
   saved: Saved[];
-  save: (review: Saved) => void;
+  save: (review: Saved, scrolling?: boolean) => void;
   append: (text: string) => void;
   open: (path: string) => void;
 }) {
@@ -184,7 +184,7 @@ export function DiffPanel({
               key={reviewId}
               summary={summary}
               state={state}
-              onState={(state) => save({ baseRef, branch, state })}
+              onState={(state, scrolling) => save({ baseRef, branch, state }, scrolling)}
               onQuote={(path, first, last, text) => append(codeQuote(path, first, last, text))}
               onOpen={open}
               validate={async (path, range) => {

@@ -744,7 +744,7 @@ test("routes files through the session, keeps independent tab history and restor
       rows: [
         {
           kind: "assistant",
-          text: "[查看源码](/workspace/worktrees/sidebar/src/a.ts#L402) [查看目录](src/)",
+          text: "[查看源码](/workspace/worktrees/sidebar/src/a.ts#L402) [查看目录](src/) [临时预览](c.ts)",
           id: "message",
         },
       ],
@@ -789,11 +789,37 @@ test("routes files through the session, keeps independent tab history and restor
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem("layout")))
     .toContain('"line":402');
+  await button("向左移动").click();
+  await button("收起侧栏").click();
+  await button("临时预览").click();
+  await expect(tabs).toHaveText(["a.ts", "b.ts", "c.ts"]);
   await page.reload();
-  await expect(tabs).toHaveText(["b.ts", "a.ts"]);
+  await expect(tabs).toHaveText(["a.ts", "b.ts"]);
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("a.ts");
+  await expect(button("展开侧栏")).toBeVisible();
+  await expect(page.locator(".cm-line").filter({ hasText: "Begin" })).toBeVisible();
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.locator(".cm-scroller").evaluate((scroller) => {
+      scroller.scrollTop = 4000;
+      scroller.dispatchEvent(new Event("scroll"));
+      window.location.reload();
+    }),
+  ]);
+  const scroller = page.locator(".cm-scroller");
+  await expect
+    .poll(() => scroller.evaluate((el) => Math.abs(el.scrollTop - 4000)))
+    .toBeLessThan(25);
+  await expect(page.locator(".cm-line").filter({ hasText: "Begin" })).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, "log")))
     .toContainEqual(expect.objectContaining({ path: "src/a.ts", revision: "rev1" }));
+  await expect(button("后退")).toBeDisabled();
+  await page.getByRole("tab", { name: "b.ts" }).click();
+  await button("后退").click();
+  await expect(tabs).toHaveText(["a.ts", "a.ts"]);
+  await button("前进").click();
+  await expect(tabs).toHaveText(["a.ts", "b.ts"]);
   await button("打开项目信息").click({ modifiers: ["Meta"] });
   await page.getByRole("tab", { name: "a.ts" }).click();
   await button("关闭全部文件").click();
@@ -977,6 +1003,7 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
               input.sessionId !== initial.sessionId
             )
               throw Error();
+            const diffHash = sessionStorage.getItem("changed") ? "d2" : "d1";
             if (input.kind === "summary")
               return {
                 kind: "summary",
@@ -1003,7 +1030,7 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
                       staged: true,
                       untracked: true,
                       actionVersion: "v1",
-                      diffHash: "d1",
+                      diffHash,
                       unstagedHash: "d1",
                       additions: 1,
                       deletions: 1,
@@ -1020,7 +1047,7 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
                   sessionId: "session",
                   path: input.path,
                   scope: input.range,
-                  diffHash: "d1",
+                  diffHash,
                   patch,
                 },
               };
@@ -1063,15 +1090,9 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   await button("main.ts").click();
   await expect(page.locator('[data-message-id="change"] diffs-container')).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("open-review")));
+  // A restart immediately after marking must not depend on an idle timer.
   await button("标记已审阅").click();
   await expect(page.getByText("已审阅 1/1")).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => JSON.parse(sessionStorage.getItem("layout") ?? "null")?.review?.state.reviewed.length,
-      ),
-    )
-    .toBe(1);
   await page.reload();
   await expect(page.getByText("已审阅 1/1")).toBeVisible();
   await page.getByLabel("比较分支").click();
@@ -1105,6 +1126,9 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
     confirmed: true,
   });
   await expect(page.getByText(/未确认推送成功/)).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("changed", "yes"));
+  await page.reload();
+  await expect(page.getByText("已审阅 0/1")).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("old", "yes"));
   await button("刷新变更").click();
   await expect(page.getByText("无法确认版本，仅可查看变更。")).toBeVisible();
