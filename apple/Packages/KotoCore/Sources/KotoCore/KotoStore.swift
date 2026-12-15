@@ -2142,7 +2142,9 @@ public final class KotoStore {
                 approvalId: req.requestId
             )
         }
-        detail.activeDraft = snapshot.draftSnapshot.map { ActiveTurnDraft(from: $0) }
+        detail.activeDraft = snapshot.draftSnapshot.flatMap { draft in
+            draft.turnId == detail.finalizedReplyTurnId ? nil : ActiveTurnDraft(from: draft)
+        }
         detail.isStale = false
 
         // Re-attach any pending/failed or ahead-of-snapshot confirmed bubbles not yet in snapshot
@@ -2170,6 +2172,11 @@ public final class KotoStore {
         ephemeralBatcher?.flushNow()
 
         guard let sessionId = Self.sessionId(fromChannel: frame.channel) else {
+            return
+        }
+
+        if let payloadSessionId = frame.payload["sessionId"], payloadSessionId != .string(sessionId) {
+            triggerSessionResyncIfConnected(sessionId: sessionId)
             return
         }
 
@@ -2243,6 +2250,7 @@ public final class KotoStore {
             // completed turn. Before hydration the stream may start with a draft.
             guard frame.payload["sessionId"] == .string(sessionId),
                   case .string(let turnId) = frame.payload["turnId"],
+                  detail.finalizedReplyTurnId != turnId,
                   detail.epochId == nil || detail.activeTurn?.turnId == turnId else { continue }
 
             let eventType = decodeEnum(KotoSessionEphemeralEventType.self, rawValue: frame.event)
@@ -2585,6 +2593,9 @@ public final class KotoStore {
                     kind: .assistantMessage(text: payload.text)
                 )
             )
+            if detail.activeTurn?.turnId == payload.turnId || detail.activeTurn == nil {
+                detail.finalizedReplyTurnId = payload.turnId
+            }
             if detail.activeDraft?.turnId == payload.turnId {
                 detail.activeDraft?.text = ""
             }

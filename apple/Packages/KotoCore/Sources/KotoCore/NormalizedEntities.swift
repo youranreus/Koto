@@ -104,6 +104,8 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
     public var events: [KotoEventFrame]
     public var transcript: [TranscriptEntry]
     public var activeDraft: ActiveTurnDraft?
+    // The assistant reply can precede turn completion by several frames.
+    var finalizedReplyTurnId: String?
     public var latestPlan: KotoSessionPlanUpdatedPayload?
     public var latestDiff: KotoSessionDiffUpdatedPayload?
     public var latestTelemetry: KotoSessionTelemetryUpdatedPayload?

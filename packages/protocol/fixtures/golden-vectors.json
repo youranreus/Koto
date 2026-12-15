@@ -1058,12 +1058,12 @@
         "type": "ephemeral",
         "channel": "session:sess-01",
         "event": "turn.text_delta",
-        "chunkIndex": 11,
+        "chunkIndex": 13,
         "payload": {
           "sessionId": "sess-01",
           "turnId": "turn-01",
           "delta": " stale",
-          "chunkIndex": 11
+          "chunkIndex": 13
         }
       },
       "epochChanged": {
@@ -1077,6 +1077,71 @@
           "sessionId": "sess-01",
           "turnId": "turn-01",
           "text": "wrong epoch"
+        }
+      },
+      "secondGap": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 12,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "delta": "!",
+          "chunkIndex": 12
+        }
+      },
+      "lateRepair": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn_draft_snapshot",
+        "chunkIndex": 12,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-01",
+          "text": "Here is the overview...",
+          "thinking": "",
+          "toolCalls": [],
+          "chunkIndex": 12,
+          "updatedAt": "2026-12-10T10:01:00.000Z"
+        }
+      },
+      "nextChunk": {
+        "type": "ephemeral",
+        "channel": "session:sess-01",
+        "event": "turn.text_delta",
+        "chunkIndex": 1,
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-02",
+          "delta": "Another answer",
+          "chunkIndex": 1
+        }
+      },
+      "crossSessionReply": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.assistant_message",
+        "seq": 7,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-02",
+          "turnId": "turn-01",
+          "text": "Wrong session"
+        }
+      },
+      "nextTurn": {
+        "type": "event",
+        "channel": "session:sess-01",
+        "event": "session.turn.started",
+        "seq": 9,
+        "epochId": "epoch-machine-001",
+        "timestamp": "2026-12-10T10:01:01.000Z",
+        "payload": {
+          "sessionId": "sess-01",
+          "turnId": "turn-02",
+          "startedAt": "2026-12-10T10:01:01.000Z"
         }
       }
     },
@@ -1191,6 +1256,25 @@
         }
       },
       {
+        "frame": "secondGap",
+        "expect": {
+          "seq": 6,
+          "draft": "Here is the overview... continued here!!",
+          "pending": 0,
+          "replies": []
+        }
+      },
+      {
+        "frame": "crossSessionReply",
+        "expect": {
+          "seq": 6,
+          "draft": "Here is the overview... continued here!!",
+          "pending": 0,
+          "replies": []
+        },
+        "resync": true
+      },
+      {
         "frame": "reply",
         "expect": {
           "seq": 7,
@@ -1201,6 +1285,24 @@
       },
       {
         "frame": "reply",
+        "expect": {
+          "seq": 7,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "lateRepair",
+        "expect": {
+          "seq": 7,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "late",
         "expect": {
           "seq": 7,
           "draft": "",
@@ -1231,6 +1333,33 @@
         "expect": {
           "seq": 8,
           "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "nextTurn",
+        "expect": {
+          "seq": 9,
+          "draft": "",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "nextChunk",
+        "expect": {
+          "seq": 9,
+          "draft": "Another answer",
+          "pending": 0,
+          "replies": ["Final answer"]
+        }
+      },
+      {
+        "frame": "late",
+        "expect": {
+          "seq": 9,
+          "draft": "Another answer",
           "pending": 0,
           "replies": ["Final answer"]
         }
