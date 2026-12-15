@@ -429,9 +429,13 @@ function Change({
     };
   }, [folded, loaded, path, entries, context]);
   const ready = !!loaded && loaded !== "error";
+  const restorePosition = useEffectEvent(readyForScroll);
   useLayoutEffect(() => {
-    if (ready) readyForScroll(path);
-  }, [ready, path, readyForScroll]);
+    if (!ready) return;
+    // Wait for the virtualizer to size the patch before applying the saved offset.
+    const frame = requestAnimationFrame(() => restorePosition(path));
+    return () => cancelAnimationFrame(frame);
+  }, [ready, path]);
   const valid = hash && hash !== "unavailable";
   return (
     <section ref={section} data-path={path}>
@@ -614,6 +618,7 @@ export function DiffReview(props: DiffReviewProps) {
     summary.baseRef,
     state.pendingOnly,
   ]);
+  const pendingScroll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const activeScope = useRef(searchScope);
   useLayoutEffect(() => {
     activeScope.current = searchScope;
@@ -621,6 +626,8 @@ export function DiffReview(props: DiffReviewProps) {
     notify("");
     return () => {
       searchToken.current++;
+      clearTimeout(pendingScroll.current);
+      pendingScroll.current = undefined;
     };
   }, [searchScope]);
   const markers = state.reviewed.filter((m) => {
@@ -731,6 +738,56 @@ export function DiffReview(props: DiffReviewProps) {
     const file = files.slice(index + 1).find((f) => !reviewed.has(f.path)) ?? pending[0];
     if (file) jump(file.path);
   }
+  function sampleScroll(throttle: boolean) {
+    if (!pendingScroll.current) return;
+    clearTimeout(pendingScroll.current);
+    pendingScroll.current = undefined;
+    const viewport = root.current?.querySelector(`.${styles.scroller}`);
+    if (!viewport) return;
+    const top = viewport.getBoundingClientRect().top;
+    let low = 0,
+      high = visible.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const file = visible[mid];
+      const element = file && section(file.path);
+      if (!element) return;
+      if (element.getBoundingClientRect().bottom <= top) low = mid + 1;
+      else high = mid;
+    }
+    const file = visible[low];
+    const rect = file && section(file.path)?.getBoundingClientRect();
+    const version = file && fileHash(file, scope);
+    if (!file || !rect || !version) return;
+    const y = Math.max(0, Math.round(top - rect.top));
+    if (state.path !== file.path || state.version !== version || state.y !== y)
+      change({ path: file.path, version, y }, throttle);
+  }
+  // Flush before navigation changes the active tab, or the shell saves on pagehide.
+  const saveScroll = useEffectEvent(sampleScroll);
+  useLayoutEffect(() => {
+    const node = root.current;
+    const schedule = (event: Event) => {
+      const viewport = event.target;
+      if (!(viewport instanceof HTMLElement) || !viewport.classList.contains(styles.scroller ?? ""))
+        return;
+      if (!pendingScroll.current) pendingScroll.current = setTimeout(() => saveScroll(true), 120);
+    };
+    const settle = () => saveScroll(true);
+    const finish = () => saveScroll(false);
+    node?.addEventListener("scroll", schedule, true);
+    node?.addEventListener("scrollend", settle, true);
+    window.addEventListener("pointerdown", finish, true);
+    window.addEventListener("keydown", finish, true);
+    window.addEventListener("pagehide", finish, true);
+    return () => {
+      node?.removeEventListener("scroll", schedule, true);
+      node?.removeEventListener("scrollend", settle, true);
+      window.removeEventListener("pointerdown", finish, true);
+      window.removeEventListener("keydown", finish, true);
+      window.removeEventListener("pagehide", finish, true);
+    };
+  }, []);
   if (!summary.isGitRepository) return <p>此目录不是 Git 仓库。</p>;
   return (
     <div ref={root} className={styles.review}>
@@ -782,35 +839,7 @@ export function DiffReview(props: DiffReviewProps) {
           下一未审阅
         </Button>
       </div>
-      <div
-        className={styles.body}
-        onScrollEndCapture={(e) => {
-          const viewport = e.target;
-          if (
-            !(viewport instanceof HTMLElement) ||
-            !viewport.classList.contains(styles.scroller ?? "")
-          )
-            return;
-          const top = viewport.getBoundingClientRect().top;
-          let low = 0,
-            high = visible.length;
-          while (low < high) {
-            const mid = (low + high) >>> 1;
-            const file = visible[mid];
-            const element = file && section(file.path);
-            if (!element) return;
-            if (element.getBoundingClientRect().bottom <= top) low = mid + 1;
-            else high = mid;
-          }
-          const file = visible[low];
-          const rect = file && section(file.path)?.getBoundingClientRect();
-          const version = file && fileHash(file, scope);
-          if (!file || !rect || !version) return;
-          const y = Math.max(0, Math.round(top - rect.top));
-          if (state.path !== file.path || state.version !== version || state.y !== y)
-            change({ path: file.path, version, y }, true);
-        }}
-      >
+      <div className={styles.body}>
         <SplitPane
           label="变更树"
           side="right"

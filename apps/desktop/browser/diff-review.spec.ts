@@ -206,3 +206,20 @@ test("one scroll viewport crosses files and pins the active file header", async 
     secondTop,
   );
 });
+
+test("reload during scrolling restores the latest viewport before scrollend", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.addEventListener("scrollend", (event) => event.stopImmediatePropagation(), true);
+  });
+  await page.goto("https://review.invalid/#large");
+  await page.reload();
+  const section = page.locator('section[data-path="src/a.txt"]');
+  await expect(section.getByText("000001 ", { exact: false })).toBeVisible();
+  await section.hover({ position: { x: 40, y: 200 } });
+  await page.mouse.wheel(0, 2400);
+  const top = () => section.evaluate((el) => el.getBoundingClientRect().top);
+  await expect.poll(top).toBeLessThan(-2000);
+  const expected = await top();
+  await page.reload();
+  await expect.poll(top, { timeout: 3000 }).toBeCloseTo(expected, 0);
+});

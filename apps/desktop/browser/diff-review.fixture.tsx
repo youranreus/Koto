@@ -22,7 +22,10 @@ function longPatch() {
 function App() {
   const [revision, update] = useState(1);
   const [key, reopen] = useState(0);
-  const [state, save] = useState<ReviewState>();
+  const [state, save] = useState<ReviewState>(() => {
+    const saved = sessionStorage.getItem("review");
+    return saved ? JSON.parse(saved) : undefined;
+  });
   const [quote, setQuote] = useState("");
   const summary: SessionDiffSummaryResult = {
     sessionId: "one",
@@ -79,7 +82,10 @@ function App() {
           key={key}
           summary={summary}
           state={state}
-          onState={save}
+          onState={(next) => {
+            save(next);
+            sessionStorage.setItem("review", JSON.stringify(next));
+          }}
           onQuote={(p, s, e, t) => setQuote(JSON.stringify([p, s, e, t]))}
           validate={async () => {
             if (sessionStorage.getItem("revoked")) throw Error("revoked");
