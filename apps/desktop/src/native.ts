@@ -76,9 +76,14 @@ export function registrationEnvironmentMatches(
 // P1 only accepts an untouched default Machine home. Even a stale descriptor or
 // an empty directory blocks the probe. No attempt to repair, stop or adopt.
 function freshAccount(): boolean {
+  return (
+    !lstatSync(join(userInfo().homedir, ".koto"), { throwIfNoEntry: false }) && freeLoginDomain()
+  );
+}
+
+function freeLoginDomain(): boolean {
   const { uid, homedir } = userInfo();
   if (process.env.KOTO_HOME !== undefined || process.env.HOME !== homedir || uid <= 0) return false;
-  if (lstatSync(join(homedir, ".koto"), { throwIfNoEntry: false })) return false;
   const launchctl = (...args: string[]) =>
     spawnSync("/bin/launchctl", args, { encoding: "utf8", timeout: 3000 });
   if (
@@ -88,10 +93,10 @@ function freshAccount(): boolean {
     })
   )
     return false;
-  const service = launchctl("print", `gui/${uid}/dev.koto.machine`);
-  return (
-    service.status === 113 && service.stderr.includes('Could not find service "dev.koto.machine"')
-  );
+  return ["dev.koto.machine", "dev.koto.machine.service"].every((label) => {
+    const service = launchctl("print", `gui/${uid}/${label}`);
+    return service.status === 113 && service.stderr.includes(`Could not find service "${label}"`);
+  });
 }
 
 function verifyInstallation(isPackaged: boolean) {
@@ -171,17 +176,19 @@ export function runRegistrationProbe(): void {
   );
 }
 
-export function enableEmbedded(isPackaged: boolean, confirm: () => boolean) {
+export function verifiedInstallation(isPackaged: boolean) {
+  return probe(() => verifyInstallation(isPackaged) === "verified", false);
+}
+
+export function serviceStatus(): Service {
+  return probe(() => load().service(), "unknown");
+}
+
+export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {
   return probe(() => {
-    if (verifyInstallation(isPackaged) !== "verified") return "wrong-install";
+    if (!verifiedInstallation(isPackaged)) return "wrong-install";
     const adapter = load();
-    const service = adapter.service();
-    if (service === "enabled" || service === "requiresApproval") return service;
-    let cancelled = false;
-    const result = registerService(adapter, freshAccount, () => {
-      cancelled = !confirm();
-      return !cancelled;
-    });
-    return cancelled ? "cancelled" : result;
+    if (adapter.service() !== "notRegistered" || !freeLoginDomain() || !safe()) return "blocked";
+    return adapter.register() ? adapter.service() : "failed";
   }, "failed");
 }
