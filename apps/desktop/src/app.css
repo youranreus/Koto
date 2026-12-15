@@ -3,6 +3,7 @@
 body {
   margin: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   min-height: 100vh;
   font: var(--koto-font-size-base) / 1.5 var(--koto-font-sans);
@@ -10,7 +11,7 @@ body {
   background: var(--koto-bg-canvas);
 }
 main {
-  width: min(440px, 85%);
+  width: min(1120px, 94%);
 }
 h1 {
   font-size: 22px;
@@ -36,18 +37,4 @@ dd {
 }
 dl > :nth-child(n + 3) {
   border-top: 1px solid var(--koto-border-tertiary);
-}
-button {
-  font: inherit;
-  color: inherit;
-  background: var(--koto-bg-pane);
-  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
-  border: 1px solid var(--koto-border-secondary);
-  border-radius: var(--koto-radius-md);
-}
-button:enabled {
-  cursor: pointer;
-}
-button:disabled {
-  color: var(--koto-text-secondary);
 }

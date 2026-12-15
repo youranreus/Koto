@@ -71,6 +71,7 @@ app.once("browser-window-created", (_event, window) => {
         }
         return {
           api:Object.keys(window.koto),
+          localDenied:await window.koto.local({kind:"pick",path:"/etc"}).then(()=>false,()=>true),
           illegal:await window.koto.readStatus({path:"credentials"}).then(()=>false,()=>true),
           keys:Object.keys(status).sort(),
           node:typeof process !== "undefined" || typeof require !== "undefined",
@@ -81,8 +82,9 @@ app.once("browser-window-created", (_event, window) => {
         };
       })()`);
       assert.deepEqual(result, {
-        api: ["readStatus"],
+        api: ["local", "listen", "readStatus"],
         illegal: true,
+        localDenied: true,
         keys: ["automation", "browserCount", "disk", "service"],
         node: false,
         file: true,

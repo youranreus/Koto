@@ -1,0 +1,218 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LocalClient, type LocalConnection } from "@koto/client-core";
+import { expect, test } from "vitest";
+import { localIntent } from "./access.ts";
+import { readDiscovery } from "./discovery.ts";
+import { LocalDesktop, transcript } from "./local.ts";
+
+test("only the active main frame can request a closed set of local actions", () => {
+  const mainFrame = { url: "koto-app://desktop/index.html" };
+  const sender = { mainFrame };
+  const event = { sender, senderFrame: mainFrame };
+  const submit = { kind: "send", projectId: "p", prompt: "go", harnessId: "codex" };
+  expect(localIntent(sender, event, [submit])).toEqual(submit);
+  for (const request of [
+    [],
+    ["connect"],
+    [{ kind: "pick", path: "/etc" }],
+    [{ kind: "machine.shutdown" }],
+    [{ ...submit, runtimeMode: "auto" }],
+    [{ ...submit, prompt: " " }],
+    [{ ...submit, projectId: 1 }],
+    [{ kind: "connect" }, {}],
+  ]) {
+    expect(() => localIntent(sender, event, request)).toThrow();
+  }
+  expect(() =>
+    localIntent(sender, { ...event, senderFrame: { ...mainFrame } }, [submit]),
+  ).toThrow();
+  expect(() => localIntent(undefined, event, [submit])).toThrow();
+});
+
+test("only reads the private user-owned local daemon file and refuses symbolic links", async ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(join(tmpdir(), "koto-101-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const data = join(home, ".koto", "userdata");
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  const file = join(data, "daemon.json");
+  const discovery = {
+    ownerId: "owner",
+    machineId: "local",
+    pid: 1,
+    host: "127.0.0.1",
+    port: 5000,
+    wsUrl: "ws://127.0.0.1:5000",
+    loopbackToken: "secret",
+    epochId: "epoch",
+    protocolVersion: 1,
+    startedAt: "2026-12-15T00:00:00.000Z",
+  };
+  writeFileSync(file, JSON.stringify(discovery), { mode: 0o600 });
+  expect(await readDiscovery(home)).toEqual(discovery);
+  chmodSync(file, 0o644);
+  await expect(readDiscovery(home)).rejects.toThrow();
+  rmSync(file);
+  writeFileSync(join(data, "other"), JSON.stringify(discovery), { mode: 0o600 });
+  symlinkSync("other", file);
+  await expect(readDiscovery(home)).rejects.toThrow();
+});
+
+test("desktop exposes only user-facing catalog data, checks project and model, and never repeats an uncertain send", async () => {
+  const createdAt = "2026-12-15T00:00:00.000Z";
+  const project = {
+    machineId: "m",
+    projectId: "p",
+    rootPath: "/repo",
+    name: "repo",
+    createdAt,
+    updatedAt: createdAt,
+    worktreeSetupCommand: "sensitive",
+  };
+  const writes: unknown[] = [];
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const caps = {
+    resumeSession: true,
+    loadSession: true,
+    listSessions: true,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: false,
+    planStream: false,
+    diffStream: false,
+    imageInput: false,
+    embeddedContext: false,
+    rewindCheckpoint: false,
+  };
+  const connection: LocalConnection = {
+    machineId: "m",
+    epochId: "e",
+    connected: true,
+    close() {},
+    onClose: () => () => {},
+    subscribe: async () => {
+      throw Error();
+    },
+    request: async (method, params) => {
+      if (method === "project.list") return { projects: [project], epochId: "e", machineSeq: 1 };
+      if (method === "harness.catalog.get")
+        return {
+          epochId: "e",
+          machineSeq: 1,
+          catalog: {
+            updatedAt: createdAt,
+            harnesses: [
+              {
+                harnessId: "codex",
+                displayName: "Codex",
+                enabled: true,
+                status: "ready",
+                capabilities: caps,
+                cliArgs: ["sensitive"],
+                models: [{ id: "one", name: "One", supportedThinkingLevels: [] }],
+              },
+            ],
+          },
+        };
+      writes.push(params);
+      throw Error("sensitive");
+    },
+  };
+  const desktop = new LocalDesktop(
+    client,
+    { connect: async () => connection, enable: () => "blocked", pick: async () => undefined },
+    () => {},
+  );
+  expect((await desktop.run({ kind: "read" })).connected).toBe(false);
+  const view = await desktop.run({ kind: "connect" });
+  expect(JSON.stringify(view)).not.toContain("sensitive");
+  expect(view.harnesses[0]?.models).toEqual([{ id: "one", name: "One" }]);
+  await desktop.run({ kind: "select", projectId: "p" });
+  const message = {
+    kind: "send",
+    projectId: "p",
+    harnessId: "codex",
+    model: "one",
+    prompt: "go",
+  } as const;
+  for (const change of [{ model: "other" }, { harnessId: "other" }, { projectId: "other" }]) {
+    expect((await desktop.run({ ...message, ...change })).error).toBeTruthy();
+  }
+  expect(writes).toEqual([]);
+  const uncertain = await desktop.run(message);
+  expect(uncertain.pending).toBe(true);
+  expect(JSON.stringify(uncertain)).not.toContain("sensitive");
+  await desktop.run(message);
+  expect(writes).toEqual([
+    {
+      projectId: "p",
+      prompt: "go",
+      model: "one",
+      harnessId: "codex",
+      runtimeMode: "approval-required",
+    },
+  ]);
+});
+
+test("enable performs no registration on read, reports approval, and connects only on success", async () => {
+  let enabled = "requiresApproval";
+  let starts = 0;
+  let connections = 0;
+  const desktop = new LocalDesktop(
+    new LocalClient({ storage: { load: () => undefined, save: () => {} } }),
+    {
+      enable: () => {
+        starts++;
+        return enabled;
+      },
+      connect: async () => {
+        connections++;
+        throw Error();
+      },
+      pick: async () => undefined,
+    },
+    () => {},
+  );
+  await desktop.run({ kind: "read" });
+  expect(starts).toBe(0);
+  expect((await desktop.run({ kind: "enable" })).error).toContain("系统设置");
+  expect(connections).toBe(0);
+  enabled = "enabled";
+  expect((await desktop.run({ kind: "enable" })).error).toContain("连接本机");
+  expect(connections).toBe(1);
+});
+
+test("a running tool changes in place and never discloses raw command payloads", () => {
+  const base = {
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+    timestamp: "2026-12-15T00:00:00.000Z",
+  } as const;
+  const tool = { toolCallId: "id", title: "读取文件", rawInput: "sensitive" };
+  const rows = transcript({
+    pending: undefined,
+    draft: undefined,
+    events: [
+      { ...base, seq: 1, event: "session.user_message", payload: { text: "go" } },
+      {
+        ...base,
+        seq: 2,
+        event: "session.tool_call",
+        payload: { turnId: "t", toolCall: { ...tool, status: "in_progress" } },
+      },
+      {
+        ...base,
+        seq: 3,
+        event: "session.tool_call.updated",
+        payload: { turnId: "t", toolCall: { ...tool, status: "completed" } },
+      },
+      { ...base, seq: 4, event: "session.assistant_message", payload: { text: "done" } },
+    ],
+  });
+  expect(rows.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "done"]);
+});

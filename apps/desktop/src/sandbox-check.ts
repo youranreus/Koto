@@ -15,7 +15,8 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
       const illegal = await window.koto.readStatus({ path: "credentials" }).then(() => false, () => true);
       return [
         illegal,
-        Object.keys(window.koto).join() === "readStatus",
+        Object.keys(window.koto).sort().join() === "listen,local,readStatus",
+        await window.koto.local({kind:"pick",path:"credentials"}).then(()=>false,()=>true),
         Object.keys(snapshot).sort().join() === "automation,browserCount,disk,service",
         typeof process === "undefined" && typeof require === "undefined",
         await blocked("file:///etc/hosts"),
@@ -24,7 +25,7 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
     })()`);
     if (
       !Array.isArray(result) ||
-      result.length !== 6 ||
+      result.length !== 7 ||
       !result.every((value) => value === true) ||
       !rejectedByMain()
     )

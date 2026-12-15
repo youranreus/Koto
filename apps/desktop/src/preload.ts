@@ -1,7 +1,25 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { type DesktopBridge, sandboxFlag, statusChannel } from "./access.ts";
+import {
+  type DesktopBridge,
+  localChannel,
+  sandboxFlag,
+  statusChannel,
+  updatesChannel,
+  type View,
+} from "./access.ts";
 
 contextBridge.exposeInMainWorld("koto", {
+  local: async (...args: unknown[]) => {
+    if (args.length !== 1) throw Error("拒绝访问");
+    return ipcRenderer.invoke(localChannel, args[0]);
+  },
+  listen: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, view: View) => listener(view);
+    ipcRenderer.on(updatesChannel, handler);
+    return () => {
+      ipcRenderer.off(updatesChannel, handler);
+    };
+  },
   readStatus: async (...args: unknown[]) => {
     if (args.length !== 0) {
       // A fixed invalid intent exercises the real Main guard during isolation tests.

@@ -1,6 +1,9 @@
+import "./app.css";
+import { Button } from "@koto/design";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { DesktopBridge, Snapshot } from "./access.ts";
+import type { DesktopBridge, Intent, Snapshot, View } from "./access.ts";
+import { Onboarding } from "./onboarding.tsx";
 
 declare global {
   interface Window {
@@ -41,11 +44,64 @@ function Status() {
       ) : (
         <p>{snapshot === null ? "无法读取本机状态，请重试" : "正在检查…"}</p>
       )}
-      <button type="button" disabled={snapshot === undefined} onClick={refresh}>
+      <Button disabled={snapshot === undefined} onClick={refresh}>
         重新检查
-      </button>
+      </Button>
     </>
   );
 }
+const initial: View = {
+  revision: 0,
+  connected: false,
+  projects: [],
+  harnesses: [],
+  rows: [],
+  detail: "idle",
+  pending: false,
+};
+function Workspace() {
+  const [view, setView] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [statusKey, setStatusKey] = useState(0);
+  const update = useCallback(
+    (next: View) => setView((current) => (next.revision > current.revision ? next : current)),
+    [],
+  );
+  const run = useCallback(
+    async (intent: Intent) => {
+      setBusy(true);
+      try {
+        update(await window.koto.local(intent));
+      } catch {
+        setView((current) => ({ ...current, error: "无法读取本机会话，请重试" }));
+      } finally {
+        if (intent.kind === "enable") setStatusKey((value) => value + 1);
+        setBusy(false);
+      }
+    },
+    [update],
+  );
+  useEffect(() => {
+    const stop = window.koto.listen(update);
+    void run({ kind: "read" });
+    return stop;
+  }, [run, update]);
+  return (
+    <Onboarding
+      key={view.machineId ?? "offline"}
+      status={<Status key={statusKey} />}
+      view={view}
+      busy={busy}
+      error={view.error}
+      onEnable={() => void run({ kind: "enable" })}
+      onConnect={() => void run({ kind: "connect" })}
+      onAddProject={() => void run({ kind: "pick" })}
+      onSelectProject={(projectId) => void run({ kind: "select", projectId })}
+      onSend={(input) => void run({ kind: "send", ...input })}
+      onRefresh={() => void run({ kind: "refresh" })}
+    />
+  );
+}
+
 const main = document.querySelector("main");
-if (main) createRoot(main).render(<Status />);
+if (main) createRoot(main).render(<Workspace />);

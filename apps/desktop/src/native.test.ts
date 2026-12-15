@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import {
-  registerForTest,
+  registerService,
   registrationEnvironmentMatches,
   requestAutomationForTest,
   statusOf,
@@ -40,7 +40,7 @@ describe("explicit isolation-only registration probe", () => {
     (service) => {
       const register = vi.fn();
       expect(
-        registerForTest(
+        registerService(
           { service: () => service, register },
           () => true,
           () => true,
@@ -54,7 +54,7 @@ describe("explicit isolation-only registration probe", () => {
     [true, false],
   ])("requires clean account and confirmation", (fresh, ok) => {
     const register = vi.fn();
-    registerForTest(
+    registerService(
       { service: () => "notRegistered", register },
       () => fresh,
       () => ok,
@@ -64,7 +64,7 @@ describe("explicit isolation-only registration probe", () => {
   test("rechecks ownership after confirmation and never takes over", () => {
     const register = vi.fn();
     const fresh = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-    expect(registerForTest({ service: () => "notRegistered", register }, fresh, () => true)).toBe(
+    expect(registerService({ service: () => "notRegistered", register }, fresh, () => true)).toBe(
       "blocked",
     );
     expect(register).not.toHaveBeenCalled();
@@ -79,14 +79,14 @@ describe("explicit isolation-only registration probe", () => {
       }),
     };
     expect(
-      registerForTest(
+      registerService(
         adapter,
         () => true,
         () => true,
       ),
     ).toBe("requiresApproval");
     expect(
-      registerForTest(
+      registerService(
         adapter,
         () => true,
         () => true,

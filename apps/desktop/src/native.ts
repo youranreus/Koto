@@ -53,7 +53,7 @@ export function readNativeStatus() {
   return statusOf(load);
 }
 
-export function registerForTest(
+export function registerService(
   adapter: Pick<Native, "service" | "register">,
   fresh: () => boolean,
   confirm: () => boolean,
@@ -152,7 +152,7 @@ export function runRegistrationProbe(): void {
     if (installation !== "verified") return installation;
     const adapter = load();
     const confirm = () => confirmProbe(dialog, automation);
-    if (!automation) return registerForTest(adapter, freshAccount, confirm);
+    if (!automation) return registerService(adapter, freshAccount, confirm);
     // Only this explicit Main-only intent sends an Apple event. No commands,
     // arguments or data from the renderer can reach the fixed read-only script.
     return requestAutomationForTest(
@@ -169,4 +169,19 @@ export function runRegistrationProbe(): void {
   void Promise.resolve(result).then((status) =>
     console.info(automation ? "Koto automation probe" : "Koto registration probe", status),
   );
+}
+
+export function enableEmbedded(isPackaged: boolean, confirm: () => boolean) {
+  return probe(() => {
+    if (verifyInstallation(isPackaged) !== "verified") return "wrong-install";
+    const adapter = load();
+    const service = adapter.service();
+    if (service === "enabled" || service === "requiresApproval") return service;
+    let cancelled = false;
+    const result = registerService(adapter, freshAccount, () => {
+      cancelled = !confirm();
+      return !cancelled;
+    });
+    return cancelled ? "cancelled" : result;
+  }, "failed");
 }

@@ -1,0 +1,215 @@
+import {
+  harnessCatalogGetResultSchema,
+  type LocalClient,
+  type LocalConnection,
+  type LocalSnapshot,
+} from "@koto/client-core";
+import type { Intent, View } from "./access.ts";
+import type { FirstMessage, LocalView } from "./onboarding-types.ts";
+
+interface Services {
+  connect(): Promise<LocalConnection>;
+  enable(): string;
+  pick(): Promise<string | undefined>;
+}
+
+type Catalog = ReturnType<typeof harnessCatalogGetResultSchema.parse>["catalog"]["harnesses"];
+const unavailable = {
+  ready: undefined,
+  not_installed: "尚未安装",
+  not_authenticated: "请先登录",
+  error: "暂时不可用",
+};
+
+function tools(catalog: Catalog) {
+  return catalog.map((entry) => ({
+    id: entry.harnessId,
+    name: entry.displayName,
+    unavailable: entry.enabled ? unavailable[entry.status] : "未启用",
+    models: entry.models.map(({ id, name }) => ({ id, name })),
+  }));
+}
+
+export function transcript({
+  events,
+  draft,
+  pending,
+}: Pick<LocalSnapshot, "events" | "draft" | "pending">): LocalView["rows"] {
+  const rows = new Map<string, LocalView["rows"][number]>();
+  function add(id: string, kind: "step" | "assistant" | "user", text: unknown) {
+    if (typeof text === "string" && text) rows.set(id, { id, kind, text });
+  }
+  function step(turn: unknown, value: unknown) {
+    if (!value || typeof value !== "object" || typeof turn !== "string") return;
+    const { toolCallId, title, status } = value as Record<string, unknown>;
+    if (typeof toolCallId !== "string" || typeof title !== "string") return;
+    const label =
+      status === "completed"
+        ? "已完成"
+        : status === "failed"
+          ? "失败"
+          : status === "cancelled"
+            ? "已取消"
+            : status === "pending"
+              ? "等待执行"
+              : "执行中";
+    add(`${turn}:tool:${toolCallId}`, "step", `${label} · ${title}`);
+  }
+  for (const frame of events) {
+    const { turnId, text, toolCall } = frame.payload;
+    switch (frame.event) {
+      case "session.user_message":
+        add(String(frame.seq), "user", text);
+        break;
+      case "session.assistant_message":
+        add(String(frame.seq), "assistant", text);
+        break;
+      case "session.thinking":
+        add(String(frame.seq), "step", text);
+        break;
+      case "session.tool_call":
+      case "session.tool_call.updated":
+        step(turnId, toolCall);
+        break;
+      case "session.turn.failed":
+        add(String(frame.seq), "step", "本次执行失败");
+        break;
+      case "session.turn.interrupted":
+        add(String(frame.seq), "step", "本次执行已中断");
+        break;
+      case "session.turn.cancelled":
+        add(String(frame.seq), "step", "本次执行已停止");
+        break;
+    }
+  }
+  if (draft) {
+    add("thinking", "step", draft.thinking);
+    for (const call of draft.toolCalls) step(draft.turnId, call);
+    add("reply", "assistant", draft.text);
+  }
+  if (pending) add("pending", "user", pending.input.prompt);
+  return [...rows.values()];
+}
+
+export class LocalDesktop {
+  private revision = 0;
+  private catalog: Catalog = [];
+  private busy = false;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly client: LocalClient;
+  private readonly services: Services;
+  private readonly publish: (view: View) => void;
+  constructor(client: LocalClient, services: Services, publish: (view: View) => void) {
+    this.client = client;
+    this.services = services;
+    this.publish = publish;
+    let lastSeq: number | undefined;
+    client.subscribe((snapshot) => {
+      const seq = snapshot.events.at(-1)?.seq;
+      if (snapshot.connected && snapshot.detail === "ready" && snapshot.draft && seq === lastSeq) {
+        this.timer ??= setTimeout(() => {
+          this.timer = undefined;
+          this.publish(this.view());
+        }, 16);
+      } else {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        this.publish(this.view(snapshot));
+      }
+      lastSeq = seq;
+    });
+  }
+  private view(state = this.client.snapshot()): View {
+    return {
+      revision: ++this.revision,
+      machineId: state.machineId,
+      connected: state.connected,
+      projects: state.projects.map((p) => ({ id: p.projectId, name: p.name, path: p.rootPath })),
+      projectId: state.project?.projectId,
+      harnesses: tools(this.catalog),
+      session: state.session ? { title: state.session.title, cwd: state.session.cwd } : undefined,
+      rows: transcript(state),
+      detail: state.detail,
+      pending: !!state.pending,
+    };
+  }
+  private async connect() {
+    const connection = await this.services.connect();
+    try {
+      const { catalog, epochId } = harnessCatalogGetResultSchema.parse(
+        await connection.request("harness.catalog.get", {}),
+      );
+      if (epochId !== connection.epochId) throw Error();
+      this.catalog = catalog.harnesses;
+      await this.client.connect(connection);
+    } catch {
+      connection.close();
+      throw Error();
+    }
+  }
+  private async send(input: FirstMessage) {
+    const tool = this.catalog.find((entry) => entry.harnessId === input.harnessId);
+    if (
+      !tool?.enabled ||
+      tool.status !== "ready" ||
+      input.projectId !== this.client.snapshot().project?.projectId ||
+      (input.model && !tool.models.some((model) => model.id === input.model))
+    )
+      throw Error();
+    await this.client.createSession({
+      prompt: input.prompt,
+      harnessId: tool.harnessId,
+      runtimeMode: "approval-required",
+      ...(input.model ? { model: input.model } : {}),
+    });
+  }
+  async run(intent: Intent): Promise<View> {
+    if (intent.kind === "read") return this.view();
+    if (this.busy) return { ...this.view(), error: "操作进行中，请稍后重试" };
+    this.busy = true;
+    try {
+      switch (intent.kind) {
+        case "enable": {
+          const result = this.services.enable();
+          if (result === "cancelled") return this.view();
+          if (result === "requiresApproval")
+            return { ...this.view(), error: "请在系统设置中允许 Koto 在后台运行，再连接本机" };
+          if (result !== "enabled")
+            return { ...this.view(), error: "无法启用本机后台服务，请检查安装位置和已有服务状态" };
+          await this.connect();
+          break;
+        }
+        case "connect":
+          await this.connect();
+          break;
+        case "pick": {
+          if (!this.client.snapshot().connected) throw Error();
+          const root = await this.services.pick();
+          if (root) await this.client.registerProject(root);
+          break;
+        }
+        case "select":
+          this.client.selectProject(intent.projectId);
+          break;
+        case "send":
+          await this.send(intent);
+          break;
+        case "refresh":
+          await this.client.refreshSession();
+          break;
+      }
+      return this.view();
+    } catch {
+      const view = this.view();
+      const error =
+        intent.kind === "connect" || intent.kind === "enable"
+          ? "无法连接本机，请确认本机后台服务已启动后重试"
+          : intent.kind === "send"
+            ? "无法发送，请检查项目和智能体后重试"
+            : "操作未完成，请检查本机连接后重试";
+      return view.pending && intent.kind === "send" ? view : { ...view, error };
+    } finally {
+      this.busy = false;
+    }
+  }
+}

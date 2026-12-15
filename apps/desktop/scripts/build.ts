@@ -24,7 +24,7 @@ await build({
   format: "cjs",
 });
 await build({
-  entryPoints: ["src/app.tsx", "src/app.css"],
+  entryPoints: ["src/app.tsx"],
   outdir: `${out}/renderer`,
   bundle: true,
   platform: "browser",
