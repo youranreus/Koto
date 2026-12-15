@@ -33,7 +33,31 @@ public struct KotoWorkbenchDiff: Equatable, Sendable {
             // but never record an unverified review against a combined hash.
             return file.version(for: scope).map { $0 == patch.diffHash } ?? true
         }
-        return scope != .all || summary.diffHash == patch.diffHash
+        return scopeVersion(in: summary).map { $0 == patch.diffHash } ?? true
+    }
+
+    private func scopeVersion(in summary: KotoSessionDiffSummaryResult) -> String? {
+        switch scope {
+        case .all: summary.diffHash
+        case .staged: summary.stagedHash
+        case .unstaged: summary.unstagedHash
+        case .unknown: nil
+        }
+    }
+
+    public func canReview(
+        _ file: KotoGitDiffFileSummary,
+        patch: KotoSessionDiffPatchResult?,
+        in summary: KotoSessionDiffSummaryResult
+    ) -> Bool {
+        guard let version = file.version(for: scope) else { return false }
+        // A combined workspace hash cannot authenticate either side of the index.
+        // Wait for a verified scoped patch before enabling marks on its rows.
+        if scope == .all { return true }
+        guard let patch, patch.sessionId == summary.sessionId, patch.path == path,
+              patch.scope == scope else { return false }
+        if let path { return file.path != path || patch.diffHash == version }
+        return patch.diffHash == scopeVersion(in: summary)
     }
 
     public func files(in summary: KotoSessionDiffSummaryResult) -> [KotoGitDiffFileSummary] {

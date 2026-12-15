@@ -12,7 +12,8 @@ struct DiffReviewTests {
                 KotoGitDiffFileSummary(path: path, status: .modified, staged: true, unstaged: true,
                                        untracked: false, additions: 1, deletions: 1, diffHash: path == "a" ? first : "v1",
                                        stagedHash: index, unstagedHash: "unstaged1")
-            }, totalAdditions: 3, totalDeletions: 3, stagedCount: 3, unstagedCount: 3, generatedAt: "now"
+            }, totalAdditions: 3, totalDeletions: 3, stagedCount: 3, unstagedCount: 3,
+            stagedHash: "index-group", unstagedHash: "worktree-group", generatedAt: "now"
         )
     }
 
@@ -59,6 +60,26 @@ struct DiffReviewTests {
             }
             #expect(target.accepts(patch(scope == .staged ? "staged1" : "unstaged1"), in: original))
             #expect(!target.accepts(patch("newer"), in: original))
+        }
+    }
+
+    @Test("A restaged index invalidates the entire displayed scope before a file can be marked")
+    func rejectStaleScope() throws {
+        let before = summary(base: nil)
+        let first = try #require(before.files.first)
+        for scope in [KotoGitFileScope.staged, .unstaged] {
+            let target = KotoWorkbenchDiff(path: nil, scope: scope)
+            func patch(_ version: String) -> KotoSessionDiffPatchResult {
+                .init(sessionId: "a", diffHash: version, scope: scope, patch: "+change",
+                      isBinary: false, truncated: false, byteLength: 7, generatedAt: "now")
+            }
+            let current = patch(scope == .staged ? "index-group" : "worktree-group")
+            let stale = patch("new-index-group")
+            #expect(target.accepts(current, in: before))
+            #expect(!target.accepts(stale, in: before))
+            #expect(target.canReview(first, patch: current, in: before))
+            #expect(!target.canReview(first, patch: stale, in: before))
+            #expect(!target.canReview(first, patch: nil, in: before))
         }
     }
 

@@ -9571,6 +9571,8 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
     public let totalDeletions: Int
     public let stagedCount: Int
     public let unstagedCount: Int
+    public let stagedHash: String?
+    public let unstagedHash: String?
     public let generatedAt: String
 
     public init(
@@ -9586,6 +9588,8 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
         totalDeletions: Int,
         stagedCount: Int,
         unstagedCount: Int,
+        stagedHash: String? = nil,
+        unstagedHash: String? = nil,
         generatedAt: String
     ) {
         self.baseRef = baseRef
@@ -9600,6 +9604,8 @@ public struct KotoSessionDiffSummaryResult: Codable, Sendable, Equatable {
         self.totalDeletions = totalDeletions
         self.stagedCount = stagedCount
         self.unstagedCount = unstagedCount
+        self.stagedHash = stagedHash
+        self.unstagedHash = unstagedHash
         self.generatedAt = generatedAt
     }
 }

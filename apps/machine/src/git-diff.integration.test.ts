@@ -155,6 +155,71 @@ describe("koto-machine git diff & file-level actions integration", () => {
     return session.sessionId;
   }
 
+  it.each(["feature", "main"])(
+    "resolves configured main when registration happened on %s",
+    async (branch) => {
+      const root = mkdtempSync(join(tmpdir(), "koto-registered-head-"));
+      tempDirs.push(root);
+      const repo = createTempGitRepo(root);
+      runGit(repo, ["config", "init.defaultBranch", "main"]);
+      runGit(repo, ["checkout", "-qb", "feature"]);
+      writeFileSync(join(repo, "README.md"), "feature change\n");
+      runGit(repo, ["commit", "-am", "work"]);
+      if (branch === "main") runGit(repo, ["checkout", "-q", "main"]);
+      const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+      try {
+        const sessionId = await createReviewSession(mux, repo);
+        const review = sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId, compare: true }),
+        );
+        expect(review.baseRef).toBe("refs/heads/main");
+        expect(review.files.map((f) => f.path)).toEqual(branch === "main" ? [] : ["README.md"]);
+      } finally {
+        await close();
+      }
+    },
+  );
+
+  it("binds whole staged and unstaged patches to their own versions while the working tree stays fixed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-index-change-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const readSummary = async () =>
+        sessionDiffSummaryResultSchema.parse(
+          await mux.request("session.diff.summary", { sessionId }),
+        );
+      const patch = async (scope: string) =>
+        sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", { sessionId, scope }),
+        );
+      const stage = (content: string) => {
+        writeFileSync(join(repo, "README.md"), content);
+        runGit(repo, ["add", "README.md"]);
+        writeFileSync(join(repo, "README.md"), "C\n");
+      };
+      writeFileSync(join(repo, "other.txt"), "untracked\n");
+      stage("A\n");
+      const original = await readSummary();
+      expect(original.stagedHash).toBe((await patch("staged")).diffHash);
+      expect(original.unstagedHash).toBe((await patch("unstaged")).diffHash);
+      stage("B\n");
+      const staged = await patch("staged");
+      const unstaged = await patch("unstaged");
+      const changed = await readSummary();
+      expect(staged.patch).toContain("+B");
+      expect(changed.diffHash).toBe(original.diffHash);
+      expect(changed.stagedHash).toBe(staged.diffHash);
+      expect(changed.unstagedHash).toBe(unstaged.diffHash);
+      expect(staged.diffHash).not.toBe(original.stagedHash);
+      expect(unstaged.diffHash).not.toBe(original.unstagedHash);
+    } finally {
+      await close();
+    }
+  });
+
   it("prefers the registered trunk over main without a remote HEAD", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-trunk-"));
     tempDirs.push(root);

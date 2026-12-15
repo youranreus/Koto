@@ -2919,12 +2919,8 @@ final class KotoMacWorkbenchModel {
     }
 
     func canReview(_ file: KotoGitDiffFileSummary) -> Bool {
-        switch diffScope {
-        case .staged: file.stagedHash != nil && (file.path != selectedDiffFilePath || activeDiffPatch?.diffHash == file.stagedHash)
-        case .unstaged: file.unstagedHash != nil && (file.path != selectedDiffFilePath || activeDiffPatch?.diffHash == file.unstagedHash)
-        case .all: true
-        case .unknown: false
-        }
+        guard let target = currentPane?.workbench.diff, let summary = activeDiffSummary else { return false }
+        return target.canReview(file, patch: activeDiffPatch, in: summary)
     }
 
     func toggleReview(_ file: KotoGitDiffFileSummary, summary: KotoSessionDiffSummaryResult, targetID: UUID) {

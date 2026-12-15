@@ -413,7 +413,12 @@ export class GitDiffManager {
 
   // Resolve both ends once. A branch moving while we read files must not produce
   // a summary assembled from multiple commits. Never evaluate a user revision.
-  private async compareBranches(sessionId: string, root: string, requested?: string) {
+  private async compareBranches(
+    sessionId: string,
+    root: string,
+    current: string | undefined,
+    requested?: string,
+  ) {
     const refs = await this.runGit(root, [
       "for-each-ref",
       "--format=%(refname)%09%(objectname)%09%(symref)",
@@ -434,12 +439,16 @@ export class GitDiffManager {
     const configured = await this.runGit(root, ["config", "--get", "init.defaultBranch"], {
       allowExitCodes: [1],
     });
+    // Registration records the checked-out HEAD. If it still points to our
+    // current branch, prefer known defaults before assuming a self-comparison.
+    const registeredRef = registered && `refs/heads/${registered}`;
     const candidates = [
       primary,
-      registered && `refs/heads/${registered}`,
+      registered !== current ? registeredRef : undefined,
       `refs/heads/${configured.stdout.trim()}`,
       "refs/heads/main",
       "refs/heads/master",
+      registeredRef,
     ];
     const baseRef =
       requested ??
@@ -614,13 +623,15 @@ export class GitDiffManager {
 
     const comparison =
       compare || baseRef
-        ? await this.compareBranches(sessionId, repo.repoRoot, baseRef)
+        ? await this.compareBranches(sessionId, repo.repoRoot, repo.branch, baseRef)
         : undefined;
     const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
 
     const files: GitDiffFileSummary[] = [];
     const allPatches = new PatchPreview(this.maxPatchBytes);
     const hashParts: string[] = [];
+    const stagedParts: string[] = [];
+    const unstagedParts: string[] = [];
     let totalAdditions = 0;
     let totalDeletions = 0;
     let stagedCount = 0;
@@ -652,6 +663,8 @@ export class GitDiffManager {
       const unstaged = partial
         ? await this.computeFilePatch(repo.repoRoot, repo.hasHead, entry, "unstaged")
         : computed;
+      if (entry.staged) stagedParts.push(formatEntryHashPart(entry, staged.diffHash));
+      if (entry.unstaged) unstagedParts.push(formatEntryHashPart(entry, unstaged.diffHash));
       const fileSummary: GitDiffFileSummary = {
         ...(entry.staged ? { stagedHash: staged.diffHash } : {}),
         ...(entry.unstaged ? { unstagedHash: unstaged.diffHash } : {}),
@@ -711,6 +724,8 @@ export class GitDiffManager {
       isGitRepository: true,
       ...(comparison ? { baseRef: comparison.baseRef, branchRefs: comparison.branchRefs } : {}),
       diffHash: summaryDiffHash,
+      ...(stagedCount ? { stagedHash: sha256Hex(stagedParts.join("\n")) } : {}),
+      ...(unstagedCount ? { unstagedHash: sha256Hex(unstagedParts.join("\n")) } : {}),
       files,
       totalAdditions,
       totalDeletions,
@@ -756,7 +771,7 @@ export class GitDiffManager {
     }
 
     const comparison = params.baseRef
-      ? await this.compareBranches(params.sessionId, repo.repoRoot, params.baseRef)
+      ? await this.compareBranches(params.sessionId, repo.repoRoot, repo.branch, params.baseRef)
       : undefined;
     const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
 
@@ -805,6 +820,7 @@ export class GitDiffManager {
     const hashParts: string[] = [];
     let anyBinary = false;
     for (const entry of entries) {
+      if (scope !== "all" && !entry[scope]) continue;
       const computed = await this.computeFilePatch(
         repo.repoRoot,
         repo.hasHead,

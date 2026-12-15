@@ -53,6 +53,8 @@ export const sessionDiffSummaryResultSchema = z.object({
   totalDeletions: nonNegativeInt,
   stagedCount: nonNegativeInt,
   unstagedCount: nonNegativeInt,
+  stagedHash: nonEmptyString.optional(),
+  unstagedHash: nonEmptyString.optional(),
   generatedAt: isoTimestamp,
 });
 export type SessionDiffSummaryResult = z.infer<typeof sessionDiffSummaryResultSchema>;

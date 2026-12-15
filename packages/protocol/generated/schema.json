@@ -9845,6 +9845,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "stagedHash": {
+          "minLength": 1,
+          "type": "string"
+        },
         "totalAdditions": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -9859,6 +9863,10 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "unstagedHash": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
