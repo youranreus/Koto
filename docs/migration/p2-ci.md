@@ -34,6 +34,10 @@ pnpm --filter @koto/desktop smoke:package
 
 工作流配置为集成分支和 master 推送及 PR 触发桌面和 [TS 与生成物](../../.github/workflows/ts-and-codegen.yml) 检查。[Apple](../../.github/workflows/apple.yml) 在上述分支和 PR 保留原路径过滤，新增桌面包、签名脚本和桌面工作流触发条件。此次推送的 Apple 和 TS 与生成物工作流处于手动禁用状态，远端仅有 Desktop 结果。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
 
+## 远端检查已停用
+
+2026-12-15 为节省运行额度，项目保留工作流定义，手动停用了 GitHub Actions 的全部五个工作流。关闭前的 [Desktop 运行 49537789337](https://github.com/youranreus/Koto/actions/runs/49537789337) 对应 `b86a48f`，已通过。后续提交以对应版本的本机测试和构建记录为准，推送不会自动补验。隔离安装、授权和系统服务仍需实机验证。
+
 ## 退出旧目标前
 
 按 [#89 对照表](https://github.com/youranreus/Koto/issues/89#issuecomment-7726370391) 逐项核对 [P0 构建](p0-build.md)、[旧版实操](p0-samples.md) 和 [P1 签名与系统服务](p1-native.md)。隔离账户同身份启动、登录服务、权限和常驻须独立留证。等待新 CI 和前置验收通过，再说明删除旧目标、专用资源与归档入口的影响并取得二次确认。之后需重新解析依赖，清理 SwiftTerm 与旧目标相关的测试断言，干净检出复验桌面和 iOS。当前保留 KotoMac 工程及全部既有检查。
