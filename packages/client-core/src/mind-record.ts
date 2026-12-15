@@ -24,6 +24,7 @@ const record = z.object({
   draft,
   session: mindSessionSchema.optional(),
   messages: z.array(mindMessageSchema),
+  sources: z.array(z.object({ turnId: z.string().min(1), uris: z.array(z.string()) })).default([]),
   failed: operation.optional(),
   pending: operation.optional(),
 });
@@ -57,7 +58,7 @@ export class MindStore {
     const profile = join(directory, `mind-${id}`);
     this.attachments = new AttachmentVault(profile);
     this.file = new PrivateJsonFile(profile, "mind.json", (value) => record.parse(value));
-    this.state = this.file.load() ?? { draft: emptyDraft(), messages: [] };
+    this.state = this.file.load() ?? { draft: emptyDraft(), messages: [], sources: [] };
   }
   update(patch: Partial<MindRecord>) {
     const before = this.state;

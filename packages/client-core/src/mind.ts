@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   type MindContextReferenceInput,
-  type MindMessage,
   type MindSession,
   mindMessageDeltaPayloadSchema,
+  mindPromptResolveUnknownResultSchema,
   mindReasoningDeltaPayloadSchema,
   mindSessionCreateResultSchema,
   mindSessionGetResultSchema,
@@ -18,17 +18,10 @@ import {
 import { KotoTransportError } from "@koto/transport";
 import type { AttachmentInput, AttachmentRef } from "./attachments.ts";
 import type { HubServices } from "./hub-services.ts";
+import { groupMindMessages, mindBubble } from "./mind-messages.ts";
 import { emptyDraft, type MindDraft, type MindRecord, MindStore, outbound } from "./mind-record.ts";
-export function groupMindMessages(messages: MindMessage[]) {
-  const groups: { role: MindMessage["role"]; messages: MindMessage[] }[] = [];
-  for (const message of messages) {
-    const last = groups.at(-1);
-    if (last?.role === message.role && last.messages.at(-1)?.turnId === message.turnId)
-      last.messages.push(message);
-    else groups.push({ role: message.role, messages: [message] });
-  }
-  return groups;
-}
+
+export { groupMindMessages, type MindBubble } from "./mind-messages.ts";
 export class MindClient {
   private readonly store: MindStore;
   private get session() {
@@ -49,7 +42,8 @@ export class MindClient {
   private hub: HubServices | undefined;
   private listeners = new Set<() => void>();
   private off: (() => void)[] = [];
-  private revision = 0;
+  private refreshing: Promise<void> | undefined;
+  private dirty = false;
   private finding: Promise<void> | undefined;
 
   readonly hubId: string;
@@ -67,13 +61,19 @@ export class MindClient {
     for (const listener of this.listeners) listener();
   }
   snapshot() {
+    const { sources, ...state } = this.store.state;
+    const byTurn = new Map(sources.map(({ turnId, uris }) => [turnId, uris]));
+    const messages = this.messages.map((m) =>
+      mindBubble(m, m.role === "user" && m.turnId ? (byTurn.get(m.turnId) ?? []) : []),
+    );
     return structuredClone({
-      ...this.store.state,
+      ...state,
+      messages,
       connected: this.ready && !!this.hub?.connected,
       busy: this.busy,
       checked: this.checked,
       pinnedFocus: this.session?.pinnedFocus ?? [],
-      groups: groupMindMessages(this.messages),
+      groups: groupMindMessages(messages),
       stream: this.stream,
     });
   }
@@ -85,7 +85,7 @@ export class MindClient {
     this.ready = false;
     this.checked = false;
     this.generation++;
-    this.revision++;
+    this.refreshing = undefined;
     this.hub = undefined;
     this.finding = undefined;
     for (const off of this.off.splice(0)) off();
@@ -184,12 +184,27 @@ export class MindClient {
     const hub = this.current();
     const sessionId = this.session?.sessionId;
     if (!sessionId) return;
-    const revision = ++this.revision;
+    if (this.refreshing) {
+      this.dirty = true;
+      return this.refreshing;
+    }
+    const refresh = (async () => {
+      do {
+        this.dirty = false;
+        await this.readHistory(hub, sessionId);
+      } while (this.hub === hub && this.dirty);
+    })().finally(() => {
+      if (this.refreshing === refresh) this.refreshing = undefined;
+    });
+    this.refreshing = refresh;
+    return refresh;
+  }
+  private async readHistory(hub: HubServices, sessionId: string) {
     const result = mindSessionGetResultSchema.parse(
       await hub.request("mind.session.get", { sessionId, limit: 500 }),
     );
     this.current(hub);
-    if (revision !== this.revision) return;
+
     if (
       result.session.sessionId !== sessionId ||
       result.messages.some((m) => m.sessionId !== sessionId)
@@ -289,6 +304,16 @@ export class MindClient {
       throw Error("unresolved_message");
     if (target.sessionId && target.sessionId !== this.session?.sessionId)
       throw Error("wrong_session");
+    if (pending) {
+      const hub = this.current();
+      const generation = this.generation;
+      await this.reconcile();
+      this.current(hub);
+      if (generation !== this.generation) throw Error("wrong_session");
+      if (!this.store.state.pending) return;
+      if (!this.checked || this.store.state.pending.clientActionId !== clientActionId)
+        throw Error("unresolved_message");
+    }
     return this.submit(target.input, true);
   }
   discard(clientActionId: string) {
@@ -332,6 +357,8 @@ export class MindClient {
     this.generation++;
   }
   private async submit(input: MindDraft, retry: boolean) {
+    if (this.session?.unknownTurn || this.session?.status === "unknown_turn")
+      throw Error("unavailable");
     const text = outbound(input);
     return this.exclusive(async (hub) => {
       const generation = this.generation;
@@ -368,7 +395,15 @@ export class MindClient {
         );
         this.current(hub);
         if (result.sessionId !== sessionId) throw Error("wrong_session");
-        this.commit({ pending: undefined });
+        const uris = input.references.map((ref) => ref.uri);
+        const sources = this.store.state.sources;
+        this.commit({
+          pending: undefined,
+          sources:
+            result.turnId && uris.length
+              ? [...sources.slice(-499), { turnId: result.turnId, uris }]
+              : sources,
+        });
       } catch (error) {
         if (
           this.hub === hub &&
@@ -381,6 +416,34 @@ export class MindClient {
           this.commit({ pending: undefined, failed: operation });
         throw error;
       }
+      await this.refresh();
+    });
+  }
+  async resolveUnknown(admissionId: string, executionGeneration: number) {
+    return this.exclusive(async (hub) => {
+      const turn = this.session?.unknownTurn;
+      if (
+        !turn ||
+        turn.sessionId !== this.session?.sessionId ||
+        turn.admissionId !== admissionId ||
+        turn.executionGeneration !== executionGeneration
+      )
+        throw Error("wrong_turn");
+      const result = mindPromptResolveUnknownResultSchema.parse(
+        await hub.request(
+          "mind.prompt.resolve_unknown",
+          { sessionId: turn.sessionId, admissionId, executionGeneration },
+          randomUUID(),
+        ),
+      );
+      this.current(hub);
+      if (
+        result.sessionId !== turn.sessionId ||
+        result.admissionId !== admissionId ||
+        result.executionGeneration !== executionGeneration ||
+        result.status !== "terminal"
+      )
+        throw Error("unconfirmed_turn");
       await this.refresh();
     });
   }

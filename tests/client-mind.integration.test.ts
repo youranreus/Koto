@@ -165,3 +165,83 @@ it("adopts a primary created by another client before first send, stages only un
   expect(calls.mock.calls.filter((c) => c[0] === "mind.session.interrupt")).toHaveLength(1);
   expect(mind.snapshot().session?.status).toBe("idle");
 });
+it("does not post a late upload after invalidation or reuse another pairing", async () => {
+  const { open, create } = await setup();
+  const mind = create(),
+    hub = await open();
+  await mind.connect(hub);
+  await expect(mind.connect({ ...hub, deviceId: "different" })).rejects.toThrow("wrong_hub");
+  const upload = hub.uploadAttachment.bind(hub);
+  vi.spyOn(hub, "uploadAttachment").mockImplementationOnce(async (input) => {
+    const result = await upload(input);
+    mind.invalidateUploads();
+    mind.saveDraft("keep me");
+    return result;
+  });
+  const request = vi.spyOn(hub, "request");
+  mind.importBytes({
+    filename: "only.txt",
+    bytes: Buffer.from("only"),
+    mimeType: "text/plain",
+    source: "upload",
+  });
+  await expect(mind.send()).rejects.toThrow();
+  expect(request.mock.calls.some((c) => c[0] === "mind.session.send")).toBe(false);
+  const failed = mind.snapshot().failed;
+  if (!failed) throw Error("missing failure");
+  await mind.retry(failed.clientActionId);
+  expect(mind.snapshot().draft.text).toBe("keep me");
+  const message = mind.snapshot().messages[0];
+  expect(message?.text).toBe("请查看附加的文件。");
+  expect(message?.attachments).toEqual([
+    { filename: "only.txt", sizeBytes: 4, mimeType: "text/plain" },
+  ]);
+});
+it("requires explicit recovery of the matching unknown admission without touching the next draft", async () => {
+  const { create, open } = await setup();
+  const mind = create();
+  await mind.connect(await open());
+  mind.saveDraft("[TRIGGER_UNKNOWN]");
+  await mind.send();
+  await vi.waitFor(() => expect(mind.snapshot().session?.unknownTurn).toBeDefined(), {
+    timeout: 3000,
+  });
+  const turn = mind.snapshot().session?.unknownTurn;
+  if (!turn) throw Error("expected unknown");
+  mind.saveDraft("保留");
+  await expect(mind.send()).rejects.toThrow();
+  expect(mind.snapshot().draft.text).toBe("保留");
+  await expect(mind.resolveUnknown("stale", turn.executionGeneration)).rejects.toThrow();
+  await mind.resolveUnknown(turn.admissionId, turn.executionGeneration);
+  expect(mind.snapshot().session?.unknownTurn).toBeUndefined();
+  expect(mind.snapshot().draft.text).toBe("保留");
+  expect(mind.snapshot().messages.filter((m) => m.role === "user")).toHaveLength(1);
+});
+it("leaves legacy unknown results untouched until confirmed resend and checks late receipts before retry", async () => {
+  const { create, open } = await setup();
+  const mind = create();
+  const hub = await open();
+  await mind.connect(hub);
+  let legacy = true;
+  const request = hub.request.bind(hub);
+  const spy = vi.spyOn(hub, "request").mockImplementation(async (method, params, id) => {
+    if (method === "mind.session.receipt" && legacy) return await request("unsupported", params);
+    const result = await request(method, params, id);
+    if (method === "mind.session.send") throw Error("receipt lost");
+    return result;
+  });
+  mind.addReference({ uri: "koto://kanban/example" });
+  await expect(mind.send()).rejects.toThrow("receipt lost");
+  const old = mind.snapshot().pending;
+  if (!old) throw Error("expected pending");
+  await expect(mind.retry(old.clientActionId, true)).rejects.toThrow("unresolved_message");
+  await mind.reconcile();
+  expect(mind.snapshot().checked).toBe(true);
+  mind.saveDraft("new");
+  await expect(mind.retry(old.clientActionId)).rejects.toThrow("unresolved_message");
+  legacy = false;
+  await mind.retry(old.clientActionId, true);
+  expect(spy.mock.calls.filter((c) => c[0] === "mind.session.send")).toHaveLength(1);
+  expect(mind.snapshot().draft.text).toBe("new");
+  expect(mind.snapshot().pending).toBeUndefined();
+});
