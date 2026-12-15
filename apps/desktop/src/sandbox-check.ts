@@ -16,7 +16,8 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
       return [
         illegal,
         await window.koto.system({kind:"terminal",harness:"codex",action:"login"}).then(()=>false,()=>true),
-        Object.keys(window.koto).sort().join() === "complete,listen,local,onSystem,readStatus,system",
+        Object.keys(window.koto).sort().join() === "complete,files,listen,local,onSystem,readStatus,system",
+        await window.koto.files({kind:"read",targetKey:"test",scope:"0".repeat(64),sessionId:"test",path:"../private"}).then(()=>false,()=>true),
         await window.koto.complete({kind:"file",targetKey:"test",projectId:"test",query:"",cwd:"/"}).then(()=>false,()=>true),
         await window.koto.local({kind:"pick",path:"credentials"}).then(()=>false,()=>true),
         await window.koto.local({kind:"pair",targetKey:"test",token:"test"}).then(()=>false,()=>true),
@@ -29,7 +30,7 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
     })()`);
     if (
       !Array.isArray(result) ||
-      result.length !== 11 ||
+      result.length !== 12 ||
       !result.every((value) => value === true) ||
       !rejectedByMain()
     )

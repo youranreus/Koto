@@ -13,8 +13,10 @@ import {
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
+import type { FileRequest, FileResult } from "./file-access.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
+import { PreviewStore } from "./preview-store.ts";
 import type { DesktopProfile } from "./profile.ts";
 import { sessionDirectory } from "./session-directory.ts";
 import { parseDesktopLink } from "./system-routing.ts";
@@ -417,6 +419,53 @@ export class DesktopWorkspace {
       return { ...this.view(), error: "配对失败，请复制有效的客户端配对链接后重试" };
     } finally {
       this.pairing = false;
+    }
+  }
+  readonly previews = new PreviewStore();
+  private searchController?: AbortController;
+  async files(input: FileRequest): Promise<FileResult> {
+    const active = this.active;
+    const current = () => {
+      if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
+      const view = this.currentView();
+      return (
+        view.sessionId === input.sessionId &&
+        input.scope === view.workbench?.scope &&
+        !!view.connected
+      );
+    };
+    if (!current()) throw new StatusDenied();
+    try {
+      const client = active.workspaceFiles(input.sessionId);
+      if (input.kind === "list") {
+        const { entries } = await client.list(input.path);
+        if (!current()) throw new StatusDenied();
+        return { kind: "list", entries };
+      }
+      if (input.kind === "search") {
+        this.searchController?.abort();
+        const job = new AbortController();
+        this.searchController = job;
+        const result = await client.search(input.query, input.mode, job.signal);
+        if (!current() || job.signal.aborted || result.cancelled) throw new StatusDenied();
+        return { kind: "search", matches: result.matches, truncated: result.truncated };
+      }
+      const doc = await client.read(input.path, input.revision ? { revision: input.revision } : {});
+      if (!current()) throw new StatusDenied();
+      return {
+        kind: "read",
+        document: doc.kind === "text" ? doc : this.previews.publish(doc, current),
+      };
+    } catch (error) {
+      if (!current() || error instanceof StatusDenied) throw new StatusDenied();
+      const issue = error instanceof Error ? error.message : "";
+      const message =
+        issue === "unsupported_file" || issue === "invalid_preview"
+          ? "文件损坏或不支持预览。"
+          : input.kind === "read" && input.revision
+            ? "无法恢复原版本，请检查文件和权限后重新打开。"
+            : "无法读取，请检查文件是否存在以及访问权限。";
+      return { kind: "error", message };
     }
   }
   async complete(input: import("./access.ts").CompletionQuery) {

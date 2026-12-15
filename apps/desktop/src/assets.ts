@@ -13,7 +13,8 @@ const csp = [
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
-  "connect-src 'none'",
+  "connect-src koto-preview://document",
+  "img-src data: koto-preview://document",
 ].join("; ");
 
 export function allowsAsset(url: string, method: string) {

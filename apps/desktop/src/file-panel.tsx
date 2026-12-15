@@ -1,0 +1,393 @@
+import { Button, Icon, Input } from "@koto/design";
+import { useEffect, useEffectEvent, useState } from "react";
+import type { DesktopBridge } from "./access.ts";
+import type {
+  FileAction,
+  FileDocument,
+  FileLocation,
+  FileResult,
+  FileTarget,
+} from "./file-access.ts";
+import { FileIcon } from "./file-icon.tsx";
+import styles from "./file-panel.module.css";
+import { FileReaderPane } from "./file-reader.tsx";
+import type { FileTab } from "./layout.ts";
+import type { SystemIntent } from "./system-types.ts";
+
+export type BrowserState = { query: string; mode: "name" | "text"; expanded: string[] };
+export const newBrowser: BrowserState = { query: "", mode: "name", expanded: [] };
+export interface FilePanelProps {
+  target: FileTarget;
+  bridge: DesktopBridge;
+  remote: boolean;
+  browser: BrowserState;
+  setBrowser: (state: BrowserState) => void;
+  tab?: FileTab;
+  save: (tab: FileTab, throttle?: boolean) => void;
+  open: (location: FileLocation, pin: boolean) => void;
+  append: (text: string) => void;
+  report: (message: string) => void;
+  closeAll: () => void;
+}
+type Request = (action: FileAction) => Promise<FileResult>;
+const failure = "无法读取，请检查设备连接和工作目录。";
+
+function Directory({
+  path,
+  props,
+  request,
+}: {
+  path: string;
+  props: FilePanelProps;
+  request: Request;
+}) {
+  const [result, set] = useState<FileResult>();
+  const query = useEffectEvent(request);
+  useEffect(() => {
+    let valid = true;
+    query({ kind: "list", path }).then((r) => {
+      if (valid) set(r);
+    });
+    return () => {
+      valid = false;
+    };
+  }, [path]);
+  if (!result) return <small>正在读取目录…</small>;
+  if (result.kind !== "list")
+    return <span role="alert">{result.kind === "error" ? result.message : failure}</span>;
+  if (!result.entries.length) return <small>空目录</small>;
+  return (
+    <ul>
+      {result.entries.map((entry) => {
+        const child = path === "." ? entry.name : `${path}/${entry.name}`;
+        const expanded = entry.directory && props.browser.expanded.includes(child);
+        return (
+          <li key={child}>
+            <FileRow path={child} label={entry.name} directory={entry.directory} props={props} />
+            {expanded && <Directory path={child} props={props} request={request} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function link(path: string, line?: number, last?: number) {
+  const name = (path.split("/").at(-1) ?? path).replace(/[\\[\]]/g, "\\$&");
+  const suffix = line ? `#L${line}${last && last !== line ? `-L${last}` : ""}` : "";
+  const encoded = path
+    .split("/")
+    .map((p) => encodeURIComponent(p).replaceAll("(", "%28").replaceAll(")", "%29"))
+    .join("/");
+  return `[${name}${suffix}](${encoded}${suffix})`;
+}
+function FileRow({
+  path,
+  label,
+  directory = false,
+  line,
+  props,
+}: {
+  path: string;
+  label: string;
+  directory?: boolean;
+  line?: number | undefined;
+  props: FilePanelProps;
+}) {
+  const { browser } = props;
+  const expanded = browser.expanded.includes(path);
+  return (
+    <div className={styles.row}>
+      <Button
+        variant="quiet"
+        size="sm"
+        className={styles.label}
+        title={path}
+        aria-label={`打开 ${path}`}
+        {...(directory ? { "aria-expanded": expanded } : {})}
+        onClick={(event) => {
+          if (directory)
+            props.setBrowser({
+              ...browser,
+              expanded: expanded
+                ? browser.expanded.filter((i) => i !== path)
+                : [...browser.expanded, path],
+            });
+          else props.open({ path, line: line ?? 1 }, event.metaKey);
+        }}
+      >
+        {directory ? (
+          <Icon name={expanded ? "folder-open" : "folder"} size="sm" />
+        ) : (
+          <FileIcon path={path} />
+        )}
+        <span>{label}</span>
+      </Button>
+      <Button
+        variant="quiet"
+        size="sm"
+        aria-label={`引用 ${path}`}
+        title="加入草稿"
+        onClick={() => props.append(link(path, line))}
+      >
+        引用
+      </Button>
+    </div>
+  );
+}
+function Explorer({ props, request }: { props: FilePanelProps; request: Request }) {
+  const { query, mode } = props.browser;
+  const [search, set] = useState<{ query: string; mode: string; result: FileResult }>();
+  const load = useEffectEvent(request);
+  const [refresh, bump] = useState(0);
+  useEffect(() => {
+    if (!query.trim()) return;
+    let valid = true;
+    const timer = setTimeout(() => {
+      load({ kind: "search", query, mode }).then((result) => {
+        if (valid) set({ query, mode, result });
+      });
+    }, 160);
+    return () => {
+      valid = false;
+      clearTimeout(timer);
+    };
+  }, [query, mode]);
+  const result = search?.query === query && search.mode === mode ? search.result : undefined;
+  return (
+    <>
+      <div className={styles.bar}>
+        <Input
+          aria-label="搜索文件"
+          placeholder={mode === "name" ? "文件名或路径" : "搜索内容（区分大小写）"}
+          value={query}
+          maxLength={512}
+          onChange={(e) => props.setBrowser({ ...props.browser, query: e.target.value })}
+        />
+        <Button
+          size="sm"
+          variant="quiet"
+          aria-pressed={mode === "text"}
+          onClick={() =>
+            props.setBrowser({ ...props.browser, mode: mode === "text" ? "name" : "text" })
+          }
+        >
+          {mode === "name" ? "按路径" : "按内容"}
+        </Button>
+        <Button
+          size="sm"
+          variant="quiet"
+          onClick={() => {
+            if (query) props.setBrowser({ ...props.browser, query: "" });
+            else bump(refresh + 1);
+          }}
+        >
+          {query ? "清除" : "刷新"}
+        </Button>
+      </div>
+      <div className={styles.tree}>
+        {!query.trim() ? (
+          <Directory path="." props={props} request={request} key={refresh} />
+        ) : !result ? (
+          <p role="status">正在搜索…</p>
+        ) : result.kind !== "search" ? (
+          <p role="alert">{result.kind === "error" ? result.message : failure}</p>
+        ) : (
+          <>
+            {!result.matches.length && <p role="status">没有匹配的文件</p>}
+            {result.truncated && <p role="status">仅显示部分结果，请缩小搜索范围。</p>}
+            {result.matches.map((m) => (
+              <div key={JSON.stringify([m.path, m.line, m.lineByteOffset])}>
+                <FileRow props={props} path={m.path} label={m.path} line={m.line} />
+                {m.line && (
+                  <span className={styles.match}>
+                    {m.line} · {m.text}
+                    {m.partial && "…"}
+                  </span>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function DocumentView({
+  props,
+  tab,
+  location,
+  request,
+}: {
+  props: FilePanelProps;
+  tab: FileTab;
+  location: FileLocation;
+  request: Request;
+}) {
+  const { path } = location;
+  const [state, set] = useState<FileDocument | string>();
+  const [retry, setRetry] = useState(0);
+  const savePosition = useEffectEvent((revision: string) => {
+    const history = tab.history.map((item, i) => (i === tab.index ? { ...item, revision } : item));
+    props.save({ ...tab, history });
+  });
+  const load = useEffectEvent(request);
+  const original = useState(location.revision)[0];
+  useEffect(() => {
+    let valid = true;
+    load({ kind: "read", path, ...(!retry && original ? { revision: original } : {}) }).then(
+      (result) => {
+        if (!valid) return;
+        if (result.kind !== "read" || result.document.path !== path)
+          set(result.kind === "error" ? result.message : failure);
+        else {
+          set(result.document);
+          if (original !== result.document.revision) savePosition(result.document.revision);
+        }
+      },
+    );
+    return () => {
+      valid = false;
+    };
+  }, [original, path, retry]);
+  if (!state) return <p role="status">正在打开文件…</p>;
+  if (typeof state === "string")
+    return (
+      <p role="alert">
+        {state}
+        <Button
+          size="sm"
+          onClick={() => {
+            set(undefined);
+            setRetry(retry + 1);
+          }}
+        >
+          重新打开
+        </Button>
+      </p>
+    );
+  return (
+    <FileReaderPane
+      document={state}
+      line={location.line}
+      onLine={(line) => {
+        if (Number.isSafeInteger(line) && line > 0 && line !== location.line)
+          props.save(
+            {
+              ...tab,
+              history: tab.history.map((item, i) =>
+                i === tab.index ? { ...item, line, revision: state.revision } : item,
+              ),
+            },
+            true,
+          );
+      }}
+      onQuote={(first, last, text) => {
+        if (!text || first < 1 || last < first) return;
+        props.append(`${link(path, first, last)}\n${text.replace(/^/gm, "> ")}`);
+      }}
+    />
+  );
+}
+
+export function FilePanel(props: FilePanelProps) {
+  const { tab, target, bridge } = props;
+  const location = tab?.history[tab.index];
+  const [browse, setBrowse] = useState(false);
+  const request: Request = async (action) => {
+    try {
+      if (bridge.files) return await bridge.files({ ...target, ...action });
+    } catch {}
+    return { kind: "error", message: failure };
+  };
+  function external(editor: Extract<SystemIntent, { kind: "file" }>["editor"]) {
+    if (!location || !bridge.system) return;
+    void bridge
+      .system({
+        kind: "file",
+        targetKey: target.targetKey,
+        sessionId: target.sessionId,
+        path: location.path,
+        editor,
+      })
+      .then((r) => {
+        if (r.message) props.report(r.message);
+      })
+      .catch(() => props.report("无法打开文件，请检查权限。"));
+  }
+  return (
+    <div className={styles.panel}>
+      {tab && location && (
+        <div className={styles.bar}>
+          <Button variant="quiet" size="sm" onClick={() => setBrowse(!browse)}>
+            {browse ? "返回文件" : "浏览文件"}
+          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={!tab.index}
+            onClick={() => {
+              setBrowse(false);
+              props.save({ ...tab, index: tab.index - 1 });
+            }}
+          >
+            后退
+          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={tab.index === tab.history.length - 1}
+            onClick={() => {
+              setBrowse(false);
+              props.save({ ...tab, index: tab.index + 1 });
+            }}
+          >
+            前进
+          </Button>
+          <span className={styles.path} title={location.path}>
+            {location.path}
+          </span>
+          <Button variant="quiet" size="sm" onClick={() => props.append(link(location.path))}>
+            引用路径
+          </Button>
+          {!props.remote && (
+            <>
+              <Button variant="quiet" size="sm" onClick={() => external("finder")}>
+                Finder
+              </Button>
+              <Button variant="quiet" size="sm" onClick={() => external("vscode")}>
+                用 VS Code 打开
+              </Button>
+            </>
+          )}
+          <Button variant="quiet" size="sm" onClick={props.closeAll} aria-label="关闭全部文件">
+            关闭全部文件
+          </Button>
+        </div>
+      )}
+      {tab && location && !browse ? (
+        <div className={styles.reader}>
+          <DocumentView
+            key={JSON.stringify([tab.index, location.path])}
+            props={props}
+            tab={tab}
+            location={location}
+            request={request}
+          />
+        </div>
+      ) : (
+        <Explorer
+          props={{
+            ...props,
+            open: (next, pin) => {
+              setBrowse(false);
+              props.open(next, pin);
+            },
+          }}
+          request={request}
+        />
+      )}
+    </div>
+  );
+}

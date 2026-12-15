@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { flushSync } from "react-dom";
 import type { DesktopBridge, Intent, View } from "./access.ts";
+import type { FileLocation } from "./file-access.ts";
 import type { DesktopCommand, SystemEvent } from "./system-types.ts";
 
 type Run = (intent: Intent) => Promise<View | undefined>;
@@ -36,6 +37,16 @@ async function follow(view: View, route: Route, run: Run) {
 }
 
 export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: boolean, run: Run) {
+  const [pageRequest, requestPage] = useState<{
+    id: string;
+    scope: string;
+    location?: FileLocation;
+    pin?: boolean;
+  }>();
+  function openPage(id: string, location?: FileLocation, pin = false) {
+    if (!view.workbench || page || modal) return;
+    requestPage({ id, scope: view.workbench.scope, ...(location ? { location } : {}), pin });
+  }
   const [linkedSession, setLinkedSession] = useState<Extract<Route, { kind: "session" }>>();
   const [panel, setPanel] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -103,6 +114,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     return target;
   }
 
+  const filesReady = !!view.workbench;
   const ready = !!view.targetKey;
   const refresh = (page ? view.hubStatus === "connected" : view.connected) && !busy;
   function reload() {
@@ -142,6 +154,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         if (modal) return;
         if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
+        if (event.command === "files" && bridge.files) openPage("files");
         if (event.command === "refresh" && refresh) reload();
         if (event.command === "assistant" && paired) assistant();
         if (event.command === "kanban" && paired) page?.kind === "kanban" ? assistant() : board();
@@ -175,6 +188,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     if (!ready) return;
     const enabled: DesktopCommand[] = [];
     if (active) enabled.push("info");
+    if (active && filesReady && bridge.files) enabled.push("files");
     if (refresh) enabled.push("refresh");
     if (!busy) enabled.push("newSession", "search");
     if (paired && !busy) enabled.push("assistant", "kanban");
@@ -187,8 +201,11 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         ...(view.assistantName ? { assistantName: view.assistantName } : {}),
       })
       .catch(() => setMessage("无法更新菜单，请重新打开窗口。"));
-  }, [bridge, active, refresh, ready, modal, view.assistantName, busy, paired]);
+  }, [bridge, active, filesReady, refresh, ready, modal, view.assistantName, busy, paired]);
   return {
+    openPage,
+    pageRequest,
+    finishPage: () => requestPage(undefined),
     panel,
     page,
     follow: openSource,

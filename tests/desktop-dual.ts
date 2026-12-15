@@ -142,6 +142,14 @@ async function gateway(home: string) {
 async function setupMachine(home: string, hub: HubDaemon, label: "direct" | "other") {
   const repo = join(home, label, "project");
   mkdirSync(repo, { recursive: true });
+  writeFileSync(join(repo, "same.txt"), label);
+  writeFileSync(
+    join(repo, "image.png"),
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  );
   const baseDir = join(home, label === "direct" ? ".koto" : "remote-machine");
   const { machineId } = await enrollMachineWithHub({
     baseDir,

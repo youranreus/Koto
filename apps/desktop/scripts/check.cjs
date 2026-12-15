@@ -140,6 +140,7 @@ app.once("browser-window-created", (_event, window) => {
         }
         return {
           api:Object.keys(window.koto).sort(),
+          fileDenied:await window.koto.files({kind:"read",targetKey:"test",scope:"0".repeat(64),sessionId:"test",path:"../private"}).then(()=>false,()=>true),
           completionDenied:await window.koto.complete({kind:"file",targetKey:"test",projectId:"test",query:"",cwd:"/"}).then(()=>false,()=>true),
           localDenied:await window.koto.local({kind:"pick",path:"/etc"}).then(()=>false,()=>true),
           illegal:await window.koto.readStatus({path:"credentials"}).then(()=>false,()=>true),
@@ -152,8 +153,9 @@ app.once("browser-window-created", (_event, window) => {
         };
       })()`);
       assert.deepEqual(result, {
-        api: ["complete", "listen", "local", "onSystem", "readStatus", "system"],
+        api: ["complete", "files", "listen", "local", "onSystem", "readStatus", "system"],
         completionDenied: true,
+        fileDenied: true,
         illegal: true,
         localDenied: true,
         keys: ["automation", "browserCount", "disk", "service"],

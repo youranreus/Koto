@@ -31,8 +31,10 @@ import {
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
 import { pastedAttachment } from "./attachment-input.ts";
+import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { checkService } from "./managed.ts";
 import { readNativeStatus, runRegistrationProbe } from "./native.ts";
+import { previewUrl } from "./preview-store.ts";
 import { DesktopProfile } from "./profile.ts";
 import { checkSandbox } from "./sandbox-check.ts";
 import { systemChannel, systemEvent, systemIntent } from "./system-access.ts";
@@ -53,6 +55,10 @@ app.setPath("userData", sandboxRoot ?? join(app.getPath("appData"), "Koto Deskto
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([
   { scheme: "koto-app", privileges: { standard: true, secure: true } },
+  {
+    scheme: "koto-preview",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
 ]);
 
 let main: BrowserWindow | undefined;
@@ -294,8 +300,12 @@ function start() {
   desktop.setPermissionRequestHandler((_content, _permission, respond) => respond(false));
   desktop.setPermissionCheckHandler(() => false);
   desktop.on("will-download", (event) => event.preventDefault());
-  desktop.webRequest.onBeforeRequest(({ url, method }, reply) =>
-    reply({ cancel: !allowsAsset(url, method) }),
+  desktop.webRequest.onBeforeRequest(({ url, method, webContentsId }, reply) =>
+    reply({
+      cancel:
+        !allowsAsset(url, method) &&
+        !(method === "GET" && previewUrl(url) && main?.webContents.id === webContentsId),
+    }),
   );
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
@@ -309,6 +319,14 @@ function start() {
     }
     if (sandboxCheck || !main?.isFocused() || panels) throw new StatusDenied("拒绝访问");
     return tools.run(intent);
+  });
+  desktop.protocol.handle(
+    "koto-preview",
+    (request) => workspace?.previews.serve(request) ?? new Response(null, { status: 403 }),
+  );
+  ipcMain.handle(fileChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
+    return activeWorkspace().files(parseFileRequest(args));
   });
   ipcMain.handle(completionChannel, async (event, ...args: unknown[]) => {
     if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");

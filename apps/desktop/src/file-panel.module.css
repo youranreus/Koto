@@ -1,0 +1,84 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  font-size: var(--koto-font-size-sm);
+}
+.reader {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.bar,
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  min-width: 0;
+}
+.bar {
+  flex-wrap: wrap;
+  padding-block: var(--koto-spacing-xs);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+.bar input {
+  min-width: 0;
+  flex: 1;
+}
+.tree {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.tree ul {
+  padding-inline-start: var(--koto-spacing-lg);
+  margin: 0;
+  list-style: none;
+}
+.tree > ul {
+  padding: 0;
+}
+.row:hover {
+  background: var(--koto-bg-pane);
+}
+.label,
+.path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  flex: 1;
+}
+.label {
+  display: flex;
+  justify-content: flex-start;
+  gap: var(--koto-spacing-xs);
+}
+.label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.icon {
+  display: inline-flex;
+  flex: none;
+}
+.icon img:last-child,
+:global([data-theme="dark"]) .icon img:first-child {
+  display: none;
+}
+:global([data-theme="dark"]) .icon img:last-child {
+  display: block;
+}
+.match {
+  display: block;
+  color: var(--koto-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: var(--koto-spacing-lg);
+}

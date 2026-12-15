@@ -125,6 +125,7 @@ export interface FirstMessage {
   prompt: string;
 }
 export interface OnboardingProps {
+  referenceSink?: import("react").Ref<(text: string) => boolean>;
   onLink?: ((href: string) => void) | undefined;
   complete?: import("./access.ts").DesktopBridge["complete"];
   panel?: boolean;

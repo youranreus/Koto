@@ -80,12 +80,14 @@ function useLayout(view: View, bridge: DesktopBridge) {
 }
 
 export function Shell({
+  appendReference,
   view,
   bridge,
   status,
   children,
   commands,
 }: {
+  appendReference: (text: string) => void;
   commands: ReturnType<typeof useWorkspaceCommands>;
   view: View;
   bridge: DesktopBridge;
@@ -182,6 +184,9 @@ export function Shell({
               <Details view={view} />
             </Popover.Content>
           </Popover.Root>
+          {show && bridge.files && (
+            <Tool name="folder" label="浏览会话文件" onClick={() => commands.openPage("files")} />
+          )}
           <Tool
             name="panel-right"
             disabled={!show}
@@ -213,6 +218,14 @@ export function Shell({
                 <WorkspaceTabs
                   key={view.workbench?.scope}
                   layout={layout}
+                  commands={commands}
+                  bridge={bridge}
+                  view={view}
+                  appendReference={(text) => {
+                    if (right.mode === "maximized")
+                      change({ ...layout, right: { ...right, mode: "split" } });
+                    appendReference(text);
+                  }}
                   change={change}
                   pages={pages}
                 />

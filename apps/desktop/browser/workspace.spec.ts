@@ -667,3 +667,123 @@ test("long coding sessions keep the reading anchor while composing and prependin
   await expect(viewport.locator('[data-message-id="live"]')).toBeInViewport();
   await expect(page.locator("[data-lexical-editor]")).toHaveText("新草稿");
 });
+
+test("routes files through the session, keeps independent tab history and restores only pinned locations", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      const log: unknown[] = [];
+      const workbench = initial.workbench;
+      if (!workbench) throw Error();
+      const saved = sessionStorage.getItem("layout");
+      if (saved) workbench.layout = JSON.parse(saved);
+      Object.assign(window, {
+        log,
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: (handler: (e: unknown) => void) => {
+            const open = () => handler({ kind: "command", command: "files" });
+            window.addEventListener("file-menu", open);
+            return () => window.removeEventListener("file-menu", open);
+          },
+          local: async (intent: import("../src/access.ts").Intent) => {
+            if (intent.kind === "layout")
+              sessionStorage.setItem("layout", JSON.stringify(intent.layout));
+            return { ...initial, revision: ++initial.revision };
+          },
+          files: async (request: import("../src/file-access.ts").FileRequest) => {
+            log.push(request);
+            if (
+              request.scope !== workbench.scope ||
+              request.sessionId !== "session" ||
+              request.targetKey !== "desktop"
+            )
+              throw Error();
+            if (request.kind === "list")
+              return {
+                kind: "list",
+                entries:
+                  request.path === "."
+                    ? [
+                        { directory: true, name: "src" },
+                        { directory: false, name: "b.ts" },
+                      ]
+                    : [{ directory: false, name: "a.ts" }],
+              };
+            if (request.kind === "search") {
+              const match = request.query === "Change" && request.mode === "text";
+              return {
+                kind: "search",
+                matches: match ? [{ line: 402, path: "src/a.ts", text: "Change" }] : [],
+                truncated: match,
+              };
+            }
+            const text = `${"line\n".repeat(401)}Change\n${"end\n".repeat(500)}`;
+            return {
+              kind: "read",
+              document: {
+                kind: "text",
+                path: request.path,
+                text,
+                revision: "rev1",
+                byteLength: text.length,
+              },
+            };
+          },
+        },
+      });
+    },
+    {
+      ...view,
+      rows: [
+        {
+          kind: "assistant",
+          text: "[查看源码](/workspace/worktrees/sidebar/src/a.ts#L402)",
+          id: "message",
+        },
+      ],
+    },
+  );
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(button("浏览会话文件")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("file-menu")));
+  await button("打开 src").click();
+  await button("引用 src/a.ts").click();
+  await expect(page.locator("[data-lexical-editor]")).toContainText("[a.ts](src/a.ts)");
+  await button("按路径").click();
+  const search = page.getByRole("textbox", { name: "搜索文件" });
+  await search.fill("change");
+  await expect(page.getByText("没有匹配的文件")).toBeVisible();
+  await search.fill("Change");
+  await expect(page.getByText("仅显示部分结果，请缩小搜索范围。")).toBeVisible();
+  await button("打开 src/a.ts").click({ modifiers: ["Meta"] });
+  await expect(button("Finder")).toHaveCount(0);
+  await button("浏览文件").click();
+  await button("清除").click();
+  await button("打开 b.ts").click();
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveText(["b.ts"]);
+  await button("后退").click();
+  await expect(tabs).toHaveText(["a.ts"]);
+  await button("前进").click();
+  await expect(tabs).toHaveText(["b.ts"]);
+  await button("查看源码").click();
+  await expect(tabs).toHaveText(["b.ts", "a.ts"]);
+  await button("固定页签").click();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("layout")))
+    .toContain('"line":402');
+  await page.reload();
+  await expect(tabs).toHaveText(["b.ts", "a.ts"]);
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "log")))
+    .toContainEqual(expect.objectContaining({ path: "src/a.ts", revision: "rev1" }));
+  await button("打开项目信息").click({ modifiers: ["Meta"] });
+  await page.getByRole("tab", { name: "a.ts" }).click();
+  await button("关闭全部文件").click();
+  await expect(tabs).toHaveText(["项目"]);
+});

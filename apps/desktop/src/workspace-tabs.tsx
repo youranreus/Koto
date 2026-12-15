@@ -1,7 +1,13 @@
 import { Button, Icon, type IconName, Tabs } from "@koto/design";
-import { type ReactNode, useState } from "react";
-import type { WorkspaceLayout } from "./layout.ts";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import type { DesktopBridge, View } from "./access.ts";
+import type { FileLocation } from "./file-access.ts";
+import { FileIcon } from "./file-icon.tsx";
+import { FilePanel, newBrowser } from "./file-panel.tsx";
+import { closedFiles, navigate, pinnedMetadata } from "./file-tabs.ts";
+import type { FileTab, WorkspaceLayout } from "./layout.ts";
 import styles from "./shell.module.css";
+import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
 export function Tool({
   name,
@@ -37,16 +43,107 @@ export interface WorkspacePage {
 export function WorkspaceTabs({
   layout,
   change,
-  pages,
+  pages: staticPages,
+  view,
+  bridge,
+  commands,
+  appendReference,
 }: {
+  view: View;
+  bridge: DesktopBridge;
+  commands: ReturnType<typeof useWorkspaceCommands>;
+  appendReference: (text: string) => void;
   layout: WorkspaceLayout;
-  change: (next: WorkspaceLayout) => void;
+  change: (next: WorkspaceLayout, resize?: boolean) => void;
   pages: readonly WorkspacePage[];
 }) {
   const { pinned, selected } = layout;
   const [preview, setPreview] = useState<string | null>(null);
   const openPreview = preview && !pinned.includes(preview) ? preview : null;
-  const active = openPreview ?? selected ?? pinned[0] ?? pages[0]?.id;
+  const active = openPreview ?? selected ?? pinned[0] ?? staticPages[0]?.id;
+  const [temporary, setTemporary] = useState<FileTab>();
+  const [browser, setBrowser] = useState(newBrowser);
+  const files = layout.files ?? [];
+  const right =
+    layout.right.mode === "collapsed" ? { ...layout.right, mode: "split" as const } : layout.right;
+  const getTab = (id: string | undefined) =>
+    files.find((file) => file.id === id) ?? (temporary?.id === id ? temporary : undefined);
+  function save(tab: FileTab, throttle = false) {
+    if (pinned.includes(tab.id)) change(pinnedMetadata(layout, tab), throttle);
+    else setTemporary(tab);
+  }
+  function open(location: FileLocation, keep: boolean, from?: FileTab) {
+    const existing = files.find((f) => f.history[f.index]?.path === location.path);
+    const tab = navigate(existing ?? (keep ? undefined : from), location);
+    if (existing || keep || pinned.includes(tab.id)) {
+      const next = pinned.includes(tab.id) ? pinned : [...pinned, tab.id];
+      setPreview(null);
+      change(pinnedMetadata({ ...layout, right, pinned: next, selected: tab.id }, tab));
+    } else {
+      setTemporary(tab);
+      setPreview(tab.id);
+      if (right !== layout.right) change({ ...layout, right });
+    }
+  }
+  const apply = useEffectEvent(() => {
+    const command = commands.pageRequest;
+    if (!command) return;
+    if (command.scope === view.workbench?.scope) {
+      if (command.location) open(command.location, !!command.pin);
+      else if (command.pin || pinned.includes(command.id)) {
+        setPreview(null);
+        change({
+          ...layout,
+          right,
+          pinned: pinned.includes(command.id) ? pinned : [...pinned, command.id],
+          selected: command.id,
+        });
+      } else {
+        setPreview(command.id);
+        if (right !== layout.right) change({ ...layout, right });
+      }
+    }
+    commands.finishPage();
+  });
+  useEffect(() => {
+    if (commands.pageRequest) apply();
+  }, [commands.pageRequest]);
+  const pages = [...staticPages];
+  if (view.sessionId && view.targetKey && view.workbench && bridge.files) {
+    const target = {
+      sessionId: view.sessionId,
+      targetKey: view.targetKey,
+      scope: view.workbench.scope,
+    };
+    const panel = (tab?: FileTab) => (
+      <FilePanel
+        {...(tab && { tab })}
+        target={target}
+        bridge={bridge}
+        remote={view.remote !== false}
+        browser={browser}
+        setBrowser={setBrowser}
+        save={save}
+        open={(location, pin) => open(location, pin, tab)}
+        append={appendReference}
+        report={commands.report}
+        closeAll={() => {
+          setPreview(null);
+          setTemporary(undefined);
+          change(closedFiles(layout));
+        }}
+      />
+    );
+    pages.push({ id: "files", title: "文件", content: panel() });
+    for (const tab of [
+      ...files,
+      ...(temporary && openPreview === temporary.id ? [temporary] : []),
+    ]) {
+      const path = tab.history[tab.index]?.path;
+      if (path)
+        pages.push({ id: tab.id, title: path.split("/").at(-1) ?? path, content: panel(tab) });
+    }
+  }
   if (!active) return null;
   const ids = pinned.includes(active) ? pinned : [...pinned, active];
   const index = pinned.indexOf(active);
@@ -63,19 +160,22 @@ export function WorkspaceTabs({
   function pin(id: string) {
     if (pinned.includes(id)) return;
     setPreview(null);
-    change({ ...layout, pinned: [...pinned, id], selected: id });
+    change(pinnedMetadata({ ...layout, pinned: [...pinned, id], selected: id }, getTab(id)));
   }
   function close(id: string, keepPreview = false) {
     setPreview(keepPreview ? id : null);
+    if (keepPreview) setTemporary(getTab(id));
     const next = pinned.filter((item) => item !== id);
     const nextSelected =
       id === selected ? (next[Math.min(next.length - 1, pinned.indexOf(id))] ?? null) : selected;
-    change({
-      ...layout,
-      pinned: next,
-      selected: nextSelected,
-      right: !next.length && !keepPreview ? { ...layout.right, mode: "collapsed" } : layout.right,
-    });
+    change(
+      pinnedMetadata({
+        ...layout,
+        pinned: next,
+        selected: nextSelected,
+        right: !next.length && !keepPreview ? { ...layout.right, mode: "collapsed" } : layout.right,
+      }),
+    );
   }
   function move(from: number, to: number) {
     if (from < 0 || to < 0 || to >= pinned.length) return;
@@ -111,6 +211,9 @@ export function WorkspaceTabs({
               }}
             >
               {pinned.includes(id) && <Icon name="pin" size="xs" />}
+              {id.startsWith("file:") && (
+                <FileIcon path={pages.find((p) => p.id === id)?.title ?? ""} />
+              )}
               {pages.find((page) => page.id === id)?.title ?? "暂不可用"}
             </Tabs.Trigger>
           ))}
@@ -134,13 +237,13 @@ export function WorkspaceTabs({
       </div>
       <div className={styles.tools}>
         {pages
-          .filter((page) => !pinned.includes(page.id))
+          .filter((page) => !pinned.includes(page.id) && !page.id.startsWith("file:"))
           .map((page) => (
             <Button
               key={page.id}
               size="sm"
               variant="quiet"
-              aria-label={`打开${page.title}信息`}
+              aria-label={page.id === "files" ? "打开文件树" : `打开${page.title}信息`}
               onClick={(event) =>
                 event.metaKey && !pinned.includes(page.id) ? pin(page.id) : select(page.id)
               }

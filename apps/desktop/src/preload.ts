@@ -11,6 +11,7 @@ import {
   updatesChannel,
   type View,
 } from "./access.ts";
+import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.ts";
 import type { SystemEvent } from "./system-types.ts";
 
@@ -105,6 +106,7 @@ window.addEventListener(
   true,
 );
 contextBridge.exposeInMainWorld("koto", {
+  files: async (...args: unknown[]) => ipcRenderer.invoke(fileChannel, parseFileRequest(args)),
   complete: async (...args: unknown[]) =>
     ipcRenderer.invoke(completionChannel, parseCompletion(args)),
   local: async (...args: unknown[]) => {

@@ -160,10 +160,16 @@ function sourceMarks(skills: readonly string[]) {
   }
   return visit;
 }
+// File destinations are inert buttons. The workspace checks the decoded path
+// against the active checkout before requesting anything from its owner.
+function documentPath(href: string) {
+  const relative = href.replace(/^(?:file:\/\/)?\/(?!\/)|^koto-session-file:\/(?!\/)/, "");
+  return workspacePath(relative.replace(/:\d+$/, "")) ? href : undefined;
+}
 const components: Components = {
   a: function RoutedLink({ href, children, node, ...props }) {
     const { onLink } = useContext(Actions);
-    const path = href && workspacePath(href);
+    const path = href && documentPath(href);
     return href && onLink ? (
       <button
         data-md-start={node?.position?.start.offset}
@@ -227,7 +233,7 @@ export const Markdown = memo(function Markdown({
           remarkPlugins={plugins}
           rehypePlugins={[[sourceMarks, actions.skillNames ?? []]]}
           urlTransform={(href) =>
-            /^(https?:\/\/|koto:\/\/)/i.test(href) ? href : (workspacePath(href) ?? "")
+            /^(https?:\/\/|koto:\/\/)/i.test(href) ? href : (documentPath(href) ?? "")
           }
         >
           {text}

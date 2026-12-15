@@ -56,7 +56,7 @@ describe("read-only desktop resources", () => {
     expect(page.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(page.headers.get("Content-Type")).toContain("text/html");
     const csp = page.headers.get("Content-Security-Policy");
-    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("connect-src koto-preview://document");
     expect(csp).toContain("script-src 'self'");
     expect(csp).not.toMatch(/unsafe-|https?:|file:/);
   });

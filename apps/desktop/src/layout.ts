@@ -1,3 +1,42 @@
+import { type FileLocation, workspacePath } from "./file-access.ts";
+
+export interface FileTab {
+  id: string;
+  history: readonly FileLocation[];
+  index: number;
+}
+function validFileTabs(state: WorkspaceLayout) {
+  const files = state.files;
+  if (!files) return !("files" in state);
+  return (
+    Array.isArray(files) &&
+    files.length <= state.pinned.length &&
+    new Set(files.map((f) => f.id)).size === files.length &&
+    files.every(
+      (tab) =>
+        Object.keys(tab).length === 3 &&
+        state.pinned.includes(tab.id) &&
+        tab.id.startsWith("file:") &&
+        Array.isArray(tab.history) &&
+        tab.history.length <= 64 &&
+        Number.isInteger(tab.index) &&
+        tab.index >= 0 &&
+        tab.index < tab.history.length &&
+        tab.history.every(
+          (location: FileLocation) =>
+            workspacePath(location.path) &&
+            Number.isSafeInteger(location.line) &&
+            location.line > 0 &&
+            ("revision" in location
+              ? Object.keys(location).length === 3 &&
+                typeof location.revision === "string" &&
+                location.revision.length > 0 &&
+                location.revision.length <= 512
+              : Object.keys(location).length === 2),
+        ),
+    )
+  );
+}
 interface StoredPane {
   size: number;
   mode: "split" | "collapsed" | "maximized";
@@ -8,6 +47,7 @@ export interface WorkspaceLayout {
   right: StoredPane;
   pinned: readonly string[];
   selected: string | null;
+  files?: readonly FileTab[];
 }
 
 export function defaultLayout(): WorkspaceLayout {
@@ -30,13 +70,13 @@ function pane(value: StoredPane) {
   );
 }
 
-// Only tab identities are durable. File versions, authorization and contents
+// Persist location metadata, never contents. Authorization and version validity
 // cannot be inferred from a saved tab and are rechecked by the owning page.
 export function parseLayout(value: unknown): WorkspaceLayout {
   const state = value as WorkspaceLayout;
   if (
     !state ||
-    Object.keys(state).length !== 4 ||
+    Object.keys(state).length !== ("files" in state ? 5 : 4) ||
     !pane(state.sidebar) ||
     state.sidebar.mode === "maximized" ||
     !pane(state.right) ||
@@ -46,6 +86,7 @@ export function parseLayout(value: unknown): WorkspaceLayout {
     !Array.from(state.pinned).every(
       (id) => typeof id === "string" && !!id.trim() && id.length <= 4096 && !id.includes("\0"),
     ) ||
+    !validFileTabs(state) ||
     !(state.selected === null || state.pinned.includes(state.selected))
   )
     throw Error("invalid_layout");

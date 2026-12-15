@@ -5,7 +5,7 @@ import {
   Transcript as ReadingLane,
   TextArea,
 } from "@koto/design";
-import { useEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useState } from "react";
 import styles from "./onboarding.module.css";
 import {
   decisionLabels,
@@ -137,6 +137,19 @@ export function Onboarding(props: OnboardingProps) {
       ...(pastedTexts?.length ? { pastedTexts } : {}),
     });
   };
+  useImperativeHandle(props.referenceSink, () => (text) => {
+    if (
+      !sessionId ||
+      sessionId !== view.sessionId ||
+      !project ||
+      !view.connected ||
+      !props.onDraft ||
+      busy
+    )
+      return false;
+    update({ ...draft, prompt: draft?.prompt ? `${draft.prompt}\n${text}` : text });
+    return true;
+  });
   const hasSession = Boolean(
     view.failed?.created || view.session || view.pending || view.detail !== "idle",
   );

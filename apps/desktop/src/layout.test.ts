@@ -60,3 +60,24 @@ test("restores pinned tabs and split sizes only for the verified session, machin
     expect(() => parseIntent({ ...request, layout: { ...layout, ...change } })).toThrow();
   }
 });
+
+test("retains reading positions and revisions for pinned files but not previews, content or foreign paths", () => {
+  const item = { path: "src/index.ts", revision: "version-a", line: 428 };
+  const tab = { id: "file:one", history: [item], index: 0 };
+  const layout = {
+    ...defaultLayout(),
+    pinned: [tab.id, "terminal:1"],
+    selected: tab.id,
+    files: [tab],
+  };
+  const save = (candidate: unknown) =>
+    parseIntent({ kind: "layout", targetKey: "m", scope: "a".repeat(64), layout: candidate });
+  expect(save(layout)).toMatchObject({ layout });
+  for (const change of [
+    { id: "preview" },
+    { index: 2 },
+    { history: [{ ...item, path: "../outside" }] },
+    { history: [{ ...item, text: "secret" }] },
+  ])
+    expect(() => save({ ...layout, files: [{ ...tab, ...change }] })).toThrow();
+});

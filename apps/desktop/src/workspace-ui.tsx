@@ -5,6 +5,7 @@ import type { CollaborationIntent } from "./assistant-actions.ts";
 import { AssistantSurface, resolveSource, sourceOptions } from "./assistant-surface.tsx";
 import { Devices } from "./devices.tsx";
 import { DispatchPanel, HandoffPanel } from "./dispatch-panel.tsx";
+import { fileLocation } from "./file-access.ts";
 import { Onboarding } from "./onboarding.tsx";
 import { SessionNavigation } from "./session-navigation.tsx";
 import { Shell } from "./shell.tsx";
@@ -118,19 +119,34 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
     if (result.assistantError) throw Error(result.assistantError);
   }
   const commands = useWorkspaceCommands(bridge, view, busy, run);
+  const appendFile = useRef<((text: string) => boolean) | null>(null);
   const linkContext = useRef({ commands, view });
   useLayoutEffect(() => {
     linkContext.current = { commands, view };
   });
+  const fileScope = view.workbench?.scope;
   const openLink = useCallback(
     (url: string) => {
       const { commands, view } = linkContext.current;
-      if (view.targetKey !== targetKey) return;
+      if (view.targetKey !== targetKey || view.workbench?.scope !== fileScope) return;
       if (/^koto:\/\//i.test(url)) {
         const source = resolveSource(sourceOptions(view, commands), url);
         if (source) source.open();
         else commands.report("来源已失效或尚未同步，请刷新后重试。");
         return;
+      }
+      if (
+        !commands.page &&
+        bridge.files &&
+        view.session &&
+        view.workbench &&
+        !/^https?:/i.test(url)
+      ) {
+        const location = fileLocation(url, view.session.cwd);
+        if (location) {
+          commands.openPage("files", location);
+          return;
+        }
       }
       if (!targetKey || !bridge.system || !/^https?:\/\//i.test(url)) {
         commands.report("无法打开此链接，请检查地址。");
@@ -148,7 +164,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
         })
         .catch(() => commands.report("无法打开此链接，请检查地址。"));
     },
-    [bridge, targetKey],
+    [bridge, targetKey, fileScope],
   );
   const dispatch = view.assistant && {
     targetKey,
@@ -161,6 +177,9 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   if (!targetKey) return view.error ? <p role="alert">{view.error}</p> : <p>正在打开工作台…</p>;
   return (
     <Shell
+      appendReference={(text) => {
+        if (!appendFile.current?.(text)) commands.report("无法加入草稿，请先回到原会话。");
+      }}
       commands={commands}
       view={view}
       bridge={bridge}
@@ -208,6 +227,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
             />
           )}
           <Onboarding
+            referenceSink={appendFile}
             onLink={openLink}
             panel={commands.panel}
             complete={bridge.complete}

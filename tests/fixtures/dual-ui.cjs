@@ -160,6 +160,32 @@ async function check(content) {
       return !view.pending && !view.turnActive && !view.composer;
     });
   }
+  async function document(label, stale) {
+    const view = await read();
+    const target = {
+      targetKey: view.targetKey,
+      scope: view.workbench.scope,
+      sessionId: view.sessionId,
+    };
+    const get = (path, fields = target) =>
+      js(`window.koto.files(${JSON.stringify({ ...fields, kind: "read", path })})`);
+    if (stale) await assert.rejects(get("same.txt", stale));
+    await assert.rejects(get("../same.txt"));
+    const file = await get("same.txt");
+    assert.equal(file.document.text, label);
+    assert.equal((await get("absent.txt")).kind, "error");
+    const image = await get("image.png");
+    assert.ok(!image.document.base64);
+    assert.ok(image.document.url.startsWith("koto-preview://document/"));
+    const sample = await js(
+      `fetch(${JSON.stringify(image.document.url)}).then(async r=>[r.headers.get("content-type"),(await r.arrayBuffer()).byteLength])`,
+    );
+    assert.deepEqual(sample, [
+      "image/png",
+      fs.statSync(join(home, label, "project", "image.png")).size,
+    ]);
+    return target;
+  }
   async function signal(name) {
     fs.writeFileSync(join(home, name), "");
     await until(name, () => fs.existsSync(join(home, `${name}-done`)));
@@ -298,8 +324,10 @@ async function check(content) {
     assert.equal(machines.filter((m) => m.local).length, 1);
     assert.equal(machines.find((m) => m.local).machineId, direct);
     await send("direct", "alpha", true);
+    const target = await document("direct");
     await switchTo(other);
     await restored("");
+    await document("other", target);
     await signal("offline");
     await until("disconnect", async () => !(await read()).connected);
     await tryBlocked(other, "offline");

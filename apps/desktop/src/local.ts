@@ -481,6 +481,9 @@ export class LocalDesktop {
     };
     this.publish(this.view());
   }
+  workspaceFiles(sessionId: string) {
+    return this.client.workspaceFiles(sessionId);
+  }
   async complete(input: import("./access.ts").CompletionQuery) {
     const tool = this.catalog.find((h) => h.harnessId === input.harnessId && h.enabled);
     if (input.kind !== "file" && !tool) return [];

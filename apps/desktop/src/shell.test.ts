@@ -212,3 +212,54 @@ it("enables the assistant and board commands only for a paired scope and opens t
   expect(document.body.textContent).toContain("任务看板");
   assistant.close();
 });
+
+it("opens files via the enabled shortcut and restores a pinned file without saving a preview", async () => {
+  const files = vi.fn(
+    async (
+      input: import("./file-access.ts").FileRequest,
+    ): Promise<import("./file-access.ts").FileResult> => {
+      if (input.kind === "list")
+        return { kind: "list", entries: [{ name: "note.md", directory: false }] };
+      return {
+        kind: "read",
+        document: { path: "note.md", kind: "text", byteLength: 1, text: "x", revision: "first" },
+      };
+    },
+  );
+  const bridge: DesktopBridge = {
+    files,
+    readStatus: vi.fn(),
+    listen: () => () => {},
+    onSystem(fn) {
+      dispatch = fn;
+      return () => {};
+    },
+    local: async (input) => {
+      calls.push(input);
+      return view;
+    },
+    system: async (input) => {
+      system.push(input);
+      return {};
+    },
+  };
+  await act(async () => root.render(createElement(Workspace, { bridge })));
+  expect(system.at(-1)).toMatchObject({ enabled: expect.arrayContaining(["files"]) });
+  await act(async () => dispatch({ kind: "command", command: "files" }));
+  await click("打开 note.md");
+  expect(files).toHaveBeenCalledWith({
+    kind: "read",
+    targetKey: "machine",
+    sessionId: "s",
+    scope: "a".repeat(64),
+    path: "note.md",
+  });
+  expect(JSON.stringify(calls)).not.toContain("note.md");
+  await click("固定页签");
+  expect(calls.at(-1)).toMatchObject({
+    kind: "layout",
+    layout: { files: [{ history: [{ path: "note.md", line: 1, revision: "first" }] }] },
+  });
+  await click("关闭全部文件");
+  expect(calls.at(-1)).toMatchObject({ kind: "layout", layout: { pinned: [] } });
+});
