@@ -203,6 +203,11 @@ export function ServiceSettings({ bridge, view, busy, run, setup }: LocalProps) 
           </Button>
         )}
       </div>
+      {report?.installationPath && (
+        <p>
+          安装位置 · <bdi>{report.installationPath}</bdi>
+        </p>
+      )}
       {pending ? (
         <p role="status">{waiting ? "正在等待服务停止…" : "正在检查…"}</p>
       ) : (

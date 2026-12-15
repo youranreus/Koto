@@ -39,6 +39,7 @@ function fixture() {
   }
   const host = {
     home,
+    executable: "/tmp/隔离/KotoMac.app/Contents/MacOS/KotoMac",
     payload,
     prepareReset: vi.fn(() => {}),
     current: vi.fn(() => true),
@@ -182,8 +183,12 @@ test("inspection reveals approval, wrong installation and missing or redirected 
   const { host, target } = fixture();
   host.status.mockReturnValue("requiresApproval");
   expect((await manageSettings("inspect", host)).message).toContain("批准");
+  expect((await manageSettings("inspect", host)).installationPath).toBe("/tmp/隔离/KotoMac.app");
   host.installation.mockReturnValueOnce("wrong-install");
-  expect((await manageSettings("inspect", host)).message).toContain("应用程序");
+  expect(await manageSettings("inspect", host)).toMatchObject({
+    message: expect.stringContaining("应用程序"),
+    installationPath: "/tmp/隔离/KotoMac.app",
+  });
   rmSync(target);
   expect((await manageSettings("inspect", host)).message).toContain("组件");
   symlinkSync(join(host.payload, "bin/node"), target);

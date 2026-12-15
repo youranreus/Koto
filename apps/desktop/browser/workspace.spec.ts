@@ -1542,6 +1542,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
               if (input.action === "cancelDrain") stop();
               return {
                 service: {
+                  installationPath: "/tmp/隔离/KotoMac.app",
                   link: "absent",
                   message: input.action === "disable" ? "已取消停止" : "服务正在运行",
                   ok: input.action === "inspect",
@@ -1575,6 +1576,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
   await dialog.getByRole("radio", { name: "仅远程" }).click();
   await expect(dialog.getByRole("button", { name: "保存方式" })).toBeVisible();
   await click("还原");
+  await expect(dialog).toContainText("安装位置 · /tmp/隔离/KotoMac.app");
   await click("关闭服务");
   await click("取消等待");
   await expect(dialog).toContainText("已取消停止");
