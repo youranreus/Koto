@@ -76,15 +76,14 @@ function Source({
     });
     jump(view, initial.current);
     const shortcut = (event: KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() === "f" &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.isComposing
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        search.current?.select();
-      }
+      if (!(event.metaKey || event.ctrlKey) || event.isComposing || event.altKey || event.shiftKey)
+        return;
+      const key = event.key.toLowerCase();
+      if (key !== "a" && key !== "f") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === "a") view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+      else search.current?.select();
     };
     view.dom.addEventListener("keydown", shortcut);
     let timer = 0;

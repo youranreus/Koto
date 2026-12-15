@@ -2,6 +2,17 @@ import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 import { samplePdf } from "./sample-pdf.ts";
 
+let files: { outputFiles: { path: string; text: string }[] };
+test.beforeAll(async () => {
+  files = await build({
+    entryPoints: ["browser/file-reader.fixture.tsx"],
+    bundle: true,
+    platform: "browser",
+    outdir: "fixture",
+    write: false,
+  });
+});
+
 test.beforeEach(async ({ page }, info) => {
   const sample = info.title.split(" ")[0];
   await page.route("**/*", (route) => {
@@ -25,14 +36,6 @@ test.beforeEach(async ({ page }, info) => {
     },
     { data: samplePdf(), type: sample === "broken" ? "text/html" : "application/pdf" },
   );
-  const files = await build({
-    entryPoints: ["browser/file-reader.fixture.tsx"],
-    bundle: true,
-    platform: "browser",
-    outdir: "fixture",
-    write: false,
-  });
-
   for (const file of files.outputFiles)
     if (file.path.endsWith(".css")) await page.addStyleTag({ content: file.text });
     else await page.addScriptTag({ content: file.text });
@@ -118,4 +121,26 @@ test("entities keep the SVG in text mode", async ({ page }) => {
   await page.getByRole("button", { name: "预览" }).click();
   await expect(page.getByRole("alert")).toContainText("无法预览");
   await expect(page.getByRole("img")).toHaveCount(0);
+});
+test("large selection copies the entire raw text through off-screen viewport gaps", async ({
+  page,
+}) => {
+  const code = page.getByLabel("只读源码");
+  await code.focus();
+  await code.press("Meta+a");
+  const result = await code.evaluate((el) => {
+    const data = new DataTransfer();
+    el.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    const text = data.getData("text/plain");
+    return {
+      length: text.length,
+      first: text.startsWith(`${"a".repeat(70000)}前端\n`),
+      last: text.endsWith("尾部内容"),
+    };
+  });
+  expect(result).toEqual({ length: 70000 + 2 + 1 + 12 * 210000 + 1 + 4, first: true, last: true });
+  await code.press("Meta+f");
+  await expect(page.getByLabel("在文件中查找")).toBeFocused();
 });
