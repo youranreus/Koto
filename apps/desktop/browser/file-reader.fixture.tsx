@@ -29,6 +29,16 @@ function ReaderFixture() {
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" onload="alert(1)"><script>alert(1)</script><image href="https://example.invalid/img"/><foreignObject/><path fill="red" d="M 0 0 L 10 0 L 10 10 Z" stroke="url(https://example.invalid/paint)" /></svg>';
       return { kind: "text", path: "vector.svg", revision: "5", byteLength: text.length, text };
     }
+    if (sample === "book") {
+      const text = `# 首节\n\n${Array.from({ length: 1200 }, (_, i) => `## 小节 ${i}\n\n${"内容 ".repeat(620)}\n\n`).join("")}# 末节`;
+      return {
+        kind: "text",
+        path: "book.md",
+        text,
+        revision: "book",
+        byteLength: new TextEncoder().encode(text).length,
+      };
+    }
     if (sample === "large") {
       const text = `${"a".repeat(70000)}前端\n${"1234567890  ".repeat(210000)}\n尾部内容`;
       return { kind: "text", path: "example.txt", revision: "2", byteLength: text.length, text };

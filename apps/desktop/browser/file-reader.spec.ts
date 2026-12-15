@@ -144,3 +144,15 @@ test("large selection copies the entire raw text through off-screen viewport gap
   await code.press("Meta+f");
   await expect(page.getByLabel("在文件中查找")).toBeFocused();
 });
+test("book previews mount only nearby Markdown blocks while keeping the end reachable", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "预览" }).click();
+  const article = page.locator("article");
+  await expect(article.getByRole("heading", { name: "首节" })).toBeVisible();
+  expect(await article.getByRole("heading").count()).toBeLessThan(80);
+  await article.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(article.getByRole("heading", { name: "末节" })).toBeVisible();
+});

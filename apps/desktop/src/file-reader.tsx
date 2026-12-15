@@ -1,9 +1,10 @@
 import { StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { Button, Input, Markdown } from "@koto/design";
+import { Button, Input } from "@koto/design";
 import { useLayoutEffect, useRef, useState } from "react";
 import { BinaryReader } from "./binary-reader.tsx";
 import styles from "./file-reader.module.css";
+import { MarkdownWindow } from "./markdown-window.tsx";
 import { createSourceView } from "./source-view.ts";
 import { StaticVector } from "./static-vector.tsx";
 export type FileReaderProps = {
@@ -163,7 +164,7 @@ function Source({
       <div className={styles.host} hidden={preview} ref={host} />
       {preview && (
         <article className={styles.preview}>
-          {vector ? <StaticVector text={text} /> : <Markdown text={text} />}
+          {vector ? <StaticVector text={text} /> : <MarkdownWindow text={text} />}
         </article>
       )}
     </div>
