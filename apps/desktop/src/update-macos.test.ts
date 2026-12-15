@@ -54,3 +54,18 @@ test("a persisted interruption never supplies executable paths to recovery", asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+test("an interrupted update retains the last service or exchange checkpoint", async () => {
+  const { updateReceipt } = await import("./update-macos.ts");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "update-")));
+  try {
+    const marker = {
+      backup: ".koto-update-Aabc58",
+      version: "1.0.1",
+      phase: "stopRequested" as const,
+    };
+    updateReceipt(root).save(marker);
+    expect(updateReceipt(root).load()).toEqual(marker);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

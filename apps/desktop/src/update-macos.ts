@@ -181,22 +181,33 @@ async function inspect(path: string, notarized: Set<string>): Promise<Release> {
   return { version, payload, seal };
 }
 
+const phases = [
+  "approved",
+  "stopRequested",
+  "exited",
+  "unregistering",
+  "unregistered",
+  "exchanging",
+  "exchanged",
+  "rollingBack",
+  "rolledBack",
+  "restarting",
+] as const;
+export type UpdatePhase = (typeof phases)[number];
+type Marker = { backup: string; version: string; phase?: UpdatePhase };
 // This is a display-only recovery hint. Never load, move or execute a path from it.
 export function updateReceipt(directory: string) {
-  return new PrivateJsonFile<{ backup: string; version: string } | null>(
-    directory,
-    "update.json",
-    (value) => {
-      if (value === null) return null;
-      const { backup, version } = value as { backup: string; version: string };
-      if (
-        typeof backup !== "string" ||
-        !/^\.koto-update-[a-zA-Z0-9]{6}$/.test(backup) ||
-        typeof version !== "string" ||
-        !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)
-      )
-        throw Error();
-      return { backup, version };
-    },
-  );
+  return new PrivateJsonFile<Marker | null>(directory, "update.json", (value) => {
+    if (value === null) return null;
+    const { backup, version, phase } = value as Marker;
+    if (phase !== undefined && !phases.includes(phase)) throw Error();
+    if (
+      typeof backup !== "string" ||
+      !/^\.koto-update-[a-zA-Z0-9]{6}$/.test(backup) ||
+      typeof version !== "string" ||
+      !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)
+    )
+      throw Error();
+    return phase ? { backup, version, phase } : { backup, version };
+  });
 }
