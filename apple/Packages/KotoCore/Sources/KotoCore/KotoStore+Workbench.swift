@@ -80,6 +80,7 @@ public struct KotoBranchComparison: Equatable, Sendable {
 
 struct FileHistory: Equatable, Sendable {
     struct Entry: Equatable, Sendable {
+        let id = UUID()
         let location: KotoSessionFileLocation
         let byteOffset: Int?
         var scroll: Int?
@@ -111,6 +112,10 @@ public struct KotoWorkbenchTabs: Equatable, Sendable {
 
     private var histories: [KotoWorkbenchTab: FileHistory] = [:]
     var activeHistory: FileHistory { selected.flatMap { histories[$0] } ?? FileHistory() }
+    public var documentHistoryID: UUID? {
+        let history = activeHistory
+        return history.entries.indices.contains(history.cursor) ? history.entries[history.cursor].id : nil
+    }
     public var canGoBack: Bool { activeHistory.cursor > 0 }
     public var canGoForward: Bool { activeHistory.entries.indices.contains(activeHistory.cursor + 1) }
 

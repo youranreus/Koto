@@ -183,7 +183,8 @@ extension KotoStore {
         sessionFilePanes[sessionID] = pane
     }
 
-    public func saveDocumentScroll(_ y: Int, path: String, sessionID: String) {
+    public func saveDocumentScroll(_ y: Int, path: String, sessionID: String, historyID: UUID? = nil) {
+        if let historyID, sessionFilePanes[sessionID]?.workbench.documentHistoryID != historyID { return }
         guard var pane = sessionFilePanes[sessionID], pane.selectedPath == path,
               let index = pane.tabs.firstIndex(where: { $0.path == path }),
               !pane.tabs[index].showSource, pane.tabs[index].previewY != y else { return }

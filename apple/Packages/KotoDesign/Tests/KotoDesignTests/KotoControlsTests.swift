@@ -225,3 +225,16 @@ import Testing
     try await Task.sleep(for: .milliseconds(300))
     #expect(menu.path == [0, nil])
 }
+
+@MainActor @Test func cascadeSkipsStaticInformationForKeyboardAndPointer() {
+    let menu = KotoCascadeMenu([
+        .information("变更行数", detail: "+10 −5"),
+        .init("自动布局"),
+        .init("单栏"),
+    ])
+    #expect(menu.path == [1])
+    menu.hover(depth: 0, index: 0)
+    #expect(menu.path == [1])
+    _ = menu.handle(.up)
+    #expect(menu.path == [2])
+}

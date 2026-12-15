@@ -56,6 +56,7 @@ interface GitExecResult {
 interface ParsedStatusEntry {
   readonly path: string;
   readonly previousPath?: string;
+  readonly gitlink?: string;
   readonly head?: string;
   readonly index?: string;
   readonly staged: boolean;
@@ -108,8 +109,10 @@ function normalizeRelativeRepoPath(rawPath: string, repoRoot: string): string {
   return rel.replaceAll("\\", "/");
 }
 
-function parseNumstat(stdout: string) {
-  const stats = new Map<string, { additions: number; deletions: number; binary: boolean }>();
+function mergeNumstat(
+  stdout: string,
+  stats: Map<string, { additions: number; deletions: number; binary: boolean }>,
+) {
   const tokens = stdout.split("\0");
   for (let i = 0; i < tokens.length; i++) {
     const match = tokens[i]?.match(/^(\d+|-)\t(\d+|-)\t([\s\S]*)$/);
@@ -117,14 +120,14 @@ function parseNumstat(stdout: string) {
     // A rename has an empty path followed by the old and new names.
     if (!match[3]) i += 2;
     const path = match[3] || tokens[i];
-    if (path)
-      stats.set(path, {
-        additions: Number(match[1]) || 0,
-        deletions: Number(match[2]) || 0,
-        binary: match[1] === "-",
-      });
+    if (!path) continue;
+    const previous = stats.get(path);
+    stats.set(path, {
+      additions: (previous?.additions ?? 0) + (Number(match[1]) || 0),
+      deletions: (previous?.deletions ?? 0) + (Number(match[2]) || 0),
+      binary: previous?.binary || match[1] === "-",
+    });
   }
-  return stats;
 }
 
 function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
@@ -192,6 +195,7 @@ function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
     }
     entries.set(path, {
       ...objects,
+      ...(kind !== "?" && fields[2]?.startsWith("S") ? { gitlink: fields[2] } : {}),
       path,
       ...(previousPath !== undefined ? { previousPath } : {}),
       staged,
@@ -202,77 +206,6 @@ function parsePorcelainStatusZ(stdout: string): ParsedStatusEntry[] {
   }
 
   return [...entries.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-}
-
-// Hash raw bytes (including binary and untracked files), never timestamps or
-// abbreviated blob IDs. A symlink is reviewed as its link text.
-async function workspaceVersion(root: string, entry: ParsedStatusEntry) {
-  const path = resolve(root, entry.path);
-  // A deleted directory can be replaced by a link. Never follow that link
-  // while fingerprinting a removed child.
-  if (
-    entry.path.includes("/") &&
-    existsSync(dirname(path)) &&
-    realpathSync(dirname(path)) !== dirname(path)
-  ) {
-    throw new Error("Workspace directory changed");
-  }
-  const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-    return undefined;
-  });
-  const hash = createHash("sha256");
-  let lines = 0,
-    binary = false,
-    size = 0,
-    last = 0;
-  if (stat) {
-    hash.update(`${stat.mode}:`);
-    if (stat.isSymbolicLink()) hash.update(await readlink(path, { encoding: "buffer" }));
-    else if (stat.isFile()) {
-      for await (const chunk of createReadStream(path)) {
-        const bytes: Buffer = chunk;
-        hash.update(bytes);
-        if (entry.untracked) {
-          if (size < 8000 && bytes.subarray(0, 8000 - size).includes(0)) binary = true;
-          if (!binary) for (const b of bytes) if (b === 10) lines++;
-          last = bytes[bytes.length - 1] ?? 0;
-          size += bytes.length;
-        }
-      }
-    } else throw new Error("Unsupported Git file");
-  }
-  const work = hash.digest("hex");
-  const actionVersion = sha256Hex(JSON.stringify([entry, work]));
-  return {
-    work,
-    actionVersion,
-    binary,
-    additions: binary ? 0 : lines + Number(size > 0 && last !== 10),
-  };
-}
-
-// Keep the all-scope identity independent of partial staging. The action
-// version above deliberately binds both sides, even when HEAD..work is fixed.
-async function fileVersions(
-  root: string,
-  entry: ParsedStatusEntry,
-  comparison: boolean,
-  hasHead: boolean,
-) {
-  const state = comparison ? undefined : await workspaceVersion(root, entry);
-  const identity = [entry.path, entry.previousPath];
-  const version = (...parts: unknown[]) => sha256Hex(JSON.stringify([...identity, ...parts]));
-  const work = state?.work ?? entry.index;
-  const all = comparison
-    ? version("branch", entry.head, work)
-    : version(entry.head, work, !hasHead || (entry.untracked && entry.staged) ? entry.index : null);
-  return {
-    all,
-    staged: version(entry.head, entry.index),
-    unstaged: version(entry.index, work),
-    state,
-  };
 }
 
 function truncatePatchUtf8(
@@ -574,6 +507,90 @@ export class GitDiffManager {
     return { baseRef, branchRefs: [...commits.keys()], entries, revisions };
   }
 
+  // Hash raw bytes (including binary and untracked files), never timestamps or
+  // abbreviated blob IDs. A symlink is reviewed as its link text.
+  private async workspaceVersion(root: string, entry: ParsedStatusEntry) {
+    const path = resolve(root, entry.path);
+    // A deleted directory can be replaced by a link. Never follow that link
+    // while fingerprinting a removed child.
+    if (
+      entry.path.includes("/") &&
+      existsSync(dirname(path)) &&
+      realpathSync(dirname(path)) !== dirname(path)
+    ) {
+      throw new Error("Workspace directory changed");
+    }
+    const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    const hash = createHash("sha256");
+    let lines = 0,
+      binary = false,
+      size = 0,
+      last = 0;
+    if (stat) {
+      hash.update(`${stat.mode}:`);
+      if (stat.isSymbolicLink()) hash.update(await readlink(path, { encoding: "buffer" }));
+      else if (stat.isFile()) {
+        for await (const chunk of createReadStream(path)) {
+          const bytes: Buffer = chunk;
+          hash.update(bytes);
+          if (entry.untracked) {
+            if (size < 8000 && bytes.subarray(0, 8000 - size).includes(0)) binary = true;
+            if (!binary) for (const b of bytes) if (b === 10) lines++;
+            last = bytes[bytes.length - 1] ?? 0;
+            size += bytes.length;
+          }
+        }
+      } else if (stat.isDirectory() && entry.gitlink) {
+        // Only inspect a Git-reported submodule. An uninitialized one has no
+        // .git and must never fall back to the parent repository's HEAD.
+        const head = existsSync(resolve(path, ".git"))
+          ? (
+              await this.runGit(path, ["--git-dir=.git", "rev-parse", "--verify", "HEAD"])
+            ).stdout.trim()
+          : entry.index;
+        hash.update(JSON.stringify([head, entry.gitlink.slice(2)]));
+      } else throw new Error("Unsupported Git file");
+    }
+    const work = hash.digest("hex");
+    const actionVersion = sha256Hex(JSON.stringify([entry, work]));
+    return {
+      work,
+      actionVersion,
+      binary,
+      additions: binary ? 0 : lines + Number(size > 0 && last !== 10),
+    };
+  }
+
+  // Keep the all-scope identity independent of partial staging. The action
+  // version above deliberately binds both sides, even when HEAD..work is fixed.
+  private async fileVersions(
+    root: string,
+    entry: ParsedStatusEntry,
+    comparison: boolean,
+    hasHead: boolean,
+  ) {
+    const state = comparison ? undefined : await this.workspaceVersion(root, entry);
+    const identity = [entry.path, entry.previousPath];
+    const version = (...parts: unknown[]) => sha256Hex(JSON.stringify([...identity, ...parts]));
+    const work = state?.work ?? entry.index;
+    const all = comparison
+      ? version("branch", entry.head, work)
+      : version(
+          entry.head,
+          work,
+          !hasHead || (entry.untracked && entry.staged) ? entry.index : null,
+        );
+    return {
+      all,
+      staged: version(entry.head, entry.index),
+      unstaged: version(entry.index, work),
+      state,
+    };
+  }
+
   private async workspaceEntries(root: string) {
     const status = await this.runGit(root, ["status", "--porcelain=v2", "-z", "-uall"]);
     return parsePorcelainStatusZ(status.stdout);
@@ -590,6 +607,8 @@ export class GitDiffManager {
     const options = [
       "--no-textconv",
       "--full-index",
+      // Keep the patch bound to the gitlink, even with diff.submodule=diff.
+      ...(!entry.untracked ? ["--submodule=short"] : []),
       ...(fullContext ? ["--unified=2147483647"] : []),
     ];
     let rawPatch = "";
@@ -737,21 +756,27 @@ export class GitDiffManager {
     const entries = comparison?.entries ?? (await this.workspaceEntries(repo.repoRoot));
 
     const files: GitDiffFileSummary[] = [];
-    const stats = await this.runGit(repo.repoRoot, [
-      "diff",
-      "--numstat",
-      "-z",
-      "--no-ext-diff",
-      "--no-textconv",
-      ...(comparison
-        ? ["--no-renames", ...comparison.revisions]
-        : repo.hasHead
-          ? ["HEAD"]
-          : ["--cached"]),
-      "--",
-    ])
-      .then((result) => parseNumstat(result.stdout))
-      .catch(() => parseNumstat(""));
+    // Match computeFilePatch: before the first commit the preview concatenates
+    // the index patch and the worktree patch, including edits to staged files.
+    const ranges = comparison
+      ? [["--no-renames", ...comparison.revisions]]
+      : repo.hasHead
+        ? [["HEAD"]]
+        : [["--cached"], []];
+    const stats = new Map<string, { additions: number; deletions: number; binary: boolean }>();
+    for (const range of ranges) {
+      const result = await this.runGit(repo.repoRoot, [
+        "diff",
+        "--numstat",
+        "--submodule=short",
+        "-z",
+        "--no-ext-diff",
+        "--no-textconv",
+        ...range,
+        "--",
+      ]).catch(() => undefined);
+      if (result) mergeNumstat(result.stdout, stats);
+    }
     const hashParts: string[] = [],
       stagedParts: string[] = [],
       unstagedParts: string[] = [];
@@ -762,7 +787,7 @@ export class GitDiffManager {
       const batch = await Promise.all(
         entries.slice(offset, offset + 16).map(async (entry) => ({
           entry,
-          versions: await fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead).catch(
+          versions: await this.fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead).catch(
             () => undefined,
           ),
         })),
@@ -881,7 +906,7 @@ export class GitDiffManager {
       }
 
       const version = async (current: ParsedStatusEntry) =>
-        (await fileVersions(repo.repoRoot, current, !!comparison, repo.hasHead))[scope];
+        (await this.fileVersions(repo.repoRoot, current, !!comparison, repo.hasHead))[scope];
       const diffHash = await version(entry);
       const cached = this.getCachedPatch(params.sessionId, diffHash, normalizedPath, scope);
       if (cached && (!params.includeContext || this.withContext.has(cached))) return cached;
@@ -953,22 +978,34 @@ export class GitDiffManager {
     // Whole-session patch for the requested scope
     const patches = new PatchPreview(this.maxPatchBytes);
     const hashParts: string[] = [];
+    let incomplete = false;
+    const versionFor = async (entry: ParsedStatusEntry) =>
+      this.fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead)
+        .then((versions) => versions[scope])
+        .catch(() => "unavailable");
     let anyBinary = false;
     for (const entry of entries) {
       if (scope !== "all" && !entry[scope]) continue;
-      const versions = await fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead);
+      const version = await versionFor(entry);
+      hashParts.push(formatEntryHashPart(entry, version));
+      // Never pass an unverified directory to diff --no-index, which recurses.
+      if (version === "unavailable") {
+        incomplete = true;
+        continue;
+      }
       const computed = await this.computeFilePatch(
         repo.repoRoot,
         repo.hasHead,
         entry,
         scope,
         comparison?.revisions,
-      );
-      if (computed.isBinary) {
-        anyBinary = true;
+      ).catch(() => undefined);
+      if (!computed) {
+        incomplete = true;
+        continue;
       }
+      anyBinary ||= computed.isBinary;
       patches.append(computed);
-      hashParts.push(formatEntryHashPart(entry, versions[scope]));
     }
 
     const { patch, truncated, byteLength } = patches.result();
@@ -980,8 +1017,7 @@ export class GitDiffManager {
       const currentParts: string[] = [];
       for (const entry of current) {
         if (scope !== "all" && !entry[scope]) continue;
-        const versions = await fileVersions(repo.repoRoot, entry, false, repo.hasHead);
-        currentParts.push(formatEntryHashPart(entry, versions[scope]));
+        currentParts.push(formatEntryHashPart(entry, await versionFor(entry)));
       }
       if (sha256Hex(currentParts.join("\n")) !== diffHash)
         throw new KotoTransportError(
@@ -995,11 +1031,11 @@ export class GitDiffManager {
       scope,
       patch,
       isBinary: anyBinary,
-      truncated,
+      truncated: truncated || incomplete,
       byteLength,
       generatedAt,
     });
-    this.setCachedPatch(result);
+    if (!incomplete) this.setCachedPatch(result);
     return result;
   }
 
@@ -1045,7 +1081,7 @@ export class GitDiffManager {
     const verify = async () => {
       const entry = (await this.workspaceEntries(repo.repoRoot)).find((e) => e.path === filePath);
       const current =
-        entry && (await workspaceVersion(repo.repoRoot, entry).catch(() => undefined));
+        entry && (await this.workspaceVersion(repo.repoRoot, entry).catch(() => undefined));
       if (
         !entry ||
         !current ||
@@ -1079,6 +1115,15 @@ export class GitDiffManager {
 
       case "discard": {
         const entry = await verify();
+        if (
+          entry.gitlink ||
+          entry.head?.startsWith("160000:") ||
+          entry.index?.startsWith("160000:")
+        ) {
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "Cannot discard submodule changes", false),
+          );
+        }
         // HEAD can still contain a path deleted in the index, including when
         // an untracked replacement now occupies that same path.
         if (entry.head && !entry.head.startsWith("000000:") && !entry.previousPath) {

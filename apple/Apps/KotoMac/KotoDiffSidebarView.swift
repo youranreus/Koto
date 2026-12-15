@@ -134,7 +134,7 @@ struct KotoDiffSidebarView: View {
             },
         ]
         if let summary = model.activeDiffSummary, model.diffScope == .all {
-            items.insert(.init("变更行数", detail: "+\(summary.totalAdditions) −\(summary.totalDeletions)", disabled: true) {}, at: 0)
+            items.insert(.information("变更行数", detail: "+\(summary.totalAdditions) −\(summary.totalDeletions)"), at: 0)
         }
         return items
     }

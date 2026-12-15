@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A nil children list is an action. An empty list opens an empty submenu.
+/// Static information is skipped by navigation. An empty children list opens an empty submenu.
 public struct KotoCascadeMenuItem {
     public enum Mark: Equatable {
         case radio(Bool), checkbox(Bool)
@@ -11,6 +11,15 @@ public struct KotoCascadeMenuItem {
     let detail: String?
     var mark: Mark?
     let disabled: Bool
+    private(set) var isInformation = false
+    var selectable: Bool { !disabled && !isInformation }
+
+    public static func information(_ title: String, detail: String) -> Self {
+        var item = Self(title, detail: detail)
+        item.isInformation = true
+        return item
+    }
+
     var children: [Self]?
     let dismissOnSelect: Bool
     let action: @MainActor () -> Void
@@ -40,7 +49,7 @@ public struct KotoCascadeMenuItem {
 
     init(_ items: [KotoCascadeMenuItem]) {
         columns = [items]
-        path = [items.firstIndex { !$0.disabled }]
+        path = [items.firstIndex { $0.selectable }]
     }
 
     @ObservationIgnored private var pendingHover: Task<Void, Never>?
@@ -52,7 +61,7 @@ public struct KotoCascadeMenuItem {
     func hover(depth: Int, index: Int) {
         pendingHover?.cancel()
         guard columns.indices.contains(depth), columns[depth].indices.contains(index),
-              !columns[depth][index].disabled else { return }
+              columns[depth][index].selectable else { return }
         // Allow diagonal travel across siblings. Entering the child cancels the pending switch.
         if depth < path.count - 1 {
             guard path[depth] != index else { return }
@@ -84,7 +93,7 @@ public struct KotoCascadeMenuItem {
             let children = columns.removeLast()
             if let parent = path[depth - 1] { columns[depth - 1][parent].children = children }
         case .up, .down:
-            let enabled = rows.indices.filter { !rows[$0].disabled }
+            let enabled = rows.indices.filter { rows[$0].selectable }
             guard let index = path[depth], let offset = enabled.firstIndex(of: index) else { break }
             path[depth] = enabled[(offset + (key == .down ? 1 : -1) + enabled.count) % enabled.count]
         case .right, .enter:
@@ -92,7 +101,7 @@ public struct KotoCascadeMenuItem {
             let item = rows[index]
             if let children = item.children {
                 columns.append(children)
-                path.append(children.firstIndex { !$0.disabled })
+                path.append(children.firstIndex { $0.selectable })
             } else if key == .enter {
                 switch item.mark {
                 case .checkbox(let checked):
@@ -200,9 +209,26 @@ struct KotoCascadePanels: View {
         .onHover { if $0 { menu.enterPanel(depth: depth) } }
     }
 
-    private func row(_ item: KotoCascadeMenuItem, depth: Int, index: Int, active: Bool) -> some View {
+    @ViewBuilder private func row(_ item: KotoCascadeMenuItem, depth: Int, index: Int, active: Bool) -> some View {
         let selected = item.mark == .radio(true) || item.mark == .checkbox(true)
-        return Button {
+        if item.isInformation {
+            HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                Text(item.title)
+                Spacer(minLength: 0)
+                if let detail = item.detail { Text(detail).monospacedDigit() }
+            }
+            .lineLimit(1)
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+            .padding(.horizontal, KotoDesignTokens.Spacing.sm)
+            .frame(height: KotoDesignTokens.Workbench.menuRowHeight)
+            .accessibilityElement(children: .combine)
+        } else {
+            actionRow(item, depth: depth, index: index, active: active, selected: selected)
+        }
+    }
+
+    private func actionRow(_ item: KotoCascadeMenuItem, depth: Int, index: Int, active: Bool, selected: Bool) -> some View {
+        Button {
             guard menu.columns.indices.contains(depth), menu.columns[depth].indices.contains(index) else { return }
             menu.focus(depth: depth, index: index)
             host.handleMenuKey(.enter)

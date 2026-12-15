@@ -155,6 +155,105 @@ describe("koto-machine git diff & file-level actions integration", () => {
     return session.sessionId;
   }
 
+  it("counts both patches for a partially staged file on an unborn branch", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-unborn-"));
+    tempDirs.push(root);
+    const repo = join(root, "repo");
+    runGit(root, ["init", "-b", "main", repo]);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      writeFileSync(join(repo, "a"), "first\n");
+      runGit(repo, ["add", "a"]);
+      writeFileSync(join(repo, "a"), "second\nthird\n");
+      const summary = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      expect(summary.files[0]).toMatchObject({ additions: 3, deletions: 1 });
+      expect(summary).toMatchObject({ totalAdditions: 3, totalDeletions: 1 });
+    } finally {
+      await close();
+    }
+  });
+
+  it("versions gitlink changes in file and session patches and refuses discard", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-gitlink-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const child = createTempGitRepo(join(root, "child"));
+    runGit(repo, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", child, "lib"]);
+    runGit(repo, ["commit", "-qm", "add lib"]);
+    const lib = join(repo, "lib");
+    runGit(repo, ["config", "diff.submodule", "diff"]);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const summary = async () =>
+        sessionDiffSummaryResultSchema
+          .parse(await mux.request("session.diff.summary", { sessionId }))
+          .files.find((file) => file.path === "lib");
+      writeFileSync(join(repo, "README.md"), "parent edit");
+      writeFileSync(join(lib, "README.md"), "child edit");
+      const dirty = await summary();
+      const patch = async (path?: string) =>
+        sessionDiffPatchResultSchema.parse(
+          await mux.request("session.diff.patch", {
+            sessionId,
+            ...(path ? { path } : {}),
+            scope: "all",
+          }),
+        );
+      expect((await patch("lib")).patch).toContain("-dirty");
+      runGit(lib, ["commit", "-qam", "move"]);
+      const moved = await summary();
+      expect(moved?.diffHash).not.toBe(dirty?.diffHash);
+      const head = runGit(lib, ["rev-parse", "HEAD"]).trim();
+      expect((await patch("lib")).patch).toContain(head);
+      const all = await patch();
+      expect(all.patch).toContain(head);
+      expect(all.patch).toContain("parent edit");
+      expect(all.truncated).toBe(false);
+      if (!moved?.actionVersion) throw new Error("Missing gitlink action version");
+      await expect(
+        mux.request(
+          "session.git.file_action",
+          {
+            sessionId,
+            path: "lib",
+            action: "discard",
+            confirmDiscard: true,
+            expectedVersion: moved.actionVersion,
+          },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toThrow();
+      expect(runGit(lib, ["rev-parse", "HEAD"]).trim()).toBe(head);
+    } finally {
+      await close();
+    }
+  });
+
+  it("isolates unsupported nested repositories without including their contents", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-nested-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const nested = createTempGitRepo(repo);
+    writeFileSync(join(nested, "README.md"), "private child data");
+    writeFileSync(join(repo, "README.md"), "parent change");
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const all = sessionDiffPatchResultSchema.parse(
+        await mux.request("session.diff.patch", { sessionId, scope: "all" }),
+      );
+      expect(all.patch).toContain("parent change");
+      expect(all.patch).not.toContain("private child data");
+      expect(all.truncated).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
   it.each(["tracked", "untracked", "index"])(
     "refuses stale %s discard after confirmation",
     async (kind) => {

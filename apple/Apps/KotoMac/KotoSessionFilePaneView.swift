@@ -229,8 +229,9 @@ struct KotoSessionFilePaneView: View {
     private func fileContent(_ tab: KotoSessionFileTab) -> some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
             DocumentBody(format: KotoDocumentFormat(path: tab.path), showSource: tab.showSource,
-                         previewY: tab.previewY, savePreview: { y in
-                store.saveDocumentScroll(y, path: tab.path, sessionID: sessionID)
+                         previewY: tab.previewY, historyID: pane.workbench.documentHistoryID,
+                         savePreview: { [historyID = pane.workbench.documentHistoryID] y in
+                store.saveDocumentScroll(y, path: tab.path, sessionID: sessionID, historyID: historyID)
             }) {
                 try await store.documentPreview(for: tab, sessionID: sessionID)
             } message: { message(for: $0) } source: {
@@ -276,6 +277,7 @@ private struct DocumentBody<Source: View>: View {
     let format: KotoDocumentFormat?
     let showSource: Bool
     var previewY = 0
+    var historyID: UUID? = nil
     var savePreview: (Int) -> Void = { _ in }
     let load: () async throws -> Data
     let message: (KotoSessionFileFailure) -> String
@@ -289,6 +291,7 @@ private struct DocumentBody<Source: View>: View {
                 source()
             } else if let preview {
                 preview.restoringScroll(previewY, onScroll: savePreview)
+                    .id(historyID)
             } else if let failure {
                 Text(message(failure))
             } else {
