@@ -1,6 +1,12 @@
 import Foundation
 import KotoCore
 
+// Preview support is narrower than the set of files with image icons.
+private func isImageFile(path: String) -> Bool {
+    let supported = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "heic", "heif", "avif", "ico"]
+    return supported.contains((path as NSString).pathExtension.lowercased())
+}
+
 /// Bidirectional inline segment model projected from plain-text Markdown prompt content.
 public enum KotoComposerInlineSegment: Equatable, Hashable, Sendable {
     case text(String)
@@ -17,7 +23,7 @@ public enum KotoComposerInlineSegment: Equatable, Hashable, Sendable {
               KotoSessionFileLocation(path: link.path) != nil else { return self }
         let suffix = link.fragment.map { "#" + $0 } ?? ""
         let title = (link.path as NSString).lastPathComponent + suffix
-        let image = suffix.isEmpty && !link.path.hasSuffix("/") && KotoFileTypeIconResolver.isImageFile(path: link.path)
+        let image = suffix.isEmpty && !link.path.hasSuffix("/") && isImageFile(path: link.path)
         return .file(basename: title, relativePath: link.path + suffix, isImage: image)
     }
 
@@ -82,7 +88,7 @@ public enum KotoComposerInlineParser: Sendable {
                     .file(
                         basename: match.basename,
                         relativePath: match.relativePath,
-                        isImage: !match.relativePath.hasSuffix("/") && KotoFileTypeIconResolver.isImageFile(path: match.relativePath)
+                        isImage: !match.relativePath.hasSuffix("/") && isImageFile(path: match.relativePath)
                     )
                 )
                 cursor = match.endIndex

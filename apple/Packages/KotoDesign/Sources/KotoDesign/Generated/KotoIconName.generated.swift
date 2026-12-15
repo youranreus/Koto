@@ -55,6 +55,7 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case fileSearch = "file-search"
     case fileText = "file-text"
     case folder
+    case folderOpen = "folder-open"
     case folderPlus = "folder-plus"
     case folderSearch = "folder-search"
     case gauge

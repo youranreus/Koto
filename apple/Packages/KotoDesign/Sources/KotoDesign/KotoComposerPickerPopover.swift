@@ -187,7 +187,7 @@ public struct KotoComposerPickerPopover: View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
             switch item {
             case .file(let relativePath, let basename, let directory, _, _):
-                KotoFileTypeIconView(path: relativePath, size: KotoDesignTokens.Icon.Size.base)
+                KotoFileIcon(path: relativePath, size: KotoDesignTokens.Icon.Size.base)
                 HStack(alignment: .firstTextBaseline, spacing: KotoDesignTokens.Spacing.xs) {
                     Text(basename)
                         .font(.system(size: KotoGeneratedTokens.TypographyScale.base.size, weight: .semibold))

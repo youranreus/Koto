@@ -1,10 +1,24 @@
 import Foundation
 import KotoCore
 import Testing
+import Textual
 @testable import KotoDesign
 
 @MainActor
 struct SessionPathMarkdownTests {
+    @Test func decoratesOnlySessionFilesAndKeepsLinkedLabels() throws {
+        let parser = KotoSessionPathMarkdownParser(cwd: "/worktrees/a")
+        let parsed = try parser.attributedString(for: """
+        [**查看** 文件](src/App.vue#L3) and `main.swift:42` and [website](https://example.com/x.ts)
+
+        ```
+        `skip.md:1`
+        ```
+        """)
+        #expect(parsed.runs.compactMap { $0.textual.attachment }.count == 2)
+        #expect(String(parsed.characters).contains("查看 文件"))
+    }
+
     @Test func explicitRelativeFileLinkHasAnAbsoluteInAppDestination() throws {
         let parser = KotoSessionPathMarkdownParser(cwd: "/worktrees/a")
         let parsed = try parser.attributedString(for: "[查看 README 第 10–15 行](README.md#L10-L15)")
@@ -25,7 +39,7 @@ struct SessionPathMarkdownTests {
         `Sources/Other.swift:42`
         ```
         """)
-        let links = parsed.runs.compactMap { $0.link?.absoluteString }
+        let links = parsed.runs[\.link].compactMap { $0.0?.absoluteString }
         #expect(links == ["koto-session-file:/Sources/File.swift#L12", "koto-session-file:/README#L8", "https://example.com"])
     }
 }

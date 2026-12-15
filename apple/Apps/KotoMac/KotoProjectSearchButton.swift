@@ -57,9 +57,12 @@ private struct WorkspaceSearchView: View {
                 LazyVStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
                     ForEach(groups) { group in
                         if input.mode == .text {
-                            Text(verbatim: group.path)
-                                .fontWeight(.semibold)
-                                .lineLimit(1).truncationMode(.middle).help(group.path)
+                            HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                                KotoFileIcon(path: group.path)
+                                Text(verbatim: group.path)
+                                    .fontWeight(.semibold)
+                                    .lineLimit(1).truncationMode(.middle).help(group.path)
+                            }
                         }
                         ForEach(group.hits) { hit in
                             row(hit)
@@ -81,6 +84,7 @@ private struct WorkspaceSearchView: View {
                 Task { await store.openSessionFile(hit.location, sessionID: sessionID, lineByteOffset: hit.previewOffset) }
             } label: {
                 HStack {
+                    if input.mode == .name { KotoFileIcon(path: hit.location.path) }
                     if let line = hit.location.lines?.lowerBound {
                         Text(verbatim: String(line)).monospacedDigit().foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                     }

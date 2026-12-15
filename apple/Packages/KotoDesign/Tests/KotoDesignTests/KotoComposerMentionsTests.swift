@@ -7,67 +7,86 @@ import AppKit
 
 @Suite("Composer Mentions, Skills & File-Type Icons")
 struct KotoComposerMentionsTests {
+    @Test func fileIconsPreferExactNamesThenCompoundSuffixThenLanguage() {
+        #expect(KotoFileIcon.token(path: "src/VITEST.CONFIG.TS") == "vitest")
+        #expect(KotoFileIcon.token(path: "a.b.SPEC.ts") == "typescript-test")
+        #expect(KotoFileIcon.token(path: "a.vue", language: "swift") == "vue")
+        #expect(KotoFileIcon.token(path: "README", language: "markdown") == "markdown")
+        #expect(KotoFileIcon.token(path: "a.unknown") == "default")
+        #expect(KotoFileIcon.token(path: "dir/a #.spec.ts#L20-L42") == "typescript-test")
+        #expect(KotoFileIcon.token(path: "docs/Agents.MD#L2") == "agents")
+        #expect(KotoFileIcon.token(path: "pnpm-lock.yaml") == "pnpm")
+        #expect(KotoFileIcon.token(path: "docs/a.PDF") == "pdf")
+        #expect(KotoFileIcon.token(path: "driver.constructor") == "default")
+    }
+
+    @MainActor @Test func offlineIconsDecodeAtRetinaResolutionInBothAppearances() throws {
+        for path in ["App.vue", "main.swift", "x.ts", "a.spec.ts", "package.json", "notes.pdf", "README"] {
+            let light = try #require(KotoFileIcon.image(path: path, dark: false))
+            let dark = try #require(KotoFileIcon.image(path: path, dark: true))
+            #expect(light.width == 48 && dark.width == 48)
+            #expect(light.dataProvider?.data as Data? != dark.dataProvider?.data as Data?)
+        }
+    }
+
     // MARK: - Slice 1: File-Type Icon Mapping & Fallback
 
     @Test func fileTypeIconResolverMapsCommonExtensionsAndSpecialFilenames() {
-        #expect(KotoFileTypeIconResolver.resolve(path: "Sources/App.swift") == .badge(.swift))
-        #expect(KotoFileTypeIconResolver.resolve(path: "src/index.ts") == .badge(.typescript))
-        #expect(KotoFileTypeIconResolver.resolve(path: "src/App.tsx") == .badge(.tsx))
-        #expect(KotoFileTypeIconResolver.resolve(path: "scripts/build.mjs") == .badge(.javascript))
-        #expect(KotoFileTypeIconResolver.resolve(path: "src/Card.jsx") == .badge(.jsx))
-        #expect(KotoFileTypeIconResolver.resolve(path: "scripts/train.py") == .badge(.python))
-        #expect(KotoFileTypeIconResolver.resolve(path: "src/main.rs") == .badge(.rust))
-        #expect(KotoFileTypeIconResolver.resolve(path: "cmd/server.go") == .badge(.go))
-        #expect(KotoFileTypeIconResolver.resolve(path: "app.rb") == .badge(.ruby))
-        #expect(KotoFileTypeIconResolver.resolve(path: "Main.java") == .badge(.java))
-        #expect(KotoFileTypeIconResolver.resolve(path: "App.kt") == .badge(.kotlin))
-        #expect(KotoFileTypeIconResolver.resolve(path: "native/engine.cpp") == .badge(.cpp))
-        #expect(KotoFileTypeIconResolver.resolve(path: "native/engine.h") == .badge(.header))
-        #expect(KotoFileTypeIconResolver.resolve(path: "native/core.c") == .badge(.c))
-        #expect(KotoFileTypeIconResolver.resolve(path: "Program.cs") == .badge(.csharp))
-        #expect(KotoFileTypeIconResolver.resolve(path: "index.php") == .badge(.php))
-        #expect(KotoFileTypeIconResolver.resolve(path: "index.html") == .badge(.html))
-        #expect(KotoFileTypeIconResolver.resolve(path: "styles.css") == .badge(.css))
-        #expect(KotoFileTypeIconResolver.resolve(path: "theme.scss") == .badge(.scss))
-        #expect(KotoFileTypeIconResolver.resolve(path: "tsconfig.json") == .badge(.json))
-        #expect(KotoFileTypeIconResolver.resolve(path: "config.yml") == .badge(.yaml))
-        #expect(KotoFileTypeIconResolver.resolve(path: "pyproject.toml") == .badge(.toml))
-        #expect(KotoFileTypeIconResolver.resolve(path: "Info.xml") == .badge(.xml))
-        #expect(KotoFileTypeIconResolver.resolve(path: "README.md") == .badge(.markdown))
-        #expect(KotoFileTypeIconResolver.resolve(path: "docs/guide.mdx") == .badge(.markdown))
-        #expect(KotoFileTypeIconResolver.resolve(path: "scripts/deploy.sh") == .badge(.shell))
-        #expect(KotoFileTypeIconResolver.resolve(path: "schema.sql") == .badge(.sql))
-        #expect(KotoFileTypeIconResolver.resolve(path: "schema.graphql") == .badge(.graphql))
-        #expect(KotoFileTypeIconResolver.resolve(path: "App.vue") == .badge(.vue))
-        #expect(KotoFileTypeIconResolver.resolve(path: "Page.svelte") == .badge(.svelte))
-        #expect(KotoFileTypeIconResolver.resolve(path: "Index.astro") == .badge(.astro))
-        #expect(KotoFileTypeIconResolver.resolve(path: "main.dart") == .badge(.dart))
-        #expect(KotoFileTypeIconResolver.resolve(path: "build.zig") == .badge(.zig))
-        #expect(KotoFileTypeIconResolver.resolve(path: "init.lua") == .badge(.lua))
-        #expect(KotoFileTypeIconResolver.resolve(path: "mix.exs") == .badge(.elixir))
+        #expect(KotoFileIcon.token(path: "Sources/App.swift") == "swift")
+        #expect(KotoFileIcon.token(path: "src/index.ts") == "typescript")
+        #expect(KotoFileIcon.token(path: "src/App.tsx") == "react")
+        #expect(KotoFileIcon.token(path: "scripts/build.mjs") == "javascript")
+        #expect(KotoFileIcon.token(path: "src/Card.jsx") == "react")
+        #expect(KotoFileIcon.token(path: "scripts/train.py") == "python")
+        #expect(KotoFileIcon.token(path: "src/main.rs") == "rust")
+        #expect(KotoFileIcon.token(path: "cmd/server.go") == "go")
+        #expect(KotoFileIcon.token(path: "app.rb") == "ruby")
+        #expect(KotoFileIcon.token(path: "Main.java") == "java")
+        #expect(KotoFileIcon.token(path: "App.kt") == "kotlin")
+        #expect(KotoFileIcon.token(path: "native/engine.cpp") == "cpp")
+        #expect(KotoFileIcon.token(path: "native/engine.h") == "c")
+        #expect(KotoFileIcon.token(path: "native/core.c") == "c")
+        #expect(KotoFileIcon.token(path: "Program.cs") == "csharp")
+        #expect(KotoFileIcon.token(path: "index.php") == "php")
+        #expect(KotoFileIcon.token(path: "index.html") == "html")
+        #expect(KotoFileIcon.token(path: "styles.css") == "css")
+        #expect(KotoFileIcon.token(path: "theme.scss") == "sass")
+        #expect(KotoFileIcon.token(path: "tsconfig.json") == "typescript")
+        #expect(KotoFileIcon.token(path: "config.yml") == "yml")
+        #expect(KotoFileIcon.token(path: "pyproject.toml") == "toml")
+        #expect(KotoFileIcon.token(path: "Info.xml") == "xml")
+        #expect(KotoFileIcon.token(path: "README.md") == "markdown")
+        #expect(KotoFileIcon.token(path: "docs/guide.mdx") == "markdown")
+        #expect(KotoFileIcon.token(path: "scripts/deploy.sh") == "bash")
+        #expect(KotoFileIcon.token(path: "schema.sql") == "database")
+        #expect(KotoFileIcon.token(path: "schema.graphql") == "graphql")
+        #expect(KotoFileIcon.token(path: "App.vue") == "vue")
+        #expect(KotoFileIcon.token(path: "Page.svelte") == "svelte")
+        #expect(KotoFileIcon.token(path: "Index.astro") == "astro")
+        #expect(KotoFileIcon.token(path: "main.dart") == "dart")
+        #expect(KotoFileIcon.token(path: "build.zig") == "zig")
+        #expect(KotoFileIcon.token(path: "init.lua") == "lua")
+        #expect(KotoFileIcon.token(path: "mix.exs") == "elixir")
 
         // Special filenames take precedence over generic extension rules
-        #expect(KotoFileTypeIconResolver.resolve(path: "Dockerfile") == .badge(.docker))
-        #expect(KotoFileTypeIconResolver.resolve(path: "deploy/Dockerfile.prod") == .badge(.docker))
-        #expect(KotoFileTypeIconResolver.resolve(path: "Makefile") == .badge(.makefile))
-        #expect(KotoFileTypeIconResolver.resolve(path: "apple/Packages/KotoDesign/Package.swift") == .badge(.packageSwift))
-        #expect(KotoFileTypeIconResolver.resolve(path: "crates/core/Cargo.toml") == .badge(.cargo))
-        #expect(KotoFileTypeIconResolver.resolve(path: "package.json") == .badge(.packageJson))
-        #expect(KotoFileTypeIconResolver.resolve(path: ".env") == .badge(.env))
-        #expect(KotoFileTypeIconResolver.resolve(path: ".env.local") == .badge(.env))
-        #expect(KotoFileTypeIconResolver.resolve(path: ".gitignore") == .badge(.git))
+        #expect(KotoFileIcon.token(path: "Dockerfile") == "docker")
+        #expect(KotoFileIcon.token(path: "deploy/Dockerfile.prod") == "docker")
+        #expect(KotoFileIcon.token(path: "Makefile") == "default")
+        #expect(KotoFileIcon.token(path: "apple/Packages/KotoDesign/Package.swift") == "swift")
+        #expect(KotoFileIcon.token(path: "crates/core/Cargo.toml") == "toml")
+        #expect(KotoFileIcon.token(path: "package.json") == "npm")
+        #expect(KotoFileIcon.token(path: ".env") == "text")
+        #expect(KotoFileIcon.token(path: ".env.local") == "text")
+        #expect(KotoFileIcon.token(path: ".gitignore") == "git")
     }
 
     @Test func fileTypeIconResolverFallsBackToImageAndGenericFile() {
         for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "heic", "avif", "ico"] {
-            #expect(KotoFileTypeIconResolver.resolve(path: "assets/photo.\(ext)") == .image)
-            #expect(KotoFileTypeIconResolver.isImageFile(path: "assets/photo.\(ext)"))
-            #expect(KotoFileTypeIconResolver.isImageFile(path: "assets/PHOTO.\(ext.uppercased())"))
+            #expect(KotoFileIcon.token(path: "assets/photo.\(ext)") == "image")
         }
 
-        #expect(KotoFileTypeIconResolver.resolve(path: "notes.unknownext") == .genericFile)
-        #expect(KotoFileTypeIconResolver.resolve(path: "LICENSE") == .genericFile)
-        #expect(!KotoFileTypeIconResolver.isImageFile(path: "src/App.swift"))
+        #expect(KotoFileIcon.token(path: "notes.unknownext") == "default")
+        #expect(KotoFileIcon.token(path: "LICENSE") == "default")
     }
 
     // MARK: - Slice 2: Trigger Detection, Exclusions & Selection Replacement
@@ -413,18 +432,8 @@ struct KotoComposerMentionsTests {
         #expect(KotoGeneratedTokens.Mentions.skillText.light.rgb == 0x7547D0)
         #expect(KotoGeneratedTokens.Mentions.skillText.dark.rgb == 0xA582FF)
 
-        // Verify all file-type badge specs load cleanly from bundled file-type-icons.json
-        for badge in KotoFileTypeBadge.allCases {
-            let spec = badge.visualSpec
-            #expect(!spec.label.isEmpty, "Missing label for \(badge.rawValue)")
-            #expect(!spec.accessibilityLabel.isEmpty, "Missing accessibilityLabel for \(badge.rawValue)")
-        }
-        #expect(KotoFileTypeBadge.swift.visualSpec.label == "Sw")
-        #expect(KotoFileTypeBadge.swift.visualSpec.backgroundRGB == 0xF05138)
-        #expect(KotoFileTypeBadge.typescript.visualSpec.label == "TS")
-
         // Verify required Kubai icons are loaded
-        for icon: KotoIconName in [.folder, .user, .file, .image, .cube] {
+        for icon: KotoIconName in [.folder, .folderOpen, .user, .file, .image, .cube] {
             #expect(KotoIconName.isLoaded(icon), "Expected Kubai icon \(icon.rawValue) to load")
         }
     }

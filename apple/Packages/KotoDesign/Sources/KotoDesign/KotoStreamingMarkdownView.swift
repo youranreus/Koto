@@ -324,6 +324,19 @@ public struct KotoBubbleDocumentStyle: StructuredText.Style {
 
 // MARK: - Streaming Markdown View
 
+private struct SessionFileAttachment: Textual.Attachment {
+    let path: String
+    var description: String { "" }
+    var selectionStyle: AttachmentSelectionStyle { .text }
+
+    var body: some View { KotoFileIcon(path: path) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        let side = KotoDesignTokens.Icon.Size.base
+        return CGSize(width: side + KotoDesignTokens.Spacing.xxs, height: side)
+    }
+}
+
 /// Converts workspace destinations to in-app URLs, including inline file and line references.
 /// Operates on parsed runs so fenced code and ordinary web links stay unchanged.
 struct KotoSessionPathMarkdownParser: MarkupParser {
@@ -331,6 +344,7 @@ struct KotoSessionPathMarkdownParser: MarkupParser {
 
     func attributedString(for input: String) throws -> AttributedString {
         var result = try AttributedStringMarkdownParser.markdown().attributedString(for: input)
+        var hasFileLinks = false
         for run in Array(result.runs) {
             let location: KotoSessionFileLocation?
             if let link = run.link {
@@ -345,9 +359,24 @@ struct KotoSessionPathMarkdownParser: MarkupParser {
             }
             if let url = location?.previewURL {
                 result[run.range].link = url
+                hasFileLinks = true
             }
         }
-        return result
+        guard hasFileLinks else { return result }
+        // Group across inline emphasis so one destination receives one icon.
+        var decorated = AttributedString()
+        for (link, range) in result.runs[\.link] {
+            let label = result[range]
+            if let link, link.scheme == KotoSessionFileLocation.previewURLScheme,
+               let location = KotoSessionFileLocation(url: link, cwd: cwd),
+               let attributes = label.runs.first?.attributes {
+                var icon = AttributedString("\u{FFFC}", attributes: attributes)
+                icon.textual.attachment = AnyAttachment(SessionFileAttachment(path: location.path))
+                decorated.append(icon)
+            }
+            decorated.append(AttributedString(label))
+        }
+        return decorated
     }
 }
 

@@ -29,6 +29,14 @@ Koto 在 Apple 原生 UI 与设计预览页中统一使用 **Kubai Icons**（`li
 - 第三方品牌位图 `harness-*`、`editor-*`（`KotoHarnessBadge` / `KotoExternalEditorIcon` 内嵌 PNG）
 - `@pierre/diffs`（`packages/diff-web/`）内部源码内置图标
 
+## 文件类型图标
+
+文件树、变更树、页签、差异头、搜索结果、会话文件链接和输入框引用统一用 `KotoFileIcon(path:)`，默认 16 pt。已有语言信息可传 `language:`。只根据路径末段匹配，忽略大小写，依次采用完整文件名、从长到短的后缀、已有语言提示和通用文件图标。不得为匹配读取文件内容。选中、悬停和 Git 状态独立显示，保留类型原色。目录用中性灰 Kubai Line `.folder` / `.folderOpen`，操作和状态图标仍用 Kubai Line。
+
+运行 `pnpm file-icons:codegen`（也包含在 `pnpm design-tokens:codegen` 中）生成 Swift 包资源和 Web 导出 `@koto/design-tokens/file-icons.json`。两端共享匹配表和两种外观的 48 px PNG（Base64）。生成器从锁定的 [Pierre Trees 1.0.0](https://registry.npmjs.org/@pierre/trees/-/trees-1.0.0.tgz) 提取 53 个文件符号、完整匹配表和配色，再合入 [T3 Code 64fe9a63cd58](https://github.com/pingdotgg/t3code/blob/64fe9a63cd58/apps/web/src/pierre-icons.ts) 的 27 个文件符号与规则。生成和运行均无需联网（须先安装锁定依赖）。
+
+扩展图标和规则位于 [file-icons](../../packages/design-tokens/file-icons/)。新增或升级时逐项核对来源，维护[许可、NOTICE 与修改说明](../../packages/design-tokens/file-icons/LICENSE-file-icons.txt)，并随资源分发。执行 `pnpm file-icons:codegen --check` 可核对两端资源和声明是否最新。
+
 ## 新增或替换图标流程
 
 1. 优先从已安装的 `kubai-icons` skill 上游目录（`~/.agents/skills/kubai-icons/icons-line/`）选用语义匹配的既有图标（如 worktree 使用 `git-fork`，handoff 使用 `arrow-left-right`）。

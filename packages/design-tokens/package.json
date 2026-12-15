@@ -11,10 +11,15 @@
     "./generated": {
       "types": "./generated/tokens.ts",
       "default": "./generated/tokens.ts"
-    }
+    },
+    "./file-icons.json": "./generated/file-icons.json"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "codegen": "node scripts/codegen.ts"
+    "codegen": "node scripts/codegen.ts && node scripts/file-icons.mjs"
+  },
+  "devDependencies": {
+    "@pierre/trees": "1.0.0",
+    "@resvg/resvg-js": "2.6.2"
   }
 }

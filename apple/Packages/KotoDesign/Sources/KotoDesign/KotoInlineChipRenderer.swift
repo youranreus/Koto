@@ -128,15 +128,8 @@ public struct KotoInlineChipView: View {
     @ViewBuilder
     private func leadingIcon(tint: Color) -> some View {
         switch segment {
-        case .file(_, let relativePath, let isImage):
-            if relativePath.hasSuffix("/") || style == .onAccentBubble {
-                KotoIcon(relativePath.hasSuffix("/") ? .folder : (isImage ? .image : .fileText), size: metrics.iconSize, color: tint)
-            } else if isImage {
-                KotoIcon(.image, size: metrics.iconSize)
-                    .foregroundStyle(tint)
-            } else {
-                KotoFileTypeIconView(path: relativePath, size: metrics.iconSize)
-            }
+        case .file(_, let relativePath, _):
+            KotoFileIcon(path: relativePath, size: metrics.iconSize)
         case .skill:
             KotoIcon(.bookOpen, size: metrics.iconSize)
                 .foregroundStyle(tint)
@@ -180,6 +173,18 @@ public enum KotoInlineChipRenderer {
         }
 
         return rendered
+    }
+
+    private static func tintTemplateImage(_ template: NSImage, color: NSColor, size: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size))
+        image.lockFocus()
+        defer { image.unlockFocus() }
+        let rect = NSRect(x: 0, y: 0, width: size, height: size)
+        template.draw(in: rect)
+        color.set()
+        rect.fill(using: .sourceAtop)
+        image.isTemplate = false
+        return image
     }
 
     private static func drawChip(
@@ -240,31 +245,22 @@ public enum KotoInlineChipRenderer {
 
         switch segment {
         case .file(_, let relativePath, let isImage):
-            if relativePath.hasSuffix("/") || style == .onAccentBubble {
-                let icon = KotoIconImage.nsImage(relativePath.hasSuffix("/") ? .folder : (isImage ? .image : .fileText), size: metrics.iconSize, scale: scale)
-                KotoFileTypeIconRenderer.tintTemplateImage(icon, color: tint, size: metrics.iconSize).draw(in: iconRect)
-            } else if isImage, let thumbnail {
+            if isImage, let thumbnail {
                 drawRoundedThumbnail(thumbnail, in: iconRect)
-            } else if isImage {
-                let iconImage = KotoFileTypeIconRenderer.nsImage(
-                    kind: .image,
-                    size: metrics.iconSize,
-                    fallbackTint: tint,
-                    scale: scale
-                )
-                iconImage.draw(in: iconRect)
+            } else if !relativePath.hasSuffix("/"),
+                      let image = KotoFileIcon.image(
+                        path: relativePath,
+                        dark: NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                      ) {
+                NSImage(cgImage: image, size: iconRect.size).draw(in: iconRect)
             } else {
-                let iconImage = KotoFileTypeIconRenderer.nsImage(
-                    for: relativePath,
-                    size: metrics.iconSize,
-                    fallbackTint: tint,
-                    scale: scale
-                )
-                iconImage.draw(in: iconRect)
+                let icon = KotoIconImage.nsImage(relativePath.hasSuffix("/") ? .folder : .file, size: metrics.iconSize, scale: scale)
+                let neutral = KotoDesignTokens.Colors.adaptiveNSColor(KotoGeneratedTokens.Icons.secondary)
+                tintTemplateImage(icon, color: neutral, size: metrics.iconSize).draw(in: iconRect)
             }
         case .skill:
             let template = KotoIconImage.nsImage(.bookOpen, size: metrics.iconSize, scale: scale)
-            let tinted = KotoFileTypeIconRenderer.tintTemplateImage(template, color: tint, size: metrics.iconSize)
+            let tinted = tintTemplateImage(template, color: tint, size: metrics.iconSize)
             tinted.draw(in: iconRect)
         case .text:
             break

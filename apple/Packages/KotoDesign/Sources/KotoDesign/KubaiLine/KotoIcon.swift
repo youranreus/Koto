@@ -280,7 +280,7 @@ public enum KotoIconImage {
     #endif
 }
 
-/// Drop-in replacement for `Label(..., systemImage:)` compatible with `Menu`, `contextMenu`, and `Button`.
+/// Kubai-backed label compatible with `Menu`, `contextMenu`, and `Button`.
 public struct KotoIconLabel: View {
     private let title: String
     private let icon: KotoIconName
