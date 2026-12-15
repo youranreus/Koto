@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Onboarding } from "./onboarding.tsx";
+import type { LocalView, OnboardingProps } from "./onboarding-types.ts";
+
+const view: LocalView = {
+  connected: false,
+  projects: [],
+  harnesses: [],
+  rows: [],
+  detail: "idle",
+  pending: false,
+};
+let props: OnboardingProps;
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  props = {
+    status: createElement("button", { type: "button" }, "重新检查"),
+    view,
+    busy: false,
+    onEnable: vi.fn(),
+    onConnect: vi.fn(),
+    onAddProject: vi.fn(),
+    onSelectProject: vi.fn(),
+    onSend: vi.fn(),
+    onRefresh: vi.fn(),
+  };
+});
+afterEach(() => {
+  act(() => root.unmount());
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+function render(update: Partial<LocalView> = {}) {
+  props.view = { ...props.view, ...update };
+  act(() => root.render(createElement(Onboarding, props)));
+}
+function click(label: string) {
+  const button = Array.from(document.querySelectorAll("button")).find(
+    (item) => item.textContent?.trim() === label,
+  );
+  if (!button) throw new Error(`Missing ${label}`);
+  act(() => button.click());
+}
+it("never starts or writes automatically and lets the user postpone setup", () => {
+  render();
+  expect(document.querySelector("button")?.textContent).toBe("重新检查");
+  expect(props.onConnect).not.toHaveBeenCalled();
+  expect(props.onEnable).not.toHaveBeenCalled();
+  expect(document.querySelector("textarea")).toBeNull();
+  click("稍后设置");
+  click("继续设置");
+  click("连接本机");
+  expect(props.onConnect).toHaveBeenCalledTimes(1);
+  click("启用本机后台服务");
+  expect(props.onEnable).toHaveBeenCalledTimes(1);
+});
+
+const project = { id: "one", name: "Koto", path: "/tmp/one" };
+const second = { id: "two", name: "Other", path: "/tmp/two" };
+const connected = {
+  connected: true,
+  projects: [project, second],
+  harnesses: [
+    { id: "claude", name: "Claude", unavailable: "尚未安装", models: [] },
+    { id: "codex", name: "Codex", models: [{ id: "small", name: "Small" }] },
+  ],
+};
+function typeDraft(text: string) {
+  const input = document.querySelector("textarea");
+  if (!input) throw new Error("Missing composer");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return input;
+}
+it("uses the selected directory and waits for the confirmed project before enabling send", () => {
+  render(connected);
+  click("添加项目文件夹");
+  expect(props.onAddProject).toHaveBeenCalledOnce();
+  click("Koto");
+  expect(props.onSelectProject).toHaveBeenCalledWith("one");
+  expect(document.querySelector("textarea")).toBeNull();
+  render({ projectId: project.id });
+  expect(document.body.textContent).toContain(project.path);
+  click("Codex");
+  click("Small");
+  const input = typeDraft("检查测试");
+  for (const modifier of [{ isComposing: true }, { shiftKey: true }]) {
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...modifier }),
+      );
+    });
+  }
+  expect(props.onSend).not.toHaveBeenCalled();
+  click("发送");
+  expect(props.onSend).toHaveBeenCalledWith({
+    projectId: "one",
+    harnessId: "codex",
+    model: "small",
+    prompt: "检查测试",
+  });
+});
+it("isolates unsent messages and selected models per project", () => {
+  render({ ...connected, projectId: project.id });
+  click("Codex");
+  click("Small");
+  typeDraft("first");
+  render({ projectId: second.id });
+  expect(document.querySelector("textarea")?.value).toBe("");
+  typeDraft("second");
+  render({ projectId: project.id });
+  expect(document.querySelector("textarea")?.value).toBe("first");
+  expect(document.querySelector("[role=radio][aria-checked=true][value=small]")).toBeTruthy();
+});
+it("shows ordered updates and the actual working directory, without offering a second creation", () => {
+  render({
+    ...connected,
+    projectId: project.id,
+    session: { title: "新会话", cwd: "/tmp/worktree" },
+    detail: "failed",
+    rows: [
+      { id: "1", kind: "user", text: "check" },
+      { id: "2", kind: "step", text: "checking" },
+      { id: "3", kind: "assistant", text: "done" },
+    ],
+  });
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.body.textContent).toContain("/tmp/worktree");
+  expect(Array.from(document.querySelectorAll("article p"), (node) => node.textContent)).toEqual([
+    "check",
+    "checking",
+    "done",
+  ]);
+  click("重新加载");
+  expect(props.onRefresh).toHaveBeenCalledOnce();
+  expect(props.onSend).not.toHaveBeenCalled();
+  render({ connected: false });
+  click("重新加载");
+  expect(props.onRefresh).toHaveBeenCalledOnce();
+  expect(document.body.textContent).toContain("done");
+});
+it("disables new writes while confirmation is pending, including after a disconnect", () => {
+  render({ ...connected, projectId: project.id, pending: true });
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.body.textContent).toContain("等待确认");
+  render({ connected: false });
+  expect(document.body.textContent).toContain("等待确认");
+});

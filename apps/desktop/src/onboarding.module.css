@@ -1,0 +1,97 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(0, 2.2fr);
+  align-items: start;
+  gap: clamp(24px, 5vw, 64px);
+  padding: var(--koto-spacing-xxl) 0;
+  overflow-wrap: anywhere;
+}
+.sidebar {
+  padding: var(--koto-spacing-md) var(--koto-spacing-xl) var(--koto-spacing-xl);
+  background: var(--koto-bg-sidebar);
+  border-radius: var(--koto-radius-settings-card);
+}
+.sidebar h1 {
+  font-size: var(--koto-font-size-xl);
+}
+.lane {
+  width: 100%;
+  max-width: 780px;
+  margin: auto;
+  min-width: 0;
+}
+.lane h2 {
+  margin: 0 0 var(--koto-spacing-lg);
+  font: 600 var(--koto-font-size-xxxl) / var(--koto-line-height-xxxl) var(--koto-font-sans);
+}
+.lane h3 {
+  margin: var(--koto-spacing-xl) 0 var(--koto-spacing-sm);
+  font-size: var(--koto-font-size-base);
+  font-weight: 500;
+}
+.lane [role="radiogroup"]:not(:empty) {
+  margin-bottom: var(--koto-spacing-md);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  margin-top: var(--koto-spacing-lg);
+}
+.directory {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+}
+.directory bdi {
+  font-family: var(--koto-font-mono);
+  color: var(--koto-text-primary);
+  user-select: text;
+}
+.error {
+  color: var(--koto-status-danger-text);
+}
+.composer {
+  margin-top: var(--koto-spacing-xl);
+  padding: var(--koto-spacing-md);
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-composer);
+  box-shadow: 0 3px 12px var(--koto-border-quaternary);
+  display: grid;
+  justify-items: end;
+  gap: var(--koto-spacing-sm);
+}
+.composer textarea {
+  border-color: transparent;
+  border-radius: var(--koto-radius-menu-row);
+  min-height: 5em;
+}
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: var(--koto-spacing-xl) 0;
+  font: var(--koto-font-size-transcript) / var(--koto-line-height-transcript) var(--koto-font-sans);
+}
+.transcript p {
+  white-space: pre-wrap;
+  margin: 0;
+  user-select: text;
+}
+.transcript [data-kind="user"] {
+  align-self: flex-end;
+  max-width: 85%;
+  border-radius: var(--koto-radius-bubble);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+  background: var(--koto-bg-sidebar);
+}
+.transcript [data-kind="step"] {
+  color: var(--koto-text-secondary);
+  font: var(--koto-font-size-sm) / var(--koto-line-height-base) var(--koto-font-mono);
+}
+@media (max-width: 740px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

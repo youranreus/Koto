@@ -7,6 +7,10 @@ node_modules
 apple
 docs
 tests
+packages/client-core/*
+!packages/client-core/package.json
+packages/design/*
+!packages/design/package.json
 packages/diff-web/*
 !packages/diff-web/package.json
 apps/desktop/*
