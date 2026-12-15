@@ -1,0 +1,83 @@
+// Runs under stock Electron. Never packaged, never starts an installed Koto instance.
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const { app, BrowserWindow } = require("electron");
+
+app.setPath("appData", process.argv[2]);
+app.setPath("sessionData", process.argv[2]);
+app.dock?.hide();
+const timer = setTimeout(() => {
+  console.error("Electron smoke timed out");
+  app.exit(1);
+}, 30000);
+
+app.once("browser-window-created", (_event, window) => {
+  const content = window.webContents;
+  content.once("did-finish-load", async () => {
+    try {
+      const preferences = content.getLastWebPreferences();
+      assert.equal(preferences.sandbox, true);
+      assert.equal(preferences.contextIsolation, true);
+      assert.equal(preferences.nodeIntegration, false);
+      const result = await content.executeJavaScript(`(async()=>{
+        const blocked = async url=> {
+          const violation = new Promise(resolve=>document.addEventListener(
+            "securitypolicyviolation", event=>resolve(event.effectiveDirective), {once:true}
+          ));
+          const failed = await fetch(url).then(()=>false,()=>true);
+          return failed && (await violation)==="connect-src";
+        };
+        const status=await window.koto.readStatus();
+        if(document.querySelectorAll("dd").length!==4){
+          await new Promise(resolve=>{
+            const observer=new MutationObserver(()=>{
+              if(document.querySelectorAll("dd").length===4){observer.disconnect();resolve()}
+            });
+            observer.observe(document.body,{subtree:true,childList:true});
+          });
+        }
+        return {
+          api:Object.keys(window.koto),
+          illegal:await window.koto.readStatus({path:"credentials"}).then(()=>false,()=>true),
+          keys:Object.keys(status).sort(),
+          node:typeof process !== "undefined" || typeof require !== "undefined",
+          file:await blocked("file:///etc/hosts"),
+          network:await blocked("https://example.invalid"),
+          popup:window.open("about:blank")===null,
+          evalBlocked:(()=>{try{eval("1");return false}catch{return true}})()
+        };
+      })()`);
+      assert.deepEqual(result, {
+        api: ["readStatus"],
+        illegal: true,
+        keys: ["automation", "browserCount", "disk", "service"],
+        node: false,
+        file: true,
+        network: true,
+        popup: true,
+        evalBlocked: true,
+      });
+      assert.equal(await content.executeJavaScript("document.querySelectorAll('dd').length"), 4);
+      const notified = once(app, "second-instance");
+      const second = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit" });
+      const [[code]] = await Promise.all([once(second, "exit"), notified]);
+      assert.equal(code, 0);
+      assert.deepEqual(
+        BrowserWindow.getAllWindows().map((w) => w.id),
+        [window.id],
+      );
+      console.log("Desktop smoke passed", result);
+      clearTimeout(timer);
+      app.exit(0);
+    } catch (error) {
+      console.error(error);
+      app.exit(1);
+    }
+  });
+});
+if (process.argv[3] === "--packaged") {
+  require("../dist/KotoMac.app/Contents/Resources/app.asar/main.cjs");
+} else {
+  require("../dist/app/main.cjs");
+}

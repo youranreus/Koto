@@ -21,6 +21,7 @@ COPY packages/protocol/package.json packages/protocol/tsconfig.json ./packages/p
 COPY packages/transport/package.json packages/transport/tsconfig.json ./packages/transport/
 COPY packages/design-tokens/package.json ./packages/design-tokens/
 COPY packages/diff-web/package.json ./packages/diff-web/
+COPY apps/desktop/package.json ./apps/desktop/
 COPY apps/hub/package.json apps/hub/tsconfig.json ./apps/hub/
 COPY apps/machine/package.json ./apps/machine/
 

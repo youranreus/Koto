@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Local P1 verification only. Never install, register a service, or submit to Apple.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd -P)"
+desktop="$root/apps/desktop"
+apple="$root/deploy/apple"
+app="$desktop/dist/KotoMac.app"
+resources="$app/Contents/Resources"
+frameworks="$app/Contents/Frameworks"
+payload="${1:?pass a fresh build-machine-payload.sh output directory}"
+machine="$resources/koto-machine"
+plist="$app/Contents/Library/LaunchAgents/dev.koto.machine.plist"
+identity="${DEVELOPER_ID_APPLICATION:?set DEVELOPER_ID_APPLICATION to your signing identity}"
+[[ "$(cd "$resources" && pwd -P)" == "$resources" && ! -e "$machine" && ! -L "$machine" ]] ||
+  { echo 'Expected a fresh desktop package in apps/desktop/dist' >&2; exit 1; }
+[[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == dev.koto.mac ]]
+[[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Contents/Info.plist")" == koto ]]
+[[ -x "$payload/bin/node" && -x "$payload/koto-machine-launcher" &&
+   -f "$payload/app/apps/machine/src/cli.ts" && -f "$resources/app.asar" ]]
+
+sign() {
+  codesign --force --options runtime --timestamp=none --sign "$identity" "$@"
+}
+
+bash "$desktop/native/build.sh" "$resources/koto-native.node"
+ditto "$payload" "$machine"
+mkdir -p "$(dirname "$plist")"
+cp "$apple/dev.koto.machine.plist.template" "$plist"
+plutil -lint "$plist"
+
+# Seal leaf binaries before their containers. Preserve already signed vendor
+# executables (e.g. Claude) after strict verification.
+while IFS= read -r -d '' file; do
+  case "$file" in
+    *.node|*.so|*.dylib) sign "$file" ;;
+    *) if file -b "$file" | grep -q 'Mach-O'; then
+         codesign --verify --strict "$file"
+       fi ;;
+  esac
+done < <(find "$machine/app" -type f \( -perm +111 -o -name '*.node' -o -name '*.so' -o -name '*.dylib' \) -print0)
+sign --entitlements "$apple/NodeRuntime.entitlements" "$machine/bin/node"
+sign "$machine/koto-machine-launcher"
+sign "$resources/koto-native.node"
+
+for framework in "$frameworks"/*.framework; do
+  while IFS= read -r -d '' file; do
+    if file -b "$file" | grep -q 'Mach-O'; then sign "$file"; fi
+  done < <(find "$framework" -type f \( -name '*.dylib' -o -path '*/Helpers/*' -o -name ShipIt \) -print0)
+  sign "$framework"
+done
+for helper in "$frameworks"/*.app; do
+  sign --entitlements "$apple/DesktopHelper.entitlements" "$helper"
+done
+sign --entitlements "$apple/Desktop.entitlements" "$app"
+
+codesign --verify --deep --strict --verbose=2 \
+  -R='anchor apple generic and identifier "dev.koto.mac" and certificate leaf[subject.OU] = "UT6A2M8G3J" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
+for item in "$app" "$frameworks"/*.app "$frameworks"/*.framework "$resources/koto-native.node" \
+            "$machine/bin/node" "$machine/koto-machine-launcher"; do
+  codesign --verify --strict "$item"
+  codesign -dv --verbose=2 "$item" 2>&1 | grep -E '^(Executable|Identifier|CodeDirectory |TeamIdentifier)'
+done
+for bin in "$app/Contents/MacOS/KotoMac" "$frameworks/Electron Framework.framework/Electron Framework" \
+           "$resources/koto-native.node" "$machine/bin/node" "$machine/koto-machine-launcher"; do
+  shasum -a 256 "$bin"
+  target="$(xcrun vtool -show-build "$bin" | awk '/minos/ { print $2; exit }')"
+  echo "minos $target"
+  awk -v version="$target" 'BEGIN {split(version, v, "."); exit !(v[1] && (v[1]<13 || (v[1]==13 && v[2]<=5)))}' ||
+    { echo "Binary requires macOS newer than the 13.5 candidate" >&2; exit 1; }
+done
+"$machine/bin/node" "$desktop/native/check.mjs" "$resources/koto-native.node"

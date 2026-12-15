@@ -9,6 +9,8 @@ docs
 tests
 packages/diff-web/*
 !packages/diff-web/package.json
+apps/desktop/*
+!apps/desktop/package.json
 apps/machine/*
 !apps/machine/package.json
 **/*.test.ts

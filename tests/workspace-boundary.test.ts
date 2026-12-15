@@ -51,7 +51,7 @@ describe("monorepo workspace boundaries (ADR-0007)", () => {
     const appDirs = listWorkspaceDirs("apps");
     const packageDirs = listWorkspaceDirs("packages");
 
-    expect(appDirs).toEqual(["apps/hub", "apps/machine"]);
+    expect(appDirs).toEqual(["apps/desktop", "apps/hub", "apps/machine"]);
     expect(packageDirs).toEqual([
       "packages/design-tokens",
       "packages/diff-web",
@@ -71,6 +71,7 @@ describe("monorepo workspace boundaries (ADR-0007)", () => {
       "@koto/protocol": [],
       "@koto/diff-web": ["@koto/design-tokens"],
       "@koto/transport": ["@koto/protocol"],
+      "@koto/desktop": ["@koto/design-tokens"],
       "@koto/hub": ["@koto/protocol", "@koto/transport"],
       "@koto/machine": ["@koto/protocol", "@koto/transport"],
     };
