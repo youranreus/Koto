@@ -142,6 +142,7 @@ struct KotoSessionFilePaneView: View {
                              scrollLine: pane.workbench.scrollPositions[.file(tab.path)],
                              failureMessage: message(for:))
                 .id(tab.path)
+                .id(sessionID)
         }
         .font(KotoDesignTokens.Typography.caption)
         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
