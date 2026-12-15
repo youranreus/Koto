@@ -140,6 +140,7 @@ public actor HubConnectionRouter {
     }
 
     private let ptyStreams = PtyStreams()
+    var ptyGeneration: UUID { ptyStreams.generation }
     private var activeConnection: (any LoopbackWebSocketConnection)?
     private var lastKnownEpochId: String?
     private var isStopped: Bool = true

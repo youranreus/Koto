@@ -2,9 +2,17 @@ import Foundation
 import KotoProtocol
 
 protocol KotoPtyTransport: Actor {
+    var ptyGeneration: UUID { get }
     func subscribePty(ptyId: String) -> AsyncStream<PtyStreamEvent>
     func sendPtyInput(ptyId: String, data: Data) async throws
     func closePtyStream(ptyId: String, error: KotoError?) async
+}
+
+extension KotoPtyTransport {
+    func subscribePty(ptyId: String, generation: UUID) throws -> AsyncStream<PtyStreamEvent> {
+        guard generation == ptyGeneration else { throw KotoCoreError.readOnlyDisconnected }
+        return subscribePty(ptyId: ptyId)
+    }
 }
 
 extension ConnectionRouter: KotoPtyTransport {}
@@ -37,8 +45,14 @@ extension KotoStore {
         }
     }
 
-    public func subscribePty(ptyId: String, machineId: String? = nil) async throws -> AsyncStream<PtyStreamEvent> {
-        try await ptyTransport(machineId).subscribePty(ptyId: ptyId)
+    public func ptyGeneration(machineId: String) async throws -> UUID {
+        try await ptyTransport(machineId).ptyGeneration
+    }
+
+    public func subscribePty(ptyId: String, machineId: String? = nil, generation: UUID? = nil) async throws -> AsyncStream<PtyStreamEvent> {
+        let transport = try ptyTransport(machineId)
+        if let generation { return try await transport.subscribePty(ptyId: ptyId, generation: generation) }
+        return await transport.subscribePty(ptyId: ptyId)
     }
 
     public func sendPtyInput(ptyId: String, data: Data, machineId: String? = nil) async throws {

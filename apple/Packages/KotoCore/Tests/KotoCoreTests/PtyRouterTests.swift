@@ -212,6 +212,7 @@ struct PtyRouterTests {
             return
         }
 
+        let generation = await router.ptyGeneration
         // Spawn PTY
         let spawned = try await router.spawnPty(
             KotoPtySpawnParams(sessionId: "sess-1", cols: 100, rows: 30)
@@ -299,6 +300,11 @@ struct PtyRouterTests {
             }
         }
         #expect(sawClosed)
+        // An RPC may return right before disconnect while the consumer has
+        // yet to subscribe. The old stream must never wait on a new socket.
+        await #expect(throws: KotoCoreError.readOnlyDisconnected) {
+            _ = try await router.subscribePty(ptyId: "pty_late", generation: generation)
+        }
 
         await router.stop()
     }

@@ -298,9 +298,7 @@ describe("koto-machine local loopback PTY integration", () => {
     await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
   });
 
-  it("hard-rejects non-loopback PTY RPCs and binary streams when allowRemoteTerminal is false", async () => {
-    const { daemon, projectDir, clientMux } = await startTestDaemon();
-
+  function connectHub(daemon: MachineDaemon) {
     const clientCh = new InMemoryFrameChannel();
     const serverCh = new InMemoryFrameChannel();
     clientCh.attachPeer(serverCh);
@@ -321,6 +319,14 @@ describe("koto-machine local loopback PTY integration", () => {
       heartbeat: { enabled: false },
     });
     openMuxes.push(remoteClientMux);
+
+    return remoteClientMux;
+  }
+
+  it("hard-rejects non-loopback PTY RPCs and binary streams when allowRemoteTerminal is false", async () => {
+    const { daemon, projectDir, clientMux } = await startTestDaemon();
+
+    const remoteClientMux = connectHub(daemon);
 
     // Control RPC on non-loopback connection should still work (e.g. machine.status)
     const status = (await remoteClientMux.request("machine.status")) as {
@@ -405,7 +411,7 @@ describe("koto-machine local loopback PTY integration", () => {
     return mux;
   }
 
-  it("reconnects the original shell across repeated disconnects and refuses stale or foreign sessions", async () => {
+  async function startSessionTerminalFixture() {
     const { daemon, projectDir, clientMux, baseDir } = await startTestDaemon({
       initGit: true,
       harnessAdapters: new Map([["codex", createStubHarnessAdapter("codex")]]),
@@ -425,6 +431,32 @@ describe("koto-machine local loopback PTY integration", () => {
       ),
     );
     const target = { sessionId: session.sessionId, instanceId: crypto.randomUUID() };
+    return { daemon, clientMux, baseDir, target };
+  }
+
+  it("accepts old Hub stream reservations without granting an anonymous recovery identity", async () => {
+    const { daemon, clientMux, target } = await startSessionTerminalFixture();
+    await clientMux.request("machine.config.update", { allowRemoteTerminal: true });
+    const hub = connectHub(daemon);
+    const legacy = ptySpawnResultSchema.parse(
+      await hub.request("pty.spawn", {
+        ...target,
+        hubPtyId: "pty_0123456789abcdef0123456789abcdef",
+      }),
+    );
+    await expect(
+      hub.request("pty.attach", {
+        ...target,
+        hubDeviceId: "other",
+        hubPtyId: "pty_0123456789abcdef0123456789abcdee",
+      }),
+    ).rejects.toMatchObject({ kotoError: { code: "not_found" } });
+    hub.openPty(legacy.ptyId).close();
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+  });
+
+  it("reconnects the original shell across repeated disconnects and refuses stale or foreign sessions", async () => {
+    const { daemon, clientMux, baseDir, target } = await startSessionTerminalFixture();
     const first = ptySpawnResultSchema.parse(
       await clientMux.request("pty.spawn", { ...target, shell: "/bin/sh" }),
     );

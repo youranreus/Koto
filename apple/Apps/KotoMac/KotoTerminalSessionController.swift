@@ -134,55 +134,21 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
     func dispose(store: KotoStore) {
         disposed = true
         reconnectTask?.cancel()
-        if hasInstance {
-            var pending = record
-            pending.pendingClose = true
-            recovery.save(pending)
-        }
         startID = nil
-        Task { await close(store: store, clearError: true) }
+        streamTask?.cancel()
+        streamTask = nil
+        if hasInstance { recovery.requestClose(record, streamID: ptyId, store: store) }
+        ptyId = nil
     }
+
+    var restartLabel: String { hasInstance ? "重连" : "重启" }
 
     func restart(store: KotoStore) async {
         guard !disposed, status.canRestart else { return }
         activeStore = store
         reconnectTask?.cancel()
-        if !hasInstance {
-            await close(store: store, clearError: true)
-        }
         terminalView.feed(text: "\r\n")
         await startPty(store: store)
-    }
-
-    func close(store: KotoStore, clearError: Bool = false) async {
-        activeStore = store
-        startID = nil
-        let closingPtyId = ptyId
-        ptyId = nil
-        streamTask?.cancel()
-        streamTask = nil
-
-        if hasInstance {
-            do {
-                let target: String
-                if let closingPtyId {
-                    target = closingPtyId
-                } else {
-                    target = try await store.attachPty(record).ptyId
-                }
-                _ = try await store.closePty(KotoPtyCloseParams(ptyId: target), machineId: machineId)
-                await store.closePtyStream(ptyId: target, machineId: machineId)
-                forgetInstance()
-            } catch KotoCoreError.wire(let failure) where failure.code == .notFound || failure.code == .forbidden {
-                forgetInstance()
-            } catch {
-                // A pending close is retried when this device becomes available.
-            }
-        }
-        status = .idle
-        if clearError {
-            errorMessage = nil
-        }
     }
 
     private func reconnectLater() {
@@ -223,6 +189,8 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
         lastSentRows = rows
 
         do {
+            let generation = try await store.ptyGeneration(machineId: machineId)
+            guard startID == request else { return }
             let spawned: KotoPtySpawnResult
             if restoring {
                 spawned = try await store.attachPty(record)
@@ -247,16 +215,16 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             self.ptyId = spawned.ptyId
             self.cwd = spawned.cwd
             self.shell = spawned.shell
-            self.status = .running
-            retryDelay = 1
             lastSentCols = spawned.cols
             lastSentRows = spawned.rows
 
-            let stream = try await store.subscribePty(ptyId: spawned.ptyId, machineId: machineId)
+            let stream = try await store.subscribePty(ptyId: spawned.ptyId, machineId: machineId, generation: generation)
             guard startID == request else {
                 await store.closePtyStream(ptyId: spawned.ptyId, machineId: machineId)
                 return
             }
+            self.status = .running
+            retryDelay = 1
             streamTask?.cancel()
             streamTask = Task { [weak self] in
                 for await event in stream {
@@ -299,8 +267,11 @@ final class KotoTerminalSessionController: NSObject, TerminalViewDelegate {
             case KotoCoreError.wire(let failure) where !failure.retryable:
                 message = "无法连接终端，请检查设备设置"
             default:
-                reconnectLater()
-                return
+                if hasInstance {
+                    reconnectLater()
+                    return
+                }
+                message = "设备离线，终端暂不可用"
             }
             forgetInstance()
             status = .failed(message)

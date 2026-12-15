@@ -623,12 +623,10 @@ export class PtyManager {
       ...(process.env.LANG === undefined ? { LANG: "en_US.UTF-8" } : {}),
     });
 
-    if (
-      params.instanceId &&
-      (!sessionId ||
-        (!connection.isLocal && !params.hubDeviceId) ||
-        this.instances.has(params.instanceId))
-    ) {
+    // Older Hubs reserve a stream but do not attest a device. Allow the
+    // session to run, with legacy disconnect cleanup and no later attachment.
+    const instanceId = connection.isLocal || params.hubDeviceId ? params.instanceId : undefined;
+    if (instanceId && (!sessionId || this.instances.has(instanceId))) {
       throw new KotoTransportError(createKotoError("forbidden", "无法创建此终端", false));
     }
     const stream = this.openStream(mux, connection.isLocal ? undefined : params.hubPtyId);
@@ -649,7 +647,7 @@ export class PtyManager {
     }
 
     const entry: ManagedPtyEntry = {
-      instanceId: params.instanceId,
+      instanceId,
       deviceId: connection.isLocal ? undefined : params.hubDeviceId,
       local: connection.isLocal,
       startedAt: new Date().toISOString(),

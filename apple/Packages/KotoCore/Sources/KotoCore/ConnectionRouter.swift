@@ -145,6 +145,7 @@ public actor ConnectionRouter {
     private var pendingResponses: [String: CheckedContinuation<KotoResFrame, Error>] = [:]
     private var eventSubscribers: [UUID: AsyncStream<RouterIncomingEvent>.Continuation] = [:]
     private let ptyStreams = PtyStreams()
+    var ptyGeneration: UUID { ptyStreams.generation }
 
     public init(
         discoveryReader: any DaemonDiscoveryReader = FileDaemonDiscoveryReader(),

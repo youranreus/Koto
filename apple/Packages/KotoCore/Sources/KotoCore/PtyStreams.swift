@@ -3,6 +3,7 @@ import KotoProtocol
 
 /// Confined to the owning connection actor. One buffer and credit window per PTY.
 final class PtyStreams {
+    private(set) var generation = UUID()
     private static let maxPendingPtyEventsPerStream = 256
     private static let maxPendingPtyBytesPerStream = 256 * 1024
     private static let maxPendingPtyStreams = 64
@@ -159,6 +160,7 @@ final class PtyStreams {
     }
 
     func closeAllPtyStreams(with error: KotoError) {
+        generation = UUID()
         let allIds = Array(ptySubscribers.keys)
         for ptyId in allIds {
             finishPtySubscribers(ptyId: ptyId, error: error)

@@ -206,7 +206,7 @@ struct KotoTerminalDrawerView: View {
                 } label: {
                     HStack(spacing: 4) {
                         KotoIcon(.rotateCw, size: 11)
-                        Text(controller.status == .disconnected(nil) ? "重连" : "重启")
+                        Text(controller.restartLabel)
                             .font(KotoDesignTokens.Typography.caption)
                     }
                     .foregroundStyle(KotoDesignTokens.accentColor)
