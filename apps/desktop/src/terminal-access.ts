@@ -1,6 +1,7 @@
 import type { FileTarget } from "./file-access.ts";
 
 export const terminalChannel = "desktop:terminal";
+export const terminalConsumed = "desktop:terminal-consumed";
 export const terminalData = "desktop:terminal-data";
 export type RunAction = { name: string; command: string; directory: string };
 export type Script = RunAction & { id: string; custom: boolean };

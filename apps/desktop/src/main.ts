@@ -44,7 +44,13 @@ import { desktopMenu } from "./system-menu.ts";
 import { SystemRouter } from "./system-routing.ts";
 import type { SystemEvent } from "./system-types.ts";
 import { windowState } from "./system-window.ts";
-import { parseTerminal, terminalChannel, terminalData } from "./terminal-access.ts";
+import {
+  parseTerminal,
+  terminalChannel,
+  terminalConsumed,
+  terminalData,
+} from "./terminal-access.ts";
+import { TerminalOutput } from "./terminal-output.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -64,6 +70,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let main: BrowserWindow | undefined;
+const terminalOutput = new TerminalOutput();
 
 const directory = join(app.getPath("userData"), "system");
 let workspace: DesktopWorkspace | undefined;
@@ -194,11 +201,17 @@ function present() {
     },
   });
   main = window;
+  window.webContents.ipc.on(terminalConsumed, (event, token: unknown) => {
+    if (trusted(main?.webContents, event)) terminalOutput.consumed(token);
+  });
+  window.webContents.on("did-start-loading", () => terminalOutput.reset());
+  window.webContents.on("render-process-gone", () => terminalOutput.reset());
   placement.track(window);
   window.webContents.on("before-input-event", (_event, input) => {
     window.webContents.setIgnoreMenuShortcuts(input.isComposing || panels > 0);
   });
   window.once("closed", () => {
+    terminalOutput.reset();
     main = undefined;
     routes.reset();
     menu.sync();
@@ -226,7 +239,7 @@ function localWorkspace() {
       terminalData(frame) {
         const content = main?.webContents;
         if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
-          content.send(terminalData, frame);
+          return terminalOutput.send((token) => content.send(terminalData, frame, token));
       },
       async connect(mode, action, offer, isCurrent) {
         const owner = main;

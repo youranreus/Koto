@@ -222,7 +222,7 @@ function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; s
     () =>
       bridge.onTerminal?.((frame) => {
         if (frame.scope === scope && frame.targetKey === targetKey && frame.sessionId === sessionId)
-          screens.get(frame.id)?.write(frame.data);
+          return screens.get(frame.id)?.write(frame.data);
       }),
     [bridge, scope, targetKey, sessionId, screens],
   );
@@ -289,7 +289,7 @@ function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; s
             variant="quiet"
             aria-label="关闭终端"
             title="关闭终端并结束进程"
-            disabled={active.status === "connecting" || active.status === "offline"}
+            disabled={active.status !== "live" && active.status !== "expired"}
             {...control({ kind: "close", id: active.id })}
           >
             <Icon name="x" size="sm" />
@@ -305,6 +305,8 @@ function Drawer({ api, bridge, shown }: { api: Actions; bridge: DesktopBridge; s
                 重新启动
               </Button>
             </>
+          ) : active.status === "unavailable" ? (
+            "无法连接原终端，请检查设备和终端权限后重新连接。"
           ) : active.status === "offline" ? (
             "等待设备重新连接…"
           ) : (

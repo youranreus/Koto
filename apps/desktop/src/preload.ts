@@ -15,7 +15,8 @@ import { diffChannel, gitGesture, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.ts";
 import type { SystemEvent } from "./system-types.ts";
-import { onTerminal, receiveTerminalMenu, terminal } from "./terminal-preload.ts";
+import { onTerminal } from "./terminal-output-preload.ts";
+import { receiveTerminalMenu, terminal } from "./terminal-preload.ts";
 
 function composerTarget(event: Event) {
   if (!event.isTrusted || !(event.target instanceof Element)) return;

@@ -101,8 +101,17 @@ export function emulator(
     attributes: true,
     attributeFilter: ["data-theme"],
   });
+  const pending = new Set<() => void>();
   return {
-    write: (data: Uint8Array) => term.write(data),
+    write(data: Uint8Array) {
+      return new Promise<void>((done) => {
+        pending.add(done);
+        term.write(data, () => {
+          pending.delete(done);
+          done();
+        });
+      });
+    },
     update(next: TerminalItem, visible: boolean) {
       const focus = visible && next.status === "live" && (!shown || current.status !== "live");
       shown = visible;
@@ -128,6 +137,8 @@ export function emulator(
       clearTimeout(timer);
       resize.disconnect();
       appearance.disconnect();
+      for (const done of pending) done();
+      pending.clear();
       term.dispose();
     },
   };

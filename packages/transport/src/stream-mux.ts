@@ -122,6 +122,8 @@ export interface EphemeralSendResult {
 }
 
 export interface PtyStreamCloseEvent {
+  /** Final queued output when a batched receiver sees a clean remote close. */
+  readonly remaining?: Uint8Array;
   readonly ptyId: string;
   readonly channel: PtyChannelName;
   readonly initiatedBy: "local" | "remote";
@@ -136,7 +138,10 @@ export interface PtyStream {
   readonly bufferedSendBytes: number;
   readonly paused: boolean;
   send(data: Uint8Array): Promise<void>;
-  onData(handler: (chunk: Uint8Array) => Promise<void> | void): () => void;
+  onData(
+    handler: (chunk: Uint8Array) => Promise<void> | void,
+    batch?: { bytes: number; delayMs: number },
+  ): () => void;
   pause(): void;
   resume(): void;
   close(error?: KotoError): void;
@@ -309,6 +314,8 @@ class ManagedPtyStream implements PtyStream {
   private inboundBufferedBytes = 0;
   private uncreditedConsumedBytes = 0;
   private drainingInbound = false;
+  private batch: { bytes: number; delayMs: number } | undefined;
+  private batchTimer: ReturnType<typeof setTimeout> | undefined;
   private dataHandler: ((chunk: Uint8Array) => Promise<void> | void) | null = null;
   private readonly closeListeners = new Set<(event: PtyStreamCloseEvent) => void>();
 
@@ -387,7 +394,11 @@ class ManagedPtyStream implements PtyStream {
     });
   }
 
-  onData(handler: (chunk: Uint8Array) => Promise<void> | void): () => void {
+  onData(
+    handler: (chunk: Uint8Array) => Promise<void> | void,
+    batch?: { bytes: number; delayMs: number },
+  ): () => void {
+    this.batch = batch;
     this.dataHandler = handler;
     this.drainInbound();
     return () => {
@@ -503,11 +514,17 @@ class ManagedPtyStream implements PtyStream {
       item.reject(rejectErr);
     }
 
+    clearTimeout(this.batchTimer);
+    const remaining =
+      this.batch && initiatedBy === "remote" && !error && this.inboundChunks.length
+        ? this.takeInbound()
+        : undefined;
     this.inboundChunks.splice(0);
     this.inboundBufferedBytes = 0;
     this.uncreditedConsumedBytes = 0;
 
     const event: PtyStreamCloseEvent = {
+      ...(remaining ? { remaining } : {}),
       ptyId: this.ptyId,
       channel: this.channel,
       initiatedBy,
@@ -541,7 +558,19 @@ class ManagedPtyStream implements PtyStream {
     unrefTimer(this.creditStarvedTimer);
   }
 
-  private drainInbound(): void {
+  private takeInbound() {
+    if (!this.batch || this.inboundChunks.length <= 1) return this.inboundChunks.shift();
+    const data = new Uint8Array(this.inboundChunks.reduce((n, chunk) => n + chunk.byteLength, 0));
+    let offset = 0;
+    for (const chunk of this.inboundChunks) {
+      data.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    this.inboundChunks.length = 0;
+    return data;
+  }
+
+  private drainInbound(flush = false): void {
     if (
       this.drainingInbound ||
       this._state !== "open" ||
@@ -553,6 +582,17 @@ class ManagedPtyStream implements PtyStream {
     if (this.inboundChunks.length === 0) {
       return;
     }
+    // Batch in the existing credit-limited receive window. Only the handler's
+    // completion can grant credit, even when a short timer triggers dispatch.
+    if (this.batch && !flush && this.inboundBufferedBytes < this.batch.bytes) {
+      this.batchTimer ??= setTimeout(() => {
+        this.batchTimer = undefined;
+        this.drainInbound(true);
+      }, this.batch.delayMs);
+      return;
+    }
+    clearTimeout(this.batchTimer);
+    this.batchTimer = undefined;
     this.drainingInbound = true;
 
     const run = async (): Promise<void> => {
@@ -563,7 +603,7 @@ class ManagedPtyStream implements PtyStream {
           this.dataHandler !== null &&
           this.inboundChunks.length > 0
         ) {
-          const chunk = this.inboundChunks.shift();
+          const chunk = this.takeInbound();
           if (chunk === undefined) {
             break;
           }
@@ -579,6 +619,7 @@ class ManagedPtyStream implements PtyStream {
             this.uncreditedConsumedBytes = 0;
             this.host.sendPtyCredit(this.channel, grant);
           }
+          if (this.batch) break;
         }
       } catch (err) {
         const kotoErr = isKotoTransportError(err)

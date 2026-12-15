@@ -28,7 +28,7 @@ import { terminalAction } from "./terminal-actions.ts";
 
 interface Operations extends AttachmentServices {
   terminalWeb?(url: string, current: () => boolean): Promise<unknown>;
-  terminalData?(frame: TerminalFrame): void;
+  terminalData?(frame: TerminalFrame): void | Promise<void>;
   connect(
     mode: Exclude<Mode, "remote">,
     action: "connect" | "enable" | "takeover",
@@ -193,7 +193,7 @@ export class DesktopWorkspace {
     const stop = client.terminals.onData((sessionId, id, data) => {
       const target = this.terminalTarget;
       if (target && key === target.targetKey && target.sessionId === sessionId && !this.closed)
-        this.io.terminalData?.({ ...target, id, data });
+        return this.io.terminalData?.({ ...target, id, data });
     });
     this.stopTerminal = () => {
       unsubscribe();

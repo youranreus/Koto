@@ -4,7 +4,7 @@ import type { DesktopBridge } from "./access.ts";
 
 const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn() },
-  ipcRenderer: { invoke: vi.fn() },
+  ipcRenderer: { invoke: vi.fn(), on: vi.fn() },
   webUtils: { getPathForFile: vi.fn() },
 }));
 vi.mock("electron", () => electron);

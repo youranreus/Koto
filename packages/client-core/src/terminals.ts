@@ -15,7 +15,7 @@ import type { LocalConnection } from "./types.ts";
 type Size = { cols: number; rows: number };
 export type TerminalItem = Size & {
   id: string;
-  status: "connecting" | "live" | "offline" | "expired";
+  status: "connecting" | "live" | "offline" | "unavailable" | "expired";
   pid?: number;
 };
 export interface TerminalLayout {
@@ -53,7 +53,7 @@ export interface TerminalStorage {
 }
 type Entry = TerminalItem & z.infer<typeof savedEntry> & { stream?: PtyStream };
 type Panel = Omit<TerminalLayout, "items"> & { items: Entry[] };
-type DataListener = (sessionId: string, id: string, data: Uint8Array) => void;
+type DataListener = (sessionId: string, id: string, data: Uint8Array) => void | Promise<void>;
 function empty(): Panel {
   return { dock: "bottom", collapsed: true, items: [] };
 }
@@ -105,7 +105,12 @@ export class Terminals {
       this.accept(connection, sessionId, item, raw, false);
     } catch (error) {
       if (this.connection !== connection) return;
-      item.status = error instanceof KotoTransportError && error.retryable ? "offline" : "expired";
+      item.status =
+        error instanceof KotoTransportError && error.code === "not_found"
+          ? "expired"
+          : error instanceof KotoTransportError && error.retryable
+            ? "offline"
+            : "unavailable";
       this.notify(sessionId);
     }
   }
@@ -272,28 +277,16 @@ export class Terminals {
     this.notify(sessionId);
   }
   private bind(sessionId: string, item: Entry, stream: PtyStream) {
-    let pending: Uint8Array[] = [];
-    let bytes = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const flush = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      if (bytes && item.stream === stream && this.connection?.connected) {
-        const frame = Uint8Array.from(Buffer.concat(pending, bytes));
-        for (const listener of this.data) listener(sessionId, item.id, frame);
-      }
-      pending = [];
-      bytes = 0;
+    const consume = async (frame: Uint8Array) => {
+      if (item.stream !== stream || !this.connection?.connected) return;
+      await Promise.allSettled(
+        Array.from(this.data, async (listener) => listener(sessionId, item.id, frame)),
+      );
     };
-    stream.onData((chunk) => {
-      pending.push(chunk);
-      bytes += chunk.length;
-      if (bytes >= 32768) flush();
-      else timer ??= setTimeout(flush, 12);
-    });
-    stream.onClose(() => {
-      flush();
+    stream.onData(consume, { bytes: 32768, delayMs: 12 });
+    stream.onClose(({ remaining }) => {
       if (item.stream !== stream) return;
+      if (remaining) void consume(remaining);
       delete item.stream;
       item.status = this.connection?.connected ? "expired" : "offline";
       this.notify(sessionId);

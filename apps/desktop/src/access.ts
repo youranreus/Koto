@@ -69,7 +69,9 @@ export type View = LocalView & {
 };
 export interface DesktopBridge extends Partial<SystemBridge> {
   terminal?: import("./terminal-access.ts").TerminalBridge;
-  onTerminal?(listener: (frame: import("./terminal-access.ts").TerminalFrame) => void): () => void;
+  onTerminal?(
+    listener: (frame: import("./terminal-access.ts").TerminalFrame) => void | Promise<void>,
+  ): () => void;
   diff?: import("./diff-access.ts").DiffBridge;
   files?: import("./file-access.ts").FileBridge;
   complete?(input: CompletionQuery): ReturnType<CompletionRequest>;
