@@ -61,6 +61,20 @@ export function workspaceDiff(
       throw Error("missing_version");
     return review.workspaceVersion;
   }
+  async function summary(options: { compare?: boolean; baseRef?: string } = {}) {
+    assertCurrent();
+    const result = verify(
+      sessionDiffSummaryResultSchema.parse(
+        await connection.request("session.diff.summary", { ...options, sessionId }),
+      ),
+    );
+    if (
+      (options.baseRef && result.baseRef !== options.baseRef) ||
+      (result.isGitRepository && !!result.baseRef !== !!(options.compare || options.baseRef))
+    )
+      throw Error("wrong_comparison");
+    return result;
+  }
   return {
     async fileAction(review, path, action, options = {}) {
       const expectedWorkspaceVersion = writable(review);
@@ -115,38 +129,44 @@ export function workspaceDiff(
         throw Error("wrong_workspace");
       return result;
     },
-    async summary(options = {}) {
-      assertCurrent();
-      const result = verify(
-        sessionDiffSummaryResultSchema.parse(
-          await connection.request("session.diff.summary", { ...options, sessionId }),
-        ),
-      );
-      if (
-        (options.baseRef && result.baseRef !== options.baseRef) ||
-        (result.isGitRepository && !!result.baseRef !== !!(options.compare || options.baseRef))
-      )
-        throw Error("wrong_comparison");
-      return result;
-    },
+    summary,
     async patch(review, path, scope, options = {}) {
-      const { cwd, baseRef, files } = verify(review);
-      const file = files.find((f) => f.path === path);
-      const diffHash =
-        scope === "all"
+      const { cwd, baseRef } = verify(review);
+      function version(snapshot: Summary) {
+        const file = snapshot.files.find((f) => f.path === path);
+        return scope === "all"
           ? file?.diffHash
           : scope === "staged"
             ? file?.stagedHash
             : file?.unstagedHash;
+      }
+      const diffHash = version(review);
       if (!diffHash || diffHash === "unavailable" || (baseRef && scope !== "all"))
         throw Error("missing_version");
       const selected = { sessionId, cwd, path, scope, diffHash, ...(baseRef ? { baseRef } : {}) };
+      // A cached patch is a snapshot, not evidence of continued access. Both
+      // variants in this request share one fresh, route-checked summary.
+      let checked = false;
       async function read(fullContext: boolean) {
         assertCurrent();
         options.signal?.throwIfAborted();
         const key = JSON.stringify([selected, review.branch, fullContext]);
         const hit = cache.get(key);
-        if (hit) return hit;
+        if (hit) {
+          if (!checked) {
+            const current = await summary(baseRef ? { compare: true, baseRef } : {});
+            options.signal?.throwIfAborted();
+            if (
+              !current.isGitRepository ||
+              current.cwd !== cwd ||
+              current.branch !== review.branch ||
+              version(current) !== diffHash
+            )
+              throw Error("stale_patch");
+            checked = true;
+          }
+          return hit;
+        }
         const patch = await transfer(fullContext);
         if (!cache.has(key)) {
           cache.set(key, patch);
