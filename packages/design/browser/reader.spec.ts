@@ -180,7 +180,7 @@ test("选中文件名的一部分不夹带残缺标记", async ({ page }) => {
   await page.goto("/iframe.html?id=reader--sources&viewMode=story");
   const label = page.getByRole("button", { name: "app.ts" });
   const copy = await label.evaluate((node) => {
-    const text = node.querySelector("span")?.firstChild;
+    const text = node.querySelector("span[data-md-start]")?.firstChild;
     if (!text) throw Error("缺少文件名");
     return (
       [
