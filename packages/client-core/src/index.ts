@@ -102,8 +102,10 @@ export class LocalClient {
   private readonly newId: () => string;
   private connection: LocalConnection | undefined;
   private ready = false;
+  private directoryIdentity: Pick<LocalConnection, "machineId" | "epochId"> | undefined;
   private sessions: CodingSession[] = [];
   private directoryGeneration = 0;
+  private syncedDirectory = false;
   private projects: Project[] = [];
   private record: LocalRecord | undefined;
   private savedHistory: History | undefined;
@@ -119,6 +121,15 @@ export class LocalClient {
     this.record = record === undefined ? undefined : localRecordSchema.parse(record);
     this.sessions = this.record?.sessions ?? [];
     this.projects = this.record?.directory ?? (this.record ? [this.record.project] : []);
+    if (!this.record) {
+      const cached = this.storage.directoryCache?.load();
+      if (cached) {
+        const { machineId, epochId, projects, sessions } = cached;
+        this.directoryIdentity = { machineId, epochId };
+        this.projects = projects;
+        this.sessions = sessions;
+      }
+    }
     this.restoreHistory();
   }
   private restoreHistory() {
@@ -217,7 +228,10 @@ export class LocalClient {
     const events = this.feed?.events ?? this.savedHistory?.events ?? [];
     const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
     return structuredClone({
-      machineId: this.connection?.machineId ?? this.record?.project.machineId,
+      machineId:
+        this.connection?.machineId ??
+        this.record?.project.machineId ??
+        this.directoryIdentity?.machineId,
       connected: this.connected,
       projects:
         this.projects.length || !this.record || this.ready ? this.projects : [this.record.project],
@@ -248,7 +262,7 @@ export class LocalClient {
       detail: this.detail,
     });
   }
-  private async loadDirectory(connection: LocalConnection) {
+  private async projectDirectory(connection: LocalConnection) {
     const result = projectListResultSchema.parse(await connection.request("project.list", {}));
     if (
       this.connection !== connection ||
@@ -257,10 +271,16 @@ export class LocalClient {
       result.projects.some((p) => p.machineId !== connection.machineId)
     )
       throw new Error("local_directory_mismatch");
+    return result.projects;
+  }
+  private async loadDirectory(connection: LocalConnection) {
+    const projects = await this.projectDirectory(connection);
+    if (this.connection !== connection || !connection.connected) throw Error("disconnected");
+    this.directoryGeneration++;
     this.sessions = this.sessions.filter(
       (s) =>
-        this.record?.epochId === connection.epochId &&
-        result.projects.some(
+        (this.directoryIdentity?.epochId ?? this.record?.epochId) === connection.epochId &&
+        projects.some(
           (p) =>
             p.projectId === s.projectId &&
             this.projects.some(
@@ -268,7 +288,8 @@ export class LocalClient {
             ),
         ),
     );
-    this.projects = result.projects;
+    this.projects = projects;
+    this.directoryIdentity = { machineId: connection.machineId, epochId: connection.epochId };
   }
   async refreshWorkspace() {
     const connection = this.online();
@@ -294,6 +315,7 @@ export class LocalClient {
         !connection.connected ||
         !connection.machineId ||
         !connection.epochId ||
+        (this.directoryIdentity && this.directoryIdentity.machineId !== connection.machineId) ||
         (this.record && this.record.project.machineId !== connection.machineId)
       )
         throw new Error("local_identity_mismatch");
@@ -332,6 +354,7 @@ export class LocalClient {
     const previous = this.connection;
     this.connection = undefined;
     this.ready = false;
+    this.syncedDirectory = false;
     this.checkedPending = undefined;
     this.endSubscription();
     this.stopClose?.();
@@ -348,12 +371,30 @@ export class LocalClient {
     if (!this.ready || !this.connection?.connected) throw new Error("offline");
     return this.connection;
   }
+  private sessionListed(session: CodingSession) {
+    return (
+      !this.syncedDirectory ||
+      this.sessions.some(
+        (item) =>
+          item.sessionId === session.sessionId &&
+          item.projectId === session.projectId &&
+          item.machineId === session.machineId &&
+          item.cwd === session.cwd &&
+          item.harnessId === session.harnessId &&
+          item.worktreeId === session.worktreeId,
+      )
+    );
+  }
+  sessionDirectory() {
+    return structuredClone({ projects: this.projects, sessions: this.sessions });
+  }
   async requestSessions() {
     const connection = this.online();
     const generation = ++this.directoryGeneration;
-    const { sessions, epochId } = sessionListResultSchema.parse(
-      await connection.request("session.list", {}),
-    );
+    const [projects, { sessions, epochId }] = await Promise.all([
+      this.projectDirectory(connection),
+      connection.request("session.list", {}).then((r) => sessionListResultSchema.parse(r)),
+    ]);
     if (
       this.online() !== connection ||
       generation !== this.directoryGeneration ||
@@ -362,18 +403,35 @@ export class LocalClient {
       sessions.some(
         (s) =>
           s.machineId !== connection.machineId ||
-          !this.projects.some((p) => p.projectId === s.projectId),
+          !projects.some((p) => p.projectId === s.projectId),
       )
     )
       throw Error("wrong_session_list");
+    // A directory-only refresh must not supersede a pending upload or an
+    // explicit return-to-editor confirmation bound to the same record.
+    if (this.record) this.storage.save({ ...this.record, directory: projects, sessions });
+    else
+      this.storage.directoryCache?.save({
+        machineId: connection.machineId,
+        epochId,
+        projects,
+        sessions,
+      });
+    this.projects = projects;
     this.sessions = sessions;
-    if (this.record) this.save(this.record);
-    else this.publish();
+    this.syncedDirectory = true;
+    const record = this.record;
+    if (record?.session && (!this.sessionListed(record.session) || !this.listed(record))) {
+      this.endSubscription();
+      this.detail = "failed";
+    }
+    this.publish();
     return structuredClone(sessions);
   }
   startSession(projectId: string) {
     const project = this.projects.find((p) => p.projectId === projectId);
-    const epochId = this.connection?.epochId ?? this.record?.epochId;
+    const epochId =
+      this.connection?.epochId ?? this.directoryIdentity?.epochId ?? this.record?.epochId;
     if (!project || !epochId || this.registering || (this.connection && !this.connected))
       throw Error("cannot_select");
     this.activateProject(project, epochId, null);
@@ -381,7 +439,8 @@ export class LocalClient {
   async selectSession(sessionId: string) {
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     const project = this.projects.find((p) => p.projectId === session?.projectId);
-    const epochId = this.connection?.epochId ?? this.record?.epochId;
+    const epochId =
+      this.connection?.epochId ?? this.directoryIdentity?.epochId ?? this.record?.epochId;
     if (
       !session ||
       !project ||
@@ -440,6 +499,7 @@ export class LocalClient {
         result.project.machineId !== connection.machineId
       )
         throw new Error("wrong_project");
+      this.directoryGeneration++;
       this.projects = [
         ...this.projects.filter((p) => p.projectId !== result.project.projectId),
         result.project,
@@ -451,26 +511,40 @@ export class LocalClient {
     }
   }
   selectProject(projectId: string, expectedSessionId?: string) {
-    const epochId = this.connection?.epochId ?? this.record?.epochId;
+    const epochId =
+      this.connection?.epochId ?? this.directoryIdentity?.epochId ?? this.record?.epochId;
     const project = this.projects.find((p) => p.projectId === projectId);
     if (!project || !epochId || this.registering || (this.connection && !this.connected))
       throw new Error("cannot_select");
     if (expectedSessionId) {
-      const record = this.record;
-      const stored =
-        record &&
-        [record, ...(record.inactive ?? [])].find(
+      const session = this.sessions.find(
+        (s) =>
+          s.sessionId === expectedSessionId &&
+          s.machineId === project.machineId &&
+          s.projectId === projectId,
+      );
+      const current = this.record;
+      const cached =
+        current &&
+        [current, ...(current.inactive ?? [])].find(
           (item) =>
-            item.project.projectId === projectId && item.project.rootPath === project.rootPath,
+            item.epochId === epochId &&
+            item.project.projectId === projectId &&
+            item.project.rootPath === project.rootPath &&
+            item.session?.sessionId === expectedSessionId &&
+            item.session.machineId === project.machineId,
         );
+      const target = session ?? (!this.syncedDirectory ? cached?.session : undefined);
+      if (!target) throw Error("session_not_synced");
       if (
-        !stored ||
-        stored.epochId !== epochId ||
-        stored.session?.sessionId !== expectedSessionId ||
-        stored.session.projectId !== projectId ||
-        stored.session.machineId !== project.machineId
+        current?.session?.sessionId === expectedSessionId &&
+        current.project.rootPath === project.rootPath &&
+        current.project.projectId === projectId
       )
-        throw new Error("session_not_synced");
+        return;
+      this.activateProject(project, epochId, target);
+      if (this.connected) void this.refreshSession().catch(() => {});
+      return;
     }
     if (
       this.record?.project.projectId === projectId &&
@@ -543,6 +617,7 @@ export class LocalClient {
       )?.value ?? { projectId: target.projectId, sessionId: target.sessionId, prompt: "" }
     );
   }
+  private draftRevision = 0;
   private replaceDraft(input: LocalDraft) {
     const record = this.record;
     if (!record) throw Error("wrong_draft_target");
@@ -552,6 +627,7 @@ export class LocalClient {
       ATTACHMENT_MAX_PER_MESSAGE
     )
       throw Error("too_many_attachments");
+    this.draftRevision++;
     this.save({
       ...record,
       drafts: [...otherDrafts(record), { rootPath: record.project.rootPath, value }],
@@ -792,8 +868,12 @@ export class LocalClient {
   ) {
     if (this.strategies.saving(input.sessionId)) {
       const selection = this.selection;
+      const revision = this.draftRevision;
+      const destination = this.uploadGeneration;
       const connection = this.online();
       await this.strategies.waitForSave(input.sessionId);
+      if (this.draftRevision !== revision || this.uploadGeneration !== destination)
+        throw Error("wrong_draft_target");
       if (this.online() !== connection || selection !== this.selection)
         throw Error("wrong_session");
     }
@@ -916,7 +996,8 @@ export class LocalClient {
           input.harnessId !== record.failed?.input.harnessId ||
           input.model !== record.failed?.input.model)) ||
       this.registering ||
-      !this.listed(record)
+      !this.listed(record) ||
+      (record.session && !this.sessionListed(record.session))
     )
       throw new Error("cannot_create");
     if (
@@ -942,6 +1023,8 @@ export class LocalClient {
         generation === this.uploadGeneration &&
         this.online() === connection &&
         this.record === record &&
+        this.listed(record) &&
+        (!record.session || this.sessionListed(record.session)) &&
         !this.registering;
       const attachmentIds = attachments?.length
         ? await this.vault().upload(connection, attachments, current, pastedTexts)
@@ -1265,7 +1348,7 @@ export class LocalClient {
     const session = this.feed?.session ?? this.savedHistory?.session ?? record?.session;
     const sessionId = session?.sessionId ?? record?.failed?.sessionId;
     if (!record || !sessionId) throw new Error("missing_session");
-    if (!this.listed(record)) {
+    if (!this.listed(record) || (record.session && !this.sessionListed(record.session))) {
       this.detail = "failed";
       this.publish();
       return;

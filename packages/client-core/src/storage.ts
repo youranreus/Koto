@@ -19,6 +19,7 @@ import {
   type LocalRecord,
   type LocalStorage,
   localRecordSchema,
+  sessionDirectorySchema,
 } from "./record.ts";
 
 /** Main supplies a dedicated subdirectory of the new desktop profile. */
@@ -84,9 +85,13 @@ export class PrivateJsonFile<T> {
 
 export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements LocalStorage {
   readonly attachments: AttachmentVault;
+  readonly directoryCache: NonNullable<LocalStorage["directoryCache"]>;
   readonly history: NonNullable<LocalStorage["history"]>;
   constructor(directory: string) {
     super(directory, "local.json", (value) => localRecordSchema.parse(value));
+    this.directoryCache = new PrivateJsonFile(directory, "session-directory.json", (value) =>
+      sessionDirectorySchema.parse(value),
+    );
     this.attachments = new AttachmentVault(directory);
     const parse = (value: unknown) => historySchema.parse(value);
     const legacy = new PrivateJsonFile(directory, "history.json", parse);

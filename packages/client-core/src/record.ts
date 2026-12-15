@@ -152,7 +152,28 @@ export function allAttachments(record?: LocalRecord) {
     ...(record.otherFailures ?? []).flatMap((item) => item.failed.attachments ?? []),
   ];
 }
+// A first launch can close before any project is selected. This cache never
+// authorizes writes and cannot introduce an implicit project selection.
+export const sessionDirectorySchema = z
+  .strictObject({
+    machineId: z.string().min(1),
+    epochId: z.string().min(1),
+    projects: z.array(projectSchema),
+    sessions: z.array(codingSessionSchema),
+  })
+  .refine(
+    ({ machineId, projects, sessions }) =>
+      projects.every((p) => p.machineId === machineId) &&
+      sessions.every(
+        (s) => s.machineId === machineId && projects.some((p) => p.projectId === s.projectId),
+      ),
+  );
+type SessionDirectory = z.infer<typeof sessionDirectorySchema>;
 export interface LocalStorage {
+  readonly directoryCache?: {
+    load(): SessionDirectory | undefined;
+    save(directory: SessionDirectory): void;
+  };
   readonly attachments?: AttachmentVault;
   readonly history?: { load(sessionId: string): History | undefined; save(history: History): void };
   load(): LocalRecord | undefined;

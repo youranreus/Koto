@@ -1780,3 +1780,172 @@ test("deleting the active session cannot hide an earlier failed new-session mess
   client.startSession("p");
   expect(client.snapshot().failed?.input.prompt).toBe("original");
 });
+test("opening a directory without selecting a project still restores offline", async ({
+  onTestFinished,
+}) => {
+  const base = mkdtempSync(join(tmpdir(), "koto-core-directory-"));
+  onTestFinished(() => rmSync(base, { recursive: true, force: true }));
+  const open = () => new LocalClient({ storage: new FileLocalStorage(base) });
+  const client = open();
+  let rows = [session];
+  await client.connect(
+    connection({
+      request: async (method) =>
+        method === "project.list" ? directory : { ...directory, sessions: rows },
+    }),
+  );
+  await client.requestSessions();
+  expect(client.snapshot().project).toBeUndefined();
+  const restored = open();
+  expect(restored.snapshot()).toMatchObject({
+    machineId: "local",
+    project: undefined,
+    sessions: [session],
+  });
+  await restored.selectSession("s");
+  expect(restored.snapshot().session?.title).toBe("code");
+  const next = open();
+  await next.connect(
+    connection({
+      request: async (method) =>
+        method === "project.list" ? directory : { ...directory, sessions: rows },
+    }),
+  );
+  rows = [];
+  await next.requestSessions();
+  expect(open().sessionDirectory()).toEqual({ projects: [project], sessions: [] });
+});
+test("a new project discovered by a refreshed session directory can be selected without changing an active draft", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const projects = [project];
+  const other = { ...project, projectId: "other", rootPath: "/other" };
+  const sibling = { ...session, sessionId: "sibling" };
+  const sessions = [session, sibling];
+  await client.connect(
+    connection({
+      request: async (method) =>
+        method === "project.list" ? { ...directory, projects } : { ...directory, sessions },
+      subscribe: async (id, _, receive) => {
+        const found = sessions.find((s) => s.sessionId === id);
+        if (!found) throw Error("unknown");
+        receive({ ...snapshot, session: found });
+        return () => {};
+      },
+    }),
+  );
+  await client.requestSessions();
+  await client.selectSession("s");
+  client.saveDraft({ sessionId: "s", projectId: "p", prompt: "draft" });
+  await client.selectSession("sibling");
+  client.selectProject("p", "s");
+  expect(client.snapshot().composer?.prompt).toBe("draft");
+  projects.push(other);
+  await client.requestSessions();
+  expect(client.sessionDirectory().projects).toHaveLength(2);
+  expect(client.snapshot().composer?.prompt).toBe("draft");
+});
+test("reconnect checks a switched-away prompt only against its own session, keeping both drafts", async () => {
+  const storage = memory();
+  const sibling = { ...session, sessionId: "b" };
+  const sessions = [session, sibling];
+  const writes: string[] = [];
+  const reads: unknown[] = [];
+  const open = () =>
+    connection({
+      request: async (method, params) => {
+        if (method === "project.list") return directory;
+        if (method === "session.list") return { ...directory, sessions };
+        if (method === "session.snapshot") {
+          reads.push(params.sessionId);
+          return { ...snapshot, recentEvents: [accepted] };
+        }
+        writes.push(method);
+        throw Error("lost");
+      },
+      subscribe: async (id, _, receive) => {
+        receive({ ...snapshot, session: id === "s" ? session : sibling });
+        return () => {};
+      },
+    });
+  const client = new LocalClient({ storage, newId: () => "action" });
+  await client.connect(open());
+  await client.requestSessions();
+  await client.selectSession("s");
+  await expect(client.promptSession({ sessionId: "s", prompt: "go" })).rejects.toThrow();
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "new" });
+  await client.selectSession("b");
+  client.saveDraft({ projectId: "p", sessionId: "b", prompt: "sibling" });
+  client.disconnect();
+  const restarted = new LocalClient({ storage });
+  await restarted.connect(open());
+  expect(restarted.snapshot().composer?.prompt).toBe("sibling");
+  await restarted.selectSession("s");
+  expect(restarted.snapshot()).toMatchObject({ composer: { prompt: "new" }, pending: undefined });
+  await restarted.selectSession("b");
+  expect(restarted.snapshot().composer?.prompt).toBe("sibling");
+  expect(reads).toEqual(["s"]);
+  expect(writes).toEqual(["session.prompt"]);
+});
+test("new edits made while waiting for strategy sync are never sent or discarded", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const gate = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return created;
+        if (method === "session.strategy.update") {
+          await gate.promise;
+          return created;
+        }
+        writes.push(method);
+        return { sessionId: "s", turn, queued: true, epochId: "epoch", sessionSeq: 2 };
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.startSession("p");
+  await client.createSession({ prompt: "go" });
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "old" });
+  const patch = client.updateStrategy({ sessionId: "s", model: "saved" });
+  const send = client.promptSession({ sessionId: "s", prompt: "old" });
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "changed" });
+  gate.resolve();
+  await patch;
+  await expect(send).rejects.toThrow();
+  expect(writes).toEqual([]);
+  expect(client.snapshot().composer?.prompt).toBe("changed");
+});
+test("an authoritative directory refresh invalidates removed session links and late list responses", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const gate = Promise.withResolvers<unknown>();
+  let requests = 0;
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (++requests === 2) return gate.promise;
+        return { ...directory, sessions: requests === 1 ? [session] : [] };
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  await client.requestSessions();
+  await client.selectSession("s");
+  client.saveDraft({ projectId: "p", sessionId: "s", prompt: "offline" });
+  const late = client.requestSessions();
+  await client.requestSessions();
+  gate.resolve({ ...directory, sessions: [session] });
+  await expect(late).rejects.toThrow();
+  expect(client.sessionDirectory().sessions).toEqual([]);
+  expect(() => client.selectProject("p", "s")).toThrow("session_not_synced");
+  await expect(client.promptSession({ sessionId: "s", prompt: "offline" })).rejects.toThrow();
+  expect(client.snapshot().composer?.prompt).toBe("offline");
+});
