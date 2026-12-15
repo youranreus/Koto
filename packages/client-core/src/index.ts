@@ -3,8 +3,10 @@ import {
   ATTACHMENT_MAX_PER_MESSAGE,
   type CodingSession,
   harnessCatalogGetResultSchema,
+  harnessSkillsListResultSchema,
   type Project,
   projectBranchesListResultSchema,
+  projectFilesSearchResultSchema,
   projectListResultSchema,
   projectRegisterResultSchema,
   type SessionStrategyUpdateParams,
@@ -500,6 +502,93 @@ export class LocalClient {
     )
       throw Error("wrong_project");
     return { branches, worktrees: list.worktrees.filter((w) => w.status === "active") };
+  }
+  async complete(input: {
+    projectId: string;
+    sessionId?: string;
+    worktreeId?: string;
+    harnessId?: string;
+    kind: "skill" | "file" | "slash";
+    query: string;
+  }) {
+    const connection = this.online();
+    const generation = this.generation;
+    const { project, session, composer } = this.snapshot();
+    if (
+      !this.record ||
+      !this.listed(this.record) ||
+      project?.projectId !== input.projectId ||
+      session?.sessionId !== input.sessionId ||
+      (!session && composer?.worktreeId !== input.worktreeId)
+    )
+      throw Error("wrong_project");
+    const current = () => {
+      if (
+        this.online() !== connection ||
+        this.generation !== generation ||
+        (!session && this.snapshot().composer?.worktreeId !== input.worktreeId)
+      )
+        throw Error("wrong_project");
+    };
+    let cwd = session?.cwd ?? project.rootPath;
+    if (!session && input.worktreeId) {
+      const { worktrees } = await this.requestWorkspaceOptions(input.projectId);
+      const tree = worktrees.find((w) => w.worktreeId === input.worktreeId);
+      if (!tree) throw Error("wrong_worktree");
+      cwd = tree.path;
+      current();
+    }
+    const { query } = input;
+    if (input.kind === "file") {
+      const result = projectFilesSearchResultSchema.parse(
+        await connection.request("project.files.search", { cwd, query, limit: 50 }),
+      );
+      current();
+      if (result.cwd !== cwd || result.query !== query) throw Error("wrong_directory");
+      return result.files
+        .filter(
+          (f) =>
+            !f.relativePath.startsWith("/") &&
+            !f.relativePath.split("/").includes("..") &&
+            !/[\r\n]/.test(f.relativePath),
+        )
+        .slice(0, 50)
+        .map(({ basename, relativePath }) => ({
+          label: basename,
+          detail: relativePath,
+          token:
+            "[" +
+            basename.replaceAll("]", "\\]") +
+            "](" +
+            relativePath.replaceAll("(", "\\(").replaceAll(")", "\\)") +
+            ")",
+        }));
+    }
+    const harnessId = session?.harnessId ?? input.harnessId;
+    if (!harnessId || input.harnessId !== harnessId) return [];
+    const result = harnessSkillsListResultSchema.parse(
+      await connection.request("harness.skills.list", { cwd, harnessId }),
+    );
+    current();
+    if (result.cwd !== cwd || result.harnessId !== harnessId) throw Error("wrong_directory");
+    const needle = query.toLowerCase().replace(/^skill:/, "");
+    return result.skills
+      .filter(
+        (s) => !/[\s]/.test(s.name) && `${s.name} ${s.description}`.toLowerCase().includes(needle),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.name.toLowerCase().startsWith(needle)) -
+            Number(a.name.toLowerCase().startsWith(needle)) ||
+          Number(b.scope === "project") - Number(a.scope === "project") ||
+          a.name.localeCompare(b.name),
+      )
+      .slice(0, 50)
+      .map(({ name, description }) => ({
+        label: name,
+        detail: description.slice(0, 160),
+        token: `$${name}`,
+      }));
   }
   async requestCatalog() {
     const connection = this.online();
@@ -1556,8 +1645,10 @@ export type LocalSnapshot = ReturnType<LocalClient["snapshot"]>;
 export {
   daemonDiscoveryInfoSchema,
   harnessCatalogGetResultSchema,
+  harnessSkillsListResultSchema,
   hubEnrollResponseSchema,
   parseKotoUri,
+  projectFilesSearchResultSchema,
 } from "@koto/protocol";
 export * from "./dispatch-client.ts";
 export { DualClient } from "./dual.ts";

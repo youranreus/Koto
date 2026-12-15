@@ -67,6 +67,7 @@ export type View = LocalView & {
   error?: string | undefined;
 };
 export interface DesktopBridge extends Partial<SystemBridge> {
+  complete?(input: CompletionQuery): ReturnType<CompletionRequest>;
   local(intent: Intent): Promise<View>;
   listen(listener: (view: View) => void): () => void;
   readStatus(): Promise<Snapshot>;
@@ -409,4 +410,32 @@ export async function readStatus(
   }
   const { service, automation, disk, browsers } = await probe();
   return { service, automation, disk, browserCount: browsers.length };
+}
+
+export const completionChannel = "desktop:completion";
+type CompletionRequest = import("@koto/client-core").LocalClient["complete"];
+export type CompletionQuery = Parameters<CompletionRequest>[0] & { targetKey: string };
+export function parseCompletion(args: unknown[]): CompletionQuery {
+  const input = args[0] as CompletionQuery;
+  if (
+    args.length !== 1 ||
+    !input ||
+    Array.isArray(input) ||
+    typeof input !== "object" ||
+    !Object.keys(input).every((key) =>
+      ["targetKey", "projectId", "sessionId", "harnessId", "worktreeId", "kind", "query"].includes(
+        key,
+      ),
+    ) ||
+    !nonempty(input.targetKey) ||
+    !nonempty(input.projectId) ||
+    ![input.harnessId, input.sessionId, input.worktreeId].every(
+      (id) => id === undefined || nonempty(id),
+    ) ||
+    !["file", "slash", "skill"].includes(input.kind) ||
+    typeof input.query !== "string" ||
+    input.query.length > 200
+  )
+    throw new StatusDenied("拒绝访问");
+  return input;
 }

@@ -36,9 +36,9 @@ test("failed first prompt reopens the saved draft in its original session withou
     },
   };
   act(() => root.render(createElement(Onboarding, props)));
-  const input = document.querySelector("textarea");
-  expect(input?.value).toBe("请修改");
-  expect(input?.disabled).toBe(false);
+  const input = document.querySelector("[data-lexical-editor]");
+  expect(input?.textContent).toBe("请修改");
+  expect(input?.getAttribute("contenteditable") !== "true").toBe(false);
   expect(
     document.querySelector('[role="radio"][value="small"]')?.getAttribute("aria-checked"),
   ).toBe("true");

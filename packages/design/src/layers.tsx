@@ -41,7 +41,10 @@ export function DesignProvider({
   useLayoutEffect(() => {
     if (!systemPanelOpen) return;
     const defer = (event: KeyboardEvent) => {
-      if (event.key === "Escape" || event.key === "Enter") event.stopImmediatePropagation();
+      if (event.key === "Escape" || event.key === "Enter") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     };
     window.addEventListener("keydown", defer, true);
     return () => window.removeEventListener("keydown", defer, true);

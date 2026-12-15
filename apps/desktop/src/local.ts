@@ -438,6 +438,18 @@ export class LocalDesktop {
     };
     this.publish(this.view());
   }
+  async complete(input: import("./access.ts").CompletionQuery) {
+    const tool = this.catalog.find((h) => h.harnessId === input.harnessId && h.enabled);
+    if (input.kind !== "file" && !tool) return [];
+    const matches = await this.client.complete(input);
+    const commands =
+      input.kind === "slash"
+        ? (tool?.capabilities.slashCommands ?? [])
+            .filter((name) => name.toLowerCase().includes(input.query.toLowerCase()))
+            .map((name) => ({ label: name, detail: "命令", token: `/${name}` }))
+        : [];
+    return [...commands, ...matches].slice(0, 50);
+  }
   async loadCatalog() {
     this.catalog = await this.client.requestCatalog();
     this.publish(this.view());

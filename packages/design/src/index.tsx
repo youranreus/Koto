@@ -53,6 +53,7 @@ export { type PaneState, SplitPane } from "./split-pane.tsx";
 export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <input {...props} className={`${styles.input} ${className}`} />;
 }
+export * from "./composer.tsx";
 export { Markdown, type ReadingActions } from "./markdown.tsx";
 export { Transcript, type TranscriptRow } from "./transcript.tsx";
 export { Icon, type IconName, Keycap, Select, Switch, Tabs, Toolbar } from "./widgets.tsx";

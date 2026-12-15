@@ -1,4 +1,4 @@
-import { Button, ChoiceGroup, TextArea } from "@koto/design";
+import { Button, ChoiceGroup, ComposerEditor, TextArea } from "@koto/design";
 import { useEffect, useState } from "react";
 import styles from "./onboarding.module.css";
 import {
@@ -332,6 +332,8 @@ function Failure({
 }
 
 function Composer({
+  panel,
+  complete,
   view,
   draft,
   projectId,
@@ -560,13 +562,32 @@ function Composer({
             {pasteError}
           </p>
         )}
-        <TextArea
-          aria-label={sessionId ? "继续会话" : "首条消息"}
-          rows={3}
+        <ComposerEditor
+          label={sessionId ? "继续会话" : "首条消息"}
+          panel={panel}
+          context={JSON.stringify([
+            view.targetKey,
+            projectId,
+            sessionId,
+            draft.worktreeId,
+            draft.harnessId,
+            view.connected,
+          ])}
+          complete={async (trigger) => {
+            if (!complete || !view.connected || !view.targetKey) return [];
+            const harnessId = view.strategy?.harnessId ?? draft.harnessId;
+            return complete({
+              ...target,
+              ...trigger,
+              targetKey: view.targetKey,
+              ...(draft.worktreeId ? { worktreeId: draft.worktreeId } : {}),
+              ...(harnessId ? { harnessId } : {}),
+            });
+          }}
           placeholder={sessionId ? "输入消息…" : "希望在这个项目里完成什么？"}
           disabled={editingDisabled}
           value={draft.prompt}
-          onChange={(event) => update({ ...draft, prompt: event.target.value })}
+          onChange={(prompt) => update({ ...draft, prompt })}
           onPaste={(event) => {
             const data = event.clipboardData;
             if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
@@ -590,19 +611,7 @@ function Composer({
               setPasteError("每条消息最多添加 5 个附件，请先移除部分附件。");
             else update({ ...draft, pastedTexts: [...pastedTexts, text] });
           }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.altKey &&
-              !event.ctrlKey &&
-              !event.nativeEvent.isComposing &&
-              event.nativeEvent.keyCode !== 229
-            ) {
-              event.preventDefault();
-              if (!event.repeat) submit();
-            }
-          }}
+          onSubmit={submit}
         />
         {blocked && <p role="status">请先处理上次发送的消息，再发送新草稿。</p>}
         <div className={styles.controls}>

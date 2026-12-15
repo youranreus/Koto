@@ -2119,3 +2119,50 @@ test.each(["switch", "reconnect", "removed"])(
     } else expect(result[1]?.status).toBe("rejected");
   },
 );
+test("composer completion derives the directory from the active project and withholds local skill paths", async () => {
+  const client = new LocalClient({ storage: memory() });
+  await client.connect(
+    connection({
+      request: async (method, params) => {
+        if (method === "project.list") return directory;
+        expect(params.cwd).toBe("/repo");
+        if (method === "project.files.search")
+          return {
+            cwd: "/repo",
+            query: "src",
+            files: [
+              { relativePath: "src/app.ts", basename: "app.ts", directory: "src", isImage: false },
+            ],
+            truncated: false,
+          };
+        if (method === "harness.skills.list")
+          return {
+            cwd: "/repo",
+            harnessId: "codex",
+            skills: [
+              {
+                name: "test",
+                description: "运行",
+                scope: "project",
+                path: "/private/test",
+                userInvocationOnly: false,
+              },
+            ],
+            refreshedAt: timestamp,
+          };
+        throw Error(method);
+      },
+    }),
+  );
+  client.selectProject("p");
+  const target = { projectId: "p", harnessId: "codex" };
+  await expect(client.complete({ ...target, kind: "file", query: "src" })).resolves.toEqual([
+    { label: "app.ts", detail: "src/app.ts", token: "[app.ts](src/app.ts)" },
+  ]);
+  await expect(client.complete({ ...target, kind: "skill", query: "te" })).resolves.toEqual([
+    { label: "test", detail: "运行", token: "$test" },
+  ]);
+  await expect(
+    client.complete({ ...target, projectId: "wrong", kind: "file", query: "src" }),
+  ).rejects.toThrow();
+});

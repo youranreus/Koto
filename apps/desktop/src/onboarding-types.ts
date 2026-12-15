@@ -122,6 +122,8 @@ export interface FirstMessage {
   prompt: string;
 }
 export interface OnboardingProps {
+  complete?: import("./access.ts").DesktopBridge["complete"];
+  panel?: boolean;
   status: ReactNode;
   view: LocalView;
   busy: boolean;

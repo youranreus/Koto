@@ -1,0 +1,59 @@
+.composer {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  font: var(--koto-font-size-transcript) / var(--koto-line-height-transcript) var(--koto-font-sans);
+}
+.input,
+.placeholder {
+  padding: var(--koto-spacing-sm);
+  overflow-wrap: anywhere;
+}
+.input {
+  user-select: text;
+  min-height: 5em;
+  max-height: 14em;
+  overflow: auto;
+  outline: none;
+  cursor: text;
+}
+.input p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.placeholder {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--koto-text-tertiary);
+  pointer-events: none;
+}
+.menu {
+  position: absolute;
+  inset: auto 0 100%;
+  z-index: 3;
+  max-height: 14em;
+  overflow: auto;
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-menu-row);
+  padding: var(--koto-spacing-xs);
+}
+.menu [role="option"] {
+  display: block;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: none;
+  text-align: start;
+  cursor: pointer;
+  padding: var(--koto-spacing-xs);
+  overflow-wrap: anywhere;
+}
+.menu [aria-selected="true"] {
+  background: var(--koto-fill-hover);
+}
+.menu small {
+  color: var(--koto-text-secondary);
+}

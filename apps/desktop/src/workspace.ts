@@ -419,6 +419,12 @@ export class DesktopWorkspace {
       this.pairing = false;
     }
   }
+  async complete(input: import("./access.ts").CompletionQuery) {
+    if (this.closed || this.key !== input.targetKey) throw new StatusDenied();
+    const active = this.active;
+    const results = await active.complete(input);
+    return this.closed || this.key !== input.targetKey || this.active !== active ? [] : results;
+  }
   async run(intent: Intent, dropped?: string): Promise<View> {
     if (
       this.closed ||

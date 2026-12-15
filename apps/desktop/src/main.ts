@@ -15,14 +15,17 @@ import {
   session,
 } from "electron";
 import {
+  completionChannel,
   dropChannel,
   localChannel,
   localIntent,
   page,
+  parseCompletion,
   readStatus,
   StatusDenied,
   sandboxFlag,
   statusChannel,
+  trusted,
   updatesChannel,
   type View,
 } from "./access.ts";
@@ -306,6 +309,14 @@ function start() {
     }
     if (sandboxCheck || !main?.isFocused() || panels) throw new StatusDenied("拒绝访问");
     return tools.run(intent);
+  });
+  ipcMain.handle(completionChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
+    try {
+      return await activeWorkspace().complete(parseCompletion(args));
+    } catch {
+      return [];
+    }
   });
   ipcMain.handle(localChannel, async (event, ...args: unknown[]) => {
     const intent = localIntent(main?.webContents, event, args);

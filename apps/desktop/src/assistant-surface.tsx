@@ -1,4 +1,4 @@
-import { Button, Select, TextArea } from "@koto/design";
+import { Button, ComposerEditor, Select } from "@koto/design";
 import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
@@ -362,13 +362,21 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
             </Button>
           </div>
         ))}
-        <TextArea
-          rows={3}
-          aria-label={`发送给${name}`}
+        <ComposerEditor
+          label={`发送给${name}`}
           value={text}
+          panel={commands.panel}
           placeholder={`给${name}发送消息`}
-          onChange={(event) => {
-            const pending = { text: event.currentTarget.value };
+          complete={async ({ kind, query }) =>
+            kind !== "file"
+              ? []
+              : options
+                  .filter((o) => o.title.toLowerCase().includes(query.toLowerCase()))
+                  .slice(0, 50)
+                  .map((o) => ({ label: o.title, token: o.uri }))
+          }
+          onChange={(text) => {
+            const pending = { text };
             setEdit(pending);
             setProblem("");
             void run({ kind: "assistant", action: { kind: "draft", text: pending.text } }).then(
@@ -396,18 +404,7 @@ export function AssistantSurface({ view, assistant: data, commands, run, childre
               setProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
             else act({ kind: "pasteText", text });
           }}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing &&
-              !event.repeat &&
-              !commands.panel
-            ) {
-              event.preventDefault();
-              send();
-            }
-          }}
+          onSubmit={send}
         />
         {problem && <p role="alert">{problem}</p>}
         <div className={styles.row}>

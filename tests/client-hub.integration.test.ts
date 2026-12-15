@@ -920,6 +920,12 @@ it.each(["loopback", "hub"])(
     const projectId = client.snapshot().projects[0]?.projectId;
     if (!projectId) throw Error("missing project");
     client.startSession(projectId);
+    writeFileSync(join(target.project, "composer.ts"), "temporary");
+    expect(await client.complete({ projectId, kind: "file", query: "composer" })).toContainEqual({
+      label: "composer.ts",
+      detail: "composer.ts",
+      token: "[composer.ts](composer.ts)",
+    });
     expect(await client.requestWorkspaceOptions(projectId)).toMatchObject({
       branches: { isGitRepository: false },
       worktrees: [],

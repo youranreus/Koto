@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { editDraft } from "./editor-fixture.ts";
 import { Onboarding } from "./onboarding.tsx";
 import type { LocalView, OnboardingProps } from "./onboarding-types.ts";
 
@@ -51,7 +53,7 @@ it("never starts or writes automatically and lets the user postpone setup", () =
   expect(document.querySelector("button")?.textContent).toBe("重新检查");
   expect(props.onConnect).not.toHaveBeenCalled();
   expect(props.onEnable).not.toHaveBeenCalled();
-  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.querySelector("[data-lexical-editor]")).toBeNull();
   click("稍后设置");
   click("继续设置");
   click("连接本机");
@@ -71,11 +73,10 @@ const connected = {
   ],
 };
 function typeDraft(text: string) {
-  const input = document.querySelector("textarea");
+  const input = document.querySelector("[data-lexical-editor]");
   if (!input) throw new Error("Missing composer");
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, text);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    editDraft(input, text);
   });
   return input;
 }
@@ -85,7 +86,7 @@ it("uses the selected directory and waits for the confirmed project before enabl
   expect(props.onAddProject).toHaveBeenCalledOnce();
   click("Koto");
   expect(props.onSelectProject).toHaveBeenCalledWith("one");
-  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.querySelector("[data-lexical-editor]")).toBeNull();
   render({ projectId: project.id });
   expect(document.body.textContent).toContain(project.path);
   click("Codex");
@@ -113,10 +114,10 @@ it("isolates unsent messages and selected models per project", () => {
   click("Small");
   typeDraft("first");
   render({ projectId: second.id });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   typeDraft("second");
   render({ projectId: project.id });
-  expect(document.querySelector("textarea")?.value).toBe("first");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("first");
   expect(document.querySelector("[role=radio][aria-checked=true][value=small]")).toBeTruthy();
 });
 it("shows ordered updates and the actual working directory, without offering a second creation", () => {
@@ -131,7 +132,7 @@ it("shows ordered updates and the actual working directory, without offering a s
       { id: "3", kind: "assistant", text: "done" },
     ],
   });
-  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.querySelector("[data-lexical-editor]")).toBeNull();
   expect(document.body.textContent).toContain("/tmp/worktree");
   expect(Array.from(document.querySelectorAll("article p"), (node) => node.textContent)).toEqual([
     "check",
@@ -151,7 +152,7 @@ it("disables new writes while confirmation is pending, including after a disconn
   render({ ...connected, projectId: project.id });
   typeDraft("上条消息");
   render({ pending: true });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   click("Codex");
   click("Small");
   typeDraft("下条消息");
@@ -179,7 +180,7 @@ function paste(text: string) {
     value: { getData: (name: string) => (name === "text/plain" ? text : "") },
   });
   act(() => {
-    document.querySelector("textarea")?.dispatchEvent(event);
+    document.querySelector("[data-lexical-editor]")?.dispatchEvent(event);
   });
   return event.defaultPrevented;
 }
@@ -188,7 +189,7 @@ it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-sc
   expect(paste("x".repeat(32 * 1024))).toBe(false);
   const text = "文".repeat(10923);
   expect(paste(text)).toBe(true);
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   expect(document.body.textContent).toContain("粘贴的文本-1.txt");
   render({ projectId: second.id });
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
@@ -221,7 +222,7 @@ it("shows a paste limit and retains the previous prompt and attachments for edit
   expect(document.querySelectorAll("li")).toHaveLength(5);
   expect(paste("a".repeat(10485761))).toBe(true);
   expect(document.querySelector("[role=alert]")?.textContent).toContain("10 MiB");
-  expect(document.querySelector("textarea")?.value).toBe("请核对");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("请核对");
   click("移除");
   expect(document.querySelector("[role=alert]")).toBeNull();
   click("发送");
@@ -237,7 +238,7 @@ it("allows editing an offline cold draft without writing to Machine and only che
   props.onDraft = vi.fn();
   const composer = { projectId: "one", prompt: "离线", harnessId: "codex", model: "small" };
   render({ projectId: "one", projects: [project], composer });
-  expect(document.querySelector("textarea")?.value).toBe("离线");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("离线");
   expect(props.onDraft).not.toHaveBeenCalled();
   typeDraft("编辑");
   expect(props.onDraft).toHaveBeenCalledWith({ ...composer, prompt: "编辑" });
@@ -288,6 +289,14 @@ it("keeps the request until a receipt, limits permissions and binds stop to one 
   render({ requests: [], stopTarget: undefined });
   expect(document.body.textContent).not.toContain("修改文件");
 });
+function answer(text: string) {
+  const input = document.querySelector("textarea");
+  if (!input) throw Error("missing answer");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 it("answers questions with a choice or text, and isolates drafts by request", () => {
   props.onAnswer = vi.fn();
   const question = {
@@ -305,10 +314,10 @@ it("answers questions with a choice or text, and isolates drafts by request", ()
     decision: "accept",
     selectedOptionId: "a",
   });
-  typeDraft("之前的回答");
+  answer("之前的回答");
   render({ requests: [{ ...question, requestId: "r2" }] });
   expect(document.querySelector("textarea")?.value).toBe("");
-  typeDraft("只读");
+  answer("只读");
   click("提交回答");
   expect(props.onAnswer).toHaveBeenLastCalledWith({
     ...request,
@@ -322,12 +331,12 @@ it("clears the editor cache after confirmation and never restores content into a
   render({ ...connected, projectId: project.id });
   typeDraft("原项目草稿");
   render({ projects: [{ ...project, path: "/replacement" }] });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   render(connected);
   typeDraft("已发送的消息");
   render({ session: { title: "已创建", cwd: "/tmp/one" }, detail: "ready" });
   render({ session: undefined, detail: "idle" });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
 });
 
 it("requires one answer per question and submits the note with the selected option", () => {
@@ -348,7 +357,7 @@ it("requires one answer per question and submits the note with the selected opti
     ],
   });
   click("测试环境");
-  typeDraft("只读");
+  answer("只读");
   click("提交回答");
   expect(props.onAnswer).not.toHaveBeenCalled();
   const input = document.querySelectorAll("textarea")[1];
@@ -404,15 +413,15 @@ it("keeps a session's offline follow-up isolated from other sessions and sends o
   click("发送");
   expect(props.onPrompt).not.toHaveBeenCalled();
   render({ sessionId: "B", connected: true });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   render({ sessionId: "A" });
-  expect(document.querySelector("textarea")?.value).toBe("继续核对");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("继续核对");
   click("发送");
   expect(props.onPrompt).toHaveBeenCalledWith({ sessionId: "A", prompt: "继续核对" });
   expect(props.onSend).not.toHaveBeenCalled();
   render({ pending: true });
   render({ pending: false });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
 });
 
 it("keeps the next draft editable during a turn even when the device cannot stop it", () => {
@@ -441,10 +450,10 @@ it("switches cached projects offline with and without a session and keeps the ne
   props.busy = true;
   render({ ...active, connected: false, sessionId: "A", pending: true, stopTarget: undefined });
   const input = typeDraft("下条");
-  expect(input.disabled).toBe(false);
+  expect(input.getAttribute("contenteditable") !== "true").toBe(false);
   expect(props.onDraft).toHaveBeenCalledWith({ sessionId: "A", projectId: "one", prompt: "下条" });
   render({ session: { ...active.session } });
-  expect(input.value).toBe("下条");
+  expect(input.textContent).toBe("下条");
   click("Other");
   expect(props.onSelectProject).toHaveBeenCalledTimes(2);
   props.busy = false;
@@ -489,7 +498,7 @@ it("picks, pastes and removes local copies offline, sends just IDs even after ed
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { files: [new File(["x"], "s.png")] } });
   act(() => {
-    document.querySelector("textarea")?.dispatchEvent(event);
+    document.querySelector("[data-lexical-editor]")?.dispatchEvent(event);
   });
   expect(event.defaultPrevented).toBe(true);
   click("移除");
@@ -582,7 +591,7 @@ it("keeps failed messages apart from the new draft and requires explicit decisio
   });
   expect(document.body.textContent).toContain("原文");
   expect(document.body.textContent).toContain(fileCopy.filename);
-  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("新稿");
   expect(props.onComposerAction).not.toHaveBeenCalled();
   click("重试发送");
   expect(props.onComposerAction).toHaveBeenCalledWith({
@@ -591,7 +600,7 @@ it("keeps failed messages apart from the new draft and requires explicit decisio
     failedId: "old",
   });
   render({ failed: undefined, pending: true });
-  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("新稿");
   render({ pending: false, failed: { ...failed, unconfirmed: true } });
   expect(document.body.textContent).not.toContain("重试发送");
   click("重新发送");
@@ -610,7 +619,7 @@ it("keeps failed messages apart from the new draft and requires explicit decisio
     projectId: "one",
     failedId: "old",
   });
-  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("新稿");
   click("丢弃消息");
   click("确认丢弃");
   expect(props.onComposerAction).toHaveBeenLastCalledWith({
@@ -618,7 +627,7 @@ it("keeps failed messages apart from the new draft and requires explicit decisio
     projectId: "one",
     failedId: "old",
   });
-  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("新稿");
 });
 
 it("drops echoed edits when a fast receipt skips the intermediate pending render", () => {
@@ -630,10 +639,10 @@ it("drops echoed edits when a fast receipt skips the intermediate pending render
   render({ composer: { ...target, prompt: "原消息" } });
   click("发送");
   render({ composer: undefined, failed: { created: true, id: "failed", prompt: "原消息" } });
-  expect(document.querySelector("textarea")?.value).toBe("");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   typeDraft("新稿");
   render({ composer: { ...target, prompt: "旧回包" } });
-  expect(document.querySelector("textarea")?.value).toBe("新稿");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("新稿");
 });
 
 it("blocks sending a new project draft over an uncertain first prompt in a created session", () => {
@@ -649,7 +658,7 @@ it("blocks sending a new project draft over an uncertain first prompt in a creat
   });
   click("发送");
   expect(props.onSend).not.toHaveBeenCalled();
-  expect(document.querySelector("textarea")?.value).toBe("new");
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("new");
   click("重新发送");
   click("确认重发");
   expect(props.onComposerAction).toHaveBeenCalledWith({

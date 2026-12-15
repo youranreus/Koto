@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
+  completionChannel,
   type DesktopBridge,
   dropChannel,
   localChannel,
+  parseCompletion,
   parseIntent,
   sandboxFlag,
   statusChannel,
@@ -28,7 +30,7 @@ function authorize(event: Event) {
   if (
     !(event.target instanceof Element) ||
     !(event.type === "paste"
-      ? event.target.matches("textarea")
+      ? event.target.matches("textarea,[data-lexical-editor]")
       : event.target.closest("[data-paste-attachment]"))
   )
     return;
@@ -103,6 +105,8 @@ window.addEventListener(
   true,
 );
 contextBridge.exposeInMainWorld("koto", {
+  complete: async (...args: unknown[]) =>
+    ipcRenderer.invoke(completionChannel, parseCompletion(args)),
   local: async (...args: unknown[]) => {
     if (args.length !== 1) throw Error("拒绝访问");
     const intent = parseIntent(args[0]);

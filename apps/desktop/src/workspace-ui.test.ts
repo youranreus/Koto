@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { DesktopBridge, Intent, View } from "./access.ts";
+import { editDraft } from "./editor-fixture.ts";
 import { Workspace } from "./workspace-ui.tsx";
 
 it("binds each write to the visible machine, never shares same-named projects or late failures across switches", async () => {
@@ -50,14 +52,10 @@ it("binds each write to the visible machine, never shares same-named projects or
     await act(async () => root.render(createElement(Workspace, { bridge })));
     expect(bridge.readStatus).not.toHaveBeenCalled();
     expect(calls).toEqual([{ kind: "read" }]);
-    const input = document.querySelector("textarea");
+    const input = document.querySelector("[data-lexical-editor]");
     if (!input) throw Error("missing session editor");
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        input,
-        "A 的草稿",
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      editDraft(input, "A 的草稿");
     });
     expect(calls.at(-1)).toEqual({
       kind: "draft",
@@ -75,7 +73,7 @@ it("binds each write to the visible machine, never shares same-named projects or
       fail.reject(Error("disconnected"));
     });
     expect(document.querySelector("[role=alert]")).toBeNull();
-    expect(document.querySelector("textarea")?.value).toBe("");
+    expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
     expect(document.querySelector("[role=radio][value=B]")?.getAttribute("aria-checked")).toBe(
       "true",
     );

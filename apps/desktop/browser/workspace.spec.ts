@@ -59,7 +59,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await button("打开项目信息").click({ modifiers: ["Meta"] });
     await button("向左移动").click();
     await expect(page.getByRole("tab")).toHaveText(["项目", "会话"]);
-    const input = page.locator("textarea");
+    const input = page.locator("[data-lexical-editor]");
     await input.fill("尚未发送");
     const divider = page.getByRole("separator", { name: "工作台" });
     const box = await divider.boundingBox();
@@ -77,7 +77,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await button("最大化工作台").click();
     await expect(input).toBeHidden();
     await button("还原工作台").click();
-    await expect(input).toHaveValue("尚未发送");
+    await expect(input).toHaveText("尚未发送");
     await button("项目与会话信息").click();
     await expect(page.getByRole("dialog")).toContainText("/workspace/worktrees/sidebar");
     await input.click();
@@ -410,7 +410,7 @@ test("one assistant surface handles shell commands, native task links, streaming
   await button("重新发送").click();
   await expect(button("确认重发")).toBeVisible();
   await button("确认重发").click();
-  await expect(page.getByLabel("发送给小满")).toHaveValue("更新的草稿");
+  await expect(page.getByLabel("发送给小满")).toHaveText("更新的草稿");
   const paste = (suffix: string) =>
     page.getByLabel("发送给小满").evaluate((editor, extra) => {
       const clipboardData = new DataTransfer();
@@ -421,7 +421,7 @@ test("one assistant surface handles shell commands, native task links, streaming
     }, suffix);
   expect(await paste("")).toBe(true);
   expect(await paste("好")).toBe(false);
-  await expect(page.getByLabel("发送给小满")).toHaveValue("更新的草稿");
+  await expect(page.getByLabel("发送给小满")).toHaveText("更新的草稿");
   await button("任务抽屉").click();
   await expect(page.getByText("跟踪发布")).toBeVisible();
   await invoke({ kind: "kanban", taskId: "t" });
@@ -434,4 +434,63 @@ test("one assistant surface handles shell commands, native task links, streaming
     "pasteText",
     "attach",
   ]);
+});
+
+test("Lexical accepts only current file candidates and defers to system panels and Chinese composition", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript((initial) => {
+    const sent: string[] = [];
+    Object.assign(window, {
+      sent,
+      koto: {
+        listen: () => () => {},
+        system: async () => ({}),
+        onSystem: (listener: unknown) => {
+          Object.assign(window, { listener });
+          return () => {};
+        },
+        complete: async (input: import("../src/access.ts").CompletionQuery) => {
+          if (
+            input.targetKey !== "desktop" ||
+            input.sessionId !== "session" ||
+            input.projectId !== "repo"
+          )
+            throw Error("wrong target");
+          if (input.query === "old")
+            await new Promise<void>((resolve) => Object.assign(window, { first: resolve }));
+          return [{ label: input.query, token: `[${input.query}](src/${input.query})` }];
+        },
+        local: async (input: import("../src/access.ts").Intent) => {
+          if (input.kind === "prompt") sent.push(input.prompt);
+          return initial;
+        },
+      },
+    });
+  }, view);
+  await page.goto("https://desktop.invalid/index.html");
+  const edit = page.getByLabel("继续会话");
+  await edit.click();
+  await page.keyboard.insertText("@old");
+  await page.waitForFunction(() => "first" in window);
+  await page.keyboard.insertText("er");
+  await expect(page.getByRole("option", { name: "older" })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { first: () => void }).first());
+  await edit.press("Enter");
+  await expect(edit).toHaveText("[older](src/older) ");
+  const panel = (open: boolean) =>
+    page.evaluate(
+      (open) =>
+        (window as unknown as { listener: (v: unknown) => void }).listener({ kind: "panel", open }),
+      open,
+    );
+  await panel(true);
+  await edit.press("Enter");
+  await panel(false);
+  await edit.dispatchEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true });
+  const sent = () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
+  expect(await sent()).toEqual([]);
+  await edit.press("Enter");
+  await expect.poll(sent).toEqual(["[older](src/older) "]);
 });

@@ -125,7 +125,7 @@ it("only dispatches mounted commands, suppresses composition and native panels, 
     modal: false,
     activeSession: true,
   });
-  const editor = document.querySelector("textarea");
+  const editor = document.querySelector("[data-lexical-editor]");
   if (!editor) throw Error();
   await act(async () =>
     editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })),
@@ -179,11 +179,11 @@ it("synchronizes renamed and cleared assistant labels independently of menu enab
 it("opens a linked session even when the workbench is maximized", async () => {
   await click("展开工作台");
   await click("最大化工作台");
-  expect(document.querySelector("textarea")?.closest("[hidden]")).toBeTruthy();
+  expect(document.querySelector("[data-lexical-editor]")?.closest("[hidden]")).toBeTruthy();
   await act(async () =>
     dispatch({ kind: "session", machineId: "m", projectId: "p", sessionId: "s" }),
   );
-  expect(document.querySelector("textarea")?.closest("[hidden]")).toBeNull();
+  expect(document.querySelector("[data-lexical-editor]")?.closest("[hidden]")).toBeNull();
   expect(calls.at(-1)).toMatchObject({ kind: "layout", layout: { right: { mode: "split" } } });
 });
 it("opens the new session and search interfaces via their menu commands and disables navigation while searching", async () => {

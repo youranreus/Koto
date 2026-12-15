@@ -175,6 +175,8 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
             />
           )}
           <Onboarding
+            panel={commands.panel}
+            complete={bridge.complete}
             status={undefined}
             view={view}
             busy={busy}

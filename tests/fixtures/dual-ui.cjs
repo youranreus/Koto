@@ -98,13 +98,13 @@ async function check(content) {
   async function edit(text) {
     await until("type", () =>
       js(`(()=>{
-      const field=document.querySelector("textarea:enabled");
+      const field=document.querySelector("[data-lexical-editor][contenteditable=true]");
       if(!field)return false;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,${JSON.stringify(text)});
-      field.dispatchEvent(new Event("input",{bubbles:true}));
+      field.focus();document.getSelection().selectAllChildren(field);
       return true;
     })()`),
     );
+    await content.insertText(text);
     await until("saved", async () => (await read()).composer?.prompt === text);
   }
   async function send(label, text, first = false) {
@@ -166,7 +166,7 @@ async function check(content) {
   }
   async function restored(text) {
     await until("draft", () =>
-      js(`document.querySelector("textarea")?.value===${JSON.stringify(text)}`),
+      js(`document.querySelector("[data-lexical-editor]")?.textContent===${JSON.stringify(text)}`),
     );
     await until("history", () => js('document.body.innerText.includes("done other one")'));
     assert.equal((await read()).machineId, other);

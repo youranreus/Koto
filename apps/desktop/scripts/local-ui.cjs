@@ -113,10 +113,10 @@ async function check(content) {
     await click("Codex");
     await click("Test model");
     await js(`(()=>{
-   const field=document.querySelector("textarea");
-   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,"edit this project");
-   field.dispatchEvent(new Event("input",{bubbles:true}));
+   const field=document.querySelector("[data-lexical-editor]");
+   field.focus();
   })()`);
+    await content.insertText("edit this project");
     if (crash) {
       await waitFor(
         "saved draft",
@@ -125,7 +125,7 @@ async function check(content) {
       await crashRenderer(content);
       await waitFor(
         "restored draft",
-        'document.querySelector("textarea")?.value==="edit this project"',
+        'document.querySelector("[data-lexical-editor]")?.textContent==="edit this project"',
       );
     }
     await click("发送");
