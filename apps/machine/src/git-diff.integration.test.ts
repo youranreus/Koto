@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -156,6 +165,94 @@ describe("koto-machine git diff & file-level actions integration", () => {
     )) as { session: { sessionId: string } };
     return session.sessionId;
   }
+
+  it("rejects replaced directories for cached patches, chunks and Git mutations", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-replaced-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, repo);
+      const path = "README.md";
+      const content = "a".repeat(DIFF_CHUNK_BYTES * 3);
+      writeFileSync(join(repo, path), content);
+      const review = sessionDiffSummaryResultSchema.parse(
+        await mux.request("session.diff.summary", { sessionId }),
+      );
+      const patch = { sessionId, path, diffHash: review.files[0]?.diffHash ?? "" };
+      await mux.request("session.diff.patch", patch);
+      const chunk = { ...patch, cwd: review.cwd, scope: "all", fullContext: false, offset: 0 };
+      const { transferId } = sessionDiffChunkResultSchema.parse(
+        await mux.request("session.diff.chunk", chunk),
+      );
+      const saved = join(root, "saved");
+      renameSync(repo, saved);
+      createTempGitRepo(root);
+      writeFileSync(join(repo, path), content);
+      const conflict = { kotoError: { code: "conflict" } };
+      await expect(mux.request("session.diff.summary", { sessionId })).rejects.toMatchObject(
+        conflict,
+      );
+      await expect(mux.request("session.diff.patch", patch)).rejects.toMatchObject(conflict);
+      await expect(
+        mux.request("session.diff.chunk", { ...chunk, transferId, offset: DIFF_CHUNK_BYTES }),
+      ).rejects.toMatchObject(conflict);
+      await expect(
+        mux.request(
+          "session.git.file_action",
+          { sessionId, path, action: "stage" },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toMatchObject(conflict);
+      await expect(
+        mux.request(
+          "session.git.commit_push",
+          { sessionId, message: "denied", push: false },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toMatchObject(conflict);
+      await expect(
+        mux.request(
+          "session.git.checkout",
+          { sessionId, branch: "denied", createBranch: true },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toMatchObject(conflict);
+      expect(runGit(repo, ["status", "--porcelain", "-b"])).toBe("## main\n M README.md\n");
+      renameSync(repo, join(root, "other"));
+      symlinkSync(saved, repo);
+      await expect(mux.request("session.diff.summary", { sessionId })).rejects.toMatchObject(
+        conflict,
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it("does not discover or stage files in a parent repository", async () => {
+    const root = mkdtempSync(join(tmpdir(), "koto-parent-"));
+    tempDirs.push(root);
+    const repo = createTempGitRepo(root);
+    const { mux, close } = await startDaemonAndConnect(join(root, "home"));
+    try {
+      const sessionId = await createReviewSession(mux, join(repo, "src"));
+      writeFileSync(join(repo, "README.md"), "private");
+      await expect(mux.request("session.diff.summary", { sessionId })).resolves.toMatchObject({
+        isGitRepository: false,
+        files: [],
+      });
+      await expect(
+        mux.request(
+          "session.git.file_action",
+          { sessionId, path: "README.md", action: "stage" },
+          { clientActionId: randomUUID() },
+        ),
+      ).rejects.toThrow();
+      expect(runGit(repo, ["diff", "--cached", "--name-only"])).toBe("");
+    } finally {
+      await close();
+    }
+  });
 
   it("invalidates unfinished review transfers on branch changes, edits and offset mismatches", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-transfer-"));
@@ -987,6 +1084,12 @@ describe("koto-machine git diff & file-level actions integration", () => {
       expect(readFileSync(join(worktreePath ?? "", "README.md"), "utf8")).toBe(
         "# Koto Repo\nline 2\n",
       );
+      if (!worktreePath) throw new Error("Missing worktree");
+      renameSync(worktreePath, `${worktreePath}-old`);
+      mkdirSync(worktreePath);
+      await expect(mux.request("session.diff.summary", { sessionId })).rejects.toMatchObject({
+        kotoError: { code: "conflict" },
+      });
     } finally {
       await close();
     }

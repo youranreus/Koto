@@ -32,6 +32,7 @@ import {
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import { PatchSpool } from "./patch-spool.ts";
+import { resolveTargetDirectory, workspaceGitEnv } from "./project-reader.ts";
 import type { MachineStore } from "./store.ts";
 
 const execFileAsync = promisify(execFile);
@@ -345,7 +346,11 @@ export class GitDiffManager {
     try {
       const { stdout, stderr } = await execFileAsync("git", [...args], {
         cwd,
-        env: { ...this.getEnv(), GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1" },
+        env: {
+          ...workspaceGitEnv(cwd, this.getEnv()),
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_LITERAL_PATHSPECS: "1",
+        },
         timeout: this.gitTimeoutMs,
         maxBuffer: Math.max(this.maxPatchBytes * 4, 8 * 1024 * 1024),
       });
@@ -394,7 +399,12 @@ export class GitDiffManager {
     }
     return {
       sessionId: session.sessionId,
-      cwd: session.worktreePath ?? session.cwd,
+      cwd: resolveTargetDirectory(
+        this.store,
+        session.projectId,
+        sessionId,
+        session.worktreePath ?? session.cwd,
+      ).cwd,
     };
   }
 
@@ -416,7 +426,8 @@ export class GitDiffManager {
     }
 
     const topLevel = await this.runGit(cwd, ["rev-parse", "--show-toplevel"]);
-    const repoRoot = topLevel.stdout.trim() || cwd;
+    const repoRoot = topLevel.stdout.replace(/\n$/, "");
+    if (repoRoot !== cwd) throw staleDiff();
 
     const headCheck = await this.runGit(repoRoot, ["rev-parse", "--verify", "HEAD"], {
       allowExitCodes: [128, 1],
@@ -636,7 +647,13 @@ export class GitDiffManager {
   ): Promise<ComputedPatch> {
     const diff = (args: string[], options?: { allowExitCodes: number[] }) =>
       spool
-        ? spool.append(repoRoot, args, this.getEnv(), this.gitTimeoutMs, options?.allowExitCodes)
+        ? spool.append(
+            repoRoot,
+            args,
+            workspaceGitEnv(repoRoot, this.getEnv()),
+            this.gitTimeoutMs,
+            options?.allowExitCodes,
+          )
         : this.runGit(repoRoot, args, options);
     const options = [
       "--no-textconv",
@@ -772,6 +789,7 @@ export class GitDiffManager {
     if (!entry || (scope !== "all" && !entry[scope])) throw staleDiff();
     const versions = await this.fileVersions(repo.repoRoot, entry, !!comparison, repo.hasHead);
     if (versions[scope] !== diffHash) throw staleDiff();
+    this.resolveSessionWorkingDirectory(sessionId);
     return {
       repo,
       entry,
@@ -839,6 +857,7 @@ export class GitDiffManager {
         : undefined;
     if (!transfer || transfer.key !== key || offset !== transfer.next) throw staleDiff();
     try {
+      this.resolveSessionWorkingDirectory(params.sessionId);
       const bytes = transfer.spool.read(offset);
       const byteLength = transfer.spool.size;
       transfer.next += bytes.length;
@@ -970,15 +989,17 @@ export class GitDiffManager {
       unstagedCount = unstagedParts.length;
     const summaryDiffHash = sha256Hex(hashParts.join("\n"));
 
+    const branchRefs = comparison?.branchRefs ?? [
+      ...(await this.branchTips(repo.repoRoot)).commits.keys(),
+    ];
+    this.resolveSessionWorkingDirectory(sessionId);
     return sessionDiffSummaryResultSchema.parse({
       sessionId,
       cwd: repo.repoRoot,
       ...(repo.branch !== undefined ? { branch: repo.branch } : {}),
       isGitRepository: true,
       ...(comparison ? { baseRef: comparison.baseRef } : {}),
-      branchRefs: comparison?.branchRefs ?? [
-        ...(await this.branchTips(repo.repoRoot)).commits.keys(),
-      ],
+      branchRefs,
       diffHash: summaryDiffHash,
       ...(!comparison
         ? {
@@ -1020,6 +1041,7 @@ export class GitDiffManager {
     if (params.diffHash !== undefined && !params.includeContext) {
       const cached = this.getCachedPatch(params.sessionId, params.diffHash, normalizedPath, scope);
       if (cached !== undefined) {
+        this.resolveSessionWorkingDirectory(params.sessionId);
         return cached;
       }
     }
@@ -1066,7 +1088,10 @@ export class GitDiffManager {
         (await this.fileVersions(repo.repoRoot, current, !!comparison, repo.hasHead))[scope];
       const diffHash = await version(entry);
       const cached = this.getCachedPatch(params.sessionId, diffHash, normalizedPath, scope);
-      if (cached && (!params.includeContext || this.withContext.has(cached))) return cached;
+      if (cached && (!params.includeContext || this.withContext.has(cached))) {
+        this.resolveSessionWorkingDirectory(params.sessionId);
+        return cached;
+      }
       const computed =
         cached ??
         (await this.computeFilePatch(
@@ -1128,6 +1153,7 @@ export class GitDiffManager {
       });
       if (params.includeContext && (!params.diffHash || diffHash === params.diffHash))
         this.withContext.add(result);
+      this.resolveSessionWorkingDirectory(params.sessionId);
       this.setCachedPatch(result);
       return result;
     }
@@ -1192,6 +1218,7 @@ export class GitDiffManager {
       byteLength,
       generatedAt,
     });
+    this.resolveSessionWorkingDirectory(params.sessionId);
     if (!incomplete) this.setCachedPatch(result);
     return result;
   }
@@ -1211,6 +1238,7 @@ export class GitDiffManager {
     params: SessionGitFileActionParams,
     clientActionId: string,
   ): Promise<SessionGitFileActionResult> {
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const cached = this.store.getCachedClientAction(clientActionId, "session.git.file_action");
     if (cached !== null) {
       return sessionGitFileActionResultSchema.parse(cached);
@@ -1227,7 +1255,6 @@ export class GitDiffManager {
       );
     }
 
-    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const repo = await this.inspectRepo(cwd);
     if (!repo.isGitRepository) {
       throw new KotoTransportError(
@@ -1269,12 +1296,14 @@ export class GitDiffManager {
     switch (params.action) {
       case "stage": {
         if (params.expectedVersion) await verify();
+        this.resolveSessionWorkingDirectory(params.sessionId);
         await this.runGit(repo.repoRoot, ["add", "--", filePath]);
         break;
       }
 
       case "unstage": {
         if (params.expectedVersion) await verify();
+        this.resolveSessionWorkingDirectory(params.sessionId);
         if (repo.hasHead) {
           await this.runGit(repo.repoRoot, ["reset", "-q", "HEAD", "--", filePath]);
         } else {
@@ -1292,6 +1321,7 @@ export class GitDiffManager {
             createKotoError("invalid_request", "Cannot discard submodule changes", false),
           );
         }
+        this.resolveSessionWorkingDirectory(params.sessionId);
         // HEAD can still contain a path deleted in the index, including when
         // an untracked replacement now occupies that same path.
         if (entry.head && !entry.head.startsWith("000000:") && !entry.previousPath) {
@@ -1359,6 +1389,7 @@ export class GitDiffManager {
     params: SessionGitCommitPushParams,
     clientActionId: string,
   ): Promise<SessionGitCommitPushResult> {
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const cached = this.store.getCachedClientAction(clientActionId, "session.git.commit_push");
     if (cached !== null) {
       return sessionGitCommitPushResultSchema.parse(cached);
@@ -1371,7 +1402,6 @@ export class GitDiffManager {
       );
     }
 
-    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const repo = await this.inspectRepo(cwd);
     if (!repo.isGitRepository) {
       throw new KotoTransportError(
@@ -1430,6 +1460,7 @@ export class GitDiffManager {
     }
     const stageAll = params.stageAll ?? true;
     if (stageAll) {
+      this.resolveSessionWorkingDirectory(params.sessionId);
       await this.runGit(repo.repoRoot, ["add", "-A"]);
     }
 
@@ -1453,6 +1484,7 @@ export class GitDiffManager {
       );
     }
 
+    this.resolveSessionWorkingDirectory(params.sessionId);
     const commitRes = await this.runGit(repo.repoRoot, ["commit", "-m", message], {
       allowExitCodes: [0, 1, 128],
     });
@@ -1533,6 +1565,7 @@ export class GitDiffManager {
           ? ["push", remoteName, targetBranch]
           : ["push", "-u", remoteName, targetBranch];
 
+      this.resolveSessionWorkingDirectory(params.sessionId);
       const pushRes = await this.runGit(repo.repoRoot, pushArgs, {
         allowExitCodes: [0, 1, 128],
       });
@@ -1597,6 +1630,7 @@ export class GitDiffManager {
     params: SessionGitCheckoutParams,
     clientActionId: string,
   ): Promise<SessionGitCheckoutResult> {
+    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const cached = this.store.getCachedClientAction(clientActionId, "session.git.checkout");
     if (cached !== null) {
       return sessionGitCheckoutResultSchema.parse(cached);
@@ -1611,7 +1645,6 @@ export class GitDiffManager {
       );
     }
 
-    const { cwd } = this.resolveSessionWorkingDirectory(params.sessionId);
     const repo = await this.inspectRepo(cwd);
     if (!repo.isGitRepository) {
       throw new KotoTransportError(
@@ -1628,6 +1661,7 @@ export class GitDiffManager {
     const checkoutArgs = params.createBranch
       ? ["checkout", "-b", targetBranch]
       : ["checkout", targetBranch];
+    this.resolveSessionWorkingDirectory(params.sessionId);
     const checkoutRes = await this.runGit(repo.repoRoot, checkoutArgs, {
       allowExitCodes: [0, 1, 128],
     });

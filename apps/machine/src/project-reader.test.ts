@@ -562,6 +562,22 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       expect(nonGit.isGitRepository).toBe(false);
       expect(nonGit.dirty).toBe(false);
       expect(nonGit.entries).toEqual([]);
+
+      const nested = join(repoDir, "nested");
+      mkdirSync(nested);
+      const { project } = store.registerProject({ rootPath: nested, name: "Nested" });
+      const inherited = new ProjectReadManager({
+        store,
+        getEnv: () => ({ ...process.env, GIT_DIR: join(repoDir, ".git"), GIT_WORK_TREE: repoDir }),
+      });
+      await expect(
+        inherited.getProjectGitStatus({ projectId: project.projectId }),
+      ).resolves.toMatchObject({ isGitRepository: false, entries: [] });
+      renameSync(nested, join(repoDir, "old"));
+      mkdirSync(nested);
+      await expect(
+        reader.getProjectGitStatus({ projectId: project.projectId }),
+      ).rejects.toMatchObject({ kotoError: { code: "conflict" } });
     } finally {
       store.close();
     }

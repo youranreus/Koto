@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { constants, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   type ProjectDirectoryListParams,
@@ -123,6 +123,104 @@ function parseBranchHeader(headerLine: string): {
   };
 }
 
+// Pass true to verify registration without a client-supplied path.
+export function resolveTargetDirectory(
+  store: MachineStore,
+  projectId: string,
+  sessionId?: string,
+  expectedCwd?: string | true,
+): {
+  readonly projectId: string;
+  readonly machineId: string;
+  readonly cwd: string;
+} {
+  const project = store.getProject(projectId);
+  if (project === undefined) {
+    throw new KotoTransportError(
+      createKotoError("not_found", `Project "${projectId}" not found`, false, { projectId }),
+    );
+  }
+
+  let cwd = project.rootPath;
+  let worktreeId: string | undefined;
+  if (sessionId !== undefined) {
+    const session = store.getSession(sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
+          sessionId,
+        }),
+      );
+    }
+    if (session.projectId !== project.projectId) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Coding Session "${sessionId}" does not belong to Project "${projectId}"`,
+          false,
+          { projectId, sessionId },
+        ),
+      );
+    }
+    cwd = session.cwd;
+    worktreeId = session.worktreeId;
+    if (expectedCwd !== undefined) {
+      const tree = worktreeId ? store.getWorktree(worktreeId) : undefined;
+      if (
+        project.machineId !== store.machineId ||
+        session.machineId !== project.machineId ||
+        (worktreeId
+          ? !tree ||
+            tree.machineId !== project.machineId ||
+            tree.projectId !== projectId ||
+            tree.status !== "active" ||
+            tree.path !== cwd
+          : project.rootPath !== cwd)
+      )
+        throw new KotoTransportError(
+          createKotoError("conflict", "Workspace registration changed", false),
+        );
+    }
+  }
+
+  const actualCwd = withSourceFileErrors(() => realpathSync(cwd));
+  // Check every path component, allowing only macOS system aliases.
+  const registered =
+    process.platform === "darwin"
+      ? resolve(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
+      : resolve(cwd);
+  if (
+    expectedCwd !== undefined &&
+    ((expectedCwd !== true && expectedCwd !== cwd) ||
+      registered !== actualCwd ||
+      !withSourceFileErrors(() => store.verifyOrBindDirectory(projectId, worktreeId, actualCwd)))
+  ) {
+    throw new KotoTransportError(createKotoError("conflict", "Workspace changed", false));
+  }
+  return {
+    projectId: project.projectId,
+    machineId: project.machineId,
+    cwd: actualCwd,
+  };
+}
+
+// Prevent inherited repository overrides and Git discovery above the registered root.
+export function workspaceGitEnv(cwd: string, source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (lstatSync(resolve(cwd, ".git"), { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new KotoTransportError(createKotoError("conflict", "Workspace changed", false));
+  const env: NodeJS.ProcessEnv = { ...source, GIT_CEILING_DIRECTORIES: dirname(cwd) };
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  ])
+    delete env[key];
+  return env;
+}
+
 export class ProjectReadManager {
   private readonly store: MachineStore;
   private readonly getEnv: () => NodeJS.ProcessEnv;
@@ -134,99 +232,19 @@ export class ProjectReadManager {
     this.gitTimeoutMs = options.gitTimeoutMs ?? DEFAULT_PROJECT_READ_GIT_TIMEOUT_MS;
   }
 
-  private resolveTargetDirectory(
-    projectId: string,
-    sessionId?: string,
-    expectedCwd?: string,
-  ): {
-    readonly projectId: string;
-    readonly machineId: string;
-    readonly cwd: string;
-  } {
-    const project = this.store.getProject(projectId);
-    if (project === undefined) {
-      throw new KotoTransportError(
-        createKotoError("not_found", `Project "${projectId}" not found`, false, { projectId }),
-      );
-    }
-
-    let cwd = project.rootPath;
-    let worktreeId: string | undefined;
-    if (sessionId !== undefined) {
-      const session = this.store.getSession(sessionId);
-      if (session === undefined) {
-        throw new KotoTransportError(
-          createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
-            sessionId,
-          }),
-        );
-      }
-      if (session.projectId !== project.projectId) {
-        throw new KotoTransportError(
-          createKotoError(
-            "invalid_request",
-            `Coding Session "${sessionId}" does not belong to Project "${projectId}"`,
-            false,
-            { projectId, sessionId },
-          ),
-        );
-      }
-      cwd = session.cwd;
-      worktreeId = session.worktreeId;
-      if (expectedCwd !== undefined) {
-        const tree = worktreeId ? this.store.getWorktree(worktreeId) : undefined;
-        if (
-          project.machineId !== this.store.machineId ||
-          session.machineId !== project.machineId ||
-          (worktreeId
-            ? !tree ||
-              tree.machineId !== project.machineId ||
-              tree.projectId !== projectId ||
-              tree.status !== "active" ||
-              tree.path !== cwd
-            : project.rootPath !== cwd)
-        )
-          throw new KotoTransportError(
-            createKotoError("conflict", "Workspace registration changed", false),
-          );
-      }
-    }
-
-    const actualCwd = withSourceFileErrors(() => realpathSync(cwd));
-    // Check every path component, allowing only macOS system aliases.
-    const registered =
-      process.platform === "darwin"
-        ? resolve(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
-        : resolve(cwd);
-    if (
-      expectedCwd !== undefined &&
-      (expectedCwd !== cwd ||
-        registered !== actualCwd ||
-        !withSourceFileErrors(() =>
-          this.store.verifyOrBindDirectory(projectId, worktreeId, actualCwd),
-        ))
-    ) {
-      throw new KotoTransportError(createKotoError("conflict", "Workspace changed", false));
-    }
-    return {
-      projectId: project.projectId,
-      machineId: project.machineId,
-      cwd: actualCwd,
-    };
-  }
-
   readonly searches = new WorkspaceSearches();
 
   async searchProject(params: ProjectSearchParams) {
     const resolveTarget = () =>
-      this.resolveTargetDirectory(params.projectId, params.sessionId, params.expectedCwd);
+      resolveTargetDirectory(this.store, params.projectId, params.sessionId, params.expectedCwd);
     const result = await this.searches.run(resolveTarget(), params);
     if (params.expectedCwd) resolveTarget();
     return result;
   }
 
   listDirectory(params: ProjectDirectoryListParams): ProjectDirectoryListResult {
-    const { cwd, machineId } = this.resolveTargetDirectory(
+    const { cwd, machineId } = resolveTargetDirectory(
+      this.store,
       params.projectId,
       params.sessionId,
       params.expectedCwd,
@@ -285,7 +303,8 @@ export class ProjectReadManager {
     },
     read: (file: FileHandle, path: string, machineId: string) => Promise<T>,
   ): Promise<T> {
-    const target = this.resolveTargetDirectory(
+    const target = resolveTargetDirectory(
+      this.store,
       params.projectId,
       params.sessionId,
       params.expectedCwd,
@@ -356,7 +375,7 @@ export class ProjectReadManager {
       const path = relative(target.cwd, realFilePath).replaceAll("\\", "/");
       const result = await read(file, path, target.machineId);
       if (params.expectedCwd)
-        this.resolveTargetDirectory(params.projectId, params.sessionId, params.expectedCwd);
+        resolveTargetDirectory(this.store, params.projectId, params.sessionId, params.expectedCwd);
       if (
         params.expectedCwd &&
         withSourceFileErrors(() => {
@@ -376,12 +395,12 @@ export class ProjectReadManager {
   }
 
   async getProjectGitStatus(params: ProjectGitStatusParams): Promise<ProjectGitStatusResult> {
-    const target = this.resolveTargetDirectory(params.projectId, params.sessionId);
+    const target = resolveTargetDirectory(this.store, params.projectId, params.sessionId, true);
     const generatedAt = new Date().toISOString();
-    const env = this.getEnv();
+    const env = workspaceGitEnv(target.cwd, this.getEnv());
 
-    const insideCheck = await this.execGit(["rev-parse", "--is-inside-work-tree"], target.cwd, env);
-    if (insideCheck.exitCode !== 0 || insideCheck.stdout.trim() !== "true") {
+    const insideCheck = await this.execGit(["rev-parse", "--show-toplevel"], target.cwd, env);
+    if (insideCheck.exitCode !== 0 || insideCheck.stdout.replace(/\n$/, "") !== target.cwd) {
       return projectGitStatusResultSchema.parse({
         projectId: target.projectId,
         machineId: target.machineId,
@@ -489,6 +508,7 @@ export class ProjectReadManager {
       }
     }
 
+    resolveTargetDirectory(this.store, params.projectId, params.sessionId, true);
     return projectGitStatusResultSchema.parse({
       projectId: target.projectId,
       machineId: target.machineId,
