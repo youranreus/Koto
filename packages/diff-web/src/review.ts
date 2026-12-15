@@ -12,6 +12,21 @@ import {
   extractLineSelectionFromFileDiff,
 } from "./bridge.ts";
 
+interface WebKitMessageHandler {
+  postMessage(message: unknown): void;
+}
+
+declare global {
+  interface Window {
+    webkit?: {
+      messageHandlers?: {
+        kotoDiff?: WebKitMessageHandler;
+        kotoSource?: WebKitMessageHandler;
+      };
+    };
+  }
+}
+
 declare const reviewIcons: Record<string, string>;
 declare const reviewFileImages: Record<string, Record<DiffWebTheme, string>>;
 interface Entry {
@@ -74,7 +89,7 @@ function button(title: string, action: () => void, name?: string) {
 }
 
 // Hydrate Git's original hunks without re-diffing or reading the live file.
-function parse(response: ReviewSuccess) {
+export function parse(response: { patch: string; contextPatch?: string }) {
   const files = parsePatchFiles(response.patch).flatMap((p) => p.files);
   if (files.length === 1 && response.contextPatch) {
     const full = processFile(response.contextPatch);

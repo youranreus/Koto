@@ -1,0 +1,93 @@
+import { createRoot } from "react-dom/client";
+import "../src/app.css";
+
+import type { SessionDiffSummaryResult } from "@koto/protocol";
+import { useState } from "react";
+import { DiffReview, InlineDiff, type ReviewState } from "../src/diff-review.tsx";
+
+const patch =
+  "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n@@ -1 +1,2 @@\n-before\n+after\n+next\n";
+
+function longPatch() {
+  const rows = Array.from(
+    { length: 24000 },
+    (_, n) => `+${String(n + 1).padStart(6, "0")} ${"x".repeat(94)}`,
+  );
+  return (
+    "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n@@ -1 +1,24000 @@\n-before\n" +
+    rows.join("\n") +
+    "\n"
+  );
+}
+function App() {
+  const [revision, update] = useState(1);
+  const [key, reopen] = useState(0);
+  const [state, save] = useState<ReviewState>();
+  const [quote, setQuote] = useState("");
+  const summary: SessionDiffSummaryResult = {
+    sessionId: "one",
+    cwd: "/test",
+    isGitRepository: true,
+    branch: "main",
+    workspaceVersion: "workspace",
+    diffHash: String(revision),
+    totalAdditions: 2,
+    totalDeletions: 1,
+    stagedCount: 1,
+    unstagedCount: 1,
+    generatedAt: "2026-12-15T12:00:00Z",
+    files: ["src/a.txt", "bad"].map((path, n) => ({
+      path,
+      status: "modified",
+      additions: 2,
+      deletions: 1,
+      unstaged: n === 1,
+      staged: n === 0,
+      untracked: false,
+      diffHash: String(revision),
+      stagedHash: "S",
+      unstagedHash: "U",
+    })),
+  };
+  return (
+    <>
+      <InlineDiff patch={patch} />
+      <button type="button" onClick={() => update(revision + 1)}>
+        更新文件
+      </button>
+      <button type="button" onClick={() => reopen(key + 1)}>
+        重新打开
+      </button>
+      <output>{quote}</output>
+      <div style={{ height: 520 }}>
+        <DiffReview
+          key={key}
+          summary={summary}
+          state={state}
+          onState={save}
+          onQuote={(p, s, e, t) => setQuote(JSON.stringify([p, s, e, t]))}
+          load={async (path, scope, context) => {
+            if (path === "bad") throw Error("offline");
+            const current = location.hash === "#large" ? longPatch() : patch;
+            return {
+              sessionId: summary.sessionId,
+              path,
+              scope,
+              patch: current,
+              ...(context
+                ? { contextPatch: current.replace("@@ -1 +1,2 @@", "@@ -1,2 +1,3 @@\n context") }
+                : {}),
+              diffHash: scope === "all" ? summary.diffHash : "S",
+              byteLength: current.length,
+              truncated: false,
+              isBinary: false,
+              generatedAt: summary.generatedAt,
+            };
+          }}
+        />
+      </div>
+    </>
+  );
+}
+const main = document.querySelector("main");
+if (main) createRoot(main).render(<App />);

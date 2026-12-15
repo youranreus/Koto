@@ -1,0 +1,120 @@
+.inline {
+  min-width: 0;
+}
+.scroller {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background: var(--koto-bg-workbench);
+}
+.inline .scroller {
+  max-height: 260px;
+}
+.stats {
+  font-variant-numeric: tabular-nums;
+}
+.stats span:first-child {
+  color: var(--koto-status-addition);
+}
+.stats span:last-child {
+  color: var(--koto-status-deletion);
+}
+.review {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  font-size: var(--koto-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.header,
+.tools,
+.path,
+.body,
+.quote {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  min-width: 0;
+  position: sticky;
+  top: var(--koto-workbench-diff-header-height);
+  z-index: 3;
+}
+.tools {
+  flex-wrap: wrap;
+  padding-block: var(--koto-spacing-xs);
+}
+.body {
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--koto-bg-workbench);
+  min-height: var(--koto-workbench-diff-header-height);
+  border-bottom: var(--koto-hairline-width) solid var(--koto-bg-workbench-divider);
+  flex-wrap: wrap;
+}
+.path {
+  flex: 1;
+  justify-content: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.path span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree {
+  width: min(25%, 180px);
+  overflow: auto;
+}
+.tree button {
+  justify-content: start;
+  text-align: left;
+  white-space: nowrap;
+  display: flex;
+  width: 100%;
+}
+.wait {
+  height: 140px;
+  padding: var(--koto-spacing-md);
+}
+.scroller diffs-container {
+  --diffs-font-size: var(--koto-workbench-code-font-size);
+  --diffs-line-height: var(--koto-workbench-code-line-height);
+  --diffs-bg-override: var(--koto-bg-workbench);
+  --diffs-addition-color-override: var(--koto-status-addition);
+  --diffs-bg-addition-override: var(--koto-status-addition-line);
+  --diffs-deletion-color-override: var(--koto-status-deletion);
+  --diffs-bg-deletion-override: var(--koto-status-deletion-line);
+  --diffs-bg-addition-emphasis-override: var(--koto-status-addition-inline);
+  --diffs-bg-deletion-emphasis-override: var(--koto-status-deletion-inline);
+}
+.quote {
+  background: var(--koto-bg-workbench);
+  padding-block: var(--koto-spacing-xs);
+}
+.quote input {
+  max-width: 9em;
+  min-width: 0;
+}
+.tree details > div {
+  padding-inline-start: var(--koto-spacing-md);
+}
+.tree summary {
+  cursor: pointer;
+}
+.tree button[aria-current="true"] {
+  background: var(--koto-bg-workbench-divider);
+}
+.inline .quote {
+  top: 0;
+}

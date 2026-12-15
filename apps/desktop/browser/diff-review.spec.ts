@@ -1,0 +1,102 @@
+import { expect, test } from "@playwright/test";
+import { build } from "esbuild";
+
+test.beforeAll(async () => {
+  await build({
+    entryPoints: ["browser/diff-review.fixture.tsx"],
+    bundle: true,
+    platform: "browser",
+    outdir: "test-results/review",
+    minify: true,
+  });
+});
+test.beforeEach(async ({ page }) => {
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.host !== "review.invalid") return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><link rel="stylesheet" href="/app.css"><main></main><script src="/app.js"></script>',
+        headers: {
+          "Content-Security-Policy":
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:",
+        },
+      });
+    return route.fulfill({
+      path: `test-results/review/diff-review.fixture${url.pathname.endsWith("css") ? ".css" : ".js"}`,
+    });
+  });
+  await page.goto("https://review.invalid/");
+});
+test("compact review exposes statistics and the complete patch only when expanded", async ({
+  page,
+}) => {
+  const inline = page.locator("details").first();
+  await expect(inline).toContainText("+2");
+  await expect(inline.locator("diffs-container")).toHaveCount(0);
+  await inline.locator("summary").click();
+  await expect(inline.getByText("after", { exact: true })).toBeVisible();
+});
+test("scoped progress survives reopening, while a changed file requires a fresh review", async ({
+  page,
+}) => {
+  const section = page.locator('section[data-path="src/a.txt"]');
+  await expect(section.getByText("after", { exact: true })).toBeVisible();
+  await expect(page.getByText("此文件的变更未能加载。")).toBeVisible();
+  await section.getByRole("button", { name: "标记已审阅" }).click();
+  await expect(page.getByText("已审阅 1/2")).toBeVisible();
+  await page.getByText("重新打开").click();
+  await expect(page.getByText("已审阅 1/2")).toBeVisible();
+  await page.getByText("已暂存", { exact: true }).click();
+  await expect(page.getByText("已审阅 0/1")).toBeVisible();
+  await page.getByText("全部", { exact: true }).click();
+  await expect(page.getByText("已审阅 1/2")).toBeVisible();
+  await page.getByText("更新文件").click();
+  await expect(page.getByText("已审阅 0/2")).toBeVisible();
+});
+test("expands context, quotes a line, and keeps the snapshot on a new version", async ({
+  page,
+}) => {
+  const section = page.locator('section[data-path="src/a.txt"]');
+  await section.getByRole("button", { name: "展开上下文" }).click();
+  await expect(section.getByText("context", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "双栏" }).click();
+  await expect(section.locator("[data-diff-type=split]")).toBeVisible();
+  await section.locator('code[data-additions] [data-column-number="3"]').click();
+  await section.getByRole("button", { name: "引用追问" }).click();
+  await page.getByText("更新文件").click();
+  await expect(page.locator("output")).toHaveText(JSON.stringify(["src/a.txt", 3, 3, "next"]));
+});
+test("a multi-megabyte file supports full search, line jump and restored review position", async ({
+  page,
+}) => {
+  await page.goto("https://review.invalid/#large");
+  await page.reload();
+  const section = page.locator('section[data-path="src/a.txt"]');
+  await expect(section.getByText("000001 ", { exact: false })).toBeVisible();
+  await section.getByLabel("查找变更").fill("024000");
+  await section.getByLabel("查找变更").press("Enter");
+  await expect(section.getByText("024000 ", { exact: false })).toBeInViewport();
+  expect(await section.locator("[data-line]").count()).toBeLessThan(300);
+  await section.getByLabel("跳转到行").fill("14500");
+  await section.getByLabel("跳转到行").press("Enter");
+  await expect(section.locator('[data-line="14500"]')).toBeInViewport();
+  await page.getByText("重新打开").click();
+  await expect(section.locator('[data-line="14500"]')).toBeInViewport();
+});
+test("tree navigation, folding and filtering preserve the other file when one fails", async ({
+  page,
+}) => {
+  const tree = page.getByRole("navigation", { name: "变更树" });
+  await tree.locator("summary").getByText("src").click();
+  await expect(tree.getByText("a.txt")).toBeHidden();
+  await tree.locator("summary").getByText("src").click();
+  await tree.getByText("a.txt").click();
+  await page.getByText("下一未审阅").click();
+  await expect(tree.locator('[aria-current="true"]')).toHaveText("bad");
+  await page.getByRole("button", { name: "标记已审阅", exact: true }).first().click();
+  await page.getByText("只看未审阅").click();
+  await expect(tree.getByText("a.txt")).toHaveCount(0);
+  await expect(page.getByText("此文件的变更未能加载。")).toBeVisible();
+});

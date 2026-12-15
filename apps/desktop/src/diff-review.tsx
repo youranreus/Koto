@@ -1,0 +1,660 @@
+import { Button, ChoiceGroup, FileIcon, Icon, Input } from "@koto/design";
+import {
+  type DiffWebLineSelection,
+  extractLineSelectionFromFileDiff,
+  parseReviewPatch,
+} from "@koto/diff-web/patch";
+import type {
+  GitDiffFileSummary,
+  GitFileScope,
+  SessionDiffPatchResult,
+  SessionDiffSummaryResult,
+} from "@koto/protocol";
+import { type FileDiffMetadata, parsePatchFiles, VirtualizedFileDiff } from "@pierre/diffs";
+import { FileDiff, useVirtualizer, Virtualizer } from "@pierre/diffs/react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import styles from "./diff-review.module.css";
+
+type Quote = (path: string, first: number, last: number, text: string) => void;
+type Marker = { path: string; scope: GitFileScope; version: string };
+export interface ReviewState {
+  scope: GitFileScope;
+  split: boolean;
+  pendingOnly: boolean;
+  path?: string;
+  y?: number;
+  version?: string;
+  reviewed: Marker[];
+}
+export interface DiffReviewProps {
+  summary: SessionDiffSummaryResult;
+  load: (
+    path: string,
+    scope: GitFileScope,
+    includeContext: boolean,
+  ) => Promise<SessionDiffPatchResult>;
+  state?: ReviewState | undefined;
+  onState: (state: ReviewState) => void;
+  onQuote: Quote;
+  onOpen?: (path: string) => void;
+  actions?: (file: GitDiffFileSummary) => ReactNode;
+}
+const scopes = { all: "全部", staged: "已暂存", unstaged: "未暂存" };
+function fileHash(file: GitDiffFileSummary, scope: GitFileScope) {
+  return scope === "all" ? file.diffHash : scope === "staged" ? file.stagedHash : file.unstagedHash;
+}
+
+function Stats({ additions, deletions }: { additions: number; deletions: number }) {
+  return (
+    <span className={styles.stats}>
+      <span>+{additions}</span> <span>−{deletions}</span>
+    </span>
+  );
+}
+
+function parse(patch: string) {
+  // Large changes can contain a single deletion block followed by tens of
+  // thousands of insertions. Do not attempt quadratic similarity alignment.
+  return patch.length > 256 * 1024
+    ? parsePatchFiles(patch, { disableLineMatching: true, throwOnError: true }).flatMap(
+        (entry) => entry.files,
+      )
+    : parseReviewPatch({ patch });
+}
+function counts(files: FileDiffMetadata[]) {
+  let additions = 0,
+    deletions = 0;
+  for (const file of files)
+    for (const hunk of file.hunks) {
+      additions += hunk.additionLines;
+      deletions += hunk.deletionLines;
+    }
+  return { additions, deletions };
+}
+
+type Line = { line: number; side: "additions" | "deletions" };
+function findLine(file: FileDiffMetadata, query: string, number: boolean, after?: Line) {
+  let first: Line | undefined;
+  let advance = !after;
+  for (const side of ["additions", "deletions"] as const) {
+    const old = side === "deletions";
+    const lines = old ? file.deletionLines : file.additionLines;
+    for (const h of file.hunks) {
+      const start = old ? h.deletionStart : h.additionStart;
+      const index = old ? h.deletionLineIndex : h.additionLineIndex;
+      const count = old ? h.deletionCount : h.additionCount;
+      for (let n = 0; n < count; n++) {
+        const line = start + n;
+        if (number ? line !== Number(query) : !lines[index + n]?.includes(query)) continue;
+        if (advance) return { line, side };
+        first ??= { line, side };
+        if (after?.side === side && after.line === line) advance = true;
+      }
+    }
+  }
+  return first;
+}
+
+function point(event: PointerEvent) {
+  const line = event
+    .composedPath()
+    .find(
+      (node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute("data-line"),
+    );
+  if (!line) return;
+  const side: Line["side"] =
+    line.dataset.lineType === "change-deletion" || line.closest("code[data-deletions]")
+      ? "deletions"
+      : "additions";
+  return { line: Number(line.dataset.line), side, x: event.clientX };
+}
+
+function PatchBody({
+  file,
+  split,
+  onQuote,
+  path,
+  previousPath,
+}: {
+  file: FileDiffMetadata;
+  split: boolean;
+  onQuote?: Quote | undefined;
+  path?: string | undefined;
+  previousPath?: string | undefined;
+}) {
+  const [selection, select] = useState<DiffWebLineSelection | null>(null);
+  const anchor = useRef<ReturnType<typeof point>>(undefined);
+  const view = useVirtualizer();
+  const rendered = useRef<{ host: HTMLElement; instance: VirtualizedFileDiff } | null>(null);
+  const last = useRef<{ query: string; result: Line } | null>(null);
+  const [missing, report] = useState(false);
+  function jump(query: string, number: boolean) {
+    const target = rendered.current;
+    const viewport = view?.getRoot();
+    if (!target || !view || !(viewport instanceof HTMLElement)) return;
+    const result =
+      query &&
+      findLine(
+        file,
+        query,
+        number,
+        !number && last.current?.query === query ? last.current.result : undefined,
+      );
+    const pos = result && target.instance.getLinePosition(result.line, result.side);
+    report(!pos);
+    if (!result || !pos) return;
+    last.current = { query, result };
+    const range = { start: result.line, end: result.line, side: result.side };
+    target.instance.setSelectedLines(range);
+    select(extractLineSelectionFromFileDiff(file, range));
+    view.scrollTo({
+      top: view.getOffsetInScrollContainer(target.host) + pos.top - viewport.clientHeight / 2,
+    });
+  }
+  const options = useMemo(
+    () => ({
+      diffStyle: split ? ("split" as const) : ("unified" as const),
+      disableFileHeader: true,
+      enableLineSelection: true,
+      diffIndicators: "bars" as const,
+      lineDiffType: "char" as const,
+      tokenizeMaxLineLength: 4096,
+      maxLineDiffLength: 4096,
+      preferredHighlighter: "shiki-js" as const,
+      onPostRender: (host: HTMLElement, instance: unknown) => {
+        if (instance instanceof VirtualizedFileDiff) rendered.current = { host, instance };
+      },
+      hunkSeparators: "simple" as const,
+      onLineSelectionEnd: (
+        range: Parameters<typeof extractLineSelectionFromFileDiff>[1] | null,
+      ) => {
+        select(range && extractLineSelectionFromFileDiff(file, range));
+      },
+    }),
+    [file, split],
+  );
+  return (
+    <>
+      <div className={styles.quote}>
+        {["查找变更", "跳转到行"].map((label, i) => (
+          <Input
+            key={label}
+            placeholder={label}
+            aria-label={label}
+            inputMode={i ? "numeric" : "text"}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                jump(e.currentTarget.value, i === 1);
+              }
+            }}
+          />
+        ))}
+        {missing && <span role="status">未找到</span>}
+        {selection && onQuote && (
+          <Button
+            size="sm"
+            onClick={() => {
+              onQuote(
+                (selection.side === "deletions" ? previousPath : undefined) ??
+                  path ??
+                  selection.path,
+                selection.startLine,
+                selection.endLine,
+                selection.snippet,
+              );
+              select(null);
+            }}
+          >
+            引用追问
+          </Button>
+        )}
+      </div>
+      <div
+        onPointerDownCapture={(e) => {
+          anchor.current = point(e.nativeEvent);
+        }}
+        onPointerUpCapture={(e) => {
+          const start = anchor.current;
+          anchor.current = undefined;
+          const end = point(e.nativeEvent);
+          if (!start || !end || start.side !== end.side) return;
+          if (
+            start.line === end.line &&
+            Math.abs(start.x - end.x) < 3 &&
+            !window.getSelection()?.toString()
+          )
+            return;
+          select(
+            extractLineSelectionFromFileDiff(file, {
+              start: start.line,
+              end: end.line,
+              side: start.side,
+            }),
+          );
+        }}
+      >
+        <FileDiff fileDiff={file} options={options} />
+      </div>
+    </>
+  );
+}
+
+export function InlineDiff({
+  patch,
+  path,
+  onQuote,
+}: {
+  patch: string;
+  path?: string | undefined;
+  onQuote?: Quote | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const files = useMemo(() => {
+    try {
+      return parse(patch);
+    } catch {
+      return [];
+    }
+  }, [patch]);
+  return (
+    <details className={styles.inline} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        {path ?? "变更审阅"} <Stats {...counts(files)} />
+      </summary>
+      {open && (
+        <Virtualizer className={styles.scroller ?? ""}>
+          {files.length
+            ? files.map((file) => (
+                <div key={file.name}>
+                  {!path && (
+                    <div className={styles.path}>
+                      <FileIcon path={file.name} />
+                      {file.name}
+                    </div>
+                  )}
+                  <PatchBody file={file} split={false} onQuote={onQuote} path={path} />
+                </div>
+              ))
+            : "无文本差异"}
+        </Virtualizer>
+      )}
+    </details>
+  );
+}
+
+interface Loaded {
+  binary: boolean;
+  files: FileDiffMetadata[];
+}
+function Change({
+  file,
+  review,
+  scope,
+  split,
+  reviewed,
+  toggle,
+  readyForScroll,
+}: {
+  file: GitDiffFileSummary;
+  review: DiffReviewProps;
+  scope: GitFileScope;
+  split: boolean;
+  reviewed: boolean;
+  toggle: () => void;
+  readyForScroll: (path: string) => void;
+}) {
+  const [folded, fold] = useState(false);
+  const [context, expand] = useState(false);
+  const [loaded, show] = useState<Loaded | "error">();
+  const section = useRef<HTMLElement>(null);
+  const load = useEffectEvent(review.load);
+  const hash = fileHash(file, scope);
+  const session = review.summary.sessionId;
+  const path = file.path;
+  useEffect(() => {
+    if (!section.current || folded || loaded) return;
+    let active = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        observer.disconnect();
+        void load(path, scope, context)
+          .then((result) => {
+            if (!active) return;
+            if (
+              result.truncated ||
+              result.path !== path ||
+              result.diffHash !== hash ||
+              result.scope !== scope ||
+              result.sessionId !== session
+            )
+              throw Error();
+            if (context && !result.isBinary && result.contextPatch === undefined) throw Error();
+            const patch = context ? (result.contextPatch ?? "") : result.patch;
+            const files = result.isBinary ? [] : parse(patch);
+            if (!result.isBinary && patch.includes("\n@@ ") && !files.some((f) => f.hunks.length))
+              throw Error();
+            show({ binary: result.isBinary, files });
+          })
+          .catch(() => {
+            if (active) show("error");
+          });
+      },
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(section.current);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [folded, loaded, path, scope, hash, session, context]);
+  const ready = !!loaded && loaded !== "error";
+  useLayoutEffect(() => {
+    if (ready) readyForScroll(path);
+  }, [ready, path, readyForScroll]);
+  const valid = hash && hash !== "unavailable";
+  return (
+    <section ref={section} data-path={path}>
+      <header className={styles.header}>
+        <Button
+          variant="quiet"
+          className={styles.path}
+          title={path}
+          aria-expanded={!folded}
+          onClick={() => fold(!folded)}
+        >
+          <Icon name={folded ? "chevron-right" : "chevron-down"} size="sm" />
+          <FileIcon path={path} />
+          <span>{path}</span>
+        </Button>
+        {ready && !loaded.binary ? (
+          <Stats {...counts(loaded.files)} />
+        ) : scope === "all" ? (
+          <Stats {...file} />
+        ) : null}
+        {ready && !loaded.binary && (
+          <Button
+            size="sm"
+            variant="quiet"
+            aria-pressed={context}
+            onClick={() => {
+              show(undefined);
+              expand(!context);
+            }}
+          >
+            {context ? "收起上下文" : "展开上下文"}
+          </Button>
+        )}
+        {ready && valid && !review.summary.baseRef && file.actionVersion && review.actions?.(file)}
+        {review.onOpen && (
+          <Button
+            size="sm"
+            variant="quiet"
+            aria-label="打开文件"
+            onClick={() => review.onOpen?.(path)}
+          >
+            <Icon name="arrow-up-right" size="sm" />
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={!valid || !ready}
+          aria-label={reviewed ? "取消已审阅" : "标记已审阅"}
+          aria-pressed={reviewed}
+          onClick={toggle}
+        >
+          <Icon name={reviewed ? "circle-check" : "circle"} size="sm" />
+        </Button>
+      </header>
+      {!folded &&
+        (loaded === "error" ? (
+          <div role="alert">
+            <span>此文件的变更未能加载。</span>
+            <Button
+              size="sm"
+              onClick={() => {
+                show(undefined);
+              }}
+            >
+              重试
+            </Button>
+          </div>
+        ) : !loaded ? (
+          <div className={styles.wait}>正在读取变更…</div>
+        ) : loaded.binary ? (
+          "二进制文件"
+        ) : !loaded.files.some((f) => f.hunks.length) ? (
+          "无文本差异"
+        ) : (
+          loaded.files.map((part) => (
+            <PatchBody
+              key={part.name}
+              path={path}
+              previousPath={file.previousPath}
+              file={part}
+              split={split}
+              onQuote={review.onQuote}
+            />
+          ))
+        ))}
+    </section>
+  );
+}
+
+function tree(
+  files: GitDiffFileSummary[],
+  current: string | undefined,
+  reviewed: Set<string>,
+  jump: (path: string) => void,
+  prefix = "",
+): ReactNode {
+  const folders = new Map<string, GitDiffFileSummary[]>();
+  const leaves = [];
+  for (const file of files) {
+    const relative = file.path.slice(prefix.length);
+    const index = relative.indexOf("/");
+    if (index < 0) {
+      leaves.push(
+        <Button
+          key={file.path}
+          title={file.path}
+          aria-current={current === file.path}
+          variant="quiet"
+          onClick={() => jump(file.path)}
+        >
+          <FileIcon path={file.path} />
+          {relative}
+          {reviewed.has(file.path) && <Icon name="circle-check" size="sm" />}
+        </Button>,
+      );
+    } else {
+      const directory = relative.slice(0, index);
+      const entries = folders.get(directory) ?? [];
+      entries.push(file);
+      folders.set(directory, entries);
+    }
+  }
+  return (
+    <>
+      {[...folders].map(([name, entries]) => (
+        <details key={name} open>
+          <summary>
+            <span>{name}</span>
+          </summary>
+          <div>{tree(entries, current, reviewed, jump, `${prefix}${name}/`)}</div>
+        </details>
+      ))}
+      {leaves}
+    </>
+  );
+}
+
+const initial: ReviewState = { scope: "all", split: false, pendingOnly: false, reviewed: [] };
+export function DiffReview(props: DiffReviewProps) {
+  const { summary } = props;
+  const [state, setState] = useState(props.state ?? initial);
+  const scope = summary.baseRef ? "all" : state.scope;
+  const files = summary.files.filter((f) => scope === "all" || f[scope]);
+  const versions = new Map(summary.files.map((f) => [f.path, f]));
+  const markers = state.reviewed.filter((m) => {
+    const f = versions.get(m.path);
+    return f && m.version !== "unavailable" && fileHash(f, m.scope) === m.version;
+  });
+  const reviewed = new Set(markers.filter((m) => m.scope === scope).map((m) => m.path));
+  const visible = files.filter((file) => !state.pendingOnly || !reviewed.has(file.path));
+  const root = useRef<HTMLDivElement>(null);
+  const restore = useRef(props.state);
+  function section(path: string) {
+    return root.current?.querySelector<HTMLElement>(`section[data-path="${CSS.escape(path)}"]`);
+  }
+  function readyForScroll(path: string) {
+    const saved = restore.current;
+    if (!saved || path !== saved.path) return;
+    restore.current = undefined;
+    const f = versions.get(path);
+    const element = section(path);
+    if (!f || !element || !saved.version || saved.version !== fileHash(f, scope)) return;
+    element.scrollIntoView({ block: "start" });
+    root.current
+      ?.querySelector(`.${styles.scroller}`)
+      ?.scrollBy(0, Math.min(saved.y ?? 0, element.clientHeight));
+  }
+  const locateSavedFile = useEffectEvent(() => {
+    const path = restore.current?.path;
+    const file = path && versions.get(path);
+    if (file && restore.current?.version === fileHash(file, scope))
+      section(file.path)?.scrollIntoView({ block: "start" });
+  });
+  useLayoutEffect(() => {
+    locateSavedFile();
+  }, []);
+  function change(patch: Partial<ReviewState>) {
+    const next = { ...state, scope, reviewed: markers, ...patch };
+    setState(next);
+    props.onState(next);
+  }
+  const clearStale = useEffectEvent(() => {
+    change({ reviewed: markers });
+  });
+  useEffect(() => {
+    if (markers.length !== state.reviewed.length) clearStale();
+  }, [markers.length, state.reviewed.length]);
+  function jump(path: string) {
+    restore.current = undefined;
+    section(path)?.scrollIntoView({ block: "start" });
+    const file = versions.get(path);
+    const version = file && fileHash(file, scope);
+    change({ path, y: 0, ...(version ? { version } : {}) });
+  }
+  function next() {
+    const pending = files.filter((f) => !reviewed.has(f.path));
+    const index = Math.max(
+      0,
+      files.findIndex((f) => f.path === state.path),
+    );
+    const file = files.slice(index + 1).find((f) => !reviewed.has(f.path)) ?? pending[0];
+    if (file) jump(file.path);
+  }
+  if (!summary.isGitRepository) return <p>此目录不是 Git 仓库。</p>;
+  return (
+    <div ref={root} className={styles.review}>
+      <div className={styles.tools}>
+        {!summary.baseRef && (
+          <ChoiceGroup.Root
+            aria-label="变更范围"
+            value={scope}
+            onValueChange={(v) => change({ scope: v as GitFileScope, y: 0 })}
+          >
+            {Object.entries(scopes).map(([value, label]) => (
+              <ChoiceGroup.Item value={value} key={value}>
+                {label}
+              </ChoiceGroup.Item>
+            ))}
+          </ChoiceGroup.Root>
+        )}
+        <Button size="sm" onClick={() => change({ split: !state.split })}>
+          {state.split ? "单栏" : "双栏"}
+        </Button>
+        <span>
+          已审阅 {files.filter((f) => reviewed.has(f.path)).length}/{files.length}
+        </span>
+        <Button
+          size="sm"
+          aria-pressed={state.pendingOnly}
+          onClick={() => change({ pendingOnly: !state.pendingOnly })}
+        >
+          只看未审阅
+        </Button>
+        <Button size="sm" disabled={!files.some((f) => !reviewed.has(f.path))} onClick={next}>
+          下一未审阅
+        </Button>
+      </div>
+      <div
+        className={styles.body}
+        onScrollCapture={(e) => {
+          const viewport = e.target;
+          if (
+            !(viewport instanceof HTMLElement) ||
+            !viewport.classList.contains(styles.scroller ?? "")
+          )
+            return;
+          const top = viewport.getBoundingClientRect().top;
+          for (const element of viewport.querySelectorAll<HTMLElement>("section[data-path]")) {
+            const rect = element.getBoundingClientRect();
+            if (rect.bottom <= top) continue;
+            const path = element.dataset.path;
+            const f = path && versions.get(path);
+            const version = f && fileHash(f, scope);
+            if (path && version)
+              change({ path, version, y: Math.max(0, Math.round(top - rect.top)) });
+            break;
+          }
+        }}
+      >
+        <nav aria-label="变更树" className={styles.tree}>
+          {tree(visible, state.path, reviewed, jump)}
+        </nav>
+        <Virtualizer className={styles.scroller ?? ""}>
+          {!visible.length && <p>{state.pendingOnly ? "没有待审阅的变更。" : "当前没有变更。"}</p>}
+          {visible.map((file) => (
+            <Change
+              key={JSON.stringify([
+                summary.sessionId,
+                summary.cwd,
+                summary.baseRef,
+                scope,
+                file.path,
+                fileHash(file, scope),
+              ])}
+              file={file}
+              review={props}
+              readyForScroll={readyForScroll}
+              scope={scope}
+              split={state.split}
+              reviewed={reviewed.has(file.path)}
+              toggle={() => {
+                const version = fileHash(file, scope);
+                if (!version) return;
+                change({
+                  reviewed: reviewed.has(file.path)
+                    ? markers.filter((m) => m.path !== file.path || m.scope !== scope)
+                    : [...markers, { path: file.path, scope, version }],
+                });
+              }}
+            />
+          ))}
+        </Virtualizer>
+      </div>
+    </div>
+  );
+}

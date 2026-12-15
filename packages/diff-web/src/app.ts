@@ -11,18 +11,8 @@ import { ContinuousReview } from "./review.ts";
 import { showSource, updateSource } from "./source.ts";
 import { DIFF_WEB_BUNDLE_VERSION } from "./version.ts";
 
-interface WebKitMessageHandler {
-  postMessage(message: unknown): void;
-}
-
 declare global {
   interface Window {
-    webkit?: {
-      messageHandlers?: {
-        kotoDiff?: WebKitMessageHandler;
-        kotoSource?: WebKitMessageHandler;
-      };
-    };
     KotoReview?: ContinuousReview;
     KotoDiffBridge?: KotoDiffBridgeController;
     KotoSource?: { showSource: typeof showSource; updateSource: typeof updateSource };

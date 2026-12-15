@@ -27,7 +27,10 @@
     "@koto/client-core": "workspace:*",
     "@koto/design": "workspace:*",
     "@koto/design-tokens": "workspace:*",
+    "@koto/diff-web": "workspace:*",
+    "@koto/protocol": "workspace:*",
     "@lezer/highlight": "^1.2.5",
+    "@pierre/diffs": "^1.7.3",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
