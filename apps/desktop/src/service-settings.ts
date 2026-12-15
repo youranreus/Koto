@@ -58,6 +58,7 @@ interface Host {
   free(): boolean;
   unregister(): boolean;
   connect(target: DaemonDiscoveryInfo): Promise<LocalConnection>;
+  prepareReset(): void;
   busy(): "defer" | "wait" | "force";
 }
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -339,6 +340,8 @@ function resetData(host: Host, current: () => boolean): ServiceReport {
     if (!current()) return cancelled;
     backup = mkdtempSync(join(root, "recovery-"));
     checkDirectory(backup, 0o077);
+    // Persist the new cache identity under the same lock before moving any data.
+    host.prepareReset();
     for (const name of files) {
       renameSync(join(data, name), join(backup, name));
       moved.push(name);
@@ -421,6 +424,7 @@ export async function serviceAction(
   action: ServiceAction,
   parent: BrowserWindow,
   current: () => boolean,
+  prepareReset: () => void,
 ): Promise<ServiceReport> {
   if (parent.isDestroyed() || !parent.isFocused() || !current()) return cancelled;
   if (action === "cancelDrain") {
@@ -475,6 +479,7 @@ export async function serviceAction(
             );
           });
         },
+        prepareReset,
         owned,
         free: freeLoginDomain,
         unregister: unregisterEmbedded,

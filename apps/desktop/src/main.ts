@@ -422,8 +422,8 @@ function start() {
       trusted(owner.webContents, event);
     try {
       const input = parseSettings(args);
-      return await activeWorkspace().settings(input, current, (action, active) =>
-        serviceAction(action, owner, active),
+      return await activeWorkspace().settings(input, current, (action, active, prepareReset) =>
+        serviceAction(action, owner, active, prepareReset),
       );
     } catch {
       // Never expose a Hub validation message, service details or a submitted key.

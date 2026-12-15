@@ -6,6 +6,7 @@ import type { LocalConnection } from "./types.ts";
 interface DualOptions {
   mode: "dual" | "remote";
   local: LocalClient;
+  localPaused?: boolean | undefined;
   remote: (hubId: string, machineId: string) => LocalClient;
   localId?: string | undefined;
   hubId?: string | undefined;
@@ -13,8 +14,8 @@ interface DualOptions {
 }
 type OpenHub = (excluded: readonly string[]) => Promise<HubClient>;
 
-// One instance per account and routing mode. Restored identities are for reading only:
-// only the current launch's authenticated loopback can exclude a local target from Hub.
+// A paused service cannot authenticate. Reserve its last identity for local
+// reads while allowing the Hub to connect to the remaining machines.
 export class DualClient {
   private readonly options: DualOptions;
   private localId: string | undefined;
@@ -46,6 +47,9 @@ export class DualClient {
       for (const { machineId, name } of options.knownRemotes ?? []) {
         if (machineId !== this.localId) this.names.set(machineId, name);
       }
+  }
+  get waitingForLocal() {
+    return this.options.mode === "dual" && !this.options.localPaused && !this.identified;
   }
   services() {
     return this.hub?.services;
@@ -96,6 +100,9 @@ export class DualClient {
       connection.close();
       throw Error("offline");
     }
+    // A resumed service may be the first to establish an identity after reset.
+    // Invalidate Hub opens made without that exclusion before binding it locally.
+    if (!this.localId && this.options.localPaused) this.disconnectHub();
     this.localId = connection.machineId;
     this.identified = true;
     this.clients.get(this.localId)?.disconnect();
@@ -112,7 +119,7 @@ export class DualClient {
     if (this.closed || !hubId || (this.hubId && this.hubId !== hubId)) throw Error("wrong_hub");
     this.hubId = hubId;
     this.disconnectHub();
-    if (this.options.mode === "dual" && !this.identified) {
+    if (this.waitingForLocal) {
       this.waiting = open;
       return;
     }

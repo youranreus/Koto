@@ -774,7 +774,10 @@ test("confirmed service reset detaches only the old local cache and accepts a ne
   await app.settings(
     reset,
     () => true,
-    async () => ({ ok: true, message: "完成" }),
+    async (_, __, prepareReset) => {
+      prepareReset();
+      return { ok: true, message: "完成" };
+    },
   );
   expect(open().current.localId).toBeUndefined();
   app.close();
@@ -1048,4 +1051,51 @@ test("local scripts, project restrictions and ceilings survive restart, a false 
     localCeiling: "auto-dispatch",
     allowRemoteTerminal: true,
   });
+});
+
+test("cancelling enable preserves a paused service through restart and never retries", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "embedded", servicePaused: true });
+  const io = services();
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "enable", targetKey: app.currentView().targetKey ?? "" });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(open().current.servicePaused).toBe(true);
+  expect(io.connect).toHaveBeenCalledOnce();
+  io.connect.mockResolvedValueOnce(machine("mac"));
+  await app.run({ kind: "enable", targetKey: app.currentView().targetKey ?? "" });
+  expect(open().current.servicePaused).toBeUndefined();
+});
+
+test("after disabling the local service, restart reconnects only the paired Hub", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "embedded", localId: "mac" });
+  p.pair(auth);
+  const io = services();
+  io.open.mockResolvedValue(hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  await app.settings(
+    { kind: "service", action: "disable", targetKey: app.currentView().targetKey ?? "" },
+    () => true,
+    async () => ({ ok: true, message: "已关闭" }),
+  );
+  app.close();
+  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => next.close());
+  next.start();
+  await vi.waitFor(() => expect(next.currentView().hubStatus).toBe("connected"));
+  expect(io.open).toHaveBeenCalledWith(auth, ["mac"]);
+  expect(io.connect).not.toHaveBeenCalled();
+  expect(next.currentView().machines?.map((m) => m.machineId)).toEqual(["mac", "other"]);
 });

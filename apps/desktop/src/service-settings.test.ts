@@ -40,6 +40,7 @@ function fixture() {
   const host = {
     home,
     payload,
+    prepareReset: vi.fn(() => {}),
     current: vi.fn(() => true),
     installation: vi.fn((): "verified" | "wrong-install" => "verified"),
     status: vi.fn((): NativeStatus["service"] => "notRegistered"),
@@ -301,4 +302,17 @@ test.each([
     held.close();
     vi.useRealTimers();
   }
+});
+
+test("a failed desktop identity save leaves the original service data in place", async () => {
+  const { host, db } = running();
+  host.prepareReset.mockImplementation(() => {
+    expect(readFileSync(db, "utf8")).toBe("secret");
+    throw Error("ENOSPC");
+  });
+  const result = await manageSettings("reset", host);
+  expect(result.ok).toBe(false);
+  expect(host.prepareReset).toHaveBeenCalledOnce();
+  expect(readFileSync(db, "utf8")).toBe("secret");
+  expect(result.message).toContain("~/.koto/recovery-");
 });

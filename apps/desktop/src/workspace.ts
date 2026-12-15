@@ -133,6 +133,7 @@ export class DesktopWorkspace {
     this.dual = new DualClient({
       mode: this.mode === "remote" ? "remote" : "dual",
       local: this.local,
+      localPaused: this.profile.current.servicePaused,
       localId,
       hubId: pairing?.hubId,
       knownRemotes: machines,
@@ -170,7 +171,7 @@ export class DesktopWorkspace {
   }
   start() {
     if (this.localWanted) void this.direct("connect");
-    if (this.mode === "remote") void this.link();
+    if (!this.dual.waitingForLocal) void this.link();
   }
   private stopTerminal?: () => void;
   private readonly terminalScopes = new TerminalScreens();
@@ -242,7 +243,7 @@ export class DesktopWorkspace {
   private hubStatus(): HubStatus {
     if (this.repair) return "reconnect";
     if (!this.profile.credentials) return "unpaired";
-    if (this.mode !== "remote" && !this.dual.snapshot().identified) return "waiting";
+    if (this.dual.waitingForLocal) return "waiting";
     return this.dual.snapshot().hubConnected ? "connected" : "offline";
   }
   private get layoutPairing() {
@@ -356,9 +357,7 @@ export class DesktopWorkspace {
     if (mode === "remote" || this.closed) throw new StatusDenied();
     clearTimeout(this.localTimer);
     this.localTimer = undefined;
-    if (this.profile.current.servicePaused)
-      this.profile.save({ ...this.profile.current, servicePaused: undefined });
-    this.localWanted = true;
+    if (!this.profile.current.servicePaused) this.localWanted = true;
     const key = this.key;
     // Passive reconnects follow the local route. An explicit management action
     // also needs the initiating target to remain selected through confirmation.
@@ -381,9 +380,10 @@ export class DesktopWorkspace {
         return;
       }
       await dual.connectLocal(connection);
-      if (dual === this.dual && !this.closed && !this.profile.current.mode)
-        this.profile.save({ ...this.profile.current, mode });
       if (dual !== this.dual || this.closed) return;
+      if (!this.profile.current.mode || this.profile.current.servicePaused)
+        this.profile.save({ ...this.profile.current, mode, servicePaused: undefined });
+      this.localWanted = true;
       if (!this.remote) this.failure = undefined;
       this.localDelay = 1000;
       if (this.profile.credentials) void this.link();
@@ -415,13 +415,7 @@ export class DesktopWorkspace {
     if (this.linking) return this.linking;
     const auth = this.profile.credentials;
     const dual = this.dual;
-    if (
-      !auth ||
-      this.repair ||
-      this.closed ||
-      (this.mode !== "remote" && !this.dual.snapshot().identified)
-    )
-      return;
+    if (!auth || this.repair || this.closed || this.dual.waitingForLocal) return;
     clearTimeout(this.hubTimer);
     this.hubTimer = undefined;
     this.incompatibleHub = false;
@@ -717,7 +711,11 @@ export class DesktopWorkspace {
   async settings(
     input: SettingsRequest,
     current = () => true,
-    manage?: (action: ServiceAction, current: () => boolean) => Promise<ServiceReport>,
+    manage?: (
+      action: ServiceAction,
+      current: () => boolean,
+      prepareReset: () => void,
+    ) => Promise<ServiceReport>,
   ): Promise<SettingsResult> {
     const valid = () => !this.closed && input.targetKey === this.key && current();
     if (!valid()) throw new StatusDenied();
@@ -749,20 +747,26 @@ export class DesktopWorkspace {
         this.localTimer = undefined;
       }
       try {
-        const service = await manage(input.action, active);
-        if (!active()) throw new StatusDenied();
-        if (stopping && service.ok) {
+        let prepared = false;
+        const service = await manage(input.action, active, () => {
+          if (!active() || input.action !== "reset" || prepared) throw new StatusDenied();
           this.localWanted = false;
-          this.failure = undefined;
-          const reset = input.action === "reset";
           this.profile.save({
             ...this.profile.current,
             servicePaused: true,
-            ...(reset
-              ? { localId: undefined, selected: undefined, localCache: `local-${randomUUID()}` }
-              : {}),
+            localId: undefined,
+            selected: undefined,
+            localCache: `local-${randomUUID()}`,
           });
-          if (reset) this.reset();
+          prepared = true;
+        });
+        if (!active()) throw new StatusDenied();
+        if (prepared || (stopping && service.ok)) {
+          this.localWanted = false;
+          this.failure = undefined;
+          if (!prepared) this.profile.save({ ...this.profile.current, servicePaused: true });
+          this.reset();
+          this.start();
           this.publish({ ...this.view(), notice: service.message });
         }
         return { service };
