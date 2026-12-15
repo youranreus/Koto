@@ -386,6 +386,7 @@ export type ProjectSearchParams = z.infer<typeof projectSearchParamsSchema>;
 export const projectSearchMatchSchema = z.object({
   path: nonEmptyString,
   line: positiveInt.optional(),
+  lineByteOffset: nonNegativeInt.optional(),
   text: z.string().optional(),
   partial: z.boolean().optional(),
 });

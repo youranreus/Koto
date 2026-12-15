@@ -8506,6 +8506,11 @@
           "maximum": 9007199254740991,
           "type": "integer"
         },
+        "lineByteOffset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "partial": {
           "type": "boolean"
         },

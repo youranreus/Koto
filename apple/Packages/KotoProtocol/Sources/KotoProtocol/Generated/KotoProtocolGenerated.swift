@@ -8719,17 +8719,20 @@ public struct KotoProjectSearchCancelParams: Codable, Sendable, Equatable {
 public struct KotoProjectSearchMatch: Codable, Sendable, Equatable {
     public let path: String
     public let line: Int?
+    public let lineByteOffset: Int?
     public let text: String?
     public let partial: Bool?
 
     public init(
         path: String,
         line: Int? = nil,
+        lineByteOffset: Int? = nil,
         text: String? = nil,
         partial: Bool? = nil
     ) {
         self.path = path
         self.line = line
+        self.lineByteOffset = lineByteOffset
         self.text = text
         self.partial = partial
     }
