@@ -201,7 +201,7 @@ final class KotoMacWorkbenchModel {
         let sessionID: String
         let targetID: UUID
         let path: String
-        let hash: String
+        let file: KotoGitDiffFileSummary
     }
     var pendingDiscard: PendingDiscard?
     var diffErrorMessage: String?
@@ -2999,7 +2999,7 @@ final class KotoMacWorkbenchModel {
     func confirmDiscard(_ pending: PendingDiscard) {
         pendingDiscard = nil
         guard selectedSession?.sessionId == pending.sessionID, currentPane?.workbench.diff.id == pending.targetID,
-              activeDiffSummary?.diffHash == pending.hash else {
+              activeDiffSummary?.files.first(where: { $0.path == pending.path }) == pending.file else {
             diffErrorMessage = "变更已更新，请重新确认"
             return
         }
@@ -3016,10 +3016,10 @@ final class KotoMacWorkbenchModel {
         confirmedDiscard: Bool
     ) {
         guard let session = selectedSession, store.isSessionWritable(session.sessionId) else { return }
-        guard !comparingBranches else { return }
+        guard !comparingBranches, let target = currentPane?.workbench.diff,
+              let file = activeDiffSummary?.files.first(where: { $0.path == path }) else { return }
         if action == .discard && !confirmedDiscard {
-            guard let summary = activeDiffSummary, let target = currentPane?.workbench.diff else { return }
-            pendingDiscard = PendingDiscard(sessionID: session.sessionId, targetID: target.id, path: path, hash: summary.diffHash)
+            pendingDiscard = PendingDiscard(sessionID: session.sessionId, targetID: target.id, path: path, file: file)
             return
         }
         guard !inFlightGitFilePaths.contains(path) else { return }
@@ -3028,6 +3028,8 @@ final class KotoMacWorkbenchModel {
         diffErrorMessage = nil
         Task {
             defer { inFlightGitFilePaths.remove(path) }
+            guard selectedSession?.sessionId == session.sessionId, currentPane?.workbench.diff.id == target.id,
+                  !comparingBranches, activeDiffSummary?.files.first(where: { $0.path == path }) == file else { return }
             do {
                 _ = try await store.performGitFileAction(
                     sessionId: session.sessionId,

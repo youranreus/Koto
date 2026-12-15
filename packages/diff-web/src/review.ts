@@ -98,6 +98,8 @@ export class ContinuousReview {
   private ordered: Row[] = [];
 
   constructor() {
+    // Keep the browser selection alive until the quote button receives its click.
+    this.quote.addEventListener("mousedown", (event) => event.preventDefault());
     window.addEventListener(
       "scroll",
       () => {
@@ -471,9 +473,13 @@ export class ContinuousReview {
       label,
       button("引用追问", () => {
         this.emit("quote", row, { selection: snapshot });
+        window.getSelection()?.removeAllRanges();
         this.clear();
       }),
-      button("清除", () => this.clear()),
+      button("清除", () => {
+        window.getSelection()?.removeAllRanges();
+        this.clear();
+      }),
     );
     this.quote.hidden = false;
   }
