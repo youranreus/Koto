@@ -2,7 +2,7 @@
 
 2026-12-16 · [#117](https://github.com/youranreus/Koto/issues/117) · **不放行。保留冻结的 KotoMac，未达到 P3 自用条件，禁止发布。** 两个 Electron 样本及安装镜像均未通过生产检查。即使补齐公证，旧端复测、系统服务、真实编码、多机和 iOS、三组对照、视觉确认与用户亲验仍缺证。
 
-按 [#97](https://github.com/youranreus/Koto/issues/97)、[#96](https://github.com/youranreus/Koto/issues/96#issuecomment-7729334360) 和 [#89](https://github.com/youranreus/Koto/issues/89#issuecomment-7726370391) 核对。本次按 `30c137d` 核对，另附基于 `9354784` 的[开发测量](p6-measurements.md)。#115 的[工作台联验](p5-workbench.md)已记录。#116 的[最新演练记录](p6-update-signed.md)（`0d51cfd`）覆盖签名样本 `3b6be1f`，后续恢复提示另核。尚无已验收的 Release 候选版本。此页只记录结论，不执行发布。
+按 [#97](https://github.com/youranreus/Koto/issues/97)、[#96](https://github.com/youranreus/Koto/issues/96#issuecomment-7729334360) 和 [#89](https://github.com/youranreus/Koto/issues/89#issuecomment-7726370391) 核对。本次按 `a810118` 的阶段记录核对，另附基于 `9354784` 的[开发测量](p6-measurements.md)。#115 的[工作台联验](p5-workbench.md)已记录。#116 的[最新演练记录](p6-update-signed.md)（`0d51cfd`）覆盖签名样本 `3b6be1f`，同版[隔离回归](p6-regression.md)见 `a810118`。后续 `30c137d` 的签名复验和 #117 集成回归待补。尚无已验收的 Release 候选版本。此页只记录结论，不执行发布。
 
 ## 按阶段查缺
 
@@ -28,14 +28,14 @@
 | P5 #113 | [多终端](p5-terminal.md) | 真正退出再开、原进程重连、失效后手动重启与首次点击 |
 | P5 #114 | [配置与服务](p5-settings.md) | 系统权限、注册、链接保护、停服超时保留数据和设置底栏 |
 | P5 #115 | [逐项矩阵](p5-comparison.md)、[离线摘录](p5-offline.txt)与 [cdb75b5 的工作台联验](p5-workbench.md) | 三组同机对照、跨重启工作台恢复。视觉差异未解决，19.15 与 19.17 均未获认可 |
-| P6 #116 | [双版本演练](p6-update-signed.md)，**生产检查失败** | 两份可安装公证包，真实手动升级、排空、故障恢复及数据完整性 |
+| P6 #116 | [双版本演练](p6-update-signed.md)与[隔离回归](p6-regression.md)均覆盖 `3b6be1f`，**生产检查失败** | 两份可安装公证包，真实手动升级、排空、故障恢复及数据完整性 |
 | P6 #117 | [开发测量与采样方法](p6-measurements.md) | 用户亲验 Release、记录冷启和进程组内存、安装包字节数，异常修复复验，重新判定 |
 
 ## 本轮核验范围
 
-在构建机 `~/Library/Application Support/KotoMigration/` 下对 P0–P5 归档至 `P5/20261216-cdb75b5` 的 `P*/2026*/SHA256SUMS`，以及 `P6/20261216-3bc2f97` 和 `P6/20261216-3b6be1f` 两次签名演练的同名清单，在各自目录执行 `shasum -a 256 -c SHA256SUMS`。共 46 份清单，1,399 条均匹配。按清单数／条目数分别为 P0 1／16、P1 3／65、P3 4／72、P4 6／158、P5 30／1,058、P6 2／30。含早期失败记录和重复产物，校验只证明文件与清单一致。未见独立 P2 清单。
+在构建机 `~/Library/Application Support/KotoMigration/` 下对 P0–P5 归档至 `P5/20261216-cdb75b5` 的 `P*/2026*/SHA256SUMS`，以及 `P6/20261216-3bc2f97`、`P6/20261216-3b6be1f` 两次签名演练与 `P6/20261216-3b6be1f-regression` 隔离回归的同名清单，在各自目录执行 `shasum -a 256 -c SHA256SUMS`。共 47 份清单，1,452 条均匹配。按清单数／条目数分别为 P0 1／16、P1 3／65、P3 4／72、P4 6／158、P5 30／1,058、P6 3／83。含早期失败记录和重复产物，校验只证明文件与清单一致。未见独立 P2 清单。
 
-`git diff --exit-code 87d3685 30c137d -- apple packages/protocol packages/design-tokens packages/diff-web` 无差异，可追溯至 [#114 的 Apple 记录](p5-settings.md)。新端其他改动仍需集成回归。以 `29b56b7` 的矩阵计，对话与任务 154、ADE 与 Git 及终端 114、设置与系统集成 142，共 410 个唯一动作全部待验证，旧端列 371 项为“未测”。其余含历史、静态风险和服务探测，仍需同机核对。复核命令在仓库根目录执行。
+`git diff --exit-code 87d3685 30c137d -- apple packages/protocol packages/design-tokens packages/diff-web` 无差异，可追溯至 [#114 的 Apple 记录](p5-settings.md)。`3b6be1f` 的隔离回归 21 步通过，全仓 1,012 项通过、1 项真实 agy 用例跳过。该轮复核已有 Apple 证据，未重跑 Swift 测试与归档。后续改动仍需集成回归。以 `29b56b7` 的矩阵计，对话与任务 154、ADE 与 Git 及终端 114、设置与系统集成 142，共 410 个唯一动作全部待验证，旧端列 371 项为“未测”。其余含历史、静态风险和服务探测，仍需同机核对。复核命令在仓库根目录执行。
 
 ```sh
 git show 29b56b7:docs/migration/p5-comparison.md | awk -F'|' '
@@ -86,6 +86,8 @@ END { for (g in rows) print g,rows[g]
 两次 #116 归档的 revision 分别为 `3bc2f97` 与 `3b6be1f`。两份 assess.log 均显示 0.0.1、0.0.2 与 DMG 被拒绝，原因为 `Unnotarized Developer ID`。后一次 production.log 退出码 1。该次 offline.log 记录离线交换、探测失败回退与手动恢复事务回到 0.0.1，未执行安装目录的交互命令。使用[临时持久化样本](../../tests/desktop-update-data.ts)核对会话、排队任务、草稿和待确认记录。网络、服务与重启有替身。
 
 `30c137d` 补充准备失败时的原包复验，调整了[恢复提示](../../apps/desktop/src/update-main.ts)。核对[手动恢复流程](../release/desktop-update-recovery.md)时，只有已核验保留或恢复原应用才提示按需恢复服务。交换结果不明时保留两个版本及数据，先核验版本与签名，确认前不启动服务。该变化未包含在上述签名样本中。
+
+本轮在 `4d54346` 执行 `pnpm exec vitest run tests/desktop-metrics.test.ts apps/desktop/src/update-main.test.ts`，两个文件 14 项通过，仅覆盖测量逻辑及更新流程替身。
 
 1. P0–P5 通过后，为前后两个 Electron 构建分别留存 Developer ID、团队与应用身份、Hardened Runtime、嵌套验签、公证、Gatekeeper 及安装结果。确认权限与服务归属。任一拒绝立即停止。
 2. 在隔离环境由用户检查、下载、验签和确认安装。分别拒绝、断网、损坏副本并验证无交换，核对无静默或 Hub 触发。兼容更新记录原服务 PID。需停机时先无副作用预检，旧实例能力不足则延期，禁止用 machine.shutdown 探测。
