@@ -374,7 +374,6 @@ async function remoteMachine(
         (!frame.event.startsWith("session.") && frame.event !== "sync.resync_required")
       )
         return;
-      lastEvent = frame.seq;
       if (frame.payload.machineId !== undefined && frame.payload.machineId !== machineId) return;
       const session = frame.payload.session;
       if (
@@ -385,6 +384,9 @@ async function remoteMachine(
       )
         return;
       if (frame.payload.sessionId !== undefined && frame.payload.sessionId !== sessionId) return;
+      // A gap can deliver a newer live event for B before replaying A.
+      // Only matching notifications advance this subscription's cursor.
+      lastEvent = frame.seq;
       delay = refreshMs;
       if (sampling) {
         clearTimeout(timer);
@@ -431,9 +433,10 @@ async function remoteMachine(
       )
         throw invalid();
       seq = snapshot.sessionSeq;
+      // Renames update session metadata without appending a session event.
       const revision = JSON.stringify([
         seq,
-        snapshot.session.activeTurnId,
+        snapshot.session,
         snapshot.draftSnapshot?.chunkIndex,
         snapshot.draftSnapshot?.updatedAt,
       ]);

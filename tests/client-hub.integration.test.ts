@@ -18,7 +18,11 @@ import {
   LocalClient,
 } from "../packages/client-core/src/index.ts";
 
-import { jsonObjectSchema } from "../packages/protocol/src/index.ts";
+import {
+  jsonObjectSchema,
+  projectListResultSchema,
+  sessionCreateResultSchema,
+} from "../packages/protocol/src/index.ts";
 import { StreamMux, WssServerAdapter } from "../packages/transport/src/index.ts";
 
 const options = { allowInsecureLoopback: true };
@@ -213,6 +217,105 @@ it("discards a reconnect cursor after a Hub restore rotates the epoch", async ()
   expect(after.directory().epochId).toBe(epoch);
   expect(after.directory().hubSeq).toBeLessThan(old.hubSeq);
 });
+
+it.each(["other", "same"])(
+  "refreshes idle A after a lost update followed by a newer %s-session event",
+  async (source) => {
+    const { server, dir, enrollUri } = await setup();
+    const auth = await enrollHub(enrollUri, "test", options);
+    const b = await attach(server, dir, "gaps", {
+      harnessId: "codex",
+      getDefaultCapabilities: createDefaultCodexCapabilities,
+      async createSession() {
+        return {
+          harnessId: "codex",
+          harnessSessionId: crypto.randomUUID(),
+          capabilities: createDefaultCodexCapabilities(),
+        };
+      },
+      async resumeSession() {
+        throw Error("unexpected resume");
+      },
+      async prompt() {
+        throw Error("unexpected prompt");
+      },
+      async cancel() {},
+      async unloadSession() {},
+      isSessionLoaded() {
+        return true;
+      },
+      async dispose() {},
+    });
+    const projectId = projectListResultSchema.parse(await b.local.request("project.list", {}))
+      .projects[0]?.projectId;
+    const create = async (title: string) =>
+      sessionCreateResultSchema.parse(
+        await b.local.request(
+          "session.create",
+          { projectId, title, harnessId: "codex" },
+          crypto.randomUUID(),
+        ),
+      ).session.sessionId;
+    const a = await create("A");
+    const other = await create("B");
+    const hub = await connectHub(auth, { ...options, refreshMs: 15 });
+    cleanup.push(() => hub.close());
+    await expect.poll(() => hub.directory().sessions?.length).toBe(2);
+    const remote = await hub.openMachine(b.machineId);
+    const titles: string[] = [];
+    const stop = await remote.subscribe(
+      a,
+      () => {},
+      (snapshot) => {
+        titles.push(snapshot.session.title);
+      },
+    );
+    cleanup.push(stop);
+    expect(titles).toEqual(["A"]);
+    // Drop only the first outbound notification. Hub persists it and must
+    // replay it when the next live frame exposes the gap.
+    const epoch = hub.directory().epochId;
+    const send = StreamMux.prototype.sendEvent;
+    const delivered: number[] = [];
+    let lost: number | undefined;
+    const events = vi.spyOn(StreamMux.prototype, "sendEvent").mockImplementation(async function (
+      this: StreamMux,
+      frame,
+    ) {
+      if (frame.epochId === epoch && frame.event === "session.updated") {
+        if (lost === undefined) {
+          lost = frame.seq;
+          return;
+        }
+        delivered.push(frame.seq);
+      }
+      return send.call(this, frame);
+    });
+    const requests = vi.spyOn(StreamMux.prototype, "request");
+    cleanup.push(() => {
+      events.mockRestore();
+      requests.mockRestore();
+    });
+    const rename = (sessionId: string, title: string) =>
+      b.local.request("session.rename", { sessionId, title }, crypto.randomUUID());
+    await rename(a, "A1");
+    await expect.poll(() => lost).toBeDefined();
+    await rename(source === "same" ? a : other, "latest");
+    await expect.poll(() => delivered).toEqual([Number(lost) + 1, lost, Number(lost) + 1]);
+    const expected = source === "same" ? "latest" : "A1";
+    await expect
+      .poll(() => hub.directory().sessions?.find((s) => s.sessionId === a)?.title)
+      .toBe(expected);
+    const reads = () =>
+      requests.mock.calls.filter(
+        ([method, params]) =>
+          method === "hub.machine.proxy" && params?.method === "session.snapshot",
+      ).length;
+    await expect.poll(reads).toBe(1);
+    await expect.poll(() => titles).toEqual(["A", expected]);
+    expect(reads()).toBe(1);
+  },
+);
 
 it("pairs a pure remote client, replays the active draft and sends Hub attachments to one Machine", async () => {
   const { server, enrollUri, dir } = await setup();
