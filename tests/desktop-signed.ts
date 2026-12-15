@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import signature from "../apps/desktop/native/signature.json" with { type: "json" };
 
+import { runIsolatedDriver } from "./desktop-process.ts";
+
 const bundle = fileURLToPath(new URL("../apps/desktop/dist/KotoMac.app", import.meta.url));
 const resources = join(bundle, "Contents/Resources");
 const node = join(resources, "koto-machine/bin/node");
@@ -52,14 +54,7 @@ try {
     ["--runtime", "stop"],
   ]) {
     console.log("Scenario", flags.join(" ") || "first turn");
-    const output = execFileSync(node, [driver, "--signed", ...flags], {
-      cwd: home,
-      env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
-      encoding: "utf8",
-      timeout: 75000,
-      killSignal: "SIGKILL",
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+    const output = await runIsolatedDriver(node, [driver, "--signed", ...flags], home, 75000);
     console.log(output.trim());
     assert.match(output, /Signed Node and Machine with packaged ASAR passed/);
   }

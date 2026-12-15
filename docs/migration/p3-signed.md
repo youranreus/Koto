@@ -10,10 +10,11 @@
 
 ```sh
 set -eo pipefail
+out="$(mktemp -d)"
 node tests/desktop-signed.ts 2>&1 | tee "$out/signed-run.log"
 ```
 
-[签名验证入口](../../tests/desktop-signed.ts)在回放前后按固定应用身份和团队做深度严格验签，输出 ASAR、Node 和 Machine 入口的 SHA-256。它只启动包内 Node，由[本机驱动](../../tests/desktop-local.ts)导入包内 Machine 模块、注入测试编码工具。每组使用新的临时 HOME、独立配置、预登记项目和随机回环端口。测试使用原版 Electron 加载从签名包原样复制的 app.asar，主进程、预加载、页面和 IPC 共同执行。[窗口驱动](../../apps/desktop/scripts/local-ui.cjs)代答崩溃警示框并把用户目录重定向到临时目录。测试结束后关闭连接、释放服务并清理样本。任何失败都阻止验收。
+[签名验证入口](../../tests/desktop-signed.ts)在回放前后按固定应用身份和团队做深度严格验签，输出 ASAR、Node 和 Machine 入口的 SHA-256。它只启动包内 Node，由[本机驱动](../../tests/desktop-local.ts)导入包内 Machine 模块、注入测试编码工具。每组使用新的临时 HOME、独立配置、预登记项目和随机回环端口。测试使用原版 Electron 加载从签名包原样复制的 app.asar，主进程、预加载、页面和 IPC 共同执行。[窗口驱动](../../apps/desktop/scripts/local-ui.cjs)代答崩溃警示框并把用户目录重定向到临时目录。每组驱动使用独立进程组，临时目录位于外层测试目录内。启动失败或子进程提前退出时终止等待，超时则回收该组进程。测试结束后关闭连接、释放服务并清理样本。任何失败都阻止验收。
 
 ## 签名资源验证
 
@@ -24,7 +25,7 @@ node tests/desktop-signed.ts 2>&1 | tee "$out/signed-run.log"
 | 首启跳过并重开引导，连接、选项目、工具和模型，发送 edit this project | 仅在选定项目创建一份 result.txt，正文与输入一致。按序呈现文字、工具和后续分片，正式消息与重启后内容一致 |
 | 草稿、待确认、流式中和完成后分别终止渲染进程 | 恢复草稿和待确认状态，保留同一工作连接和执行，验证菜单与单窗口，连续故障可以关闭，重启后没有重复执行 |
 | 保持窗口打开，临时服务在完成后停机，在原目录重新启动 | 窗口显示断开，原回复仍可读。复核设备标识和纪元后手动重连，消息只有一份，重启仍只执行一次 |
-| 工具已收到创建请求，阻塞回执并退出桌面主进程，退出后才允许执行 | 服务独立完成一次写入，权威快照只有一条用户消息，事件和正文的操作标识一致。新窗口离线恢复待确认状态，手动重连后确认成功，未重发 |
+| 工具已收到创建请求，阻塞回执并退出桌面主进程，退出后才允许执行 | 服务独立完成一次写入，权威快照只有一条用户消息，事件和正文的操作标识一致。新窗口离线恢复待确认状态，手动重连后确认成功。两次启动合计收到一次 session.create、零次 session.prompt |
 | 允许本次 | 一次指令、一次允许、一次文件写入 |
 | 拒绝 | 一次指令、一次拒绝、零写入 |
 | 审批期间停止 | 一次指令、一次取消、零写入，没有改写原指令 |
@@ -42,6 +43,12 @@ node tests/desktop-signed.ts 2>&1 | tee "$out/signed-run.log"
 - `signed-run.log` 记录各场景及计数。应用资源 app.asar 的 SHA-256 为 `7c5f1b8a6ecccefca97282d6a23ffee0e4a177a2f5864737c05764163ea2da0d`。
 - `sign.log` 记录嵌套签名、Hardened Runtime 与原生模块载入。另用独立临时目录执行包内启动器，`launcher.log` 显示第二实例退出 78，首实例正常退出 0。窗口测试使用同包 Machine 模块，未通过系统服务启动。
 - `KotoMac-P3.zip` 的 SHA-256 为 `cc4f1b9312d3d8cf0660295da0999749701466c0bc95b1822d45d9030d210623`。解压复验通过，详见 `verify-zip.log`，解压后的 ASAR 与原签名包逐字节一致。
+
+### 审查后复验
+
+2026-12-15 从上述 ZIP 重新解压，在没有开发版 dist/app 的临时副本中复测。Machine 在请求分派和幂等处理之前用 StreamMux 观察两类写请求。13 组各收到一次 `session.create`、零次 `session.prompt`。对照实验在丢回执后用相同操作标识再次发起同一创建请求，文件仍然只写一次，新增断言检出两次创建并终止测试。对照实验只在临时副本中注入重复请求。
+
+[超时用例](../../tests/desktop-process.test.ts)确认驱动超时时，其忽略终止信号的子进程也已退出。另以不可用的 Electron 路径和立即失败的程序验证断线测试，两者均及时退出并移除临时 HOME。证据见上述目录下的 `review/`，含 `signed-run.log`、`red-duplicate.log`、`caught-duplicate.log` 及失败路径日志。
 
 ## 签名安装后的待验项
 

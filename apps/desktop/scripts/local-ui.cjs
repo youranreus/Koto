@@ -70,6 +70,14 @@ app.setPath("appData", home);
 app.setPath("sessionData", home);
 app.dock?.hide();
 
+async function waitForMarker(name) {
+  const until = Date.now() + 6000;
+  while (!fs.existsSync(join(home, name))) {
+    assert.ok(Date.now() < until, `Timed out waiting for ${name}`);
+    await delay(25);
+  }
+}
+
 async function check(content) {
   assert.equal(app.getPath("userData"), join(home, "Koto Desktop"));
   const js = (source) => content.executeJavaScript(source);
@@ -123,11 +131,7 @@ async function check(content) {
         "pending submission",
         'window.koto.local({kind:"read"}).then(v=>v.connected && v.pending)',
       );
-      const until = Date.now() + 6000;
-      while (!fs.existsSync(join(home, "accepted"))) {
-        assert.ok(Date.now() < until, "Harness has not started");
-        await delay(25);
-      }
+      await waitForMarker("accepted");
       fs.writeFileSync(join(home, mode), "", { flag: "wx" });
       console.log("Closing client before session.create returns");
       return;
@@ -214,11 +218,7 @@ async function check(content) {
       await js('document.querySelector("[data-kind=assistant]")?.textContent'),
       "writing done",
     );
-    const until = Date.now() + 6000;
-    while (!fs.existsSync(join(home, "restarted"))) {
-      assert.ok(Date.now() < until, "Machine did not restart");
-      await delay(25);
-    }
+    await waitForMarker("restarted");
     await click("重新连接");
     await waitFor(
       "same Machine reconnect",

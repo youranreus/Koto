@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
 import { sessionSnapshotSchema } from "../packages/protocol/src/index.ts";
+import type { TransportConnection } from "../packages/transport/src/index.ts";
 import { runtimeMode, runtimeScenario } from "./fixtures/runtime-ui.ts";
 
 const desktop = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
@@ -115,8 +116,25 @@ const adapter: HarnessAdapter = {
   },
   async dispose() {},
 };
+// Observe both launches at the inbound stream, before idempotent RPC dispatch.
+const writes: string[] = [];
+class ObservedMachine extends MachineDaemon {
+  override attachConnection(connection: TransportConnection) {
+    const mux = super.attachConnection(connection);
+    mux.onControlFrame((frame) => {
+      if (
+        frame.type === "req" &&
+        (frame.method === "session.create" || frame.method === "session.prompt")
+      ) {
+        writes.push(frame.method);
+      }
+    });
+    return mux;
+  }
+}
+
 const newMachine = () =>
-  new MachineDaemon({
+  new ObservedMachine({
     baseDir: machineRoot,
     port: 0,
     shellCapturer: async () => ({}),
@@ -177,7 +195,12 @@ async function launch(mode: "first" | "reopen", discovery: Discovery) {
   const closed = once(child, "close");
   if (outage && mode === "first") {
     try {
-      await gate("ready-for-outage");
+      await Promise.race([
+        gate("ready-for-outage"),
+        closed.then(([code, signal]) => {
+          throw Error(`Electron exited before outage (${signal ?? code})`);
+        }),
+      ]);
       await machine.shutdown({ drainTimeoutMs: 1000 });
       machine = newMachine();
       const resumed = await machine.start();
@@ -224,6 +247,8 @@ try {
     await launch("reopen", discovery);
     console.log("Desktop local first turn passed, one edit across two launches");
   }
+  assert.deepEqual(writes, ["session.create"], "Unexpected RPC write before idempotency");
+  console.log("Inbound requests before idempotency: session.create=1 session.prompt=0");
 } finally {
   stop.abort();
   try {
