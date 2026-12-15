@@ -1432,7 +1432,7 @@ it("keeps multibyte paste and following input ordered across the PTY byte budget
   await client.terminals.close(sessionId, id);
 }, 20000);
 
-it("restores pinned worktree files and review across a desktop restart without killing the PTY", async () => {
+it("restores pinned worktree files and review across a desktop restart without killing either PTY", async () => {
   const { server, dir, enrollUri } = await setup();
   const machine = await attach(server, dir, "restore", codingHarness());
   const { machineId, project } = machine;
@@ -1482,14 +1482,16 @@ it("restores pinned worktree files and review across a desktop restart without k
   const unavailable = (): never => {
     throw Error("unexpected local access");
   };
-  const chunks: Buffer[] = [];
+  const chunks = new Map<string, Buffer[]>();
   function launch(failure?: "offline" | "rejected") {
     const app = new DesktopWorkspace(
       root,
       new DesktopProfile(root, cipher),
       {
-        terminalData: ({ data }) => {
-          chunks.push(Buffer.from(data));
+        terminalData: ({ id, data }) => {
+          const frames = chunks.get(id) ?? [];
+          frames.push(Buffer.from(data));
+          chunks.set(id, frames);
         },
         connect: unavailable,
         pick: unavailable,
@@ -1554,13 +1556,24 @@ it("restores pinned worktree files and review across a desktop restart without k
   };
   await first.run({ kind: "layout", targetKey: target.targetKey, scope, layout });
   await first.terminal({ ...target, kind: "open" });
-  const item = first.currentView().terminals?.items[0];
-  if (!item?.pid) throw Error("missing terminal");
-  // The PTY process may be a helper. Verify the shell itself across restart and bulk close.
-  await first.terminal({ ...target, kind: "input", id: item.id, data: "echo before-$$\r" });
-  const output = () => Buffer.concat(chunks).toString();
-  await vi.waitFor(() => expect(output()).toMatch(/before-\d+/));
-  const shellPid = output().match(/before-(\d+)/)?.[1];
+  await first.terminal({ ...target, kind: "open" });
+  const items = first.currentView().terminals?.items ?? [];
+  expect(items).toHaveLength(2);
+  const live = items.map(({ id, pid }) => ({ id, pid, status: "live" }));
+  const output = (id: string) => Buffer.concat(chunks.get(id) ?? []).toString();
+  // The PTY process may be a helper. Check each shell's own PID, too.
+  const shellPids = new Map<string, string>();
+  for (const { id, pid } of items) {
+    expect(pid).toBeTruthy();
+    await first.terminal({ ...target, kind: "select", id });
+    await first.terminal({ ...target, kind: "input", id, data: "echo before-$$\r" });
+    await vi.waitFor(() => expect(output(id)).toMatch(/before-\d+/));
+    const shell = output(id).match(/before-(\d+)/)?.[1];
+    if (!shell) throw Error("missing shell PID");
+    shellPids.set(id, shell);
+  }
+  expect(new Set(shellPids.values()).size).toBe(2);
+  chunks.clear();
   first.close();
 
   for (const failure of ["offline", "rejected"] as const) {
@@ -1593,29 +1606,28 @@ it("restores pinned worktree files and review across a desktop restart without k
   expect(await next.diff({ ...restored, kind: "summary" })).toMatchObject({
     summary: { branch: "left", files: [{ path, diffHash: version }] },
   });
-  await vi.waitFor(() =>
-    expect(next.currentView().terminals?.items).toMatchObject([
-      { id: item.id, pid: item.pid, status: "live" },
-    ]),
-  );
+  await vi.waitFor(() => expect(next.currentView().terminals?.items).toMatchObject(live));
   const config = await machine.local.request("machine.config.get", {});
   expect(config).toMatchObject({ config: { allowRemoteTerminal: true } });
   for (const dock of ["bottom", "right"] as const) {
     await next.terminal({ ...restored, kind: "dock", dock });
     expect(next.currentView().terminals).toMatchObject({
       dock,
-      items: [{ id: item.id, pid: item.pid }],
+      items: live,
     });
     expect(await machine.local.request("machine.config.get", {})).toEqual(config);
   }
   await next.run({ kind: "layout", targetKey, scope, layout: closedFiles(layout) });
   expect(next.currentView().workbench?.layout.pinned).toEqual(["diff", "project"]);
-  await next.terminal({ ...restored, kind: "input", id: item.id, data: "echo after-$$; pwd\r" });
-  await vi.waitFor(() => {
-    expect(output()).toContain(`after-${shellPid}`);
-    expect(output()).toContain(left.cwd);
-  });
-  await next.terminal({ ...restored, kind: "close", id: item.id });
+  for (const [id, shell] of shellPids) {
+    await next.terminal({ ...restored, kind: "select", id });
+    await next.terminal({ ...restored, kind: "input", id, data: "echo after-$$; pwd\r" });
+    await vi.waitFor(() => {
+      expect(output(id)).toContain(`after-${shell}`);
+      expect(output(id)).toContain(left.cwd);
+    });
+    await next.terminal({ ...restored, kind: "close", id });
+  }
   writeFileSync(join(left.cwd, path), "changed");
   expect(await next.files({ ...restored, ...read, revision })).toMatchObject({ kind: "error" });
   rmSync(join(left.cwd, path));
