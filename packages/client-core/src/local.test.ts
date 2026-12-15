@@ -876,3 +876,107 @@ test("an unacknowledged message with a different project directory stays locked"
   await expect(client.returnToDraft("p", "action")).rejects.toThrow();
   expect(client.snapshot().pending?.clientActionId).toBe("action");
 });
+
+test("two failed history checks never authorize returning a pending action to editing", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const methods: string[] = [];
+  await client.connect(
+    connection({
+      request: async (method) => {
+        methods.push(method);
+        if (method === "project.list") return directory;
+        if (method === "session.list") throw Error("timeout");
+        throw Error("unexpected write");
+      },
+    }),
+  );
+  expect(client.snapshot().returnableId).toBeUndefined();
+  await expect(client.refreshSession()).rejects.toThrow("receipt_unavailable");
+  await expect(client.returnToDraft("p", "action")).rejects.toThrow();
+  expect(storage.load()?.pending?.clientActionId).toBe("action");
+  expect(methods).toEqual(["project.list", "session.list", "session.list"]);
+});
+
+test.each(["timeout", "invalid", "ambiguous"])(
+  "the final check cannot unlock an unknown send on %s history",
+  async (failure) => {
+    const storage = waiting();
+    const client = new LocalClient({ storage });
+    let initial = true;
+    const reads: string[] = [];
+    await client.connect(
+      history(async () => {
+        if (initial) return snapshot;
+        if (failure === "timeout") throw Error("timeout");
+        if (failure === "invalid") return { ...snapshot, session: null };
+        return { ...snapshot, recentEvents: [{ ...accepted, seq: 1 }, accepted] };
+      }, reads),
+    );
+    expect(client.snapshot().returnableId).toBe("action");
+    initial = false;
+    await expect(client.returnToDraft("p", "action")).rejects.toThrow("receipt_unavailable");
+    expect(client.snapshot().returnableId).toBeUndefined();
+    expect(storage.load()?.pending?.clientActionId).toBe("action");
+    expect(client.snapshot().composer).toBeUndefined();
+    await expect(client.createSession({ prompt: "again" })).rejects.toThrow();
+    expect(reads).toEqual([
+      "project.list",
+      "session.list",
+      "session.snapshot",
+      "session.list",
+      "session.snapshot",
+    ]);
+  },
+);
+
+test("a partial scan cannot confirm a receipt or authorize another send", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const other = { ...session, sessionId: "other" };
+  const reads: string[] = [];
+  await client.connect(
+    connection({
+      request: async (method, params) => {
+        if (method === "project.list") return directory;
+        if (method === "session.list")
+          return { sessions: [session, other], machineSeq: 7, epochId: "epoch" };
+        if (method === "session.snapshot") {
+          reads.push(String(params.sessionId));
+          if (params.sessionId === "s") return { ...snapshot, recentEvents: [accepted] };
+          throw Error("timeout");
+        }
+        throw Error("unexpected write");
+      },
+    }),
+  );
+  expect(reads).toEqual(["s", "other"]);
+  expect(client.snapshot().returnableId).toBeUndefined();
+  expect(storage.load()?.pending?.clientActionId).toBe("action");
+  expect(client.snapshot().session).toBeUndefined();
+});
+
+test("a late empty scan cannot override a newer failed check", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const late = Promise.withResolvers<unknown>();
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  await client.connect(
+    history(async () => {
+      if (++calls === 1) return snapshot;
+      if (calls === 2) {
+        started.resolve();
+        return late.promise;
+      }
+      throw Error("timeout");
+    }),
+  );
+  const edit = client.returnToDraft("p", "action");
+  await started.promise;
+  await expect(client.refreshSession()).rejects.toThrow("receipt_unavailable");
+  late.resolve(snapshot);
+  await expect(edit).rejects.toThrow();
+  expect(client.snapshot().returnableId).toBeUndefined();
+  expect(storage.load()?.pending?.clientActionId).toBe("action");
+});

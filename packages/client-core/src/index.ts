@@ -78,6 +78,7 @@ export class LocalClient {
   private ready = false;
   private projects: Project[] = [];
   private record: LocalRecord | undefined;
+  private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
   private stopClose: (() => void) | undefined;
   constructor(options: LocalClientOptions) {
@@ -418,7 +419,11 @@ export class LocalClient {
     this.feed = undefined;
     this.detail = "idle";
   }
-  private async reconcile(connection: LocalConnection) {
+  private async reconcile(
+    connection: LocalConnection,
+  ): Promise<"incomplete" | "missing" | "confirmed"> {
+    const check = ++this.receiptCheck;
+    this.checkedPending = undefined;
     const record = this.record;
     const pending = record?.pending;
     if (
@@ -427,23 +432,25 @@ export class LocalClient {
         (p) => p.projectId === record.project.projectId && p.rootPath === record.project.rootPath,
       )
     )
-      return;
+      return "incomplete";
     const generation = this.generation;
     const current = () =>
+      this.receiptCheck === check &&
       this.generation === generation &&
       this.connection === connection &&
       connection.connected &&
       this.record === record;
     // A failed read cannot authorize a retry or discard an unknown operation.
-    const receipt = await findReceipt(connection, record.project, pending, current).catch(
-      () => undefined,
+    const result = await findReceipt(connection, record.project, pending, current).catch(
+      () => ({ status: "incomplete" }) as const,
     );
-    if (!current()) return;
-    if (!receipt) {
-      this.checkedPending = pending;
+    if (!current()) return "incomplete";
+    if (result.status !== "confirmed") {
+      if (result.status === "missing") this.checkedPending = pending;
       this.publish();
-      return;
+      return result.status;
     }
+    const receipt = result.feed;
     const next = localRecordSchema.parse({
       ...record,
       session: receipt.session,
@@ -454,6 +461,7 @@ export class LocalClient {
     this.checkedPending = undefined;
     this.feed = receipt;
     this.publish();
+    return "confirmed";
   }
   async returnToDraft(projectId: string, pendingId: string) {
     const connection = this.online();
@@ -472,12 +480,11 @@ export class LocalClient {
       throw Error("wrong_pending_target");
 
     // A receipt may arrive while the user is reading the duplicate-send warning.
-    await this.reconcile(connection);
+    const outcome = await this.reconcile(connection);
     if (this.online() !== connection) throw Error("offline");
-    if (record !== this.record) {
-      if (this.record?.session && !this.record.pending) await this.refreshSession();
-      return;
-    }
+    if (outcome === "confirmed") return this.refreshSession();
+    if (outcome !== "missing" || record !== this.record || pending !== this.checkedPending)
+      throw Error("receipt_unavailable");
 
     const { prompt, harnessId, model } = pending.input;
     const drafts = otherDrafts(record);
@@ -496,8 +503,9 @@ export class LocalClient {
   }
   async refreshSession() {
     if (this.record?.pending) {
-      await this.reconcile(this.online());
-      if (this.record?.pending) return;
+      const outcome = await this.reconcile(this.online());
+      if (outcome === "incomplete") throw Error("receipt_unavailable");
+      if (outcome === "missing") return;
     }
     await this.subscribeSession(false);
   }

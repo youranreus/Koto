@@ -351,6 +351,8 @@ export class LocalDesktop {
                 ? "补充提问已处理或已过期。"
                 : "已处理或已过期，请刷新会话。",
         };
+      if (cause instanceof Error && cause.message === "receipt_unavailable")
+        return { ...view, error: "暂时无法核对发送结果。消息已保留，请稍后再核对。" };
       if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
         return { ...view, error: "本次执行已结束或无法停止。" };
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
