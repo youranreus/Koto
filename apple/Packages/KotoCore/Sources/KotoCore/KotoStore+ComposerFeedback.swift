@@ -22,31 +22,43 @@ extension KotoSessionFileTab {
     }
 }
 
+private extension KotoSessionFileLocation {
+    /// Simple references retain the composer's original Markdown. The angle brackets
+    /// distinguish encoded links from legacy raw paths containing literal percent signs.
+    var composerLink: String? {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "():"))
+        guard let encoded = path.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        let suffix = lines.map { "#" + ComposerQuoteFormatting.lineLabel($0) } ?? ""
+        let destination = lines == nil && encoded == path ? path : "<./\(encoded)\(suffix)>"
+        let label = (path as NSString).lastPathComponent
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+        return "[\(label)\(suffix)](\(destination))"
+    }
+}
+
 extension KotoStore {
     @discardableResult
     public func quoteSessionFileSelection(sessionID: String) -> Bool {
         guard let pane = sessionFilePanes[sessionID], pane.isVisible,
               pane.pendingLocation == nil, pane.failure == nil,
               let selection = pane.selectedTab?.codeSelection else { return false }
-        return appendFileQuote(path: selection.path, lines: selection.lines, snippet: selection.snippet, sessionID: sessionID)
+        return appendFileQuote(selection, sessionID: sessionID)
     }
 
-    func appendFileQuote(path: String, lines: ClosedRange<Int>, snippet: String, sessionID: String) -> Bool {
-        var link = URLComponents()
-        link.path = "./" + path
-        let lineLabel = ComposerQuoteFormatting.lineLabel(lines)
-        link.fragment = lineLabel
-        guard let destination = link.string else { return false }
-        let basename = (path as NSString).lastPathComponent
-        let quote = "> [\(basename)#\(lineLabel)](<\(destination)>)\n\n" + ComposerQuoteFormatting.codeBlock(snippet)
-        return appendComposerFeedback(quote, sessionID: sessionID)
+    func appendFileQuote(_ selection: KotoCodeSelection, sessionID: String) -> Bool {
+        guard let link = KotoSessionFileLocation(path: selection.path, lines: selection.lines)?.composerLink else { return false }
+        return appendComposerFeedback("> \(link)\n\n" + ComposerQuoteFormatting.codeBlock(selection.snippet), sessionID: sessionID)
     }
 
     @discardableResult
-    public func appendWorkspaceReference(path: String, sessionID: String) -> Bool {
-        guard KotoSessionFileLocation(path: path) != nil else { return false }
-        let basename = (path as NSString).lastPathComponent
-        return appendComposerFeedback("[\(basename)](\(path))\n", sessionID: sessionID)
+    public func appendWorkspaceReference(path: String, isDirectory: Bool = false, sessionID: String) -> Bool {
+        let destination = isDirectory && !path.hasSuffix("/") ? path + "/" : path
+        guard let link = KotoSessionFileLocation(path: destination)?.composerLink else { return false }
+        return appendComposerFeedback(link + "\n", sessionID: sessionID)
     }
 
     @discardableResult

@@ -646,6 +646,17 @@ struct ComposerMentionsStoreTests {
         #expect(store.composerDraft(for: id).contains("\n  original\nsecond\n"))
     }
 
+    @Test func markdownReferencesEscapePathSyntaxWithoutChangingTheTarget() throws {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession()
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        let path = "a b/part#1)[x]%.png"
+        #expect(store.appendWorkspaceReference(path: path, sessionID: id))
+        #expect(store.composerDraft(for: id) == #"[part#1)\[x\]%.png](<./a%20b/part%231%29%5Bx%5D%25.png>)"# + "\n")
+        #expect(!store.appendWorkspaceReference(path: "../escape", sessionID: id))
+    }
+
     @Test func workspaceAndMixedSelectionsSendOnlyTheConfirmedDraft() async throws {
         let recorded = RecordedRPCs()
         let (store, cleanup) = try await makeDualStore(recorded: recorded)
@@ -654,9 +665,9 @@ struct ComposerMentionsStoreTests {
         let id = session.sessionId
         store.sessionsById[id] = session
         store.setComposerDraft("另一会话", for: "other")
-        store.appendWorkspaceReference(path: "src/docs", sessionID: id)
+        store.appendWorkspaceReference(path: "src/docs", isDirectory: true, sessionID: id)
         store.appendWorkspaceReference(path: "docs/logo.png", sessionID: id)
-        #expect(store.composerDraft(for: id) == "[docs](src/docs)\n\n[logo.png](docs/logo.png)\n")
+        #expect(store.composerDraft(for: id) == "[docs](src/docs/)\n\n[logo.png](docs/logo.png)\n")
         for (path, snippet) in [("one.swift", "a()"), ("two.swift", "b()")] {
             recorded.setFileText(snippet, sessionID: id)
             let location = try #require(KotoSessionFileLocation(path: path))
@@ -673,7 +684,7 @@ struct ComposerMentionsStoreTests {
         let response = try await store.sendPrompt(sessionId: id, prompt: draft)
         #expect(recorded.localCount(method: "session.prompt") == 1)
         #expect(response.turn.prompt == """
-        [docs](src/docs)
+        [docs](src/docs/)
 
         [logo.png](docs/logo.png)
 

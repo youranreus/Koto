@@ -338,7 +338,7 @@ private struct SessionDirectoryRows: View {
                     .help(child)
                     .contextMenu {
                         Button {
-                            store.appendWorkspaceReference(path: child, sessionID: sessionID)
+                            store.appendWorkspaceReference(path: child, isDirectory: entry.directory, sessionID: sessionID)
                         } label: {
                             KotoIconLabel(entry.directory ? "引用目录" : "引用文件", icon: .messageSquarePlus)
                         }

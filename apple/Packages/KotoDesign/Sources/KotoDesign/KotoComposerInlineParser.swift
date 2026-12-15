@@ -1,10 +1,25 @@
 import Foundation
+import KotoCore
 
 /// Bidirectional inline segment model projected from plain-text Markdown prompt content.
 public enum KotoComposerInlineSegment: Equatable, Hashable, Sendable {
     case text(String)
     case file(basename: String, relativePath: String, isImage: Bool)
     case skill(name: String)
+
+    /// Keep the original token for editing and sending. Only the chip and its
+    /// thumbnail resolve encoded workspace links, never legacy paths like "a%20b".
+    var displaySegment: Self {
+        guard case .file(_, let target, _) = self,
+              target.hasPrefix("<./"), target.hasSuffix(">"),
+              let link = URLComponents(string: String(target.dropFirst(3).dropLast())),
+              link.scheme == nil, link.host == nil, link.query == nil,
+              KotoSessionFileLocation(path: link.path) != nil else { return self }
+        let suffix = link.fragment.map { "#" + $0 } ?? ""
+        let title = (link.path as NSString).lastPathComponent + suffix
+        let image = suffix.isEmpty && !link.path.hasSuffix("/") && KotoFileTypeIconResolver.isImageFile(path: link.path)
+        return .file(basename: title, relativePath: link.path + suffix, isImage: image)
+    }
 
     /// Lossless plain-text Markdown representation of this segment.
     public var plainText: String {
@@ -67,7 +82,7 @@ public enum KotoComposerInlineParser: Sendable {
                     .file(
                         basename: match.basename,
                         relativePath: match.relativePath,
-                        isImage: KotoFileTypeIconResolver.isImageFile(path: match.relativePath)
+                        isImage: !match.relativePath.hasSuffix("/") && KotoFileTypeIconResolver.isImageFile(path: match.relativePath)
                     )
                 )
                 cursor = match.endIndex
@@ -112,6 +127,13 @@ public enum KotoComposerInlineParser: Sendable {
         // Scan basename until `]` (disallow nested `[` or newlines)
         while idx < text.endIndex {
             let ch = text[idx]
+            if ch == "\\" {
+                let next = text.index(after: idx)
+                if next < text.endIndex, "[]\\".contains(text[next]) {
+                    idx = text.index(after: next)
+                    continue
+                }
+            }
             if ch == "]" {
                 break
             }

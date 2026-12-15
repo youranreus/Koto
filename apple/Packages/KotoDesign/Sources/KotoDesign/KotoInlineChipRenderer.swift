@@ -89,7 +89,7 @@ public struct KotoInlineChipView: View {
         style: KotoInlineChipStyle = .standard,
         metrics: KotoInlineChipMetrics = .composer
     ) {
-        self.segment = segment
+        self.segment = segment.displaySegment
         self.style = style
         self.metrics = metrics
     }
@@ -164,7 +164,7 @@ public enum KotoInlineChipRenderer {
 
         let drawBlock = {
             rendered = drawChip(
-                for: segment,
+                for: segment.displaySegment,
                 thumbnail: thumbnail,
                 style: style,
                 metrics: metrics,

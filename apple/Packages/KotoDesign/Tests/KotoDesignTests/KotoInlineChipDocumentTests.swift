@@ -127,6 +127,31 @@ struct KotoInlineChipDocumentTests {
         #expect(KotoInlineChipDocument.plainText(from: projected) == markdown)
     }
 
+    @Test func encodedWorkspaceReferencesShowTheOriginalPathAndCopyLosslessly() {
+        let markdown = #"[part#1)\[x\]%.png](<./a%20b/part%231%29%5Bx%5D%25.png>)"#
+        var thumbnails: [String] = []
+        let projected = KotoInlineChipDocument.attributedString(
+            from: markdown, availableSkillNames: [], onMissingThumbnail: { thumbnails.append($0) }
+        )
+        #expect(projected.length == 1)
+        #expect(thumbnails == ["a b/part#1)[x]%.png"])
+        #expect(projected.attribute(.toolTip, at: 0, effectiveRange: nil) as? String == "a b/part#1)[x]%.png")
+        #expect(KotoInlineChipDocument.plainText(from: projected) == markdown)
+    }
+
+    @Test func directoryAndSourceLinksKeepTheirIdentityWithoutFetchingThumbnails() {
+        let markdown = "[a #.png](<./dir/a%20%23.png/>) [a #.png#L2](<./dir/a%20%23.png#L2>) [literal](a%20b)"
+        let segments = KotoComposerInlineParser.parse(markdown, availableSkillNames: [])
+        #expect(segments.map(\.displaySegment) == [
+            .file(basename: "a #.png", relativePath: "dir/a #.png/", isImage: false),
+            .text(" "),
+            .file(basename: "a #.png#L2", relativePath: "dir/a #.png#L2", isImage: false),
+            .text(" "),
+            .file(basename: "literal", relativePath: "a%20b", isImage: false)
+        ])
+        #expect(segments.toPlainText() == markdown)
+    }
+
     @Test func projectsFilesImagesAndSkillsWithLosslessRoundTripAndTooltips() {
         let plain = "Inspect [App.swift](src/App.swift) and [logo.png](assets/logo.png) using $tdd please"
         let skills: Set<String> = ["tdd", "code-review"]

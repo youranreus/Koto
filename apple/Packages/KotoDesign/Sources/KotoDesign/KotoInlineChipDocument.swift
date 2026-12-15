@@ -198,7 +198,7 @@ public enum KotoInlineChipDocument {
         let output = NSMutableAttributedString()
 
         for segment in segments {
-            switch segment {
+            switch segment.displaySegment {
             case .text(let value):
                 output.append(NSAttributedString(string: value, attributes: baseAttributes))
 
@@ -407,7 +407,7 @@ public enum KotoInlineChipDocument {
         textStorage.enumerateAttribute(.attachment, in: fullRange, options: []) { value, range, _ in
             guard let chip = value as? KotoInlineChipAttachment else { return }
             var thumb: NSImage?
-            if case .file(_, let relativePath, let isImage) = chip.segment, isImage {
+            if case .file(_, let relativePath, let isImage) = chip.segment.displaySegment, isImage {
                 thumb = thumbnailLookup?(relativePath)
                 if thumb == nil {
                     onMissingThumbnail?(relativePath)

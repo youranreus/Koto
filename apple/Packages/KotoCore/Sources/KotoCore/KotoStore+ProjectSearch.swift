@@ -67,7 +67,8 @@ extension KotoStore {
         guard hit.sessionID == sessionID, sessionsById[sessionID] != nil else { return false }
         let path = hit.location.path
         if let lines = hit.location.lines, let text = hit.text {
-            return appendFileQuote(path: path, lines: lines, snippet: hit.partial ? "…" + text + "…" : text, sessionID: sessionID)
+            let selection = KotoCodeSelection(path: path, lines: lines, snippet: hit.partial ? "…" + text + "…" : text)
+            return appendFileQuote(selection, sessionID: sessionID)
         }
         return appendWorkspaceReference(path: path, sessionID: sessionID)
     }
