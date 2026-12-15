@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { DesktopProfile } from "../apps/desktop/src/profile.ts";
 import { DesktopWorkspace } from "../apps/desktop/src/workspace.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
+import { HubStore } from "../apps/hub/src/store.ts";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
@@ -17,7 +18,8 @@ import {
   LocalClient,
 } from "../packages/client-core/src/index.ts";
 
-import { WssServerAdapter } from "../packages/transport/src/index.ts";
+import { jsonObjectSchema } from "../packages/protocol/src/index.ts";
+import { StreamMux, WssServerAdapter } from "../packages/transport/src/index.ts";
 
 const options = { allowInsecureLoopback: true };
 const cleanup: (() => unknown)[] = [];
@@ -130,6 +132,88 @@ it("filters local identity on initial and live directories and revokes only an o
   expect(a.local.connected).toBe(true);
 });
 
+it("applies live and replayed directory events, including filtered sequence gaps", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const b = await attach(server, dir, "replay");
+  const auth = await enrollHub(enrollUri, "test", options);
+  const scoped = { ...options, excludeMachineIds: ["direct"] };
+  const subscribe = vi.spyOn(StreamMux.prototype, "subscribe");
+  cleanup.push(() => subscribe.mockRestore());
+  const first = await connectHub(auth, scoped);
+  cleanup.push(() => first.close());
+  const machine = first.directory().machines.find((m) => m.machineId === b.machineId);
+  if (!machine) throw Error("missing machine");
+  const change = (name: string, machineId = b.machineId) =>
+    server.publishEvent(
+      "machine.status_changed",
+      jsonObjectSchema.parse({ machine: { ...machine, machineId, name } }),
+      { machineId },
+    );
+  change("live");
+  await expect.poll(() => first.directory().machines[0]?.name).toBe("live");
+  const cursor = first.directory().hubSeq;
+  first.close();
+  change("filtered", "direct");
+  change("replayed");
+  const second = await connectHub(auth, scoped);
+  cleanup.push(() => second.close());
+  expect(subscribe.mock.calls.at(-1)?.[0]).toMatchObject({
+    epochId: first.directory().epochId,
+    afterSeq: cursor,
+    excludeMachineIds: ["direct"],
+  });
+  expect(second.directory().machines.map((m) => m.name)).toEqual(["replayed"]);
+  change("local", "direct");
+  change("after gap");
+  await expect.poll(() => second.directory().machines.map((m) => m.name)).toEqual(["after gap"]);
+  second.close();
+  const filtered = change("hidden", "direct");
+  const third = await connectHub(auth, scoped);
+  cleanup.push(() => third.close());
+  expect(third.directory().hubSeq).toBe(filtered.seq);
+  expect(third.directory().machines.map((m) => m.name)).toEqual(["after gap"]);
+  third.close();
+  const unchanged = await connectHub(auth, scoped);
+  cleanup.push(() => unchanged.close());
+  expect(unchanged.directory().machines.map((m) => m.name)).toEqual(["after gap"]);
+  server.publishEvent("sync.resync_required", {});
+  await expect
+    .poll(() => unchanged.directory().machines.map((m) => m.name))
+    .toEqual([machine.name]);
+  unchanged.close();
+  const unfiltered = await connectHub(auth, options);
+  cleanup.push(() => unfiltered.close());
+  expect(subscribe.mock.calls.at(-1)?.[0].afterSeq).toBeUndefined();
+  expect(unfiltered.directory().machines.map((m) => m.name)).toEqual([machine.name]);
+});
+
+it("discards a reconnect cursor after a Hub restore rotates the epoch", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const auth = await enrollHub(enrollUri, "test", options);
+  const before = await connectHub(auth, options);
+  const old = before.directory();
+  before.close();
+  await server.shutdown({ drainTimeoutMs: 1000 });
+  const dataDir = join(dir, "hub");
+  const store = new HubStore({ dbPath: join(dataDir, "hub.db") });
+  const epoch = store.rotateEpoch();
+  store.close();
+  const restored = new HubDaemon({
+    dataDir,
+    host: "127.0.0.1",
+    port: Number(new URL(auth.hubUrl).port),
+  });
+  await restored.start();
+  cleanup.push(() => restored.shutdown({ drainTimeoutMs: 1000 }));
+  const subscribe = vi.spyOn(StreamMux.prototype, "subscribe");
+  cleanup.push(() => subscribe.mockRestore());
+  const after = await connectHub(auth, options);
+  cleanup.push(() => after.close());
+  expect(subscribe.mock.calls.at(-1)?.[0].afterSeq).toBeUndefined();
+  expect(after.directory().epochId).toBe(epoch);
+  expect(after.directory().hubSeq).toBeLessThan(old.hubSeq);
+});
+
 it("pairs a pure remote client, replays the active draft and sends Hub attachments to one Machine", async () => {
   const { server, enrollUri, dir } = await setup();
   const credential = await enrollHub(enrollUri, "test", options);
@@ -194,8 +278,58 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   await expect.poll(() => first.snapshot().draft?.text).toBe("working");
   expect(attachment).toBe(pasted);
   expect(readFileSync(join(b.project, "changed.txt"), "utf8")).toBe("first");
+  // There is no coding-session channel on Hub. Check that idle draft
+  // sampling backs off, then hold a real proxy response across completion.
+  const request = StreamMux.prototype.request;
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let hold = false;
+  let snapshots = 0;
+  const wire = vi.spyOn(StreamMux.prototype, "request").mockImplementation(async function (
+    this: StreamMux,
+    method,
+    params,
+    options,
+  ) {
+    const result = await request.call(this, method, params, options);
+    if (method === "hub.machine.proxy" && params?.method === "session.snapshot") {
+      snapshots++;
+      if (hold) {
+        hold = false;
+        held.resolve();
+        await release.promise;
+      }
+    }
+    return result;
+  });
+  cleanup.push(() => {
+    release.resolve();
+    wire.mockRestore();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  expect(snapshots).toBeLessThan(10);
+  await expect
+    .poll(
+      () =>
+        client.directory().sessions?.find((s) => s.sessionId === session.sessionId)?.activeTurnId,
+    )
+    .toBeTruthy();
+  hold = true;
+  await held.promise;
+  const before = snapshots;
   finish.resolve();
+  await expect
+    .poll(
+      () =>
+        client.directory().sessions?.find((s) => s.sessionId === session.sessionId)?.activeTurnId,
+    )
+    .toBeUndefined();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(snapshots).toBe(before);
+  release.resolve();
   await expect.poll(() => published).toBe(1);
+  expect(snapshots).toBe(before + 1);
+  wire.mockRestore();
   await first.promptSession({ sessionId: session.sessionId, prompt: "next" });
   await expect.poll(() => published).toBe(2);
   client.close();
