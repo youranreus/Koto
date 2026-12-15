@@ -22,7 +22,7 @@ const [folder] = await packager({
 
   extendInfo: {
     LSMinimumSystemVersion: "13.5",
-    NSAppleEventsUsageDescription: "Koto 需要在你选择的终端中打开编码会话。",
+    NSAppleEventsUsageDescription: "Koto 需要在你选择的终端中打开会话。",
   },
 });
 if (!folder) throw Error("未生成桌面应用");

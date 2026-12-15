@@ -31,6 +31,7 @@ dd {
 }
 dd {
   text-align: right;
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-secondary);
 }
 dl > :nth-child(n + 3) {

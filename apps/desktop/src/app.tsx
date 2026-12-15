@@ -27,7 +27,7 @@ function Status() {
       <h1>本机状态</h1>
       {snapshot ? (
         <dl>
-          <dt>后台服务</dt>
+          <dt>本机后台服务</dt>
           <dd>{label[snapshot.service]}</dd>
           <dt>完全磁盘访问权限</dt>
           <dd>{label[snapshot.disk]}</dd>

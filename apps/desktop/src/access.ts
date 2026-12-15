@@ -1,6 +1,7 @@
 import type { NativeStatus } from "./native.ts";
 
 export const page = "koto-app://desktop/index.html";
+export const sandboxFlag = "--koto-test-sandbox";
 export const statusChannel = "desktop:status";
 export type Snapshot = Pick<NativeStatus, "service" | "automation" | "disk"> & {
   browserCount: number;
@@ -11,6 +12,8 @@ export interface DesktopBridge {
 
 type Frame = { url: string };
 type Sender = { mainFrame: Frame };
+
+export class StatusDenied extends Error {}
 
 export async function readStatus(
   owner: Sender | undefined,
@@ -26,7 +29,7 @@ export async function readStatus(
     event.senderFrame.url !== page ||
     args.length !== 0
   ) {
-    throw Error("拒绝访问");
+    throw new StatusDenied("拒绝访问");
   }
   const { service, automation, disk, browsers } = await probe();
   return { service, automation, disk, browserCount: browsers.length };

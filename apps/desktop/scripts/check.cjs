@@ -13,6 +13,7 @@ const timer = setTimeout(() => {
 }, 30000);
 
 app.once("browser-window-created", (_event, window) => {
+  if (process.argv.includes("--koto-test-sandbox")) return;
   const content = window.webContents;
   content.once("did-finish-load", async () => {
     try {
@@ -59,6 +60,13 @@ app.once("browser-window-created", (_event, window) => {
         evalBlocked: true,
       });
       assert.equal(await content.executeJavaScript("document.querySelectorAll('dd').length"), 4);
+      assert.deepEqual(
+        await content.executeJavaScript(`[
+        document.querySelector("dt").textContent,
+        getComputedStyle(document.querySelector("dd:last-child")).fontVariantNumeric
+      ]`),
+        ["本机后台服务", "tabular-nums"],
+      );
       const notified = once(app, "second-instance");
       const second = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit" });
       const [[code]] = await Promise.all([once(second, "exit"), notified]);

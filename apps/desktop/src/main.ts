@@ -1,9 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session } from "electron";
-import { page, readStatus, statusChannel } from "./access.ts";
+import { page, readStatus, StatusDenied, sandboxFlag, statusChannel } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
 import { readNativeStatus, runRegistrationProbe } from "./native.ts";
+import { checkSandbox } from "./sandbox-check.ts";
+
+const sandboxCheck = process.argv.includes(sandboxFlag);
+let rejectedByMain = false;
 
 // The old Swift app and Electron must never share profile directories.
 app.setPath("userData", join(app.getPath("appData"), "Koto Desktop"));
@@ -30,6 +34,7 @@ function present() {
     show: false,
     webPreferences: {
       sandbox: true,
+      additionalArguments: sandboxCheck ? [sandboxFlag] : [],
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
@@ -46,6 +51,11 @@ function present() {
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  if (sandboxCheck) {
+    window.webContents.once("did-finish-load", () => {
+      void checkSandbox(window.webContents, () => rejectedByMain);
+    });
+  }
   void window.loadURL(page);
 }
 
@@ -60,9 +70,16 @@ function start() {
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
   );
-  ipcMain.handle(statusChannel, (event, ...args: unknown[]) =>
-    readStatus(main?.webContents, event, args, readNativeStatus),
-  );
+  ipcMain.handle(statusChannel, async (event, ...args: unknown[]) => {
+    try {
+      return await readStatus(main?.webContents, event, args, readNativeStatus);
+    } catch (error) {
+      if (sandboxCheck && args.length === 1 && error instanceof StatusDenied) {
+        rejectedByMain = true;
+      }
+      throw error;
+    }
+  });
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
@@ -82,13 +99,20 @@ function start() {
     });
     if (choice !== 1) event.preventDefault();
   });
-  runRegistrationProbe();
+  if (sandboxCheck) {
+    setTimeout(() => app.exit(1), 20_000);
+  } else {
+    runRegistrationProbe();
+  }
   present();
 }
 
-if (app.requestSingleInstanceLock()) {
+if (sandboxCheck && process.argv.filter((arg) => arg.startsWith("--koto-test-")).length !== 1) {
+  app.exit(1);
+} else if (app.requestSingleInstanceLock()) {
   app.on("second-instance", present);
   void app.whenReady().then(start);
 } else {
-  app.quit();
+  if (sandboxCheck) app.exit(1);
+  else app.quit();
 }

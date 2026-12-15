@@ -1,0 +1,38 @@
+import { app, type WebContents } from "electron";
+
+// Fixed checks only. No caller-provided code, URLs, paths or credentials.
+export async function checkSandbox(content: WebContents, rejectedByMain: () => boolean) {
+  try {
+    const result = await content.executeJavaScript(`(async () => {
+      const blocked = async url => {
+        const violation = new Promise(resolve => document.addEventListener(
+          "securitypolicyviolation", event => resolve(event.effectiveDirective), { once: true }
+        ));
+        const failed = await fetch(url).then(() => false, () => true);
+        return failed && await violation === "connect-src";
+      };
+      const snapshot = await window.koto.readStatus();
+      const illegal = await window.koto.readStatus({ path: "credentials" }).then(() => false, () => true);
+      return [
+        illegal,
+        Object.keys(window.koto).join() === "readStatus",
+        Object.keys(snapshot).sort().join() === "automation,browserCount,disk,service",
+        typeof process === "undefined" && typeof require === "undefined",
+        await blocked("file:///etc/hosts"),
+        await blocked("https://example.invalid")
+      ];
+    })()`);
+    if (
+      !Array.isArray(result) ||
+      result.length !== 6 ||
+      !result.every((value) => value === true) ||
+      !rejectedByMain()
+    )
+      throw Error();
+    console.info("Koto sandbox passed: IPC, credentials, Node, file, network");
+    app.exit(0);
+  } catch {
+    console.error("Koto sandbox failed");
+    app.exit(1);
+  }
+}
