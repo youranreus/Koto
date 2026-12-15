@@ -120,13 +120,72 @@ public struct KotoCascadeMenuItem {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var menuAvailableHeight: CGFloat = .infinity
+}
+
+private let menuHeightLimit = 10 * KotoDesignTokens.Workbench.menuRowHeight + 2 * KotoDesignTokens.Spacing.xs
+
+/// Keep the scroll thumb outside the rows, including on systems that always show scrollbars.
+struct KotoMenuScroll<Content: View>: View {
+    @Environment(\.menuAvailableHeight) private var availableHeight
+    @State private var measuredHeight: CGFloat = 0
+    @State private var position = ScrollPosition()
+    @State private var offset: CGFloat = 0
+    @State private var dragOrigin: CGFloat?
+    var viewport: CGFloat?
+    var onScroll: (CGFloat) -> Void = { _ in }
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let inset = KotoDesignTokens.Spacing.xs
+        let limit = max(0, min(menuHeightLimit, availableHeight) - 2 * inset)
+        let height = viewport ?? min(measuredHeight > 0 ? measuredHeight : limit, limit)
+        let overflow = max(0, measuredHeight - height)
+        ScrollView {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeight = $0 }
+        }
+        .scrollPosition($position)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+            offset = y
+            onScroll(y)
+        }
+        .frame(height: height)
+        .clipped()
+        .padding(.trailing, overflow > 0 ? KotoDesignTokens.Spacing.sm : 0)
+        .overlay(alignment: .trailing) {
+            if overflow > 0, height > 0 {
+                let thumb = min(height, max(24, height * height / measuredHeight))
+                let travel = height - thumb
+                Capsule()
+                    .fill(KotoDesignTokens.Colors.textPrimary.opacity(dragOrigin == nil ? 0.11 : 0.26))
+                    .frame(width: inset, height: thumb)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged { value in
+                            if dragOrigin == nil { dragOrigin = offset }
+                            let y = (dragOrigin ?? offset) + value.translation.height * overflow / max(1, travel)
+                            position.scrollTo(y: min(overflow, max(0, y)))
+                        }
+                        .onEnded { _ in dragOrigin = nil })
+                    .offset(y: travel * (min(overflow, max(0, offset)) / overflow - 0.5))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 extension KotoCascadeMenu {
     func size(at depth: Int, in container: CGSize) -> CGSize {
         let margin = KotoDesignTokens.Spacing.sm * 2
         let height = CGFloat(max(1, columns[depth].count)) * KotoDesignTokens.Workbench.menuRowHeight
         return CGSize(
             width: min(KotoDesignTokens.Workbench.menuWidth, max(0, container.width - margin)),
-            height: min(height + KotoDesignTokens.Spacing.xs * 2, max(0, container.height - margin))
+            height: min(menuHeightLimit, height + KotoDesignTokens.Spacing.xs * 2, max(0, container.height - margin))
         )
     }
 
@@ -182,7 +241,8 @@ struct KotoCascadePanels: View {
     private func panel(_ depth: Int, rows: [KotoCascadeMenuItem], active: Int?, size: CGSize) -> some View {
         KotoMenuPopoverSurface(minWidth: size.width, maxWidth: size.width) {
             ScrollViewReader { proxy in
-                ScrollView {
+                KotoMenuScroll(viewport: max(0, size.height - 2 * KotoDesignTokens.Spacing.xs),
+                               onScroll: { scroll[depth] = $0 }) {
                     VStack(spacing: 0) {
                         if rows.isEmpty {
                             Text("暂无选项")
@@ -194,10 +254,6 @@ struct KotoCascadePanels: View {
                                 .id(index)
                         }
                     }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, value in
-                    scroll[depth] = value
                 }
                 .onChange(of: active) { _, index in
                     if let index { proxy.scrollTo(index) }
@@ -266,6 +322,7 @@ struct KotoCascadePanels: View {
         .disabled(item.disabled)
         .opacity(item.disabled ? 0.4 : 1)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(item.title)
         .kotoPointerCursor(!item.disabled)
         .onHover { inside in
             if inside { menu.hover(depth: depth, index: index) }

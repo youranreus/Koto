@@ -238,3 +238,39 @@ import Testing
     _ = menu.handle(.up)
     #expect(menu.path == [2])
 }
+
+#if os(macOS)
+@Test @MainActor func highlightedMenuRowDoesNotCastAShadowOnItsNeighbors() throws {
+    let menu = KotoMenuPopoverSurface(minWidth: 180, maxWidth: 180) {
+        Color.clear.frame(height: 32)
+        KotoDesignTokens.Colors.workbenchSelected.frame(height: 32)
+        Color.clear.frame(height: 32)
+    }
+    .environment(\.colorScheme, .light)
+    let host = NSHostingView(rootView: menu)
+    host.frame.size = host.fittingSize
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    func brightness(_ offset: CGFloat) throws -> CGFloat {
+        let y = Int((host.bounds.midY + offset) * CGFloat(bitmap.pixelsHigh) / host.bounds.height)
+        let color = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: y)?.usingColorSpace(.sRGB))
+        return color.redComponent
+    }
+    let surface = try brightness(-36)
+    #expect(try brightness(0) < surface)
+    for offset: CGFloat in [-18, 18] {
+        #expect(try abs(brightness(offset) - surface) < 0.01)
+    }
+}
+#endif
+
+@Test @MainActor func longBranchMenusStayInsideTheWindowAtEveryDepth() {
+    let branches = (0..<80).map { KotoCascadeMenuItem("branch-\($0)") }
+    let menu = KotoCascadeMenu([.init("分支", children: branches)] + branches)
+    _ = menu.handle(.right)
+    for depth in 0...1 {
+        #expect(menu.size(at: depth, in: CGSize(width: 960, height: 1024)).height == 332)
+        #expect(menu.size(at: depth, in: CGSize(width: 480, height: 240)).height == 224)
+    }
+}

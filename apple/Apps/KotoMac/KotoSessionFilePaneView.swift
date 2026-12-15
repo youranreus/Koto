@@ -238,6 +238,7 @@ struct KotoSessionFilePaneView: View {
                 KotoSourceReader(store: store, sessionID: sessionID, tab: tab,
                                  scrollLine: pane.workbench.scrollPositions[.file(tab.path)],
                                  finding: finding, failureMessage: message(for:))
+                    .id(pane.workbench.documentHistoryID)
             }
             .id(tab.path)
             .id(sessionID)

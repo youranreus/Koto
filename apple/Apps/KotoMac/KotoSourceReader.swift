@@ -19,6 +19,7 @@ struct KotoSourceReader: View {
     @State private var outcome: KotoSourceOutcome?
     @State private var operation: Task<Void, Never>?
     @State private var renderingFailed = false
+    @State private var readerID = UUID()
 
     private var snapshot: KotoProjectFileReadResult { tab.snapshot }
 
@@ -47,34 +48,21 @@ struct KotoSourceReader: View {
                 case .changed:
                     HStack {
                         Text("文件已更改")
-                        Button("重新载入") { perform(.reload) }.kotoPointerCursor()
+                        Button("重新载入") { perform(.reload) }.kotoPointerCursor().help("重新载入文件")
                     }
-                case .failure(let failure): Text(failureMessage(failure))
+                case .failure(let failure):
+                    HStack {
+                        Text(failureMessage(failure))
+                        Button("重新载入") { perform(.reload) }.kotoPointerCursor().help("重新载入文件")
+                    }
                 default: EmptyView()
                 }
             }
             if snapshot.endLine == 0 {
                 Text(tab.targetLines == nil ? "文件为空" : "文件中没有指定行")
             } else {
-                if tab.previousPage != nil || snapshot.truncated || snapshot.startLine > 1 {
-                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
-                        Text("第 \(snapshot.startLine)–\(snapshot.endLine) 行，共 \(snapshot.totalLines) 行").monospacedDigit()
-                        if operation != nil { ProgressView().controlSize(.small) }
-                        Spacer()
-                        if let position = tab.previousPage {
-                            Button("上一段") { perform(.page(position)) }.kotoPointerCursor()
-                        }
-                        if let position = tab.nextPage {
-                            Button("下一段") { perform(.page(position)) }.kotoPointerCursor()
-                        }
-                    }
-                }
-                if snapshot.firstLinePartial == true || snapshot.lastLinePartial == true {
-                    Text("长行仅显示部分内容，引用时请选择完整行")
-                } else if snapshot.truncated && snapshot.revision == nil {
+                if snapshot.truncated && snapshot.revision == nil {
                     Text("文件内容已截断")
-                } else if let lines = tab.targetLines, lines.upperBound > snapshot.endLine {
-                    Text("部分指定行未载入")
                 }
                 if renderingFailed {
                     ScrollView([.horizontal, .vertical]) {
@@ -84,8 +72,8 @@ struct KotoSourceReader: View {
                 } else {
                     KotoSourceIsland(store: store, sessionID: sessionID, tab: tab,
                                      scrollLine: scrollLine ?? snapshot.startLine,
-                                     renderingFailed: $renderingFailed)
-                        .id(SourceIdentity(snapshot: snapshot, target: tab.targetLines))
+                                     renderingFailed: $renderingFailed, outcome: $outcome)
+                        .id(readerID)
                         .help("点按选行，按住 ⇧ 点按可选范围")
                 }
             }
@@ -108,27 +96,14 @@ struct KotoSourceReader: View {
             operation = nil
             outcome = result
             guard result == .loaded else { return }
+            readerID = UUID()
             switch action {
             case .find(let text, _, _):
                 matched = text
-            case .page, .reload:
+            case .page, .extend, .reload:
                 matched = ""
             }
         }
-    }
-}
-
-private struct SourceIdentity: Hashable {
-    let revision: String
-    let start: Int
-    let offset: Int
-    let target: ClosedRange<Int>?
-
-    init(snapshot: KotoProjectFileReadResult, target: ClosedRange<Int>?) {
-        revision = snapshot.revision ?? snapshot.content
-        start = snapshot.startLine
-        offset = snapshot.lineByteOffset ?? 0
-        self.target = target
     }
 }
 
@@ -138,6 +113,7 @@ private struct KotoSourceIsland: View {
     let tab: KotoSessionFileTab
     let scrollLine: Int
     @Binding var renderingFailed: Bool
+    @Binding var outcome: KotoSourceOutcome?
     @Environment(\.colorScheme) private var colorScheme
     @State private var page: WebPage?
 
@@ -160,19 +136,15 @@ private struct KotoSourceIsland: View {
             guard let url = KotoDiffWebBundle.indexHTMLURL else { renderingFailed = true; return }
             var config = WebPage.Configuration()
             let controller = WKUserContentController()
-            controller.add(SourceMessages(store: store, sessionID: sessionID, snapshot: tab.snapshot), name: "kotoSource")
+            let messages = SourceMessages(store: store, sessionID: sessionID, tab: tab, outcome: $outcome)
+            controller.add(messages, name: "kotoSource")
             config.userContentController = controller
             let source = WebPage(configuration: config)
+            messages.page = source
             page = source
             do {
                 for try await _ in source.load(url) { try Task.checkCancellation() }
-                let payload: [String: Any] = [
-                    "path": tab.path, "content": tab.snapshot.content, "startLine": tab.snapshot.startLine,
-                    "theme": theme, "scrollLine": scrollLine, "selected": selected,
-                    "target": tab.targetLines.map { [$0.lowerBound, $0.upperBound] } ?? []
-                ]
-                _ = try await source.callJavaScript("return window.KotoSource.showSource(payload)",
-                                                    arguments: ["payload": payload])
+                try await messages.render(tab, scrollLine: scrollLine, theme: theme)
             } catch {
                 if !Task.isCancelled { renderingFailed = true }
             }
@@ -191,24 +163,56 @@ private struct KotoSourceIsland: View {
 private final class SourceMessages: NSObject, WKScriptMessageHandler {
     private weak var store: KotoStore?
     private let sessionID: String
-    private let snapshot: KotoProjectFileReadResult
+    weak var page: WebPage?
+    private var snapshot: KotoProjectFileReadResult
+    private let outcome: Binding<KotoSourceOutcome?>
+    private var loading = false
 
-    init(store: KotoStore, sessionID: String, snapshot: KotoProjectFileReadResult) {
+    init(store: KotoStore, sessionID: String, tab: KotoSessionFileTab, outcome: Binding<KotoSourceOutcome?>) {
         self.store = store
         self.sessionID = sessionID
-        self.snapshot = snapshot
+        self.snapshot = tab.snapshot
+        self.outcome = outcome
+    }
+
+    func render(_ tab: KotoSessionFileTab, scrollLine: Int, theme: String? = nil) async throws {
+        snapshot = tab.snapshot
+        let payload: [String: Any] = [
+            "path": tab.path, "content": snapshot.content, "startLine": snapshot.startLine,
+            "endLine": snapshot.endLine, "totalLines": snapshot.totalLines,
+            "before": tab.previousPage != nil, "after": tab.nextPage != nil,
+            "theme": theme ?? "", "scrollLine": scrollLine,
+            "selected": tab.selection.map { [$0.lowerBound, $0.upperBound] } ?? [],
+            "target": tab.targetLines.map { [$0.lowerBound, $0.upperBound] } ?? []
+        ]
+        _ = try await page?.callJavaScript("return window.KotoSource.showSource(payload)",
+                                            arguments: ["payload": payload])
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let values = message.body as? [String: Any] else { return }
-        let number = values["number"] as? Int
-        let extending = values["extending"] as? Bool ?? false
-        let scroll = values["scrollLine"] as? Int
-        guard let store, store.sessionFilePanes[sessionID]?.selectedTab?.snapshot == snapshot else { return }
-        if let number {
-            store.selectSessionFileLine(number, extending: extending, sessionID: sessionID)
-        } else if let scroll {
+        guard let values = message.body as? [String: Any], let store,
+              store.sessionFilePanes[sessionID]?.selectedTab?.snapshot == snapshot else { return }
+        if let number = values["number"] as? Int {
+            store.selectSessionFileLine(number, extending: values["extending"] as? Bool ?? false, sessionID: sessionID)
+        } else if let scroll = values["scrollLine"] as? Int {
             store.saveWorkbenchScroll(scroll, tab: .file(snapshot.path), sessionID: sessionID)
+        } else if let before = values["before"] as? Bool, !loading {
+            loading = true
+            Task {
+                defer { loading = false }
+                guard page != nil, store.sessionFilePanes[sessionID]?.selectedTab?.snapshot == snapshot else { return }
+                let result = await store.readSource(.extend(before: before), sessionID: sessionID)
+                guard page != nil, result != .superseded else { return }
+                guard result == .loaded, let tab = store.sessionFilePanes[sessionID]?.selectedTab else {
+                    outcome.wrappedValue = result
+                    return
+                }
+                do {
+                    try await render(tab, scrollLine: snapshot.startLine)
+                } catch {
+                    outcome.wrappedValue = .failure(.failed)
+                }
+            }
         }
     }
 }

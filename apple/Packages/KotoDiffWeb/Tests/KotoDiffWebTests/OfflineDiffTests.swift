@@ -162,3 +162,34 @@ import WebKit
     #expect(result as? String == "ok.ts/1/1/new/two", "\(String(describing: result))")
 }
 #endif
+
+#if os(macOS)
+@MainActor
+@Test func sourceScrollKeepsItsAnchorAndSyntaxAcrossTransportBoundaries() async throws {
+    _ = NSApplication.shared
+    let page = WebPage()
+    let url = try #require(KotoDiffWebBundle.indexHTMLURL)
+    for try await _ in page.load(url) {}
+    let result = try await page.callJavaScript(#"""
+        const source = window.KotoSource;
+        const lines = Array.from({length:926}, (_, i) => "let value" + (i+1) + " = " + i);
+        const show = (start, end, theme) => source.showSource({
+            path:"Example.swift", content:lines.slice(start-1,end).join("\n"),
+            startLine:start, endLine:end, scrollLine:402, totalLines:926,
+            before:start>1, after:end<926, theme, selected:[401,402]
+        });
+        await show(401,800,"light");
+        const top = () => document.querySelector('[data-line="402"]').getBoundingClientRect().top;
+        const y = top();
+        await show(1,800,"");
+        if (Math.abs(top()-y)>1) return "prepend moved "+y+" to "+top();
+        await show(1,926,"");
+        if (Math.abs(top()-y)>1) return "append moved";
+        if (document.querySelectorAll('[data-line]').length !== 926) return "wrong line count";
+        if (!document.querySelector('[data-line="401"].selected')) return "missing selection";
+        if (!document.querySelector('[data-line="926"] span[style]')) return "missing syntax";
+        return "ok";
+        """#)
+    #expect(result as? String == "ok", "\(String(describing: result))")
+}
+#endif

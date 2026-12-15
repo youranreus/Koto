@@ -84,17 +84,21 @@ struct KotoMacWorkbenchView: View {
                                     Rectangle()
                                         .fill(KotoDesignTokens.Colors.borderSecondary)
                                         .frame(width: KotoDesignTokens.hairlineWidth)
-                                        .padding(.horizontal, KotoDesignTokens.Spacing.xxs)
-                                        .contentShape(Rectangle())
-                                        .onHover { inside in
-                                            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                                        .overlay {
+                                            Color.clear
+                                                .frame(width: KotoDesignTokens.hairlineWidth + 2 * KotoDesignTokens.Spacing.xxs)
+                                                .contentShape(Rectangle())
+                                                .onHover { inside in
+                                                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                                                }
+                                                .gesture(DragGesture(coordinateSpace: .global)
+                                                    .onChanged { value in
+                                                        if dragWidth == nil { dragWidth = width }
+                                                        panelWidth = min(limit, max(340, (dragWidth ?? width) - value.translation.width))
+                                                    }
+                                                    .onEnded { _ in dragWidth = nil })
                                         }
-                                        .gesture(DragGesture(coordinateSpace: .global)
-                                            .onChanged { value in
-                                                if dragWidth == nil { dragWidth = width }
-                                                panelWidth = min(limit, max(340, (dragWidth ?? width) - value.translation.width))
-                                            }
-                                            .onEnded { _ in dragWidth = nil })
+                                        .zIndex(1)
                                 }
                                 KotoWorkbenchPanel(model: model, session: session, pane: pane, maximized: maximized) {
                                     model.maximizedSession = maximized ? nil : session.sessionId
@@ -749,6 +753,11 @@ private struct KotoWorkbenchPanel: View {
             if isFile(tab), !pinned { model.store.toggleWorkbenchPin(tab, sessionID: session.sessionId) }
         })
         .contextMenu {
+            if case .terminal(let key) = tab, let terminal = model.terminal(key, in: session.sessionId) {
+                Button("清屏") { terminal.clearScreen() }
+                Button("移到底部") { model.moveTerminal(terminal) }
+                Divider()
+            }
             if case .file(let path?) = tab {
                 Button("复制路径") {
                     NSPasteboard.general.clearContents()

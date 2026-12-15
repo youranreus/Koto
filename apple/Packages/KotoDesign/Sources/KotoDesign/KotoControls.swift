@@ -116,6 +116,7 @@ public struct KotoIconButton: View {
             isHovered = hovering
         }
         .accessibilityLabel(Text(accessibilityLabelText ?? icon.rawValue))
+        .help(Text(verbatim: accessibilityLabelText ?? ""))
     }
 
     @ViewBuilder
@@ -385,6 +386,7 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
         }
         .buttonStyle(.plain)
         .kotoPointerCursor(isEnabled)
+        .help(option.label)
         .onHover { hovering in
             if hovering {
                 hoveredValue = option.value
@@ -433,6 +435,7 @@ public struct KotoSegmentedControl<Selection: Hashable>: View {
         }
         .buttonStyle(.plain)
         .kotoPointerCursor(isEnabled)
+        .help(option.label)
         .onHover { hovering in
             if hovering {
                 hoveredValue = option.value
@@ -667,14 +670,17 @@ public struct KotoMenuPopoverSurface<Content: View>: View {
         }
         .padding(KotoDesignTokens.Spacing.xs)
         .frame(minWidth: minWidth, maxWidth: maxWidth, alignment: .leading)
-        .background(shape.fill(KotoDesignTokens.Colors.surfaceElevated))
+        .background {
+            // Only the menu surface casts a shadow, including when a row is highlighted.
+            shape.fill(KotoDesignTokens.Colors.surfaceElevated)
+                .kotoElevation(.popover, cornerRadius: KotoDesignTokens.Radius.xxl)
+        }
         .overlay(
             shape.strokeBorder(
                 KotoDesignTokens.Colors.borderSecondary,
                 lineWidth: KotoDesignTokens.hairlineWidth
             )
         )
-        .kotoElevation(.popover, cornerRadius: KotoDesignTokens.Radius.xxl)
     }
 }
 
@@ -761,6 +767,7 @@ public struct KotoMenuPopoverRow: View {
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1.0 : 0.45)
+        .help(title)
         .kotoPointerCursor(isEnabled)
         .animation(.easeOut(duration: 0.1), value: isHovered)
         .onHover { hovering in
@@ -850,17 +857,22 @@ public struct KotoSelect<Option: Hashable>: View {
             )
         }
         .buttonStyle(.plain)
+        .help(showingPlaceholder ? (placeholder ?? "") : resolvedLabel)
         .kotoFloatingMenu(isPresented: $isPresented, edge: verticalEdge, alignment: alignment) {
             KotoMenuPopoverSurface(minWidth: popoverMinWidth) {
-                ForEach(options, id: \.self) { option in
-                    KotoMenuPopoverRow(
-                        label(option),
-                        subtitle: subtitle?(option),
-                        leadingIcon: optionIcon?(option),
-                        isSelected: option == selection
-                    ) {
-                        selection = option
-                        isPresented = false
+                KotoMenuScroll {
+                    VStack(spacing: 2) {
+                        ForEach(options, id: \.self) { option in
+                            KotoMenuPopoverRow(
+                                label(option),
+                                subtitle: subtitle?(option),
+                                leadingIcon: optionIcon?(option),
+                                isSelected: option == selection
+                            ) {
+                                selection = option
+                                isPresented = false
+                            }
+                        }
                     }
                 }
             }
@@ -1033,6 +1045,7 @@ public struct KotoFloatingMenuOverlay: View {
 
                 ZStack(alignment: .topLeading) {
                     menu.content
+                        .environment(\.menuAvailableHeight, max(0, container.size.height - 2 * Self.containerMargin))
                         .fixedSize()
                         .onGeometryChange(for: CGSize.self) { proxy in
                             proxy.size

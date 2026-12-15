@@ -161,6 +161,7 @@ struct KotoDiffSidebarView: View {
                 .padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.plain).kotoPointerCursor()
+            .help("选择审阅范围")
             .layoutPriority(width >= 480 ? 1 : 0)
             .kotoCascadeMenu(isPresented: $rangeOpen) { rangeItems }
             if width >= 480, let summary = model.activeDiffSummary, summary.branchRefs?.isEmpty == false {
@@ -196,7 +197,7 @@ struct KotoDiffSidebarView: View {
                     Task { await model.refreshDiffSummary() }
                 }.disabled(model.isActiveTargetReadOnly || model.isLoadingDiffSummary)
             }
-            KotoIconButton(.moreHorizontal, size: .sm, accessibilityLabel: "更多") { moreOpen.toggle() }
+            KotoIconButton(.moreHorizontal, size: .sm, accessibilityLabel: "更多审阅操作") { moreOpen.toggle() }
                 .kotoCascadeMenu(isPresented: $moreOpen, alignment: .trailing) { tools }
             WorkbenchTreeToggle(kind: .changes)
         }
@@ -351,6 +352,7 @@ struct KotoDiffSidebarView: View {
             }
             .buttonStyle(.plain)
             .kotoPointerCursor()
+            .help("关闭提示")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

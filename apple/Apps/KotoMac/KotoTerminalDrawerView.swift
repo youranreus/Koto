@@ -46,8 +46,6 @@ struct KotoTerminalDrawerView: View {
 
     let controller: KotoTerminalSessionController
     var inSidebar = false
-    @State private var showingActions = false
-    @State private var compact = false
     @State private var renaming = false
     @State private var newName = ""
     @State private var dragStartHeight: CGFloat?
@@ -154,6 +152,7 @@ struct KotoTerminalDrawerView: View {
                         } close: {
                             model.closeTerminal(item)
                         }
+                        .contextMenu { Button("清屏") { item.clearScreen() } }
                         .id(item.id)
                     }
                 }
@@ -168,23 +167,7 @@ struct KotoTerminalDrawerView: View {
 
     private func drawerHeader(controller: KotoTerminalSessionController) -> some View {
         HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            Circle()
-                .fill(statusColor(for: controller.status))
-                .frame(width: 7, height: 7)
-
-            Text(controller.cwd ?? session.worktreePath ?? session.cwd)
-                .font(KotoDesignTokens.Typography.monoCaption)
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
             Spacer(minLength: 0)
-
-            Text(controller.status.label)
-                .monospacedDigit()
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
             if controller.status.canRestart && model.store.isSessionWritable(session.sessionId) {
                 Button {
                     Task {
@@ -206,57 +189,29 @@ struct KotoTerminalDrawerView: View {
                 }
                 .buttonStyle(.plain)
                 .kotoPointerCursor()
+                .help(controller.restartLabel)
             }
 
-            if !compact {
-                KotoIconButton(.eraser, size: .sm, accessibilityLabel: "清屏", action: clearScreen)
-                KotoIconButton(.messageCircleQuestion, size: .sm, accessibilityLabel: "请求修复选中输出", action: requestFix)
-                KotoIconButton(.pencil, size: .sm, accessibilityLabel: "重命名终端", action: rename)
-            } else {
-                KotoIconButton(.moreHorizontal, size: .sm, accessibilityLabel: "终端操作") { showingActions.toggle() }
-                    .kotoFloatingMenu(isPresented: $showingActions, edge: .bottom, alignment: .trailing) {
-                        KotoMenuPopoverSurface {
-                            KotoMenuPopoverRow("清屏", leadingIcon: .eraser) { clearScreen() }
-                            KotoMenuPopoverRow("请求修复选中输出", leadingIcon: .messageCircleQuestion) { requestFix() }
-                            KotoMenuPopoverRow("重命名终端", leadingIcon: .pencil) { rename() }
-                        }
-                    }
+            KotoIconButton(.messageCircleQuestion, size: .sm, accessibilityLabel: "请求修复选中输出", action: requestFix)
+            KotoIconButton(.pencil, size: .sm, accessibilityLabel: "重命名终端", action: rename)
+            if !inSidebar {
+                KotoIconButton(.plus, size: .xs, accessibilityLabel: "新建终端") {
+                    model.createTerminal(atBottom: true)
+                }
+                KotoIconButton(.panelRight, size: .xs, accessibilityLabel: "移到右侧") {
+                    model.moveTerminal(controller)
+                }
+                KotoIconButton(.chevronDown, size: .xs, accessibilityLabel: "收起终端抽屉") {
+                    model.collapseTerminal(controller)
+                }
             }
-            KotoIconButton(.plus, size: .xs, accessibilityLabel: "新建终端") {
-                model.createTerminal(atBottom: !inSidebar)
-            }
-
-            KotoIconButton(inSidebar ? .rows : .panelRight, size: .xs,
-                           accessibilityLabel: inSidebar ? "移到底部" : "移到右侧") {
-                model.moveTerminal(controller)
-            }
-            .help(inSidebar ? "移到底部" : "移到右侧")
-
-            Button {
-                model.collapseTerminal(controller)
-            } label: {
-                KotoIcon(.chevronDown, size: KotoDesignTokens.Icon.Size.xs)
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .kotoPointerCursor()
-            .help("收起终端抽屉")
         }
         .padding(.horizontal, KotoDesignTokens.Spacing.md)
         .lineLimit(1)
         .frame(height: KotoDesignTokens.Workbench.toolbarHeight)
-        .onGeometryChange(for: Bool.self) { $0.size.width < 480 } action: { compact = $0 }
-    }
-
-    private func clearScreen() {
-        showingActions = false
-        controller.clearScreen()
-        controller.focus()
     }
 
     private func requestFix() {
-        showingActions = false
         let selection = controller.terminalView.getSelection() ?? ""
         if model.store.appendTerminalOutput(selection, sessionID: controller.sessionId) {
             model.showGlobalFeedback("已将选中输出和修复请求加入草稿")
@@ -266,22 +221,8 @@ struct KotoTerminalDrawerView: View {
     }
 
     private func rename() {
-        showingActions = false
         newName = controller.name
         renaming = true
-    }
-
-    private func statusColor(for status: KotoTerminalStatus) -> SwiftUI.Color {
-        switch status {
-        case .running:
-            return KotoDesignTokens.Colors.statusOnline
-        case .starting:
-            return KotoDesignTokens.Colors.statusAttention
-        case .idle, .exited:
-            return KotoDesignTokens.Colors.textTertiary
-        case .disconnected, .failed:
-            return KotoDesignTokens.Colors.statusDanger
-        }
     }
 }
 
@@ -344,6 +285,7 @@ private struct KotoTerminalCommandField: View {
                 }
             }
             .buttonStyle(KotoCapsuleButtonStyle(variant: .outline, size: .compact))
+            .help("执行命令")
             .kotoPointerCursor()
             .disabled(controller.status != .running || commands.draft?.isEmpty != false)
         }

@@ -104,7 +104,7 @@ public enum KotoSessionFileFailure: Error, Equatable, Sendable {
 public struct KotoSessionFileTab: Identifiable, Equatable, Sendable {
     public var id: String { path }
     public var path: String { snapshot.path }
-    public let snapshot: KotoProjectFileReadResult
+    public internal(set) var snapshot: KotoProjectFileReadResult
     public internal(set) var targetLines: ClosedRange<Int>?
     public internal(set) var selection: ClosedRange<Int>?
     var selectionAnchor: Int?
