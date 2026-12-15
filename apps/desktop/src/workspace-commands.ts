@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
+import { flushSync } from "react-dom";
 import type { DesktopBridge, Intent, View } from "./access.ts";
 import type { DesktopCommand, SystemEvent } from "./system-types.ts";
 
@@ -130,7 +131,9 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
   const receive = useEffectEvent((event: SystemEvent) => {
     switch (event.kind) {
       case "panel":
-        setPanel(event.open);
+        // Native panel notifications can be followed immediately by a key.
+        // Install or remove the window capture guard before returning to IPC.
+        flushSync(() => setPanel(event.open));
         return;
       case "message":
         setMessage(event.message);

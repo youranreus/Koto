@@ -524,14 +524,19 @@ test("Lexical accepts only current file candidates and defers to system panels a
   await edit.press("Enter");
   await expect(edit).toHaveText("[older](src/older) ");
   const panel = (open: boolean) =>
-    page.evaluate(
-      (open) =>
-        (window as unknown as { listener: (v: unknown) => void }).listener({ kind: "panel", open }),
-      open,
-    );
-  await panel(true);
+    page.evaluate((open) => {
+      // No task boundary between the native notification and a key returning
+      // to the window. Probe outside the editor so its Enter handler cannot mask a stale guard.
+      (window as unknown as { listener: (v: unknown) => void }).listener({ kind: "panel", open });
+      return ["Enter", "Escape"].map((key) => {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        document.body.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    }, open);
+  expect(await panel(true)).toEqual([true, true]);
   await edit.press("Enter");
-  await panel(false);
+  expect(await panel(false)).toEqual([false, false]);
   await edit.dispatchEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true });
   const sent = () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
   expect(await sent()).toEqual([]);
