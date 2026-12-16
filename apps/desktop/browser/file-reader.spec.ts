@@ -56,7 +56,7 @@ test("selects code across line 400 and quotes a frozen range in the original doc
   await page.mouse.down();
   await page.mouse.move(last.x + 220, last.y + 5, { steps: 10 });
   await page.mouse.up();
-  await page.getByRole("button", { name: "引用选区" }).click();
+  await page.getByRole("button", { name: "引用追问" }).click();
   await expect(page.locator("output")).toHaveText(
     JSON.stringify({
       start: 399,
@@ -75,14 +75,14 @@ test("large documents search across the raw transport boundary and navigate back
   await input.fill("尾部内容");
   await input.press("Enter");
   await expect(page.getByLabel("只读源码").getByText("尾部内容")).toBeInViewport();
-  await page.getByRole("button", { name: "引用选区" }).click();
+  await page.getByRole("button", { name: "引用追问" }).click();
   await expect(page.locator("output")).toHaveText(
     JSON.stringify({ start: 3, end: 3, text: "尾部内容" }),
   );
   await input.fill("前端");
   await input.press("Shift+Enter");
-  await expect(page.getByRole("button", { name: "引用选区" })).toBeEnabled();
-  await page.getByRole("button", { name: "引用选区" }).click();
+  await expect(page.getByRole("button", { name: "引用追问" })).toBeEnabled();
+  await page.getByRole("button", { name: "引用追问" }).click();
   await expect(page.locator("output")).toHaveText(
     JSON.stringify({ start: 1, end: 1, text: "前端" }),
   );

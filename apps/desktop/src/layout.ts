@@ -31,7 +31,7 @@ function validFileTabs(state: WorkspaceLayout) {
         state.pinned.includes(tab.id) &&
         tab.id.startsWith("file:") &&
         Array.isArray(tab.history) &&
-        tab.history.length <= 64 &&
+        tab.history.length <= 100 &&
         Number.isInteger(tab.index) &&
         tab.index >= 0 &&
         tab.index < tab.history.length &&
@@ -49,8 +49,10 @@ function validFileTabs(state: WorkspaceLayout) {
                 "visit",
                 "previewTop",
                 "previewOffset",
+                "mode",
               ].includes(key),
             ) &&
+            (!("mode" in location) || location.mode === "preview" || location.mode === "source") &&
             (!("visit" in location) ||
               (Number.isSafeInteger(location.visit) && location.visit >= 0)) &&
             (!("previewOffset" in location) ||
