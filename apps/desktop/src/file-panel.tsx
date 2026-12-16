@@ -567,9 +567,16 @@ export function FilePanel(props: FilePanelProps) {
   );
 }
 
-export function codeQuote(path: string, first: number, last: number, text: string) {
+export function codeQuote(
+  path: string,
+  first: number,
+  last: number,
+  text: string,
+  side?: "additions" | "deletions",
+) {
   let fence = "```";
   for (const run of text.matchAll(/`{3,}/g))
     if (run[0].length >= fence.length) fence = `${run[0]}\``;
-  return `${link(path, first, last)}\n${fence}\n${text}\n${fence}`;
+  const tag = side === "deletions" ? " (old)" : "";
+  return `${link(path, first, last)}${tag}\n${fence}\n${text}\n${fence}`;
 }

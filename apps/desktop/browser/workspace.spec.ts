@@ -1254,13 +1254,13 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   await expect(page.getByText("已审阅 1/1")).toBeVisible();
   await page.reload();
   await expect(page.getByText("已审阅 1/1")).toBeVisible();
-  await page.getByLabel("比较分支").click();
-  await page.getByRole("option", { name: /与 main 比较/ }).click();
+  await page.getByRole("button", { name: "选择审阅范围" }).click();
+  await page.getByRole("menuitem", { name: /与 main 比较/ }).click();
   await expect(page.getByText("已审阅 0/1")).toBeVisible();
   await expect(button("提交…")).toHaveCount(0);
   await expect(button("暂存")).toHaveCount(0);
-  await page.getByLabel("比较分支").click();
-  await page.getByRole("option", { name: "工作区" }).click();
+  await page.getByRole("button", { name: "选择审阅范围" }).click();
+  await page.getByRole("menuitem", { name: /全部未提交/ }).click();
   await expect(page.getByText("已审阅 1/1")).toBeVisible();
   await button("丢弃更改…").click();
   await expect(page.getByRole("dialog")).toContainText("main.ts");
@@ -1272,7 +1272,8 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   await button("丢弃更改…").click();
   await button("确认丢弃").click();
   expect(await write()).toMatchObject({ path: "main.ts", action: "discard", confirmed: true });
-  await button("提交…").click();
+  await page.getByRole("button", { name: "更多审阅操作" }).click();
+  await page.getByRole("menuitem", { name: "提交…" }).click();
   await page.getByLabel("提交说明").fill("更新");
   await page.getByRole("switch", { name: "暂存全部变更" }).click();
   await page.getByRole("switch", { name: "提交后推送" }).click();
@@ -1289,7 +1290,8 @@ test("session diff uses the pinned workspace, restores progress and confirms exa
   await page.reload();
   await expect(page.getByText("已审阅 0/1")).toBeVisible();
   await page.evaluate(() => sessionStorage.setItem("old", "yes"));
-  await button("刷新变更").click();
+  await page.getByRole("button", { name: "更多审阅操作" }).click();
+  await page.getByRole("menuitem", { name: "刷新变更" }).click();
   await expect(page.getByText("无法确认版本，仅可查看变更。")).toBeVisible();
   await expect(button("标记已审阅").or(button("取消已审阅"))).toBeVisible();
   for (const label of ["暂存", "取消暂存", "丢弃更改…", "提交…"])
