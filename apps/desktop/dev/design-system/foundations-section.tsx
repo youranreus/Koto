@@ -93,7 +93,7 @@ const COLOR_AUDIT_ROWS: readonly ColorAuditRow[] = [
     dark: `${rawTokens.colors.borders.primary.dark} / ${rawTokens.colors.borders.secondary.dark} / ${rawTokens.colors.borders.tertiary.dark}`,
     reference: "Koto 统一 1px 细边",
     status: "aligned",
-    note: "聚焦边界采用 --koto-border-focus",
+    note: "输入与下拉聚焦采用中性加亮细边（--koto-text-quaternary），键盘焦环采用 --koto-border-focus",
   },
   {
     label: "暗色发光外环",

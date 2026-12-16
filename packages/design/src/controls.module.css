@@ -230,8 +230,7 @@
 .textArea:focus-visible {
   outline: none;
   background: var(--koto-bg-pane);
-  border-color: var(--koto-border-focus);
-  box-shadow: 0 0 0 2px var(--koto-accent-tint);
+  border-color: var(--koto-text-quaternary);
 }
 
 .input[data-invalid="true"],
@@ -244,6 +243,6 @@
 .input[data-invalid="true"]:focus-visible,
 .textArea[data-invalid="true"]:focus,
 .textArea[data-invalid="true"]:focus-visible {
+  outline: none;
   border-color: var(--koto-status-danger);
-  box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
 }

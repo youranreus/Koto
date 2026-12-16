@@ -205,6 +205,14 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await expect(slider).toHaveValue("74");
 
     const segGroup = page.getByRole("radiogroup", { name: "文件视图切换" });
+    // SegmentedControl must hug content width rather than stretching full width
+    const segWidths = await segGroup.evaluate((el) => {
+      const parentWidth = el.parentElement?.getBoundingClientRect().width ?? 0;
+      return { selfWidth: el.getBoundingClientRect().width, parentWidth };
+    });
+    expect(segWidths.selfWidth).toBeGreaterThan(120);
+    expect(segWidths.selfWidth).toBeLessThan(segWidths.parentWidth * 0.85);
+
     const indicator = segGroup.locator('[data-koto-segment-indicator="true"]');
     const beforeTransform = await indicator.evaluate((el) => getComputedStyle(el).transform);
     await segGroup.getByRole("radio", { name: "源码" }).click();
@@ -212,6 +220,35 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await expect
       .poll(() => indicator.evaluate((el) => getComputedStyle(el).transform))
       .not.toBe(beforeTransform);
+
+    // Input & Select focus must only brighten neutral border (no blue ring or glow halo)
+    const normalInput = page.locator("#demo-input-normal");
+    const restingBorder = await normalInput.evaluate((el) => getComputedStyle(el).borderTopColor);
+    await normalInput.focus();
+    await expect
+      .poll(() => normalInput.evaluate((el) => getComputedStyle(el).borderTopColor))
+      .not.toBe(restingBorder);
+    const focusedInputStyle = await normalInput.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { shadow: cs.boxShadow, outline: cs.outlineStyle };
+    });
+    expect(focusedInputStyle.shadow).toBe("none");
+    expect(focusedInputStyle.outline).toBe("none");
+
+    const modelSelect = page.getByRole("combobox", { name: "选择模型" });
+    const restingSelectBorder = await modelSelect.evaluate(
+      (el) => getComputedStyle(el).borderTopColor,
+    );
+    await modelSelect.focus();
+    await expect
+      .poll(() => modelSelect.evaluate((el) => getComputedStyle(el).borderTopColor))
+      .not.toBe(restingSelectBorder);
+    const focusedSelectStyle = await modelSelect.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { shadow: cs.boxShadow, outline: cs.outlineStyle };
+    });
+    expect(focusedSelectStyle.shadow).toBe("none");
+    expect(focusedSelectStyle.outline).toBe("none");
 
     // Complete Form Flow: validation error -> fill -> select -> confirm -> undo -> cancel
     const aliasInput = page.locator("#flow-alias");

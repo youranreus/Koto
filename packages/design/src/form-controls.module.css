@@ -32,8 +32,7 @@
 
 .searchWrap:focus-within {
   background: var(--koto-bg-pane);
-  border-color: var(--koto-border-focus);
-  box-shadow: 0 0 0 2px var(--koto-accent-tint);
+  border-color: var(--koto-text-quaternary);
 }
 
 .searchWrap[data-invalid="true"] {
@@ -43,7 +42,6 @@
 
 .searchWrap[data-invalid="true"]:focus-within {
   border-color: var(--koto-status-danger);
-  box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
 }
 
 .searchIcon {
@@ -410,6 +408,8 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  width: fit-content;
+  align-self: flex-start;
   padding: 2px;
   border-radius: calc(var(--koto-radius-base) + 2px);
   background: var(--koto-fill-tertiary);

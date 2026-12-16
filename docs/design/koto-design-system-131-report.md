@@ -55,7 +55,7 @@ open apps/desktop/dist/preview/koto-design-system.html
 | 柔和次级填充 | `--koto-fill-secondary` | `#1C1C1C0F` (`rgba(28,28,28,0.06)`) | `#F5F5F50A` (`rgba(245,245,245,0.04)`) | 中性柔和底色 | 已对齐 |
 | 主文字 / 次文字 | `--koto-text-primary` / `-secondary` | `#1C1C1C` / `#1C1C1CAD` (68%) | `#F5F5F5` / `#F5F5F5A8` (66%) | Build `molten` 次/弱/四级：74% / 62% / 36% | **已知差异**（沿用共享令牌 68%/56%/40% 与 66%/54%/38%） |
 | 1px 半透明细边 | `--koto-border-secondary` | `#1C1C1C1F` (12%) | `#F5F5F51A` (10%) | Build 1px 细边（Bot 旧版 0.5px） | 已对齐（`--koto-hairline-width: 1px`） |
-| 聚焦边界色 | `--koto-border-focus` | `#1E86FC` | `#1884FC` | Koto 焦点外环（2px + 2px 偏移 / 输入框 2px 光晕） | 已对齐 |
+| 聚焦边界色 | `--koto-text-quaternary` / `--koto-border-focus` | `#1C1C1C66` / `#1E86FC` | `#F5F5F561` / `#1884FC` | 输入与下拉聚焦采用中性加亮细边（无蓝光晕）；按钮等键盘焦环用 `--koto-border-focus` | 已对齐 |
 | 暗色发光外环 | `--koto-elevation-ring` | `#1C1C1C0A` (4%) | `#F5F5F51F` (12%) | 暗色三层阴影 + 12% 发光细环 | 已对齐 |
 | 主强调蓝 / 危险红 | `--koto-accent-fill` / `--koto-status-danger` | `#1680F3` / `#E72E3B` | `#116DD2` / `#CF2B35` | Build 链接蓝 `#085AB2` / `#8FBFFF` | **已知差异**（沿用 Koto 共享强调蓝与危险红） |
 

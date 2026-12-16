@@ -69,23 +69,22 @@
   background: var(--koto-fill-secondary);
   border-color: var(--koto-border-primary);
 }
-.select:focus {
-  outline: none;
-}
-.select[data-state="open"],
-.select:focus-visible {
+.select:focus,
+.select:focus-visible,
+.select[data-state="open"] {
   outline: none;
   background: var(--koto-bg-pane);
-  border-color: var(--koto-border-focus);
-  box-shadow: 0 0 0 2px var(--koto-accent-tint);
+  border-color: var(--koto-text-quaternary);
 }
 .select[data-invalid="true"] {
   border-color: var(--koto-status-danger);
   background: var(--koto-status-danger-tint);
 }
-.select[data-invalid="true"]:focus-visible {
+.select[data-invalid="true"]:focus,
+.select[data-invalid="true"]:focus-visible,
+.select[data-invalid="true"][data-state="open"] {
+  outline: none;
   border-color: var(--koto-status-danger);
-  box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
 }
 .tab:where(:enabled):hover {
   background: var(--koto-bg-workbench-hover);
