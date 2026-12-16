@@ -17,6 +17,13 @@ import {
   Tooltip,
 } from "./index.tsx";
 
+const THINKING_LABELS: Record<string, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  auto: "默认",
+};
+
 export function ControlsShowcase({ showTitle = true }: { showTitle?: boolean }) {
   const [actionNotice, setActionNotice] = useState("可操作以下真实基础控件以核对状态与样式。");
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
@@ -79,7 +86,7 @@ export function ControlsShowcase({ showTitle = true }: { showTitle?: boolean }) 
             value={thinking}
             onValueChange={(next) => {
               setThinking(next);
-              setActionNotice(`已切换思考深度：${next}`);
+              setActionNotice(`已切换思考深度：${THINKING_LABELS[next] ?? "其他档位"}`);
             }}
           >
             <ChoiceGroup.Item value="low">低</ChoiceGroup.Item>

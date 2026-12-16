@@ -3,15 +3,10 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ElectronStatusSnapshot } from "./electron-status.ts";
 import styles from "./home.module.css";
+import { isThemeMode, readThemeParam } from "./theme.ts";
 
 interface DevStatusPayload extends ElectronStatusSnapshot {
   url: string;
-}
-
-function readInitialTheme(): ThemeMode {
-  const value = new URLSearchParams(window.location.search).get("theme");
-  if (value === "light" || value === "dark" || value === "system") return value;
-  return "system";
 }
 
 function formatTime(iso: string): string {
@@ -21,7 +16,7 @@ function formatTime(iso: string): string {
 }
 
 function DevHomePage() {
-  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("system"));
   const [status, setStatus] = useState<DevStatusPayload>({
     connected: false,
     count: 0,
@@ -71,7 +66,7 @@ function DevHomePage() {
             aria-label="页面外观"
             value={theme}
             onValueChange={(next) => {
-              if (next === "system" || next === "light" || next === "dark") setTheme(next);
+              if (isThemeMode(next)) setTheme(next);
             }}
           >
             <ChoiceGroup.Item value="system">跟随系统</ChoiceGroup.Item>
@@ -130,12 +125,6 @@ function DevHomePage() {
               <div className={styles.cardLinks}>
                 <a className={styles.inlineLink} href="/app">
                   打开整窗场景
-                </a>
-                <a className={styles.inlineLink} href="/app?theme=light">
-                  浅色模式
-                </a>
-                <a className={styles.inlineLink} href="/app?theme=dark">
-                  深色模式
                 </a>
               </div>
             </div>

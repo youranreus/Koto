@@ -7,9 +7,6 @@ export const devChannels = {
   complete: "koto-dev:complete",
   system: "koto-dev:system",
   systemEvent: "koto-dev:system-event",
-  projects: "koto-dev:projects",
-  settings: "koto-dev:settings",
-  terminal: "koto-dev:terminal",
   terminalData: "koto-dev:terminal-data",
 } as const;
 

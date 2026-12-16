@@ -1,4 +1,5 @@
 import "../src/renderer-csp.ts";
+import "../src/app.css";
 import { Button, ChoiceGroup, DesignProvider, type ThemeMode } from "@koto/design";
 import { ControlsShowcase } from "@koto/design/examples";
 import { useCallback, useMemo, useState } from "react";
@@ -6,14 +7,15 @@ import { createRoot } from "react-dom/client";
 import { Onboarding } from "../src/onboarding.tsx";
 import type { LocalView } from "../src/onboarding-types.ts";
 import { runtimeNames } from "../src/session-actions.ts";
-import { createInitialMockBridge, MOCK_HARNESSES, MOCK_PROJECTS } from "./mock-bridge.ts";
+import {
+  createInitialMockBridge,
+  createMockWorkspaceOptions,
+  MOCK_HARNESSES,
+  MOCK_PROJECTS,
+  MOCK_THINKING_LEVELS,
+} from "./mock-bridge.ts";
 import styles from "./review.module.css";
-
-function readInitialTheme(): ThemeMode {
-  const value = new URLSearchParams(window.location.search).get("theme");
-  if (value === "light" || value === "dark" || value === "system") return value;
-  return "light";
-}
+import { isThemeMode, readThemeParam } from "./theme.ts";
 
 function createInitialCompositeView(): LocalView {
   const project = MOCK_PROJECTS[0];
@@ -24,21 +26,7 @@ function createInitialCompositeView(): LocalView {
     projects: MOCK_PROJECTS,
     projectId: project?.id,
     harnesses: MOCK_HARNESSES,
-    workspaceOptions: project
-      ? {
-          projectId: project.id,
-          path: project.path,
-          git: true,
-          branches: ["main", "feat/electron-dev-environment"],
-          worktrees: [
-            {
-              id: "wt-main",
-              branch: "feat/electron-dev-environment",
-              path: project.path,
-            },
-          ],
-        }
-      : undefined,
+    workspaceOptions: createMockWorkspaceOptions(project),
     composer: {
       projectId: project?.id ?? "koto",
       prompt: "",
@@ -82,21 +70,7 @@ function DesktopNewSessionComposite() {
               session: undefined,
               rows: [],
               detail: "idle",
-              workspaceOptions: project
-                ? {
-                    projectId: project.id,
-                    path: project.path,
-                    git: true,
-                    branches: ["main", "feat/electron-dev-environment"],
-                    worktrees: [
-                      {
-                        id: "wt-main",
-                        branch: "feat/electron-dev-environment",
-                        path: project.path,
-                      },
-                    ],
-                  }
-                : undefined,
+              workspaceOptions: createMockWorkspaceOptions(project),
               composer: {
                 projectId,
                 prompt: current.composer?.prompt ?? "",
@@ -133,11 +107,7 @@ function DesktopNewSessionComposite() {
                 model: message.model ?? "claude-sonnet-4-6",
                 thinkingLevel: current.composer?.thinkingLevel ?? "medium",
                 runtimeMode: current.composer?.runtimeMode ?? "approval-required",
-                levels: [
-                  { value: "low", label: "低" },
-                  { value: "medium", label: "中" },
-                  { value: "high", label: "高" },
-                ],
+                levels: MOCK_THINKING_LEVELS,
                 settled: false,
               },
               rows: [
@@ -221,54 +191,56 @@ function DesktopNewSessionComposite() {
 }
 
 function ReviewPage() {
-  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("light"));
 
   return (
     <DesignProvider theme={theme}>
-      <div className={styles.page}>
-        <header className={styles.topBar}>
-          <div className={styles.heading}>
-            <h1>React 组件审查页</h1>
-            <p>直接渲染生产组件与样式，示例仅提供容器、数据和交互状态。</p>
-          </div>
-          <div className={styles.toolbar}>
-            <a className={styles.navLink} href="/">
-              返回开发首页
-            </a>
-            <a className={styles.navLink} href="/app">
-              整窗场景
-            </a>
-            <ChoiceGroup.Root
-              aria-label="审查外观"
-              value={theme}
-              onValueChange={(next) => {
-                if (next === "light" || next === "dark" || next === "system") setTheme(next);
-              }}
-            >
-              <ChoiceGroup.Item value="light">浅色</ChoiceGroup.Item>
-              <ChoiceGroup.Item value="dark">深色</ChoiceGroup.Item>
-              <ChoiceGroup.Item value="system">跟随系统</ChoiceGroup.Item>
-            </ChoiceGroup.Root>
-          </div>
-        </header>
+      <div className={styles.scrollRoot}>
+        <div className={styles.page}>
+          <header className={styles.topBar}>
+            <div className={styles.heading}>
+              <h1>React 组件审查页</h1>
+              <p>直接渲染生产组件与样式，示例仅提供容器、数据和交互状态。</p>
+            </div>
+            <div className={styles.toolbar}>
+              <a className={styles.navLink} href="/">
+                返回开发首页
+              </a>
+              <a className={styles.navLink} href="/app">
+                整窗场景
+              </a>
+              <ChoiceGroup.Root
+                aria-label="审查外观"
+                value={theme}
+                onValueChange={(next) => {
+                  if (isThemeMode(next)) setTheme(next);
+                }}
+              >
+                <ChoiceGroup.Item value="light">浅色</ChoiceGroup.Item>
+                <ChoiceGroup.Item value="dark">深色</ChoiceGroup.Item>
+                <ChoiceGroup.Item value="system">跟随系统</ChoiceGroup.Item>
+              </ChoiceGroup.Root>
+            </div>
+          </header>
 
-        <section className={styles.panel} aria-label="基础控件示例">
-          <div className={styles.panelHeader}>
-            <h2>基础控件</h2>
-            <p className={styles.panelMeta}>来源：@koto/design/examples（与 Storybook 共享）</p>
-          </div>
-          <ControlsShowcase showTitle={false} />
-        </section>
+          <section className={styles.panel} aria-label="基础控件示例">
+            <div className={styles.panelHeader}>
+              <h2>基础控件</h2>
+              <p className={styles.panelMeta}>来源：@koto/design/examples（与 Storybook 共享）</p>
+            </div>
+            <ControlsShowcase showTitle={false} />
+          </section>
 
-        <section className={styles.panel} aria-label="桌面组合示例">
-          <div className={styles.panelHeader}>
-            <h2>桌面组合：新建会话工作区</h2>
-            <p className={styles.panelMeta}>
-              来源：apps/desktop/src/onboarding.tsx（生产组合组件）
-            </p>
-          </div>
-          <DesktopNewSessionComposite />
-        </section>
+          <section className={styles.panel} aria-label="桌面组合示例">
+            <div className={styles.panelHeader}>
+              <h2>桌面组合：新建会话工作区</h2>
+              <p className={styles.panelMeta}>
+                来源：apps/desktop/src/onboarding.tsx（生产组合组件）
+              </p>
+            </div>
+            <DesktopNewSessionComposite />
+          </section>
+        </div>
       </div>
     </DesignProvider>
   );

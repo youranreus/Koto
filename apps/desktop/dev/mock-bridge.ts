@@ -16,6 +16,12 @@ export interface MockSessionRecord {
   rows: LocalView["rows"];
 }
 
+export const MOCK_THINKING_LEVELS: { value: string; label: string }[] = [
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+];
+
 export const MOCK_HARNESSES: LocalView["harnesses"] = [
   {
     id: "claude",
@@ -25,19 +31,12 @@ export const MOCK_HARNESSES: LocalView["harnesses"] = [
       {
         id: "claude-sonnet-4-6",
         name: "Claude Sonnet 4.6",
-        levels: [
-          { value: "low", label: "低" },
-          { value: "medium", label: "中" },
-          { value: "high", label: "高" },
-        ],
+        levels: MOCK_THINKING_LEVELS,
       },
       {
         id: "claude-opus-4-6",
         name: "Claude Opus 4.6",
-        levels: [
-          { value: "medium", label: "中" },
-          { value: "high", label: "高" },
-        ],
+        levels: MOCK_THINKING_LEVELS.slice(1),
       },
     ],
   },
@@ -49,11 +48,7 @@ export const MOCK_HARNESSES: LocalView["harnesses"] = [
       {
         id: "gpt-5.4",
         name: "GPT-5.4",
-        levels: [
-          { value: "low", label: "低" },
-          { value: "medium", label: "中" },
-          { value: "high", label: "高" },
-        ],
+        levels: MOCK_THINKING_LEVELS,
       },
     ],
   },
@@ -63,6 +58,25 @@ export const MOCK_PROJECTS: LocalView["projects"] = [
   { id: "koto", name: "Koto", path: "/mock/workspace/koto" },
   { id: "docs", name: "设计文档", path: "/mock/workspace/docs" },
 ];
+
+export function createMockWorkspaceOptions(
+  project: LocalView["projects"][number] | undefined,
+): LocalView["workspaceOptions"] {
+  if (!project) return undefined;
+  return {
+    projectId: project.id,
+    path: project.path,
+    git: true,
+    branches: ["main", "feat/electron-dev-environment"],
+    worktrees: [
+      {
+        id: "wt-main",
+        branch: "feat/electron-dev-environment",
+        path: project.path,
+      },
+    ],
+  };
+}
 
 export function createInitialMockSessions(): MockSessionRecord[] {
   const now = new Date().toISOString();
@@ -94,11 +108,7 @@ export function createInitialMockSessions(): MockSessionRecord[] {
         model: "claude-sonnet-4-6",
         thinkingLevel: "medium",
         runtimeMode: "approval-required",
-        levels: [
-          { value: "low", label: "低" },
-          { value: "medium", label: "中" },
-          { value: "high", label: "高" },
-        ],
+        levels: MOCK_THINKING_LEVELS,
         settled: false,
       },
       rows: [
@@ -145,11 +155,7 @@ export function createInitialMockSessions(): MockSessionRecord[] {
         model: "gpt-5.4",
         thinkingLevel: "medium",
         runtimeMode: "auto-accept-edits",
-        levels: [
-          { value: "low", label: "低" },
-          { value: "medium", label: "中" },
-          { value: "high", label: "高" },
-        ],
+        levels: MOCK_THINKING_LEVELS,
         settled: true,
       },
       rows: [
@@ -171,17 +177,6 @@ export function createInitialMockSessions(): MockSessionRecord[] {
       ],
     },
   ];
-}
-
-export function createInitialMockScenario() {
-  const sessions = createInitialMockSessions();
-  return {
-    targetKey: TARGET_KEY,
-    machineId: MACHINE_ID,
-    projects: MOCK_PROJECTS,
-    harnesses: MOCK_HARNESSES,
-    sessions,
-  };
 }
 
 const MOCK_FILES = [
@@ -227,21 +222,7 @@ export function createInitialMockBridge(): DesktopBridge {
       projects: MOCK_PROJECTS,
       projectId: activeProject?.id,
       harnesses: MOCK_HARNESSES,
-      workspaceOptions: activeProject
-        ? {
-            projectId: activeProject.id,
-            path: activeProject.path,
-            git: true,
-            branches: ["main", "feat/electron-dev-environment"],
-            worktrees: [
-              {
-                id: "wt-main",
-                branch: "feat/electron-dev-environment",
-                path: activeProject.path,
-              },
-            ],
-          }
-        : undefined,
+      workspaceOptions: createMockWorkspaceOptions(activeProject),
       directory: {
         locations: [
           {
@@ -356,11 +337,7 @@ export function createInitialMockBridge(): DesktopBridge {
               model: intent.model ?? "claude-sonnet-4-6",
               thinkingLevel: savedDraft?.thinkingLevel ?? "medium",
               runtimeMode: savedDraft?.runtimeMode ?? "approval-required",
-              levels: [
-                { value: "low", label: "低" },
-                { value: "medium", label: "中" },
-                { value: "high", label: "高" },
-              ],
+              levels: MOCK_THINKING_LEVELS,
               settled: false,
             },
             rows: [

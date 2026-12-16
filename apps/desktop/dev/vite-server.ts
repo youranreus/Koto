@@ -52,150 +52,173 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+async function handleDevApiRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  parsed: URL,
+  tracker: ElectronStatusTracker,
+  openStreams: Set<ServerResponse>,
+  getServerInfo: () => { url: string; port: number },
+): Promise<boolean> {
+  const { pathname } = parsed;
+  const info = getServerInfo();
+
+  if (pathname === "/__koto_dev/health" && req.method === "GET") {
+    writeJson(res, 200, {
+      ok: true,
+      service: "koto-desktop-dev",
+      url: info.url,
+      port: info.port,
+    });
+    return true;
+  }
+
+  if (pathname === "/__koto_dev/status" && req.method === "GET") {
+    writeJson(res, 200, { ...tracker.snapshot(), url: info.url });
+    return true;
+  }
+
+  if (pathname === "/__koto_dev/events" && req.method === "GET") {
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    openStreams.add(res);
+
+    const send = () => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(
+        `event: status\ndata: ${JSON.stringify({ ...tracker.snapshot(), url: getServerInfo().url })}\n\n`,
+      );
+    };
+    send();
+    const stop = tracker.subscribe(send);
+    const cleanup = () => {
+      stop();
+      openStreams.delete(res);
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+    return true;
+  }
+
+  if (pathname === "/__koto_dev/electron/hold" && req.method === "GET") {
+    const id = parsed.searchParams.get("id")?.trim();
+    const windowsRaw = Number(parsed.searchParams.get("windows") ?? "1");
+    if (!id) {
+      writeJson(res, 400, { error: "Missing id" });
+      return true;
+    }
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    res.write(": connected\n\n");
+    openStreams.add(res);
+    tracker.upsert(id, {
+      mode: "desktop:mock",
+      windows: Number.isFinite(windowsRaw) ? windowsRaw : 1,
+    });
+
+    const cleanup = () => {
+      openStreams.delete(res);
+      tracker.remove(id);
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+    return true;
+  }
+
+  if (pathname === "/__koto_dev/electron/state" && req.method === "POST") {
+    try {
+      const payload = (await readJsonBody(req)) as { id?: unknown; windows?: unknown };
+      if (typeof payload.id !== "string" || !payload.id.trim()) {
+        writeJson(res, 400, { error: "Invalid id" });
+        return true;
+      }
+      const windows = typeof payload.windows === "number" ? payload.windows : 1;
+      // Only update an active hold-registered instance so late close notifications never resurrect it.
+      const snapshot = tracker.update(payload.id.trim(), {
+        mode: "desktop:mock",
+        windows,
+      });
+      writeJson(res, 200, { ...snapshot, url: info.url });
+    } catch {
+      writeJson(res, 400, { error: "Invalid JSON" });
+    }
+    return true;
+  }
+
+  return false;
+}
+
+async function handleStaticDevAsset(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  pdfWorkerPath: string,
+): Promise<boolean> {
+  if (pathname.startsWith("/prototypes/")) {
+    const filePath = FROZEN_PROTOTYPES.get(pathname);
+    if (!filePath || req.method !== "GET") {
+      res.statusCode = 404;
+      res.end("Not Found");
+      return true;
+    }
+    try {
+      const html = await readFile(filePath, "utf8");
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(html);
+    } catch {
+      res.statusCode = 404;
+      res.end("Prototype Not Found");
+    }
+    return true;
+  }
+
+  if (pathname === "/pdf.worker.mjs" && req.method === "GET") {
+    const worker = await readFile(pdfWorkerPath);
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "text/javascript; charset=utf-8");
+    res.end(worker);
+    return true;
+  }
+
+  return false;
+}
+
 export async function startDevServer(options: DevServerOptions = {}): Promise<DevServerHandle> {
   const tracker = new ElectronStatusTracker();
   const openStreams = new Set<ServerResponse>();
   let boundUrl = "";
   let boundPort = options.port ?? 5173;
-
   const pdfWorkerPath = require.resolve("pdfjs-dist/build/pdf.worker.min.mjs");
 
   const devPlugin: Plugin = {
     name: "koto-desktop-dev-routes",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        const rawUrl = req.url ?? "/";
-        const parsed = new URL(rawUrl, "http://127.0.0.1");
-        const pathname = parsed.pathname;
-
-        if (pathname === "/__koto_dev/health" && req.method === "GET") {
-          writeJson(res, 200, {
-            ok: true,
-            service: "koto-desktop-dev",
+        const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (
+          await handleDevApiRoute(req, res, parsed, tracker, openStreams, () => ({
             url: boundUrl,
             port: boundPort,
-          });
+          }))
+        ) {
           return;
         }
-
-        if (pathname === "/__koto_dev/status" && req.method === "GET") {
-          writeJson(res, 200, {
-            ...tracker.snapshot(),
-            url: boundUrl,
-          });
+        if (await handleStaticDevAsset(req, res, parsed.pathname, pdfWorkerPath)) {
           return;
         }
-
-        if (pathname === "/__koto_dev/events" && req.method === "GET") {
-          res.statusCode = 200;
-          res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-          res.setHeader("Cache-Control", "no-cache, no-transform");
-          res.setHeader("Connection", "keep-alive");
-          res.flushHeaders?.();
-          openStreams.add(res);
-
-          const send = () => {
-            if (res.writableEnded || res.destroyed) return;
-            res.write(
-              `event: status\ndata: ${JSON.stringify({ ...tracker.snapshot(), url: boundUrl })}\n\n`,
-            );
-          };
-          send();
-          const stop = tracker.subscribe(send);
-          const cleanup = () => {
-            stop();
-            openStreams.delete(res);
-          };
-          req.on("close", cleanup);
-          res.on("close", cleanup);
-          return;
-        }
-
-        if (pathname === "/__koto_dev/electron/hold" && req.method === "GET") {
-          const id = parsed.searchParams.get("id")?.trim();
-          const windowsRaw = Number(parsed.searchParams.get("windows") ?? "1");
-          if (!id) {
-            writeJson(res, 400, { error: "Missing id" });
-            return;
-          }
-          res.statusCode = 200;
-          res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-          res.setHeader("Cache-Control", "no-store");
-          res.setHeader("Connection", "keep-alive");
-          res.flushHeaders?.();
-          res.write(": connected\n\n");
-          openStreams.add(res);
-          tracker.upsert(id, {
-            mode: "desktop:mock",
-            windows: Number.isFinite(windowsRaw) ? windowsRaw : 1,
-          });
-
-          const cleanup = () => {
-            openStreams.delete(res);
-            tracker.remove(id);
-          };
-          req.on("close", cleanup);
-          res.on("close", cleanup);
-          return;
-        }
-
-        if (pathname === "/__koto_dev/electron/state" && req.method === "POST") {
-          try {
-            const payload = (await readJsonBody(req)) as {
-              id?: unknown;
-              mode?: unknown;
-              windows?: unknown;
-            };
-            if (typeof payload.id !== "string" || !payload.id.trim()) {
-              writeJson(res, 400, { error: "Invalid id" });
-              return;
-            }
-            const windows = typeof payload.windows === "number" ? payload.windows : 1;
-            const snapshot = tracker.upsert(payload.id.trim(), {
-              mode: "desktop:mock",
-              windows,
-            });
-            writeJson(res, 200, { ...snapshot, url: boundUrl });
-          } catch {
-            writeJson(res, 400, { error: "Invalid JSON" });
-          }
-          return;
-        }
-
-        if (pathname.startsWith("/prototypes/")) {
-          const filePath = FROZEN_PROTOTYPES.get(pathname);
-          if (!filePath || req.method !== "GET") {
-            res.statusCode = 404;
-            res.end("Not Found");
-            return;
-          }
-          try {
-            const html = await readFile(filePath, "utf8");
-            res.statusCode = 200;
-            res.setHeader("Content-Type", "text/html; charset=utf-8");
-            res.setHeader("Cache-Control", "no-store");
-            res.end(html);
-          } catch {
-            res.statusCode = 404;
-            res.end("Prototype Not Found");
-          }
-          return;
-        }
-
-        if (pathname === "/pdf.worker.mjs" && req.method === "GET") {
-          const worker = await readFile(pdfWorkerPath);
-          res.statusCode = 200;
-          res.setHeader("Content-Type", "text/javascript; charset=utf-8");
-          res.end(worker);
-          return;
-        }
-
-        if (pathname === "/app" || pathname === "/app/") {
+        if (parsed.pathname === "/app" || parsed.pathname === "/app/") {
           req.url = `/app.html${parsed.search}`;
-        } else if (pathname === "/review" || pathname === "/review/") {
+        } else if (parsed.pathname === "/review" || parsed.pathname === "/review/") {
           req.url = `/review.html${parsed.search}`;
         }
-
         next();
       });
     },

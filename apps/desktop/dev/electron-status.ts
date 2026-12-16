@@ -27,6 +27,11 @@ export class ElectronStatusTracker {
     return this.broadcast();
   }
 
+  update(id: string, info: ElectronInstanceInfo): ElectronStatusSnapshot {
+    if (!this.instances.has(id)) return this.snapshot();
+    return this.upsert(id, info);
+  }
+
   remove(id: string): ElectronStatusSnapshot {
     if (!this.instances.delete(id)) return this.snapshot();
     this.updatedAt = new Date().toISOString();

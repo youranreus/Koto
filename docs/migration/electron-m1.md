@@ -28,7 +28,7 @@
 
 - **一键双端启动与隔离**：运行 `node dev/runner.ts --mode=both` 后，本地首页 `/__koto_dev/status` 实时显示 Electron `已连接`（窗口数 `1`）；Electron 窗口使用临时隔离 `userData` 目录，加载 `http://127.0.0.1:<port>/app` 并保持 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false` 及主帧来源校验，两端呈现同一份初始模拟场景。
 - **Vite + React Fast Refresh + CSS 热更新**：修改共用基础控件 `packages/design/src/index.tsx`（`Button`）与 `packages/design/src/controls.module.css` 后，浏览器 `/app`、浏览器 `/review` 与 Electron 模拟窗口均在无整页刷新的情况下即时生效，`/review` 上已切换的开关状态得以保留；还原改动后三端同步回退。
-- **esbuild 监听与重启**：修改 `apps/desktop/dev/preload.ts` 与 `apps/desktop/src/main.ts` 后，esbuild 增量重编并自动重启 Electron 模拟窗口（PID 变更）且首页恢复 `已连接`。
+- **esbuild 监听与重启**：在 `--mode=both` 与单独启动的 `--mode=electron` 下修改 `apps/desktop/dev/preload.ts` / `apps/desktop/dev/main.ts` 后，esbuild 增量重编并自动重启 Electron 模拟窗口（PID 变更）且首页恢复 `已连接`（正式 `src/main.ts` / `src/preload.ts` 保持生产隔离，不接入模拟窗口）。
 - **分别启动与正常退出**：先运行 `--mode=web`（首页显示 `未连接`），再运行 `--mode=electron` 自动附着同一开发服务（首页转为 `已连接`）；停止 Electron 后首页恢复 `未连接` 且浏览器服务保持可用；发送 `SIGINT` 停止命令后，runner 以退出码 `0` 退出，Electron 进程完全终止且开发端口释放。
 - **正式包隔离**：执行 `pnpm --filter @koto/desktop build` 后核查 `apps/desktop/dist/app/`，确认仅包含生产入口与资源，未引入任何开发入口、模拟桥接或审查页代码。
 

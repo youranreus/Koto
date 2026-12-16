@@ -52,6 +52,7 @@ let holdRequest: ClientRequest | undefined;
 let closing = false;
 
 function postState(windows: number) {
+  if (closing) return;
   const payload = JSON.stringify({
     id: instanceId,
     mode: "desktop:mock",

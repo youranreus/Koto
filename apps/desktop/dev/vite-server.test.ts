@@ -23,6 +23,8 @@ describe("ElectronStatusTracker", () => {
     expect(tracker.snapshot().windows).toBe(2);
 
     tracker.remove("win-1");
+    // Late state update after disconnect must never resurrect a dead instance.
+    tracker.update("win-1", { mode: "desktop:mock", windows: 0 });
     expect(tracker.snapshot()).toMatchObject({
       connected: false,
       count: 0,
@@ -112,6 +114,15 @@ describe("startDevServer", () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       expect(disconnected).toBe(true);
+
+      // A late POST /state after disconnect must never flip status back to connected.
+      const lateRes = await fetch(`${server.url}/__koto_dev/electron/state`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "test-electron", mode: "desktop:mock", windows: 0 }),
+      });
+      expect(lateRes.status).toBe(200);
+      expect((await lateRes.json()).connected).toBe(false);
     } finally {
       await server.close();
     }

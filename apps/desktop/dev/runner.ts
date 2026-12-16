@@ -147,7 +147,6 @@ function printBanner(url: string, mode: RunnerMode) {
 export async function runDev(options: RunnerOptions) {
   const desktopDir = resolve(import.meta.dirname, "..");
   const devDistDir = resolve(desktopDir, "dist/dev");
-  const prodWatchDir = resolve(devDistDir, "prod-watch");
   const electronBinary: string = createRequire(import.meta.url)("electron");
 
   let server: DevServerHandle | undefined;
@@ -174,19 +173,18 @@ export async function runDev(options: RunnerOptions) {
   let electronChild: ChildProcess | undefined;
   let restartQueue: Promise<void> = Promise.resolve();
   let devBuildCtx: BuildContext | undefined;
-  let prodWatchCtx: BuildContext | undefined;
 
   const stopAll = async (exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log("\n[koto:dev] 正在停止本地开发进程…");
+    const activeChild = electronChild;
+    electronChild = undefined;
     await Promise.allSettled([
       devBuildCtx?.dispose(),
-      prodWatchCtx?.dispose(),
-      terminateProcess(electronChild),
+      terminateProcess(activeChild),
       ownsServer ? server?.close() : Promise.resolve(),
     ]);
-    electronChild = undefined;
     process.exit(exitCode);
   };
 
@@ -199,8 +197,10 @@ export async function runDev(options: RunnerOptions) {
       if (shuttingDown) return;
       if (electronChild) {
         console.log(`[koto:dev] ${reason}，正在重启 Electron 模拟窗口…`);
-        await terminateProcess(electronChild);
+        // Detach before terminating so --mode=electron does not interpret a planned restart as user close.
+        const previous = electronChild;
         electronChild = undefined;
+        await terminateProcess(previous);
       }
       if (shuttingDown) return;
 
@@ -243,40 +243,33 @@ export async function runDev(options: RunnerOptions) {
 
   if (options.mode === "both" || options.mode === "electron") {
     await mkdir(devDistDir, { recursive: true });
-    await mkdir(prodWatchDir, { recursive: true });
 
     let initialBuildDone: (() => void) | undefined;
     const ready = new Promise<void>((resolveReady) => {
       initialBuildDone = resolveReady;
     });
 
-    const onBuildEnd = (label: "dev" | "prod") => {
-      let initialized = false;
-      return {
-        name: `koto-dev-restart-${label}`,
-        setup(build: import("esbuild").PluginBuild) {
-          build.onEnd((result) => {
-            if (result.errors.length > 0) {
-              console.error(`[koto:dev] ${label} 构建失败，已保留当前窗口，等待下一次修改。`);
-              return;
-            }
-            if (!initialized) {
-              initialized = true;
-              if (label === "dev") {
-                launchElectron("初始构建完成");
-                initialBuildDone?.();
-                initialBuildDone = undefined;
-              }
-              return;
-            }
-            if (electronChild) {
-              launchElectron(
-                `检测到 ${label === "prod" ? "Main/Preload" : "开发 Main/Preload"} 变更`,
-              );
-            }
-          });
-        },
-      };
+    let initialized = false;
+    const watchPlugin = {
+      name: "koto-dev-restart",
+      setup(build: import("esbuild").PluginBuild) {
+        build.onEnd((result) => {
+          if (result.errors.length > 0) {
+            console.error("[koto:dev] Main/Preload 构建失败，已保留当前窗口，等待下一次修改。");
+            return;
+          }
+          if (!initialized) {
+            initialized = true;
+            launchElectron("初始构建完成");
+            initialBuildDone?.();
+            initialBuildDone = undefined;
+            return;
+          }
+          if (electronChild) {
+            launchElectron("检测到 Main/Preload 变更");
+          }
+        });
+      },
     };
 
     devBuildCtx = await esbuildContext({
@@ -288,23 +281,10 @@ export async function runDev(options: RunnerOptions) {
       external: ["electron"],
       platform: "node",
       format: "cjs",
-      plugins: [onBuildEnd("dev")],
-    });
-
-    prodWatchCtx = await esbuildContext({
-      absWorkingDir: desktopDir,
-      entryPoints: ["src/main.ts", "src/preload.ts"],
-      outdir: prodWatchDir,
-      outExtension: { ".js": ".cjs" },
-      bundle: true,
-      external: ["electron"],
-      platform: "node",
-      format: "cjs",
-      plugins: [onBuildEnd("prod")],
+      plugins: [watchPlugin],
     });
 
     await devBuildCtx.watch();
-    await prodWatchCtx.watch();
     await ready;
   }
 
