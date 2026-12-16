@@ -213,3 +213,44 @@ it("retires unused background replies as soon as xterm consumes the frame", asyn
   consumed?.();
   await expect(terminal({ ...request, data: "\x1b[1;1R" })).rejects.toThrow();
 });
+
+it("authorizes confirmed command bar execution only for the exact displayed command", async () => {
+  const button = document.createElement("button");
+  button.dataset.terminalAction = terminalGesture(request);
+  button.dataset.terminalCommand = "pnpm test\r";
+  document.body.append(button);
+  try {
+    capture("click", MouseEvent.prototype, { target: button });
+    await expect(terminal({ ...request, data: "rm -rf /\r" })).rejects.toThrow();
+    capture("click", MouseEvent.prototype, { target: button });
+    await terminal({ ...request, data: "pnpm test\r" });
+    expect(invoke).toHaveBeenCalledWith(terminalChannel, { ...request, data: "pnpm test\r" });
+  } finally {
+    button.remove();
+  }
+
+  const input = document.createElement("input");
+  input.dataset.terminalCommandInput = terminalGesture(request);
+  input.value = "pnpm typecheck";
+  document.body.append(input);
+  try {
+    capture("keydown", KeyboardEvent.prototype, {
+      target: input,
+      key: "Enter",
+      isComposing: false,
+    });
+    await expect(terminal({ ...request, data: "other\r" })).rejects.toThrow();
+    capture("keydown", KeyboardEvent.prototype, {
+      target: input,
+      key: "Enter",
+      isComposing: false,
+    });
+    await terminal({ ...request, data: "pnpm typecheck\r" });
+    expect(invoke).toHaveBeenCalledWith(terminalChannel, {
+      ...request,
+      data: "pnpm typecheck\r",
+    });
+  } finally {
+    input.remove();
+  }
+});

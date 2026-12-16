@@ -18,6 +18,7 @@ import { Icon } from "./widgets.tsx";
 
 export type ReadingActions = {
   renderDiff?: (patch: string) => import("react").ReactNode;
+  renderCommandAction?: (command: string) => import("react").ReactNode;
   skillNames?: readonly string[] | undefined;
   onLink?: (href: string) => void;
   onCopy?: (text: string) => Promise<void>;
@@ -200,7 +201,7 @@ const components: Components = {
   },
   img: ({ alt }) => <>{alt}</>,
   pre: function CodeBlock({ node, children }) {
-    const { onCopy, renderDiff } = useContext(Actions);
+    const { onCopy, renderDiff, renderCommandAction } = useContext(Actions);
     const block = node?.children[0];
     if (block?.type !== "element" || block.tagName !== "code") return <pre>{children}</pre>;
     const text = block.children
@@ -209,6 +210,10 @@ const components: Components = {
       .replace(/\n$/, "");
     const lang =
       /language-([\w+-]+)/.exec(String(block.properties.className))?.[1]?.toLowerCase() ?? "";
+    const shell =
+      renderCommandAction &&
+      text.trim() &&
+      ["bash", "sh", "shell", "zsh", "console", "terminal"].includes(lang);
     return (
       <div
         className={styles.block}
@@ -223,6 +228,7 @@ const components: Components = {
           </pre>
         )}
         <CopyButton label="复制代码" text={text} onCopy={onCopy} />
+        {shell ? <div className={styles.commandAction}>{renderCommandAction(text)}</div> : null}
       </div>
     );
   },

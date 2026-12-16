@@ -125,7 +125,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     return target;
   }
 
-  const terminalReady = !!view.terminals;
+  const terminalReady = !!view.terminals && view.connected;
   const filesReady = !!view.workbench;
   const ready = !!view.targetKey;
   const refresh = (page ? view.hubStatus === "connected" : view.connected) && !busy;
@@ -170,6 +170,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         if (
           event.command === "terminal" &&
           !page &&
+          view.connected &&
           view.terminals &&
           view.workbench &&
           view.targetKey &&

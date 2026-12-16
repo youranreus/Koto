@@ -32,11 +32,41 @@ function theme(node: HTMLElement) {
   const css = getComputedStyle(node);
   const color = (key: string) => css.getPropertyValue(`--koto-${key}`).trim();
   return {
-    background: color("bg-pane"),
+    background: color("bg-workbench") || color("bg-pane"),
     foreground: color("text-primary"),
     cursor: color("text-primary"),
     selectionBackground: color("fill-hover"),
   };
+}
+
+export type DiagnosticLink = {
+  start: number;
+  end: number;
+  text: string;
+  href: string;
+};
+
+const diagnosticPattern =
+  /(?:^|[\s(['"`])((?:\.?\/|[A-Za-z0-9_.-]+\/)[A-Za-z0-9_./-]*\.[A-Za-z0-9_-]+(?::(\d+)(?::\d+)?|\((\d+)(?:,\d+)?\)))/g;
+
+export function findDiagnosticLinks(line: string): DiagnosticLink[] {
+  const results: DiagnosticLink[] = [];
+  for (const match of line.matchAll(diagnosticPattern)) {
+    const raw = match[1];
+    const lineNum = match[2] ?? match[3];
+    if (!raw || !lineNum) continue;
+    const matchIndex = (match.index ?? 0) + match[0].length - raw.length;
+    const prefix = line.slice(Math.max(0, matchIndex - 12), matchIndex);
+    if (/(?:https?|file):\/\/\S*$/i.test(prefix)) continue;
+    const filePath = raw.replace(/(?::\d+(?::\d+)?|\(\d+(?:,\d+)?\))$/, "");
+    results.push({
+      start: matchIndex + 1,
+      end: matchIndex + raw.length,
+      text: raw,
+      href: `${filePath}:${lineNum}`,
+    });
+  }
+  return results;
 }
 export function emulator(
   node: HTMLElement,
@@ -62,6 +92,26 @@ export function emulator(
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon(activate));
+  term.registerLinkProvider({
+    provideLinks(bufferLineNumber, callback) {
+      const line = term.buffer.active.getLine(bufferLineNumber - 1)?.translateToString(true) ?? "";
+      const found = findDiagnosticLinks(line);
+      callback(
+        found.length
+          ? found.map((entry) => ({
+              range: {
+                start: { x: entry.start, y: bufferLineNumber },
+                end: { x: entry.end, y: bufferLineNumber },
+              },
+              text: entry.text,
+              activate: (event) => {
+                if (event.button === 0) link(entry.href);
+              },
+            }))
+          : undefined,
+      );
+    },
+  });
   term.open(node);
   term.textarea?.setAttribute("aria-label", "终端输入");
   const markers: IMarker[] = [];
@@ -144,6 +194,12 @@ export function emulator(
       if (target) term.scrollToLine(target.line);
       else if (direction > 0) term.scrollToBottom();
       else term.scrollToTop();
+    },
+    clear() {
+      term.clear();
+    },
+    getSelection() {
+      return term.getSelection();
     },
     dispose() {
       clearTimeout(timer);

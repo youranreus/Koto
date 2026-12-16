@@ -1319,7 +1319,7 @@ test("first click after running a command restarts only the expired terminal", a
             return [
               { id: "probe", name: "检查目录", command: "pwd", directory: "", custom: false },
             ];
-          if (request.kind === "run") {
+          if (request.kind === "open") {
             notify({
               ...initial,
               revision: ++initial.revision,
@@ -1344,7 +1344,7 @@ test("first click after running a command restarts only the expired terminal", a
     element.style.animationPlayState = "paused";
   });
   await button("运行 检查目录").click();
-  const restart = button("重新启动");
+  const restart = button("重启");
   await expect(restart).toBeEnabled();
   const box = await restart.boundingBox();
   if (!box) throw Error("Missing restart button");
@@ -1353,7 +1353,7 @@ test("first click after running a command restarts only the expired terminal", a
     element.style.animationPlayState = "running";
   });
   await expect(dialog).toHaveCount(0);
-  expect(await page.evaluate("calls")).toEqual(["scripts", "run:probe", "restart:ended"]);
+  expect(await page.evaluate("calls")).toEqual(["scripts", "open", "restart:ended"]);
   await expect(restart).toBeFocused();
 });
 
@@ -1461,17 +1461,17 @@ test("terminal drawer moves and collapses without replacing either shell", async
   await page.evaluate("terminalOutput('\\r\\n' + 'row\\r\\n'.repeat(100) + 'last-row')");
   const rows = page.locator(".xterm-rows:visible");
   await expect(rows).toContainText("last-row");
-  await button("上一条命令").click();
-  await expect(rows).toContainText("command-2");
-  await button("下一条命令").click();
-  await expect(rows).toContainText("last-row");
-  await button("移至右侧").click();
-  await button("移至底部").click();
-  await expect(button("移至右侧")).toBeVisible();
+  await button("移到右侧").click();
+  const rightTab = page.locator("[data-workbench-terminal-tab]").last();
+  await expect(rightTab).toBeVisible();
+  await rightTab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "移到底部" }).click();
+  await expect(button("移到右侧")).toBeVisible();
   await button("收起终端").first().click();
   await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
   await button("打开终端").click();
-  await button("终端 1").click();
+  const firstTab = page.getByRole("tab", { name: "终端 1" });
+  await firstTab.click();
   await expect(page.locator(".xterm-rows:visible")).toContainText("hello-1");
   await page.evaluate("switchTerminalSession(true)");
   await expect(page.locator(".xterm-rows:visible")).toHaveCount(0);
@@ -1484,7 +1484,8 @@ test("terminal drawer moves and collapses without replacing either shell", async
     .poll(() => page.evaluate("calls.filter(r=>r.kind==='input').map(r=>r.data).join('')"))
     .toEqual("\rtest");
   expect(await page.evaluate("calls.some(r=>r.kind==='resize')")).toEqual(true);
-  await button("关闭终端").click();
+  await firstTab.hover();
+  await button("关闭终端 1").click();
   expect(await page.evaluate("calls.filter(r=>r.kind==='close').map(r=>r.id)")).toEqual([
     await page.evaluate("calls.filter(r=>r.kind==='select').at(-1).id"),
   ]);

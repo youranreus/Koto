@@ -264,6 +264,11 @@
 .block > .copy:focus-visible {
   opacity: 1;
 }
+.commandAction {
+  display: flex;
+  align-items: center;
+  margin-top: var(--koto-spacing-xs);
+}
 .track {
   position: relative;
 }

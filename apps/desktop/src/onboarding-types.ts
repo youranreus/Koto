@@ -129,6 +129,7 @@ export interface FirstMessage {
 export interface OnboardingProps {
   onPatch?: ((path: string, hash: string) => Promise<string>) | undefined;
   onReview?: (() => void) | undefined;
+  renderCommandAction?: ((command: string) => ReactNode) | undefined;
   referenceSink?: import("react").Ref<(text: string) => boolean>;
   onLink?: ((href: string) => void) | undefined;
   complete?: import("./access.ts").DesktopBridge["complete"];
