@@ -76,7 +76,14 @@ export function Switch({
 export const Select = {
   Root: Options.Root,
   Value: Options.Value,
-  Icon: Options.Icon,
+  Icon({ children, ...props }: ComponentProps<typeof Options.Icon>) {
+    if (children) return <Options.Icon {...props}>{children}</Options.Icon>;
+    return (
+      <Options.Icon asChild {...props}>
+        <Icon name="chevron-down" size="xs" />
+      </Options.Icon>
+    );
+  },
   Trigger({ className = "", ...props }: ComponentProps<typeof Options.Trigger>) {
     return <Options.Trigger {...props} className={`${styles.select} ${className}`} />;
   },
