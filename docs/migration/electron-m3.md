@@ -68,5 +68,5 @@
   1. 终端 1：`pnpm dev:machine -- --instance=real-check --harness=real`
   2. 终端 2：`pnpm dev:connect -- --instance=real-check --harness=real`
   3. 体验完成后停止上述两个进程，如需清理可运行 `pnpm dev:reset -- --instance=real-check --include-workspace`。
-- **日常实例模式与 Hub 双路联调（留待后续阶段）**：日常实例模式（`desktop:live`）及 Hub 双路实机联调不在本期范围，待 M3 用户体验确认后再另行推进。
-- **提交与合入状态**：本阶段改动已独立提交在 `feat/electron-dev-environment` 分支，暂不合入主分支，待用户确认体验后推进下一阶段。
+- **日常实例模式与 Hub 双路联调（留待后续阶段）**：日常实例模式（`desktop:live`）及 Hub 双路实机联调不在本期范围，待后续单独推进。
+- **验收与提交状态**：已于 2026-12-16 由用户验收通过。本阶段改动已独立提交在 `feat/electron-dev-environment` 分支，暂不合入主分支。
