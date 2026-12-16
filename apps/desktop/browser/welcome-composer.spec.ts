@@ -271,8 +271,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (!composerBox) throw Error("Missing composer");
 
     const insideLocators = [
-      composer.getByRole("button", { name: "选择文件", exact: true }),
-      composer.locator("[data-paste-attachment]"),
+      composer.locator("[data-attach-button]"),
       composer.getByRole("combobox", { name: "执行权限" }),
       composer.getByRole("button", { name: "模型与思考深度", exact: true }),
       composer.locator("[data-stop-button]"),
@@ -288,16 +287,32 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(box.y + box.height).toBeLessThanOrEqual(composerBox.y + composerBox.height + 1);
     }
 
-    // Circular send and stop buttons
+    // Zero native ▼ triangle in approval mode selector
+    await expect(composer.getByRole("combobox", { name: "执行权限" })).not.toContainText("▼");
+
+    // Single '+' attachment menu opens with both items
+    await composer.locator("[data-attach-button]").click();
+    await expect(page.getByRole("menuitem", { name: "添加文件…" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "粘贴剪贴板图片" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Circular 26x26 send and stop buttons
     const sendBox = await composer.locator("[data-send-button]").boundingBox();
     const stopBox = await composer.locator("[data-stop-button]").boundingBox();
     if (!sendBox || !stopBox) throw Error("Missing send/stop boxes");
-    expect(Math.abs(sendBox.width - sendBox.height)).toBeLessThanOrEqual(1);
-    expect(Math.abs(stopBox.width - stopBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(sendBox.width - 26)).toBeLessThanOrEqual(1);
+    expect(Math.abs(sendBox.height - 26)).toBeLessThanOrEqual(1);
+    expect(Math.abs(stopBox.width - 26)).toBeLessThanOrEqual(1);
+    expect(Math.abs(stopBox.height - 26)).toBeLessThanOrEqual(1);
 
-    // Compact context bar below composer
+    // Compact context bar below composer (workspace label + tooltip path, no raw path line)
     const contextBar = page.locator("[data-context-bar]");
-    await expect(contextBar).toContainText("/workspace/worktrees/sidebar");
+    await expect(contextBar).toContainText("主工作区");
+    await expect(contextBar).not.toContainText("/workspace/worktrees/sidebar");
+    await expect(contextBar.locator("[data-workspace-kind]")).toHaveAttribute(
+      "title",
+      "/workspace/worktrees/sidebar",
+    );
     const contextBox = await contextBar.boundingBox();
     if (!contextBox) throw Error("Missing context bar");
     expect(contextBox.y).toBeGreaterThanOrEqual(composerBox.y + composerBox.height - 1);
@@ -352,9 +367,20 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (!mindSendBox) throw Error("Missing mind send button");
     expect(Math.abs(mindSendBox.width - mindSendBox.height)).toBeLessThanOrEqual(1);
 
-    // 8. New session 3-level CascadeMenu (Harness -> Model -> Thinking Level)
+    // 8. New session centered canvas (.new + "在 <Project> 中开始") and 3-level CascadeMenu
     await page.locator("aside").getByRole("button", { name: "新建会话", exact: true }).click();
     await page.getByRole("button", { name: /Koto ·/ }).click();
+    const newTitle = page.locator("[data-new-session-title]");
+    await expect(newTitle).toBeVisible();
+    await expect(newTitle).toContainText("在");
+    await expect(newTitle).toContainText("Koto");
+    await expect(newTitle).toContainText("中开始");
+    const newComposer = page.locator("[data-composer]");
+    const newComposerBox = await newComposer.boundingBox();
+    if (!newComposerBox) throw Error("Missing new session composer");
+    // Vertically centered in the 800px canvas (not pinned to top)
+    expect(newComposerBox.y).toBeGreaterThan(220);
+    expect(newComposerBox.y).toBeLessThan(520);
     await page.getByRole("button", { name: "模型与思考深度", exact: true }).click();
     await page.getByRole("menuitemradio", { name: "Claude" }).hover();
     await page.getByRole("menuitemradio", { name: "Sonnet" }).hover();

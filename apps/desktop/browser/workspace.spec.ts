@@ -366,7 +366,8 @@ test("manages a session, opts into Worktree deletion separately and preserves br
   await page.getByRole("menuitemradio", { name: "Codex" }).hover();
   await page.getByRole("menuitemradio", { name: "标准" }).hover();
   await page.getByRole("menuitemradio", { name: "高" }).click();
-  await page.getByText("新建 Worktree", { exact: true }).click();
+  await page.locator("[data-workspace-trigger]").click();
+  await page.getByRole("menuitem", { name: "新建 Worktree" }).click();
   await page.getByLabel("分支名").fill("feature/x");
   await page.getByLabel("首条消息").fill("第一条");
   await expect
@@ -417,7 +418,8 @@ test("strategy saves leave other choices and send available", async ({ page }) =
   await page.goto("https://desktop.invalid/index.html");
   await page.getByLabel("继续会话").fill("保留这条消息");
   const mode = page.getByRole("combobox", { name: "执行权限" });
-  await expect(mode.locator("svg")).toHaveCount(1);
+  await expect(mode.locator("svg")).toHaveCount(2);
+  await expect(mode).not.toContainText("▼");
   await mode.click();
   await expect(page.getByRole("option").locator("svg").first()).toBeVisible();
   await expect(page.getByRole("option").filter({ has: page.locator("svg") })).toHaveCount(4);

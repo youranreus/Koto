@@ -3,6 +3,7 @@ import {
   CascadeMenu,
   type CascadeMenuItem,
   ChoiceGroup,
+  DropdownMenu,
   Icon,
   type IconName,
   Input,
@@ -40,12 +41,17 @@ function Choice({
       <Select.Root disabled={disabled} value={value} onValueChange={onChange}>
         <Select.Trigger aria-label={label} className={compact ? styles.composerTrigger : undefined}>
           <Select.Value placeholder="请选择" />
-          <Select.Icon />
+          <Select.Icon asChild>
+            <Icon name="chevron-down" size="xs" />
+          </Select.Icon>
         </Select.Trigger>
         <Select.Content>
           {items.map((item) => (
             <Select.Item key={item.id} value={item.id}>
-              {item.icon && <Icon name={item.icon} size="sm" />} {item.name}
+              <span className={styles.selectItemRow}>
+                {item.icon && <Icon name={item.icon} size="sm" />}
+                <span className={styles.triggerClip}>{item.name}</span>
+              </span>
             </Select.Item>
           ))}
         </Select.Content>
@@ -342,12 +348,16 @@ export function ModelCascadeSelector({
 }
 
 export function WorkspaceOptionsEditor({
+  compact = false,
+  cwd,
   draft,
   options,
   change,
   disabled,
   load,
 }: {
+  compact?: boolean;
+  cwd?: string | undefined;
   draft: Draft;
   options: LocalView["workspaceOptions"];
   change: (patch: Partial<Draft>) => void;
@@ -355,87 +365,196 @@ export function WorkspaceOptionsEditor({
   load: () => void;
 }) {
   const create = draft.createWorktree;
-  const value = create ? "new" : draft.worktreeId ? "existing" : "main";
+  if (!compact) {
+    const value = create ? "new" : draft.worktreeId ? "existing" : "main";
+    return (
+      <div className={styles.workspaceControls}>
+        <ChoiceGroup.Root
+          aria-label="工作目录"
+          disabled={disabled}
+          value={value}
+          onValueChange={(kind) => {
+            if (kind === "main") change({ worktreeId: undefined, createWorktree: undefined });
+            if (kind === "new")
+              change({ worktreeId: undefined, createWorktree: { createBranch: true } });
+            if (kind === "existing" && options?.worktrees[0])
+              change({ worktreeId: options.worktrees[0].id, createWorktree: undefined });
+          }}
+        >
+          <ChoiceGroup.Item value="main">主目录</ChoiceGroup.Item>
+          <ChoiceGroup.Item value="new">新建 Worktree</ChoiceGroup.Item>
+          {(draft.worktreeId || !!options?.worktrees.length) && (
+            <ChoiceGroup.Item value="existing">已有 Worktree</ChoiceGroup.Item>
+          )}
+        </ChoiceGroup.Root>
+        {!options && (
+          <Button size="sm" variant="quiet" disabled={disabled} onClick={load}>
+            读取分支和 Worktree
+          </Button>
+        )}
+        {draft.worktreeId && (
+          <Choice
+            label="已有 Worktree"
+            disabled={disabled}
+            value={draft.worktreeId}
+            items={
+              options?.worktrees.map((w) => ({ id: w.id, name: `${w.branch} · ${w.path}` })) ?? []
+            }
+            onChange={(worktreeId) => change({ worktreeId })}
+          />
+        )}
+        {create && (
+          <div className={styles.worktreeDetails}>
+            {options && !options.git && (
+              <p role="status">该项目不是 Git 仓库，无法创建 Worktree。请切换到主目录。</p>
+            )}
+            <ChoiceGroup.Root
+              aria-label="分支"
+              disabled={disabled}
+              value={create.createBranch === false ? "existing" : "new"}
+              onValueChange={(kind) =>
+                change({
+                  createWorktree: {
+                    createBranch: kind === "new",
+                    runSetupCommand: create.runSetupCommand,
+                  },
+                })
+              }
+            >
+              <ChoiceGroup.Item value="new">新建分支</ChoiceGroup.Item>
+              <ChoiceGroup.Item value="existing">已有分支</ChoiceGroup.Item>
+            </ChoiceGroup.Root>
+            {create.createBranch !== false && options?.branches.length ? (
+              <Choice
+                label="基准分支"
+                value={create.baseBranch ?? ""}
+                items={options.branches.map((id) => ({ id, name: id }))}
+                disabled={disabled}
+                onChange={(baseBranch) => change({ createWorktree: { ...create, baseBranch } })}
+              />
+            ) : null}
+            {create.createBranch === false && options?.branches.length ? (
+              <Choice
+                label="分支名"
+                value={create.branch ?? ""}
+                items={options.branches.map((id) => ({ id, name: id }))}
+                disabled={disabled}
+                onChange={(branch) => change({ createWorktree: { ...create, branch } })}
+              />
+            ) : (
+              <Input
+                aria-label="分支名"
+                disabled={disabled}
+                value={create.branch ?? ""}
+                placeholder={create.createBranch === false ? "分支名" : "留空自动命名"}
+                onChange={(e) =>
+                  change({
+                    createWorktree: {
+                      ...create,
+                      branch: e.currentTarget.value.trim() ? e.currentTarget.value : undefined,
+                    },
+                  })
+                }
+              />
+            )}
+            <label className={styles.checkboxLabel}>
+              <input
+                type="checkbox"
+                disabled={disabled}
+                checked={create.runSetupCommand !== false}
+                onChange={(e) =>
+                  change({
+                    createWorktree: { ...create, runSetupCommand: e.currentTarget.checked },
+                  })
+                }
+              />
+              运行项目初始化命令
+            </label>
+          </div>
+        )}
+      </div>
+    );
+  }
+  const selectedWorktree = draft.worktreeId
+    ? options?.worktrees.find((w) => w.id === draft.worktreeId)
+    : undefined;
+  const isWorktree = Boolean(create || draft.worktreeId);
+  const workspaceLabel = create
+    ? "新建 Worktree"
+    : draft.worktreeId
+      ? selectedWorktree?.branch
+        ? `Worktree · ${selectedWorktree.branch}`
+        : "已有 Worktree"
+      : "主工作区";
+  const activePath = selectedWorktree?.path ?? cwd ?? options?.path;
+  const defaultBranch = options?.branches[0];
+
   return (
-    <div className={styles.workspaceControls}>
-      <ChoiceGroup.Root
-        aria-label="工作目录"
-        disabled={disabled}
-        value={value}
-        onValueChange={(kind) => {
-          if (kind === "main") change({ worktreeId: undefined, createWorktree: undefined });
-          if (kind === "new")
-            change({ worktreeId: undefined, createWorktree: { createBranch: true } });
-          if (kind === "existing" && options?.worktrees[0])
-            change({ worktreeId: options.worktrees[0].id, createWorktree: undefined });
+    <>
+      <DropdownMenu.Root
+        onOpenChange={(open) => {
+          if (open && !options && !disabled) load();
         }}
       >
-        <ChoiceGroup.Item value="main">主目录</ChoiceGroup.Item>
-        <ChoiceGroup.Item value="new">新建 Worktree</ChoiceGroup.Item>
-        {(draft.worktreeId || !!options?.worktrees.length) && (
-          <ChoiceGroup.Item value="existing">已有 Worktree</ChoiceGroup.Item>
-        )}
-      </ChoiceGroup.Root>
-      {!options && (
-        <Button size="sm" variant="quiet" disabled={disabled} onClick={load}>
-          读取分支和 Worktree
-        </Button>
-      )}
-      {draft.worktreeId && (
-        <Choice
-          label="已有 Worktree"
-          disabled={disabled}
-          value={draft.worktreeId}
-          items={
-            options?.worktrees.map((w) => ({ id: w.id, name: `${w.branch} · ${w.path}` })) ?? []
-          }
-          onChange={(worktreeId) => change({ worktreeId })}
-        />
-      )}
-      {create && (
-        <div className={styles.worktreeDetails}>
-          {options && !options.git && (
-            <p role="status">该项目不是 Git 仓库，无法创建 Worktree。请切换到主目录。</p>
-          )}
-          <ChoiceGroup.Root
-            aria-label="分支"
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            className={styles.contextButton}
+            data-workspace-trigger=""
+            data-workspace-kind=""
+            aria-label="工作区"
+            title={activePath}
             disabled={disabled}
-            value={create.createBranch === false ? "existing" : "new"}
-            onValueChange={(kind) =>
-              change({
-                createWorktree: {
-                  createBranch: kind === "new",
-                  runSetupCommand: create.runSetupCommand,
-                },
-              })
+          >
+            <Icon name={isWorktree ? "git-fork" : "folder"} size="xs" />
+            <span className={styles.contextClip}>{workspaceLabel}</span>
+            <Icon name="chevron-down" size="xs" />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content side="top" align="start">
+          <DropdownMenu.Item
+            onSelect={() => change({ worktreeId: undefined, createWorktree: undefined })}
+          >
+            <Icon name="folder" size="sm" />
+            <span>主工作区</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            onSelect={() =>
+              change({ worktreeId: undefined, createWorktree: { createBranch: true } })
             }
           >
-            <ChoiceGroup.Item value="new">新建分支</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="existing">已有分支</ChoiceGroup.Item>
-          </ChoiceGroup.Root>
-          {create.createBranch !== false && options?.branches.length ? (
-            <Choice
-              label="基准分支"
-              value={create.baseBranch ?? ""}
-              items={options.branches.map((id) => ({ id, name: id }))}
-              disabled={disabled}
-              onChange={(baseBranch) => change({ createWorktree: { ...create, baseBranch } })}
-            />
+            <Icon name="git-fork" size="sm" />
+            <span>新建 Worktree</span>
+          </DropdownMenu.Item>
+          {options?.worktrees.length ? (
+            <>
+              <DropdownMenu.Separator />
+              {options.worktrees.map((w) => (
+                <DropdownMenu.Item
+                  key={w.id}
+                  title={w.path}
+                  onSelect={() => change({ worktreeId: w.id, createWorktree: undefined })}
+                >
+                  <Icon name="git-fork" size="sm" />
+                  <span>{w.branch || w.path}</span>
+                </DropdownMenu.Item>
+              ))}
+            </>
           ) : null}
-          {create.createBranch === false && options?.branches.length ? (
-            <Choice
-              label="分支名"
-              value={create.branch ?? ""}
-              items={options.branches.map((id) => ({ id, name: id }))}
-              disabled={disabled}
-              onChange={(branch) => change({ createWorktree: { ...create, branch } })}
-            />
-          ) : (
-            <Input
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+
+      {create ? (
+        <>
+          <span className={styles.contextBranchEdit}>
+            <Icon name="git-branch" size="xs" />
+            <input
+              type="text"
+              className={styles.contextBranchInput}
               aria-label="分支名"
               disabled={disabled}
               value={create.branch ?? ""}
-              placeholder={create.createBranch === false ? "分支名" : "留空自动命名"}
+              placeholder={create.createBranch === false ? "分支名" : "自动命名分支"}
               onChange={(e) =>
                 change({
                   createWorktree: {
@@ -445,22 +564,111 @@ export function WorkspaceOptionsEditor({
                 })
               }
             />
+          </span>
+          <DropdownMenu.Root
+            onOpenChange={(open) => {
+              if (open && !options && !disabled) load();
+            }}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                className={styles.contextButton}
+                aria-label="分支选项"
+                disabled={disabled}
+              >
+                <span className={styles.contextClip}>
+                  {create.createBranch === false
+                    ? "已有分支"
+                    : create.baseBranch
+                      ? `基于 ${create.baseBranch}`
+                      : "新建分支"}
+                </span>
+                <Icon name="chevron-down" size="xs" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content side="top" align="start">
+              <DropdownMenu.Item
+                onSelect={() =>
+                  change({
+                    createWorktree: {
+                      ...create,
+                      createBranch: true,
+                    },
+                  })
+                }
+              >
+                <span>新建分支</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                onSelect={() =>
+                  change({
+                    createWorktree: {
+                      ...create,
+                      createBranch: false,
+                      baseBranch: undefined,
+                    },
+                  })
+                }
+              >
+                <span>已有分支</span>
+              </DropdownMenu.Item>
+              {options?.branches.length ? (
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Label>
+                    {create.createBranch === false ? "选择已有分支" : "基准分支"}
+                  </DropdownMenu.Label>
+                  {options.branches.map((branch) => (
+                    <DropdownMenu.Item
+                      key={branch}
+                      onSelect={() =>
+                        change({
+                          createWorktree:
+                            create.createBranch === false
+                              ? { ...create, branch }
+                              : { ...create, baseBranch: branch },
+                        })
+                      }
+                    >
+                      <Icon name="git-branch" size="sm" />
+                      <span>{branch}</span>
+                    </DropdownMenu.Item>
+                  ))}
+                </>
+              ) : null}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                onSelect={() =>
+                  change({
+                    createWorktree: {
+                      ...create,
+                      runSetupCommand: create.runSetupCommand === false,
+                    },
+                  })
+                }
+              >
+                <span>{create.runSetupCommand !== false ? "✓ " : ""}运行项目初始化命令</span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+          {options && !options.git && (
+            <span role="status" className={styles.contextHint}>
+              该项目不是 Git 仓库，无法创建 Worktree
+            </span>
           )}
-          <label className={styles.checkboxLabel}>
-            <input
-              type="checkbox"
-              disabled={disabled}
-              checked={create.runSetupCommand !== false}
-              onChange={(e) =>
-                change({
-                  createWorktree: { ...create, runSetupCommand: e.currentTarget.checked },
-                })
-              }
-            />
-            运行项目初始化命令
-          </label>
-        </div>
-      )}
-    </div>
+        </>
+      ) : selectedWorktree?.branch ? (
+        <span className={styles.contextItem} data-session-branch="">
+          <Icon name="git-branch" size="xs" />
+          <span className={styles.contextClip}>{selectedWorktree.branch}</span>
+        </span>
+      ) : defaultBranch ? (
+        <span className={styles.contextItem} data-session-branch="">
+          <Icon name="git-branch" size="xs" />
+          <span className={styles.contextClip}>{defaultBranch}</span>
+        </span>
+      ) : null}
+    </>
   );
 }

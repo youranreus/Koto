@@ -2,6 +2,7 @@ import {
   Button,
   ChoiceGroup,
   ComposerEditor,
+  DropdownMenu,
   FileIcon,
   Icon,
   Transcript as ReadingLane,
@@ -185,7 +186,7 @@ export function Onboarding(props: OnboardingProps) {
     project && (view.pending || view.failed || (sessionId && props.onPrompt)),
   );
   const editor = project && (
-    <div className={styles.composerWrap}>
+    <div className={styles.compose}>
       {view.failed && !view.pending && (
         <Failure key={view.failed.id} {...props} failed={view.failed} projectId={project.id} />
       )}
@@ -283,30 +284,70 @@ export function Onboarding(props: OnboardingProps) {
           <Transcript {...props} skillNames={skillNames} hasComposer={showEditor} />
           {showEditor && editor}
           {view.session && !showEditor && (
-            <div className={styles.contextBar} data-context-bar="">
-              <SessionContextMeta session={view.session} />
+            <div className={styles.compose}>
+              <div className={styles.context} data-context-bar="">
+                <SessionContextMeta session={view.session} />
+              </div>
             </div>
           )}
         </>
-      ) : !view.connected && project ? (
-        <div className={styles.newSessionWrap}>{editor}</div>
+      ) : project ? (
+        <div className={styles.newSession} data-new-session="">
+          <div className={styles.newTitle} data-new-session-title="">
+            <span>在</span>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  className={styles.newTitleProject}
+                  aria-label="切换项目"
+                  title={project.path}
+                  disabled={busy && !view.pending}
+                >
+                  <span>{project.name}</span>
+                  <Icon name="chevron-down" size="sm" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="center">
+                {view.projects.map((item) => (
+                  <DropdownMenu.Item
+                    key={item.id}
+                    title={item.path}
+                    onSelect={() => props.onSelectProject(item.id)}
+                  >
+                    <Icon name="folder" size="sm" />
+                    <span>{item.name}</span>
+                  </DropdownMenu.Item>
+                ))}
+                {!view.remote && (
+                  <>
+                    <DropdownMenu.Separator />
+                    <DropdownMenu.Item onSelect={props.onAddProject}>
+                      <Icon name="folder-plus" size="sm" />
+                      <span>添加项目文件夹</span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+            <span>中开始</span>
+          </div>
+          {editor}
+        </div>
       ) : (
         view.connected && (
-          <div className={styles.newSessionWrap}>
-            {(!project || props.status !== undefined) && (
-              <div className={styles.projectPicker}>
-                <h2>选择项目</h2>
-                {projects}
-                {view.remote ? (
-                  view.projects.length === 0 && <p>该设备上还没有项目</p>
-                ) : (
-                  <Button onClick={props.onAddProject} disabled={busy}>
-                    添加项目文件夹
-                  </Button>
-                )}
-              </div>
-            )}
-            {project && editor}
+          <div className={styles.newSession}>
+            <div className={styles.projectPicker}>
+              <h2>选择项目</h2>
+              {projects}
+              {view.remote ? (
+                view.projects.length === 0 && <p>该设备上还没有项目</p>
+              ) : (
+                <Button onClick={props.onAddProject} disabled={busy}>
+                  添加项目文件夹
+                </Button>
+              )}
+            </div>
           </div>
         )
       )}
@@ -502,29 +543,57 @@ function Composer({
   const optionsDisabled = editingDisabled || !!view.failed?.created;
   const changeOptions = (patch: Partial<Draft>) =>
     update({ ...draft, runtimeMode: draft.runtimeMode ?? "approval-required", ...patch });
+  const running = Boolean(view.turnActive || view.stopTarget);
+  const placeholder = !sessionId
+    ? "输入首条指令，Enter 发送…"
+    : running
+      ? "回合执行中，输入消息将原地纠偏当前回合…"
+      : "继续输入指令…";
   return (
     <>
+      {!view.connected && (
+        <div className={styles.offlineNotice}>
+          <span>{view.remote ? "远程设备已断开" : "当前离线"}，可继续编辑草稿</span>
+          <span className={styles.spacer} />
+          <button type="button" className={styles.offlineLink} onClick={onConnect} disabled={busy}>
+            重新连接
+          </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              className={styles.offlineLink}
+              onClick={onOpenSettings}
+              disabled={busy}
+            >
+              连接设置
+            </button>
+          )}
+        </div>
+      )}
       <div
-        className={styles.composer}
+        className={styles.editor}
         data-composer=""
         data-target-key={view.targetKey}
         data-project-id={projectId}
         data-session-id={sessionId}
       >
         {invalidReference ? (
-          <p role="alert">引用与当前会话不匹配，请重新打开会话。</p>
+          <p role="alert" className={styles.error}>
+            引用与当前会话不匹配，请重新打开会话。
+          </p>
         ) : (
           sessionId &&
           references.length > 0 && (
-            <ul className={styles.pastes} aria-label="引用">
+            <ul className={styles.chips} aria-label="引用">
               {references.map((ref) => (
-                <li key={ref.seq}>
-                  <span className={styles.quote}>{ref.text}</span>
-                  <Button
-                    variant="quiet"
-                    size="sm"
+                <li key={ref.seq} className={styles.chip}>
+                  <span className={styles.chipText}>{ref.text}</span>
+                  <button
+                    type="button"
+                    className={styles.chipRemove}
                     disabled={busy}
                     aria-label="移除引用"
+                    title="移除引用"
                     onClick={() =>
                       onComposerAction?.({
                         kind: "removeReference",
@@ -534,25 +603,27 @@ function Composer({
                       })
                     }
                   >
-                    移除
-                  </Button>
+                    <Icon name="x" size="xs" />
+                    <span className={styles.srOnly}>移除</span>
+                  </button>
                 </li>
               ))}
             </ul>
           )
         )}
         {count > 0 && (
-          <ul className={styles.pastes} aria-label="附件">
+          <ul className={styles.chips} aria-label="附件">
             {files.map((file) => (
-              <li key={file.id}>
-                <span>
+              <li key={file.id} className={styles.chip}>
+                <span className={styles.chipText}>
                   <bdi>{file.filename}</bdi> · {Math.ceil(file.sizeBytes / 1024)} KiB
                 </span>
-                <Button
-                  variant="quiet"
-                  size="sm"
+                <button
+                  type="button"
+                  className={styles.chipRemove}
                   disabled={busy}
                   aria-label={`移除${file.filename}`}
+                  title={`移除${file.filename}`}
                   onClick={() => {
                     setPasteError("");
                     onComposerAction?.({
@@ -562,29 +633,32 @@ function Composer({
                     });
                   }}
                 >
-                  移除
-                </Button>
+                  <Icon name="x" size="xs" />
+                  <span className={styles.srOnly}>移除</span>
+                </button>
               </li>
             ))}
             {pastedTexts.map((text, index) => {
               const filename = `粘贴的文本-${index + 1}.txt`;
               return (
-                <li key={filename}>
-                  <span>
+                <li key={filename} className={styles.chip}>
+                  <span className={styles.chipText}>
                     {filename} · {text.slice(0, 18)}…
                   </span>
-                  <Button
-                    variant="quiet"
-                    size="sm"
+                  <button
+                    type="button"
+                    className={styles.chipRemove}
                     disabled={editingDisabled}
                     aria-label={`移除${filename}`}
+                    title={`移除${filename}`}
                     onClick={() => {
                       update({ ...draft, pastedTexts: pastedTexts.filter((_, i) => i !== index) });
                       setPasteError("");
                     }}
                   >
-                    移除
-                  </Button>
+                    <Icon name="x" size="xs" />
+                    <span className={styles.srOnly}>移除</span>
+                  </button>
                 </li>
               );
             })}
@@ -618,7 +692,7 @@ function Composer({
               ...(harnessId ? { harnessId } : {}),
             });
           }}
-          placeholder={sessionId ? "输入消息…" : "希望在这个项目里完成什么？"}
+          placeholder={placeholder}
           disabled={editingDisabled}
           value={draft.prompt}
           onChange={(prompt) => update({ ...draft, prompt })}
@@ -647,132 +721,127 @@ function Composer({
           }}
           onSubmit={submit}
         />
-        {blocked && <p role="status">请先处理上次发送的消息，再发送新草稿。</p>}
+        {blocked && (
+          <p role="status" className={styles.blockedHint}>
+            请先处理上次发送的消息，再发送新草稿。
+          </p>
+        )}
         <div className={styles.controls}>
-          <div className={styles.controlsLeft}>
-            {onComposerAction && (
-              <>
-                <Button
-                  variant="quiet"
-                  size="sm"
+          {onComposerAction && (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
                   className={styles.iconAction}
-                  title="选择文件"
+                  data-attach-button=""
+                  aria-label="添加附件"
+                  title="添加附件"
                   disabled={busy || count >= maxPastes}
-                  onClick={() => onComposerAction({ kind: "attachFile", ...target })}
+                >
+                  <Icon name="plus" size="base" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content side="top" align="start">
+                <DropdownMenu.Item
+                  onSelect={() => onComposerAction({ kind: "attachFile", ...target })}
                 >
                   <Icon name="paperclip" size="sm" />
-                  <span className={styles.srOnly}>选择文件</span>
-                </Button>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  className={styles.iconAction}
-                  title="粘贴附件"
-                  data-paste-attachment=""
-                  disabled={busy || count >= maxPastes}
-                  onClick={() => onComposerAction({ kind: "pasteAttachment", ...target })}
+                  <span>添加文件…</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => onComposerAction({ kind: "pasteAttachment", ...target })}
                 >
                   <Icon name="clipboard-paste" size="sm" />
-                  <span className={styles.srOnly}>粘贴附件</span>
-                </Button>
-              </>
-            )}
-            {onSessionAction && view.connected && (
-              <RuntimeModeSelect
-                view={view}
-                draft={draft}
-                projectId={projectId}
-                sessionId={sessionId}
-                disabled={optionsDisabled}
-                update={update}
-                act={onSessionAction}
-              />
-            )}
-          </div>
-          <div className={styles.controlsRight}>
-            {view.connected && (
-              <ModelCascadeSelector
-                view={view}
-                draft={draft}
-                projectId={projectId}
-                sessionId={sessionId}
-                disabled={optionsDisabled}
-                update={update}
-                act={onSessionAction}
-              />
-            )}
-            {view.stopTarget && (
-              <button
-                type="button"
-                className={styles.stopButton}
-                data-stop-button=""
-                title="中断当前回合"
-                disabled={busy || !view.connected || view.detail !== "ready" || !onStop}
-                onClick={() => {
-                  if (view.stopTarget) onStop?.(view.stopTarget);
-                }}
-              >
-                <Icon name="stop" size="xs" />
-                <span className={styles.srOnly}>停止</span>
-              </button>
-            )}
+                  <span>粘贴剪贴板图片</span>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          )}
+          {onSessionAction && view.connected && (
+            <RuntimeModeSelect
+              view={view}
+              draft={draft}
+              projectId={projectId}
+              sessionId={sessionId}
+              disabled={optionsDisabled}
+              update={update}
+              act={onSessionAction}
+            />
+          )}
+          <span className={styles.spacer} />
+          {view.connected && (
+            <ModelCascadeSelector
+              view={view}
+              draft={draft}
+              projectId={projectId}
+              sessionId={sessionId}
+              disabled={optionsDisabled}
+              update={update}
+              act={onSessionAction}
+            />
+          )}
+          {view.stopTarget && (
             <button
               type="button"
-              className={styles.sendButton}
-              data-send-button=""
-              title="发送（Enter）"
-              disabled={!ready}
-              onClick={submit}
+              className={styles.stopButton}
+              data-stop-button=""
+              title="中断当前回合"
+              disabled={busy || !view.connected || view.detail !== "ready" || !onStop}
+              onClick={() => {
+                if (view.stopTarget) onStop?.(view.stopTarget);
+              }}
             >
-              <Icon name="arrow-up" size="sm" />
-              <span className={styles.srOnly}>发送</span>
+              <Icon name="stop" size="xs" />
+              <span className={styles.srOnly}>停止</span>
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            className={styles.sendButton}
+            data-send-button=""
+            title="发送（Enter）"
+            disabled={!ready}
+            onClick={submit}
+          >
+            <Icon name="arrow-up" size="base" />
+            <span className={styles.srOnly}>发送</span>
+          </button>
         </div>
       </div>
-      <div className={styles.contextBar} data-context-bar="">
+      <div className={styles.context} data-context-bar="">
         {!sessionId ? (
           <>
-            {onSessionAction && view.connected && (
+            {onSessionAction && view.connected ? (
               <WorkspaceOptionsEditor
+                compact
+                cwd={project.path}
                 draft={draft}
                 options={view.workspaceOptions}
                 change={changeOptions}
                 disabled={optionsDisabled}
                 load={() => onSessionAction({ kind: "workspaceOptions", projectId })}
               />
+            ) : (
+              <span className={styles.contextItem} data-workspace-kind="" title={project.path}>
+                <Icon name="folder" size="xs" />
+                <span className={styles.contextClip}>主工作区</span>
+              </span>
             )}
-            <span className={styles.contextItem}>
-              <Icon name="folder" size="xs" />
-              <bdi>{project.path}</bdi>
-            </span>
+            <span className={styles.spacer} />
             {view.connected && view.harnesses.length === 0 && (
-              <span className={styles.contextHint}>没有可用的智能体，请先安装并登录。</span>
+              <small className={styles.contextHint}>没有可用的智能体，请先安装并登录</small>
             )}
           </>
         ) : (
           <>
             {view.session && <SessionContextMeta session={view.session} />}
-            {view.strategy?.settled && (
-              <span className={styles.contextHint}>会话已完成，发送消息后将重新打开。</span>
-            )}
-            {(view.turnActive || view.stopTarget) && (
-              <span className={styles.contextStatus}>执行中</span>
-            )}
+            <span className={styles.spacer} />
+            {running ? (
+              <small className={styles.contextStatus}>执行中</small>
+            ) : view.strategy?.settled ? (
+              <small className={styles.contextHint}>已完成</small>
+            ) : null}
           </>
-        )}
-        {!view.connected && (
-          <div className={styles.contextOffline}>
-            <span>{view.remote ? "远程设备已断开" : "当前离线"}，可继续编辑草稿</span>
-            <Button size="sm" variant="quiet" onClick={onConnect} disabled={busy}>
-              重新连接
-            </Button>
-            {onOpenSettings && (
-              <Button size="sm" variant="quiet" onClick={onOpenSettings} disabled={busy}>
-                连接设置
-              </Button>
-            )}
-          </div>
         )}
       </div>
     </>
@@ -782,19 +851,16 @@ function Composer({
 function SessionContextMeta({ session }: { session: NonNullable<LocalView["session"]> }) {
   return (
     <>
-      <span className={styles.contextItem} data-workspace-kind="">
-        {session.worktreeId ? "Worktree" : "主目录"}
+      <span className={styles.contextItem} data-workspace-kind="" title={session.cwd}>
+        <Icon name={session.worktreeId ? "git-fork" : "folder"} size="xs" />
+        <span className={styles.contextClip}>{session.worktreeId ? "Worktree" : "主工作区"}</span>
       </span>
       {session.branch && (
         <span className={styles.contextItem} data-session-branch="">
           <Icon name="git-branch" size="xs" />
-          <bdi>{session.branch}</bdi>
+          <span className={styles.contextClip}>{session.branch}</span>
         </span>
       )}
-      <span className={styles.contextItem}>
-        <Icon name="folder" size="xs" />
-        <bdi>{session.cwd}</bdi>
-      </span>
     </>
   );
 }
