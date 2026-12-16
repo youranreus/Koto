@@ -187,9 +187,10 @@ body {
 
 .cardHeader {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--koto-spacing-sm);
+  gap: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  flex-wrap: wrap;
 }
 
 .cardTitle {
@@ -198,11 +199,13 @@ body {
   gap: var(--koto-spacing-xs);
   font-weight: 600;
   color: var(--koto-text-primary);
+  white-space: nowrap;
 }
 
 .cardPath {
   font: var(--koto-font-size-xs) / var(--koto-line-height-xs) var(--koto-font-mono);
   color: var(--koto-text-tertiary);
+  white-space: nowrap;
 }
 
 .cardDesc {
@@ -213,6 +216,7 @@ body {
 
 .cardLinks {
   display: flex;
+  align-items: center;
   gap: var(--koto-spacing-sm);
   flex-wrap: wrap;
   margin-top: auto;

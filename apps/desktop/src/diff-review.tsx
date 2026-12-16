@@ -160,6 +160,26 @@ function point(event: PointerEvent) {
 type Match = { file: FileDiffMetadata; query: string; result: Line };
 type Search = (file: FileDiffMetadata, query: string) => void;
 
+function readDocumentTheme(): "light" | "dark" | "system" {
+  const attr = document.documentElement.dataset.theme;
+  return attr === "dark" || attr === "light" ? attr : "system";
+}
+
+function useDocumentTheme() {
+  const [themeType, setThemeType] = useState<"light" | "dark" | "system">(readDocumentTheme);
+  useEffect(() => {
+    const sync = () => setThemeType(readDocumentTheme());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  return themeType;
+}
+
 function PatchBody({
   match,
   search,
@@ -248,9 +268,12 @@ function PatchBody({
     },
   );
 
+  const themeType = useDocumentTheme();
+
   const options = useMemo(
     () => ({
       diffStyle: split ? ("split" as const) : ("unified" as const),
+      themeType,
       disableFileHeader: true,
       enableLineSelection: true,
       diffIndicators: "bars" as const,
@@ -287,7 +310,7 @@ function PatchBody({
         handleLineSelectionEnd(range);
       },
     }),
-    [split, registerInstance],
+    [split, registerInstance, themeType],
   );
 
   const quotePath =
