@@ -10,6 +10,11 @@ import type { FileRequest } from "../src/file-access.ts";
 import type { SystemIntent } from "../src/system-types.ts";
 import type { TerminalRequest } from "../src/terminal-access.ts";
 import {
+  type ElectronDiagnosticsReport,
+  RedactedDevLogger,
+  redactSensitiveText,
+} from "./dev-diagnostics.ts";
+import {
   devChannels,
   isAllowedDevRequest,
   isLoopbackDevUrl,
@@ -54,18 +59,21 @@ const controller = createMockScenarioController({
   autoReplayTerminal: false,
 });
 const mockBridge = controller.bridge;
+const mockLogger = new RedactedDevLogger();
+const mockIpcStats = {
+  totalCalls: 0,
+  errorCount: 0,
+  lastError: null as string | null,
+};
+let lastMockView: import("../src/access.ts").View | undefined;
 let mainWindow: BrowserWindow | undefined;
 let holdRequest: ClientRequest | undefined;
 let closing = false;
 
-function postState(windows: number) {
+function postJson(path: string, body: unknown) {
   if (closing) return;
-  const payload = JSON.stringify({
-    id: instanceId,
-    mode: "desktop:mock",
-    windows,
-  });
-  const target = new URL("/__koto_dev/electron/state", serverUrl);
+  const payload = JSON.stringify(body);
+  const target = new URL(path, serverUrl);
   const req = http.request(
     {
       hostname: target.hostname,
@@ -83,6 +91,81 @@ function postState(windows: number) {
   );
   req.on("error", () => {});
   req.end(payload);
+}
+
+function pushMockDiagnostics() {
+  const view = lastMockView;
+  const state = controller.getState();
+  const report: ElectronDiagnosticsReport = {
+    mode: "desktop:mock",
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron ?? null,
+    machineVersion: null,
+    window: {
+      connected: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      count: mainWindow && !mainWindow.isDestroyed() ? 1 : 0,
+      windows: mainWindow && !mainWindow.isDestroyed() ? 1 : 0,
+      url: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : appUrl,
+      sandbox: true,
+      contextIsolation: true,
+    },
+    ipc: {
+      channels: Object.values(devChannels),
+      totalCalls: mockIpcStats.totalCalls,
+      errorCount: mockIpcStats.errorCount,
+      lastError: mockIpcStats.lastError,
+      originChecked: true,
+    },
+    machine: {
+      instance: `mock:${state.scenarioId}`,
+      harnessMode: "mock",
+      discoveryHome: null,
+      desktopDataDir: isolatedProfile,
+      workspaceDir: null,
+      logsDir: null,
+      connected: false,
+      fallbackBlocked: true,
+      machineId: view?.machineId ?? null,
+      epochId: null,
+      pid: null,
+      managedBy: "mock",
+      lastError: null,
+    },
+    hub: {
+      status: view?.hubStatus ?? "unpaired",
+      required: false,
+      note: "当前为离线模拟模式，无须启动真实 Machine 或 Hub",
+    },
+    sessionSync: {
+      projectCount: view?.projects.length ?? 0,
+      sessionCount: view?.directory?.items.length ?? 0,
+      activeProjectId: view?.projectId ?? null,
+      activeSessionId: view?.sessionId ?? null,
+      detail: view?.detail ?? null,
+      revision: view?.revision ?? 0,
+      pendingRequests: view?.requests?.length ?? 0,
+      turnActive: Boolean(view?.turnActive),
+    },
+    harnesses: (view?.harnesses ?? []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      available: !item.unavailable,
+      unavailableReason: item.unavailable ?? null,
+      modelCount: item.models.length,
+      models: item.models.map((m) => m.id),
+    })),
+    logs: mockLogger.list(),
+  };
+  postJson("/__koto_dev/electron/diagnostics", { id: instanceId, report });
+}
+
+function postState(windows: number) {
+  postJson("/__koto_dev/electron/state", {
+    id: instanceId,
+    mode: "desktop:mock",
+    windows,
+  });
+  pushMockDiagnostics();
 }
 
 function handleNavigateCommand(rawUrl: string) {
@@ -183,13 +266,38 @@ function sendToWindow(channel: string, payload: unknown) {
 }
 
 function registerDevIpc() {
-  mockBridge.listen((view) => sendToWindow(devChannels.updates, view));
+  mockBridge.listen((view) => {
+    lastMockView = view;
+    sendToWindow(devChannels.updates, view);
+    pushMockDiagnostics();
+  });
   mockBridge.onTerminal?.((frame) => sendToWindow(devChannels.terminalData, frame));
-  controller.subscribeState((state) => sendToWindow(devChannels.scenarioState, state));
+  controller.subscribeState((state) => {
+    mockLogger.log(
+      "info",
+      "main",
+      `模拟场景更新：${state.scenarioId}（第 ${state.generation} 轮）`,
+    );
+    sendToWindow(devChannels.scenarioState, state);
+    pushMockDiagnostics();
+  });
 
   ipcMain.handle(devChannels.local, async (event, intent: Intent) => {
-    assertTrusted(event);
-    return mockBridge.local(intent);
+    mockIpcStats.totalCalls += 1;
+    try {
+      assertTrusted(event);
+      const next = await mockBridge.local(intent);
+      lastMockView = next;
+      pushMockDiagnostics();
+      return next;
+    } catch (error) {
+      mockIpcStats.errorCount += 1;
+      mockIpcStats.lastError = redactSensitiveText(
+        error instanceof Error ? error.message : String(error),
+      );
+      pushMockDiagnostics();
+      throw error;
+    }
   });
 
   ipcMain.handle(devChannels.status, async (event) => {

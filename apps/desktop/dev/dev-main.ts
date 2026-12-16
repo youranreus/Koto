@@ -1,0 +1,831 @@
+import { randomUUID } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
+import http, { type ClientRequest } from "node:http";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { connectHub, enrollHub } from "@koto/client-core";
+import type { DaemonDiscoveryInfo } from "@koto/protocol";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  protocol,
+  safeStorage,
+  screen,
+  session,
+} from "electron";
+import {
+  completionChannel,
+  dropChannel,
+  localChannel,
+  parseCompletion,
+  parseIntent,
+  projectChannel,
+  StatusDenied,
+  statusChannel,
+  updatesChannel,
+  type View,
+} from "../src/access.ts";
+import { pastedAttachment } from "../src/attachment-input.ts";
+import { diffChannel, parseDiffRequest } from "../src/diff-access.ts";
+import { fileChannel, parseFileRequest } from "../src/file-access.ts";
+import { readNativeStatus } from "../src/native.ts";
+import { previewUrl } from "../src/preview-store.ts";
+import { DesktopProfile } from "../src/profile.ts";
+import { parseSettings, settingsChannel } from "../src/settings-access.ts";
+import { parseSystemIntent, systemChannel, systemEvent } from "../src/system-access.ts";
+import { macTools } from "../src/system-macos.ts";
+import { desktopMenu } from "../src/system-menu.ts";
+import { SystemRouter } from "../src/system-routing.ts";
+import type { SystemEvent } from "../src/system-types.ts";
+import { windowState } from "../src/system-window.ts";
+import {
+  parseTerminal,
+  terminalChannel,
+  terminalConsumed,
+  terminalData,
+} from "../src/terminal-access.ts";
+import { TerminalOutput } from "../src/terminal-output.ts";
+import { DesktopWorkspace } from "../src/workspace.ts";
+import {
+  type ElectronDiagnosticsReport,
+  RedactedDevLogger,
+  redactSensitiveText,
+} from "./dev-diagnostics.ts";
+import {
+  connectDevMachine,
+  prepareDevInstanceDirectories,
+  resolveDevInstanceConfig,
+} from "./dev-instance.ts";
+import {
+  type DevRuntimeMeta,
+  devChannels,
+  isAllowedDevRequest,
+  isLoopbackDevUrl,
+  isTrustedDevRequest,
+} from "./dev-ipc.ts";
+
+const serverUrl = process.env.KOTO_DEV_SERVER_URL ?? "";
+const appUrl = process.env.KOTO_DEV_APP_URL ?? `${serverUrl}/app`;
+const headless = process.env.KOTO_DEV_ELECTRON_HEADLESS === "1";
+const autoPickWorkspace = process.env.KOTO_DEV_AUTO_PICK_WORKSPACE === "1";
+
+if (!isLoopbackDevUrl(serverUrl) || !isLoopbackDevUrl(appUrl)) {
+  console.error("[koto:dev] 无效的本地开发地址，已拒绝启动 Electron 独立联调窗口。");
+  process.exit(1);
+}
+
+// Unified startup selection of dev config, discovery target, persistent userData, workspace, and logs.
+const devConfig = resolveDevInstanceConfig({}, process.env);
+prepareDevInstanceDirectories(devConfig);
+
+app.setPath("userData", devConfig.desktopUserDataDir);
+app.setPath("sessionData", devConfig.desktopUserDataDir);
+app.enableSandbox();
+if (headless) {
+  app.commandLine.appendSwitch("use-mock-keychain");
+  app.dock?.hide();
+}
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "koto-preview",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
+
+const devOrigin = new URL(serverUrl).origin;
+const instanceId = `electron-dev-${devConfig.instance}-${process.pid}-${randomUUID().slice(0, 8)}`;
+const logger = new RedactedDevLogger(join(devConfig.logsDir, "desktop-main.log"));
+logger.log(
+  "info",
+  "main",
+  `启动 desktop:dev（实例：${devConfig.instance}，智能体模式：${devConfig.harnessMode}，发现目录：${devConfig.discoveryHome}）`,
+);
+
+let mainWindow: BrowserWindow | undefined;
+let holdRequest: ClientRequest | undefined;
+let closing = false;
+let panels = 0;
+let workspace: DesktopWorkspace | undefined;
+let lastDiscovery: DaemonDiscoveryInfo | undefined;
+let lastMachineError: string | null = null;
+let lastView: View | undefined;
+
+const terminalOutput = new TerminalOutput();
+const ipcChannels = [
+  localChannel,
+  dropChannel,
+  statusChannel,
+  projectChannel,
+  fileChannel,
+  diffChannel,
+  completionChannel,
+  settingsChannel,
+  systemChannel,
+  terminalChannel,
+  devChannels.runtimeInfo,
+] as const;
+
+const ipcStats = {
+  totalCalls: 0,
+  errorCount: 0,
+  lastError: null as string | null,
+};
+
+function recordIpcCall<T>(channel: string, fn: () => Promise<T> | T): Promise<T> {
+  ipcStats.totalCalls += 1;
+  return Promise.resolve()
+    .then(fn)
+    .catch((error: unknown) => {
+      ipcStats.errorCount += 1;
+      const message = error instanceof Error ? error.message : String(error);
+      ipcStats.lastError = redactSensitiveText(`${channel}: ${message}`);
+      logger.log("warn", "ipc", `IPC 调用异常 ${channel}: ${message}`);
+      scheduleDiagnosticsPush();
+      throw error;
+    });
+}
+
+function assertTrusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
+  if (!isTrustedDevRequest(mainWindow?.webContents, event, devOrigin)) {
+    throw new StatusDenied("拒绝访问");
+  }
+}
+
+function canAcceptAction(): boolean {
+  if (panels > 0) return false;
+  if (headless) return Boolean(mainWindow && !mainWindow.isDestroyed());
+  return Boolean(mainWindow?.isFocused());
+}
+
+const systemDir = join(devConfig.desktopUserDataDir, "system");
+const placement = windowState(systemDir);
+
+function sendSystem(event: SystemEvent) {
+  const content = mainWindow?.webContents;
+  if (content && !content.isDestroyed() && !content.isCrashed()) {
+    content.send(systemEvent, event);
+  }
+}
+
+const routes = new SystemRouter(present, sendSystem, async (link) => {
+  const view = await activeWorkspace().pair(link);
+  publish(view);
+});
+const menu = desktopMenu(systemDir, routes, present);
+const tools = macTools(
+  systemDir,
+  () => mainWindow,
+  () => workspace?.currentView(),
+  async (intent) => {
+    if (!workspace || !canAcceptAction()) throw new StatusDenied();
+    await workspace.authorizeFile(intent);
+    if (!canAcceptAction()) throw new StatusDenied();
+  },
+);
+
+function panelState() {
+  const open = panels > 0;
+  routes.block(open);
+  menu.sync();
+  sendSystem({ kind: "panel", open });
+}
+
+async function choose(window: BrowserWindow, options: Electron.OpenDialogOptions) {
+  panels++;
+  panelState();
+  try {
+    return await dialog.showOpenDialog(window, options);
+  } finally {
+    panels--;
+    panelState();
+  }
+}
+
+function buildDiagnosticsReport(): ElectronDiagnosticsReport {
+  const view = lastView ?? workspace?.currentView();
+  const totalSessions = view?.directory?.items.length ?? 0;
+
+  return {
+    mode: "desktop:dev",
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron ?? null,
+    machineVersion: lastDiscovery?.version ?? null,
+    window: {
+      connected: Boolean(mainWindow && !mainWindow.isDestroyed()),
+      count: mainWindow && !mainWindow.isDestroyed() ? 1 : 0,
+      windows: mainWindow && !mainWindow.isDestroyed() ? 1 : 0,
+      url: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : appUrl,
+      sandbox: true,
+      contextIsolation: true,
+    },
+    ipc: {
+      channels: ipcChannels,
+      totalCalls: ipcStats.totalCalls,
+      errorCount: ipcStats.errorCount,
+      lastError: ipcStats.lastError,
+      originChecked: true,
+    },
+    machine: {
+      instance: devConfig.instance,
+      harnessMode: devConfig.harnessMode,
+      discoveryHome: devConfig.discoveryHome,
+      desktopDataDir: devConfig.desktopUserDataDir,
+      workspaceDir: devConfig.workspaceDir,
+      logsDir: devConfig.logsDir,
+      connected: Boolean(view?.connected),
+      fallbackBlocked: true,
+      machineId: view?.machineId ?? lastDiscovery?.machineId ?? null,
+      epochId: lastDiscovery?.epochId ?? null,
+      pid: lastDiscovery?.pid ?? null,
+      managedBy: lastDiscovery?.managedBy ?? null,
+      lastError: view?.connected ? null : (lastMachineError ?? view?.error ?? null),
+    },
+    hub: {
+      status: view?.hubStatus ?? "unpaired",
+      required: false,
+      note: "当前本机隔离联调无须启动真实 Hub",
+    },
+    sessionSync: {
+      projectCount: view?.projects.length ?? 0,
+      sessionCount: totalSessions,
+      activeProjectId: view?.projectId ?? null,
+      activeSessionId: view?.sessionId ?? null,
+      detail: view?.detail ?? null,
+      revision: view?.revision ?? 0,
+      pendingRequests: view?.requests?.length ?? 0,
+      turnActive: Boolean(view?.turnActive),
+    },
+    harnesses: (view?.harnesses ?? []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      available: !item.unavailable,
+      unavailableReason: item.unavailable ?? null,
+      modelCount: item.models.length,
+      models: item.models.map((m) => m.id),
+    })),
+    logs: logger.list(),
+  };
+}
+
+let diagPushTimer: ReturnType<typeof setTimeout> | undefined;
+
+function postJson(path: string, body: unknown) {
+  if (closing) return;
+  const payload = JSON.stringify(body);
+  const target = new URL(path, serverUrl);
+  const req = http.request(
+    {
+      hostname: target.hostname,
+      port: target.port,
+      path: target.pathname,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(payload),
+      },
+    },
+    (res) => {
+      res.resume();
+    },
+  );
+  req.on("error", () => {});
+  req.end(payload);
+}
+
+function pushDiagnosticsNow() {
+  if (closing) return;
+  postJson("/__koto_dev/electron/diagnostics", {
+    id: instanceId,
+    report: buildDiagnosticsReport(),
+  });
+}
+
+function scheduleDiagnosticsPush() {
+  if (closing || diagPushTimer) return;
+  diagPushTimer = setTimeout(() => {
+    diagPushTimer = undefined;
+    pushDiagnosticsNow();
+  }, 150);
+}
+
+function postState(windows: number) {
+  postJson("/__koto_dev/electron/state", {
+    id: instanceId,
+    mode: "desktop:dev",
+    windows,
+  });
+}
+
+function publish(view: View) {
+  lastView = view;
+  const content = mainWindow?.webContents;
+  if (content && !content.isDestroyed() && !content.isCrashed()) {
+    content.send(updatesChannel, view);
+  }
+  menu.service(view.machines?.some((m) => m.local && m.connected) ?? false);
+  scheduleDiagnosticsPush();
+}
+
+function createDevCipher() {
+  if (!headless) return safeStorage;
+  return {
+    isEncryptionAvailable: () => false,
+    encryptString: () => {
+      throw Error("headless_no_keychain");
+    },
+    decryptString: () => {
+      throw Error("headless_no_keychain");
+    },
+  };
+}
+
+function localWorkspace() {
+  const profile = new DesktopProfile(
+    join(devConfig.desktopUserDataDir, "connections"),
+    createDevCipher(),
+  );
+  if (!profile.current.mode) {
+    profile.save({ ...profile.current, mode: "cli" });
+  }
+  const ws = new DesktopWorkspace(
+    devConfig.desktopUserDataDir,
+    profile,
+    {
+      terminalWeb: (url, current) => tools.terminalWeb(url, current),
+      terminalData(frame) {
+        const content = mainWindow?.webContents;
+        if (content && !content.isDestroyed() && !content.isCrashed()) {
+          return terminalOutput.send((token) => content.send(terminalData, frame, token));
+        }
+      },
+      async connect(mode, action, offer, isCurrent) {
+        offer(false);
+        try {
+          const { connection, discovery } = await connectDevMachine(
+            devConfig,
+            mode,
+            action,
+            isCurrent,
+          );
+          lastDiscovery = discovery;
+          lastMachineError = null;
+          logger.log(
+            "info",
+            "main",
+            `已连接独立开发 Machine（machineId=${discovery.machineId}，PID=${discovery.pid}，port=${discovery.port}）`,
+          );
+          scheduleDiagnosticsPush();
+          return connection;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          lastMachineError = redactSensitiveText(message);
+          logger.log("warn", "main", `连接开发 Machine 停止：${message}`);
+          scheduleDiagnosticsPush();
+          throw error;
+        }
+      },
+      open: (auth, excludeMachineIds) => connectHub(auth, { excludeMachineIds }),
+      enroll: (link) => enrollHub(link, hostname()),
+      async copyLink(link) {
+        if (!canAcceptAction()) throw new StatusDenied();
+        await clipboard.writeText(link);
+      },
+      clipboard: () => clipboard.readText(),
+      confirm: (origin) =>
+        !headless &&
+        !!mainWindow &&
+        dialog.showMessageBoxSync(mainWindow, {
+          type: "question",
+          buttons: ["取消", "配对"],
+          cancelId: 0,
+          defaultId: 0,
+          message: "与此 Hub 配对？",
+          detail: `确认这是你的 Hub 后再继续。\n${origin}`,
+        }) === 1,
+      attachment: async (kind, current) => {
+        const owner = mainWindow;
+        if (!owner || owner.isDestroyed() || !canAcceptAction()) return;
+        const processId = owner.webContents.getOSProcessId();
+        const active = () =>
+          current() &&
+          mainWindow === owner &&
+          !owner.isDestroyed() &&
+          !owner.webContents.isCrashed() &&
+          owner.webContents.getOSProcessId() === processId;
+        if (kind === "attachFile") {
+          const { canceled, filePaths } = await choose(owner, {
+            title: "选择附件",
+            defaultPath: devConfig.workspaceDir,
+            properties: ["openFile", "noResolveAliases"],
+          });
+          return active() && !canceled && filePaths.length === 1 && filePaths[0]
+            ? { path: filePaths[0] }
+            : undefined;
+        }
+        const items = await clipboard.read();
+        if (!active()) return;
+        const input = await pastedAttachment(
+          items,
+          (path) =>
+            active() &&
+            !headless &&
+            dialog.showMessageBoxSync(owner, {
+              message: "将这个文件添加为附件？",
+              detail: path,
+              buttons: ["取消", "添加"],
+              defaultId: 0,
+              cancelId: 0,
+            }) === 1,
+        );
+        return active() ? input : undefined;
+      },
+      pick: async () => {
+        if (autoPickWorkspace) {
+          const resolved = await realpath(devConfig.workspaceDir);
+          if ((await stat(resolved)).isDirectory()) return resolved;
+          return undefined;
+        }
+        const owner = mainWindow;
+        if (!owner) return;
+        const renderer = owner.webContents.getOSProcessId();
+        const isCurrent = () =>
+          mainWindow === owner &&
+          !owner.webContents.isCrashed() &&
+          owner.webContents.getOSProcessId() === renderer;
+        const { canceled, filePaths } = await choose(owner, {
+          title: "选择隔离开发项目文件夹",
+          defaultPath: devConfig.workspaceDir,
+          properties: ["openDirectory"],
+        });
+        if (canceled || !filePaths[0] || !isCurrent()) return;
+        const chosen = await realpath(filePaths[0]);
+        if (!(await stat(chosen)).isDirectory() || !isCurrent()) return;
+        return chosen;
+      },
+    },
+    publish,
+  );
+  ws.start();
+  app.once("will-quit", () => ws.close());
+  return ws;
+}
+
+function activeWorkspace() {
+  workspace ??= localWorkspace();
+  return workspace;
+}
+
+function connectStatusHold() {
+  if (closing) return;
+  const target = new URL(
+    `/__koto_dev/electron/hold?id=${encodeURIComponent(instanceId)}&mode=desktop:dev&windows=${mainWindow && !mainWindow.isDestroyed() ? 1 : 0}`,
+    serverUrl,
+  );
+  const req = http.request(
+    {
+      hostname: target.hostname,
+      port: target.port,
+      path: `${target.pathname}${target.search}`,
+      method: "GET",
+    },
+    (res) => {
+      res.setEncoding("utf8");
+      res.on("data", () => {
+        // Keep SSE hold stream open.
+      });
+      pushDiagnosticsNow();
+      res.on("end", () => {
+        if (!closing) {
+          setTimeout(connectStatusHold, 500);
+        }
+      });
+    },
+  );
+  req.on("error", () => {
+    if (!closing) {
+      setTimeout(connectStatusHold, 500);
+    }
+  });
+  req.end();
+  holdRequest = req;
+}
+
+function closeStatusHold() {
+  closing = true;
+  if (diagPushTimer) {
+    clearTimeout(diagPushTimer);
+    diagPushTimer = undefined;
+  }
+  try {
+    holdRequest?.destroy();
+  } catch {
+    // Ignore destroy errors during exit.
+  }
+  holdRequest = undefined;
+}
+
+function present() {
+  if (!app.isReady()) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!headless) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    return;
+  }
+
+  const win = new BrowserWindow({
+    ...placement.restore([
+      screen.getPrimaryDisplay().workArea,
+      ...screen.getAllDisplays().map((d) => d.workArea),
+    ]),
+    titleBarStyle: "hiddenInset",
+    minWidth: 440,
+    minHeight: 400,
+    show: false,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      devTools: true,
+      webviewTag: false,
+      preload: join(__dirname, "dev-preload.cjs"),
+    },
+  });
+
+  mainWindow = win;
+  const windowIpc = win.webContents.ipc;
+  const receiveTerminalReceipt = (event: Electron.IpcMainEvent, token: unknown) => {
+    if (isTrustedDevRequest(mainWindow?.webContents, event, devOrigin)) {
+      terminalOutput.consumed(token);
+    }
+  };
+  windowIpc.on(terminalConsumed, receiveTerminalReceipt);
+  win.webContents.on("did-start-loading", () => terminalOutput.reset());
+  win.webContents.on("render-process-gone", () => terminalOutput.reset());
+  placement.track(win);
+
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isAllowedDevRequest(url, devOrigin)) {
+      event.preventDefault();
+    }
+  });
+
+  win.once("ready-to-show", () => {
+    if (!headless) {
+      win.show();
+    }
+  });
+
+  win.webContents.on("did-finish-load", () => {
+    postState(1);
+    pushDiagnosticsNow();
+  });
+
+  win.once("closed", () => {
+    windowIpc.off(terminalConsumed, receiveTerminalReceipt);
+    terminalOutput.reset();
+    mainWindow = undefined;
+    routes.reset();
+    menu.sync();
+    postState(0);
+    pushDiagnosticsNow();
+  });
+
+  void win.loadURL(appUrl);
+}
+
+function registerIpc() {
+  ipcMain.handle(devChannels.runtimeInfo, async (event): Promise<DevRuntimeMeta> => {
+    assertTrusted(event);
+    return {
+      mode: "desktop:dev",
+      instance: devConfig.instance,
+      harnessMode: devConfig.harnessMode,
+      workspaceDir: devConfig.workspaceDir,
+      discoveryHome: devConfig.discoveryHome,
+      desktopDataDir: devConfig.desktopUserDataDir,
+      homeUrl: `${serverUrl}/`,
+    };
+  });
+
+  ipcMain.handle(systemChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(systemChannel, async () => {
+      assertTrusted(event);
+      if (args.length !== 1) throw new StatusDenied("拒绝访问");
+      const intent = parseSystemIntent(args[0]);
+      if (intent.kind === "menu") {
+        routes.sync(intent);
+        menu.sync();
+        return {};
+      }
+      if (!canAcceptAction()) throw new StatusDenied("拒绝访问");
+      return tools.run(intent);
+    }),
+  );
+
+  ipcMain.handle(terminalChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(terminalChannel, async () => {
+      assertTrusted(event);
+      const input = parseTerminal(args);
+      const allowed = () =>
+        isTrustedDevRequest(mainWindow?.webContents, event, devOrigin) &&
+        (input.kind === "resize" || input.kind === "scripts" || canAcceptAction());
+      try {
+        return await activeWorkspace().terminal(input, allowed);
+      } catch {
+        throw new StatusDenied("终端操作失败，请检查开发后台服务连接和终端权限。");
+      }
+    }),
+  );
+
+  ipcMain.handle(diffChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(diffChannel, async () => {
+      assertTrusted(event);
+      const input = parseDiffRequest(args);
+      if ((input.kind === "file" || input.kind === "commit") && !canAcceptAction()) {
+        throw new StatusDenied("拒绝访问");
+      }
+      try {
+        return await activeWorkspace().diff(input);
+      } catch {
+        throw new StatusDenied("请刷新变更并核对当前会话");
+      }
+    }),
+  );
+
+  ipcMain.handle(projectChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(projectChannel, async () => {
+      assertTrusted(event);
+      if (
+        args.length !== 1 ||
+        ((args[0] as { kind?: string })?.kind !== "read" && !canAcceptAction())
+      ) {
+        throw new StatusDenied("拒绝访问");
+      }
+      try {
+        return await activeWorkspace().projects(args[0]);
+      } catch {
+        throw new StatusDenied("操作失败，请刷新后重试");
+      }
+    }),
+  );
+
+  ipcMain.handle(fileChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(fileChannel, async () => {
+      assertTrusted(event);
+      return activeWorkspace().files(parseFileRequest(args));
+    }),
+  );
+
+  ipcMain.handle(completionChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(completionChannel, async () => {
+      assertTrusted(event);
+      try {
+        return await activeWorkspace().complete(parseCompletion(args));
+      } catch {
+        return [];
+      }
+    }),
+  );
+
+  ipcMain.handle(settingsChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(settingsChannel, async () => {
+      const owner = mainWindow;
+      assertTrusted(event);
+      if (!owner || !canAcceptAction()) throw new StatusDenied("拒绝访问");
+      const pid = owner.webContents.getOSProcessId();
+      const current = () =>
+        mainWindow === owner &&
+        !owner.isDestroyed() &&
+        !owner.webContents.isCrashed() &&
+        owner.webContents.getOSProcessId() === pid &&
+        isTrustedDevRequest(owner.webContents, event, devOrigin);
+      try {
+        const input = parseSettings(args);
+        return await activeWorkspace().settings(
+          input,
+          current,
+          async () => ({
+            ok: false,
+            message: "开发联调模式仅连接独立外部 CLI 后台服务，不会修改系统登录项或日常数据。",
+          }),
+          async () => ({
+            ok: false,
+            message: "开发联调模式不执行应用更新操作。",
+          }),
+        );
+      } catch {
+        throw Error("无法完成设置，请检查连接后重试。");
+      }
+    }),
+  );
+
+  ipcMain.handle(localChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(localChannel, async () => {
+      assertTrusted(event);
+      if (args.length !== 1) throw new StatusDenied("拒绝访问");
+      const intent = parseIntent(args[0]);
+      if (intent.kind !== "read" && !intent.targetKey) throw new StatusDenied("拒绝访问");
+      try {
+        const result = await activeWorkspace().run(intent);
+        lastView = result;
+        menu.service(result.machines?.some((m) => m.local && m.connected) ?? false);
+        scheduleDiagnosticsPush();
+        return result;
+      } catch {
+        throw Error("无法读取工作台");
+      }
+    }),
+  );
+
+  ipcMain.handle(dropChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(dropChannel, async () => {
+      assertTrusted(event);
+      const [payload, filePath] = args;
+      const intent = parseIntent(payload);
+      if (
+        args.length !== 2 ||
+        (intent.kind !== "attachFile" &&
+          !(intent.kind === "assistant" && intent.action.kind === "attachFile")) ||
+        typeof filePath !== "string" ||
+        !canAcceptAction()
+      ) {
+        throw new StatusDenied("拒绝访问");
+      }
+      try {
+        return await activeWorkspace().run(intent, filePath);
+      } catch {
+        throw Error("无法添加附件");
+      }
+    }),
+  );
+
+  ipcMain.handle(statusChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(statusChannel, async () => {
+      assertTrusted(event);
+      if (args.length !== 0) throw new StatusDenied("拒绝访问");
+      const native = await readNativeStatus();
+      return {
+        service: native.service,
+        automation: native.automation,
+        disk: native.disk,
+        browserCount: native.browsers.length,
+      };
+    }),
+  );
+}
+
+let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+
+function shutdown() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = undefined;
+  }
+  closeStatusHold();
+  workspace?.close();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.destroy();
+  }
+  app.exit(0);
+}
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+
+void app.whenReady().then(() => {
+  const desktopSession = session.defaultSession;
+  desktopSession.setPermissionRequestHandler((_content, _permission, respond) => respond(false));
+  desktopSession.setPermissionCheckHandler(() => false);
+  desktopSession.on("will-download", (event) => event.preventDefault());
+  desktopSession.webRequest.onBeforeRequest(({ url, method, webContentsId }, callback) => {
+    const allowed =
+      isAllowedDevRequest(url, devOrigin) ||
+      (method === "GET" && previewUrl(url) && mainWindow?.webContents.id === webContentsId);
+    callback({ cancel: !allowed });
+  });
+  desktopSession.protocol.handle(
+    "koto-preview",
+    (request) => workspace?.previews.serve(request) ?? new Response(null, { status: 403 }),
+  );
+
+  registerIpc();
+  menu.init();
+  activeWorkspace();
+  present();
+  connectStatusHold();
+  heartbeatTimer = setInterval(pushDiagnosticsNow, 2000);
+
+  app.on("window-all-closed", () => {
+    shutdown();
+  });
+});

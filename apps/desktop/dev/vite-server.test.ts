@@ -157,4 +157,121 @@ describe("startDevServer", () => {
       await server.close();
     }
   }, 15_000);
+
+  it("exposes redacted diagnostics endpoint and tracks desktop:dev mode reports", async () => {
+    const server = await startDevServer({ port: 0, strictPort: false });
+    try {
+      const initialDiag = await (await fetch(`${server.url}/__koto_dev/diagnostics`)).json();
+      expect(initialDiag.mode).toBe("web:mock");
+      expect(initialDiag.hub.required).toBe(false);
+
+      const holdController = new AbortController();
+      const holdRes = await fetch(
+        `${server.url}/__koto_dev/electron/hold?id=dev-electron&mode=desktop:dev&windows=1`,
+        { signal: holdController.signal },
+      );
+      expect(holdRes.status).toBe(200);
+
+      const status = await (await fetch(`${server.url}/__koto_dev/status`)).json();
+      expect(status.mode).toBe("desktop:dev");
+
+      const postDiag = await fetch(`${server.url}/__koto_dev/electron/diagnostics`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "dev-electron",
+          report: {
+            mode: "desktop:dev",
+            electronVersion: "45.7.0",
+            machineVersion: "0.1.0",
+            window: {
+              connected: true,
+              count: 1,
+              windows: 1,
+              url: `${server.url}/app`,
+              sandbox: true,
+              contextIsolation: true,
+            },
+            ipc: {
+              channels: ["desktop:local", "desktop:files"],
+              totalCalls: 5,
+              errorCount: 0,
+              lastError: null,
+              originChecked: true,
+            },
+            machine: {
+              instance: "default",
+              harnessMode: "test",
+              discoveryHome: "/tmp/dev/default/machine-home",
+              desktopDataDir: "/tmp/dev/default/desktop-data",
+              workspaceDir: "/tmp/dev/default/workspace",
+              logsDir: "/tmp/dev/default/logs",
+              connected: true,
+              fallbackBlocked: true,
+              machineId: "m-1",
+              epochId: "e-1",
+              pid: 4242,
+              managedBy: "cli",
+              lastError: null,
+            },
+            hub: {
+              status: "unpaired",
+              required: false,
+              note: "无须启动真实 Hub",
+            },
+            sessionSync: {
+              projectCount: 1,
+              sessionCount: 1,
+              activeProjectId: "p-1",
+              activeSessionId: "s-1",
+              detail: "ready",
+              revision: 3,
+              pendingRequests: 0,
+              turnActive: false,
+            },
+            harnesses: [
+              {
+                id: "codex",
+                name: "Codex（开发测试）",
+                available: true,
+                unavailableReason: null,
+                modelCount: 1,
+                models: ["dev-test-model"],
+              },
+            ],
+            logs: [
+              {
+                timestamp: "2026-12-16T12:00:00.000Z",
+                level: "info",
+                source: "main",
+                message: "Authorization: Bearer secret-should-be-redacted",
+              },
+            ],
+          },
+        }),
+      });
+      expect(postDiag.status).toBe(200);
+
+      const liveDiag = await (await fetch(`${server.url}/__koto_dev/diagnostics`)).json();
+      expect(liveDiag.mode).toBe("desktop:dev");
+      expect(liveDiag.machine.machineId).toBe("m-1");
+      expect(liveDiag.harnesses[0]?.available).toBe(true);
+      expect(JSON.stringify(liveDiag.logs)).not.toContain("secret-should-be-redacted");
+      expect(JSON.stringify(liveDiag.logs)).toContain("[已脱敏]");
+
+      holdController.abort();
+      await holdRes.body?.cancel().catch(() => {});
+
+      let resetMode = "";
+      for (let i = 0; i < 30; i += 1) {
+        const next = await (await fetch(`${server.url}/__koto_dev/diagnostics`)).json();
+        resetMode = next.mode;
+        if (resetMode === "web:mock") break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(resetMode).toBe("web:mock");
+    } finally {
+      await server.close();
+    }
+  }, 15_000);
 });

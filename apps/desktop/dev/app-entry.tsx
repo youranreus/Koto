@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { DesktopBridge } from "../src/access.ts";
 import { Workspace } from "../src/workspace-ui.tsx";
 import styles from "./app-bar.module.css";
-import type { DevMockControl } from "./dev-ipc.ts";
+import type { DevMockControl, DevRuntimeControl, DevRuntimeMeta } from "./dev-ipc.ts";
 import {
   buildScenarioUrl,
   createMockScenarioController,
@@ -21,19 +21,39 @@ import { isThemeMode, readThemeParam } from "./theme.ts";
 type DevWindow = {
   koto?: DesktopBridge;
   kotoDevMock?: DevMockControl;
+  kotoDevRuntime?: DevRuntimeControl;
 };
 
-function createRuntime(): {
-  bridge: DesktopBridge;
-  control: DevMockControl;
-  isElectron: boolean;
-  initialScenario: MockScenarioId;
-  dispose: () => void;
-} {
+type AppRuntime =
+  | {
+      kind: "dev";
+      bridge: DesktopBridge;
+      runtimeControl: DevRuntimeControl;
+      dispose: () => void;
+    }
+  | {
+      kind: "mock";
+      bridge: DesktopBridge;
+      control: DevMockControl;
+      isElectron: boolean;
+      initialScenario: MockScenarioId;
+      dispose: () => void;
+    };
+
+function createRuntime(): AppRuntime {
   const initialScenario = readScenarioParam("default");
   const win = window as DevWindow;
+  if (win.koto && win.kotoDevRuntime && !win.kotoDevMock) {
+    return {
+      kind: "dev",
+      bridge: win.koto,
+      runtimeControl: win.kotoDevRuntime,
+      dispose: () => {},
+    };
+  }
   if (win.koto && win.kotoDevMock) {
     return {
+      kind: "mock",
       bridge: win.koto,
       control: win.kotoDevMock,
       isElectron: true,
@@ -61,6 +81,7 @@ function createRuntime(): {
     onState: (listener) => controller.subscribeState(listener),
   };
   return {
+    kind: "mock",
     bridge: controller.bridge,
     control,
     isElectron: false,
@@ -82,13 +103,103 @@ function syncLocationQuery(scenario: MockScenarioId, theme: ThemeMode) {
   window.history.replaceState(null, "", nextUrl);
 }
 
-function DevAppRoot() {
+function DevConnectedRoot({
+  bridge,
+  runtimeControl,
+}: {
+  bridge: DesktopBridge;
+  runtimeControl: DevRuntimeControl;
+}) {
   const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("system"));
-  const [ready, setReady] = useState(() => !runtime.isElectron);
+  const [meta, setMeta] = useState<DevRuntimeMeta>();
+  const [collapsed, setCollapsed] = useState(
+    () => new URLSearchParams(window.location.search).get("toolbar") === "collapsed",
+  );
+  const hideToolbar = new URLSearchParams(window.location.search).get("toolbar") === "0";
+
+  useEffect(() => {
+    let active = true;
+    void runtimeControl.getInfo().then(
+      (info) => {
+        if (active) setMeta(info);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [runtimeControl]);
+
+  const harnessLabel = meta?.harnessMode === "real" ? "真实智能体（显式）" : "测试智能体（隔离）";
+
+  return (
+    <DesignProvider theme={theme}>
+      <div className={styles.root}>
+        <div className={styles.stage}>
+          <Workspace bridge={bridge} />
+        </div>
+        {!hideToolbar &&
+          (collapsed ? (
+            <div className={styles.collapsedPill}>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="展开开发联调状态栏"
+                onClick={() => setCollapsed(false)}
+              >
+                <Icon name="desktop" size="xs" />
+                独立联调 · {meta?.instance ?? "default"}
+              </Button>
+            </div>
+          ) : (
+            <div
+              role="toolbar"
+              className={styles.bar}
+              aria-label="独立开发联调状态栏"
+              data-testid="dev-connected-bar"
+            >
+              <span className={styles.badge} data-testid="runtime-mode-badge">
+                <Icon name="desktop" size="xs" />
+                独立开发联调
+              </span>
+              <span className={styles.meta} data-testid="dev-instance-label">
+                实例：{meta?.instance ?? "default"} · {harnessLabel}
+              </span>
+              <ChoiceGroup.Root
+                aria-label="窗口外观"
+                value={theme}
+                onValueChange={(next) => {
+                  if (isThemeMode(next)) setTheme(next);
+                }}
+              >
+                <ChoiceGroup.Item value="system">跟随系统</ChoiceGroup.Item>
+                <ChoiceGroup.Item value="light">浅色</ChoiceGroup.Item>
+                <ChoiceGroup.Item value="dark">深色</ChoiceGroup.Item>
+              </ChoiceGroup.Root>
+              <span className={styles.spacer} />
+              <span className={styles.meta}>无须启动真实 Hub · 严禁回退日常实例</span>
+              <Button
+                size="sm"
+                variant="quiet"
+                aria-label="收起开发联调状态栏"
+                onClick={() => setCollapsed(true)}
+              >
+                <Icon name="chevron-down" size="xs" />
+              </Button>
+            </div>
+          ))}
+      </div>
+    </DesignProvider>
+  );
+}
+
+function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: "mock" }> }) {
+  const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("system"));
+  const [ready, setReady] = useState(() => !mockRuntime.isElectron);
   const [state, setState] = useState<MockScenarioState>({
-    scenarioId: runtime.initialScenario,
+    scenarioId: mockRuntime.initialScenario,
     generation: 1,
-    streaming: runtime.initialScenario === "streaming",
+    streaming: mockRuntime.initialScenario === "streaming",
     replaying: false,
   });
   const [copied, setCopied] = useState(false);
@@ -99,18 +210,18 @@ function DevAppRoot() {
 
   useEffect(() => {
     let active = true;
-    const stop = runtime.control.onState((next) => {
+    const stop = mockRuntime.control.onState((next) => {
       if (active) setState(next);
     });
-    if (runtime.isElectron) {
+    if (mockRuntime.isElectron) {
       // Always initialize a fresh generation on Electron load/reload so starting state matches browser.
-      void runtime.control.selectScenario(runtime.initialScenario).then((synced) => {
+      void mockRuntime.control.selectScenario(mockRuntime.initialScenario).then((synced) => {
         if (!active) return;
         setState(synced);
         setReady(true);
       });
     } else {
-      void runtime.control.getState().then((current) => {
+      void mockRuntime.control.getState().then((current) => {
         if (active) setState(current);
       });
     }
@@ -118,7 +229,7 @@ function DevAppRoot() {
       active = false;
       stop();
     };
-  }, []);
+  }, [mockRuntime]);
 
   useEffect(() => {
     syncLocationQuery(state.scenarioId, theme);
@@ -135,15 +246,15 @@ function DevAppRoot() {
 
   const handleSelectScenario = (next: string) => {
     if (!isScenarioId(next)) return;
-    void runtime.control.selectScenario(next).then(setState);
+    void mockRuntime.control.selectScenario(next).then(setState);
   };
 
   const handleReset = () => {
-    void runtime.control.reset().then(setState);
+    void mockRuntime.control.reset().then(setState);
   };
 
   const handleReplay = () => {
-    void runtime.control.replay().then(setState);
+    void mockRuntime.control.replay().then(setState);
   };
 
   const handleCopyLink = () => {
@@ -157,7 +268,9 @@ function DevAppRoot() {
   return (
     <DesignProvider theme={theme}>
       <div className={styles.root}>
-        <div className={styles.stage}>{ready ? <Workspace bridge={runtime.bridge} /> : null}</div>
+        <div className={styles.stage}>
+          {ready ? <Workspace bridge={mockRuntime.bridge} /> : null}
+        </div>
         {!hideToolbar &&
           (collapsed ? (
             <div className={styles.collapsedPill}>
@@ -179,8 +292,8 @@ function DevAppRoot() {
               data-testid="scenario-bar"
             >
               <span className={styles.badge} data-testid="runtime-mode-badge">
-                <Icon name={runtime.isElectron ? "desktop" : "panel-right"} size="xs" />
-                {runtime.isElectron ? "桌面模拟" : "浏览器模拟"}
+                <Icon name={mockRuntime.isElectron ? "desktop" : "panel-right"} size="xs" />
+                {mockRuntime.isElectron ? "桌面模拟" : "浏览器模拟"}
               </span>
 
               <div className={styles.group}>
@@ -247,7 +360,7 @@ function DevAppRoot() {
                 {copied ? "已复制链接" : "复制链接"}
               </Button>
 
-              {!runtime.isElectron && (
+              {!mockRuntime.isElectron && (
                 <a className={styles.homeLink} href="/">
                   开发首页
                 </a>
@@ -270,5 +383,11 @@ function DevAppRoot() {
 
 const main = document.querySelector("main");
 if (main) {
-  createRoot(main).render(<DevAppRoot />);
+  createRoot(main).render(
+    runtime.kind === "dev" ? (
+      <DevConnectedRoot bridge={runtime.bridge} runtimeControl={runtime.runtimeControl} />
+    ) : (
+      <DevAppRoot mockRuntime={runtime} />
+    ),
+  );
 }

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
+import { DevDiagnosticsStore, type ElectronDiagnosticsReport } from "./dev-diagnostics.ts";
 import { ElectronStatusTracker } from "./electron-status.ts";
 import { buildScenarioUrl, isScenarioId } from "./mock-scenarios.ts";
 import { isThemeMode } from "./theme.ts";
@@ -31,17 +32,18 @@ export interface DevServerHandle {
   url: string;
   port: number;
   tracker: ElectronStatusTracker;
+  diagnostics: DevDiagnosticsStore;
   vite: ViteDevServer;
   close(): Promise<void>;
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, maxBytes = 16_384): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
     total += buf.length;
-    if (total > 16_384) throw Error("Body too large");
+    if (total > maxBytes) throw Error("Body too large");
     chunks.push(buf);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -54,11 +56,16 @@ function writeJson(res: ServerResponse, statusCode: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+function parseElectronMode(raw: unknown): "desktop:mock" | "desktop:dev" {
+  return raw === "desktop:dev" ? "desktop:dev" : "desktop:mock";
+}
+
 async function handleDevApiRoute(
   req: IncomingMessage,
   res: ServerResponse,
   parsed: URL,
   tracker: ElectronStatusTracker,
+  diagnostics: DevDiagnosticsStore,
   openStreams: Set<ServerResponse>,
   holdStreams: Map<string, ServerResponse>,
   getServerInfo: () => { url: string; port: number },
@@ -81,6 +88,11 @@ async function handleDevApiRoute(
     return true;
   }
 
+  if (pathname === "/__koto_dev/diagnostics" && req.method === "GET") {
+    writeJson(res, 200, diagnostics.snapshot());
+    return true;
+  }
+
   if (pathname === "/__koto_dev/events" && req.method === "GET") {
     res.statusCode = 200;
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -89,16 +101,23 @@ async function handleDevApiRoute(
     res.flushHeaders?.();
     openStreams.add(res);
 
-    const send = () => {
+    const sendStatus = () => {
       if (res.writableEnded || res.destroyed) return;
       res.write(
         `event: status\ndata: ${JSON.stringify({ ...tracker.snapshot(), url: getServerInfo().url })}\n\n`,
       );
     };
-    send();
-    const stop = tracker.subscribe(send);
+    const sendDiagnostics = () => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`event: diagnostics\ndata: ${JSON.stringify(diagnostics.snapshot())}\n\n`);
+    };
+    sendStatus();
+    sendDiagnostics();
+    const stopStatus = tracker.subscribe(sendStatus);
+    const stopDiag = diagnostics.subscribe(sendDiagnostics);
     const cleanup = () => {
-      stop();
+      stopStatus();
+      stopDiag();
       openStreams.delete(res);
     };
     req.on("close", cleanup);
@@ -108,6 +127,7 @@ async function handleDevApiRoute(
 
   if (pathname === "/__koto_dev/electron/hold" && req.method === "GET") {
     const id = parsed.searchParams.get("id")?.trim();
+    const mode = parseElectronMode(parsed.searchParams.get("mode"));
     const windowsRaw = Number(parsed.searchParams.get("windows") ?? "1");
     if (!id) {
       writeJson(res, 400, { error: "Missing id" });
@@ -122,9 +142,10 @@ async function handleDevApiRoute(
     openStreams.add(res);
     holdStreams.set(id, res);
     tracker.upsert(id, {
-      mode: "desktop:mock",
+      mode,
       windows: Number.isFinite(windowsRaw) ? windowsRaw : 1,
     });
+    diagnostics.recordServerLog("info", "runner", `Electron 窗口已连接（模式：${mode}）`);
 
     const cleanup = () => {
       openStreams.delete(res);
@@ -132,6 +153,8 @@ async function handleDevApiRoute(
         holdStreams.delete(id);
       }
       tracker.remove(id);
+      diagnostics.removeElectron(id);
+      diagnostics.recordServerLog("info", "runner", `Electron 窗口已断开（模式：${mode}）`);
     };
     req.on("close", cleanup);
     res.on("close", cleanup);
@@ -140,18 +163,46 @@ async function handleDevApiRoute(
 
   if (pathname === "/__koto_dev/electron/state" && req.method === "POST") {
     try {
-      const payload = (await readJsonBody(req)) as { id?: unknown; windows?: unknown };
+      const payload = (await readJsonBody(req)) as {
+        id?: unknown;
+        mode?: unknown;
+        windows?: unknown;
+      };
       if (typeof payload.id !== "string" || !payload.id.trim()) {
         writeJson(res, 400, { error: "Invalid id" });
         return true;
       }
       const windows = typeof payload.windows === "number" ? payload.windows : 1;
+      const mode = parseElectronMode(payload.mode);
       // Only update an active hold-registered instance so late close notifications never resurrect it.
       const snapshot = tracker.update(payload.id.trim(), {
-        mode: "desktop:mock",
+        mode,
         windows,
       });
       writeJson(res, 200, { ...snapshot, url: info.url });
+    } catch {
+      writeJson(res, 400, { error: "Invalid JSON" });
+    }
+    return true;
+  }
+
+  if (pathname === "/__koto_dev/electron/diagnostics" && req.method === "POST") {
+    try {
+      const payload = (await readJsonBody(req, 131_072)) as {
+        id?: unknown;
+        report?: ElectronDiagnosticsReport;
+      };
+      const id = typeof payload.id === "string" ? payload.id.trim() : "";
+      if (!id || !payload.report || typeof payload.report !== "object") {
+        writeJson(res, 400, { error: "Invalid diagnostics payload" });
+        return true;
+      }
+      if (!holdStreams.has(id)) {
+        writeJson(res, 200, diagnostics.snapshot());
+        return true;
+      }
+      const snapshot = diagnostics.updateElectron(id, payload.report);
+      writeJson(res, 200, snapshot);
     } catch {
       writeJson(res, 400, { error: "Invalid JSON" });
     }
@@ -230,6 +281,7 @@ async function handleStaticDevAsset(
 
 export async function startDevServer(options: DevServerOptions = {}): Promise<DevServerHandle> {
   const tracker = new ElectronStatusTracker();
+  const diagnostics = new DevDiagnosticsStore();
   const openStreams = new Set<ServerResponse>();
   const holdStreams = new Map<string, ServerResponse>();
   let boundUrl = "";
@@ -242,10 +294,19 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
       server.middlewares.use(async (req, res, next) => {
         const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
         if (
-          await handleDevApiRoute(req, res, parsed, tracker, openStreams, holdStreams, () => ({
-            url: boundUrl,
-            port: boundPort,
-          }))
+          await handleDevApiRoute(
+            req,
+            res,
+            parsed,
+            tracker,
+            diagnostics,
+            openStreams,
+            holdStreams,
+            () => ({
+              url: boundUrl,
+              port: boundPort,
+            }),
+          )
         ) {
           return;
         }
@@ -298,6 +359,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     url: boundUrl,
     port: boundPort,
     tracker,
+    diagnostics,
     vite,
     async close() {
       for (const stream of [...openStreams]) {

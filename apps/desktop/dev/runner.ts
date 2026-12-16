@@ -5,11 +5,12 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ThemeMode } from "@koto/design";
 import { type BuildContext, context as esbuildContext } from "esbuild";
+import { type DevHarnessMode, isDevHarnessMode, resolveDevInstanceConfig } from "./dev-instance.ts";
 import { buildScenarioUrl, isScenarioId, type MockScenarioId } from "./mock-scenarios.ts";
 import { isThemeMode } from "./theme.ts";
 import { type DevServerHandle, startDevServer } from "./vite-server.ts";
 
-export type RunnerMode = "both" | "web" | "electron";
+export type RunnerMode = "both" | "web" | "electron" | "dev";
 
 export interface RunnerOptions {
   mode: RunnerMode;
@@ -20,6 +21,10 @@ export interface RunnerOptions {
   cdpPort?: number | undefined;
   scenario?: MockScenarioId | undefined;
   theme?: ThemeMode | undefined;
+  instance?: string | undefined;
+  dataDir?: string | undefined;
+  workspaceDir?: string | undefined;
+  harnessMode?: DevHarnessMode | undefined;
 }
 
 export function parseRunnerArgs(
@@ -34,6 +39,10 @@ export function parseRunnerArgs(
   let cdpPort = env.KOTO_DEV_CDP_PORT ? Number(env.KOTO_DEV_CDP_PORT) : undefined;
   let scenario: MockScenarioId | undefined;
   let theme: ThemeMode | undefined;
+  let instance = env.KOTO_DEV_INSTANCE;
+  let dataDir = env.KOTO_DEV_DATA_DIR;
+  let workspaceDir = env.KOTO_DEV_WORKSPACE;
+  let harnessMode: DevHarnessMode | undefined;
 
   if (env.KOTO_DEV_SCENARIO) {
     if (!isScenarioId(env.KOTO_DEV_SCENARIO)) {
@@ -47,11 +56,17 @@ export function parseRunnerArgs(
     }
     theme = env.KOTO_DEV_THEME;
   }
+  if (env.KOTO_DEV_HARNESS) {
+    if (!isDevHarnessMode(env.KOTO_DEV_HARNESS)) {
+      throw Error(`不支持的智能体运行模式：${env.KOTO_DEV_HARNESS}`);
+    }
+    harnessMode = env.KOTO_DEV_HARNESS;
+  }
 
   for (const arg of argv) {
     if (arg.startsWith("--mode=")) {
       const value = arg.slice("--mode=".length);
-      if (value === "both" || value === "web" || value === "electron") {
+      if (value === "both" || value === "web" || value === "electron" || value === "dev") {
         mode = value;
       } else {
         throw Error(`不支持的启动模式：${value}`);
@@ -85,6 +100,18 @@ export function parseRunnerArgs(
         throw Error(`不支持的外观主题：${value}`);
       }
       theme = value;
+    } else if (arg.startsWith("--instance=")) {
+      instance = arg.slice("--instance=".length).trim();
+    } else if (arg.startsWith("--data-dir=")) {
+      dataDir = arg.slice("--data-dir=".length);
+    } else if (arg.startsWith("--workspace=")) {
+      workspaceDir = arg.slice("--workspace=".length);
+    } else if (arg.startsWith("--harness=")) {
+      const value = arg.slice("--harness=".length).trim();
+      if (!isDevHarnessMode(value)) {
+        throw Error(`不支持的智能体运行模式：${value}`);
+      }
+      harnessMode = value;
     }
   }
 
@@ -105,6 +132,10 @@ export function parseRunnerArgs(
     ...(cdpPort !== undefined ? { cdpPort } : {}),
     ...(scenario !== undefined ? { scenario } : {}),
     ...(theme !== undefined ? { theme } : {}),
+    ...(instance !== undefined ? { instance } : {}),
+    ...(dataDir !== undefined ? { dataDir } : {}),
+    ...(workspaceDir !== undefined ? { workspaceDir } : {}),
+    ...(harnessMode !== undefined ? { harnessMode } : {}),
   };
 }
 
@@ -164,6 +195,31 @@ async function terminateProcess(child: ChildProcess | undefined): Promise<void> 
 }
 
 function printBanner(url: string, options: RunnerOptions) {
+  if (options.mode === "dev") {
+    const devConfig = resolveDevInstanceConfig({
+      instance: options.instance,
+      dataDir: options.dataDir,
+      workspaceDir: options.workspaceDir,
+      harnessMode: options.harnessMode,
+    });
+    const lines = [
+      "",
+      `[koto:dev] Electron 独立联调窗口已就绪（模式：desktop:dev · 实例：${devConfig.instance}）`,
+      `  开发首页与诊断:   ${url}/`,
+      `  发现目标目录:     ${devConfig.discoveryHome}`,
+      `  桌面持久目录:     ${devConfig.desktopUserDataDir}`,
+      `  隔离项目目录:     ${devConfig.workspaceDir}`,
+      `  脱敏日志目录:     ${devConfig.logsDir}`,
+      `  智能体模式:       ${devConfig.harnessMode === "real" ? "真实智能体（用户显式选择）" : "测试智能体（默认）"}`,
+      "  说明: 仅连接上述隔离开发后台服务；服务未启动时停止连接，绝不回退到日常实例。",
+      `  启动独立服务:     pnpm dev:machine${devConfig.instance !== "default" ? ` -- --instance=${devConfig.instance}` : ""}${devConfig.harnessMode === "real" ? " --harness=real" : ""}`,
+      `  重置此开发实例:   pnpm dev:reset${devConfig.instance !== "default" ? ` -- --instance=${devConfig.instance}` : ""}`,
+      "  按 Ctrl+C 停止本次启动的全部开发进程。",
+      "",
+    ];
+    console.log(lines.join("\n"));
+    return;
+  }
   const appUrl = buildScenarioUrl(`${url}/app`, {
     scenario: options.scenario,
     theme: options.theme,
@@ -191,7 +247,17 @@ export async function runDev(options: RunnerOptions) {
   let serverUrl: string;
   let ownsServer = false;
 
-  if (options.mode === "electron") {
+  const isConnectedDev = options.mode === "dev";
+  const resolvedDevConfig = isConnectedDev
+    ? resolveDevInstanceConfig({
+        instance: options.instance,
+        dataDir: options.dataDir,
+        workspaceDir: options.workspaceDir,
+        harnessMode: options.harnessMode,
+      })
+    : undefined;
+
+  if (options.mode === "electron" || isConnectedDev) {
     const existing = await probeExistingDevServer(options.port);
     if (existing) {
       serverUrl = existing;
@@ -226,6 +292,10 @@ export async function runDev(options: RunnerOptions) {
     process.exit(exitCode);
   };
 
+  // Take sole ownership of SIGTERM so Vite's default listener cannot exit(143) before Electron stops.
+  if (ownsServer) {
+    process.removeAllListeners("SIGTERM");
+  }
   process.once("SIGINT", () => void stopAll(0));
   process.once("SIGTERM", () => void stopAll(0));
   process.once("SIGHUP", () => void stopAll(0));
@@ -245,17 +315,28 @@ export async function runDev(options: RunnerOptions) {
       const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
         KOTO_DEV_SERVER_URL: serverUrl,
-        KOTO_DEV_APP_URL: buildScenarioUrl(`${serverUrl}/app`, {
-          scenario: options.scenario,
-          theme: options.theme,
-        }),
+        KOTO_DEV_APP_URL: isConnectedDev
+          ? options.theme
+            ? `${serverUrl}/app?theme=${encodeURIComponent(options.theme)}`
+            : `${serverUrl}/app`
+          : buildScenarioUrl(`${serverUrl}/app`, {
+              scenario: options.scenario,
+              theme: options.theme,
+            }),
       };
+      if (resolvedDevConfig) {
+        childEnv.KOTO_DEV_INSTANCE = resolvedDevConfig.instance;
+        childEnv.KOTO_DEV_DATA_DIR = resolvedDevConfig.instanceRoot;
+        childEnv.KOTO_DEV_WORKSPACE = resolvedDevConfig.workspaceDir;
+        childEnv.KOTO_DEV_HARNESS = resolvedDevConfig.harnessMode;
+      }
       delete childEnv.ELECTRON_RUN_AS_NODE;
       if (options.headless) {
         childEnv.KOTO_DEV_ELECTRON_HEADLESS = "1";
       }
 
-      const electronArgs = [resolve(devDistDir, "main.cjs")];
+      const mainEntry = isConnectedDev ? "dev-main.cjs" : "main.cjs";
+      const electronArgs = [resolve(devDistDir, mainEntry)];
       if (options.cdpPort !== undefined) {
         electronArgs.unshift(`--remote-debugging-port=${options.cdpPort}`);
       }
@@ -266,14 +347,16 @@ export async function runDev(options: RunnerOptions) {
         stdio: "inherit",
       });
       electronChild = child;
-      console.log(`[koto:dev] Electron 模拟窗口已启动（PID ${child.pid ?? "unknown"}）`);
+      console.log(
+        `[koto:dev] Electron ${isConnectedDev ? "独立联调窗口" : "模拟窗口"}已启动（PID ${child.pid ?? "unknown"}）`,
+      );
 
       child.once("exit", (code, signal) => {
         if (electronChild === child) {
           electronChild = undefined;
-          if (!shuttingDown && options.mode === "electron") {
+          if (!shuttingDown && (options.mode === "electron" || isConnectedDev)) {
             console.log(
-              `[koto:dev] Electron 模拟窗口已退出（code=${code ?? "null"}, signal=${signal ?? "null"}）。`,
+              `[koto:dev] Electron 窗口已退出（code=${code ?? "null"}, signal=${signal ?? "null"}）。`,
             );
             void stopAll(code ?? 0);
           }
@@ -282,7 +365,7 @@ export async function runDev(options: RunnerOptions) {
     });
   };
 
-  if (options.mode === "both" || options.mode === "electron") {
+  if (options.mode === "both" || options.mode === "electron" || isConnectedDev) {
     await mkdir(devDistDir, { recursive: true });
 
     let initialBuildDone: (() => void) | undefined;
@@ -315,7 +398,9 @@ export async function runDev(options: RunnerOptions) {
 
     devBuildCtx = await esbuildContext({
       absWorkingDir: desktopDir,
-      entryPoints: ["dev/main.ts", "dev/preload.ts"],
+      entryPoints: isConnectedDev
+        ? ["dev/dev-main.ts", "dev/dev-preload.ts"]
+        : ["dev/main.ts", "dev/preload.ts"],
       outdir: devDistDir,
       outExtension: { ".js": ".cjs" },
       bundle: true,
@@ -333,7 +418,7 @@ export async function runDev(options: RunnerOptions) {
 
   if (options.openBrowser) {
     const startUrl =
-      options.scenario || options.theme
+      !isConnectedDev && (options.scenario || options.theme)
         ? buildScenarioUrl(`${serverUrl}/app`, {
             scenario: options.scenario,
             theme: options.theme,

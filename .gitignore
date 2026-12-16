@@ -28,3 +28,4 @@ hermes/**/__pycache__/
 .env
 .env.local
 *.log
+.koto-dev/

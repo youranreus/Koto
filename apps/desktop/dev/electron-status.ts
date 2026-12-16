@@ -1,7 +1,7 @@
-export type DevRuntimeMode = "web:mock" | "desktop:mock";
+export type DevRuntimeMode = "web:mock" | "desktop:mock" | "desktop:dev";
 
 export interface ElectronInstanceInfo {
-  mode: "desktop:mock";
+  mode: "desktop:mock" | "desktop:dev";
   windows: number;
 }
 
@@ -40,15 +40,21 @@ export class ElectronStatusTracker {
 
   snapshot(): ElectronStatusSnapshot {
     let windows = 0;
+    let mode: DevRuntimeMode = "web:mock";
     for (const entry of this.instances.values()) {
       windows += entry.windows;
+      if (entry.mode === "desktop:dev") {
+        mode = "desktop:dev";
+      } else if (mode === "web:mock") {
+        mode = entry.mode;
+      }
     }
     const count = this.instances.size;
     return {
       connected: count > 0,
       count,
       windows,
-      mode: count > 0 ? "desktop:mock" : "web:mock",
+      mode: count > 0 ? mode : "web:mock",
       updatedAt: this.updatedAt,
     };
   }

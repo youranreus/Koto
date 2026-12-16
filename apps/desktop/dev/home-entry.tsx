@@ -1,6 +1,7 @@
 import { Button, ChoiceGroup, DesignProvider, Icon, type ThemeMode } from "@koto/design";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { DevDiagnosticsSnapshot } from "./dev-diagnostics.ts";
 import type { ElectronStatusSnapshot } from "./electron-status.ts";
 import styles from "./home.module.css";
 import { buildScenarioUrl, MOCK_SCENARIOS, type MockScenarioId } from "./mock-scenarios.ts";
@@ -14,6 +15,29 @@ function formatTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function formatModeLabel(mode: DevStatusPayload["mode"]): string {
+  if (mode === "desktop:dev") return "独立开发联调（desktop:dev）";
+  if (mode === "desktop:mock") return "桌面模拟窗口（desktop:mock）";
+  return "仅浏览器模拟（web:mock）";
+}
+
+function formatHubStatus(status: string): string {
+  switch (status) {
+    case "unpaired":
+      return "未配对";
+    case "connected":
+      return "已连接";
+    case "offline":
+      return "离线";
+    case "reconnect":
+      return "需重新配对";
+    case "waiting":
+      return "等待本机识别";
+    default:
+      return status;
+  }
 }
 
 function DevHomePage() {
@@ -30,6 +54,16 @@ function DevHomePage() {
     updatedAt: new Date().toISOString(),
     url: window.location.origin,
   });
+  const [diagnostics, setDiagnostics] = useState<DevDiagnosticsSnapshot | null>(null);
+
+  const loadDiagnostics = () => {
+    void fetch("/__koto_dev/diagnostics")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: DevDiagnosticsSnapshot | null) => {
+        if (data) setDiagnostics(data);
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     let active = true;
@@ -37,6 +71,13 @@ function DevHomePage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data: DevStatusPayload | null) => {
         if (active && data) setStatus(data);
+      })
+      .catch(() => {});
+
+    void fetch("/__koto_dev/diagnostics")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: DevDiagnosticsSnapshot | null) => {
+        if (active && data) setDiagnostics(data);
       })
       .catch(() => {});
 
@@ -49,10 +90,20 @@ function DevHomePage() {
         // Ignore malformed event payloads.
       }
     };
+    const onDiagnostics = (event: MessageEvent<string>) => {
+      try {
+        const next = JSON.parse(event.data) as DevDiagnosticsSnapshot;
+        if (active) setDiagnostics(next);
+      } catch {
+        // Ignore malformed event payloads.
+      }
+    };
     events.addEventListener("status", onStatus as EventListener);
+    events.addEventListener("diagnostics", onDiagnostics as EventListener);
     return () => {
       active = false;
       events.removeEventListener("status", onStatus as EventListener);
+      events.removeEventListener("diagnostics", onDiagnostics as EventListener);
       events.close();
     };
   }, []);
@@ -125,7 +176,7 @@ function DevHomePage() {
           <dl className={styles.metaGrid}>
             <div className={styles.metaItem}>
               <dt>当前运行模式</dt>
-              <dd>{status.connected ? "桌面模拟窗口（双端联动）" : "仅浏览器模拟"}</dd>
+              <dd>{formatModeLabel(status.mode)}</dd>
             </div>
             <div className={styles.metaItem}>
               <dt>在线窗口数</dt>
@@ -239,7 +290,7 @@ function DevHomePage() {
                     <a className={styles.inlineLink} href={darkHref}>
                       深色打开
                     </a>
-                    {status.connected && (
+                    {status.connected && status.mode === "desktop:mock" && (
                       <Button
                         size="sm"
                         variant="quiet"
@@ -291,10 +342,216 @@ function DevHomePage() {
           </div>
         </section>
 
+        <section
+          className={styles.diagSection}
+          aria-label="开发诊断信息"
+          data-testid="dev-diagnostics"
+        >
+          <div className={styles.sectionHeader}>
+            <div>
+              <h2 className={styles.sectionTitle}>轻量开发诊断</h2>
+              <p className={styles.diagSubtitle}>
+                实时查看当前模式、版本、窗口、IPC、独立开发后台服务、Hub、会话同步、智能体可用性与脱敏日志；本阶段无须启动真实
+                Hub。
+              </p>
+            </div>
+            <Button size="sm" variant="secondary" onClick={loadDiagnostics}>
+              <Icon name="rotate-ccw" size="xs" />
+              刷新诊断
+            </Button>
+          </div>
+
+          <div className={styles.diagGrid}>
+            <article className={styles.diagCard}>
+              <h3 className={styles.diagCardTitle}>模式与版本</h3>
+              <dl className={styles.diagList}>
+                <div>
+                  <dt>当前模式</dt>
+                  <dd className={styles.mono}>{diagnostics?.mode ?? status.mode}</dd>
+                </div>
+                <div>
+                  <dt>应用 / 协议</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.versions.app ?? "0.0.0"} / v
+                    {diagnostics?.versions.protocol ?? "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Electron / Node</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.versions.electron ?? "未启动"} /{" "}
+                    {diagnostics?.versions.node ?? "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>后台服务版本</dt>
+                  <dd className={styles.mono}>{diagnostics?.versions.machine ?? "—"}</dd>
+                </div>
+              </dl>
+            </article>
+
+            <article className={styles.diagCard}>
+              <h3 className={styles.diagCardTitle}>窗口与 IPC</h3>
+              <dl className={styles.diagList}>
+                <div>
+                  <dt>窗口与沙盒</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.window.connected
+                      ? `在线 ${diagnostics.window.windows} · 沙盒 ${diagnostics.window.sandbox ? "开" : "关"} · 隔离 ${diagnostics.window.contextIsolation ? "开" : "关"}`
+                      : "未连接 Electron 窗口"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>IPC 通道与来源校验</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.ipc.channels.length ?? 0} 个 · 校验
+                    {diagnostics?.ipc.originChecked === false ? "关闭" : "开启"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>IPC 调用 / 异常</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.ipc.totalCalls ?? 0} / {diagnostics?.ipc.errorCount ?? 0}
+                  </dd>
+                </div>
+                <div>
+                  <dt>最近 IPC 异常</dt>
+                  <dd className={styles.mono}>{diagnostics?.ipc.lastError ?? "无"}</dd>
+                </div>
+              </dl>
+            </article>
+
+            <article className={styles.diagCard}>
+              <h3 className={styles.diagCardTitle}>独立开发后台服务（Machine）</h3>
+              <dl className={styles.diagList}>
+                <div>
+                  <dt>实例与智能体模式</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.machine.instance ?? "未连接"}（
+                    {diagnostics?.machine.harnessMode === "real"
+                      ? "真实智能体"
+                      : diagnostics?.machine.harnessMode === "test"
+                        ? "测试智能体"
+                        : "模拟"}
+                    ）
+                  </dd>
+                </div>
+                <div>
+                  <dt>连接与防回退</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.machine.connected ? "已连接" : "未连接"} · 禁止回退日常实例
+                  </dd>
+                </div>
+                <div>
+                  <dt>标识 / PID / 归属</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.machine.machineId ?? "—"} / {diagnostics?.machine.pid ?? "—"} /{" "}
+                    {diagnostics?.machine.managedBy ?? "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>发现目录</dt>
+                  <dd className={styles.mono}>{diagnostics?.machine.discoveryHome ?? "—"}</dd>
+                </div>
+                {diagnostics?.machine.lastError && (
+                  <div>
+                    <dt>最近连接提示</dt>
+                    <dd className={styles.mono}>{diagnostics.machine.lastError}</dd>
+                  </div>
+                )}
+              </dl>
+            </article>
+
+            <article className={styles.diagCard}>
+              <h3 className={styles.diagCardTitle}>Hub 与会话同步</h3>
+              <dl className={styles.diagList}>
+                <div>
+                  <dt>Hub 状态</dt>
+                  <dd>
+                    {formatHubStatus(diagnostics?.hub.status ?? "unpaired")} ·{" "}
+                    {diagnostics?.hub.note ?? "当前联调无须启动真实 Hub"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>项目 / 会话数</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.sessionSync.projectCount ?? 0} /{" "}
+                    {diagnostics?.sessionSync.sessionCount ?? 0}
+                  </dd>
+                </div>
+                <div>
+                  <dt>当前会话 / 状态</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.sessionSync.activeSessionId ?? "—"}（
+                    {diagnostics?.sessionSync.detail ?? "idle"} · r
+                    {diagnostics?.sessionSync.revision ?? 0}）
+                  </dd>
+                </div>
+                <div>
+                  <dt>待审批 / 运行中</dt>
+                  <dd className={styles.mono}>
+                    {diagnostics?.sessionSync.pendingRequests ?? 0} /{" "}
+                    {diagnostics?.sessionSync.turnActive ? "是" : "否"}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+
+          <div className={styles.diagSubgrid}>
+            <article className={styles.diagCard}>
+              <h3 className={styles.diagCardTitle}>智能体（Harness）可用性</h3>
+              {diagnostics && diagnostics.harnesses.length > 0 ? (
+                <ul className={styles.harnessList}>
+                  {diagnostics.harnesses.map((item) => (
+                    <li key={item.id} className={styles.harnessRow}>
+                      <span className={styles.harnessName}>{item.name}</span>
+                      <span className={styles.harnessBadge} data-available={item.available}>
+                        {item.available ? "可用" : "不可用"}
+                      </span>
+                      <span className={styles.mono}>
+                        {item.available
+                          ? item.models.join(", ") || `${item.modelCount} 个模型`
+                          : (item.unavailableReason ?? "未检测到")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className={styles.cardDesc}>
+                  尚未收到智能体探测结果（启动 Electron 联调窗口并连接开发后台服务后实时显示）。
+                </p>
+              )}
+            </article>
+
+            <article className={styles.diagCard}>
+              <h3 className={styles.diagCardTitle}>脱敏日志</h3>
+              <div className={styles.logBox} data-testid="diagnostics-logs">
+                {diagnostics && diagnostics.logs.length > 0 ? (
+                  diagnostics.logs.map((entry) => (
+                    <div
+                      key={`${entry.timestamp}-${entry.level}-${entry.source}-${entry.message}`}
+                      className={styles.logLine}
+                    >
+                      <span className={styles.logMeta}>
+                        {formatTime(entry.timestamp)} [{entry.source}]
+                      </span>{" "}
+                      <span>{entry.message}</span>
+                    </div>
+                  ))
+                ) : (
+                  <div className={styles.logEmpty}>暂无日志事件。</div>
+                )}
+              </div>
+            </article>
+          </div>
+        </section>
+
         <p className={styles.note}>
           提示：可通过 <code>pnpm dev:desktop -- --scenario=approval --theme=dark</code>{" "}
-          直接以指定场景和主题启动双端模拟环境，或运行 <code>pnpm dev:web</code> /{" "}
-          <code>pnpm dev:electron</code> 分别启动。
+          体验双端模拟；通过 <code>pnpm dev:machine</code> + <code>pnpm dev:connect</code>{" "}
+          连接独立外部 CLI 开发后台服务（默认测试智能体；传 <code>-- --harness=real</code>{" "}
+          显式亲验真实智能体），或运行 <code>pnpm dev:reset</code> 单独重置当前开发实例。
         </p>
       </div>
     </DesignProvider>

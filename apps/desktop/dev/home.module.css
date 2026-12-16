@@ -238,3 +238,139 @@ body {
   font-size: var(--koto-font-size-sm);
   color: var(--koto-text-secondary);
 }
+
+.diagSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-md);
+}
+
+.diagSubtitle {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+}
+
+.diagGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--koto-spacing-md);
+}
+
+.diagSubgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--koto-spacing-md);
+}
+
+.diagCard {
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-lg);
+  padding: var(--koto-spacing-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-sm);
+}
+
+.diagCardTitle {
+  margin: 0;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  font-weight: 600;
+  color: var(--koto-text-primary);
+}
+
+.diagList {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xs);
+}
+
+.diagList > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.diagList dt {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.diagList dd {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+  word-break: break-all;
+}
+
+.mono {
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.harnessList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xs);
+}
+
+.harnessRow {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  flex-wrap: wrap;
+  font-size: var(--koto-font-size-sm);
+}
+
+.harnessName {
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.harnessBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--koto-spacing-xs);
+  border-radius: var(--koto-radius-full);
+  font-size: var(--koto-font-size-xs);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+}
+
+.harnessBadge[data-available="true"] {
+  background: var(--koto-status-online-tint);
+  color: var(--koto-status-online-text);
+}
+
+.logBox {
+  background: var(--koto-bg-canvas);
+  border: 1px solid var(--koto-border-tertiary);
+  border-radius: var(--koto-radius-base);
+  padding: var(--koto-spacing-sm);
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-font-size-xs);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.logLine {
+  color: var(--koto-text-primary);
+  word-break: break-word;
+}
+
+.logMeta {
+  color: var(--koto-text-tertiary);
+}
+
+.logEmpty {
+  color: var(--koto-text-tertiary);
+}

@@ -69,4 +69,32 @@ describe("parseRunnerArgs", () => {
     expect(() => parseRunnerArgs(["--scenario=nonexistent"], {})).toThrow();
     expect(() => parseRunnerArgs(["--theme=sepia"], {})).toThrow();
   });
+
+  it("parses dev mode and isolated instance options", () => {
+    expect(
+      parseRunnerArgs(
+        [
+          "--mode=dev",
+          "--instance=sandbox-a",
+          "--data-dir=/tmp/koto-a",
+          "--workspace=/tmp/koto-a/repo",
+          "--harness=real",
+          "--no-open",
+        ],
+        {},
+      ),
+    ).toEqual({
+      mode: "dev",
+      port: 5173,
+      strictPort: false,
+      openBrowser: false,
+      headless: false,
+      instance: "sandbox-a",
+      dataDir: "/tmp/koto-a",
+      workspaceDir: "/tmp/koto-a/repo",
+      harnessMode: "real",
+    });
+
+    expect(() => parseRunnerArgs(["--mode=dev", "--harness=invalid"], {})).toThrow();
+  });
 });

@@ -104,3 +104,116 @@ test("组件审查页可操作真实基础控件与桌面组合，并支持浅�
   await expect(page.getByTestId("composite-status")).toContainText("已重置桌面组合状态");
   expect(errors).toEqual([]);
 });
+
+test("开发首页轻量诊断展示模式、版本、窗口、IPC、后台服务、Hub、会话同步、智能体可用性与脱敏日志", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await page.goto(`${server.url}/`);
+  const diagSection = page.getByTestId("dev-diagnostics");
+  await expect(diagSection).toBeVisible();
+  await expect(diagSection).toContainText("无须启动真实 Hub");
+  await expect(diagSection).toContainText("web:mock");
+
+  const holdController = new AbortController();
+  const holdRes = await fetch(
+    `${server.url}/__koto_dev/electron/hold?id=pw-dev-diag&mode=desktop:dev&windows=1`,
+    { signal: holdController.signal },
+  );
+  expect(holdRes.status).toBe(200);
+
+  const reportRes = await fetch(`${server.url}/__koto_dev/electron/diagnostics`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "pw-dev-diag",
+      report: {
+        mode: "desktop:dev",
+        appVersion: "0.0.0",
+        electronVersion: "45.7.0",
+        machineVersion: "0.1.0",
+        window: {
+          connected: true,
+          count: 1,
+          windows: 1,
+          url: `${server.url}/app`,
+          sandbox: true,
+          contextIsolation: true,
+        },
+        ipc: {
+          channels: ["desktop:local", "desktop:files", "desktop:diff", "desktop:terminal"],
+          totalCalls: 12,
+          errorCount: 0,
+          lastError: null,
+          originChecked: true,
+        },
+        machine: {
+          instance: "alpha",
+          harnessMode: "test",
+          discoveryHome: "/tmp/koto-dev/alpha/machine-home",
+          desktopDataDir: "/tmp/koto-dev/alpha/desktop-data",
+          workspaceDir: "/tmp/koto-dev/alpha/workspace",
+          logsDir: "/tmp/koto-dev/alpha/logs",
+          connected: true,
+          fallbackBlocked: true,
+          machineId: "machine-alpha-1",
+          epochId: "epoch-alpha",
+          pid: 5566,
+          managedBy: "cli",
+          lastError: null,
+        },
+        hub: {
+          status: "unpaired",
+          required: false,
+          note: "当前本机隔离联调无须启动真实 Hub",
+        },
+        sessionSync: {
+          projectCount: 1,
+          sessionCount: 2,
+          activeProjectId: "proj-alpha",
+          activeSessionId: "sess-alpha",
+          detail: "ready",
+          revision: 7,
+          pendingRequests: 0,
+          turnActive: false,
+        },
+        harnesses: [
+          {
+            id: "codex",
+            name: "Codex",
+            available: true,
+            unavailableReason: null,
+            modelCount: 1,
+            models: ["dev-test-model"],
+          },
+        ],
+        logs: [
+          {
+            timestamp: "2026-12-16T12:00:00.000Z",
+            level: "info",
+            source: "main",
+            message: "已连接测试服务 token=raw-secret-value-999",
+          },
+        ],
+      },
+    }),
+  });
+  expect(reportRes.status).toBe(200);
+
+  await expect(diagSection).toContainText("desktop:dev");
+  await expect(diagSection).toContainText("45.7.0");
+  await expect(diagSection).toContainText("machine-alpha-1");
+  await expect(diagSection).toContainText("Codex");
+  await expect(diagSection).toContainText("dev-test-model");
+  await expect(diagSection).toContainText("12");
+
+  const logBox = page.getByTestId("diagnostics-logs");
+  await expect(logBox).toContainText("[已脱敏]");
+  await expect(logBox).not.toContainText("raw-secret-value-999");
+
+  holdController.abort();
+  await holdRes.body?.cancel().catch(() => {});
+  expect(errors).toEqual([]);
+});
