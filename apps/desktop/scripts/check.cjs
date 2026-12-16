@@ -14,31 +14,36 @@ const timer = setTimeout(() => {
 
 async function checkStatusRefresh(content) {
   // Replay only after testing real IPC. No fixture or override ships in the ASAR.
-  const readings = ["requiresApproval", "enabled"];
+  const readings = [
+    { service: "requiresApproval", automation: "denied", disk: "granted", browserCount: 2 },
+    { service: "enabled", automation: "granted", disk: "granted", browserCount: 2 },
+  ];
   ipcMain.removeHandler("desktop:status");
   let calls = 0;
   ipcMain.handle("desktop:status", () => {
-    const service = readings[calls++];
-    assert.ok(service, "Unexpected status request");
-    return { service, automation: "unknown", disk: "granted", browserCount: 2 };
+    const reading = readings[calls++];
+    assert.ok(reading, "Unexpected status request");
+    return reading;
   });
-  for (const service of ["等待批准", "已启用"]) {
-    const displayed = await content.executeJavaScript(`(async()=>{
-    const button = document.querySelector("button[data-check-service]");
-    if (!button || button.textContent !== "重新检查") return null;
+  for (const expectedAutomation of ["未允许", "已允许"]) {
+    const text = await content.executeJavaScript(`(async()=>{
+    const dialog = document.querySelector('[role="dialog"]');
+    const button = Array.from(dialog?.querySelectorAll("button") ?? []).find(b => b.textContent === "重新检查");
+    if (!button) return null;
     const done = new Promise(resolve => {
       const observer = new MutationObserver(() => {
-        if (!button.disabled) {
+        if (!button.disabled && dialog.innerText.includes("终端自动化 · ${expectedAutomation}")) {
           observer.disconnect();
-          resolve(Array.from(document.querySelectorAll("dd"), item => item.textContent));
+          resolve(dialog.innerText);
         }
       });
-      observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+      observer.observe(dialog, { attributes: true, subtree: true, childList: true, characterData: true });
     });
     button.click();
     return done;
   })()`);
-    assert.deepEqual(displayed, [service, "已允许", "未确定", "已找到 2 个"]);
+    assert.ok(text?.includes("完全磁盘访问权限 · 已允许"));
+    assert.ok(text?.includes(`终端自动化 · ${expectedAutomation}`));
   }
   assert.equal(calls, readings.length);
 }
@@ -47,31 +52,32 @@ async function checkStatusRefresh(content) {
 async function checkRemoteMode(content) {
   const result = await content.executeJavaScript(`(async()=>{
     const previous = await window.koto.local({kind:"read"});
-    const remote = document.querySelector('[role="radio"][value="remote"]');
+    const dialog = document.querySelector('[role="dialog"]');
+    const remote = dialog?.querySelector('[role="radio"][value="remote"]');
     if (!remote || remote.disabled) return null;
-    const changed = new Promise(resolve => {
-      const observer = new MutationObserver(() => {
-        if (document.querySelector('[role="radio"][value="remote"][aria-checked="true"]')) {
-          observer.disconnect();
-          resolve();
-        }
-      });
-      observer.observe(document.body, { attributes:true, subtree:true, childList:true });
-    });
     remote.click();
-    await changed;
-    const next = await window.koto.local({kind:"read"});
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const save = Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "保存方式");
+    if (!save || save.disabled) return null;
+    save.click();
+    let next = await window.koto.local({kind:"read"});
+    for (let i = 0; i < 40 && next.mode !== "remote"; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      next = await window.koto.local({kind:"read"});
+    }
+    const cancel = Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "取消");
+    cancel?.click();
+    await new Promise(resolve => setTimeout(resolve, 50));
     return [
       next.mode,
       next.hubStatus,
       next.targetKey !== previous.targetKey,
       await window.koto.local({kind:"refresh",targetKey:previous.targetKey}).then(()=>false,()=>true),
-      document.querySelectorAll("dd").length,
-      document.body.innerText.includes("粘贴配对链接"),
+      document.body.innerText.includes("Hub 与多机"),
       document.body.innerText.includes("连接本机")
     ];
   })()`);
-  assert.deepEqual(result, ["remote", "unpaired", true, true, 0, true, false]);
+  assert.deepEqual(result, ["remote", "unpaired", true, true, true, false]);
 }
 
 async function checkWindowLifecycle(window) {
@@ -136,10 +142,10 @@ app.once("browser-window-created", (_event, window) => {
           return failed && await violation;
         };
         const status=await window.koto.readStatus();
-        if(document.querySelectorAll("dd").length!==4){
+        if(!document.querySelector("[data-welcome-card]")){
           await new Promise(resolve=>{
             const observer=new MutationObserver(()=>{
-              if(document.querySelectorAll("dd").length===4){observer.disconnect();resolve()}
+              if(document.querySelector("[data-welcome-card]")){observer.disconnect();resolve()}
             });
             observer.observe(document.body,{subtree:true,childList:true});
           });
@@ -186,14 +192,41 @@ app.once("browser-window-created", (_event, window) => {
         popup: true,
         evalBlocked: true,
       });
-      assert.equal(await content.executeJavaScript("document.querySelectorAll('dd').length"), 4);
-      assert.deepEqual(
-        await content.executeJavaScript(`[
-        document.querySelector("dt").textContent,
-        getComputedStyle(document.querySelector("dd:last-child")).fontVariantNumeric
-      ]`),
-        ["本机后台服务", "tabular-nums"],
+      assert.equal(
+        await content.executeJavaScript(
+          'Boolean(document.querySelector("[data-welcome-card]")) && document.body.innerText.includes("在这台 Mac 上开始")',
+        ),
+        true,
       );
+      await content.executeJavaScript(`(async()=>{
+        const waitFor = (fn) => new Promise(resolve => {
+          if (fn()) return resolve();
+          const observer = new MutationObserver(() => {
+            if (fn()) { observer.disconnect(); resolve(); }
+          });
+          observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+        });
+        const openSettings = async () => {
+          const settingsBtn = document.querySelector('button[aria-label="设置"]') ||
+            Array.from(document.querySelectorAll("button")).find(b => b.textContent === "设置");
+          if (!settingsBtn) throw Error("Missing settings button");
+          settingsBtn.click();
+          await waitFor(() => Boolean(document.querySelector('[role="dialog"]')));
+        };
+        await openSettings();
+        const skip = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === "跳过");
+        if (skip) {
+          skip.click();
+          await waitFor(() => !document.querySelector('[role="dialog"]') && document.body.style.pointerEvents !== "none");
+          await new Promise(resolve => setTimeout(resolve, 60));
+          await openSettings();
+        }
+        await waitFor(() =>
+          Array.from(document.querySelectorAll('[role="dialog"] button')).some(
+            b => b.textContent === "重新检查" && !b.disabled,
+          )
+        );
+      })()`);
       await checkStatusRefresh(content);
       await checkRemoteMode(content);
       const notified = once(app, "second-instance");

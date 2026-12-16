@@ -177,7 +177,7 @@ export function CascadeMenu({
         const parentW = parentPanel?.offsetWidth || 200;
         const parentIdx = path[depth - 1] ?? 0;
         const parentRow = parentPanel?.querySelectorAll("button")[parentIdx];
-        const rowTop = parentRow ? parentRow.getBoundingClientRect().top : parentPos.top + 6;
+        const rowTop = parentPos.top + (parentRow ? parentRow.offsetTop : 6);
         left = directionRef.current > 0 ? parentPos.left + parentW + 4 : parentPos.left - w - 4;
         top = rowTop - 6;
       }

@@ -73,6 +73,7 @@
 }
 .searchBar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--koto-spacing-xs);
   padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
@@ -81,8 +82,12 @@
   flex: none;
 }
 .searchBar input {
-  min-width: 0;
-  flex: 1;
+  min-width: 110px;
+  flex: 1 1 110px;
+}
+.searchBar button {
+  white-space: nowrap;
+  flex: none;
 }
 .tree {
   overflow: auto;

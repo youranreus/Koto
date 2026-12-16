@@ -26,10 +26,36 @@
 .tabs [role="tablist"] {
   align-items: stretch;
   overflow: auto;
+  gap: var(--koto-spacing-xxs);
 }
 .tabs [role="tab"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   text-align: left;
-  padding: var(--koto-spacing-md);
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--koto-spacing-md);
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-base);
+  font-weight: 400;
+}
+.tabs [role="tab"]:focus,
+.tabs [role="tab"]:focus-visible {
+  outline: none;
+}
+.tabs [role="tab"]:enabled:hover {
+  background: var(--koto-fill-hover);
+  font-weight: 400;
+}
+.tabs [role="tab"][data-state="active"],
+.tabs [role="tab"][data-state="active"]:enabled:hover {
+  background: var(--koto-bg-workbench-selected);
+  color: var(--koto-text-primary);
+  font-weight: 400;
 }
 .body,
 .body fieldset {
@@ -55,9 +81,12 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--koto-spacing-md);
   padding: var(--koto-spacing-lg);
-  background: var(--koto-bg-pane);
-  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-elevated);
+  border: 0;
   border-radius: var(--koto-radius-settings-card);
+  box-shadow:
+    0 2px 6px -2px var(--koto-elevation-inline-key),
+    0 0 0 1px var(--koto-elevation-ring);
 }
 .body :where(label) {
   display: grid;
@@ -89,6 +118,7 @@
 .actions {
   position: sticky;
   bottom: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
