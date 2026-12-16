@@ -3,7 +3,10 @@ import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { ThemeMode } from "@koto/design";
 import { type BuildContext, context as esbuildContext } from "esbuild";
+import { buildScenarioUrl, isScenarioId, type MockScenarioId } from "./mock-scenarios.ts";
+import { isThemeMode } from "./theme.ts";
 import { type DevServerHandle, startDevServer } from "./vite-server.ts";
 
 export type RunnerMode = "both" | "web" | "electron";
@@ -15,6 +18,8 @@ export interface RunnerOptions {
   openBrowser: boolean;
   headless: boolean;
   cdpPort?: number | undefined;
+  scenario?: MockScenarioId | undefined;
+  theme?: ThemeMode | undefined;
 }
 
 export function parseRunnerArgs(
@@ -27,6 +32,21 @@ export function parseRunnerArgs(
   let openBrowser = env.KOTO_DEV_NO_OPEN !== "1" && env.CI !== "true";
   let headless = env.KOTO_DEV_ELECTRON_HEADLESS === "1";
   let cdpPort = env.KOTO_DEV_CDP_PORT ? Number(env.KOTO_DEV_CDP_PORT) : undefined;
+  let scenario: MockScenarioId | undefined;
+  let theme: ThemeMode | undefined;
+
+  if (env.KOTO_DEV_SCENARIO) {
+    if (!isScenarioId(env.KOTO_DEV_SCENARIO)) {
+      throw Error(`不支持的模拟场景：${env.KOTO_DEV_SCENARIO}`);
+    }
+    scenario = env.KOTO_DEV_SCENARIO;
+  }
+  if (env.KOTO_DEV_THEME) {
+    if (!isThemeMode(env.KOTO_DEV_THEME)) {
+      throw Error(`不支持的外观主题：${env.KOTO_DEV_THEME}`);
+    }
+    theme = env.KOTO_DEV_THEME;
+  }
 
   for (const arg of argv) {
     if (arg.startsWith("--mode=")) {
@@ -53,6 +73,18 @@ export function parseRunnerArgs(
         throw Error(`无效调试端口：${arg}`);
       }
       cdpPort = parsed;
+    } else if (arg.startsWith("--scenario=")) {
+      const value = arg.slice("--scenario=".length);
+      if (!isScenarioId(value)) {
+        throw Error(`不支持的模拟场景：${value}`);
+      }
+      scenario = value;
+    } else if (arg.startsWith("--theme=")) {
+      const value = arg.slice("--theme=".length);
+      if (!isThemeMode(value)) {
+        throw Error(`不支持的外观主题：${value}`);
+      }
+      theme = value;
     }
   }
 
@@ -71,6 +103,8 @@ export function parseRunnerArgs(
     openBrowser,
     headless,
     ...(cdpPort !== undefined ? { cdpPort } : {}),
+    ...(scenario !== undefined ? { scenario } : {}),
+    ...(theme !== undefined ? { theme } : {}),
   };
 }
 
@@ -129,12 +163,16 @@ async function terminateProcess(child: ChildProcess | undefined): Promise<void> 
   });
 }
 
-function printBanner(url: string, mode: RunnerMode) {
+function printBanner(url: string, options: RunnerOptions) {
+  const appUrl = buildScenarioUrl(`${url}/app`, {
+    scenario: options.scenario,
+    theme: options.theme,
+  });
   const lines = [
     "",
-    `[koto:dev] 本地开发环境已就绪（模式：${mode === "web" ? "仅浏览器" : mode === "electron" ? "仅 Electron 模拟窗口" : "浏览器 + Electron 模拟窗口"}）`,
+    `[koto:dev] 本地开发环境已就绪（模式：${options.mode === "web" ? "仅浏览器" : options.mode === "electron" ? "仅 Electron 模拟窗口" : "浏览器 + Electron 模拟窗口"}）`,
     `  本地开发首页:     ${url}/`,
-    `  整窗应用场景:     ${url}/app`,
+    `  整窗应用场景:     ${appUrl}`,
     `  React 组件审查页: ${url}/review`,
     `  组件原型（冻结）: ${url}/prototypes/koto-design.html`,
     `  整窗原型（冻结）: ${url}/prototypes/swiftui-97-prototype.html`,
@@ -207,7 +245,10 @@ export async function runDev(options: RunnerOptions) {
       const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
         KOTO_DEV_SERVER_URL: serverUrl,
-        KOTO_DEV_APP_URL: `${serverUrl}/app`,
+        KOTO_DEV_APP_URL: buildScenarioUrl(`${serverUrl}/app`, {
+          scenario: options.scenario,
+          theme: options.theme,
+        }),
       };
       delete childEnv.ELECTRON_RUN_AS_NODE;
       if (options.headless) {
@@ -288,10 +329,17 @@ export async function runDev(options: RunnerOptions) {
     await ready;
   }
 
-  printBanner(serverUrl, options.mode);
+  printBanner(serverUrl, options);
 
   if (options.openBrowser) {
-    openExternalUrl(`${serverUrl}/`);
+    const startUrl =
+      options.scenario || options.theme
+        ? buildScenarioUrl(`${serverUrl}/app`, {
+            scenario: options.scenario,
+            theme: options.theme,
+          })
+        : `${serverUrl}/`;
+    openExternalUrl(startUrl);
   }
 }
 

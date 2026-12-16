@@ -6,6 +6,8 @@ import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
 import { ElectronStatusTracker } from "./electron-status.ts";
+import { buildScenarioUrl, isScenarioId } from "./mock-scenarios.ts";
+import { isThemeMode } from "./theme.ts";
 
 const devDir = import.meta.dirname;
 const desktopDir = resolve(devDir, "..");
@@ -58,6 +60,7 @@ async function handleDevApiRoute(
   parsed: URL,
   tracker: ElectronStatusTracker,
   openStreams: Set<ServerResponse>,
+  holdStreams: Map<string, ServerResponse>,
   getServerInfo: () => { url: string; port: number },
 ): Promise<boolean> {
   const { pathname } = parsed;
@@ -117,6 +120,7 @@ async function handleDevApiRoute(
     res.flushHeaders?.();
     res.write(": connected\n\n");
     openStreams.add(res);
+    holdStreams.set(id, res);
     tracker.upsert(id, {
       mode: "desktop:mock",
       windows: Number.isFinite(windowsRaw) ? windowsRaw : 1,
@@ -124,6 +128,9 @@ async function handleDevApiRoute(
 
     const cleanup = () => {
       openStreams.delete(res);
+      if (holdStreams.get(id) === res) {
+        holdStreams.delete(id);
+      }
       tracker.remove(id);
     };
     req.on("close", cleanup);
@@ -145,6 +152,36 @@ async function handleDevApiRoute(
         windows,
       });
       writeJson(res, 200, { ...snapshot, url: info.url });
+    } catch {
+      writeJson(res, 400, { error: "Invalid JSON" });
+    }
+    return true;
+  }
+
+  if (pathname === "/__koto_dev/electron/navigate" && req.method === "POST") {
+    try {
+      const payload = (await readJsonBody(req)) as { scenario?: unknown; theme?: unknown };
+      if (payload.scenario !== undefined && !isScenarioId(payload.scenario)) {
+        writeJson(res, 400, { error: "Invalid scenario" });
+        return true;
+      }
+      if (payload.theme !== undefined && !isThemeMode(payload.theme)) {
+        writeJson(res, 400, { error: "Invalid theme" });
+        return true;
+      }
+      const scenario = payload.scenario ?? "default";
+      const theme = payload.theme;
+      const targetUrl = `${info.url}${buildScenarioUrl("/app", {
+        scenario,
+        ...(theme ? { theme } : {}),
+      })}`;
+      let delivered = 0;
+      for (const stream of holdStreams.values()) {
+        if (stream.writableEnded || stream.destroyed) continue;
+        stream.write(`event: navigate\ndata: ${JSON.stringify({ url: targetUrl })}\n\n`);
+        delivered += 1;
+      }
+      writeJson(res, 200, { ok: true, delivered, url: targetUrl });
     } catch {
       writeJson(res, 400, { error: "Invalid JSON" });
     }
@@ -194,6 +231,7 @@ async function handleStaticDevAsset(
 export async function startDevServer(options: DevServerOptions = {}): Promise<DevServerHandle> {
   const tracker = new ElectronStatusTracker();
   const openStreams = new Set<ServerResponse>();
+  const holdStreams = new Map<string, ServerResponse>();
   let boundUrl = "";
   let boundPort = options.port ?? 5173;
   const pdfWorkerPath = require.resolve("pdfjs-dist/build/pdf.worker.min.mjs");
@@ -204,7 +242,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
       server.middlewares.use(async (req, res, next) => {
         const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
         if (
-          await handleDevApiRoute(req, res, parsed, tracker, openStreams, () => ({
+          await handleDevApiRoute(req, res, parsed, tracker, openStreams, holdStreams, () => ({
             url: boundUrl,
             port: boundPort,
           }))
@@ -270,6 +308,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
         }
       }
       openStreams.clear();
+      holdStreams.clear();
       await vite.close();
     },
   };

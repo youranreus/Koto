@@ -1,8 +1,9 @@
-import { ChoiceGroup, DesignProvider, Icon, type ThemeMode } from "@koto/design";
+import { Button, ChoiceGroup, DesignProvider, Icon, type ThemeMode } from "@koto/design";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ElectronStatusSnapshot } from "./electron-status.ts";
 import styles from "./home.module.css";
+import { buildScenarioUrl, MOCK_SCENARIOS, type MockScenarioId } from "./mock-scenarios.ts";
 import { isThemeMode, readThemeParam } from "./theme.ts";
 
 interface DevStatusPayload extends ElectronStatusSnapshot {
@@ -17,6 +18,7 @@ function formatTime(iso: string): string {
 
 function DevHomePage() {
   const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("system"));
+  const [syncNotice, setSyncNotice] = useState("");
   const [status, setStatus] = useState<DevStatusPayload>({
     connected: false,
     count: 0,
@@ -52,6 +54,26 @@ function DevHomePage() {
     };
   }, []);
 
+  async function openInElectron(scenario: MockScenarioId, targetTheme: ThemeMode) {
+    setSyncNotice("");
+    try {
+      const res = await fetch("/__koto_dev/electron/navigate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario, theme: targetTheme }),
+      });
+      const data = (await res.json()) as { delivered?: number; url?: string };
+      if (res.ok && (data.delivered ?? 0) > 0) {
+        const title = MOCK_SCENARIOS.find((item) => item.id === scenario)?.title ?? scenario;
+        setSyncNotice(`已将「${title}」同步到 Electron 模拟窗口。`);
+      } else {
+        setSyncNotice("当前没有在线的 Electron 模拟窗口，可先运行 pnpm dev:electron。");
+      }
+    } catch {
+      setSyncNotice("同步到 Electron 模拟窗口失败，请确认开发服务仍在运行。");
+    }
+  }
+
   return (
     <DesignProvider theme={theme}>
       <div className={styles.page}>
@@ -59,7 +81,8 @@ function DevHomePage() {
           <div className={styles.titleGroup}>
             <h1 className={styles.title}>Koto 本地开发首页</h1>
             <p className={styles.subtitle}>
-              浏览器与 Electron 共用同一 React 渲染实现与初始模拟场景，默认不连接日常本机后台服务。
+              浏览器与 Electron 共用同一 React
+              渲染实现与可交互模拟场景，默认不连接日常本机后台服务。
             </p>
           </div>
           <ChoiceGroup.Root
@@ -120,11 +143,17 @@ function DevHomePage() {
               </div>
               <p className={styles.cardDesc}>
                 与 Electron 模拟窗口共用同一份 React
-                渲染器和初始模拟场景，修改组件与样式时实时热更新。
+                渲染器与可交互模拟场景，支持在页面底部直接切换、重置与重放。
               </p>
               <div className={styles.cardLinks}>
                 <a className={styles.inlineLink} href="/app">
                   打开整窗场景
+                </a>
+                <a className={styles.inlineLink} href="/app?scenario=default&theme=light">
+                  浅色
+                </a>
+                <a className={styles.inlineLink} href="/app?scenario=default&theme=dark">
+                  深色
                 </a>
               </div>
             </div>
@@ -152,6 +181,65 @@ function DevHomePage() {
                 </a>
               </div>
             </div>
+          </div>
+        </section>
+
+        <section aria-label="可交互模拟场景">
+          <div className={styles.sectionHeader}>
+            <h2 className={styles.sectionTitle}>可交互模拟场景（双端复现）</h2>
+            {syncNotice && (
+              <span role="status" className={styles.syncNotice} data-testid="electron-sync-notice">
+                {syncNotice}
+              </span>
+            )}
+          </div>
+          <div className={styles.grid}>
+            {MOCK_SCENARIOS.map((item) => {
+              const lightHref = buildScenarioUrl("/app", { scenario: item.id, theme: "light" });
+              const darkHref = buildScenarioUrl("/app", { scenario: item.id, theme: "dark" });
+              return (
+                <article
+                  key={item.id}
+                  className={styles.card}
+                  data-testid={`scenario-card-${item.id}`}
+                >
+                  <div className={styles.cardHeader}>
+                    <span className={styles.cardTitle}>{item.title}</span>
+                    <span className={styles.cardPath}>?scenario={item.id}</span>
+                  </div>
+                  <p className={styles.cardDesc}>{item.description}</p>
+                  <div className={styles.tagList}>
+                    {item.highlights.map((tag) => (
+                      <span key={tag} className={styles.tag}>
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <div className={styles.cardLinks}>
+                    <a className={styles.inlineLink} href={lightHref}>
+                      浅色打开
+                    </a>
+                    <a className={styles.inlineLink} href={darkHref}>
+                      深色打开
+                    </a>
+                    {status.connected && (
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        onClick={() =>
+                          void openInElectron(
+                            item.id,
+                            theme === "system" ? item.defaultTheme : theme,
+                          )
+                        }
+                      >
+                        同步到 Electron
+                      </Button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </section>
 
@@ -187,8 +275,9 @@ function DevHomePage() {
         </section>
 
         <p className={styles.note}>
-          提示：如需分别启动，可运行 <code>pnpm dev:web</code> 仅打开浏览器服务，或运行{" "}
-          <code>pnpm dev:electron</code> 单独启动模拟窗口。
+          提示：可通过 <code>pnpm dev:desktop -- --scenario=approval --theme=dark</code>{" "}
+          直接以指定场景和主题启动双端模拟环境，或运行 <code>pnpm dev:web</code> /{" "}
+          <code>pnpm dev:electron</code> 分别启动。
         </p>
       </div>
     </DesignProvider>

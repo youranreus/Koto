@@ -40,4 +40,33 @@ describe("parseRunnerArgs", () => {
     expect(() => parseRunnerArgs(["--mode=invalid"], {})).toThrow();
     expect(() => parseRunnerArgs(["--port=-1"], {})).toThrow();
   });
+
+  it("parses scenario and theme flags from CLI and environment and rejects invalid values", () => {
+    expect(
+      parseRunnerArgs(["--mode=both", "--scenario=approval", "--theme=dark", "--no-open"], {}),
+    ).toEqual({
+      mode: "both",
+      port: 5173,
+      strictPort: false,
+      openBrowser: false,
+      headless: false,
+      scenario: "approval",
+      theme: "dark",
+    });
+
+    expect(
+      parseRunnerArgs([], { KOTO_DEV_SCENARIO: "offline", KOTO_DEV_THEME: "light", CI: "true" }),
+    ).toEqual({
+      mode: "both",
+      port: 5173,
+      strictPort: false,
+      openBrowser: false,
+      headless: false,
+      scenario: "offline",
+      theme: "light",
+    });
+
+    expect(() => parseRunnerArgs(["--scenario=nonexistent"], {})).toThrow();
+    expect(() => parseRunnerArgs(["--theme=sepia"], {})).toThrow();
+  });
 });

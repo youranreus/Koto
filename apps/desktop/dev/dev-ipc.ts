@@ -1,3 +1,5 @@
+import type { MockScenarioId, MockScenarioMeta, MockScenarioState } from "./mock-scenarios.ts";
+
 export const devChannels = {
   local: "koto-dev:local",
   updates: "koto-dev:updates",
@@ -7,8 +9,24 @@ export const devChannels = {
   complete: "koto-dev:complete",
   system: "koto-dev:system",
   systemEvent: "koto-dev:system-event",
+  terminal: "koto-dev:terminal",
+  terminalSync: "koto-dev:terminal-sync",
   terminalData: "koto-dev:terminal-data",
+  scenarioGet: "koto-dev:scenario-get",
+  scenarioSelect: "koto-dev:scenario-select",
+  scenarioReset: "koto-dev:scenario-reset",
+  scenarioReplay: "koto-dev:scenario-replay",
+  scenarioState: "koto-dev:scenario-state",
 } as const;
+
+export interface DevMockControl {
+  getState(): Promise<MockScenarioState>;
+  listScenarios(): Promise<readonly MockScenarioMeta[]>;
+  selectScenario(id: MockScenarioId): Promise<MockScenarioState>;
+  reset(): Promise<MockScenarioState>;
+  replay(): Promise<MockScenarioState>;
+  onState(listener: (state: MockScenarioState) => void): () => void;
+}
 
 type Frame = { url: string };
 type Sender = { mainFrame: Frame };

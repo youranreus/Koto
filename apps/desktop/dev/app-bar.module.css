@@ -1,0 +1,76 @@
+.root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  flex-wrap: wrap;
+  padding: var(--koto-spacing-xs) var(--koto-spacing-md);
+  background: var(--koto-bg-sidebar);
+  border-top: var(--koto-hairline-width) solid var(--koto-border-secondary);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  padding: 2px var(--koto-spacing-sm);
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+}
+
+.scenarioSelect {
+  min-width: 152px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.meta {
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.homeLink {
+  color: var(--koto-accent-text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.homeLink:hover {
+  text-decoration: underline;
+}
+
+.collapsedPill {
+  position: fixed;
+  right: var(--koto-spacing-md);
+  bottom: var(--koto-spacing-md);
+  z-index: 40;
+}

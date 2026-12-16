@@ -8,13 +8,14 @@ import type { CompletionQuery, Intent } from "../src/access.ts";
 import type { DiffRequest } from "../src/diff-access.ts";
 import type { FileRequest } from "../src/file-access.ts";
 import type { SystemIntent } from "../src/system-types.ts";
+import type { TerminalRequest } from "../src/terminal-access.ts";
 import {
   devChannels,
   isAllowedDevRequest,
   isLoopbackDevUrl,
   isTrustedDevRequest,
 } from "./dev-ipc.ts";
-import { createInitialMockBridge } from "./mock-bridge.ts";
+import { createMockScenarioController, isScenarioId, parseScenarioId } from "./mock-bridge.ts";
 
 const serverUrl = process.env.KOTO_DEV_SERVER_URL ?? "";
 const appUrl = process.env.KOTO_DEV_APP_URL ?? `${serverUrl}/app`;
@@ -27,6 +28,7 @@ if (!isLoopbackDevUrl(serverUrl) || !isLoopbackDevUrl(appUrl)) {
 
 const devOrigin = new URL(serverUrl).origin;
 const instanceId = `electron-${process.pid}-${randomUUID().slice(0, 8)}`;
+const initialScenario = parseScenarioId(new URL(appUrl).searchParams.get("scenario"), "default");
 
 // Never touch the daily Koto Desktop profile or daily Machine.
 const isolatedProfile = mkdtempSync(join(tmpdir(), "koto-dev-mock-"));
@@ -46,7 +48,8 @@ const cleanupProfile = () => {
 };
 process.once("exit", cleanupProfile);
 
-const mockBridge = createInitialMockBridge();
+const controller = createMockScenarioController({ initialScenario });
+const mockBridge = controller.bridge;
 let mainWindow: BrowserWindow | undefined;
 let holdRequest: ClientRequest | undefined;
 let closing = false;
@@ -78,12 +81,31 @@ function postState(windows: number) {
   req.end(payload);
 }
 
+function handleNavigateCommand(rawUrl: string) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!isAllowedDevRequest(rawUrl, devOrigin)) return;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname !== "/app" && parsed.pathname !== "/app.html") return;
+    const scenario = parseScenarioId(parsed.searchParams.get("scenario"), "default");
+    controller.selectScenario(scenario);
+    void mainWindow.loadURL(parsed.toString());
+    if (!headless) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  } catch {
+    // Ignore malformed navigate commands.
+  }
+}
+
 function connectStatusHold() {
   if (closing) return;
   const target = new URL(
     `/__koto_dev/electron/hold?id=${encodeURIComponent(instanceId)}&mode=desktop:mock&windows=${mainWindow && !mainWindow.isDestroyed() ? 1 : 0}`,
     serverUrl,
   );
+  let sseBuffer = "";
   const req = http.request(
     {
       hostname: target.hostname,
@@ -92,7 +114,32 @@ function connectStatusHold() {
       method: "GET",
     },
     (res) => {
-      res.on("data", () => {});
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        sseBuffer += chunk;
+        let boundary = sseBuffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const frame = sseBuffer.slice(0, boundary);
+          sseBuffer = sseBuffer.slice(boundary + 2);
+          let eventName = "";
+          let dataText = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataText += line.slice(5).trim();
+          }
+          if (eventName === "navigate" && dataText) {
+            try {
+              const payload = JSON.parse(dataText) as { url?: unknown };
+              if (typeof payload.url === "string") {
+                handleNavigateCommand(payload.url);
+              }
+            } catch {
+              // Ignore malformed SSE payload.
+            }
+          }
+          boundary = sseBuffer.indexOf("\n\n");
+        }
+      });
       res.on("end", () => {
         if (!closing) {
           setTimeout(connectStatusHold, 500);
@@ -133,6 +180,20 @@ function registerDevIpc() {
     }
   });
 
+  mockBridge.onTerminal?.((frame) => {
+    const content = mainWindow?.webContents;
+    if (content && !content.isDestroyed() && !content.isCrashed()) {
+      content.send(devChannels.terminalData, frame);
+    }
+  });
+
+  controller.subscribeState((state) => {
+    const content = mainWindow?.webContents;
+    if (content && !content.isDestroyed() && !content.isCrashed()) {
+      content.send(devChannels.scenarioState, state);
+    }
+  });
+
   ipcMain.handle(devChannels.local, async (event, intent: Intent) => {
     assertTrusted(event);
     return mockBridge.local(intent);
@@ -161,6 +222,42 @@ function registerDevIpc() {
   ipcMain.handle(devChannels.system, async (event, intent: SystemIntent) => {
     assertTrusted(event);
     return mockBridge.system ? mockBridge.system(intent) : {};
+  });
+
+  ipcMain.handle(devChannels.terminal, async (event, request: TerminalRequest) => {
+    assertTrusted(event);
+    return mockBridge.terminal ? mockBridge.terminal(request) : undefined;
+  });
+
+  ipcMain.handle(devChannels.terminalSync, async (event) => {
+    assertTrusted(event);
+    controller.replayTerminalOutputs();
+  });
+
+  ipcMain.handle(devChannels.scenarioGet, async (event) => {
+    assertTrusted(event);
+    return controller.getState();
+  });
+
+  ipcMain.handle(devChannels.scenarioSelect, async (event, id: unknown) => {
+    assertTrusted(event);
+    if (!isScenarioId(id)) {
+      throw Error("未知模拟场景");
+    }
+    controller.selectScenario(id);
+    return controller.getState();
+  });
+
+  ipcMain.handle(devChannels.scenarioReset, async (event) => {
+    assertTrusted(event);
+    controller.reset();
+    return controller.getState();
+  });
+
+  ipcMain.handle(devChannels.scenarioReplay, async (event) => {
+    assertTrusted(event);
+    controller.replay();
+    return controller.getState();
   });
 }
 
@@ -212,6 +309,7 @@ function createDevWindow() {
 
 function shutdown() {
   closeStatusHold();
+  controller.dispose();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.destroy();
   }
@@ -236,6 +334,7 @@ void app.whenReady().then(() => {
 
   app.on("window-all-closed", () => {
     closeStatusHold();
+    controller.dispose();
     app.quit();
   });
 });

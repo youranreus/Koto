@@ -127,6 +127,33 @@ body {
   font-weight: 600;
 }
 
+.sectionHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--koto-spacing-md);
+  flex-wrap: wrap;
+}
+
+.syncNotice {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-status-online-text);
+}
+
+.tagList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--koto-spacing-xxs);
+}
+
+.tag {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  background: var(--koto-fill-secondary);
+  padding: 2px var(--koto-spacing-xs);
+  border-radius: var(--koto-radius-sm);
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

@@ -100,6 +100,36 @@ describe("startDevServer", () => {
       const updatedStatus = await (await fetch(`${server.url}/__koto_dev/status`)).json();
       expect(updatedStatus.windows).toBe(2);
 
+      // Navigating Electron delivers an SSE navigate frame over the active hold stream.
+      const reader = holdRes.body?.getReader();
+      const decoder = new TextDecoder();
+      const firstChunk = reader ? await reader.read() : undefined;
+      expect(decoder.decode(firstChunk?.value)).toContain(": connected");
+
+      const navRes = await fetch(`${server.url}/__koto_dev/electron/navigate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario: "approval", theme: "dark" }),
+      });
+      expect(navRes.status).toBe(200);
+      expect(await navRes.json()).toEqual({
+        ok: true,
+        delivered: 1,
+        url: `${server.url}/app?scenario=approval&theme=dark`,
+      });
+      const navChunk = reader ? await reader.read() : undefined;
+      const navText = decoder.decode(navChunk?.value);
+      expect(navText).toContain("event: navigate");
+      expect(navText).toContain("/app?scenario=approval&theme=dark");
+      reader?.releaseLock();
+
+      const badNavRes = await fetch(`${server.url}/__koto_dev/electron/navigate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario: "invalid-one" }),
+      });
+      expect(badNavRes.status).toBe(400);
+
       // Aborting the hold connection should immediately mark Electron disconnected.
       holdController.abort();
       await holdRes.body?.cancel().catch(() => {});
