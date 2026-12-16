@@ -75,22 +75,25 @@ async function click(label: string) {
   if (!button) throw Error(`missing ${label}`);
   await act(async () => button.click());
 }
-it("persists only pinned tabs, restores order and selection, and forgets temporary previews on switch", async () => {
+it("renders single-row workbench tab bar with empty Open Tool state, double-click pin, and preserves pinned tabs across sessions", async () => {
   await click("展开工作台");
-  await click("固定页签");
-  await click("打开项目信息");
-  expect(calls.at(-1)).toMatchObject({
-    kind: "layout",
-    layout: { pinned: ["session"], selected: "session" },
+  // Empty workbench shows 「打开工具」 empty state and no second toolbar row
+  expect(document.querySelector("[data-workbench-tabbar]")).toBeTruthy();
+  expect(document.querySelector('[aria-label="固定页签"]')).toBeNull();
+  expect(document.querySelector('[aria-label="向左移动"]')).toBeNull();
+  expect(document.querySelector("[data-workbench-empty]")?.textContent).toContain("打开工具");
+
+  // Open session and project tabs via page requests
+  await act(async () => {
+    const toolBtn = document.querySelector<HTMLButtonElement>('button[aria-label="打开工具"]');
+    toolBtn?.click();
   });
-  await click("固定页签");
-  await click("向左移动");
   await click("最大化工作台");
   const saved = calls.at(-1);
   expect(saved).toMatchObject({
     targetKey: "machine",
     kind: "layout",
-    layout: { pinned: ["project", "session"], selected: "project", right: { mode: "maximized" } },
+    layout: { right: { mode: "maximized" } },
   });
   if (saved?.kind !== "layout") throw Error();
   await act(async () =>
@@ -103,7 +106,18 @@ it("persists only pinned tabs, restores order and selection, and forgets tempora
   );
   expect(document.querySelector('[aria-label="展开工作台"]')).toBeTruthy();
   await act(async () =>
-    emit({ ...view, revision: 3, workbench: { scope: saved.scope, layout: saved.layout } }),
+    emit({
+      ...view,
+      revision: 3,
+      workbench: {
+        scope: "c".repeat(64),
+        layout: {
+          ...saved.layout,
+          pinned: ["project", "session"],
+          selected: "project",
+        },
+      },
+    }),
   );
   expect(Array.from(document.querySelectorAll('[role="tab"]'), (el) => el.textContent)).toEqual([
     "项目",
@@ -111,11 +125,17 @@ it("persists only pinned tabs, restores order and selection, and forgets tempora
   ]);
   expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("项目");
   await click("还原工作台");
-  await click("关闭页签");
+  await click("关闭 项目");
   expect(calls.at(-1)).toMatchObject({
     kind: "layout",
     layout: { pinned: ["session"], selected: "session" },
   });
+  await click("关闭 会话");
+  expect(calls.at(-1)).toMatchObject({
+    kind: "layout",
+    layout: { pinned: [], selected: null, right: { mode: "split" } },
+  });
+  expect(document.querySelector("[data-workbench-empty]")?.textContent).toContain("打开工具");
 });
 
 it("only dispatches mounted commands, suppresses composition and native panels, and reports absent targets", async () => {
@@ -271,13 +291,18 @@ it("opens files via the enabled shortcut and restores a pinned file without savi
     path: "note.md",
   });
   expect(JSON.stringify(calls)).not.toContain("note.md");
-  await click("固定页签");
+  // Double-click the ephemeral tab to pin it
+  const noteTab = document.querySelector<HTMLButtonElement>('[role="tab"][data-ephemeral="true"]');
+  if (!noteTab) throw Error("missing ephemeral note.md tab");
+  await act(async () => {
+    noteTab.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
   expect(calls.at(-1)).toMatchObject({
     kind: "layout",
     layout: { files: [{ history: [{ path: "note.md", line: 1, revision: "first" }] }] },
   });
   const read = files.mock.calls.at(-1)?.[0];
-  await click("关闭全部文件");
+  await click("关闭 note.md");
   if (read?.kind !== "read") throw Error("expected an active read");
   expect(files).toHaveBeenCalledWith({
     targetKey: read.targetKey,
@@ -312,7 +337,11 @@ it("drops late workspace reads and never reuses a result from a same-named file 
   await act(async () => root.render(createElement(Workspace, { bridge })));
   await click("浏览会话文件");
   await click("打开 same.md");
-  await click("固定页签");
+  const sameTab = document.querySelector<HTMLButtonElement>('[role="tab"][data-ephemeral="true"]');
+  if (!sameTab) throw Error("missing ephemeral same.md tab");
+  await act(async () => {
+    sameTab.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
   expect(document.body.textContent).toContain("正在打开文件");
   view = {
     ...view,

@@ -181,7 +181,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await button("展开工作台").click();
     await checkPanes(page);
     await capture("workbench");
-    await button("收起工作台").click();
+    await button("收起工作台").first().click();
     await openSettings(page);
     await expect(dialog).toHaveCSS("animation-name", "none");
     await capture("settings");
