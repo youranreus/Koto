@@ -1,4 +1,13 @@
-import { Button, FileIcon, Icon, Input, type PaneState, SplitPane } from "@koto/design";
+import {
+  Button,
+  ContextMenu,
+  DropdownMenu,
+  FileIcon,
+  Icon,
+  Input,
+  type PaneState,
+  SplitPane,
+} from "@koto/design";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge } from "./access.ts";
 import type {
@@ -10,10 +19,17 @@ import type {
 } from "./file-access.ts";
 import { decodeSource } from "./file-access.ts";
 import styles from "./file-panel.module.css";
-import { FileReaderPane } from "./file-reader.tsx";
+import {
+  FileReaderPane,
+  type FileViewMode,
+  isPreviewablePath,
+  resolveInitialMode,
+} from "./file-reader.tsx";
 import { expandDirectory, type FileTab, treePaneSizes } from "./layout.ts";
 import { type Editor, editors } from "./settings-access.ts";
 import type { SystemIntent } from "./system-types.ts";
+
+export const WIDE_TREE_BREAKPOINT = 480;
 
 export type BrowserState = {
   query: string;
@@ -116,6 +132,7 @@ function link(path: string, line?: number, last?: number, directory = false) {
     .join("/");
   return `[${name}${suffix}](${encoded}${directory ? "/" : suffix})`;
 }
+
 function FileRow({
   path,
   label,
@@ -133,52 +150,84 @@ function FileRow({
 }) {
   const { browser } = props;
   const expanded = browser.expanded.includes(path);
+  const openLocation = (pin: boolean) => {
+    if (directory)
+      props.setBrowser({
+        ...browser,
+        focus: undefined,
+        expanded: expanded
+          ? browser.expanded.filter((i) => i !== path)
+          : expandDirectory(browser.expanded, path),
+      });
+    else props.open({ path, line: line ?? 1, ...(lineByteOffset && { lineByteOffset }) }, pin);
+  };
   return (
-    <div className={styles.row} ref={directory && browser.focus === path ? reveal : undefined}>
-      <Button
-        variant="quiet"
-        size="sm"
-        className={styles.label}
-        title={path}
-        aria-label={`打开 ${path}`}
-        {...(directory
-          ? { "aria-expanded": expanded, "aria-current": browser.focus === path }
-          : {})}
-        onClick={(event) => {
-          if (directory)
-            props.setBrowser({
-              ...browser,
-              focus: undefined,
-              expanded: expanded
-                ? browser.expanded.filter((i) => i !== path)
-                : expandDirectory(browser.expanded, path),
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <div
+          className={styles.row}
+          data-tree-row=""
+          ref={directory && browser.focus === path ? reveal : undefined}
+        >
+          <Button
+            variant="quiet"
+            size="sm"
+            className={styles.label}
+            title={path}
+            aria-label={`打开 ${path}`}
+            {...(directory
+              ? { "aria-expanded": expanded, "aria-current": browser.focus === path }
+              : {})}
+            onClick={(event) => openLocation(event.metaKey)}
+            onDoubleClick={() => {
+              if (!directory) openLocation(true);
+            }}
+          >
+            {directory ? (
+              <Icon name={expanded ? "folder-open" : "folder"} size="sm" />
+            ) : (
+              <FileIcon path={path} />
+            )}
+            <span>{label}</span>
+          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            className={styles.rowQuote}
+            aria-label={`引用 ${path}`}
+            title={directory ? "引用目录" : "引用文件"}
+            onClick={() => props.append(link(path, line, undefined, directory))}
+          >
+            <Icon name="text-quote" size="xs" />
+          </Button>
+        </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Content aria-label="目录项菜单">
+        <ContextMenu.Item onSelect={() => props.append(link(path, line, undefined, directory))}>
+          <Icon name="text-quote" size="sm" />
+          <span>{directory ? "引用目录" : "引用文件"}</span>
+        </ContextMenu.Item>
+        <ContextMenu.Item
+          onSelect={() => {
+            void navigator.clipboard?.writeText(path).catch(() => {
+              props.report("无法复制路径。");
             });
-          else
-            props.open(
-              { path, line: line ?? 1, ...(lineByteOffset && { lineByteOffset }) },
-              event.metaKey,
-            );
-        }}
-      >
-        {directory ? (
-          <Icon name={expanded ? "folder-open" : "folder"} size="sm" />
-        ) : (
-          <FileIcon path={path} />
+          }}
+        >
+          <Icon name="copy" size="sm" />
+          <span>复制路径</span>
+        </ContextMenu.Item>
+        {!directory && (
+          <ContextMenu.Item onSelect={() => openLocation(true)}>
+            <Icon name="pin" size="sm" />
+            <span>在新页签打开</span>
+          </ContextMenu.Item>
         )}
-        <span>{label}</span>
-      </Button>
-      <Button
-        variant="quiet"
-        size="sm"
-        aria-label={`引用 ${path}`}
-        title="加入草稿"
-        onClick={() => props.append(link(path, line, undefined, directory))}
-      >
-        引用
-      </Button>
-    </div>
+      </ContextMenu.Content>
+    </ContextMenu.Root>
   );
 }
+
 function Explorer({ props, request }: { props: FilePanelProps; request: Request }) {
   const { query, mode } = props.browser;
   const [search, set] = useState<{ query: string; mode: string; result: FileResult }>();
@@ -200,7 +249,7 @@ function Explorer({ props, request }: { props: FilePanelProps; request: Request 
   const result = search?.query === query && search.mode === mode ? search.result : undefined;
   return (
     <>
-      <div className={styles.bar}>
+      <div className={styles.searchBar}>
         <Input
           aria-label="搜索文件"
           placeholder={mode === "name" ? "文件名或路径" : "搜索内容（区分大小写）"}
@@ -275,12 +324,20 @@ function DocumentView({
   props,
   tab,
   location,
+  mode,
+  onModeChange,
+  findOpen,
+  onFindOpenChange,
   ready,
   request,
 }: {
   props: FilePanelProps;
   tab: FileTab;
   location: FileLocation;
+  mode: FileViewMode;
+  onModeChange: (mode: FileViewMode) => void;
+  findOpen: boolean;
+  onFindOpenChange: (open: boolean) => void;
   ready: (state: boolean) => void;
   request: Request;
 }) {
@@ -301,6 +358,7 @@ function DocumentView({
               line: 1,
               revision,
               ...(location.visit !== undefined && { visit: location.visit }),
+              ...(location.mode !== undefined && { mode: location.mode }),
             }
           : { ...location, revision },
       );
@@ -333,10 +391,15 @@ function DocumentView({
       unloading();
     };
   }, [original, path, retry]);
-  if (!state) return <p role="status">正在打开文件…</p>;
+  if (!state)
+    return (
+      <p role="status" style={{ padding: "var(--koto-spacing-md)" }}>
+        正在打开文件…
+      </p>
+    );
   if (typeof state === "string")
     return (
-      <p role="alert">
+      <p role="alert" style={{ padding: "var(--koto-spacing-md)" }}>
         {state}
         <Button
           size="sm"
@@ -352,6 +415,11 @@ function DocumentView({
   return (
     <FileReaderPane
       document={state}
+      embedded
+      mode={mode}
+      onModeChange={onModeChange}
+      findOpen={findOpen}
+      onFindOpenChange={onFindOpenChange}
       line={location.line}
       lineByteOffset={location.lineByteOffset}
       previewTop={location.previewTop}
@@ -396,19 +464,64 @@ export function FilePanel(props: FilePanelProps) {
   ]);
   const [loaded, setLoaded] = useState<string>();
   const [browse, setBrowse] = useState(false);
+  const [findState, setFindState] = useState<{ key: string; open: boolean }>({
+    key,
+    open: false,
+  });
+  const findOpen = findState.key === key && findState.open;
+  const setFindOpen = (open: boolean) => setFindState({ key, open });
   const panel = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
+
   useLayoutEffect(() => {
     const node = panel.current;
     if (!node) return;
-    const resize = () => setWide(node.clientWidth >= 560);
+    const resize = () => setWide(node.clientWidth >= WIDE_TREE_BREAKPOINT);
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+
+  // Dismiss narrow overlay on Escape without interrupting document reading
+  useEffect(() => {
+    if (wide || !browse) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setBrowse(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [wide, browse]);
+
   const visible = wide ? props.pane.mode === "split" : browse;
-  const readable = loaded === key && (wide || !browse);
+  const readable = loaded === key;
+  const previewable = Boolean(location && isPreviewablePath(location.path));
+  const currentMode: FileViewMode = location
+    ? resolveInitialMode(
+        location.path,
+        location.line,
+        location.lineByteOffset,
+        location.previewTop,
+        location.mode,
+      )
+    : "source";
+
+  function updateMode(next: FileViewMode) {
+    if (!tab || !location) return;
+    const updated: FileLocation = { ...location, mode: next };
+    if (next === "preview" && updated.previewTop === undefined) updated.previewTop = 0;
+    if (next === "source") {
+      delete updated.previewTop;
+      delete updated.previewOffset;
+    }
+    const history = tab.history.map((item, i) => (i === tab.index ? updated : item));
+    props.save({ ...tab, history });
+  }
+
   const request: Request = async (action, signal) => {
     try {
       if (bridge.files) {
@@ -439,6 +552,7 @@ export function FilePanel(props: FilePanelProps) {
     } catch {}
     return { kind: "error", message: failure };
   };
+
   function external(editor: Extract<SystemIntent, { kind: "file" }>["editor"]) {
     if (!readable || !location || !bridge.system) return;
     void bridge
@@ -455,6 +569,7 @@ export function FilePanel(props: FilePanelProps) {
       })
       .catch(() => props.report("无法打开文件，请检查权限。"));
   }
+
   const explorer = (
     <div className={styles.panel}>
       <Explorer
@@ -469,97 +584,201 @@ export function FilePanel(props: FilePanelProps) {
       />
     </div>
   );
+
+  const fileName = location ? (location.path.split("/").at(-1) ?? location.path) : "";
+
   return (
-    <div className={styles.panel} ref={panel}>
+    <div className={styles.panel} ref={panel} data-file-panel="">
       {tab && location && (
-        <div className={styles.bar}>
+        <div className={styles.toolbar} data-file-toolbar="">
           <Button
             variant="quiet"
             size="sm"
-            onClick={() =>
-              wide
-                ? props.setPane({ ...props.pane, mode: visible ? "collapsed" : "split" })
-                : setBrowse(!browse)
-            }
-          >
-            {visible ? (wide ? "收起文件树" : "返回文件") : "浏览文件"}
-          </Button>
-          <Button
-            variant="quiet"
-            size="sm"
+            className={styles.toolbarButton}
+            aria-label="后退"
+            title="后退"
             disabled={!tab.index}
             onClick={() => {
               setBrowse(false);
               props.save({ ...tab, index: tab.index - 1 });
             }}
           >
-            后退
+            <Icon name="chevron-left" size="sm" />
           </Button>
           <Button
             variant="quiet"
             size="sm"
+            className={styles.toolbarButton}
+            aria-label="前进"
+            title="前进"
             disabled={tab.index === tab.history.length - 1}
             onClick={() => {
               setBrowse(false);
               props.save({ ...tab, index: tab.index + 1 });
             }}
           >
-            前进
+            <Icon name="chevron-right" size="sm" />
           </Button>
           <span className={styles.path} title={location.path}>
-            {location.path}
+            {fileName}
           </span>
-          <Button variant="quiet" size="sm" onClick={() => props.append(link(location.path))}>
-            引用路径
-          </Button>
-          {!props.remote && (
-            <>
+          {wide && previewable && (
+            <div className={styles.modeToggle} data-mode-toggle="">
               <Button
                 variant="quiet"
                 size="sm"
-                disabled={!readable}
-                onClick={() => external("finder")}
+                className={styles.modeButton}
+                aria-pressed={currentMode === "preview"}
+                onClick={() => updateMode("preview")}
               >
-                Finder
+                预览
               </Button>
               <Button
                 variant="quiet"
                 size="sm"
-                disabled={!readable}
-                onClick={() => external(props.editor)}
+                className={styles.modeButton}
+                aria-pressed={currentMode === "source"}
+                onClick={() => updateMode("source")}
               >
-                {props.editor === "system"
-                  ? "用系统默认编辑器打开"
-                  : `用 ${editors[props.editor]} 打开`}
+                源码
               </Button>
-            </>
+            </div>
           )}
-          <Button variant="quiet" size="sm" onClick={props.closeAll} aria-label="关闭全部文件">
-            关闭全部文件
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button
+                variant="quiet"
+                size="sm"
+                className={styles.toolbarButton}
+                aria-label="更多操作"
+                title="更多操作"
+              >
+                <Icon name="more-horizontal" size="sm" />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content aria-label="文件操作菜单">
+              {!wide && previewable && (
+                <>
+                  <DropdownMenu.Item
+                    onSelect={() => updateMode(currentMode === "preview" ? "source" : "preview")}
+                  >
+                    <Icon name={currentMode === "preview" ? "code" : "file-text"} size="sm" />
+                    <span>{currentMode === "preview" ? "切换到源码" : "切换到预览"}</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator />
+                </>
+              )}
+              <DropdownMenu.Item onSelect={() => props.append(link(location.path))}>
+                <Icon name="text-quote" size="sm" />
+                <span>引用路径</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                onSelect={() => {
+                  void navigator.clipboard?.writeText(location.path).catch(() => {
+                    props.report("无法复制路径。");
+                  });
+                }}
+              >
+                <Icon name="copy" size="sm" />
+                <span>复制路径</span>
+              </DropdownMenu.Item>
+              {!props.remote && (
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item disabled={!readable} onSelect={() => external("finder")}>
+                    <Icon name="folder-open" size="sm" />
+                    <span>在 Finder 中显示</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item disabled={!readable} onSelect={() => external(props.editor)}>
+                    <Icon name="square-arrow-up-right" size="sm" />
+                    <span>
+                      {props.editor === "system"
+                        ? "用系统默认编辑器打开"
+                        : `用 ${editors[props.editor]} 打开`}
+                    </span>
+                  </DropdownMenu.Item>
+                </>
+              )}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item onSelect={props.closeAll}>
+                <Icon name="x" size="sm" />
+                <span>关闭全部文件</span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+          <Button
+            variant="quiet"
+            size="sm"
+            className={styles.toolbarButton}
+            aria-label="查找"
+            title="在文件中查找（⌘F）"
+            aria-pressed={findOpen}
+            onClick={() => {
+              const next = !findOpen;
+              if (next && currentMode === "preview") updateMode("source");
+              setFindOpen(next);
+            }}
+          >
+            <Icon name="search" size="sm" />
+          </Button>
+          <Button
+            variant="quiet"
+            size="sm"
+            className={styles.toolbarButton}
+            aria-label={visible ? "收起目录" : "显示目录"}
+            title={visible ? "收起目录" : "显示目录"}
+            aria-pressed={visible}
+            onClick={() =>
+              wide
+                ? props.setPane({ ...props.pane, mode: visible ? "collapsed" : "split" })
+                : setBrowse(!browse)
+            }
+          >
+            <Icon name="panel-right" size="sm" />
           </Button>
         </div>
       )}
-      {tab && location && (wide || !browse) ? (
-        <SplitPane
-          label="文件树"
-          side="right"
-          value={wide ? props.pane : { ...props.pane, mode: "collapsed" }}
-          onChange={props.setPane}
-          minMain={treePaneSizes.minMain}
-          minSize={treePaneSizes.minSize}
-          panel={visible ? explorer : null}
-        >
-          <div className={styles.reader}>
-            <DocumentView
-              key={key}
-              ready={(ok) => setLoaded(ok ? key : undefined)}
-              props={props}
-              tab={tab}
-              location={location}
-              request={request}
-            />
-          </div>
-        </SplitPane>
+      {tab && location ? (
+        <div className={styles.body}>
+          <SplitPane
+            label="文件树"
+            side="right"
+            value={wide ? props.pane : { ...props.pane, mode: "collapsed" }}
+            onChange={props.setPane}
+            minMain={treePaneSizes.minMain}
+            minSize={treePaneSizes.minSize}
+            panel={wide && props.pane.mode === "split" ? explorer : null}
+          >
+            <div className={styles.reader}>
+              <DocumentView
+                key={key}
+                ready={(ok) => setLoaded(ok ? key : undefined)}
+                props={props}
+                tab={tab}
+                location={location}
+                mode={currentMode}
+                onModeChange={updateMode}
+                findOpen={findOpen}
+                onFindOpenChange={setFindOpen}
+                request={request}
+              />
+            </div>
+          </SplitPane>
+          {!wide && browse && (
+            <>
+              <button
+                type="button"
+                className={styles.overlayBackdrop}
+                aria-label="收起目录浮层"
+                data-tree-backdrop=""
+                onClick={() => setBrowse(false)}
+              />
+              <aside className={styles.overlayDrawer} data-tree-overlay="" aria-label="目录浮层">
+                {explorer}
+              </aside>
+            </>
+          )}
+        </div>
       ) : (
         explorer
       )}

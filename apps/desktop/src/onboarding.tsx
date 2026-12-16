@@ -3,6 +3,7 @@ import {
   ChoiceGroup,
   ComposerEditor,
   FileIcon,
+  Icon,
   Transcript as ReadingLane,
   TextArea,
 } from "@koto/design";
@@ -17,7 +18,12 @@ import {
   type RequestCard,
 } from "./onboarding-types.ts";
 import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
-import { type Draft, SessionOptionsEditor } from "./session-options.tsx";
+import {
+  type Draft,
+  ModelCascadeSelector,
+  RuntimeModeSelect,
+  WorkspaceOptionsEditor,
+} from "./session-options.tsx";
 
 function sameChoices(a: Draft, b?: Draft) {
   const left = a.createWorktree;
@@ -175,8 +181,11 @@ export function Onboarding(props: OnboardingProps) {
       ))}
     </ChoiceGroup.Root>
   );
+  const showEditor = Boolean(
+    project && (view.pending || view.failed || (sessionId && props.onPrompt)),
+  );
   const editor = project && (
-    <>
+    <div className={styles.composerWrap}>
       {view.failed && !view.pending && (
         <Failure key={view.failed.id} {...props} failed={view.failed} projectId={project.id} />
       )}
@@ -185,94 +194,123 @@ export function Onboarding(props: OnboardingProps) {
         {...props}
         skillNames={skillNames}
         draft={draft ?? { prompt: "" }}
+        project={project}
         projectId={project.id}
         update={update}
       />
-    </>
+    </div>
   );
+  const showWelcome = !view.connected && !project && !hasSession;
   const lane = (
-    <div className={styles.lane}>
+    <div className={showWelcome ? styles.welcomeWrap : styles.lane}>
       {props.error && (
         <p role="alert" className={styles.error}>
           {props.error}
         </p>
       )}
-      {!view.connected &&
-        !project &&
-        !hasSession &&
-        (view.remote ? (
-          <>
-            <h2>连接远程设备</h2>
-            {view.machineId ? (
-              <>
-                <p>远程设备已断开，重新连接后即可查看项目。</p>
-                <Button disabled={busy} onClick={props.onConnect}>
-                  重新连接
-                </Button>
-              </>
-            ) : (
-              <p>请在「Hub 与多机」中配对或选择设备，连接后即可查看项目。</p>
-            )}
-          </>
-        ) : later ? (
-          <Button onClick={() => setLater(false)}>继续设置</Button>
-        ) : (
-          <>
-            <h2>在这台 Mac 上开始</h2>
-            <p>连接本机后台服务，选择项目文件夹后即可新建会话。</p>
-            <div className={styles.actions}>
-              <Button variant="primary" disabled={busy} onClick={props.onConnect}>
-                连接本机
-              </Button>
-              {props.onEnable && (
-                <Button disabled={busy} onClick={props.onEnable}>
-                  启用本机后台服务
-                </Button>
+      {showWelcome && (
+        <section className={styles.welcomeCard} data-welcome-card="" aria-label="开始使用">
+          <div className={styles.welcomeIcon} aria-hidden="true">
+            <Icon name={view.remote ? "server-rack" : "laptop"} size="lg" />
+          </div>
+          {view.remote ? (
+            <>
+              <h2>连接远程设备</h2>
+              {view.machineId ? (
+                <>
+                  <p>远程设备已断开，重新连接后即可查看项目。</p>
+                  <div className={styles.welcomeActions}>
+                    <Button variant="primary" disabled={busy} onClick={props.onConnect}>
+                      重新连接
+                    </Button>
+                    {props.onOpenSettings && (
+                      <Button variant="quiet" disabled={busy} onClick={props.onOpenSettings}>
+                        连接设置
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p>请在「Hub 与多机」中配对或选择设备，连接后即可查看项目。</p>
+                  {props.onOpenSettings && (
+                    <div className={styles.welcomeActions}>
+                      <Button variant="primary" disabled={busy} onClick={props.onOpenSettings}>
+                        打开设置
+                      </Button>
+                    </div>
+                  )}
+                </>
               )}
-              <Button variant="quiet" disabled={busy} onClick={() => setLater(true)}>
-                稍后设置
-              </Button>
-            </div>
-          </>
-        ))}
-      {(hasSession || !view.connected) &&
+            </>
+          ) : later ? (
+            <>
+              <h2>稍后完成设置</h2>
+              <p>准备好后可随时连接本机后台服务并添加项目文件夹。</p>
+              <div className={styles.welcomeActions}>
+                <Button variant="primary" onClick={() => setLater(false)}>
+                  继续设置
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h2>在这台 Mac 上开始</h2>
+              <p>连接本机后台服务，选择项目文件夹后即可新建会话。</p>
+              <div className={styles.welcomeActions}>
+                <Button variant="primary" disabled={busy} onClick={props.onConnect}>
+                  连接本机
+                </Button>
+                {props.onEnable && (
+                  <Button disabled={busy} onClick={props.onEnable}>
+                    启用本机后台服务
+                  </Button>
+                )}
+                <Button variant="quiet" disabled={busy} onClick={() => setLater(true)}>
+                  稍后设置
+                </Button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+      {props.status !== undefined &&
+        (hasSession || !view.connected) &&
         view.projects.some((item) => item.id !== project?.id) &&
         projects}
       {hasSession ? (
         <>
-          <Transcript {...props} skillNames={skillNames} />
-          {(view.pending || view.failed || (sessionId && props.onPrompt)) && editor}
+          <Transcript {...props} skillNames={skillNames} hasComposer={showEditor} />
+          {showEditor && editor}
+          {view.session && !showEditor && (
+            <div className={styles.contextBar} data-context-bar="">
+              <span className={styles.contextItem}>
+                <Icon name="folder" size="xs" />
+                <bdi>{view.session.cwd}</bdi>
+              </span>
+            </div>
+          )}
         </>
       ) : !view.connected && project ? (
-        <>
-          <h2>{project.name}</h2>
-          <p>{view.remote ? "远程设备已断开" : "本机已断开"}，仍可编辑草稿。</p>
-          <Button onClick={props.onConnect} disabled={busy}>
-            重新连接
-          </Button>
-          {editor}
-        </>
+        <div className={styles.newSessionWrap}>{editor}</div>
       ) : (
         view.connected && (
-          <>
-            <h2>选择项目</h2>
-            {projects}
-            {view.remote ? (
-              view.projects.length === 0 && <p>该设备上还没有项目</p>
-            ) : (
-              <Button onClick={props.onAddProject} disabled={busy}>
-                添加项目文件夹
-              </Button>
+          <div className={styles.newSessionWrap}>
+            {(!project || props.status !== undefined) && (
+              <div className={styles.projectPicker}>
+                <h2>选择项目</h2>
+                {projects}
+                {view.remote ? (
+                  view.projects.length === 0 && <p>该设备上还没有项目</p>
+                ) : (
+                  <Button onClick={props.onAddProject} disabled={busy}>
+                    添加项目文件夹
+                  </Button>
+                )}
+              </div>
             )}
-            {project && (
-              <>
-                <p className={styles.directory}>
-                  工作目录 <bdi>{project.path}</bdi>
-                </p>
-                {editor}
-              </>
-            )}
-          </>
+            {project && editor}
+          </div>
         )
       )}
     </div>
@@ -311,7 +349,7 @@ function Failure({
     !!view.stopTarget ||
     !!view.requests?.length;
   return (
-    <section className={styles.request} aria-label="上次发送">
+    <section className={failed.unconfirmed ? styles.request : styles.failure} aria-label="上次发送">
       <p role="status">
         {failed.unconfirmed
           ? "上次发送结果未知，再次发送可能会重复执行。"
@@ -390,9 +428,13 @@ function Composer({
   complete,
   view,
   draft,
+  project,
   projectId,
   update,
   busy,
+  onConnect,
+  onOpenSettings,
+  onStop,
   onSend,
   onPrompt,
   onComposerAction,
@@ -400,6 +442,7 @@ function Composer({
 }: OnboardingProps & {
   skillNames?: readonly string[] | undefined;
   draft: Draft;
+  project: LocalView["projects"][number];
   projectId: string;
   update: (next: Draft) => void;
 }) {
@@ -459,73 +502,11 @@ function Composer({
         ...selected,
       });
   }
+  const optionsDisabled = editingDisabled || !!view.failed?.created;
+  const changeOptions = (patch: Partial<Draft>) =>
+    update({ ...draft, runtimeMode: draft.runtimeMode ?? "approval-required", ...patch });
   return (
     <>
-      {view.connected && !sessionId && (
-        <>
-          <h3>智能体</h3>
-          <ChoiceGroup.Root
-            aria-label="智能体"
-            value={harness?.id ?? ""}
-            disabled={editingDisabled || view.failed?.created}
-            onValueChange={(harnessId) =>
-              update({
-                ...draft,
-                pastedTexts,
-                harnessId,
-                model: undefined,
-                thinkingLevel: undefined,
-              })
-            }
-          >
-            {view.harnesses.map((item) => (
-              <ChoiceGroup.Item key={item.id} value={item.id} disabled={Boolean(item.unavailable)}>
-                {item.name}
-                {item.unavailable && ` · ${item.unavailable}`}
-              </ChoiceGroup.Item>
-            ))}
-          </ChoiceGroup.Root>
-          {view.harnesses.length === 0 && <p>没有可用的智能体，请先安装并登录。</p>}
-          {harness && (
-            <>
-              <h3>模型</h3>
-              <ChoiceGroup.Root
-                aria-label="模型"
-                value={model ?? ""}
-                disabled={editingDisabled || view.failed?.created}
-                onValueChange={(id) =>
-                  update({
-                    ...draft,
-                    model: undefined,
-                    thinkingLevel: undefined,
-                    pastedTexts,
-                    harnessId: harness.id,
-                    ...(id ? { model: id } : {}),
-                  })
-                }
-              >
-                <ChoiceGroup.Item value="">默认</ChoiceGroup.Item>
-                {harness.models.map((item) => (
-                  <ChoiceGroup.Item key={item.id} value={item.id}>
-                    {item.name}
-                  </ChoiceGroup.Item>
-                ))}
-              </ChoiceGroup.Root>
-            </>
-          )}
-        </>
-      )}
-      {onSessionAction && view.connected && (
-        <SessionOptionsEditor
-          view={view}
-          draft={draft}
-          projectId={projectId}
-          sessionId={sessionId}
-          disabled={editingDisabled || !!view.failed?.created}
-          update={update}
-          act={onSessionAction}
-        />
-      )}
       <div
         className={styles.composer}
         data-composer=""
@@ -671,29 +652,136 @@ function Composer({
         />
         {blocked && <p role="status">请先处理上次发送的消息，再发送新草稿。</p>}
         <div className={styles.controls}>
-          {onComposerAction && (
-            <>
-              <Button
-                variant="quiet"
-                disabled={busy || count >= maxPastes}
-                onClick={() => onComposerAction({ kind: "attachFile", ...target })}
+          <div className={styles.controlsLeft}>
+            {onComposerAction && (
+              <>
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  className={styles.iconAction}
+                  title="选择文件"
+                  disabled={busy || count >= maxPastes}
+                  onClick={() => onComposerAction({ kind: "attachFile", ...target })}
+                >
+                  <Icon name="paperclip" size="sm" />
+                  <span className={styles.srOnly}>选择文件</span>
+                </Button>
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  className={styles.iconAction}
+                  title="粘贴附件"
+                  data-paste-attachment=""
+                  disabled={busy || count >= maxPastes}
+                  onClick={() => onComposerAction({ kind: "pasteAttachment", ...target })}
+                >
+                  <Icon name="clipboard-paste" size="sm" />
+                  <span className={styles.srOnly}>粘贴附件</span>
+                </Button>
+              </>
+            )}
+            {onSessionAction && view.connected && (
+              <RuntimeModeSelect
+                view={view}
+                draft={draft}
+                projectId={projectId}
+                sessionId={sessionId}
+                disabled={optionsDisabled}
+                update={update}
+                act={onSessionAction}
+              />
+            )}
+          </div>
+          <div className={styles.controlsRight}>
+            {view.connected && (
+              <ModelCascadeSelector
+                view={view}
+                draft={draft}
+                projectId={projectId}
+                sessionId={sessionId}
+                disabled={optionsDisabled}
+                update={update}
+                act={onSessionAction}
+              />
+            )}
+            {view.stopTarget && (
+              <button
+                type="button"
+                className={styles.stopButton}
+                data-stop-button=""
+                title="中断当前回合"
+                disabled={busy || !view.connected || view.detail !== "ready" || !onStop}
+                onClick={() => {
+                  if (view.stopTarget) onStop?.(view.stopTarget);
+                }}
               >
-                选择文件
-              </Button>
-              <Button
-                variant="quiet"
-                data-paste-attachment=""
-                disabled={busy || count >= maxPastes}
-                onClick={() => onComposerAction({ kind: "pasteAttachment", ...target })}
-              >
-                粘贴附件
-              </Button>
-            </>
-          )}
-          <Button variant="primary" disabled={!ready} onClick={submit}>
-            发送
-          </Button>
+                <Icon name="stop" size="xs" />
+                <span className={styles.srOnly}>停止</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={styles.sendButton}
+              data-send-button=""
+              title="发送（Enter）"
+              disabled={!ready}
+              onClick={submit}
+            >
+              <Icon name="arrow-up" size="sm" />
+              <span className={styles.srOnly}>发送</span>
+            </button>
+          </div>
         </div>
+      </div>
+      <div className={styles.contextBar} data-context-bar="">
+        {!sessionId ? (
+          <>
+            {onSessionAction && view.connected && (
+              <WorkspaceOptionsEditor
+                draft={draft}
+                options={view.workspaceOptions}
+                change={changeOptions}
+                disabled={optionsDisabled}
+                load={() => onSessionAction({ kind: "workspaceOptions", projectId })}
+              />
+            )}
+            <span className={styles.contextItem}>
+              <Icon name="folder" size="xs" />
+              <bdi>{project.path}</bdi>
+            </span>
+            {view.connected && view.harnesses.length === 0 && (
+              <span className={styles.contextHint}>没有可用的智能体，请先安装并登录。</span>
+            )}
+          </>
+        ) : (
+          <>
+            {view.session && (
+              <span className={styles.contextItem}>
+                <Icon name="folder" size="xs" />
+                <bdi>{view.session.cwd}</bdi>
+              </span>
+            )}
+            {view.strategy?.settled && (
+              <span className={styles.contextHint}>会话已完成，发送消息后将重新打开。</span>
+            )}
+            {(view.turnActive || view.stopTarget) && (
+              <span className={styles.contextStatus}>执行中</span>
+            )}
+          </>
+        )}
+        {!view.connected && (
+          <div className={styles.contextOffline}>
+            <span>{view.remote ? "远程设备已断开" : "当前离线"}，可继续编辑草稿</span>
+            <Button size="sm" variant="quiet" onClick={onConnect} disabled={busy}>
+              重新连接
+            </Button>
+            {onOpenSettings && (
+              <Button size="sm" variant="quiet" onClick={onOpenSettings} disabled={busy}>
+                连接设置
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </>
   );
@@ -766,6 +854,7 @@ function EventPatch({
 }
 function Transcript({
   skillNames,
+  hasComposer = false,
   onLink,
   onReview,
   onPatch,
@@ -779,7 +868,7 @@ function Transcript({
   onStop,
   onReturnToDraft,
   onComposerAction,
-}: OnboardingProps & { skillNames?: readonly string[] | undefined }) {
+}: OnboardingProps & { skillNames?: readonly string[] | undefined; hasComposer?: boolean }) {
   const sessionId = editorSession(view);
   function quote(path: string, first: number, last: number, text: string) {
     if (referenceSink && typeof referenceSink !== "function")
@@ -789,16 +878,10 @@ function Transcript({
   const returnableId = manualReturnId ?? view.returnableId;
   return (
     <>
-      <h2>{view.session?.title || "新建会话"}</h2>
-      {view.session && (
-        <p className={styles.directory}>
-          工作目录 <bdi>{view.session.cwd}</bdi>
-        </p>
-      )}
       {!view.connected && (
-        <div className={styles.actions}>
+        <div className={styles.offlineBanner}>
           <span>{view.remote ? "远程设备已断开" : "本机已断开"}，重新连接后可以继续操作</span>
-          <Button onClick={onConnect} disabled={busy}>
+          <Button size="sm" variant="quiet" onClick={onConnect} disabled={busy}>
             重新连接
           </Button>
         </div>
@@ -893,7 +976,7 @@ function Transcript({
           />
         ),
       )}
-      {view.stopTarget && (
+      {view.stopTarget && !hasComposer && (
         <Button
           disabled={busy || !view.connected || view.detail !== "ready" || !onStop}
           onClick={() => {

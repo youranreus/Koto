@@ -63,7 +63,11 @@ const appearance = EditorView.theme({
     color: "var(--koto-text-tertiary)",
     borderRightColor: "var(--koto-border-tertiary)",
   },
-  ".cm-lineNumbers .cm-gutterElement": { padding: "0 var(--koto-spacing-md)" },
+  ".cm-lineNumbers .cm-gutterElement": {
+    padding: "0 var(--koto-spacing-md)",
+    cursor: "pointer",
+    userSelect: "none",
+  },
 });
 
 // The editor counts a newline as one offset. Keep the original line endings in quotes.
@@ -93,6 +97,7 @@ export function createSourceView(
   const offsets = [0];
   for (const entry of text.matchAll(/\r\n?|\n/g)) offsets.push(entry.index + entry[0].length);
   const selection = (state: EditorState) => sourceRange(state, text, offsets, state.selection.main);
+  let anchorLine: number | null = null;
   const view = new EditorView({
     root,
     parent: root,
@@ -105,7 +110,25 @@ export function createSourceView(
         tabindex: "0",
         "aria-readonly": "true",
       }),
-      lineNumbers(),
+      lineNumbers({
+        domEventHandlers: {
+          mousedown(reader, line, event) {
+            if (!(event instanceof MouseEvent) || event.button !== 0) return false;
+            event.preventDefault();
+            const clicked = reader.state.doc.lineAt(line.from);
+            if (event.shiftKey && anchorLine !== null) {
+              const start = reader.state.doc.line(Math.min(anchorLine, clicked.number));
+              const end = reader.state.doc.line(Math.max(anchorLine, clicked.number));
+              reader.dispatch({ selection: { anchor: start.from, head: end.to } });
+            } else {
+              anchorLine = clicked.number;
+              reader.dispatch({ selection: { anchor: clicked.from, head: clicked.to } });
+            }
+            reader.focus();
+            return true;
+          },
+        },
+      }),
       appearance,
       syntaxHighlighting(syntax),
       EditorView.updateListener.of((update) => {

@@ -48,6 +48,27 @@ function click(label: string) {
   if (!button) throw new Error(`Missing ${label}`);
   act(() => button.click());
 }
+function chooseModel(harness: string, model?: string) {
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="模型与思考深度"]');
+  if (!trigger) throw new Error("Missing model cascade trigger");
+  act(() => trigger.click());
+  const harnessItem = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="menuitem"], [role="menuitemradio"]'),
+  ).find((item) => item.textContent?.trim() === harness);
+  if (!harnessItem) throw new Error(`Missing cascade harness ${harness}`);
+  if (!model) {
+    act(() => harnessItem.click());
+    return;
+  }
+  act(() => {
+    harnessItem.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+  });
+  const modelItem = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="menuitem"], [role="menuitemradio"]'),
+  ).find((item) => item.textContent?.trim() === model);
+  if (!modelItem) throw new Error(`Missing cascade model ${model}`);
+  act(() => modelItem.click());
+}
 it("never starts or writes automatically and lets the user postpone setup", () => {
   render();
   expect(document.querySelector("button")?.textContent).toBe("重新检查");
@@ -89,8 +110,7 @@ it("uses the selected directory and waits for the confirmed project before enabl
   expect(document.querySelector("[data-lexical-editor]")).toBeNull();
   render({ projectId: project.id });
   expect(document.body.textContent).toContain(project.path);
-  click("Codex");
-  click("Small");
+  chooseModel("Codex", "Small");
   const input = typeDraft("检查测试");
   for (const modifier of [{ isComposing: true }, { shiftKey: true }]) {
     act(() => {
@@ -110,15 +130,14 @@ it("uses the selected directory and waits for the confirmed project before enabl
 });
 it("isolates unsent messages and selected models per project", () => {
   render({ ...connected, projectId: project.id });
-  click("Codex");
-  click("Small");
+  chooseModel("Codex", "Small");
   typeDraft("first");
   render({ projectId: second.id });
   expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   typeDraft("second");
   render({ projectId: project.id });
   expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("first");
-  expect(document.querySelector("[role=radio][aria-checked=true][value=small]")).toBeTruthy();
+  expect(document.querySelector('[aria-label="模型与思考深度"]')?.textContent).toContain("Small");
 });
 it("shows ordered updates and the actual working directory, without offering a second creation", () => {
   render({
@@ -153,8 +172,7 @@ it("disables new writes while confirmation is pending, including after a disconn
   typeDraft("上条消息");
   render({ pending: true });
   expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
-  click("Codex");
-  click("Small");
+  chooseModel("Codex", "Small");
   typeDraft("下条消息");
   const text = "文".repeat(10923);
   expect(paste(text)).toBe(true);
@@ -197,8 +215,7 @@ it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-sc
   click("移除");
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
   paste(text);
-  click("Codex");
-  click("Small");
+  chooseModel("Codex", "Small");
   expect(props.onSend).not.toHaveBeenCalled();
   click("发送");
   expect(props.onSend).toHaveBeenCalledWith({
@@ -214,7 +231,7 @@ it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-sc
 });
 it("shows a paste limit and retains the previous prompt and attachments for editing", () => {
   render({ ...connected, projectId: project.id });
-  click("Codex");
+  chooseModel("Codex");
   typeDraft("请核对");
   const text = "x".repeat(32769);
   for (let i = 0; i < 6; i++) expect(paste(text)).toBe(true);
@@ -742,3 +759,74 @@ it.each([true, false])(
     expect(props.onSend).toHaveBeenCalledTimes(createBranch ? 1 : 0);
   },
 );
+
+it("renders a centered welcome card when disconnected and omits redundant session headers in coding view", () => {
+  props.status = undefined;
+  render();
+  const card = document.querySelector("[data-welcome-card]");
+  expect(card).toBeTruthy();
+  expect(card?.textContent).toContain("在这台 Mac 上开始");
+  click("稍后设置");
+  expect(document.querySelector("[data-welcome-card]")?.textContent).toContain("继续设置");
+  click("继续设置");
+
+  render({
+    ...connected,
+    projectId: project.id,
+    sessionId: "s1",
+    session: { title: "顶部标题不应重复", cwd: "/tmp/worktree" },
+    detail: "ready",
+    rows: [
+      {
+        id: "a1",
+        kind: "assistant",
+        text: "已完成修改",
+        timestamp: Date.parse("2026-12-15T10:27:00.000Z"),
+        durationMs: 38_000,
+      },
+    ],
+  });
+  expect(document.querySelector("h2")).toBeNull();
+  expect(document.querySelector("[data-context-bar]")?.textContent).toContain("/tmp/worktree");
+  expect(document.querySelector("[role=tooltip]")?.textContent).toContain("已工作 38秒");
+});
+
+it("keeps attachments, runtime mode, CascadeMenu model selector, and send/stop inside [data-composer]", () => {
+  props.onComposerAction = vi.fn();
+  props.onSessionAction = vi.fn();
+  props.onPrompt = vi.fn();
+  props.onStop = vi.fn();
+  render({
+    ...connected,
+    projectId: project.id,
+    sessionId: "s1",
+    session: { title: "测试会话", cwd: "/tmp/one" },
+    detail: "ready",
+    stopTarget: turn,
+    harnesses: [
+      {
+        id: "codex",
+        name: "Codex",
+        models: [
+          { id: "small", name: "Small", levels: [{ value: "high", label: "high" }] },
+          { id: "large", name: "Large", levels: [{ value: "medium", label: "medium" }] },
+        ],
+      },
+    ],
+    strategy: {
+      harnessId: "codex",
+      model: "small",
+      thinkingLevel: "high",
+      runtimeMode: "approval-required",
+      levels: [{ value: "high", label: "high" }],
+      settled: false,
+    },
+  });
+  const composer = document.querySelector("[data-composer]");
+  expect(composer).toBeTruthy();
+  expect(composer?.querySelector('[aria-label="执行权限"]')).toBeTruthy();
+  expect(composer?.querySelector('[aria-label="模型与思考深度"]')).toBeTruthy();
+  expect(composer?.querySelector("[data-paste-attachment]")).toBeTruthy();
+  expect(composer?.querySelector("[data-send-button]")).toBeTruthy();
+  expect(composer?.querySelector("[data-stop-button]")).toBeTruthy();
+});

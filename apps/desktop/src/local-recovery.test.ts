@@ -39,12 +39,9 @@ test("failed first prompt reopens the saved draft in its original session withou
   const input = document.querySelector("[data-lexical-editor]");
   expect(input?.textContent).toBe("请修改");
   expect(input?.getAttribute("contenteditable") !== "true").toBe(false);
-  expect(
-    document.querySelector('[role="radio"][value="small"]')?.getAttribute("aria-checked"),
-  ).toBe("true");
-  expect(document.querySelector('[role="radio"][value="small"]')?.hasAttribute("disabled")).toBe(
-    true,
-  );
+  const modelTrigger = document.querySelector<HTMLButtonElement>('[aria-label="模型与思考深度"]');
+  expect(modelTrigger?.textContent).toContain("Small");
+  expect(modelTrigger?.disabled).toBe(true);
   expect(props.onSend).not.toHaveBeenCalled();
   const find = (label: string) =>
     Array.from(document.querySelectorAll("button")).find((b) => b.textContent === label);

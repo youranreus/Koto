@@ -263,6 +263,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
                   : () => void run({ kind: "enable" })
               }
               onConnect={() => void run({ kind: "connect" })}
+              onOpenSettings={bridge.settings ? () => commands.showSettings() : undefined}
               onAddProject={() => void run({ kind: "pick" })}
               onSelectProject={(projectId) =>
                 void run({

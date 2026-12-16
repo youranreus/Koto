@@ -91,6 +91,7 @@ export interface LocalView {
     status?: "running" | "success" | "failed" | "pending";
     title?: string;
     timestamp?: number;
+    durationMs?: number;
     rawStatus?: string;
     changes?: string[];
     diffHash?: string;
@@ -140,6 +141,7 @@ export interface OnboardingProps {
   error?: string | undefined;
   onEnable?: (() => void) | undefined;
   onConnect: () => void;
+  onOpenSettings?: (() => void) | undefined;
   onAddProject: () => void;
   onSelectProject: (projectId: string) => void;
   onStop?: (turn: TurnTarget) => void;
