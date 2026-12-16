@@ -830,3 +830,35 @@ it("keeps attachments, runtime mode, CascadeMenu model selector, and send/stop i
   expect(composer?.querySelector("[data-send-button]")).toBeTruthy();
   expect(composer?.querySelector("[data-stop-button]")).toBeTruthy();
 });
+
+it("displays workspace kind (主目录 / Worktree) and branch in existing-session [data-context-bar]", () => {
+  props.onPrompt = vi.fn();
+  render({
+    ...connected,
+    projectId: project.id,
+    sessionId: "s1",
+    session: { title: "主目录会话", cwd: "/tmp/one", branch: "main" },
+    detail: "ready",
+  });
+  const mainBar = document.querySelector("[data-context-bar]")?.textContent ?? "";
+  expect(mainBar).toContain("主目录");
+  expect(mainBar).toContain("main");
+  expect(mainBar).toContain("/tmp/one");
+
+  render({
+    ...connected,
+    projectId: project.id,
+    sessionId: "s2",
+    session: {
+      title: "Worktree 会话",
+      cwd: "/tmp/wt-feat",
+      worktreeId: "wt-1",
+      branch: "feat/review-fixes",
+    },
+    detail: "ready",
+  });
+  const wtBar = document.querySelector("[data-context-bar]")?.textContent ?? "";
+  expect(wtBar).toContain("Worktree");
+  expect(wtBar).toContain("feat/review-fixes");
+  expect(wtBar).toContain("/tmp/wt-feat");
+});

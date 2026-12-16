@@ -544,7 +544,14 @@ export class LocalDesktop {
       },
       sessionId: state.session?.sessionId,
       turnActive: !!state.session?.activeTurnId,
-      session: state.session ? { title: state.session.title, cwd: state.session.cwd } : undefined,
+      session: state.session
+        ? {
+            title: state.session.title,
+            cwd: state.session.cwd,
+            ...(state.session.branch ? { branch: state.session.branch } : {}),
+            ...(state.session.worktreeId ? { worktreeId: state.session.worktreeId } : {}),
+          }
+        : undefined,
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,

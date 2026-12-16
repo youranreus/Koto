@@ -1509,38 +1509,32 @@ export function DiffReview(props: DiffReviewProps) {
       )}
 
       <div className={styles.body}>
-        {narrow ? (
+        <SplitPane
+          label="变更树"
+          side="right"
+          value={narrow ? { ...changeTree.pane, mode: "collapsed" } : changeTree.pane}
+          onChange={(pane) => change({ changeTree: { ...changeTree, pane } }, true)}
+          minSize={treePaneSizes.minSize}
+          minMain={treePaneSizes.minMain}
+          panel={!narrow && changeTree.pane.mode === "split" ? changeListNav : null}
+        >
+          {patchContent}
+        </SplitPane>
+        {narrow && overlayOpen && (
           <>
-            {patchContent}
-            {overlayOpen && (
-              <>
-                <div
-                  className={styles.overlayBackdrop}
-                  aria-hidden="true"
-                  onClick={() => setOverlayOpen(false)}
-                />
-                <aside
-                  className={styles.overlayDrawer}
-                  data-change-tree-overlay
-                  aria-label="变更树浮层"
-                >
-                  {changeListNav}
-                </aside>
-              </>
-            )}
+            <div
+              className={styles.overlayBackdrop}
+              aria-hidden="true"
+              onClick={() => setOverlayOpen(false)}
+            />
+            <aside
+              className={styles.overlayDrawer}
+              data-change-tree-overlay
+              aria-label="变更树浮层"
+            >
+              {changeListNav}
+            </aside>
           </>
-        ) : (
-          <SplitPane
-            label="变更树"
-            side="right"
-            value={changeTree.pane}
-            onChange={(pane) => change({ changeTree: { ...changeTree, pane } }, true)}
-            minSize={treePaneSizes.minSize}
-            minMain={treePaneSizes.minMain}
-            panel={changeListNav}
-          >
-            {patchContent}
-          </SplitPane>
         )}
       </div>
     </div>

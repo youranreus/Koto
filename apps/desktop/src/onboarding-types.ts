@@ -82,7 +82,14 @@ export interface LocalView {
     defaultModel?: string | undefined;
     models: readonly { id: string; name: string; levels?: { value: string; label: string }[] }[];
   }[];
-  session?: { title: string; cwd: string } | undefined;
+  session?:
+    | {
+        title: string;
+        cwd: string;
+        branch?: string | undefined;
+        worktreeId?: string | undefined;
+      }
+    | undefined;
   rows: readonly {
     id: string;
     kind: "user" | "step" | "assistant";

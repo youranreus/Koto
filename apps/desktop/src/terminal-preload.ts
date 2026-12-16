@@ -35,7 +35,12 @@ for (const type of [
           ? event.target.closest<HTMLElement>("[data-terminal-action]")
           : type === "auxclick" && event instanceof MouseEvent && event.button === 1
             ? event.target.closest<HTMLElement>("[data-terminal-aux-action]")
-            : null;
+            : type === "keydown" &&
+                event instanceof KeyboardEvent &&
+                !event.isComposing &&
+                (event.key === "Enter" || event.key === " ")
+              ? event.target.closest<HTMLElement>('[role="menuitem"][data-terminal-action]')
+              : null;
       const commandInputEl =
         type === "keydown" &&
         event instanceof KeyboardEvent &&
@@ -175,7 +180,9 @@ export async function terminal(...args: unknown[]) {
               request.data !== token.command ||
               (token.event.type !== "click" && token.event.type !== "keydown")
             : !validInput(token.event, request.data, !!request.binary, token.paste)
-          : token.event.type !== "click" && token.event.type !== "auxclick") ||
+          : token.event.type !== "click" &&
+            token.event.type !== "auxclick" &&
+            token.event.type !== "keydown") ||
       token.event.eventPhase === Event.NONE
     )
       throw Error("拒绝访问");

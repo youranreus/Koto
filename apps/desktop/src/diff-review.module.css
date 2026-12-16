@@ -353,20 +353,19 @@
   position: absolute;
   inset: 0;
   z-index: 5;
-  background: transparent;
+  background: var(--koto-bg-scrim);
 }
 
 .overlayDrawer {
   position: absolute;
   inset: 0 0 0 auto;
   z-index: 6;
-  width: min(240px, 80%);
+  width: min(260px, 80%);
   max-width: 80%;
   height: 100%;
   background: var(--koto-bg-workbench);
-  border-left: var(--koto-hairline-width) solid var(--koto-bg-workbench-divider);
   box-shadow:
-    -4px 0 16px var(--koto-elevation-popover-ambient),
+    -8px 0 24px var(--koto-elevation-popover-ambient),
     0 0 0 1px var(--koto-elevation-ring);
 }
 

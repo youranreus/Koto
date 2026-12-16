@@ -145,7 +145,7 @@ export function TerminalProvider({
   appendReference: (text: string) => void;
   unmaximizeWorkbench: () => void;
   openRightTerminal: (id: string) => void;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const api = createTerminalApi({ view, bridge, commands });
   const available = Boolean(api && view.connected);
@@ -379,7 +379,10 @@ export function TerminalProvider({
         void current.send({ kind: "open" });
         return;
       }
-      const chosenId = targetId ?? current.panel.activeId ?? current.panel.items[0]?.id;
+      const chosenId =
+        targetId ??
+        current.panel.items.find((entry) => entry.id === current.panel.activeId)?.id ??
+        current.panel.items[0]?.id;
       if (!chosenId) return;
       setStaged((prev) => ({ ...prev, [chosenId]: trimmed }));
       if (current.panel.collapsed || current.panel.activeId !== chosenId) {
@@ -555,6 +558,13 @@ export function TerminalTools(props: Props) {
   const api = runtime?.api ?? createTerminalApi(props);
   if (!api || !props.view.connected) return null;
   const { send, control, panel } = api;
+  const stageTargetId =
+    panel.items.find((entry) => entry.id === panel.activeId)?.id ?? panel.items[0]?.id;
+  const stageGesture = terminalGesture(
+    stageTargetId
+      ? { ...api.target, kind: "select", id: stageTargetId }
+      : { ...api.target, kind: "open" },
+  );
   const toggle = panel.collapsed ? "打开终端" : "收起终端";
   const finish = () => setOpen(false);
   return (
@@ -587,9 +597,9 @@ export function TerminalTools(props: Props) {
                   <Button
                     variant="quiet"
                     title={item.command}
-                    data-terminal-action={terminalGesture({ ...api.target, kind: "open" })}
+                    data-terminal-action={stageGesture}
                     onClick={() => {
-                      runtime?.stageCommand(formatRunCommand(item));
+                      runtime?.stageCommand(formatRunCommand(item), stageTargetId ?? "new");
                       finish();
                     }}
                   >
@@ -640,9 +650,9 @@ export function TerminalTools(props: Props) {
             <Button
               variant="primary"
               disabled={!validAction(action)}
-              data-terminal-action={terminalGesture({ ...api.target, kind: "open" })}
+              data-terminal-action={stageGesture}
               onClick={() => {
-                runtime?.stageCommand(formatRunCommand(action));
+                runtime?.stageCommand(formatRunCommand(action), stageTargetId ?? "new");
                 finish();
               }}
             >
