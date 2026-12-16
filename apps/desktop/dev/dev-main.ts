@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import http, { type ClientRequest } from "node:http";
-import { hostname } from "node:os";
 import { join } from "node:path";
-import { connectHub, enrollHub } from "@koto/client-core";
 import type { DaemonDiscoveryInfo } from "@koto/protocol";
 import {
   app,
@@ -51,6 +49,8 @@ import { TerminalOutput } from "../src/terminal-output.ts";
 import { DesktopWorkspace } from "../src/workspace.ts";
 import {
   type ElectronDiagnosticsReport,
+  extractViewDiagnostics,
+  postDevJson,
   RedactedDevLogger,
   redactSensitiveText,
 } from "./dev-diagnostics.ts";
@@ -70,7 +70,6 @@ import {
 const serverUrl = process.env.KOTO_DEV_SERVER_URL ?? "";
 const appUrl = process.env.KOTO_DEV_APP_URL ?? `${serverUrl}/app`;
 const headless = process.env.KOTO_DEV_ELECTRON_HEADLESS === "1";
-const autoPickWorkspace = process.env.KOTO_DEV_AUTO_PICK_WORKSPACE === "1";
 
 if (!isLoopbackDevUrl(serverUrl) || !isLoopbackDevUrl(appUrl)) {
   console.error("[koto:dev] 无效的本地开发地址，已拒绝启动 Electron 独立联调窗口。");
@@ -78,8 +77,11 @@ if (!isLoopbackDevUrl(serverUrl) || !isLoopbackDevUrl(appUrl)) {
 }
 
 // Unified startup selection of dev config, discovery target, persistent userData, workspace, and logs.
+// Preserve harnessMode persisted by dev-machine.ts unless explicitly overridden via env.
 const devConfig = resolveDevInstanceConfig({}, process.env);
-prepareDevInstanceDirectories(devConfig);
+prepareDevInstanceDirectories(devConfig, {
+  writeConfigFile: Boolean(process.env.KOTO_DEV_HARNESS),
+});
 
 app.setPath("userData", devConfig.desktopUserDataDir);
 app.setPath("sessionData", devConfig.desktopUserDataDir);
@@ -171,9 +173,8 @@ function sendSystem(event: SystemEvent) {
   }
 }
 
-const routes = new SystemRouter(present, sendSystem, async (link) => {
-  const view = await activeWorkspace().pair(link);
-  publish(view);
+const routes = new SystemRouter(present, sendSystem, async () => {
+  logger.log("info", "main", "开发联调模式未启用 Hub 配对，已忽略外部配对链接。");
 });
 const menu = desktopMenu(systemDir, routes, present);
 const tools = macTools(
@@ -207,7 +208,7 @@ async function choose(window: BrowserWindow, options: Electron.OpenDialogOptions
 
 function buildDiagnosticsReport(): ElectronDiagnosticsReport {
   const view = lastView ?? workspace?.currentView();
-  const totalSessions = view?.directory?.items.length ?? 0;
+  const viewDiag = extractViewDiagnostics(view);
 
   return {
     mode: "desktop:dev",
@@ -245,60 +246,21 @@ function buildDiagnosticsReport(): ElectronDiagnosticsReport {
       lastError: view?.connected ? null : (lastMachineError ?? view?.error ?? null),
     },
     hub: {
-      status: view?.hubStatus ?? "unpaired",
+      status: viewDiag.hubStatus,
       required: false,
       note: "当前本机隔离联调无须启动真实 Hub",
     },
-    sessionSync: {
-      projectCount: view?.projects.length ?? 0,
-      sessionCount: totalSessions,
-      activeProjectId: view?.projectId ?? null,
-      activeSessionId: view?.sessionId ?? null,
-      detail: view?.detail ?? null,
-      revision: view?.revision ?? 0,
-      pendingRequests: view?.requests?.length ?? 0,
-      turnActive: Boolean(view?.turnActive),
-    },
-    harnesses: (view?.harnesses ?? []).map((item) => ({
-      id: item.id,
-      name: item.name,
-      available: !item.unavailable,
-      unavailableReason: item.unavailable ?? null,
-      modelCount: item.models.length,
-      models: item.models.map((m) => m.id),
-    })),
+    sessionSync: viewDiag.sessionSync,
+    harnesses: viewDiag.harnesses,
     logs: logger.list(),
   };
 }
 
 let diagPushTimer: ReturnType<typeof setTimeout> | undefined;
 
-function postJson(path: string, body: unknown) {
-  if (closing) return;
-  const payload = JSON.stringify(body);
-  const target = new URL(path, serverUrl);
-  const req = http.request(
-    {
-      hostname: target.hostname,
-      port: target.port,
-      path: target.pathname,
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(payload),
-      },
-    },
-    (res) => {
-      res.resume();
-    },
-  );
-  req.on("error", () => {});
-  req.end(payload);
-}
-
 function pushDiagnosticsNow() {
   if (closing) return;
-  postJson("/__koto_dev/electron/diagnostics", {
+  postDevJson(serverUrl, "/__koto_dev/electron/diagnostics", {
     id: instanceId,
     report: buildDiagnosticsReport(),
   });
@@ -313,7 +275,8 @@ function scheduleDiagnosticsPush() {
 }
 
 function postState(windows: number) {
-  postJson("/__koto_dev/electron/state", {
+  if (closing) return;
+  postDevJson(serverUrl, "/__koto_dev/electron/state", {
     id: instanceId,
     mode: "desktop:dev",
     windows,
@@ -388,24 +351,18 @@ function localWorkspace() {
           throw error;
         }
       },
-      open: (auth, excludeMachineIds) => connectHub(auth, { excludeMachineIds }),
-      enroll: (link) => enrollHub(link, hostname()),
+      open: async () => {
+        throw Error("当前本机隔离联调无须启动真实 Hub，暂不支持连接 Hub。");
+      },
+      enroll: async () => {
+        throw Error("当前本机隔离联调无须启动真实 Hub，暂不支持配对 Hub。");
+      },
       async copyLink(link) {
         if (!canAcceptAction()) throw new StatusDenied();
         await clipboard.writeText(link);
       },
       clipboard: () => clipboard.readText(),
-      confirm: (origin) =>
-        !headless &&
-        !!mainWindow &&
-        dialog.showMessageBoxSync(mainWindow, {
-          type: "question",
-          buttons: ["取消", "配对"],
-          cancelId: 0,
-          defaultId: 0,
-          message: "与此 Hub 配对？",
-          detail: `确认这是你的 Hub 后再继续。\n${origin}`,
-        }) === 1,
+      confirm: () => false,
       attachment: async (kind, current) => {
         const owner = mainWindow;
         if (!owner || owner.isDestroyed() || !canAcceptAction()) return;
@@ -444,11 +401,6 @@ function localWorkspace() {
         return active() ? input : undefined;
       },
       pick: async () => {
-        if (autoPickWorkspace) {
-          const resolved = await realpath(devConfig.workspaceDir);
-          if ((await stat(resolved)).isDirectory()) return resolved;
-          return undefined;
-        }
         const owner = mainWindow;
         if (!owner) return;
         const renderer = owner.webContents.getOSProcessId();

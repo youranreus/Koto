@@ -1,6 +1,8 @@
 import { appendFileSync, mkdirSync } from "node:fs";
+import http from "node:http";
 import { dirname } from "node:path";
 import { PROTOCOL_VERSION } from "@koto/protocol";
+import type { HubStatus, View } from "../src/access.ts";
 import type { DevRuntimeMode } from "./electron-status.ts";
 
 export type DevLogLevel = "info" | "warn" | "error";
@@ -55,9 +57,17 @@ export interface DevDiagnosticsMachine {
 }
 
 export interface DevDiagnosticsHub {
-  readonly status: string;
+  readonly status: HubStatus;
   readonly required: false;
   readonly note: string;
+}
+
+export interface DevDiagnosticsInstanceSummary {
+  readonly id: string;
+  readonly mode: Exclude<DevRuntimeMode, "web:mock">;
+  readonly instance: string | null;
+  readonly connected: boolean;
+  readonly pid: number | null;
 }
 
 export interface DevDiagnosticsSessionSync {
@@ -83,6 +93,7 @@ export interface DevDiagnosticsHarness {
 export interface DevDiagnosticsSnapshot {
   readonly mode: DevRuntimeMode;
   readonly updatedAt: string;
+  readonly instances: readonly DevDiagnosticsInstanceSummary[];
   readonly versions: DevDiagnosticsVersions;
   readonly window: DevDiagnosticsWindow;
   readonly ipc: DevDiagnosticsIpc;
@@ -125,16 +136,16 @@ const SENSITIVE_PATTERNS: ReadonlyArray<{ readonly pattern: RegExp; readonly rep
     pattern: /((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi,
     replace: `$1${REDACTED}`,
   },
-  // JSON secret fields: "token": "...", "apiKey": "...", "secret": "...", "sealed": "..."
+  // JSON secret fields: "token", "loopbackToken", "apiKey", "secret", "sealed", etc.
   {
     pattern:
-      /("(?:token|authToken|hubToken|accessToken|refreshToken|apiKey|api_key|secret|deviceSecret|password|sealed|authorization|cookie|code)"\s*:\s*")[^"]*(")/gi,
+      /("(?:token|loopbackToken|authToken|hubToken|machineToken|clientToken|accessToken|refreshToken|apiKey|api_key|secret|deviceSecret|password|sealed|authorization|cookie|code)"\s*:\s*")[^"]*(")/gi,
     replace: `$1${REDACTED}$2`,
   },
-  // Query/kv secret fields: token=..., code=..., api_key=..., password=..., secret=...
+  // Query/kv secret fields: token=..., loopback_token=..., code=..., api_key=..., password=..., secret=...
   {
     pattern:
-      /\b(token|auth_?token|hub_?token|access_?token|refresh_?token|api_?key|secret|device_?secret|password|code)=([^\s&"',;]+)/gi,
+      /\b(token|loopback_?token|auth_?token|hub_?token|machine_?token|client_?token|access_?token|refresh_?token|api_?key|secret|device_?secret|password|code)=([^\s&"',;]+)/gi,
     replace: `$1=${REDACTED}`,
   },
   // Common provider API keys & JWTs
@@ -176,6 +187,69 @@ export function sanitizeLogEntry(entry: DevLogEntry): DevLogEntry {
 function sanitizeNullableString(value: string | null | undefined): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   return redactSensitiveText(value);
+}
+
+function parseHubStatus(value: unknown): HubStatus {
+  if (
+    value === "unpaired" ||
+    value === "reconnect" ||
+    value === "offline" ||
+    value === "connected" ||
+    value === "waiting"
+  ) {
+    return value;
+  }
+  return "unpaired";
+}
+
+export function postDevJson(serverUrl: string, path: string, body: unknown): void {
+  const payload = JSON.stringify(body);
+  const target = new URL(path, serverUrl);
+  const req = http.request(
+    {
+      hostname: target.hostname,
+      port: target.port,
+      path: target.pathname,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(payload),
+      },
+    },
+    (res) => {
+      res.resume();
+    },
+  );
+  req.on("error", () => {});
+  req.end(payload);
+}
+
+export function extractViewDiagnostics(view: View | undefined): {
+  sessionSync: DevDiagnosticsSessionSync;
+  harnesses: readonly DevDiagnosticsHarness[];
+  hubStatus: HubStatus;
+} {
+  return {
+    hubStatus: view?.hubStatus ?? "unpaired",
+    sessionSync: {
+      projectCount: view?.projects.length ?? 0,
+      sessionCount: view?.directory?.items.length ?? 0,
+      activeProjectId: view?.projectId ?? null,
+      activeSessionId: view?.sessionId ?? null,
+      detail: view?.detail ?? null,
+      revision: view?.revision ?? 0,
+      pendingRequests: view?.requests?.length ?? 0,
+      turnActive: Boolean(view?.turnActive),
+    },
+    harnesses: (view?.harnesses ?? []).map((item) => ({
+      id: item.id,
+      name: item.name,
+      available: !item.unavailable,
+      unavailableReason: item.unavailable ?? null,
+      modelCount: item.models.length,
+      models: item.models.map((m) => m.id),
+    })),
+  };
 }
 
 export class RedactedDevLogger {
@@ -283,7 +357,7 @@ export class DevDiagnosticsStore {
         lastError: sanitizeNullableString(report.machine.lastError),
       },
       hub: {
-        status: sanitizeNullableString(report.hub.status) ?? "unpaired",
+        status: parseHubStatus(report.hub.status),
         required: false,
         note: sanitizeNullableString(report.hub.note) ?? "当前联调无须启动真实 Hub",
       },
@@ -308,6 +382,8 @@ export class DevDiagnosticsStore {
       logs: (report.logs ?? []).slice(-MAX_LOGS).map(sanitizeLogEntry),
     };
 
+    // Re-insert so Map iteration order tracks the most recently updated instance last.
+    this.reports.delete(id);
     this.reports.set(id, sanitized);
     this.updatedAt = new Date().toISOString();
     return this.broadcast();
@@ -320,15 +396,24 @@ export class DevDiagnosticsStore {
   }
 
   snapshot(): DevDiagnosticsSnapshot {
-    // Prefer an active desktop:dev report when present, otherwise the most recent desktop:mock report.
-    const all = [...this.reports.values()];
+    // Prefer the most recently updated desktop:dev report when present, otherwise the most recent mock report.
+    const entries = [...this.reports.entries()];
+    const instances: DevDiagnosticsInstanceSummary[] = entries.map(([id, entry]) => ({
+      id,
+      mode: entry.mode,
+      instance: entry.machine.instance,
+      connected: entry.machine.connected,
+      pid: entry.machine.pid,
+    }));
+    const devEntries = entries.filter(([, entry]) => entry.mode === "desktop:dev");
     const active =
-      all.find((entry) => entry.mode === "desktop:dev") ?? all[all.length - 1] ?? undefined;
+      devEntries[devEntries.length - 1]?.[1] ?? entries[entries.length - 1]?.[1] ?? undefined;
 
     if (!active) {
       return {
         mode: "web:mock",
         updatedAt: this.updatedAt,
+        instances: [],
         versions: {
           app: this.appVersion,
           electron: null,
@@ -393,6 +478,7 @@ export class DevDiagnosticsStore {
     return {
       mode: active.mode,
       updatedAt: this.updatedAt,
+      instances,
       versions: {
         app: active.appVersion ?? this.appVersion,
         electron: active.electronVersion ?? null,
@@ -402,8 +488,8 @@ export class DevDiagnosticsStore {
       },
       window: {
         ...active.window,
-        count: all.length,
-        windows: all.reduce((sum, item) => sum + item.window.windows, 0),
+        count: entries.length,
+        windows: entries.reduce((sum, [, item]) => sum + item.window.windows, 0),
       },
       ipc: active.ipc,
       machine: active.machine,

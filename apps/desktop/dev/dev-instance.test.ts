@@ -7,6 +7,7 @@ import {
   connectDevMachine,
   discoverDevMachine,
   ensureIsolatedWorkspace,
+  prepareDevInstanceDirectories,
   resetDevInstance,
   resolveDevInstanceConfig,
 } from "./dev-instance.ts";
@@ -167,5 +168,47 @@ describe("dev-instance isolation, discovery, and reset", () => {
     const second = ensureIsolatedWorkspace(ws);
     expect(second.seeded).toBe(false);
     expect(readFileSync(join(ws, "README.md"), "utf8")).toBe("custom change\n");
+  });
+
+  it("rejects unsafe workspaceDir and refuses to wipe an external workspace on reset", async () => {
+    const base = makeTempDir("koto-dev-ext-");
+    const dailyHome = userInfo().homedir;
+    expect(() =>
+      resolveDevInstanceConfig(
+        { instance: "bad-ws", instancesBaseDir: base, workspaceDir: dailyHome },
+        {},
+        { dailyHome },
+      ),
+    ).toThrow(/开发项目目录禁止/);
+
+    const externalRepo = makeTempDir("koto-external-repo-");
+    writeFileSync(join(externalRepo, "keep.txt"), "important");
+    const cfg = resolveDevInstanceConfig(
+      { instance: "ext-ws", instancesBaseDir: base, workspaceDir: externalRepo },
+      {},
+    );
+    await expect(resetDevInstance(cfg, { includeWorkspace: true })).rejects.toThrow(/外部项目/);
+    expect(readFileSync(join(externalRepo, "keep.txt"), "utf8")).toBe("important");
+  });
+
+  it("inherits persisted harnessMode from dev-instance.json when not explicitly overridden", () => {
+    const base = makeTempDir("koto-dev-inherit-");
+    const machineCfg = resolveDevInstanceConfig(
+      { instance: "real-one", instancesBaseDir: base, harnessMode: "real" },
+      {},
+    );
+    prepareDevInstanceDirectories(machineCfg);
+
+    const connectCfg = resolveDevInstanceConfig(
+      { instance: "real-one", instancesBaseDir: base },
+      {},
+    );
+    expect(connectCfg.harnessMode).toBe("real");
+
+    const explicitOverride = resolveDevInstanceConfig(
+      { instance: "real-one", instancesBaseDir: base, harnessMode: "test" },
+      {},
+    );
+    expect(explicitOverride.harnessMode).toBe("test");
   });
 });

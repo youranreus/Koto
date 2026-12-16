@@ -328,7 +328,9 @@ export async function runDev(options: RunnerOptions) {
         childEnv.KOTO_DEV_INSTANCE = resolvedDevConfig.instance;
         childEnv.KOTO_DEV_DATA_DIR = resolvedDevConfig.instanceRoot;
         childEnv.KOTO_DEV_WORKSPACE = resolvedDevConfig.workspaceDir;
-        childEnv.KOTO_DEV_HARNESS = resolvedDevConfig.harnessMode;
+        if (options.harnessMode !== undefined) {
+          childEnv.KOTO_DEV_HARNESS = options.harnessMode;
+        }
       }
       delete childEnv.ELECTRON_RUN_AS_NODE;
       if (options.headless) {

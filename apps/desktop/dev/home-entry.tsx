@@ -1,6 +1,7 @@
 import { Button, ChoiceGroup, DesignProvider, Icon, type ThemeMode } from "@koto/design";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { HubStatus } from "../src/access.ts";
 import type { DevDiagnosticsSnapshot } from "./dev-diagnostics.ts";
 import type { ElectronStatusSnapshot } from "./electron-status.ts";
 import styles from "./home.module.css";
@@ -18,12 +19,12 @@ function formatTime(iso: string): string {
 }
 
 function formatModeLabel(mode: DevStatusPayload["mode"]): string {
-  if (mode === "desktop:dev") return "独立开发联调（desktop:dev）";
-  if (mode === "desktop:mock") return "桌面模拟窗口（desktop:mock）";
-  return "仅浏览器模拟（web:mock）";
+  if (mode === "desktop:dev") return "独立开发联调";
+  if (mode === "desktop:mock") return "桌面模拟窗口";
+  return "仅浏览器模拟";
 }
 
-function formatHubStatus(status: string): string {
+function formatHubStatus(status: HubStatus): string {
   switch (status) {
     case "unpaired":
       return "未配对";
@@ -422,7 +423,7 @@ function DevHomePage() {
             </article>
 
             <article className={styles.diagCard}>
-              <h3 className={styles.diagCardTitle}>独立开发后台服务（Machine）</h3>
+              <h3 className={styles.diagCardTitle}>独立开发后台服务</h3>
               <dl className={styles.diagList}>
                 <div>
                   <dt>实例与智能体模式</dt>
@@ -436,6 +437,19 @@ function DevHomePage() {
                     ）
                   </dd>
                 </div>
+                {diagnostics && diagnostics.instances.length > 1 && (
+                  <div>
+                    <dt>已附着开发实例</dt>
+                    <dd className={styles.mono}>
+                      {diagnostics.instances
+                        .map(
+                          (item) =>
+                            `${item.instance ?? item.id}${item.connected ? "（已连接）" : "（未连接）"}`,
+                        )
+                        .join(" · ")}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>连接与防回退</dt>
                   <dd className={styles.mono}>
@@ -500,7 +514,7 @@ function DevHomePage() {
 
           <div className={styles.diagSubgrid}>
             <article className={styles.diagCard}>
-              <h3 className={styles.diagCardTitle}>智能体（Harness）可用性</h3>
+              <h3 className={styles.diagCardTitle}>智能体可用性</h3>
               {diagnostics && diagnostics.harnesses.length > 0 ? (
                 <ul className={styles.harnessList}>
                   {diagnostics.harnesses.map((item) => (

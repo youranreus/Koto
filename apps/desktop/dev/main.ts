@@ -11,6 +11,8 @@ import type { SystemIntent } from "../src/system-types.ts";
 import type { TerminalRequest } from "../src/terminal-access.ts";
 import {
   type ElectronDiagnosticsReport,
+  extractViewDiagnostics,
+  postDevJson,
   RedactedDevLogger,
   redactSensitiveText,
 } from "./dev-diagnostics.ts";
@@ -70,31 +72,10 @@ let mainWindow: BrowserWindow | undefined;
 let holdRequest: ClientRequest | undefined;
 let closing = false;
 
-function postJson(path: string, body: unknown) {
-  if (closing) return;
-  const payload = JSON.stringify(body);
-  const target = new URL(path, serverUrl);
-  const req = http.request(
-    {
-      hostname: target.hostname,
-      port: target.port,
-      path: target.pathname,
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(payload),
-      },
-    },
-    (res) => {
-      res.resume();
-    },
-  );
-  req.on("error", () => {});
-  req.end(payload);
-}
-
 function pushMockDiagnostics() {
+  if (closing) return;
   const view = lastMockView;
+  const viewDiag = extractViewDiagnostics(view);
   const state = controller.getState();
   const report: ElectronDiagnosticsReport = {
     mode: "desktop:mock",
@@ -132,35 +113,20 @@ function pushMockDiagnostics() {
       lastError: null,
     },
     hub: {
-      status: view?.hubStatus ?? "unpaired",
+      status: viewDiag.hubStatus,
       required: false,
-      note: "当前为离线模拟模式，无须启动真实 Machine 或 Hub",
+      note: "当前为离线模拟模式，无须启动本机后台服务或 Hub",
     },
-    sessionSync: {
-      projectCount: view?.projects.length ?? 0,
-      sessionCount: view?.directory?.items.length ?? 0,
-      activeProjectId: view?.projectId ?? null,
-      activeSessionId: view?.sessionId ?? null,
-      detail: view?.detail ?? null,
-      revision: view?.revision ?? 0,
-      pendingRequests: view?.requests?.length ?? 0,
-      turnActive: Boolean(view?.turnActive),
-    },
-    harnesses: (view?.harnesses ?? []).map((item) => ({
-      id: item.id,
-      name: item.name,
-      available: !item.unavailable,
-      unavailableReason: item.unavailable ?? null,
-      modelCount: item.models.length,
-      models: item.models.map((m) => m.id),
-    })),
+    sessionSync: viewDiag.sessionSync,
+    harnesses: viewDiag.harnesses,
     logs: mockLogger.list(),
   };
-  postJson("/__koto_dev/electron/diagnostics", { id: instanceId, report });
+  postDevJson(serverUrl, "/__koto_dev/electron/diagnostics", { id: instanceId, report });
 }
 
 function postState(windows: number) {
-  postJson("/__koto_dev/electron/state", {
+  if (closing) return;
+  postDevJson(serverUrl, "/__koto_dev/electron/state", {
     id: instanceId,
     mode: "desktop:mock",
     windows,

@@ -1,5 +1,13 @@
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -99,6 +107,25 @@ export function assertIsolatedDevConfig(
   if (sameOrContained(config.instanceRoot, dailyKotoDir)) {
     throw new ManagedError("开发实例根目录禁止与日常 ~/.koto 重叠，已拒绝操作。");
   }
+  const normalizedWorkspace = normalizeComparablePath(config.workspaceDir);
+  if (
+    normalizedWorkspace === normalizeComparablePath(dailyHome) ||
+    normalizedWorkspace === sep ||
+    sameOrContained(config.workspaceDir, dailyKotoDir) ||
+    sameOrContained(config.workspaceDir, dailyDesktop)
+  ) {
+    throw new ManagedError("开发项目目录禁止指向用户主目录、根目录或日常数据目录，已拒绝操作。");
+  }
+}
+
+function readPersistedHarnessMode(configFilePath: string): DevHarnessMode | undefined {
+  if (!existsSync(configFilePath)) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(configFilePath, "utf8")) as { harnessMode?: unknown };
+    return isDevHarnessMode(parsed.harnessMode) ? parsed.harnessMode : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function resolveDevInstanceConfig(
@@ -111,11 +138,6 @@ export function resolveDevInstanceConfig(
     throw Error(`无效的开发实例名称：${instance}（仅支持字母、数字、点、横线与下划线）`);
   }
 
-  const rawHarness = options.harnessMode ?? env.KOTO_DEV_HARNESS ?? "test";
-  if (!isDevHarnessMode(rawHarness)) {
-    throw Error(`不支持的智能体运行模式：${String(rawHarness)}（仅支持 test 或 real）`);
-  }
-
   const baseDir = resolve(options.instancesBaseDir ?? defaultInstancesBaseDir());
   const rawDataDir = options.dataDir ?? env.KOTO_DEV_DATA_DIR;
   const instanceRoot = rawDataDir ? resolve(rawDataDir) : resolve(baseDir, instance);
@@ -126,6 +148,12 @@ export function resolveDevInstanceConfig(
   const workspaceDir = rawWorkspace ? resolve(rawWorkspace) : join(instanceRoot, "workspace");
   const logsDir = join(instanceRoot, "logs");
   const configFilePath = join(instanceRoot, "dev-instance.json");
+
+  const explicitHarness = options.harnessMode ?? env.KOTO_DEV_HARNESS;
+  const rawHarness = explicitHarness ?? readPersistedHarnessMode(configFilePath) ?? "test";
+  if (!isDevHarnessMode(rawHarness)) {
+    throw Error(`不支持的智能体运行模式：${String(rawHarness)}（仅支持 test 或 real）`);
+  }
 
   const config: DevInstanceConfig = {
     instance,
@@ -143,22 +171,27 @@ export function resolveDevInstanceConfig(
   return config;
 }
 
-export function prepareDevInstanceDirectories(config: DevInstanceConfig): void {
+export function prepareDevInstanceDirectories(
+  config: DevInstanceConfig,
+  options: { readonly writeConfigFile?: boolean | undefined } = {},
+): void {
   assertIsolatedDevConfig(config);
   mkdirSync(config.instanceRoot, { recursive: true, mode: 0o700 });
   mkdirSync(config.discoveryHome, { recursive: true, mode: 0o700 });
   mkdirSync(config.desktopUserDataDir, { recursive: true, mode: 0o700 });
   mkdirSync(config.logsDir, { recursive: true, mode: 0o700 });
-  const metadata = {
-    instance: config.instance,
-    harnessMode: config.harnessMode,
-    discoveryHome: config.discoveryHome,
-    desktopUserDataDir: config.desktopUserDataDir,
-    workspaceDir: config.workspaceDir,
-    logsDir: config.logsDir,
-    updatedAt: new Date().toISOString(),
-  };
-  writeFileSync(config.configFilePath, `${JSON.stringify(metadata, null, 2)}\n`, { mode: 0o600 });
+  if (options.writeConfigFile ?? true) {
+    const metadata = {
+      instance: config.instance,
+      harnessMode: config.harnessMode,
+      discoveryHome: config.discoveryHome,
+      desktopUserDataDir: config.desktopUserDataDir,
+      workspaceDir: config.workspaceDir,
+      logsDir: config.logsDir,
+      updatedAt: new Date().toISOString(),
+    };
+    writeFileSync(config.configFilePath, `${JSON.stringify(metadata, null, 2)}\n`, { mode: 0o600 });
+  }
 }
 
 export function ensureIsolatedWorkspace(workspaceDir: string): {
@@ -267,7 +300,7 @@ export async function connectDevMachine(
   const target = await discoverDevMachine(config, host);
   if (!target) {
     throw new ManagedError(
-      `未发现开发后台服务（实例：${config.instance}），已停止连接且不会回退到日常实例。请先启动独立开发 Machine。`,
+      `未发现开发后台服务（实例：${config.instance}），已停止连接且不会回退到日常实例。请先启动独立开发本机后台服务。`,
     );
   }
   if (target.managedBy !== "cli") {
@@ -318,6 +351,16 @@ export async function resetDevInstance(
   host?: HostIsolationContext,
 ): Promise<ResetDevInstanceResult> {
   assertIsolatedDevConfig(config, host);
+
+  if (options.includeWorkspace) {
+    const normalizedRoot = normalizeComparablePath(config.instanceRoot);
+    const normalizedWs = normalizeComparablePath(config.workspaceDir);
+    if (!normalizedWs.startsWith(`${normalizedRoot}${sep}`)) {
+      throw new ManagedError(
+        "为防止误删外部项目，仅允许重置位于当前开发实例根目录内部的工作目录。",
+      );
+    }
+  }
 
   // Refuse to wipe an active Machine while its process is still running.
   const active = await discoverDevMachine(config, host).catch(() => undefined);

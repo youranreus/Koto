@@ -58,7 +58,7 @@
 | --- | --- |
 | `pnpm typecheck` | 通过（全仓 workspace 包及根目录） |
 | `pnpm lint` | 通过（562 个文件，0 错误） |
-| `pnpm test` | 1092 通过，1 跳过（170/171 测试文件通过，含 `apps/desktop/dev` 共 8 文件 35 项测试） |
+| `pnpm test` | 1094 通过，1 跳过（170/171 测试文件通过，含 `apps/desktop/dev` 共 8 文件 37 项测试） |
 | `pnpm test:browser` | Desktop 94 通过（含新增首页轻量诊断与脱敏日志用例）；Design 19 通过 |
 | `pnpm test:smoke` | Electron 正式构建启动、IPC、凭据隔离与沙盒检查全部通过 |
 

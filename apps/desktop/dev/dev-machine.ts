@@ -174,7 +174,7 @@ async function runCli() {
       `  日志目录:   ${config.logsDir}`,
       `  Machine ID: ${handle.discovery.machineId} (PID ${handle.discovery.pid}, 127.0.0.1:${handle.discovery.port})`,
       "  已禁用自动连接 Hub，日常 ~/.koto 与日常桌面数据完全隔离。",
-      `  下一步可运行：pnpm dev:connect${config.instance !== "default" ? ` -- --instance=${config.instance}` : ""}`,
+      `  下一步可运行：pnpm dev:connect${config.instance !== "default" || config.harnessMode === "real" ? " --" : ""}${config.instance !== "default" ? ` --instance=${config.instance}` : ""}${config.harnessMode === "real" ? " --harness=real" : ""}`,
       "  按 Ctrl+C 停止本次启动的独立开发后台服务。",
       "",
     ].join("\n"),
