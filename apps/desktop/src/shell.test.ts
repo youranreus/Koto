@@ -427,7 +427,7 @@ it("renders a clean sidebar without settings/status blocks and wires top chrome,
   expect(aside?.querySelector('button[aria-label="刷新工作台"]')).toBeTruthy();
   expect(text).toContain("本机");
   expect(text).toContain("小满");
-  expect(text).toContain("任务看板");
+  expect(aside?.querySelector("[data-mind-hero]")?.textContent).toContain("小满");
   expect(aside?.querySelector("[data-dispatch-badge]")?.textContent).toBe("1");
   await click("添加项目文件夹");
   expect(calls.at(-1)).toEqual({ kind: "pick", targetKey: "machine" });

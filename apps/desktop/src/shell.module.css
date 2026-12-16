@@ -9,6 +9,7 @@
   min-height: 0;
   overflow: hidden;
   background: var(--koto-bg-sidebar);
+  border-right: var(--koto-hairline-width) solid var(--koto-border-quaternary);
 }
 .sidebarChrome {
   /* Reserve space for the native macOS traffic lights (x >= 80px). */
@@ -16,31 +17,124 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--koto-spacing-xs);
   padding-inline-start: 80px;
-  padding-inline-end: var(--koto-spacing-xxs);
+  padding-inline-end: var(--koto-spacing-md);
   -webkit-app-region: drag;
 }
 .sidebarChrome button {
   -webkit-app-region: no-drag;
 }
-.chromeButton {
-  width: 26px;
-  height: 26px;
+.collapseButton {
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: var(--koto-radius-full);
+  color: var(--koto-icon-tertiary);
+}
+.collapseButton:hover:not(:disabled) {
+  background: var(--koto-border-tertiary);
+  color: var(--koto-text-primary);
+}
+.chromeAction {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  box-shadow:
+    0 4px 12px -1px var(--koto-elevation-inline-ambient),
+    0 2px 4px -2px var(--koto-elevation-inline-key),
+    0 0 0 1px var(--koto-elevation-ring);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 140ms ease-out;
+}
+.chromeAction svg {
+  width: 18px;
+  height: 18px;
+}
+.chromeNewAction svg {
+  width: 19px;
+  height: 19px;
+}
+.chromeAction:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.chromeAction:hover:not(:disabled) {
+  background: var(--koto-bg-elevated-hover);
+}
+.chromeAction[data-active="true"] {
+  background: var(--koto-bg-workbench-selected);
+}
+.chromeAction:active:not(:disabled) {
+  opacity: 0.65;
 }
 .spacer {
   flex: 1;
   min-width: 0;
+}
+.hero {
+  position: relative;
+  margin: 0 auto 10px;
+  width: 84px;
+  height: auto;
+  padding: 10px var(--koto-spacing-sm);
+  border: 0;
+  border-radius: var(--koto-radius-lg);
+  background: transparent;
+  color: var(--koto-text-primary);
+  font: inherit;
+  font-size: var(--koto-font-size-base);
+  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--koto-spacing-xs);
+  cursor: pointer;
+  flex: none;
+}
+.hero:hover:not(:disabled) {
+  background: var(--koto-border-tertiary);
+}
+.hero[data-active="true"] {
+  background: var(--koto-bg-workbench-selected);
+}
+.hero:active:not(:disabled) {
+  opacity: 0.65;
+}
+.heroAvatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-accent-fill);
+  color: var(--koto-text-on-primary);
+  font-size: 19px;
+  font-weight: 600;
+  position: relative;
+}
+.heroLabel {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sidebarBody {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--koto-spacing-xs);
-  padding: 0 var(--koto-spacing-sm);
+  padding: 0;
   overflow: hidden;
 }
 .sidebarFooter {
@@ -48,15 +142,19 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--koto-spacing-xxs);
-  padding: 0 var(--koto-spacing-sm);
-  border-top: var(--koto-hairline-width) solid var(--koto-border-quaternary);
+  gap: var(--koto-spacing-xs);
+  padding: 0 10px;
 }
 .footerButton {
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: var(--koto-radius-base);
+  border-radius: 9px;
+  color: var(--koto-icon-secondary);
+}
+.footerButton:hover:not(:disabled) {
+  background: var(--koto-border-tertiary);
+  color: var(--koto-text-primary);
 }
 .machineStatus {
   flex: 1;
@@ -64,58 +162,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--koto-font-size-xs);
+  font-size: var(--koto-font-size-sm);
   color: var(--koto-text-secondary);
 }
 .machineStatus[data-offline="true"] {
   color: var(--koto-status-attention-text);
 }
+/* Hidden legacy assistantNav rendered by workspace-ui.tsx; replaced by .hero in Shell. */
 .assistantNav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--koto-spacing-xxs);
-  flex: none;
+  display: none;
 }
 .assistantEntry {
-  display: flex;
-  align-items: center;
-  gap: var(--koto-spacing-sm);
-  width: 100%;
-  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
-  border: 0;
-  border-radius: var(--koto-radius-lg);
-  background: transparent;
-  color: var(--koto-text-primary);
-  font: inherit;
-  font-size: var(--koto-font-size-sm);
-  font-weight: 500;
-  text-align: start;
-  cursor: pointer;
-}
-.assistantEntry:hover {
-  background: var(--koto-fill-hover);
-}
-.assistantEntry[data-active="true"] {
-  background: var(--koto-fill-active);
+  display: none;
 }
 .assistantEntryLabel {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: none;
 }
 .assistantAvatar {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: var(--koto-radius-full);
-  background: var(--koto-accent-fill);
-  color: var(--koto-text-on-primary);
-  font-size: var(--koto-font-size-xs);
-  font-weight: 600;
+  display: none;
 }
 .lockedHint {
   color: var(--koto-status-danger-text);
@@ -124,17 +188,21 @@
   flex: none;
 }
 .dispatchBadge {
+  position: absolute;
+  top: 6px;
+  right: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--koto-radius-full);
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--koto-radius-menu-row);
   background: var(--koto-status-danger);
   color: var(--koto-text-on-primary);
-  font-size: var(--koto-font-size-xxs);
+  font-size: 10px;
   font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -155,14 +223,15 @@
   background: var(--koto-bg-canvas);
 }
 .floatingHeader {
+  height: 64px;
   position: absolute;
   top: 0;
   inset-inline: 0;
   z-index: 3;
   display: flex;
   flex-direction: column;
-  gap: var(--koto-spacing-xs);
-  padding: 10px var(--koto-spacing-lg) var(--koto-spacing-md);
+  gap: var(--koto-spacing-sm);
+  padding: 10px var(--koto-spacing-lg);
   background: linear-gradient(var(--koto-bg-canvas), transparent);
   -webkit-app-region: drag;
   pointer-events: none;
@@ -178,6 +247,7 @@
   align-items: center;
   gap: var(--koto-spacing-sm);
   min-width: 0;
+  width: 100%;
 }
 .floatingRow > * {
   pointer-events: auto;
@@ -194,8 +264,8 @@
     0 0 0 1px var(--koto-elevation-ring);
   display: inline-flex;
   align-items: center;
-  gap: var(--koto-spacing-xs);
-  padding: 0 var(--koto-spacing-md);
+  gap: var(--koto-spacing-sm);
+  padding: 0 14px;
   min-width: 0;
   color: var(--koto-text-primary);
   font-size: var(--koto-font-size-sm);
@@ -207,6 +277,9 @@
 .identityPill {
   max-width: 100%;
 }
+.identityPill[data-has-expand="true"] {
+  padding-inline-start: 5px;
+}
 .identityProject {
   color: var(--koto-text-secondary);
   overflow: hidden;
@@ -215,7 +288,7 @@
 }
 .identitySlash {
   color: var(--koto-text-tertiary);
-  font-size: var(--koto-font-size-xs);
+  font-size: var(--koto-font-size-xxs);
   flex: none;
 }
 .pillTitle {
@@ -229,7 +302,7 @@
   margin-inline-start: auto;
   flex: none;
   padding: 0 5px;
-  gap: 2px;
+  gap: 3px;
 }
 .toolButton {
   width: 30px;
@@ -242,18 +315,18 @@
   min-width: 30px;
   padding: 0 var(--koto-spacing-xs);
   border-radius: var(--koto-radius-full);
-  gap: 3px;
+  gap: 4px;
 }
 .diffCount {
   color: var(--koto-accent-text);
-  font-size: var(--koto-font-size-xs);
+  font-size: var(--koto-font-size-sm);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .mindPill {
   margin-inline: auto;
   padding-inline-start: 7px;
-  padding-inline-end: var(--koto-spacing-md);
+  padding-inline-end: 14px;
   flex: none;
   cursor: pointer;
   font: inherit;
@@ -261,11 +334,18 @@
 .mindPill:hover {
   background: var(--koto-bg-elevated-hover);
 }
+.mindPill > svg {
+  display: none;
+}
+.mindPill:hover > svg,
+.mindPill[aria-expanded="true"] > svg {
+  display: block;
+}
 .mindAvatar {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 25px;
+  height: 25px;
   flex: none;
   border-radius: var(--koto-radius-full);
   background: var(--koto-accent-fill);
