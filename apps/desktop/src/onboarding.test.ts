@@ -48,6 +48,20 @@ function click(label: string) {
   if (!button) throw new Error(`Missing ${label}`);
   act(() => button.click());
 }
+function chooseMenuItem(triggerSelector: string, label: string) {
+  const trigger = document.querySelector<HTMLButtonElement>(triggerSelector);
+  if (!trigger) throw new Error(`Missing trigger ${triggerSelector}`);
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false }),
+    );
+  });
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (el) => el.textContent?.trim() === label,
+  );
+  if (!item) throw new Error(`Missing menuitem ${label}`);
+  act(() => item.click());
+}
 function chooseModel(harness: string, model?: string) {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="模型与思考深度"]');
   if (!trigger) throw new Error("Missing model cascade trigger");
@@ -109,7 +123,10 @@ it("uses the selected directory and waits for the confirmed project before enabl
   expect(props.onSelectProject).toHaveBeenCalledWith("one");
   expect(document.querySelector("[data-lexical-editor]")).toBeNull();
   render({ projectId: project.id });
-  expect(document.body.textContent).toContain(project.path);
+  expect(document.querySelector("[data-new-session-title]")?.textContent).toContain("在");
+  expect(document.querySelector("[data-new-session-title]")?.textContent).toContain(project.name);
+  expect(document.querySelector("[data-new-session-title]")?.textContent).toContain("中开始");
+  expect(document.querySelector("[data-workspace-kind]")?.getAttribute("title")).toBe(project.path);
   chooseModel("Codex", "Small");
   const input = typeDraft("检查测试");
   for (const modifier of [{ isComposing: true }, { shiftKey: true }]) {
@@ -152,7 +169,9 @@ it("shows ordered updates and the actual working directory, without offering a s
     ],
   });
   expect(document.querySelector("[data-lexical-editor]")).toBeNull();
-  expect(document.body.textContent).toContain("/tmp/worktree");
+  expect(document.querySelector("[data-workspace-kind]")?.getAttribute("title")).toBe(
+    "/tmp/worktree",
+  );
   expect(Array.from(document.querySelectorAll("article p"), (node) => node.textContent)).toEqual([
     "check",
     "checking",
@@ -510,8 +529,8 @@ it("picks, pastes and removes local copies offline, sends just IDs even after ed
   props.onDraft = vi.fn();
   render({ ...connected, projectId: "one", connected: false, composer: initialDraft });
   expect(document.body.textContent).toContain(fileCopy.filename);
-  click("选择文件");
-  click("粘贴附件");
+  chooseMenuItem("[data-attach-button]", "添加文件…");
+  chooseMenuItem("[data-attach-button]", "粘贴剪贴板图片");
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { files: [new File(["x"], "s.png")] } });
   act(() => {
@@ -727,7 +746,7 @@ it("does not send with old permissions if the settings draft was not saved", () 
     projectId: "one",
     composer: { projectId: "one", harnessId: "codex", prompt: "old", runtimeMode: "auto" },
   });
-  click("新建 Worktree");
+  chooseMenuItem("[data-workspace-trigger]", "新建 Worktree");
   const field = document.querySelector<HTMLInputElement>('[aria-label="分支名"]');
   if (!field) throw Error("branch");
   act(() => {
@@ -787,7 +806,9 @@ it("renders a centered welcome card when disconnected and omits redundant sessio
     ],
   });
   expect(document.querySelector("h2")).toBeNull();
-  expect(document.querySelector("[data-context-bar]")?.textContent).toContain("/tmp/worktree");
+  expect(document.querySelector("[data-workspace-kind]")?.getAttribute("title")).toBe(
+    "/tmp/worktree",
+  );
   expect(document.querySelector("[role=tooltip]")?.textContent).toContain("已工作 38秒");
 });
 
@@ -825,13 +846,14 @@ it("keeps attachments, runtime mode, CascadeMenu model selector, and send/stop i
   const composer = document.querySelector("[data-composer]");
   expect(composer).toBeTruthy();
   expect(composer?.querySelector('[aria-label="执行权限"]')).toBeTruthy();
+  expect(composer?.querySelector('[aria-label="执行权限"]')?.textContent).not.toContain("▼");
   expect(composer?.querySelector('[aria-label="模型与思考深度"]')).toBeTruthy();
-  expect(composer?.querySelector("[data-paste-attachment]")).toBeTruthy();
+  expect(composer?.querySelector("[data-attach-button]")).toBeTruthy();
   expect(composer?.querySelector("[data-send-button]")).toBeTruthy();
   expect(composer?.querySelector("[data-stop-button]")).toBeTruthy();
 });
 
-it("displays workspace kind (主目录 / Worktree) and branch in existing-session [data-context-bar]", () => {
+it("displays workspace kind (主工作区 / Worktree) with path tooltip and branch in existing-session [data-context-bar]", () => {
   props.onPrompt = vi.fn();
   render({
     ...connected,
@@ -841,9 +863,10 @@ it("displays workspace kind (主目录 / Worktree) and branch in existing-sessio
     detail: "ready",
   });
   const mainBar = document.querySelector("[data-context-bar]")?.textContent ?? "";
-  expect(mainBar).toContain("主目录");
+  expect(mainBar).toContain("主工作区");
   expect(mainBar).toContain("main");
-  expect(mainBar).toContain("/tmp/one");
+  expect(mainBar).not.toContain("/tmp/one");
+  expect(document.querySelector("[data-workspace-kind]")?.getAttribute("title")).toBe("/tmp/one");
 
   render({
     ...connected,
@@ -860,5 +883,8 @@ it("displays workspace kind (主目录 / Worktree) and branch in existing-sessio
   const wtBar = document.querySelector("[data-context-bar]")?.textContent ?? "";
   expect(wtBar).toContain("Worktree");
   expect(wtBar).toContain("feat/review-fixes");
-  expect(wtBar).toContain("/tmp/wt-feat");
+  expect(wtBar).not.toContain("/tmp/wt-feat");
+  expect(document.querySelector("[data-workspace-kind]")?.getAttribute("title")).toBe(
+    "/tmp/wt-feat",
+  );
 });

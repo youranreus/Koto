@@ -1,5 +1,4 @@
 .area,
-.composer,
 .drawer,
 .warning {
   display: flex;
@@ -9,11 +8,13 @@
 }
 .area {
   width: 100%;
-  max-width: 740px;
+  flex: 1 1 0;
+  min-height: 0;
   height: 100%;
-  margin-inline: auto;
 }
 .row {
+  width: min(740px, 100% - 48px);
+  margin: 0 auto;
   display: flex;
   align-items: center;
   gap: var(--koto-spacing-xs);
@@ -23,92 +24,183 @@
   margin-right: auto;
 }
 .drawer {
+  width: min(740px, 100% - 48px);
+  margin: 0 auto;
   max-height: 50vh;
   overflow: auto;
   background: var(--koto-bg-pane);
   border-radius: var(--koto-radius-xxl);
   border: var(--koto-hairline-width) solid var(--koto-border-tertiary);
   padding: var(--koto-spacing-sm);
+  box-sizing: border-box;
 }
 .transcript {
-  flex: 1 1 auto;
-  min-height: 160px;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  max-width: 740px;
+  margin: 0 auto;
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, black 28px, black calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(
+    transparent,
+    black 28px,
+    black calc(100% - 28px),
+    transparent
+  );
 }
 .warning p {
   white-space: pre-wrap;
   margin: var(--koto-spacing-xs) 0;
 }
 .warning {
+  width: min(740px, 100% - 48px);
+  margin: 0 auto;
   padding: var(--koto-spacing-md) var(--koto-spacing-lg);
   border: var(--koto-hairline-width) solid var(--koto-border-tertiary);
   border-radius: var(--koto-radius-xxl);
   background: var(--koto-status-attention-tint);
+  box-sizing: border-box;
 }
-.composer {
+.compose {
+  width: min(740px, 100% - 48px);
+  margin: auto auto 12px;
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
+}
+.editor {
+  position: relative;
   width: 100%;
   box-sizing: border-box;
-  padding: var(--koto-spacing-md) var(--koto-spacing-md) 10px;
-  border: 0;
   border-radius: var(--koto-radius-composer);
+  padding: 12px 10px 9px;
+  border: 0;
   background: var(--koto-bg-elevated);
   box-shadow:
-    0 2px 6px var(--koto-elevation-inline-key),
-    0 8px 24px -4px var(--koto-elevation-inline-ambient),
+    0 4px 12px -1px var(--koto-elevation-inline-ambient),
+    0 2px 4px -2px var(--koto-elevation-inline-key),
     0 0 0 1px var(--koto-elevation-ring);
+  display: flex;
+  flex-direction: column;
 }
-.composer textarea {
+.editor [data-lexical-editor] {
+  min-height: 38px;
+  max-height: 168px;
+  font: 15px / 22px var(--koto-font-sans);
+  padding: 2px 8px 0;
+  margin-bottom: 8px;
+  border: 0;
+  background: transparent;
   width: 100%;
   box-sizing: border-box;
 }
-.controls {
+.editor [data-lexical-editor] + div {
+  padding: 2px 8px 0;
+  font: 15px / 22px var(--koto-font-sans);
+  color: var(--koto-text-quaternary);
+}
+.chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--koto-spacing-xs);
-  width: 100%;
-  min-width: 0;
+  gap: 6px;
+  padding: 0 6px 8px;
 }
-.controlsLeft,
-.controlsRight {
+.chip {
+  background: var(--koto-border-tertiary);
+  border-radius: 10px;
+  padding: 2px 6px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 3px;
+  color: var(--koto-text-primary);
+}
+.chipText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+.chipAction {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--koto-radius-full);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+}
+.chipAction:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+.error {
+  margin: 0 0 var(--koto-spacing-xs);
+  padding: 0 var(--koto-spacing-xs);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-status-danger-text);
+}
+.controls {
   display: flex;
   align-items: center;
-  gap: var(--koto-spacing-xxs);
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+}
+.spacer {
+  flex: 1;
   min-width: 0;
 }
-.controlsRight {
-  margin-inline-start: auto;
-}
 .iconAction {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border-radius: var(--koto-radius-full);
-  color: var(--koto-icon-secondary);
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--koto-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
 }
 .iconAction:hover:not(:disabled) {
-  color: var(--koto-icon-primary);
+  background: var(--koto-border-tertiary);
+  color: var(--koto-text-primary);
 }
 .composerTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 0;
   background: transparent;
-  height: 28px;
-  padding: 0 var(--koto-spacing-xs);
-  border-radius: var(--koto-radius-base);
-  font-size: var(--koto-font-size-xs);
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 12px;
   color: var(--koto-text-secondary);
   box-shadow: none;
+  cursor: pointer;
 }
 .composerTrigger:hover:not(:disabled) {
-  background: var(--koto-fill-hover);
+  background: var(--koto-border-tertiary);
   color: var(--koto-text-primary);
 }
 .sendButton,
 .stopButton {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   flex: none;
   padding: 0;
   border: 0;
@@ -129,15 +221,15 @@
   background: var(--koto-accent-hover);
 }
 .stopButton {
-  background: var(--koto-status-danger);
+  background: var(--koto-accent-fill);
   color: var(--koto-text-on-primary);
 }
 .stopButton:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
 }
 .stopButton:hover:not(:disabled) {
-  background: var(--koto-status-danger-hover);
+  background: var(--koto-accent-hover);
 }
 .srOnly {
   position: absolute;

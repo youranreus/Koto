@@ -1,4 +1,12 @@
-import { Button, ComposerEditor, Icon, Select, Transcript, type TranscriptRow } from "@koto/design";
+import {
+  Button,
+  ComposerEditor,
+  DropdownMenu,
+  Icon,
+  Select,
+  Transcript,
+  type TranscriptRow,
+} from "@koto/design";
 import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
@@ -371,104 +379,131 @@ export function AssistantSurface({
         </div>
       )}
       <Retry data={data} targetKey={view.targetKey} act={act} reference={reference} />
-      <section
-        data-composer=""
-        data-assistant=""
-        data-target-key={view.targetKey}
-        className={styles.composer}
-      >
-        {references.map(({ uri }) => (
-          <div key={uri} className={styles.row}>
-            {reference(uri)}
-            <Button
-              disabled={disabled}
-              size="sm"
-              variant="quiet"
-              onClick={() => act({ kind: "pin", uri })}
-            >
-              固定
-            </Button>
-            <Button variant="quiet" size="sm" onClick={() => act({ kind: "removeReference", uri })}>
-              移除引用
-            </Button>
-          </div>
-        ))}
-        {attachments.map(({ id, filename }) => (
-          <div key={id} className={styles.row}>
-            {filename}
-            <Button variant="quiet" size="sm" onClick={() => act({ kind: "removeAttachment", id })}>
-              移除附件
-            </Button>
-          </div>
-        ))}
-        <ComposerEditor
-          label={`发送给${name}`}
-          value={text}
-          panel={commands.panel}
-          placeholder={`给${name}发送消息`}
-          complete={async ({ kind, query }) =>
-            kind !== "file"
-              ? []
-              : options
-                  .filter((o) => o.title.toLowerCase().includes(query.toLowerCase()))
-                  .slice(0, 50)
-                  .map((o) => ({ label: o.title, token: o.uri }))
-          }
-          onChange={(text) => {
-            const pending = { text };
-            setEdit(pending);
-            setProblem("");
-            void run({ kind: "assistant", action: { kind: "draft", text: pending.text } }).then(
-              () => setEdit((prev) => (prev === pending ? undefined : prev)),
-              (e: Error) => setProblem(e.message),
-            );
-          }}
-          onPaste={(event) => {
-            const data = event.clipboardData;
-            const text = data.getData("text/plain");
-            if (
-              data.files.length ||
-              data.types.includes("image/png") ||
-              data.getData("text/uri-list").startsWith("file:")
-            ) {
-              event.preventDefault();
-              act({ kind: "pasteAttachment" });
-              return;
+      <div className={styles.compose}>
+        <section
+          data-composer=""
+          data-assistant=""
+          data-target-key={view.targetKey}
+          className={styles.editor}
+        >
+          {(references.length > 0 || attachments.length > 0) && (
+            <div className={styles.chips}>
+              {references.map(({ uri }) => (
+                <span key={uri} className={styles.chip}>
+                  {reference(uri)}
+                  <button
+                    type="button"
+                    className={styles.chipAction}
+                    disabled={disabled}
+                    aria-label="固定为上下文"
+                    title="固定为上下文"
+                    onClick={() => act({ kind: "pin", uri })}
+                  >
+                    <Icon name="pin" size="xs" />
+                    <span className={styles.srOnly}>固定</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.chipAction}
+                    aria-label="移除引用"
+                    title="移除引用"
+                    onClick={() => act({ kind: "removeReference", uri })}
+                  >
+                    <Icon name="x" size="xs" />
+                    <span className={styles.srOnly}>移除引用</span>
+                  </button>
+                </span>
+              ))}
+              {attachments.map(({ id, filename }) => (
+                <span key={id} className={styles.chip}>
+                  <span className={styles.chipText}>{filename}</span>
+                  <button
+                    type="button"
+                    className={styles.chipAction}
+                    aria-label="移除附件"
+                    title="移除附件"
+                    onClick={() => act({ kind: "removeAttachment", id })}
+                  >
+                    <Icon name="x" size="xs" />
+                    <span className={styles.srOnly}>移除附件</span>
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <ComposerEditor
+            label={`发送给${name}`}
+            value={text}
+            panel={commands.panel}
+            placeholder={`向${name}提问，输入 @ 引用跨设备项目、会话、任务或设备…`}
+            complete={async ({ kind, query }) =>
+              kind !== "file"
+                ? []
+                : options
+                    .filter((o) => o.title.toLowerCase().includes(query.toLowerCase()))
+                    .slice(0, 50)
+                    .map((o) => ({ label: o.title, token: o.uri }))
             }
-            const size = pasteSize(text);
-            if (size <= pasteThreshold) return;
-            event.preventDefault();
-            if (size > pasteLimit) setProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
-            else if (attachments.length >= maxPastes)
-              setProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
-            else act({ kind: "pasteText", text });
-          }}
-          onSubmit={send}
-        />
-        {problem && <p role="alert">{problem}</p>}
-        <div className={styles.controls}>
-          <div className={styles.controlsLeft}>
-            <Button
-              size="sm"
-              variant="quiet"
-              className={styles.iconAction}
-              title="选择文件"
-              onClick={() => act({ kind: "attachFile" })}
-            >
-              <Icon name="paperclip" size="sm" />
-              <span className={styles.srOnly}>选择文件</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="quiet"
-              className={styles.iconAction}
-              title="粘贴附件"
-              data-paste-attachment=""
-              onClick={() => act({ kind: "pasteAttachment" })}
-            >
-              <Icon name="clipboard-paste" size="sm" />
-              <span className={styles.srOnly}>粘贴附件</span>
-            </Button>
+            onChange={(text) => {
+              const pending = { text };
+              setEdit(pending);
+              setProblem("");
+              void run({ kind: "assistant", action: { kind: "draft", text: pending.text } }).then(
+                () => setEdit((prev) => (prev === pending ? undefined : prev)),
+                (e: Error) => setProblem(e.message),
+              );
+            }}
+            onPaste={(event) => {
+              const data = event.clipboardData;
+              const text = data.getData("text/plain");
+              if (
+                data.files.length ||
+                data.types.includes("image/png") ||
+                data.getData("text/uri-list").startsWith("file:")
+              ) {
+                event.preventDefault();
+                act({ kind: "pasteAttachment" });
+                return;
+              }
+              const size = pasteSize(text);
+              if (size <= pasteThreshold) return;
+              event.preventDefault();
+              if (size > pasteLimit) setProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
+              else if (attachments.length >= maxPastes)
+                setProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
+              else act({ kind: "pasteText", text });
+            }}
+            onSubmit={send}
+          />
+          {problem && (
+            <p role="alert" className={styles.error}>
+              {problem}
+            </p>
+          )}
+          <div className={styles.controls}>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  className={styles.iconAction}
+                  data-attach-button=""
+                  aria-label="添加附件"
+                  title="添加附件"
+                >
+                  <Icon name="plus" size="base" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content side="top" align="start">
+                <DropdownMenu.Item onSelect={() => act({ kind: "attachFile" })}>
+                  <Icon name="paperclip" size="sm" />
+                  <span>添加文件…</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => act({ kind: "pasteAttachment" })}>
+                  <Icon name="clipboard-paste" size="sm" />
+                  <span>粘贴剪贴板图片</span>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
             <Select.Root
               value=""
               disabled={!options.length}
@@ -476,8 +511,10 @@ export function AssistantSurface({
             >
               <Select.Trigger aria-label="添加引用" className={styles.composerTrigger}>
                 <Icon name="at-sign" size="xs" />
-                <Select.Value placeholder="添加引用" />
-                <Select.Icon />
+                <Select.Value placeholder="引用" />
+                <Select.Icon asChild>
+                  <Icon name="chevron-down" size="xs" />
+                </Select.Icon>
               </Select.Trigger>
               <Select.Content>
                 {options.map((item) => (
@@ -487,8 +524,7 @@ export function AssistantSurface({
                 ))}
               </Select.Content>
             </Select.Root>
-          </div>
-          <div className={styles.controlsRight}>
+            <span className={styles.spacer} />
             {running ? (
               <button
                 type="button"
@@ -510,13 +546,13 @@ export function AssistantSurface({
                 disabled={!sendable}
                 onClick={send}
               >
-                <Icon name="arrow-up" size="sm" />
+                <Icon name="arrow-up" size="base" />
                 <span className={styles.srOnly}>发送给{name}</span>
               </button>
             )}
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </section>
   );
 }
