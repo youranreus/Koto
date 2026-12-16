@@ -10,6 +10,7 @@ import { SessionNavigation } from "./session-navigation.tsx";
 import { Settings } from "./settings.tsx";
 import styles from "./shell.module.css";
 import { Shell } from "./shell.tsx";
+import { SuggestedCommandAction } from "./terminal-dock.tsx";
 import { useWorkspaceCommands } from "./workspace-commands.ts";
 
 const initial: View = {
@@ -219,6 +220,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
             )}
             <Onboarding
               referenceSink={appendFile}
+              renderCommandAction={(command) => <SuggestedCommandAction command={command} />}
               onPatch={
                 bridge.diff && view.workbench
                   ? async (path, diffHash) => {

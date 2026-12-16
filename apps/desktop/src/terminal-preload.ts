@@ -8,9 +8,12 @@ export { observeTerminalOutput } from "./terminal-replies.ts";
 type Composition = { control: string; data: string; target: Element };
 let composing: Composition | undefined;
 let commit: Composition | undefined;
-let gesture: { event: Event; control: string; paste: string | undefined } | undefined;
+let gesture:
+  | { event: Event; control: string; paste: string | undefined; command: string | undefined }
+  | undefined;
 for (const type of [
   "click",
+  "auxclick",
   "keydown",
   "keypress",
   "input",
@@ -27,12 +30,32 @@ for (const type of [
       if (!(event.target instanceof Element)) return;
       if (!event.isTrusted && !(type === "compositionend" && event instanceof CompositionEvent))
         return;
-      const control =
+      const actionEl =
         type === "click"
-          ? event.target.closest("button")?.dataset.terminalAction
+          ? event.target.closest<HTMLElement>("[data-terminal-action]")
+          : type === "auxclick" && event instanceof MouseEvent && event.button === 1
+            ? event.target.closest<HTMLElement>("[data-terminal-aux-action]")
+            : null;
+      const commandInputEl =
+        type === "keydown" &&
+        event instanceof KeyboardEvent &&
+        event.key === "Enter" &&
+        !event.isComposing &&
+        event.target instanceof HTMLInputElement &&
+        event.target.dataset.terminalCommandInput
+          ? event.target
+          : null;
+      const control = actionEl
+        ? type === "auxclick"
+          ? actionEl.dataset.terminalAuxAction
+          : actionEl.dataset.terminalAction
+        : commandInputEl
+          ? commandInputEl.dataset.terminalCommandInput
           : event.target.closest<HTMLElement>("[data-terminal-input]")?.dataset.terminalInput;
       if (!control) return;
       if (
+        !actionEl &&
+        !commandInputEl &&
         type !== "click" &&
         !(event instanceof MouseEvent) &&
         (!event.target.matches("textarea.xterm-helper-textarea") ||
@@ -76,7 +99,12 @@ for (const type of [
         type === "paste"
           ? (event as ClipboardEvent).clipboardData?.getData("text/plain").replace(/\r?\n/g, "\r")
           : undefined;
-      gesture = { event, control, paste };
+      const command = actionEl?.dataset.terminalCommand
+        ? actionEl.dataset.terminalCommand
+        : commandInputEl
+          ? `${commandInputEl.value.trim()}\r`
+          : undefined;
+      gesture = { event, control, paste, command };
       setTimeout(() => {
         if (gesture?.event === event) gesture = undefined;
       }, 0);
@@ -142,8 +170,12 @@ export async function terminal(...args: unknown[]) {
       (request.kind === "link"
         ? token.event.type !== "mouseup"
         : request.kind === "input"
-          ? !validInput(token.event, request.data, !!request.binary, token.paste)
-          : token.event.type !== "click") ||
+          ? token.command !== undefined
+            ? !!request.binary ||
+              request.data !== token.command ||
+              (token.event.type !== "click" && token.event.type !== "keydown")
+            : !validInput(token.event, request.data, !!request.binary, token.paste)
+          : token.event.type !== "click" && token.event.type !== "auxclick") ||
       token.event.eventPhase === Event.NONE
     )
       throw Error("拒绝访问");

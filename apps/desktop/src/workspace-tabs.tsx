@@ -25,6 +25,15 @@ import {
 } from "./file-tabs.ts";
 import { expandDirectory, type FileTab, treePaneSizes, type WorkspaceLayout } from "./layout.ts";
 import styles from "./shell.module.css";
+import { terminalGesture } from "./terminal-access.ts";
+import {
+  isTerminalTabId,
+  TerminalPane,
+  TerminalUnavailable,
+  terminalIdFromTabId,
+  terminalTabId,
+  useTerminalRuntime,
+} from "./terminal-dock.tsx";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
 export function Tool({
@@ -68,7 +77,7 @@ function tabIcon(id: string, title: string): ReactNode {
   if (id.startsWith("file:")) return <FileIcon path={title} />;
   if (id === "files") return <Icon name="folder" size="sm" />;
   if (id === "diff") return <Icon name="diff" size="sm" />;
-  if (isTerminalTab(id)) return <Icon name="terminal" size="sm" />;
+  if (isTerminalTab(id) || isTerminalTabId(id)) return <Icon name="terminal" size="sm" />;
   return <Icon name="info" size="sm" />;
 }
 
@@ -89,10 +98,17 @@ export function WorkspaceTabs({
   change: (next: WorkspaceLayout, resize?: boolean) => void;
   pages: readonly WorkspacePage[];
 }) {
+  const terminalRuntime = useTerminalRuntime();
+  const rightTerminals =
+    view.terminals && !view.terminals.collapsed && view.terminals.dock === "right"
+      ? view.terminals.items
+      : [];
+  const rightTerminalIds = rightTerminals.map((item) => terminalTabId(item.id));
   const { pinned, selected } = layout;
   const [preview, setPreview] = useState<string | null>(null);
-  const openPreview = preview && !pinned.includes(preview) ? preview : null;
-  const active = openPreview ?? selected ?? pinned[0] ?? null;
+  const openPreview =
+    preview && !pinned.includes(preview) && !rightTerminalIds.includes(preview) ? preview : null;
+  const active = openPreview ?? selected ?? rightTerminalIds[0] ?? pinned[0] ?? null;
   const [temporary, setTemporary] = useState<FileTab>();
   const draggedId = useRef<string | null>(null);
   const fileTree = layout.fileTree ?? {
@@ -148,7 +164,14 @@ export function WorkspaceTabs({
       }
       if (command.location && !command.location.path.endsWith("/"))
         open(command.location, !!command.pin);
-      else if (command.pin || pinned.includes(command.id)) {
+      else if (isTerminalTabId(command.id)) {
+        setPreview(null);
+        change({
+          ...nextLayout,
+          right,
+          selected: command.id,
+        });
+      } else if (command.pin || pinned.includes(command.id)) {
         setPreview(null);
         change({
           ...nextLayout,
@@ -234,10 +257,37 @@ export function WorkspaceTabs({
         pages.push({ id: tab.id, title: path.split("/").at(-1) ?? path, content: panel(tab) });
     }
   }
-  const ids = openPreview ? [...pinned, openPreview] : [...pinned];
+  for (const [termIndex, item] of rightTerminals.entries()) {
+    const tabId = terminalTabId(item.id);
+    pages.push({
+      id: tabId,
+      title: terminalRuntime?.getName(item, termIndex) ?? `终端 ${termIndex + 1}`,
+      content: view.connected ? (
+        <TerminalPane item={item} mode="right" visible={active === tabId} />
+      ) : (
+        <TerminalUnavailable />
+      ),
+    });
+  }
+  if (!view.terminals || !view.connected) {
+    pages.push({
+      id: "terminal",
+      title: "终端",
+      content: <TerminalUnavailable />,
+    });
+  }
+  const baseIds = [...pinned];
+  for (const termId of rightTerminalIds) {
+    if (!baseIds.includes(termId)) baseIds.push(termId);
+  }
+  const ids = openPreview ? [...baseIds, openPreview] : baseIds;
   const maximized = layout.right.mode === "maximized";
   function select(id: string) {
-    if (!pinned.includes(id)) {
+    const termId = terminalIdFromTabId(id);
+    if (termId && terminalRuntime?.api) {
+      void terminalRuntime.api.send({ kind: "select", id: termId });
+    }
+    if (!pinned.includes(id) && !rightTerminalIds.includes(id)) {
       setPreview(id);
       return;
     }
@@ -245,29 +295,40 @@ export function WorkspaceTabs({
     if (id !== selected) change({ ...layout, selected: id });
   }
   function pin(id: string) {
-    if (pinned.includes(id)) return;
+    if (pinned.includes(id) || isTerminalTabId(id)) return;
     const tabData = getTab(id);
     setPreview(null);
     if (temporary?.id === id) setTemporary(undefined);
     change(pinnedMetadata({ ...layout, pinned: [...pinned, id], selected: id }, tabData));
   }
   function unpin(id: string) {
-    if (!pinned.includes(id)) return;
+    if (!pinned.includes(id) || isTerminalTabId(id)) return;
     const tabData = getTab(id);
     if (tabData) setTemporary(tabData);
     setPreview(id);
     change(closeTab(layout, id));
   }
   function close(id: string) {
+    const termId = terminalIdFromTabId(id);
+    if (termId && terminalRuntime?.api) {
+      const targetItem = rightTerminals.find((item) => item.id === termId);
+      if (targetItem && (targetItem.status === "live" || targetItem.status === "expired")) {
+        void terminalRuntime.api.send({ kind: "close", id: termId });
+      }
+    }
     if (!pinned.includes(id)) {
       if (openPreview === id) setPreview(null);
       if (temporary?.id === id) setTemporary(undefined);
+      if (id === selected) {
+        const remainingTerminals = rightTerminalIds.filter((item) => item !== id);
+        change({ ...layout, selected: remainingTerminals[0] ?? pinned[0] ?? null });
+      }
       return;
     }
     change(closeTab(layout, id));
   }
   function handleCloseOther(keepId: string) {
-    if (pinned.includes(keepId)) {
+    if (pinned.includes(keepId) || rightTerminalIds.includes(keepId)) {
       setPreview(null);
       setTemporary(undefined);
       change(closeOtherTabs(layout, keepId));
@@ -307,7 +368,7 @@ export function WorkspaceTabs({
     const fromId = draggedId.current;
     draggedId.current = null;
     if (!fromId || fromId === targetId) return;
-    if (!pinned.includes(targetId)) return;
+    if (!pinned.includes(targetId) || isTerminalTabId(fromId)) return;
     const wasEphemeral = !pinned.includes(fromId);
     const nextLayout = reorderTabs(
       layout,
@@ -335,6 +396,7 @@ export function WorkspaceTabs({
   }
   function openTerminalTool() {
     if (
+      !view.connected ||
       !view.terminals ||
       !bridge.terminal ||
       !view.targetKey ||
@@ -364,13 +426,13 @@ export function WorkspaceTabs({
           <span>变更审阅</span>
         </DropdownMenu.Item>
       )}
-      {view.terminals && bridge.terminal && (
+      {view.connected && view.terminals && bridge.terminal && (
         <DropdownMenu.Item onSelect={openTerminalTool}>
           <Icon name="terminal" size="sm" />
           <span>终端</span>
         </DropdownMenu.Item>
       )}
-      {(bridge.files || bridge.diff || (view.terminals && bridge.terminal)) &&
+      {(bridge.files || bridge.diff || (view.connected && view.terminals && bridge.terminal)) &&
         staticPages.length > 0 && <DropdownMenu.Separator />}
       {staticPages.map((page) => (
         <DropdownMenu.Item key={page.id} onSelect={() => openTool(page.id, true)}>
@@ -393,8 +455,13 @@ export function WorkspaceTabs({
         <Tabs.List aria-label="工作台页签" className={styles.scroller}>
           {ids.map((id) => {
             const page = pages.find((item) => item.id === id);
-            const title = page?.title ?? (isTerminalTab(id) ? "终端" : "暂不可用");
-            const isPinned = pinned.includes(id);
+            const termId = terminalIdFromTabId(id);
+            const termItem = termId ? rightTerminals.find((item) => item.id === termId) : undefined;
+            const canCloseTerm =
+              !termItem || termItem.status === "live" || termItem.status === "expired";
+            const title =
+              page?.title ?? (isTerminalTab(id) || isTerminalTabId(id) ? "终端" : "暂不可用");
+            const isPinned = pinned.includes(id) || rightTerminalIds.includes(id);
             const isEphemeral = !isPinned;
             const path = getTabPath(id);
             return (
@@ -405,8 +472,27 @@ export function WorkspaceTabs({
                       value={id}
                       className={styles.tabItem}
                       data-ephemeral={isEphemeral || undefined}
+                      data-workbench-terminal-tab={termId}
+                      data-terminal-action={
+                        termId && terminalRuntime?.api
+                          ? terminalGesture({
+                              ...terminalRuntime.api.target,
+                              kind: "select",
+                              id: termId,
+                            })
+                          : undefined
+                      }
+                      data-terminal-aux-action={
+                        termId && canCloseTerm && terminalRuntime?.api
+                          ? terminalGesture({
+                              ...terminalRuntime.api.target,
+                              kind: "close",
+                              id: termId,
+                            })
+                          : undefined
+                      }
                       title={path ?? title}
-                      draggable
+                      draggable={!isTerminalTabId(id)}
                       onDragStart={(e) => {
                         draggedId.current = id;
                         e.dataTransfer.effectAllowed = "move";
@@ -453,41 +539,104 @@ export function WorkspaceTabs({
                       {tabIcon(id, title)}
                       <span className={styles.tabLabel}>{title}</span>
                     </Tabs.Trigger>
-                    <button
-                      type="button"
-                      className={styles.tabClose}
-                      aria-label={`关闭 ${title}`}
-                      title={`关闭 ${title}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        close(id);
-                      }}
-                    >
-                      <Icon name="x" size="xs" />
-                    </button>
+                    {canCloseTerm && (
+                      <button
+                        type="button"
+                        className={styles.tabClose}
+                        aria-label={`关闭 ${title}`}
+                        title={`关闭 ${title}`}
+                        data-terminal-action={
+                          termId && terminalRuntime?.api
+                            ? terminalGesture({
+                                ...terminalRuntime.api.target,
+                                kind: "close",
+                                id: termId,
+                              })
+                            : undefined
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          close(id);
+                        }}
+                      >
+                        <Icon name="x" size="xs" />
+                      </button>
+                    )}
                   </div>
                 </ContextMenu.Trigger>
                 <ContextMenu.Content aria-label="页签菜单">
-                  {path && (
-                    <ContextMenu.Item onSelect={() => copyPath(id)}>
-                      <Icon name="copy" size="sm" />
-                      <span>复制路径</span>
-                    </ContextMenu.Item>
+                  {termId && terminalRuntime ? (
+                    <>
+                      <ContextMenu.Item onSelect={() => terminalRuntime.clearTerminal(termId)}>
+                        <Icon name="eraser" size="xs" />
+                        <span>清屏</span>
+                      </ContextMenu.Item>
+                      <ContextMenu.Item
+                        data-terminal-action={
+                          terminalRuntime.api
+                            ? terminalGesture({
+                                ...terminalRuntime.api.target,
+                                kind: "dock",
+                                dock: "bottom",
+                              })
+                            : undefined
+                        }
+                        onSelect={() => terminalRuntime.moveDock("bottom", termId)}
+                      >
+                        <Icon name="chevron-down" size="xs" />
+                        <span>移到底部</span>
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={() => terminalRuntime.openRename(termId)}>
+                        <Icon name="pencil" size="xs" />
+                        <span>重命名终端</span>
+                      </ContextMenu.Item>
+                      {canCloseTerm && (
+                        <>
+                          <ContextMenu.Separator />
+                          <ContextMenu.Item
+                            data-terminal-action={
+                              terminalRuntime.api
+                                ? terminalGesture({
+                                    ...terminalRuntime.api.target,
+                                    kind: "close",
+                                    id: termId,
+                                  })
+                                : undefined
+                            }
+                            onSelect={() => close(id)}
+                          >
+                            <Icon name="x" size="xs" />
+                            <span>关闭终端</span>
+                          </ContextMenu.Item>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {path && (
+                        <ContextMenu.Item onSelect={() => copyPath(id)}>
+                          <Icon name="copy" size="sm" />
+                          <span>复制路径</span>
+                        </ContextMenu.Item>
+                      )}
+                      {!isTerminalTabId(id) && (
+                        <ContextMenu.Item onSelect={() => (isPinned ? unpin(id) : pin(id))}>
+                          <Icon name="pin" size="sm" />
+                          <span>{isPinned ? "取消固定" : "固定"}</span>
+                        </ContextMenu.Item>
+                      )}
+                      <ContextMenu.Separator />
+                      <ContextMenu.Item onSelect={() => handleCloseOther(id)}>
+                        <span>关闭其他</span>
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={() => handleCloseRight(id)}>
+                        <span>关闭右侧</span>
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={handleCloseAll}>
+                        <span>关闭全部</span>
+                      </ContextMenu.Item>
+                    </>
                   )}
-                  <ContextMenu.Item onSelect={() => (isPinned ? unpin(id) : pin(id))}>
-                    <Icon name="pin" size="sm" />
-                    <span>{isPinned ? "取消固定" : "固定"}</span>
-                  </ContextMenu.Item>
-                  <ContextMenu.Separator />
-                  <ContextMenu.Item onSelect={() => handleCloseOther(id)}>
-                    <span>关闭其他</span>
-                  </ContextMenu.Item>
-                  <ContextMenu.Item onSelect={() => handleCloseRight(id)}>
-                    <span>关闭右侧</span>
-                  </ContextMenu.Item>
-                  <ContextMenu.Item onSelect={handleCloseAll}>
-                    <span>关闭全部</span>
-                  </ContextMenu.Item>
                 </ContextMenu.Content>
               </ContextMenu.Root>
             );
@@ -555,13 +704,14 @@ export function WorkspaceTabs({
               value={id}
               key={id}
             >
-              {page?.content ?? (
-                <p role="status" style={{ padding: "var(--koto-spacing-md)" }}>
-                  {isTerminalTab(id)
-                    ? "当前会话无法使用终端"
-                    : "此页暂时无法打开，请检查会话和工作目录。"}
-                </p>
-              )}
+              {page?.content ??
+                (isTerminalTab(id) || isTerminalTabId(id) ? (
+                  <TerminalUnavailable />
+                ) : (
+                  <p role="status" style={{ padding: "var(--koto-spacing-md)" }}>
+                    此页暂时无法打开，请检查会话和工作目录。
+                  </p>
+                ))}
             </Tabs.Content>
           );
         })

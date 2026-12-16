@@ -858,6 +858,7 @@ function Transcript({
   onLink,
   onReview,
   onPatch,
+  renderCommandAction,
   referenceSink,
   view,
   busy,
@@ -901,6 +902,7 @@ function Transcript({
           key={JSON.stringify([view.targetKey, projectId, sessionId])}
           mode="coding"
           renderDiff={(patch) => <InlineDiff patch={patch} onQuote={quote} />}
+          {...(renderCommandAction && { renderCommandAction })}
           skillNames={skillNames}
           {...(onLink && { onLink })}
           rows={view.rows.map((row) => ({

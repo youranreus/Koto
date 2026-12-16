@@ -62,13 +62,20 @@ export async function terminalAction(
     case "close":
       await term.close(sid, r.id);
       return;
-    case "restart":
-      if (!panel.items.some((item) => item.id === r.id && item.status === "expired"))
+    case "restart": {
+      const targetItem = panel.items.find((item) => item.id === r.id);
+      if (
+        !targetItem ||
+        (targetItem.status !== "expired" &&
+          targetItem.status !== "offline" &&
+          targetItem.status !== "unavailable")
+      )
         throw Error("not_expired");
-      await term.close(sid, r.id);
+      if (targetItem.status === "expired") await term.close(sid, r.id);
       if (!current()) throw Error("obsolete");
       await term.open(sid, size);
       return;
+    }
     case "resize": {
       // The menu can collapse or switch a drawer before its last measured size
       // crosses IPC. Ignore that measurement only for a known tab on this target.

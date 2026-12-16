@@ -3,7 +3,12 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import type { DesktopBridge, View } from "./access.ts";
 import { defaultLayout, type WorkspaceLayout } from "./layout.ts";
 import styles from "./shell.module.css";
-import { TerminalDock, TerminalTools } from "./terminal-dock.tsx";
+import {
+  TerminalBottomDrawer,
+  TerminalProvider,
+  TerminalTools,
+  terminalTabId,
+} from "./terminal-dock.tsx";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 import { Tool, WorkspaceTabs } from "./workspace-tabs.tsx";
 
@@ -231,7 +236,21 @@ export function Shell({
             </aside>
           }
         >
-          <TerminalDock view={view} bridge={bridge} commands={commands}>
+          <TerminalProvider
+            view={view}
+            bridge={bridge}
+            commands={commands}
+            appendReference={(text) => {
+              if (right.mode === "maximized")
+                change({ ...layout, right: { ...right, mode: "split" } });
+              appendReference(text);
+            }}
+            unmaximizeWorkbench={() => {
+              if (right.mode === "maximized")
+                change({ ...layout, right: { ...right, mode: "split" } });
+            }}
+            openRightTerminal={(id) => commands.openPage(terminalTabId(id), undefined, false)}
+          >
             <SplitPane
               label="工作台"
               side="right"
@@ -258,60 +277,42 @@ export function Shell({
                 )
               }
             >
-              <div className={styles.canvas}>
-                <header
-                  className={styles.floatingHeader}
-                  data-sidebar-hidden={hideSidebar || undefined}
-                >
-                  <div className={styles.floatingRow}>
-                    {commands.page?.kind === "assistant" ? (
-                      <>
-                        {hideSidebar && (
-                          <div className={`${styles.pill} ${styles.compactPill}`}>
-                            <Tool
-                              name="sidebar"
-                              label="展开侧栏"
-                              className={styles.toolButton}
-                              onClick={expandSidebar}
-                            />
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          className={`${styles.pill} ${styles.mindPill}`}
-                          data-mind-pill=""
-                          aria-expanded={commands.assistantDrawer}
-                          title="切换任务抽屉"
-                          onClick={commands.toggleAssistantDrawer}
-                        >
-                          <span className={styles.mindAvatar} aria-hidden="true">
-                            {assistantInitial(assistantName)}
-                          </span>
-                          <strong className={styles.pillTitle}>{assistantName}</strong>
-                          <Icon name="chevron-right" size="sm" />
-                        </button>
-                      </>
-                    ) : commands.page?.kind === "kanban" ? (
-                      <div className={`${styles.pill} ${styles.identityPill}`}>
-                        {hideSidebar && (
-                          <Tool
-                            name="sidebar"
-                            label="展开侧栏"
-                            className={styles.toolButton}
-                            onClick={expandSidebar}
-                          />
-                        )}
-                        <strong className={styles.pillTitle}>任务看板</strong>
-                        <Button variant="quiet" size="sm" onClick={commands.coding}>
-                          返回编码
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        <div
-                          className={`${styles.pill} ${styles.identityPill}`}
-                          data-identity-pill=""
-                        >
+              <div className={styles.mainColumn}>
+                <div className={styles.canvas}>
+                  <header
+                    className={styles.floatingHeader}
+                    data-sidebar-hidden={hideSidebar || undefined}
+                  >
+                    <div className={styles.floatingRow}>
+                      {commands.page?.kind === "assistant" ? (
+                        <>
+                          {hideSidebar && (
+                            <div className={`${styles.pill} ${styles.compactPill}`}>
+                              <Tool
+                                name="sidebar"
+                                label="展开侧栏"
+                                className={styles.toolButton}
+                                onClick={expandSidebar}
+                              />
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            className={`${styles.pill} ${styles.mindPill}`}
+                            data-mind-pill=""
+                            aria-expanded={commands.assistantDrawer}
+                            title="切换任务抽屉"
+                            onClick={commands.toggleAssistantDrawer}
+                          >
+                            <span className={styles.mindAvatar} aria-hidden="true">
+                              {assistantInitial(assistantName)}
+                            </span>
+                            <strong className={styles.pillTitle}>{assistantName}</strong>
+                            <Icon name="chevron-right" size="sm" />
+                          </button>
+                        </>
+                      ) : commands.page?.kind === "kanban" ? (
+                        <div className={`${styles.pill} ${styles.identityPill}`}>
                           {hideSidebar && (
                             <Tool
                               name="sidebar"
@@ -320,117 +321,140 @@ export function Shell({
                               onClick={expandSidebar}
                             />
                           )}
-                          <span className={styles.identityProject}>{project?.name ?? "Koto"}</span>
-                          {view.session && (
-                            <>
-                              <span className={styles.identitySlash} aria-hidden="true">
-                                /
-                              </span>
-                              <strong className={styles.pillTitle}>{view.session.title}</strong>
-                            </>
-                          )}
+                          <strong className={styles.pillTitle}>任务看板</strong>
+                          <Button variant="quiet" size="sm" onClick={commands.coding}>
+                            返回编码
+                          </Button>
                         </div>
-                        <div className={`${styles.pill} ${styles.toolsPill}`} data-tools-pill="">
-                          <Popover.Root open={commands.info} onOpenChange={commands.setInfo}>
-                            <Popover.Trigger asChild>
+                      ) : (
+                        <>
+                          <div
+                            className={`${styles.pill} ${styles.identityPill}`}
+                            data-identity-pill=""
+                          >
+                            {hideSidebar && (
+                              <Tool
+                                name="sidebar"
+                                label="展开侧栏"
+                                className={styles.toolButton}
+                                onClick={expandSidebar}
+                              />
+                            )}
+                            <span className={styles.identityProject}>
+                              {project?.name ?? "Koto"}
+                            </span>
+                            {view.session && (
+                              <>
+                                <span className={styles.identitySlash} aria-hidden="true">
+                                  /
+                                </span>
+                                <strong className={styles.pillTitle}>{view.session.title}</strong>
+                              </>
+                            )}
+                          </div>
+                          <div className={`${styles.pill} ${styles.toolsPill}`} data-tools-pill="">
+                            <Popover.Root open={commands.info} onOpenChange={commands.setInfo}>
+                              <Popover.Trigger asChild>
+                                <Button
+                                  size="sm"
+                                  variant="quiet"
+                                  className={styles.toolButton}
+                                  disabled={!commands.active}
+                                  aria-label="项目与会话信息"
+                                  title="项目与会话信息（⌘I）"
+                                >
+                                  <Icon name="info" size="sm" />
+                                </Button>
+                              </Popover.Trigger>
+                              <Popover.Content
+                                className={styles.info}
+                                aria-label="项目与会话信息"
+                                align="end"
+                              >
+                                <Details view={view} project />
+                                <Details view={view} />
+                              </Popover.Content>
+                            </Popover.Root>
+                            {show && bridge.files && (
+                              <Tool
+                                name="folder"
+                                label="浏览会话文件"
+                                title="浏览会话文件（⇧⌘E）"
+                                className={styles.toolButton}
+                                onClick={() => commands.openPage("files")}
+                              />
+                            )}
+                            {show && view.connected && view.terminals && bridge.terminal && (
+                              <TerminalTools
+                                key={view.workbench?.scope}
+                                view={view}
+                                bridge={bridge}
+                                commands={commands}
+                              />
+                            )}
+                            {show && bridge.diff && (
                               <Button
                                 size="sm"
                                 variant="quiet"
-                                className={styles.toolButton}
-                                disabled={!commands.active}
-                                aria-label="项目与会话信息"
-                                title="项目与会话信息（⌘I）"
+                                className={
+                                  view.changedFilesCount ? styles.diffButton : styles.toolButton
+                                }
+                                aria-label="变更审阅"
+                                title="变更审阅（⇧⌘D）"
+                                onClick={() => commands.openPage("diff", undefined, true)}
                               >
-                                <Icon name="info" size="sm" />
+                                <Icon name="diff" size="sm" />
+                                {view.changedFilesCount && view.changedFilesCount > 0 ? (
+                                  <span className={styles.diffCount} data-diff-count="">
+                                    {view.changedFilesCount}
+                                  </span>
+                                ) : null}
                               </Button>
-                            </Popover.Trigger>
-                            <Popover.Content
-                              className={styles.info}
-                              aria-label="项目与会话信息"
-                              align="end"
-                            >
-                              <Details view={view} project />
-                              <Details view={view} />
-                            </Popover.Content>
-                          </Popover.Root>
-                          {show && bridge.files && (
+                            )}
                             <Tool
-                              name="folder"
-                              label="浏览会话文件"
-                              title="浏览会话文件（⇧⌘E）"
+                              name="panel-right"
+                              disabled={!show}
+                              label={collapsed ? "展开工作台" : "收起工作台"}
                               className={styles.toolButton}
-                              onClick={() => commands.openPage("files")}
-                            />
-                          )}
-                          {show && view.terminals && bridge.terminal && (
-                            <TerminalTools
-                              key={view.workbench?.scope}
-                              view={view}
-                              bridge={bridge}
-                              commands={commands}
-                            />
-                          )}
-                          {show && bridge.diff && (
-                            <Button
-                              size="sm"
-                              variant="quiet"
-                              className={
-                                view.changedFilesCount ? styles.diffButton : styles.toolButton
+                              onClick={() =>
+                                change({
+                                  ...layout,
+                                  right: { ...right, mode: collapsed ? "split" : "collapsed" },
+                                })
                               }
-                              aria-label="变更审阅"
-                              title="变更审阅（⇧⌘D）"
-                              onClick={() => commands.openPage("diff", undefined, true)}
-                            >
-                              <Icon name="diff" size="sm" />
-                              {view.changedFilesCount && view.changedFilesCount > 0 ? (
-                                <span className={styles.diffCount} data-diff-count="">
-                                  {view.changedFilesCount}
-                                </span>
-                              ) : null}
-                            </Button>
-                          )}
-                          <Tool
-                            name="panel-right"
-                            disabled={!show}
-                            label={collapsed ? "展开工作台" : "收起工作台"}
-                            className={styles.toolButton}
-                            onClick={() =>
-                              change({
-                                ...layout,
-                                right: { ...right, mode: collapsed ? "split" : "collapsed" },
-                              })
-                            }
-                          />
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  {hasNotice && (
-                    <div className={styles.floatingNotice}>
-                      {commands.message && (
-                        <>
-                          <span role="alert">{commands.message}</span>
-                          <Tool
-                            label="关闭提示"
-                            name="x"
-                            className={styles.toolButton}
-                            onClick={commands.dismiss}
-                          />
+                            />
+                          </div>
                         </>
                       )}
-                      {failed && <span role="alert">布局未保存，请检查可用空间。</span>}
-                      {!commands.page && view.session && !show && (
-                        <span role="status">
-                          {view.connected ? "正在核对工作目录" : "设备离线，暂时无法恢复工作台"}
-                        </span>
-                      )}
                     </div>
-                  )}
-                </header>
-                <div className={styles.lane}>{children}</div>
+                    {hasNotice && (
+                      <div className={styles.floatingNotice}>
+                        {commands.message && (
+                          <>
+                            <span role="alert">{commands.message}</span>
+                            <Tool
+                              label="关闭提示"
+                              name="x"
+                              className={styles.toolButton}
+                              onClick={commands.dismiss}
+                            />
+                          </>
+                        )}
+                        {failed && <span role="alert">布局未保存，请检查可用空间。</span>}
+                        {!commands.page && view.session && !show && (
+                          <span role="status">
+                            {view.connected ? "正在核对工作目录" : "设备离线，暂时无法恢复工作台"}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </header>
+                  <div className={styles.lane}>{children}</div>
+                </div>
+                <TerminalBottomDrawer hidden={Boolean(commands.page)} />
               </div>
             </SplitPane>
-          </TerminalDock>
+          </TerminalProvider>
         </SplitPane>
       </section>
     </DesignProvider>
