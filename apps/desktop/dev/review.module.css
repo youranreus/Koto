@@ -1,0 +1,130 @@
+@import "../../../packages/design-tokens/generated/koto-tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[data-composer] {
+  position: relative;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  font: var(--koto-font-size-base) / var(--koto-line-height-base) var(--koto-font-sans);
+}
+
+.page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--koto-spacing-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xl);
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-lg);
+  flex-wrap: wrap;
+  padding-bottom: var(--koto-spacing-md);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xxs);
+}
+
+.heading h1 {
+  margin: 0;
+  font-size: var(--koto-font-size-xxl);
+  line-height: var(--koto-line-height-xxl);
+  font-weight: 600;
+}
+
+.heading p {
+  margin: 0;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-md);
+  flex-wrap: wrap;
+}
+
+.navLink {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-accent-text);
+  text-decoration: none;
+}
+
+.navLink:hover {
+  text-decoration: underline;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-md);
+  padding: var(--koto-spacing-lg);
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-lg);
+}
+
+.panelHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--koto-spacing-md);
+  flex-wrap: wrap;
+}
+
+.panelHeader h2 {
+  margin: 0;
+  font-size: var(--koto-font-size-xl);
+  line-height: var(--koto-line-height-xl);
+  font-weight: 600;
+}
+
+.panelMeta {
+  margin: 0;
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-font-size-xs);
+}
+
+.compositeFrame {
+  position: relative;
+  min-height: 420px;
+  border: 1px solid var(--koto-border-tertiary);
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-canvas);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.compositeFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-md);
+  flex-wrap: wrap;
+}
+
+.compositeStatus {
+  margin: 0;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+}

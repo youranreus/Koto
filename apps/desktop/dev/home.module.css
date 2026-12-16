@@ -1,0 +1,201 @@
+@import "../../../packages/design-tokens/generated/koto-tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  font: var(--koto-font-size-base) / var(--koto-line-height-base) var(--koto-font-sans);
+}
+
+.page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: var(--koto-spacing-xxl) var(--koto-spacing-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xl);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--koto-spacing-lg);
+  flex-wrap: wrap;
+}
+
+.titleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xxs);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--koto-font-size-xxl);
+  line-height: var(--koto-line-height-xxl);
+  font-weight: 600;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--koto-text-secondary);
+}
+
+.statusCard {
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-lg);
+  padding: var(--koto-spacing-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-md);
+}
+
+.statusHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-md);
+  flex-wrap: wrap;
+}
+
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-full);
+  font-size: var(--koto-font-size-sm);
+  font-weight: 500;
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+}
+
+.statusBadge[data-connected="true"] {
+  background: var(--koto-status-online-tint);
+  color: var(--koto-status-online-text);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-status-offline);
+}
+
+.statusBadge[data-connected="true"] .dot {
+  background: var(--koto-status-online);
+}
+
+.metaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--koto-spacing-md);
+  margin: 0;
+}
+
+.metaItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xxs);
+}
+
+.metaItem dt {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.metaItem dd {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--koto-text-primary);
+}
+
+.sectionTitle {
+  margin: 0 0 var(--koto-spacing-md);
+  font-size: var(--koto-font-size-lg);
+  line-height: var(--koto-line-height-lg);
+  font-weight: 600;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--koto-spacing-md);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-lg);
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-lg);
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 140ms ease-out;
+}
+
+.card:hover {
+  background: var(--koto-bg-elevated-hover);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-sm);
+}
+
+.cardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  font-weight: 600;
+  color: var(--koto-text-primary);
+}
+
+.cardPath {
+  font: var(--koto-font-size-xs) / var(--koto-line-height-xs) var(--koto-font-mono);
+  color: var(--koto-text-tertiary);
+}
+
+.cardDesc {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+}
+
+.cardLinks {
+  display: flex;
+  gap: var(--koto-spacing-sm);
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: var(--koto-spacing-xs);
+}
+
+.inlineLink {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-accent-text);
+  text-decoration: none;
+}
+
+.inlineLink:hover {
+  text-decoration: underline;
+}
+
+.note {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+}

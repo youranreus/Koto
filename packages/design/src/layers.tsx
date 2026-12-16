@@ -7,26 +7,46 @@ import * as Tip from "@radix-ui/react-tooltip";
 import { MotionConfig } from "motion/react";
 import {
   type ComponentProps,
+  createContext,
   type KeyboardEventHandler,
   type ReactNode,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
 } from "react";
 import styles from "./layers.module.css";
 
+export type ThemeMode = "system" | "light" | "dark";
+
+const ThemeContext = createContext<ThemeMode | undefined>(undefined);
+
 export function DesignProvider({
   children,
   systemPanelOpen = false,
+  theme,
 }: {
-  children: ReactNode;
+  children?: ReactNode;
   systemPanelOpen?: boolean;
+  theme?: ThemeMode | undefined;
 }) {
+  const inheritedTheme = useContext(ThemeContext);
+  const ownsTheme = theme !== undefined || inheritedTheme === undefined;
+  const resolvedTheme = theme ?? inheritedTheme ?? "system";
+
   useLayoutEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const preference = window.matchMedia("(prefers-color-scheme: dark)");
+    if (!ownsTheme) return;
     const root = document.documentElement;
     const previous = root.getAttribute("data-theme");
+    if (resolvedTheme === "light" || resolvedTheme === "dark") {
+      root.dataset.theme = resolvedTheme;
+      return () => {
+        if (previous === null) root.removeAttribute("data-theme");
+        else root.dataset.theme = previous;
+      };
+    }
+    if (typeof window.matchMedia !== "function") return;
+    const preference = window.matchMedia("(prefers-color-scheme: dark)");
     const sync = () => {
       root.dataset.theme = preference.matches ? "dark" : "light";
     };
@@ -37,7 +57,7 @@ export function DesignProvider({
       if (previous === null) root.removeAttribute("data-theme");
       else root.dataset.theme = previous;
     };
-  }, []);
+  }, [ownsTheme, resolvedTheme]);
   useLayoutEffect(() => {
     if (!systemPanelOpen) return;
     const defer = (event: KeyboardEvent) => {
@@ -50,9 +70,11 @@ export function DesignProvider({
     return () => window.removeEventListener("keydown", defer, true);
   }, [systemPanelOpen]);
   return (
-    <MotionConfig reducedMotion="user" transition={{ duration: 0.14, ease: "easeOut" }}>
-      <Tip.Provider delayDuration={300}>{children}</Tip.Provider>
-    </MotionConfig>
+    <ThemeContext.Provider value={resolvedTheme}>
+      <MotionConfig reducedMotion="user" transition={{ duration: 0.14, ease: "easeOut" }}>
+        <Tip.Provider delayDuration={300}>{children}</Tip.Provider>
+      </MotionConfig>
+    </ThemeContext.Provider>
   );
 }
 

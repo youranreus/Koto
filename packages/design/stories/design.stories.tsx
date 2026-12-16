@@ -1,10 +1,9 @@
 import type { Meta } from "@storybook/react-vite";
 import { useState } from "react";
+import { ControlsExample } from "../src/examples.tsx";
 import {
   AlertDialog,
   Button,
-  ChoiceGroup,
-  ContextMenu,
   DesignProvider,
   Dialog,
   DropdownMenu,
@@ -13,13 +12,7 @@ import {
   Keycap,
   type PaneState,
   Popover,
-  Select,
   SplitPane,
-  Switch,
-  Tabs,
-  TextArea,
-  Toolbar,
-  Tooltip,
 } from "../src/index.tsx";
 import styles from "./sample.module.css";
 export default { title: "Design", parameters: { layout: "fullscreen" } } satisfies Meta;
@@ -202,96 +195,4 @@ function LayersExample() {
 
 export const Layers = { render: () => <LayersExample /> };
 
-function ControlsExample() {
-  return (
-    <DesignProvider>
-      <div className={styles.sample}>
-        <h1>基础控件</h1>
-        <div className={styles.strip}>
-          <Button variant="primary">新建会话</Button>
-          <Button>添加项目</Button>
-          <Button variant="quiet">取消</Button>
-          <Button loading>发送中</Button>
-          <Button disabled>移除项目</Button>
-          <Keycap>⌘1</Keycap>
-        </div>
-        <h2>偏好设置</h2>
-        <div className={styles.strip}>
-          <Switch aria-label="登录时启动" />
-          <Switch aria-label="允许通知" defaultChecked disabled />
-          <Select.Root defaultValue="auto">
-            <Select.Trigger aria-label="模式">
-              <Select.Value />
-              <Select.Icon>
-                <Icon name="chevron-down" size="sm" />
-              </Select.Icon>
-            </Select.Trigger>
-            <Select.Content>
-              <Select.Item value="auto">默认</Select.Item>
-              <Select.Item value="plan">计划</Select.Item>
-            </Select.Content>
-          </Select.Root>
-          <ChoiceGroup.Root aria-label="思考深度" defaultValue="medium">
-            <ChoiceGroup.Item value="low">低</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="medium">中</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="high">高</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="auto" disabled>
-              默认
-            </ChoiceGroup.Item>
-          </ChoiceGroup.Root>
-        </div>
-        <h2>工具栏与页签</h2>
-        <Toolbar.Root aria-label="常用操作">
-          <Tooltip.Root>
-            <Tooltip.Trigger asChild>
-              <Toolbar.Button asChild>
-                <Button aria-label="复制" variant="quiet" size="sm">
-                  <Icon name="copy" />
-                </Button>
-              </Toolbar.Button>
-            </Tooltip.Trigger>
-            <Tooltip.Content>复制</Tooltip.Content>
-          </Tooltip.Root>
-          <Toolbar.Separator />
-          <Toolbar.Button asChild>
-            <Button disabled aria-label="复制链接" variant="quiet" size="sm">
-              <Icon name="copy" size="sm" />
-            </Button>
-          </Toolbar.Button>
-          <Toolbar.Button asChild>
-            <Button aria-label="设置" variant="quiet" size="sm">
-              <Icon name="settings" />
-            </Button>
-          </Toolbar.Button>
-        </Toolbar.Root>
-        <Tabs.Root defaultValue="files">
-          <Tabs.List aria-label="面板">
-            <Tabs.Trigger value="files">文件</Tabs.Trigger>
-            <Tabs.Trigger value="changes">变更</Tabs.Trigger>
-            <Tabs.Trigger value="removed" disabled>
-              终端
-            </Tabs.Trigger>
-          </Tabs.List>
-          <ContextMenu.Root>
-            <ContextMenu.Trigger asChild>
-              <div>
-                <Tabs.Content value="files">选择文件以预览</Tabs.Content>
-                <Tabs.Content value="changes">工作区干净</Tabs.Content>
-              </div>
-            </ContextMenu.Trigger>
-            <ContextMenu.Content>
-              <ContextMenu.Item>关闭</ContextMenu.Item>
-            </ContextMenu.Content>
-          </ContextMenu.Root>
-        </Tabs.Root>
-        <h2>输入框</h2>
-        <div className={styles.strip}>
-          <Input aria-label="项目" defaultValue="Koto" />
-          <Input disabled aria-label="分支" value="main" />
-          <TextArea aria-label="消息" placeholder="输入消息" />
-        </div>
-      </div>
-    </DesignProvider>
-  );
-}
 export const Controls = { render: () => <ControlsExample /> };

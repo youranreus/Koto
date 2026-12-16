@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { parseRunnerArgs } from "./runner.ts";
+
+describe("parseRunnerArgs", () => {
+  it("defaults to both mode on port 5173 with browser opening enabled", () => {
+    expect(parseRunnerArgs([], {})).toEqual({
+      mode: "both",
+      port: 5173,
+      strictPort: false,
+      openBrowser: true,
+      headless: false,
+    });
+  });
+
+  it("supports separate web and electron modes, explicit port, and no-open", () => {
+    expect(parseRunnerArgs(["--mode=web", "--port=5199", "--no-open"], {})).toEqual({
+      mode: "web",
+      port: 5199,
+      strictPort: true,
+      openBrowser: false,
+      headless: false,
+    });
+
+    expect(parseRunnerArgs(["--mode=electron", "--headless", "--cdp-port=9222"], {})).toEqual({
+      mode: "electron",
+      port: 5173,
+      strictPort: false,
+      openBrowser: false,
+      headless: true,
+      cdpPort: 9222,
+    });
+  });
+
+  it("respects KOTO_DEV_NO_OPEN and CI environment flags", () => {
+    expect(parseRunnerArgs([], { KOTO_DEV_NO_OPEN: "1" }).openBrowser).toBe(false);
+    expect(parseRunnerArgs([], { CI: "true" }).openBrowser).toBe(false);
+  });
+
+  it("rejects unknown mode or invalid port", () => {
+    expect(() => parseRunnerArgs(["--mode=invalid"], {})).toThrow();
+    expect(() => parseRunnerArgs(["--port=-1"], {})).toThrow();
+  });
+});

@@ -47,6 +47,7 @@ export {
   Dialog,
   DropdownMenu,
   Popover,
+  type ThemeMode,
   Tooltip,
 } from "./layers.tsx";
 export { type PaneState, SplitPane } from "./split-pane.tsx";

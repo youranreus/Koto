@@ -7,5 +7,5 @@
     "types": ["node"],
     "jsx": "react-jsx"
   },
-  "include": ["src", "scripts", "browser", "playwright.config.ts"]
+  "include": ["src", "dev", "scripts", "browser", "playwright.config.ts"]
 }
