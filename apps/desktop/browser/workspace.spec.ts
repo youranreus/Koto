@@ -40,13 +40,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.mouse.move(box.x + 3, box.y + 30);
     await page.mouse.down();
     await page.mouse.move(box.x + 63, box.y + 30);
-    await expect(divider).toHaveAttribute("aria-valuenow", "360");
+    await expect(divider).toHaveAttribute("aria-valuenow", "420");
     await expect(input).toBeFocused();
     await page.mouse.up();
     await page.setViewportSize({ width: 680, height: 680 });
     await expect(input).toBeFocused();
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(divider).toHaveAttribute("aria-valuenow", "360");
+    await expect(divider).toHaveAttribute("aria-valuenow", "420");
     await button("最大化工作台").click();
     await expect(input).toBeHidden();
     await button("还原工作台").click();
@@ -73,6 +73,172 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (process.env.KOTO_COMPARE_VISUAL === "1") await expect(page).toHaveScreenshot(name);
   });
 }
+
+test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills, Mind pill workbench toggle, and zero focus rings", async ({
+  page,
+}) => {
+  await serveWorkspace(page);
+  await page.addInitScript(
+    (initial) => {
+      Object.assign(window, {
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: () => () => {},
+          settings: async () => ({
+            assistant: {
+              displayName: "小满",
+              model: "标准",
+              provider: "anthropic",
+              reasoningEffort: "high",
+              soulMarkdown: "",
+              providers: [],
+              configured: false,
+              status: "ready",
+            },
+          }),
+          local: async () => initial,
+        },
+      });
+    },
+    {
+      ...view,
+      mode: "embedded",
+      remote: false,
+      machines: [{ machineId: "one", local: true, connected: true, name: "工作室" }],
+      assistantName: "小满",
+      assistant: {
+        connected: true,
+        busy: false,
+        checked: true,
+        status: undefined,
+        unknown: undefined,
+        failed: undefined,
+        pinnedFocus: [],
+        draft: { text: "", references: [], attachments: [] },
+        pending: undefined,
+        stream: undefined,
+        groups: [],
+        dispatch: {
+          token: "scope",
+          connected: true,
+          globalLocked: false,
+          notice: "",
+          pending: [],
+          machines: [],
+          proposals: [],
+          links: [],
+        },
+        tasks: {
+          scope: "sample",
+          stale: false,
+          connected: true,
+          busy: false,
+          tasks: [
+            {
+              taskId: "t1",
+              description: "",
+              title: "核对壳层尺寸",
+              uri: "koto://kanban/t1",
+              labels: [],
+              updatedAt: "2026-12-15T00:00:00Z",
+              priority: "normal",
+              comments: [],
+              status: "todo",
+            },
+          ],
+        },
+      },
+    } satisfies View,
+  );
+  await page.goto("https://desktop.invalid/index.html");
+
+  // 1. Full-height sidebar starting at y = 0 with default 268px width, no full-width header above it
+  const aside = page.locator("aside");
+  const header = page.locator("header");
+  const asideBox = await aside.boundingBox();
+  const headerBox = await header.boundingBox();
+  if (!asideBox || !headerBox) throw Error("Missing sidebar or floating header");
+  expect(asideBox.x).toBe(0);
+  expect(asideBox.y).toBe(0);
+  expect(asideBox.height).toBe(800);
+  expect(asideBox.width).toBe(268);
+  expect(headerBox.x).toBeGreaterThanOrEqual(asideBox.width - 1);
+  await expect(page.getByRole("separator", { name: "侧栏" })).toHaveAttribute(
+    "aria-valuenow",
+    "268",
+  );
+
+  // 2. Sidebar contains no settings / Hub / local-status blocks
+  const asideText = (await aside.textContent()) ?? "";
+  for (const forbidden of ["运行方式", "Hub 与多机", "本机状态", "重新检查"]) {
+    expect(asideText).not.toContain(forbidden);
+  }
+  await expect(aside.getByRole("button", { name: "收起侧栏", exact: true })).toBeVisible();
+  await expect(aside.getByRole("button", { name: "搜索会话", exact: true })).toBeVisible();
+  await expect(aside.getByRole("button", { name: "新建会话", exact: true })).toBeVisible();
+  await expect(aside.getByRole("button", { name: "添加项目文件夹", exact: true })).toBeVisible();
+  await expect(aside.getByRole("button", { name: "刷新工作台", exact: true })).toBeVisible();
+  await expect(aside.getByRole("button", { name: "设置", exact: true })).toBeVisible();
+
+  // 3. Floating pills have no double border (border-width === 0px)
+  const identityPill = page.locator("[data-identity-pill]");
+  const toolsPill = page.locator("[data-tools-pill]");
+  await expect(identityPill).toHaveCSS("border-top-width", "0px");
+  await expect(toolsPill).toHaveCSS("border-top-width", "0px");
+
+  // 4. Default workbench width is 480, maximized keeps 268px sidebar visible
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("展开工作台").click();
+  const workbenchDivider = page.getByRole("separator", { name: "工作台" });
+  await expect(workbenchDivider).toHaveAttribute("aria-valuenow", "480");
+  await button("最大化工作台").click();
+  expect((await aside.boundingBox())?.width).toBe(268);
+  await button("还原工作台").click();
+
+  // 5. Collapsing sidebar merges expand button into identity pill with traffic-light clearance
+  await button("收起侧栏").click();
+  const expand = button("展开侧栏");
+  await expect(expand).toBeVisible();
+  expect((await expand.boundingBox())?.x).toBeGreaterThanOrEqual(80);
+  await expand.click();
+
+  // 6. Narrow 440px viewport keeps traffic-light clearance (x >= 80px)
+  await page.setViewportSize({ width: 440, height: 400 });
+  expect((await button("收起侧栏").boundingBox())?.x).toBeGreaterThanOrEqual(80);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 7. Mind session shows centered Mind pill, toggles task drawer, hides workbench & restores on return
+  await aside.getByRole("button", { name: "小满" }).click();
+  await expect(page.getByRole("tablist", { name: "工作台页签" })).toBeHidden();
+  const mindPill = page.locator("[data-mind-pill]");
+  await expect(mindPill).toBeVisible();
+  const mindBox = await mindPill.boundingBox();
+  const canvasHeaderBox = await header.boundingBox();
+  if (!mindBox || !canvasHeaderBox) throw Error("Missing mind pill or canvas header");
+  const pillCenter = mindBox.x + mindBox.width / 2;
+  const headerCenter = canvasHeaderBox.x + canvasHeaderBox.width / 2;
+  expect(Math.abs(pillCenter - headerCenter)).toBeLessThanOrEqual(24);
+  await mindPill.click();
+  await expect(page.getByText("核对壳层尺寸")).toBeVisible();
+  await aside.getByRole("button", { name: "任务看板" }).click();
+  await button("返回编码").click();
+  await expect(page.getByRole("tablist", { name: "工作台页签" })).toBeVisible();
+
+  // 8. Global focus ring suppression on buttons, editor, and split-pane separators
+  for (const target of [
+    button("收起侧栏"),
+    page.locator("[data-lexical-editor]"),
+    workbenchDivider,
+  ]) {
+    await target.focus();
+    const outline = await target.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { style: style.outlineStyle };
+    });
+    expect(outline.style).toBe("none");
+  }
+});
 
 test("manages a session, opts into Worktree deletion separately and preserves branch edits in a new session", async ({
   page,

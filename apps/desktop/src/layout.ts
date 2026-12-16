@@ -87,8 +87,8 @@ export interface WorkspaceLayout {
 
 export function defaultLayout(): WorkspaceLayout {
   return {
-    sidebar: { size: 270, mode: "split" },
-    right: { size: 420, mode: "collapsed" },
+    sidebar: { size: 268, mode: "split" },
+    right: { size: 480, mode: "collapsed" },
     pinned: [],
     selected: null,
   };

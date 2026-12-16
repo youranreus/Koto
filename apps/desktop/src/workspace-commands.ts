@@ -53,6 +53,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
   const [message, setMessage] = useState<string>();
   const [infoTarget, setInfoTarget] = useState<string>();
   const [surface, setSurface] = useState<{ kind: "assistant" | "kanban"; uri?: string }>();
+  const [assistantDrawer, setAssistantDrawer] = useState(false);
   const page = view.assistant ? surface : undefined;
   const paired = !!view.assistant;
   function coding() {
@@ -65,6 +66,9 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
   function board(uri?: string) {
     setSurface({ kind: "kanban", ...(uri ? { uri } : {}) });
     setInfo(false);
+  }
+  function toggleAssistantDrawer() {
+    setAssistantDrawer((open) => !open);
   }
   const active = !page && !!(view.machineId && view.projectId && view.session && view.sessionId);
   const identity = JSON.stringify([
@@ -255,6 +259,9 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     follow: openSource,
     coding,
     assistant,
+    assistantDrawer,
+    setAssistantDrawer,
+    toggleAssistantDrawer,
     board,
     report: setMessage,
     linkedSession,

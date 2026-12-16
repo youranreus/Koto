@@ -1,8 +1,21 @@
 @import "../../../packages/design-tokens/generated/koto-tokens.css";
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+*:focus,
+*:focus-visible {
+  outline: 0 none;
+}
+[data-composer] {
+  position: relative;
+}
 body {
   margin: 0;
   height: 100vh;
+  overflow: hidden;
   font: var(--koto-font-size-base) / 1.5 var(--koto-font-sans);
   color: var(--koto-text-primary);
   background: var(--koto-bg-canvas);

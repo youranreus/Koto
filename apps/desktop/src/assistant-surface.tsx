@@ -243,7 +243,8 @@ export function AssistantSurface({
   children,
   onLink,
 }: Props) {
-  const [drawer, setDrawer] = useState(false);
+  const drawer = commands.assistantDrawer;
+  const setDrawer = commands.setAssistantDrawer;
   const [problem, setProblem] = useState("");
   const [edit, setEdit] = useState<{ text: string }>();
   const [resolve, setResolve] = useState<string>();

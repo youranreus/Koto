@@ -12,21 +12,26 @@ import type { useWorkspaceCommands } from "./workspace-commands.ts";
 export function Tool({
   name,
   label,
+  title,
+  className,
   disabled,
   onClick,
 }: {
   name: IconName;
   label: string;
-  disabled?: boolean;
+  title?: string | undefined;
+  className?: string | undefined;
+  disabled?: boolean | undefined;
   onClick: () => void;
 }) {
   return (
     <Button
       size="sm"
       variant="quiet"
+      {...(className ? { className } : {})}
       disabled={disabled}
       aria-label={label}
-      title={label}
+      title={title ?? label}
       onClick={onClick}
     >
       <Icon name={name} size="sm" />

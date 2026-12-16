@@ -35,6 +35,8 @@ it("binds each write to the visible machine, never shares same-named projects or
   const fail = Promise.withResolvers<View>();
   const bridge: DesktopBridge = {
     readStatus: vi.fn(),
+    settings: vi.fn(async () => ({ update: { ok: true, message: "" } })),
+    projects: vi.fn(async () => undefined),
     listen: (next) => {
       emit = next;
       return () => {};
@@ -63,6 +65,17 @@ it("binds each write to the visible machine, never shares same-named projects or
       projectId: "p",
       sessionId: "same",
       targetKey: "A-view",
+    });
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="设置"]')?.click(),
+    );
+    const hubTab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (tab) => tab.textContent === "Hub 与多机",
+    );
+    if (!hubTab) throw Error("missing Hub 与多机 tab");
+    await act(async () => {
+      hubTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      hubTab.click();
     });
     await act(async () =>
       document.querySelector<HTMLButtonElement>("[role=radio][value=B]")?.click(),

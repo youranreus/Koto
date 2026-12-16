@@ -81,10 +81,23 @@ function useLayout(view: View, bridge: DesktopBridge) {
   return { layout, change, failed: same && edit.failed };
 }
 
+function assistantInitial(name: string) {
+  return Array.from(name.trim())[0] ?? "助";
+}
+
+function machineStatusText(view: View) {
+  const machine = view.machines?.find((item) => item.machineId === view.machineId);
+  const name = machine?.local ? "本机" : (machine?.name ?? (view.remote ? "远程设备" : "本机"));
+  const offline = !view.connected || (machine ? !machine.connected : false);
+  return { name, offline };
+}
+
 export function Shell({
   appendReference,
   view,
   bridge,
+  busy,
+  onAddProject,
   status,
   children,
   commands,
@@ -93,6 +106,8 @@ export function Shell({
   commands: ReturnType<typeof useWorkspaceCommands>;
   view: View;
   bridge: DesktopBridge;
+  busy: boolean;
+  onAddProject: () => void;
   status: ReactNode;
   children: ReactNode;
 }) {
@@ -124,105 +139,97 @@ export function Shell({
     change({ ...layout, [field]: value }, true);
   }
   const hideSidebar = sidebar.mode === "collapsed";
+  const expandSidebar = () =>
+    change({
+      ...layout,
+      sidebar: { ...sidebar, mode: "split" },
+    });
+  const collapseSidebar = () =>
+    change({
+      ...layout,
+      sidebar: { ...sidebar, mode: "collapsed" },
+    });
+  const assistantName = view.assistantName ?? "助理";
+  const machine = machineStatusText(view);
+  const machineLabel = machine.offline ? `${machine.name} · 离线` : machine.name;
+  const hasNotice =
+    Boolean(commands.message) || failed || (!commands.page && Boolean(view.session) && !show);
+
   return (
     <DesignProvider systemPanelOpen={commands.panel}>
       <section className={styles.shell}>
-        <header className={styles.header}>
-          <Tool
-            name="sidebar"
-            label={hideSidebar ? "展开侧栏" : "收起侧栏"}
-            onClick={() =>
-              change({
-                ...layout,
-                sidebar: { ...sidebar, mode: hideSidebar ? "split" : "collapsed" },
-              })
-            }
-          />
-          <span className={styles.title}>
-            {commands.page
-              ? commands.page.kind === "kanban"
-                ? "任务看板"
-                : (view.assistantName ?? "助理")
-              : (project?.name ?? "Koto")}
-            {!commands.page && view.session && ` / ${view.session.title}`}
-          </span>
-          {commands.message && (
-            <>
-              <span role="alert">{commands.message}</span>
-              <Tool label="关闭提示" name="x" onClick={commands.dismiss} />
-            </>
-          )}
-          {failed && <span role="alert">布局未保存，请检查可用空间。</span>}
-          {!commands.page && view.session && !show && (
-            <span role="status">
-              {view.connected ? "正在核对工作目录" : "设备离线，暂时无法恢复工作台"}
-            </span>
-          )}
-          {commands.page && (
-            <Button variant="quiet" size="sm" onClick={commands.coding}>
-              返回编码
-            </Button>
-          )}
-          {bridge.settings && <Tool name="settings" label="设置" onClick={commands.showSettings} />}
-          <Tool
-            name="rotate-cw"
-            label="刷新工作台"
-            disabled={!commands.refresh}
-            onClick={() => commands.refresh?.()}
-          />
-          <Popover.Root open={commands.info} onOpenChange={commands.setInfo}>
-            <Popover.Trigger asChild>
-              <Button
-                size="sm"
-                variant="quiet"
-                disabled={!commands.active}
-                aria-label="项目与会话信息"
-                title="项目与会话信息"
-              >
-                <Icon name="info" size="sm" />
-              </Button>
-            </Popover.Trigger>
-            <Popover.Content className={styles.info} aria-label="项目与会话信息" align="end">
-              <Details view={view} project />
-              <Details view={view} />
-            </Popover.Content>
-          </Popover.Root>
-          {show && view.terminals && bridge.terminal && (
-            <TerminalTools
-              key={view.workbench?.scope}
-              view={view}
-              bridge={bridge}
-              commands={commands}
-            />
-          )}
-          {show && bridge.diff && (
-            <Tool
-              name="diff"
-              label="变更审阅"
-              onClick={() => commands.openPage("diff", undefined, true)}
-            />
-          )}
-          {show && bridge.files && (
-            <Tool name="folder" label="浏览会话文件" onClick={() => commands.openPage("files")} />
-          )}
-          <Tool
-            name="panel-right"
-            disabled={!show}
-            label={collapsed ? "展开工作台" : "收起工作台"}
-            onClick={() =>
-              change({ ...layout, right: { ...right, mode: collapsed ? "split" : "collapsed" } })
-            }
-          />
-        </header>
         <SplitPane
           label="侧栏"
           side="left"
           value={sidebar}
           onChange={(next) => resize("sidebar", next)}
           minSize={220}
-          minMain={480}
+          minMain={360}
           maxSize={440}
-          panel={<aside className={styles.sidebar}>{status}</aside>}
+          panel={
+            <aside className={styles.sidebar}>
+              <div className={styles.sidebarChrome}>
+                <Tool
+                  name="sidebar"
+                  label="收起侧栏"
+                  className={styles.chromeButton}
+                  onClick={collapseSidebar}
+                />
+                <span className={styles.spacer} />
+                <Tool
+                  name="search"
+                  label="搜索会话"
+                  title="搜索会话（⌘K）"
+                  className={styles.chromeButton}
+                  disabled={busy}
+                  onClick={commands.search}
+                />
+                <Tool
+                  name="plus"
+                  label="新建会话"
+                  title="新建会话（⌘N）"
+                  className={styles.chromeButton}
+                  disabled={busy}
+                  onClick={commands.create}
+                />
+              </div>
+              <div className={styles.sidebarBody}>{status}</div>
+              <footer className={styles.sidebarFooter}>
+                <Tool
+                  name="folder-plus"
+                  label="添加项目文件夹"
+                  title="添加项目文件夹"
+                  className={styles.footerButton}
+                  disabled={busy || Boolean(view.remote) || !view.connected}
+                  onClick={onAddProject}
+                />
+                <span
+                  className={styles.machineStatus}
+                  data-offline={machine.offline || undefined}
+                  title={machineLabel}
+                >
+                  {machineLabel}
+                </span>
+                <Tool
+                  name="rotate-cw"
+                  label="刷新工作台"
+                  title="刷新（⌘R）"
+                  className={styles.footerButton}
+                  disabled={!commands.refresh}
+                  onClick={() => commands.refresh?.()}
+                />
+                {bridge.settings && (
+                  <Tool
+                    name="settings"
+                    label="设置"
+                    title="设置（⌘,）"
+                    className={styles.footerButton}
+                    onClick={commands.showSettings}
+                  />
+                )}
+              </footer>
+            </aside>
+          }
         >
           <TerminalDock view={view} bridge={bridge} commands={commands}>
             <SplitPane
@@ -230,8 +237,8 @@ export function Shell({
               side="right"
               value={show ? right : { ...right, mode: "collapsed" }}
               onChange={(next) => resize("right", next)}
-              minSize={270}
-              minMain={320}
+              minSize={340}
+              minMain={360}
               panel={
                 show && (
                   <WorkspaceTabs
@@ -251,7 +258,177 @@ export function Shell({
                 )
               }
             >
-              <div className={styles.lane}>{children}</div>
+              <div className={styles.canvas}>
+                <header
+                  className={styles.floatingHeader}
+                  data-sidebar-hidden={hideSidebar || undefined}
+                >
+                  <div className={styles.floatingRow}>
+                    {commands.page?.kind === "assistant" ? (
+                      <>
+                        {hideSidebar && (
+                          <div className={`${styles.pill} ${styles.compactPill}`}>
+                            <Tool
+                              name="sidebar"
+                              label="展开侧栏"
+                              className={styles.toolButton}
+                              onClick={expandSidebar}
+                            />
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className={`${styles.pill} ${styles.mindPill}`}
+                          data-mind-pill=""
+                          aria-expanded={commands.assistantDrawer}
+                          title="切换任务抽屉"
+                          onClick={commands.toggleAssistantDrawer}
+                        >
+                          <span className={styles.mindAvatar} aria-hidden="true">
+                            {assistantInitial(assistantName)}
+                          </span>
+                          <strong className={styles.pillTitle}>{assistantName}</strong>
+                          <Icon name="chevron-right" size="sm" />
+                        </button>
+                      </>
+                    ) : commands.page?.kind === "kanban" ? (
+                      <div className={`${styles.pill} ${styles.identityPill}`}>
+                        {hideSidebar && (
+                          <Tool
+                            name="sidebar"
+                            label="展开侧栏"
+                            className={styles.toolButton}
+                            onClick={expandSidebar}
+                          />
+                        )}
+                        <strong className={styles.pillTitle}>任务看板</strong>
+                        <Button variant="quiet" size="sm" onClick={commands.coding}>
+                          返回编码
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          className={`${styles.pill} ${styles.identityPill}`}
+                          data-identity-pill=""
+                        >
+                          {hideSidebar && (
+                            <Tool
+                              name="sidebar"
+                              label="展开侧栏"
+                              className={styles.toolButton}
+                              onClick={expandSidebar}
+                            />
+                          )}
+                          <span className={styles.identityProject}>{project?.name ?? "Koto"}</span>
+                          {view.session && (
+                            <>
+                              <span className={styles.identitySlash} aria-hidden="true">
+                                /
+                              </span>
+                              <strong className={styles.pillTitle}>{view.session.title}</strong>
+                            </>
+                          )}
+                        </div>
+                        <div className={`${styles.pill} ${styles.toolsPill}`} data-tools-pill="">
+                          <Popover.Root open={commands.info} onOpenChange={commands.setInfo}>
+                            <Popover.Trigger asChild>
+                              <Button
+                                size="sm"
+                                variant="quiet"
+                                className={styles.toolButton}
+                                disabled={!commands.active}
+                                aria-label="项目与会话信息"
+                                title="项目与会话信息（⌘I）"
+                              >
+                                <Icon name="info" size="sm" />
+                              </Button>
+                            </Popover.Trigger>
+                            <Popover.Content
+                              className={styles.info}
+                              aria-label="项目与会话信息"
+                              align="end"
+                            >
+                              <Details view={view} project />
+                              <Details view={view} />
+                            </Popover.Content>
+                          </Popover.Root>
+                          {show && bridge.files && (
+                            <Tool
+                              name="folder"
+                              label="浏览会话文件"
+                              title="浏览会话文件（⇧⌘E）"
+                              className={styles.toolButton}
+                              onClick={() => commands.openPage("files")}
+                            />
+                          )}
+                          {show && view.terminals && bridge.terminal && (
+                            <TerminalTools
+                              key={view.workbench?.scope}
+                              view={view}
+                              bridge={bridge}
+                              commands={commands}
+                            />
+                          )}
+                          {show && bridge.diff && (
+                            <Button
+                              size="sm"
+                              variant="quiet"
+                              className={
+                                view.changedFilesCount ? styles.diffButton : styles.toolButton
+                              }
+                              aria-label="变更审阅"
+                              title="变更审阅（⇧⌘D）"
+                              onClick={() => commands.openPage("diff", undefined, true)}
+                            >
+                              <Icon name="diff" size="sm" />
+                              {view.changedFilesCount && view.changedFilesCount > 0 ? (
+                                <span className={styles.diffCount} data-diff-count="">
+                                  {view.changedFilesCount}
+                                </span>
+                              ) : null}
+                            </Button>
+                          )}
+                          <Tool
+                            name="panel-right"
+                            disabled={!show}
+                            label={collapsed ? "展开工作台" : "收起工作台"}
+                            className={styles.toolButton}
+                            onClick={() =>
+                              change({
+                                ...layout,
+                                right: { ...right, mode: collapsed ? "split" : "collapsed" },
+                              })
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {hasNotice && (
+                    <div className={styles.floatingNotice}>
+                      {commands.message && (
+                        <>
+                          <span role="alert">{commands.message}</span>
+                          <Tool
+                            label="关闭提示"
+                            name="x"
+                            className={styles.toolButton}
+                            onClick={commands.dismiss}
+                          />
+                        </>
+                      )}
+                      {failed && <span role="alert">布局未保存，请检查可用空间。</span>}
+                      {!commands.page && view.session && !show && (
+                        <span role="status">
+                          {view.connected ? "正在核对工作目录" : "设备离线，暂时无法恢复工作台"}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </header>
+                <div className={styles.lane}>{children}</div>
+              </div>
             </SplitPane>
           </TerminalDock>
         </SplitPane>
