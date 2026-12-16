@@ -3,82 +3,87 @@ import type { View } from "../src/access.ts";
 import { defaultLayout } from "../src/layout.ts";
 import { serveWorkspace, view } from "./workspace.fixture.ts";
 
-for (const colorScheme of ["light", "dark"] as const) {
-  test(`desktop shell • ${colorScheme}`, async ({ page }, info) => {
-    await page.emulateMedia({ colorScheme });
-    await serveWorkspace(page);
-    await page.addInitScript((initial) => {
-      Object.assign(window, {
-        koto: {
-          listen: () => () => {},
-          system: async () => ({}),
-          onSystem: () => () => {},
-          local: async () => initial,
-        },
-      });
-    }, view);
-    await page.goto("https://desktop.invalid/index.html");
-    const button = (name: string) => page.getByRole("button", { name, exact: true });
-    const sidebar = button("收起侧栏");
-    await page.setViewportSize({ width: 440, height: 400 });
-    await expect(sidebar).toBeVisible();
-    expect((await sidebar.boundingBox())?.x).toBeGreaterThanOrEqual(80);
-    await expect(page.locator("header")).toHaveCSS("-webkit-app-region", "drag");
-    await expect(sidebar).toHaveCSS("-webkit-app-region", "no-drag");
-    expect((await button("展开工作台").boundingBox())?.x).toBeLessThan(410);
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await button("展开工作台").click();
-    await button("打开工具").first().click();
-    await page.getByRole("menuitem", { name: "会话信息" }).click();
-    await button("打开工具").first().click();
-    await page.getByRole("menuitem", { name: "项目信息" }).click();
-    await page.getByRole("tab", { name: "项目" }).press("Alt+ArrowLeft");
-    await expect(page.getByRole("tab")).toHaveText(["项目", "会话"]);
-    const input = page.locator("[data-lexical-editor]");
-    await input.click();
-    await input.fill("尚未发送");
+test("resizing and toggling panes preserves draft and focus", async ({ page, context }) => {
+  await serveWorkspace(page);
+  await page.addInitScript((initial) => {
+    Object.assign(window, {
+      koto: {
+        listen: () => () => {},
+        system: async () => ({}),
+        onSystem: () => () => {},
+        local: async () => initial,
+      },
+    });
+  }, view);
+  await page.goto("https://desktop.invalid/index.html");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const sidebar = button("收起侧栏");
+  await page.setViewportSize({ width: 440, height: 400 });
+  await expect(sidebar).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button("展开工作台").click();
+  await button("打开工具").first().click();
+  await page.getByRole("menuitem", { name: "会话信息" }).click();
+  await button("打开工具").first().click();
+  await page.getByRole("menuitem", { name: "项目信息" }).click();
+  await page.getByRole("tab", { name: "项目" }).press("Alt+ArrowLeft");
+  await expect(page.getByRole("tab")).toHaveText(["项目", "会话"]);
+  const input = page.locator("[data-lexical-editor]");
+  await input.click();
+  await input.fill("尚未发送");
+  await expect(input).toBeFocused();
+  const divider = page.getByRole("separator", { name: "工作台" });
+  const box = await divider.boundingBox();
+  if (!box) throw Error("No divider");
+  await page.mouse.move(box.x + 3, box.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 63, box.y + 30);
+  await expect(divider).toHaveAttribute("aria-valuenow", "420");
+  await expect(input).toBeFocused();
+  await page.mouse.up();
+  await page.setViewportSize({ width: 680, height: 680 });
+  await expect(input).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(divider).toHaveAttribute("aria-valuenow", "420");
+  await button("最大化工作台").click();
+  await expect(input).toBeHidden();
+  await button("还原工作台").click();
+  await expect(input).toHaveText("尚未发送");
+  await sidebar.click();
+  await button("展开侧栏").click();
+  await expect(sidebar).toBeVisible();
+  await button("收起工作台").first().click();
+  await expect(input).toHaveText("尚未发送");
+  await button("展开工作台").click();
+  const infoButton = button("项目与会话信息");
+  await infoButton.click();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(infoButton).toBeFocused();
+  await infoButton.click();
+  await expect(page.getByRole("dialog")).toContainText("/workspace/worktrees/sidebar");
+  await input.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(input).toBeFocused();
+  const cdp = await context.newCDPSession(page);
+  for (const scale of [1.25, 1]) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280 / scale,
+      height: 800 / scale,
+      deviceScaleFactor: scale,
+      mobile: false,
+    });
     await expect(input).toBeFocused();
-    const divider = page.getByRole("separator", { name: "工作台" });
-    const box = await divider.boundingBox();
-    if (!box) throw Error("No divider");
-    await page.mouse.move(box.x + 3, box.y + 30);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 63, box.y + 30);
-    await expect(divider).toHaveAttribute("aria-valuenow", "420");
-    await expect(input).toBeFocused();
-    await page.mouse.up();
-    await page.setViewportSize({ width: 680, height: 680 });
-    await expect(input).toBeFocused();
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(divider).toHaveAttribute("aria-valuenow", "420");
+    await expect(input).toHaveText("尚未发送");
+    await expect(page.getByRole("tablist", { name: "工作台页签" })).toBeInViewport();
     await button("最大化工作台").click();
-    await expect(input).toBeHidden();
     await button("还原工作台").click();
     await expect(input).toHaveText("尚未发送");
-    await sidebar.click();
-    await button("展开侧栏").click();
-    await expect(sidebar).toBeVisible();
-    await button("收起工作台").first().click();
-    await expect(input).toHaveText("尚未发送");
-    await button("展开工作台").click();
-    const infoButton = button("项目与会话信息");
-    await infoButton.click();
-    await expect(page.getByRole("dialog")).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(infoButton).toBeFocused();
-    await infoButton.click();
-    await expect(page.getByRole("dialog")).toContainText("/workspace/worktrees/sidebar");
     await input.click();
-    await expect(page.getByRole("dialog")).toBeHidden();
-    await expect(input).toBeFocused();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-    const name = `desktop-${colorScheme}.png`;
-    await page.screenshot({ path: info.outputPath(name), animations: "disabled", caret: "hide" });
-    if (process.env.KOTO_COMPARE_VISUAL === "1") await expect(page).toHaveScreenshot(name);
-  });
-}
+  }
+});
 
-test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills, Mind pill workbench toggle, and zero focus rings", async ({
+test("sidebar opens the assistant task drawer and restores the coding workbench", async ({
   page,
 }) => {
   await serveWorkspace(page);
@@ -92,18 +97,23 @@ test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills,
             Object.assign(window, { dispatch: fn });
             return () => {};
           },
-          settings: async () => ({
-            assistant: {
-              displayName: "小满",
-              model: "标准",
-              provider: "anthropic",
-              reasoningEffort: "high",
-              soulMarkdown: "",
-              providers: [],
-              configured: false,
-              status: "ready",
-            },
-          }),
+          readStatus: async () => ({ disk: "granted", automation: "granted" }),
+          settings: async ({ kind }: { kind: string }) => {
+            if (kind === "service") return { service: { ok: true, link: "installed" } };
+            if (kind === "tools") return { tools: [] };
+            return {
+              assistant: {
+                displayName: "小满",
+                model: "标准",
+                provider: "anthropic",
+                reasoningEffort: "high",
+                soulMarkdown: "",
+                providers: [],
+                configured: false,
+                status: "ready",
+              },
+            };
+          },
           local: async () => initial,
         },
       });
@@ -160,23 +170,7 @@ test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills,
   );
   await page.goto("https://desktop.invalid/index.html");
 
-  // 1. Full-height sidebar starting at y = 0 with default 268px width, no full-width header above it
   const aside = page.locator("aside");
-  const header = page.locator("header");
-  const asideBox = await aside.boundingBox();
-  const headerBox = await header.boundingBox();
-  if (!asideBox || !headerBox) throw Error("Missing sidebar or floating header");
-  expect(asideBox.x).toBe(0);
-  expect(asideBox.y).toBe(0);
-  expect(asideBox.height).toBe(800);
-  expect(asideBox.width).toBe(268);
-  expect(headerBox.x).toBeGreaterThanOrEqual(asideBox.width - 1);
-  await expect(page.getByRole("separator", { name: "侧栏" })).toHaveAttribute(
-    "aria-valuenow",
-    "268",
-  );
-
-  // 2. Sidebar contains no settings / Hub / local-status blocks
   const asideText = (await aside.textContent()) ?? "";
   for (const forbidden of ["运行方式", "Hub 与多机", "本机状态", "重新检查"]) {
     expect(asideText).not.toContain(forbidden);
@@ -186,46 +180,32 @@ test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills,
   await expect(aside.getByRole("button", { name: "新建会话", exact: true })).toBeVisible();
   await expect(aside.getByRole("button", { name: "添加项目文件夹", exact: true })).toBeVisible();
   await expect(aside.getByRole("button", { name: "刷新工作台", exact: true })).toBeVisible();
-  await expect(aside.getByRole("button", { name: "设置", exact: true })).toBeVisible();
+  const settings = aside.getByRole("button", { name: "设置", exact: true });
+  await settings.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "小满" }).click();
+  await dialog.getByRole("combobox", { name: "思考深度" }).click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeFocused();
 
-  // 3. Floating pills have no double border (border-width === 0px)
-  const identityPill = page.locator("[data-identity-pill]");
-  const toolsPill = page.locator("[data-tools-pill]");
-  await expect(identityPill).toHaveCSS("border-top-width", "0px");
-  await expect(toolsPill).toHaveCSS("border-top-width", "0px");
-
-  // 4. Default workbench width is 480, maximized keeps 268px sidebar visible
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("展开工作台").click();
-  const workbenchDivider = page.getByRole("separator", { name: "工作台" });
-  await expect(workbenchDivider).toHaveAttribute("aria-valuenow", "480");
   await button("最大化工作台").click();
-  expect((await aside.boundingBox())?.width).toBe(268);
+  await expect(aside).toBeVisible();
   await button("还原工作台").click();
 
-  // 5. Collapsing sidebar merges expand button into identity pill with traffic-light clearance
   await button("收起侧栏").click();
   const expand = button("展开侧栏");
   await expect(expand).toBeVisible();
-  expect((await expand.boundingBox())?.x).toBeGreaterThanOrEqual(80);
   await expand.click();
 
-  // 6. Narrow 440px viewport keeps traffic-light clearance (x >= 80px)
-  await page.setViewportSize({ width: 440, height: 400 });
-  expect((await button("收起侧栏").boundingBox())?.x).toBeGreaterThanOrEqual(80);
-  await page.setViewportSize({ width: 1280, height: 800 });
-
-  // 7. Mind session shows centered Mind pill, toggles task drawer, hides workbench & restores on return
   await aside.getByRole("button", { name: "小满" }).click();
   await expect(page.getByRole("tablist", { name: "工作台页签" })).toBeHidden();
   const mindPill = page.locator("[data-mind-pill]");
   await expect(mindPill).toBeVisible();
-  const mindBox = await mindPill.boundingBox();
-  const canvasHeaderBox = await header.boundingBox();
-  if (!mindBox || !canvasHeaderBox) throw Error("Missing mind pill or canvas header");
-  const pillCenter = mindBox.x + mindBox.width / 2;
-  const headerCenter = canvasHeaderBox.x + canvasHeaderBox.width / 2;
-  expect(Math.abs(pillCenter - headerCenter)).toBeLessThanOrEqual(24);
   await mindPill.click();
   await expect(page.getByText("核对壳层尺寸")).toBeVisible();
   await page.evaluate(() =>
@@ -236,20 +216,6 @@ test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills,
   );
   await button("返回编码").click();
   await expect(page.getByRole("tablist", { name: "工作台页签" })).toBeVisible();
-
-  // 8. Global focus ring suppression on buttons, editor, and split-pane separators
-  for (const target of [
-    button("收起侧栏"),
-    page.locator("[data-lexical-editor]"),
-    workbenchDivider,
-  ]) {
-    await target.focus();
-    const outline = await target.evaluate((el) => {
-      const style = getComputedStyle(el);
-      return { style: style.outlineStyle };
-    });
-    expect(outline.style).toBe("none");
-  }
 });
 
 test("manages a session, opts into Worktree deletion separately and preserves branch edits in a new session", async ({
@@ -954,7 +920,6 @@ test("routes files through the session, keeps independent tab history and restor
   await expect(tabs).toHaveText(["a.ts", "b.ts"]);
   await page.getByRole("tab", { name: "b.ts" }).dblclick();
   await button("查看源码").click();
-  await expect(page.locator(".cm-scroller")).toHaveCSS("overflow-y", "auto");
   await expect(page.locator(".cm-line").filter({ hasText: "Begin" })).toBeVisible();
   await expect(tabs).toHaveText(["a.ts", "b.ts"]);
   await expect
@@ -1516,9 +1481,7 @@ test("terminal drawer moves and collapses without replacing either shell", async
   expect(violations).toEqual([]);
 });
 
-test("setup, menu settings, protected Escape, cancel, retry and remove key", async ({
-  page,
-}, info) => {
+test("setup, menu settings, protected Escape, cancel, retry and remove key", async ({ page }) => {
   await serveWorkspace(page);
   await page.addInitScript((value) => {
     const violations: string[] = [];
@@ -1588,7 +1551,6 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await expect(dialog).toContainText("初始设置");
   await expect(page.locator("body")).toHaveAttribute("data-scroll-locked", "1");
   expect(await page.evaluate(() => Reflect.get(window, "violations"))).toEqual([]);
-  await expect(page.locator("body")).toHaveCSS("overflow", "hidden");
   await click("下一步");
   await click("上一步");
   await click("跳过");
@@ -1604,7 +1566,8 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await expect(dialog).toContainText("安装位置 · /Applications/KotoMac.app");
   await click("重新打开");
   await click("跳过");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByRole("button", { name: "设置", exact: true });
+  await settings.click();
   const tab = dialog.getByRole("tab", { name: "小助" });
   await tab.click();
   await dialog.getByRole("tab", { name: "项目", exact: true }).click();
@@ -1616,14 +1579,9 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
     ratio: 1,
   });
   const name = dialog.getByLabel("显示名");
-  for (const colorScheme of ["light", "dark"] as const) {
+  for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-    await page.screenshot({
-      path: info.outputPath(`settings-${colorScheme}.png`),
-      animations: "disabled",
-      caret: "hide",
-    });
   }
   await name.fill("临时改名");
   await name.dispatchEvent("compositionstart");

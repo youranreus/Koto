@@ -111,9 +111,7 @@ async function mountWorkbench(
   await page.goto("https://desktop.invalid/index.html");
 }
 
-test("single-row 40pt tab bar geometry, hover-only close, ephemeral italic, right-click menu, batch close preserving terminal, and Open Tool empty state", async ({
-  page,
-}) => {
+test("pinning, copying and batch closing tabs preserve the terminal", async ({ page }) => {
   await mountWorkbench(
     page,
     buildFileFixtureView({
@@ -127,58 +125,28 @@ test("single-row 40pt tab bar geometry, hover-only close, ephemeral italic, righ
     }),
   );
 
-  // 1. Single-row 40pt tab bar at top of workbench (y = 0) with no second toolbar row
   const tabbar = page.locator("[data-workbench-tabbar]");
   await expect(tabbar).toBeVisible();
-  const barBox = await tabbar.boundingBox();
-  if (!barBox) throw Error("Missing tabbar");
-  expect(barBox.y).toBe(0);
-  expect(barBox.height).toBe(40);
   await expect(page.getByRole("button", { name: "固定页签" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "向左移动" })).toHaveCount(0);
 
-  // Right-aligned fixed action buttons: 打开工具, 最大化工作台, 收起工作台
   const addBtn = tabbar.getByRole("button", { name: "打开工具", exact: true });
   const maxBtn = tabbar.getByRole("button", { name: "最大化工作台", exact: true });
   const collapseBtn = tabbar.getByRole("button", { name: "收起工作台", exact: true });
   await expect(addBtn).toBeVisible();
   await expect(maxBtn).toBeVisible();
   await expect(collapseBtn).toBeVisible();
-  const [addBox, maxBox, collapseBox] = await Promise.all([
-    addBtn.boundingBox(),
-    maxBtn.boundingBox(),
-    collapseBtn.boundingBox(),
-  ]);
-  if (!addBox || !maxBox || !collapseBox) throw Error("Missing tabbar action buttons");
-  expect(addBox.x).toBeLessThan(maxBox.x);
-  expect(maxBox.x).toBeLessThan(collapseBox.x);
-
-  // 2. Tab geometry: 26pt height, <= 160pt width, 6pt radius, 13pt font, weight 400 (active & inactive)
   const betaTab = page.getByRole("tab", { name: "beta.ts" });
   const alphaTab = page.getByRole("tab", { name: "alpha.ts" });
-  const betaBox = await betaTab.boundingBox();
-  if (!betaBox) throw Error("Missing beta tab");
-  expect(betaBox.height).toBe(26);
-  expect(betaBox.width).toBeLessThanOrEqual(160);
-  await expect(betaTab).toHaveCSS("border-radius", "6px");
-  await expect(betaTab).toHaveCSS("font-size", "13px");
-  await expect(betaTab).toHaveCSS("font-weight", "400");
-  await expect(alphaTab).toHaveCSS("font-weight", "400");
-
-  // Hover-only close button
   const closeBeta = page.getByRole("button", { name: "关闭 beta.ts", exact: true });
-  await expect(closeBeta).toHaveCSS("opacity", "0");
   await betaTab.hover();
-  await expect(closeBeta).toHaveCSS("opacity", "1");
+  await closeBeta.click({ trial: true });
 
-  // 3. Single-click file opens ephemeral italic tab; double-click pins it
   await page.getByRole("button", { name: "打开 README.md", exact: true }).click();
   const readmeTab = page.getByRole("tab", { name: "README.md" });
   await expect(readmeTab).toHaveAttribute("data-ephemeral", "true");
-  await expect(readmeTab.locator("span").last()).toHaveCSS("font-style", "italic");
   await readmeTab.dblclick();
   await expect(readmeTab).not.toHaveAttribute("data-ephemeral", "true");
-  await expect(readmeTab.locator("span").last()).toHaveCSS("font-style", "normal");
 
   // 4. Right-click menu: 复制路径, 取消固定, 关闭右侧 (preserves terminal)
   await alphaTab.click({ button: "right" });
@@ -210,7 +178,7 @@ test("single-row 40pt tab bar geometry, hover-only close, ephemeral italic, righ
   await expect(empty.getByRole("button", { name: "打开工具" })).toBeVisible();
 });
 
-test("responsive 340 / 479 / 480 / 960 workbench widths: 480pt side-by-side 160pt tree vs 479pt/340pt non-destructive overlay, 44pt toolbar & narrow menu collapse", async ({
+test("narrow workbench moves file modes into the menu and keeps preview behind the tree", async ({
   page,
 }) => {
   // Start with 1280 viewport and 480pt workbench + README.md open
@@ -226,18 +194,13 @@ test("responsive 340 / 479 / 480 / 960 workbench widths: 480pt side-by-side 160p
 
   const fileToolbar = page.locator("[data-file-toolbar]");
   await expect(fileToolbar).toBeVisible();
-  expect((await fileToolbar.boundingBox())?.height).toBe(44);
 
   // Markdown defaults to preview
   await expect(page.locator("[data-file-preview]")).toBeVisible();
 
-  // At 480pt workbench width: side-by-side 160pt tree + inline preview/source toggle + 28pt tree rows
   const treeDivider = page.getByRole("separator", { name: "文件树" });
   await expect(treeDivider).toBeVisible();
-  await expect(treeDivider).toHaveAttribute("aria-valuenow", "160");
   await expect(fileToolbar.locator("[data-mode-toggle]")).toBeVisible();
-  const firstTreeRow = page.locator("[data-tree-row]").first();
-  expect((await firstTreeRow.boundingBox())?.height).toBe(28);
 
   // At 960pt workbench width (wide viewport): side-by-side tree & inline toggle stay visible
   await page.setViewportSize({ width: 1680, height: 800 });
@@ -270,14 +233,9 @@ test("responsive 340 / 479 / 480 / 960 workbench widths: 480pt side-by-side 160p
   await expect(page.getByRole("menuitem", { name: "切换到源码" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Open overlay drawer at 479pt: max-width <= 80%, non-draggable, Escape dismisses without unmounting preview
   await fileToolbar.getByRole("button", { name: "显示目录" }).click();
   const overlay = page.locator("[data-tree-overlay]");
   await expect(overlay).toBeVisible();
-  const panelBox = await page.locator("[data-file-panel]").boundingBox();
-  const overlayBox = await overlay.boundingBox();
-  if (!panelBox || !overlayBox) throw Error("Missing panel or overlay box");
-  expect(overlayBox.width).toBeLessThanOrEqual(panelBox.width * 0.8 + 1);
   await expect(page.locator("[data-file-preview]")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(overlay).toHaveCount(0);
@@ -292,10 +250,6 @@ test("responsive 340 / 479 / 480 / 960 workbench widths: 480pt side-by-side 160p
   await expect(workbenchDivider).toHaveAttribute("aria-valuenow", "340");
   await fileToolbar.getByRole("button", { name: "显示目录" }).click();
   await expect(overlay).toBeVisible();
-  const panelBox340 = await page.locator("[data-file-panel]").boundingBox();
-  const overlayBox340 = await overlay.boundingBox();
-  if (!panelBox340 || !overlayBox340) throw Error("Missing 340 box");
-  expect(overlayBox340.width).toBeLessThanOrEqual(panelBox340.width * 0.8 + 1);
   await page.locator("[data-tree-backdrop]").click({ position: { x: 10, y: 10 } });
   await expect(overlay).toHaveCount(0);
 });

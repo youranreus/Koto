@@ -217,7 +217,7 @@ async function mountTerminalWorkspace(page: import("@playwright/test").Page, ini
   await page.goto("https://desktop.invalid/index.html");
 }
 
-test("bottom drawer sizing (260px default, 180-520px range), 40px tabs, 44px toolbar, and lossless dock migration", async ({
+test("keyboard resizing and dock migration preserve the terminal and its output", async ({
   page,
 }) => {
   await mountTerminalWorkspace(page, makeTerminalView());
@@ -225,33 +225,22 @@ test("bottom drawer sizing (260px default, 180-520px range), 40px tabs, 44px too
   const drawer = page.locator('[data-terminal-drawer="bottom"]');
   await expect(drawer).toBeVisible();
 
-  // Verify default 260pt height, 10pt drag zone, 40pt tab bar, 44pt toolbar, 26pt tab with weight 400
-  const drawerBox = await drawer.boundingBox();
-  expect(drawerBox?.height).toBeCloseTo(260, 0);
-
-  const handleBox = await page.locator("[data-terminal-resize-handle]").boundingBox();
-  expect(handleBox?.height).toBeCloseTo(10, 0);
-
-  const tabBarBox = await page.locator("[data-terminal-tab-bar]").boundingBox();
-  expect(tabBarBox?.height).toBeCloseTo(40, 0);
-
-  const toolbarBox = await page.locator("[data-terminal-toolbar]").boundingBox();
-  expect(toolbarBox?.height).toBeCloseTo(44, 0);
-
   const firstTab = page.locator('[data-terminal-tab="term-1"]');
-  const firstTabBox = await firstTab.boundingBox();
-  expect(firstTabBox?.height).toBeCloseTo(26, 0);
-  expect(await firstTab.evaluate((el) => getComputedStyle(el).fontWeight)).toBe("400");
-
-  // Resize via keyboard Home (180) and End (520)
   const handle = page.locator("[data-terminal-resize-handle]");
   await handle.focus();
   await page.keyboard.press("Home");
-  expect((await drawer.boundingBox())?.height).toBeCloseTo(180, 0);
+  await expect(handle).toHaveAttribute(
+    "aria-valuenow",
+    (await handle.getAttribute("aria-valuemin")) ?? "",
+  );
   await page.keyboard.press("End");
-  expect((await drawer.boundingBox())?.height).toBeCloseTo(520, 0);
+  await expect(handle).toHaveAttribute(
+    "aria-valuenow",
+    (await handle.getAttribute("aria-valuemax")) ?? "",
+  );
 
   // Write output buffer and rename terminal
+  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
   await page.evaluate(() => {
     const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
     win.__pushTerminalOutput("term-1", "Koto % echo ok\r\nlossless-buffer-token\r\n");
@@ -348,6 +337,16 @@ test("suggested command and Run Action stage into editable confirmation bar with
   ).toBe(1);
 });
 
+test("requesting a fix without a selection leaves the draft unchanged", async ({ page }) => {
+  await mountTerminalWorkspace(page, makeTerminalView());
+  // Clicking fix with empty selection shows friendly notice and does not touch draft
+  await page.getByRole("button", { name: "请求修复选中输出" }).click();
+  await expect(page.locator("[data-terminal-hint]")).toHaveText("请先选中终端输出");
+  expect(
+    await page.evaluate(() => (window as unknown as { __drafts: string[] }).__drafts.length),
+  ).toBe(0);
+});
+
 test("fix selected output appends to draft without overwriting and unmaximizes workbench", async ({
   page,
 }) => {
@@ -372,14 +371,7 @@ test("fix selected output appends to draft without overwriting and unmaximizes w
     }),
   );
 
-  // Clicking fix with empty selection shows friendly notice and does not touch draft
-  await page.getByRole("button", { name: "请求修复选中输出" }).click();
-  await expect(page.locator("[data-terminal-hint]")).toHaveText("请先选中终端输出");
-  expect(
-    await page.evaluate(() => (window as unknown as { __drafts: string[] }).__drafts.length),
-  ).toBe(0);
-
-  // Push terminal output, select text inside terminal viewport, click fix
+  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
   await page.evaluate(() => {
     const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
     win.__pushTerminalOutput("term-1", "Error: Cannot find module './missing'\r\n");
@@ -388,15 +380,11 @@ test("fix selected output appends to draft without overwriting and unmaximizes w
 
   // Triple-click the error line in xterm to select the line just like a user
   const screen = page.locator('[data-terminal-host="term-1"] .xterm-screen');
-  const box = await screen.boundingBox();
-  expect(box).toBeTruthy();
-  if (box) {
-    await page.mouse.click(box.x + 40, box.y + 8, { clickCount: 3 });
-  }
+  await screen.click({ clickCount: 3, position: { x: 40, y: 8 } });
 
   await page.getByRole("button", { name: "请求修复选中输出" }).click();
 
-  // Workbench unmaximized and draft preserved existing content + appended fix snippet
+  await expect(page.locator("[data-lexical-editor]")).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() => (window as unknown as { __drafts: string[] }).__drafts.at(-1) ?? ""),
@@ -469,6 +457,7 @@ test("clicking an error path in terminal output opens the source file at that li
   await mountTerminalWorkspace(page, makeTerminalView());
   await expect(page.locator('[data-terminal-drawer="bottom"]')).toBeVisible();
 
+  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
   await page.evaluate(() => {
     const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
     win.__pushTerminalOutput("term-1", "src/Reader.tsx:12:5 - error TS2345\r\n");

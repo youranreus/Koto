@@ -4,7 +4,7 @@
 
 ## 分栏与页签复测
 
-运行 `pnpm --filter @koto/desktop test:browser`。浏览器使用本地构建的 app.js 与 app.css、生产资源响应头和受控的客户端快照，拦截全部网络。样本会话位于另一工作目录，项目为 /workspace/koto，会话为 /workspace/worktrees/sidebar。默认 1280 × 800、zh-CN、1 倍、减少动态效果。浅深两轮均通过，候选图在 apps/desktop/test-results 下。用户确认后方可保存参考图，以 KOTO_COMPARE_VISUAL=1 比对。
+运行 `pnpm --filter @koto/desktop test:browser`。浏览器使用本地构建的 app.js 与 app.css、生产资源响应头和受控的客户端快照，拦截全部网络。样本会话位于另一工作目录，项目为 /workspace/koto，会话为 /workspace/worktrees/sidebar。默认 1280 × 800、zh-CN、1 倍、减少动态效果。[M0](electron-m0.md) 起只在失败时保留诊断截图，下文截图数据为当时的验收记录。
 
 | 入口及操作 | 新端预期与实测 |
 | --- | --- |

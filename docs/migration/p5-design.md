@@ -45,6 +45,6 @@ pnpm --filter @koto/design test:browser --repeat-each=3
 | Controls 聚焦复制按钮、切换开关、选择、切换页签、右键菜单 | 提示不抢焦点，控件状态更新，菜单可见，同图标遮罩 ID 不重复 |
 | 系统浅深色及减少动态效果，截图 Layout、Controls、Layers | 主题跟随、无浮层动画与按钮过渡，每种截图三轮 SHA-256 一致 |
 
-截图固定 1024 × 768、1 倍、zh-CN，生成于 `packages/design/test-results`。首版仅为候选图。用户确认后才能将对应图存为 Playwright 参考图。设置 `KOTO_COMPARE_VISUAL=1` 可开启比对，缺图或差异均报错，默认不自动更新参考图。真实中文输入法、系统文件面板、触控板操作和四个完整业务场景需另验。
+[M0](electron-m0.md) 起只在失败时保留诊断截图，下文截图数据为当时的验收记录。真实中文输入法、系统文件面板、触控板操作和四个完整业务场景需另验。
 
 重建令牌和离线 Diff 后检查 Apple 产物无差异，KotoDesign 的 131 项 Swift 测试通过。单独在副本运行 `pnpm icons:sync` 发现本机外部 Kubai 数据中 lock、shield-lock、two-factor 的动画字段与冻结资源不同。静态 SVG 和 Swift 枚举一致，已保留 Git 中原始压缩资源，本次无 iOS 变更。

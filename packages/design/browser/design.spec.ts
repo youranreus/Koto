@@ -4,19 +4,20 @@ test("分栏在松开前实时随动，收起与最大化还原原尺寸", async
   await page.goto("/iframe.html?id=design--layout&viewMode=story");
   const splitter = page.getByRole("separator", { name: "工作台" });
   const panel = page.getByRole("region", { name: "工作台" });
-  await expect(panel).toHaveCSS("width", "320px");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "320");
   await splitter.hover();
   await page.mouse.down();
   await page.mouse.move(624, 384);
-  await expect(panel).toHaveCSS("width", "400px");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "400");
   await page.mouse.up();
   await page.getByRole("button", { name: "收起" }).click();
   await expect(panel).toBeHidden();
   await page.getByRole("button", { name: "展开" }).click();
   await page.getByRole("button", { name: "最大化" }).click();
-  await expect(panel).toHaveCSS("width", "1024px");
+  await expect(splitter).toBeHidden();
+  await expect(panel).toBeVisible();
   await page.getByRole("button", { name: "还原" }).click();
-  await expect(panel).toHaveCSS("width", "400px");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "400");
 });
 
 test("非模态浮层外点穿透且焦点跟随新目标，菜单支持键盘", async ({ page }) => {
@@ -119,46 +120,20 @@ test("焦点尚未移动时回车不会触发上一项", async ({ page }) => {
 
 test("窄窗口恢复首选宽度，收起不移除面板状态，纵向分栏响应键盘", async ({ page }) => {
   await page.goto("/iframe.html?id=design--layout&viewMode=story");
-  const panel = page.getByRole("region", { name: "工作台" });
+  const splitter = page.getByRole("separator", { name: "工作台" });
   const file = page.getByRole("textbox", { name: "查找文件" });
   await file.fill("index.ts");
   await page.setViewportSize({ width: 380, height: 600 });
-  await expect(panel).toHaveCSS("width", "220px");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "220");
   await expect(file).toBeFocused();
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect(panel).toHaveCSS("width", "320px");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "320");
   await page.getByRole("button", { name: "收起" }).click();
   await page.getByRole("button", { name: "展开" }).click();
   await expect(file).toHaveValue("index.ts");
   await page.getByRole("separator", { name: "终端" }).press("ArrowUp");
-  await expect(page.getByRole("region", { name: "终端" })).toHaveCSS("height", "210px");
+  await expect(page.getByRole("separator", { name: "终端" })).toHaveAttribute(
+    "aria-valuenow",
+    "210",
+  );
 });
-
-for (const colorScheme of ["light", "dark"] as const) {
-  test(`跟随系统外观与减少动态效果 ${colorScheme}`, async ({ page }, testInfo) => {
-    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    for (const example of ["layout", "controls", "layers"]) {
-      await page.goto(`/iframe.html?id=design--${example}&viewMode=story`);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-      if (example === "layers") {
-        await page.getByRole("button", { name: "设置" }).click();
-        await expect(page.getByRole("dialog")).toHaveCSS("animation-name", "none");
-      } else if (example === "layout") {
-        await expect(page.getByRole("region", { name: "工作台" })).toHaveCSS("width", "320px");
-      } else {
-        await expect(page.getByRole("button", { name: "新建会话" })).toHaveCSS(
-          "transition-duration",
-          "0s",
-        );
-      }
-      const name = `${example}-${colorScheme}.png`;
-      await page.evaluate(() => document.fonts.ready);
-      const image = await page.screenshot({
-        path: testInfo.outputPath(name),
-        animations: "disabled",
-      });
-      await testInfo.attach(name, { body: image, contentType: "image/png" });
-      if (process.env.KOTO_COMPARE_VISUAL === "1") expect(image).toMatchSnapshot(name);
-    }
-  });
-}

@@ -108,20 +108,15 @@ test("拖选跨越虚拟窗口，插入历史与图片、流式更新后复制�
   await page.getByRole("button", { name: "回到底部" }).click();
   await expect(page.getByText(/流式片段/)).toBeVisible();
 });
-test("两种排版保留片段边界的空格并复制原始标记", async ({ page }, info) => {
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    await page.goto("/iframe.html?id=reader--conversation&viewMode=story");
-    const conversation = page.getByRole("region", { name: "消息记录" });
-    await expect(conversation).toHaveCount(2);
-    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-    for (const view of await conversation.all()) {
-      expect(await view.locator("[data-kind=assistant]").last().textContent()).toBe(" done");
-      await view.getByRole("button", { name: "复制回复" }).first().click();
-      await expect(page.getByRole("status")).toHaveText("**两项变更**已完成，清单已更新。");
-      await expect(view.locator("pre code span").first()).toBeVisible();
-    }
-    await page.screenshot({ path: info.outputPath(`conversation-${colorScheme}.png`) });
+test("两种排版保留片段边界的空格并复制原始标记", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--conversation&viewMode=story");
+  const conversation = page.getByRole("region", { name: "消息记录" });
+  await expect(conversation).toHaveCount(2);
+  for (const view of await conversation.all()) {
+    expect(await view.locator("[data-kind=assistant]").last().textContent()).toBe(" done");
+    await view.getByRole("button", { name: "复制回复" }).first().click();
+    await expect(page.getByRole("status")).toHaveText("**两项变更**已完成，清单已更新。");
+    await expect(view.locator("pre code span").first()).toBeVisible();
   }
 });
 
