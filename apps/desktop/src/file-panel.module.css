@@ -6,6 +6,16 @@
   height: 100%;
   overflow: hidden;
   font-size: var(--koto-font-size-sm);
+  background: var(--koto-bg-workbench);
+}
+.body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 .reader {
   height: 100%;
@@ -13,19 +23,64 @@
   min-height: 0;
   min-width: 0;
 }
-.bar,
-.row {
+.toolbar {
+  box-sizing: border-box;
+  height: var(--koto-workbench-toolbar-height);
+  min-height: var(--koto-workbench-toolbar-height);
+  max-height: var(--koto-workbench-toolbar-height);
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--koto-spacing-xxs);
+  padding: 0 var(--koto-spacing-sm);
+  border-bottom: var(--koto-hairline-width) solid var(--koto-border-tertiary);
+  background: var(--koto-bg-workbench);
+  flex: none;
+  min-width: 0;
+}
+.toolbarButton {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+  border-radius: var(--koto-radius-md);
+}
+.toolbarButton[aria-pressed="true"] {
+  background: var(--koto-bg-workbench-selected);
+  color: var(--koto-text-primary);
+}
+.modeToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-bg-pane);
+  flex: none;
+}
+.modeButton {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 var(--koto-spacing-xs);
+  border-radius: var(--koto-radius-md);
+  font-size: var(--koto-font-size-xs);
+  font-weight: 400;
+}
+.modeButton[aria-pressed="true"] {
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  box-shadow: 0 1px 2px var(--koto-elevation-inline-key);
+}
+.searchBar {
   display: flex;
   align-items: center;
   gap: var(--koto-spacing-xs);
+  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
+  border-bottom: var(--koto-hairline-width) solid var(--koto-border-tertiary);
   min-width: 0;
+  flex: none;
 }
-.bar {
-  flex-wrap: wrap;
-  padding-block: var(--koto-spacing-xs);
-  border-bottom: 1px solid var(--koto-border-tertiary);
-}
-.bar input {
+.searchBar input {
   min-width: 0;
   flex: 1;
 }
@@ -33,18 +88,31 @@
   overflow: auto;
   min-height: 0;
   flex: 1;
+  padding: var(--koto-spacing-xxs) 0;
+  font-size: var(--koto-workbench-tree-font-size);
 }
 .tree ul {
-  padding-inline-start: var(--koto-spacing-lg);
+  padding-inline-start: var(--koto-spacing-md);
   margin: 0;
   list-style: none;
 }
 .tree > ul {
   padding: 0;
 }
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  min-width: 0;
+  height: var(--koto-workbench-tree-row-height);
+  min-height: var(--koto-workbench-tree-row-height);
+  padding: 0 var(--koto-spacing-xs);
+  border-radius: var(--koto-radius-md);
+  margin: 0 var(--koto-spacing-xxs);
+}
 .row:has([aria-current="true"]),
 .row:hover {
-  background: var(--koto-bg-pane);
+  background: var(--koto-bg-workbench-hover);
 }
 .label,
 .path {
@@ -55,21 +123,73 @@
   text-align: left;
   flex: 1;
 }
+.path {
+  font-size: var(--koto-font-size-sm);
+  font-weight: 400;
+  color: var(--koto-text-primary);
+  padding: 0 var(--koto-spacing-xxs);
+}
 .label {
   display: flex;
+  align-items: center;
   justify-content: flex-start;
   gap: var(--koto-spacing-xs);
+  height: var(--koto-workbench-tree-row-height);
+  min-height: var(--koto-workbench-tree-row-height);
+  padding: 0 var(--koto-spacing-xxs);
+  font-size: var(--koto-workbench-tree-font-size);
+  font-weight: 400;
 }
 .label span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rowQuote {
+  opacity: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex: none;
+  border-radius: var(--koto-radius-sm);
+  transition: opacity 120ms ease-out;
+}
+.row:hover .rowQuote,
+.row:focus-within .rowQuote {
+  opacity: 1;
+}
 .match {
   display: block;
   color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
   font-variant-numeric: tabular-nums;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding-left: var(--koto-spacing-lg);
+}
+.overlayBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--koto-bg-scrim);
+  cursor: default;
+}
+.overlayDrawer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 5;
+  width: min(260px, 80%);
+  max-width: 80%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--koto-bg-workbench);
+  border-inline-start: var(--koto-hairline-width) solid var(--koto-border-tertiary);
+  box-shadow: -8px 0 24px var(--koto-elevation-popover-ambient);
 }

@@ -28,12 +28,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect((await button("展开工作台").boundingBox())?.x).toBeLessThan(410);
     await page.setViewportSize({ width: 1280, height: 800 });
     await button("展开工作台").click();
-    await button("固定页签").click();
-    await button("打开项目信息").click({ modifiers: ["Meta"] });
-    await button("向左移动").click();
+    await button("打开工具").first().click();
+    await page.getByRole("menuitem", { name: "会话信息" }).click();
+    await button("打开工具").first().click();
+    await page.getByRole("menuitem", { name: "项目信息" }).click();
+    await page.getByRole("tab", { name: "项目" }).press("Alt+ArrowLeft");
     await expect(page.getByRole("tab")).toHaveText(["项目", "会话"]);
     const input = page.locator("[data-lexical-editor]");
+    await input.click();
     await input.fill("尚未发送");
+    await expect(input).toBeFocused();
     const divider = page.getByRole("separator", { name: "工作台" });
     const box = await divider.boundingBox();
     if (!box) throw Error("No divider");
@@ -54,7 +58,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await sidebar.click();
     await button("展开侧栏").click();
     await expect(sidebar).toBeVisible();
-    await button("收起工作台").click();
+    await button("收起工作台").first().click();
     await expect(input).toHaveText("尚未发送");
     await button("展开工作台").click();
     const infoButton = button("项目与会话信息");
@@ -350,10 +354,10 @@ test("manages a session, opts into Worktree deletion separately and preserves br
   ).toBeVisible();
   await button("新建会话").click();
   await page.getByRole("button", { name: /Koto ·/ }).click();
-  await page.getByText("Codex", { exact: true }).click();
-  await page.getByText("标准", { exact: true }).click();
-  await page.getByRole("combobox", { name: "思考深度" }).click();
-  await page.getByRole("option", { name: "高" }).click();
+  await page.getByRole("button", { name: "模型与思考深度", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Codex" }).hover();
+  await page.getByRole("menuitemradio", { name: "标准" }).hover();
+  await page.getByRole("menuitemradio", { name: "高" }).click();
   await page.getByText("新建 Worktree", { exact: true }).click();
   await page.getByLabel("分支名").fill("feature/x");
   await page.getByLabel("首条消息").fill("第一条");
@@ -410,11 +414,12 @@ test("strategy saves leave other choices and send available", async ({ page }) =
   await expect(page.getByRole("option").locator("svg").first()).toBeVisible();
   await expect(page.getByRole("option").filter({ has: page.locator("svg") })).toHaveCount(4);
   await page.getByRole("option", { name: "自动执行" }).click();
-  const levels = page.getByRole("combobox", { name: "思考深度" });
-  await expect(levels).toBeEnabled();
-  await levels.click();
-  await expect(page.getByRole("option", { name: "其他档位" })).toBeVisible();
-  await page.getByRole("option", { name: "高" }).click();
+  const cascade = page.getByRole("button", { name: "模型与思考深度", exact: true });
+  await expect(cascade).toBeEnabled();
+  await cascade.click();
+  await page.getByRole("menuitemradio", { name: "标准" }).hover();
+  await expect(page.getByRole("menuitemradio", { name: "其他档位" })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "高" }).click();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { actions: string[] }).actions.slice(-3)))
@@ -927,33 +932,31 @@ test("routes files through the session, keeps independent tab history and restor
   await search.fill("Change");
   await expect(page.getByText("仅显示部分结果，请缩小搜索范围。")).toBeVisible();
   await button("打开 src/a.ts").click({ modifiers: ["Meta"] });
-  await expect(button("Finder")).toHaveCount(0);
+  await button("更多操作").click();
+  await expect(page.getByRole("menuitem", { name: "在 Finder 中显示" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect
     .poll(() => page.locator(".cm-scroller").evaluate((el) => el.scrollLeft))
     .toBeGreaterThan(200000);
-  await button("浏览文件").click();
   await button("清除").click();
   await button("打开 b.ts").click();
   const tabs = page.getByRole("tab");
-  await expect(tabs).toHaveText(["b.ts"]);
-  await button("后退").click();
-  await expect(tabs).toHaveText(["a.ts"]);
-  await button("前进").click();
-  await expect(tabs).toHaveText(["b.ts"]);
+  await expect(tabs).toHaveText(["a.ts", "b.ts"]);
+  await page.getByRole("tab", { name: "b.ts" }).dblclick();
   await button("查看源码").click();
   await expect(page.locator(".cm-scroller")).toHaveCSS("overflow-y", "auto");
   await expect(page.locator(".cm-line").filter({ hasText: "Begin" })).toBeVisible();
-  await expect(tabs).toHaveText(["b.ts", "a.ts"]);
-  await button("固定页签").click();
+  await expect(tabs).toHaveText(["a.ts", "b.ts"]);
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem("layout")))
     .toContain('"line":402');
-  await button("向左移动").click();
+  await page.getByRole("tab", { name: "b.ts" }).press("Alt+ArrowLeft");
+  await page.getByRole("tab", { name: "a.ts" }).click();
   await button("收起侧栏").click();
   await button("临时预览").click();
-  await expect(tabs).toHaveText(["a.ts", "b.ts", "c.ts"]);
+  await expect(tabs).toHaveText(["b.ts", "a.ts", "c.ts"]);
   await page.reload();
-  await expect(tabs).toHaveText(["a.ts", "b.ts"]);
+  await expect(tabs).toHaveText(["b.ts", "a.ts"]);
   await expect(page.getByRole("tab", { selected: true })).toHaveText("a.ts");
   await expect(button("展开侧栏")).toBeVisible();
   await expect(page.locator(".cm-line").filter({ hasText: "Begin" })).toBeVisible();
@@ -973,15 +976,11 @@ test("routes files through the session, keeps independent tab history and restor
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, "log")))
     .toContainEqual(expect.objectContaining({ path: "src/a.ts", revision: "rev1" }));
-  await expect(button("后退")).toBeDisabled();
-  await page.getByRole("tab", { name: "b.ts" }).click();
-  await button("后退").click();
-  await expect(tabs).toHaveText(["a.ts", "a.ts"]);
-  await button("前进").click();
-  await expect(tabs).toHaveText(["a.ts", "b.ts"]);
-  await button("打开项目信息").click({ modifiers: ["Meta"] });
+  await button("打开工具").first().click();
+  await page.getByRole("menuitem", { name: "项目信息" }).click();
   await page.getByRole("tab", { name: "a.ts" }).click();
-  await button("关闭全部文件").click();
+  await button("更多操作").click();
+  await page.getByRole("menuitem", { name: "关闭全部文件" }).click();
   await expect(tabs).toHaveText(["项目"]);
 });
 
@@ -1043,11 +1042,23 @@ test("repeated same-path links after 64 visits move to the new line and denied f
   await expect(page.getByText("row 1", { exact: true })).toBeInViewport();
   await button("阅读").click();
   await expect(page.getByText("row 511", { exact: true })).toBeInViewport();
-  await expect(button("Finder")).toBeEnabled();
+  await button("更多操作").click();
+  await expect(page.getByRole("menuitem", { name: "在 Finder 中显示" })).not.toHaveAttribute(
+    "data-disabled",
+    "",
+  );
+  await page.keyboard.press("Escape");
   await button("拒绝").click();
   await expect(button("重新打开")).toBeVisible();
-  await expect(button("Finder")).toBeDisabled();
-  await expect(button("用 VS Code 打开")).toBeDisabled();
+  await button("更多操作").click();
+  await expect(page.getByRole("menuitem", { name: "在 Finder 中显示" })).toHaveAttribute(
+    "data-disabled",
+    "",
+  );
+  await expect(page.getByRole("menuitem", { name: "用 VS Code 打开" })).toHaveAttribute(
+    "data-disabled",
+    "",
+  );
 });
 
 test("directory links select a distant row and report deletion on revisit", async ({ page }) => {
@@ -1111,8 +1122,9 @@ test("leaving a pending read cancels its ID and discards late handles", async ({
   await page.goto("https://desktop.invalid/index.html");
   await page.getByRole("button", { name: "阅读", exact: true }).click();
   await expect(page.getByText("正在打开文件…")).toBeVisible();
-  await page.getByRole("button", { name: "浏览文件", exact: true }).click();
-  await expect(page.getByText("空目录")).toBeVisible();
+  await page.getByRole("tab", { name: "long.ts" }).hover();
+  await page.getByRole("button", { name: "关闭 long.ts", exact: true }).click();
+  await expect(page.locator("[data-workbench-empty]")).toBeVisible();
   const calls = await page.evaluate(async () => {
     window.fetch = async () => {
       Reflect.get(window, "calls").push("fetch");
@@ -1895,7 +1907,6 @@ test("file and change trees restore both widths on live session switches and ign
   await button("浏览会话文件").click();
   await button("打开 src").click();
   await button("打开 src/a.ts").click({ modifiers: ["Meta"] });
-  await button("浏览文件").click();
   await divider("文件树").press("ArrowLeft");
   await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
   await button("变更审阅").click();
@@ -1924,7 +1935,6 @@ test("file and change trees restore both widths on live session switches and ign
   await expect(page.getByRole("tab", { name: "a.ts" })).toHaveCount(0);
   await button("浏览会话文件").click();
   await button("打开 src/b.ts").click({ modifiers: ["Meta"] });
-  await button("浏览文件").click();
   await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "160");
   await divider("文件树").press("ArrowRight");
   await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "150");
@@ -1961,7 +1971,7 @@ test("file and change trees restore both widths on live session switches and ign
   await page.getByRole("tab", { name: "a.ts" }).click();
   await expect(button("打开 src/a.ts")).toBeVisible();
   await expect(divider("文件树")).toHaveAttribute("aria-valuenow", "170");
-  await button("收起文件树").click();
+  await button("收起目录").click();
   await button("变更审阅").click();
   await expect(tree.locator("summary")).toBeVisible();
 });

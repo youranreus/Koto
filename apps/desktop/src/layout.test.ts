@@ -80,8 +80,9 @@ test("retains reading positions and revisions for pinned files but not previews,
     previewTop: 1200,
     lineByteOffset: 84005,
     visit: 65,
+    mode: "preview" as const,
   };
-  const tab = { id: "file:one", history: [item], index: 0 };
+  const tab = { id: "file:one", history: Array.from({ length: 100 }, () => item), index: 99 };
   const layout = {
     ...defaultLayout(),
     pinned: [tab.id, "terminal:1"],
@@ -93,7 +94,9 @@ test("retains reading positions and revisions for pinned files but not previews,
   expect(save(layout)).toMatchObject({ layout });
   for (const change of [
     { id: "preview" },
-    { index: 2 },
+    { index: 100 },
+    { history: Array.from({ length: 101 }, () => item), index: 100 },
+    { history: [{ ...item, mode: "invalid" }] },
     { history: [{ ...item, previewTop: -1 }] },
     { history: [{ ...item, lineByteOffset: 0.5 }] },
     { history: [{ ...item, path: "../outside" }] },

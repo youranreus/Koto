@@ -1,4 +1,4 @@
-import { Button, ComposerEditor, Select, Transcript, type TranscriptRow } from "@koto/design";
+import { Button, ComposerEditor, Icon, Select, Transcript, type TranscriptRow } from "@koto/design";
 import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
@@ -446,44 +446,75 @@ export function AssistantSurface({
           onSubmit={send}
         />
         {problem && <p role="alert">{problem}</p>}
-        <div className={styles.row}>
-          <Button size="sm" variant="quiet" onClick={() => act({ kind: "attachFile" })}>
-            选择文件
-          </Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-paste-attachment=""
-            onClick={() => act({ kind: "pasteAttachment" })}
-          >
-            粘贴附件
-          </Button>
-          <Select.Root
-            value=""
-            disabled={!options.length}
-            onValueChange={(uri) => act({ kind: "addReference", uri })}
-          >
-            <Select.Trigger aria-label="添加引用">
-              <Select.Value placeholder="添加引用" />
-              <Select.Icon />
-            </Select.Trigger>
-            <Select.Content>
-              {options.map((item) => (
-                <Select.Item key={item.uri} value={item.uri}>
-                  {item.title}
-                </Select.Item>
-              ))}
-            </Select.Content>
-          </Select.Root>
-          {running ? (
-            <Button disabled={disabled} onClick={() => act({ kind: "interrupt" })}>
-              停止{name}回复
+        <div className={styles.controls}>
+          <div className={styles.controlsLeft}>
+            <Button
+              size="sm"
+              variant="quiet"
+              className={styles.iconAction}
+              title="选择文件"
+              onClick={() => act({ kind: "attachFile" })}
+            >
+              <Icon name="paperclip" size="sm" />
+              <span className={styles.srOnly}>选择文件</span>
             </Button>
-          ) : (
-            <Button disabled={!sendable} variant="primary" onClick={send}>
-              发送给{name}
+            <Button
+              size="sm"
+              variant="quiet"
+              className={styles.iconAction}
+              title="粘贴附件"
+              data-paste-attachment=""
+              onClick={() => act({ kind: "pasteAttachment" })}
+            >
+              <Icon name="clipboard-paste" size="sm" />
+              <span className={styles.srOnly}>粘贴附件</span>
             </Button>
-          )}
+            <Select.Root
+              value=""
+              disabled={!options.length}
+              onValueChange={(uri) => act({ kind: "addReference", uri })}
+            >
+              <Select.Trigger aria-label="添加引用" className={styles.composerTrigger}>
+                <Icon name="at-sign" size="xs" />
+                <Select.Value placeholder="添加引用" />
+                <Select.Icon />
+              </Select.Trigger>
+              <Select.Content>
+                {options.map((item) => (
+                  <Select.Item key={item.uri} value={item.uri}>
+                    {item.title}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </div>
+          <div className={styles.controlsRight}>
+            {running ? (
+              <button
+                type="button"
+                className={styles.stopButton}
+                data-stop-button=""
+                title={`停止${name}回复`}
+                disabled={disabled}
+                onClick={() => act({ kind: "interrupt" })}
+              >
+                <Icon name="stop" size="xs" />
+                <span className={styles.srOnly}>停止{name}回复</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.sendButton}
+                data-send-button=""
+                title={`发送给${name}（Enter）`}
+                disabled={!sendable}
+                onClick={send}
+              >
+                <Icon name="arrow-up" size="sm" />
+                <span className={styles.srOnly}>发送给{name}</span>
+              </button>
+            )}
+          </div>
         </div>
       </section>
     </section>

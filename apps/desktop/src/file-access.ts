@@ -110,6 +110,7 @@ export interface FileLocation {
   visit?: number;
   previewTop?: number;
   previewOffset?: number;
+  mode?: "preview" | "source";
 }
 export function fileLocation(href: string, cwd: string): FileLocation | undefined {
   if (!text(href, 12288) || href.includes("?") || href.startsWith("//")) return;
