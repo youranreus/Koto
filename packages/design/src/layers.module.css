@@ -12,17 +12,18 @@
   color: var(--koto-text-primary);
   font: var(--koto-font-size-base) / var(--koto-line-height-base) var(--koto-font-sans);
   background: var(--koto-bg-elevated);
-  border: var(--koto-hairline-width) solid var(--koto-border-secondary);
+  border: 0;
   border-radius: var(--koto-radius-xxl);
   box-shadow:
-    0 0 0 1px var(--koto-elevation-ring),
-    0 2px 8px var(--koto-elevation-popover-ambient),
-    0 10px 30px var(--koto-elevation-popover-key);
+    0 10px 20px -3px var(--koto-elevation-popover-ambient),
+    0 4px 6px -4px var(--koto-elevation-popover-key),
+    0 0 0 1px var(--koto-elevation-ring);
   padding: var(--koto-spacing-md);
   max-width: calc(100vw - 16px);
   max-height: var(--radix-popper-available-height, calc(100vh - 16px));
   overflow: auto;
   box-sizing: border-box;
+  outline: none;
 }
 .overlay {
   position: fixed;
@@ -37,9 +38,9 @@
   border-radius: var(--koto-radius-modal);
   padding: var(--koto-spacing-xl);
   box-shadow:
-    0 0 0 1px var(--koto-elevation-ring),
-    0 4px 16px var(--koto-elevation-modal-ambient),
-    0 18px 44px var(--koto-elevation-modal-key);
+    0 18px 40px -6px var(--koto-elevation-modal-ambient),
+    0 6px 14px -4px var(--koto-elevation-modal-key),
+    0 0 0 1px var(--koto-elevation-ring);
   background: var(--koto-bg-canvas);
   width: 420px;
 }
@@ -51,9 +52,13 @@
   color: var(--koto-text-secondary);
 }
 .tip {
-  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  padding: 6px 10px;
   border-radius: var(--koto-radius-base);
   font-size: var(--koto-font-size-xs);
+  box-shadow:
+    0 4px 12px -1px var(--koto-elevation-inline-ambient),
+    0 2px 4px -2px var(--koto-elevation-inline-key),
+    0 0 0 1px var(--koto-elevation-ring);
 }
 .menu {
   padding: var(--koto-spacing-xs);

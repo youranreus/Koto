@@ -581,7 +581,18 @@ export class LocalClient {
       query: string;
     },
     commands: readonly string[] = [],
-  ) {
+  ): Promise<
+    Array<{
+      label: string;
+      detail: string;
+      token: string;
+      kind?: "file" | "skill" | "command" | undefined;
+      path?: string | undefined;
+      directory?: string | undefined;
+      prefix?: string | undefined;
+      scope?: "project" | "user" | undefined;
+    }>
+  > {
     const connection = this.online();
     const generation = this.generation;
     const { project, session, composer } = this.snapshot();
@@ -624,20 +635,27 @@ export class LocalClient {
             !/[\r\n]/.test(f.relativePath),
         )
         .slice(0, 50)
-        .map(({ basename, relativePath }) => ({
-          label: basename,
-          detail: relativePath,
-          token:
-            "[" +
-            basename.replaceAll("]", "\\]") +
-            "](" +
-            relativePath
-              .replaceAll("%", "%25")
-              .replaceAll(" ", "%20")
-              .replaceAll("(", "%28")
-              .replaceAll(")", "%29") +
-            ")",
-        }));
+        .map(({ basename, relativePath }) => {
+          const slash = relativePath.lastIndexOf("/");
+          const directory = slash > 0 ? relativePath.slice(0, slash) : undefined;
+          return {
+            label: basename,
+            detail: relativePath,
+            token:
+              "[" +
+              basename.replaceAll("]", "\\]") +
+              "](" +
+              relativePath
+                .replaceAll("%", "%25")
+                .replaceAll(" ", "%20")
+                .replaceAll("(", "%28")
+                .replaceAll(")", "%29") +
+              ")",
+            kind: "file" as const,
+            path: relativePath,
+            ...(directory ? { directory } : {}),
+          };
+        });
     }
     const harnessId = session?.harnessId ?? input.harnessId;
     if (!harnessId || input.harnessId !== harnessId) return [];
@@ -647,7 +665,16 @@ export class LocalClient {
     current();
     if (result.cwd !== cwd || result.harnessId !== harnessId) throw Error("wrong_directory");
     const needle = query.toLowerCase().replace(/^skill:/, "");
-    const choices = result.skills
+    type CompletionChoice = {
+      label: string;
+      detail: string;
+      token: string;
+      kind: "skill" | "command";
+      prefix?: string;
+      scope?: "project" | "user";
+      project: boolean;
+    };
+    const choices: CompletionChoice[] = result.skills
       .filter(
         (s) => !/\s/.test(s.name) && `${s.name} ${s.description}`.toLowerCase().includes(needle),
       )
@@ -655,12 +682,22 @@ export class LocalClient {
         label: name,
         detail: input.kind === "catalog" ? "" : description.slice(0, 160),
         token: `$${name}`,
+        kind: "skill" as const,
+        prefix: input.kind === "slash" ? "/skill:" : "$",
+        scope: scope === "project" ? "project" : "user",
         project: scope === "project",
       }));
     if (input.kind === "slash") {
       for (const name of commands) {
         if (name.toLowerCase().includes(needle))
-          choices.push({ label: name, detail: "命令", token: `/${name}`, project: false });
+          choices.push({
+            label: name,
+            detail: "命令",
+            token: `/${name}`,
+            kind: "command",
+            prefix: "/",
+            project: false,
+          });
       }
     }
     function score(label: string) {
@@ -673,9 +710,29 @@ export class LocalClient {
         Number(b.project) - Number(a.project) ||
         a.label.localeCompare(b.label),
     );
-    const unique = new Map<string, { label: string; detail: string; token: string }>();
-    for (const { label, detail, token } of choices) {
-      if (!unique.has(token)) unique.set(token, { label, detail, token });
+    const unique = new Map<
+      string,
+      {
+        label: string;
+        detail: string;
+        token: string;
+        kind: "file" | "skill" | "command";
+        path?: string;
+        directory?: string;
+        prefix?: string;
+        scope?: "project" | "user";
+      }
+    >();
+    for (const { label, detail, token, kind, prefix, scope } of choices) {
+      if (!unique.has(token))
+        unique.set(token, {
+          label,
+          detail,
+          token,
+          kind,
+          ...(prefix ? { prefix } : {}),
+          ...(scope ? { scope } : {}),
+        });
       if (input.kind !== "catalog" && unique.size === 50) break;
     }
     return [...unique.values()];

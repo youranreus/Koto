@@ -13,7 +13,22 @@ export type TranscriptRow = {
   extra?: ReactNode;
   actions?: ReactNode;
   timestamp?: number;
+  durationMs?: number;
 };
+
+function formatDuration(durationMs?: number) {
+  if (durationMs === undefined || durationMs <= 0) return "";
+  const totalSeconds = Math.max(1, Math.ceil(durationMs / 1000));
+  if (totalSeconds < 60) return `已工作 ${totalSeconds}秒`;
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return seconds === 0 ? `已工作 ${minutes}分钟` : `已工作 ${minutes}分钟${seconds}秒`;
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  return minutes === 0 ? `已工作 ${hours}小时` : `已工作 ${hours}小时${minutes}分钟`;
+}
 type TranscriptProps = ReadingActions & {
   rows: readonly TranscriptRow[];
   mode: "coding" | "assistant";
@@ -109,12 +124,30 @@ export function Transcript({ rows: incoming, mode, ...actions }: TranscriptProps
                     <CopyButton label="复制回复" text={row.text} onCopy={actions.onCopy} />
                   )}
                   {row.timestamp !== undefined && (
-                    <time title={new Date(row.timestamp).toLocaleString("zh-CN")}>
-                      {new Date(row.timestamp).toLocaleTimeString("zh-CN", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </time>
+                    <span className={styles.timestampWrap}>
+                      <time>
+                        {new Date(row.timestamp).toLocaleTimeString("zh-CN", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </time>
+                      <span className={styles.timestampTooltip} role="tooltip">
+                        <span className={styles.timestampTooltipMain}>
+                          {new Date(row.timestamp).toLocaleString("zh-CN", {
+                            year: "numeric",
+                            month: "long",
+                            day: "numeric",
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                        {row.durationMs !== undefined && row.durationMs > 0 && (
+                          <span className={styles.timestampTooltipSub}>
+                            {formatDuration(row.durationMs)}
+                          </span>
+                        )}
+                      </span>
+                    </span>
                   )}
                   {row.actions}
                 </div>

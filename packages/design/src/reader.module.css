@@ -48,7 +48,7 @@
 }
 .row[data-row="user"] .message {
   margin-left: auto;
-  background: var(--koto-bubble-user-mono);
+  background: var(--koto-bubble-user-accent);
   color: var(--koto-text-on-primary);
 }
 .row[data-row="user"][data-grouped="true"] .message {
@@ -94,10 +94,62 @@
   height: var(--koto-ade-footer-copy-size-desktop);
   min-width: var(--koto-ade-footer-copy-size-desktop);
 }
-.copy:hover,
-.step > button:hover {
+.copy:hover {
   background: var(--koto-fill-hover);
   color: var(--koto-text-primary);
+}
+.step > button:hover {
+  background: transparent;
+  box-shadow: none;
+  color: var(--koto-text-primary);
+}
+.step > button svg {
+  opacity: 0;
+  transition:
+    opacity 140ms ease-out,
+    transform 180ms ease-out;
+}
+.step > button:hover svg,
+.step > button[aria-expanded="true"] svg {
+  opacity: 1;
+}
+.timestampWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: default;
+}
+.timestampTooltip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0;
+  padding: 6px 10px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-bg-elevated);
+  box-shadow:
+    0 4px 12px -1px var(--koto-elevation-inline-ambient),
+    0 2px 4px -2px var(--koto-elevation-inline-key),
+    0 0 0 1px var(--koto-elevation-ring);
+  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.timestampWrap:hover .timestampTooltip {
+  opacity: 1;
+}
+.timestampTooltipMain {
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-primary);
+}
+.timestampTooltipSub {
+  font-size: var(--koto-font-size-xxs);
+  line-height: 15px;
+  color: var(--koto-text-tertiary);
 }
 .step {
   color: var(--koto-text-secondary);

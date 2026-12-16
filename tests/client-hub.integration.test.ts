@@ -913,6 +913,8 @@ it.each(["loopback", "hub"])(
       label: "composer.ts",
       detail: "composer.ts",
       token: "[composer.ts](composer.ts)",
+      kind: "file",
+      path: "composer.ts",
     });
     expect(await client.requestWorkspaceOptions(projectId)).toMatchObject({
       branches: { isGitRepository: false },

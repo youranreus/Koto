@@ -27,9 +27,20 @@ import {
   useState,
 } from "react";
 import styles from "./composer.module.css";
+import { FileIcon } from "./file-icon.tsx";
 import { skillMentions, workspacePath } from "./mentions.ts";
+import { Icon } from "./widgets.tsx";
 
-export type Completion = { label: string; detail?: string; token: string };
+export type Completion = {
+  label: string;
+  detail?: string;
+  token: string;
+  kind?: "file" | "skill" | "command" | undefined;
+  prefix?: string | undefined;
+  directory?: string | undefined;
+  scope?: "project" | "user" | undefined;
+  path?: string | undefined;
+};
 export type Trigger = { kind: "file" | "skill" | "slash"; query: string };
 export type Complete = (trigger: Trigger) => Promise<Completion[]>;
 type Props = {
@@ -286,23 +297,25 @@ function Editor({
         }
       }}
     >
-      <PlainTextPlugin
-        ErrorBoundary={LexicalErrorBoundary}
-        placeholder={<div className={styles.placeholder}>{placeholder}</div>}
-        contentEditable={
-          <ContentEditable
-            aria-label={label}
-            role="textbox"
-            aria-autocomplete="list"
-            aria-expanded={!!selected}
-            aria-controls={selected ? id : undefined}
-            aria-activedescendant={selected ? id + index : undefined}
-            aria-multiline={true}
-            className={styles.input}
-            onBlur={() => setTrigger(undefined)}
-          />
-        }
-      />
+      <div className={styles.field}>
+        <PlainTextPlugin
+          ErrorBoundary={LexicalErrorBoundary}
+          placeholder={<div className={styles.placeholder}>{placeholder}</div>}
+          contentEditable={
+            <ContentEditable
+              aria-label={label}
+              role="textbox"
+              aria-autocomplete="list"
+              aria-expanded={!!selected}
+              aria-controls={selected ? id : undefined}
+              aria-activedescendant={selected ? id + index : undefined}
+              aria-multiline={true}
+              className={styles.input}
+              onBlur={() => setTrigger(undefined)}
+            />
+          }
+        />
+      </div>
       <HistoryPlugin />
       {selected && (
         <div className={styles.menu} id={id} role="listbox" aria-label="补全">
@@ -318,9 +331,50 @@ function Editor({
                 if (i === index) element?.scrollIntoView?.({ block: "nearest" });
               }}
               onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setIndex(i)}
               onClick={() => choose(item)}
             >
-              {item.label} <small>{item.detail}</small>
+              {item.kind === "file" ? (
+                <>
+                  <FileIcon path={item.path ?? item.label} />
+                  <span className={styles.name}>{item.label}</span>
+                  {(item.directory || item.detail) && (
+                    <span className={styles.dir}>{item.directory ?? item.detail}</span>
+                  )}
+                </>
+              ) : item.kind === "skill" ? (
+                <>
+                  <span className={styles.skillIcon}>
+                    <Icon name="book-open" size="sm" />
+                  </span>
+                  <span>
+                    {item.prefix && <span className={styles.prefix}>{item.prefix}</span>}
+                    <span className={styles.name}>{item.label}</span>
+                  </span>
+                  {item.detail && <span className={styles.desc}>{item.detail}</span>}
+                  {item.scope && (
+                    <span className={styles.scopeBadge}>
+                      <Icon name={item.scope === "project" ? "folder" : "user"} size="xs" />
+                      {item.scope === "project" ? "项目" : "用户"}
+                    </span>
+                  )}
+                </>
+              ) : item.kind === "command" ? (
+                <>
+                  <span className={styles.cmdIcon}>
+                    <Icon name="terminal" size="sm" />
+                  </span>
+                  <span className={styles.name}>
+                    {item.label.startsWith("/") ? item.label : `${item.prefix ?? "/"}${item.label}`}
+                  </span>
+                  {item.detail && <span className={styles.desc}>{item.detail}</span>}
+                </>
+              ) : (
+                <>
+                  <span className={styles.name}>{item.label}</span>
+                  {item.detail && <small>{item.detail}</small>}
+                </>
+              )}
             </button>
           ))}
         </div>

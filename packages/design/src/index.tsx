@@ -53,6 +53,7 @@ export { type PaneState, SplitPane } from "./split-pane.tsx";
 export function Input({ className = "", ...props }: ComponentProps<"input">) {
   return <input {...props} className={`${styles.input} ${className}`} />;
 }
+export { CascadeMenu, type CascadeMenuItem } from "./cascade-menu.tsx";
 export * from "./composer.tsx";
 export { FileIcon } from "./file-icon.tsx";
 export { Markdown, type ReadingActions } from "./markdown.tsx";

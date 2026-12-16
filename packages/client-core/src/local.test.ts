@@ -2157,19 +2157,28 @@ test("composer completion derives the directory from the active project and with
   client.selectProject("p");
   const target = { projectId: "p", harnessId: "codex" };
   await expect(client.complete({ ...target, kind: "file", query: "src" })).resolves.toEqual([
-    { label: "app.ts", detail: "src/app.ts", token: "[app.ts](src/app.ts)" },
+    {
+      label: "app.ts",
+      detail: "src/app.ts",
+      token: "[app.ts](src/app.ts)",
+      kind: "file",
+      path: "src/app.ts",
+      directory: "src",
+    },
   ]);
   const slash = await client.complete(
     { ...target, kind: "slash", query: "test" },
     Array.from({ length: 60 }, (_, i) => `test-${i}`),
   );
   expect(slash[0]?.token).toBe("$test");
+  expect(slash[0]?.prefix).toBe("/skill:");
+  expect(slash[0]?.scope).toBe("project");
   expect(slash).toHaveLength(50);
   expect(await client.complete({ ...target, kind: "catalog", query: "" })).toEqual([
-    { label: "test", token: "$test", detail: "" },
+    { label: "test", token: "$test", detail: "", kind: "skill", prefix: "$", scope: "project" },
   ]);
   await expect(client.complete({ ...target, kind: "skill", query: "te" })).resolves.toEqual([
-    { label: "test", detail: "运行", token: "$test" },
+    { label: "test", detail: "运行", token: "$test", kind: "skill", prefix: "$", scope: "project" },
   ]);
   await expect(
     client.complete({ ...target, projectId: "wrong", kind: "file", query: "src" }),

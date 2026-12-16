@@ -32,9 +32,9 @@
   cursor: default;
   opacity: 0.54;
 }
+.button:focus,
 .button:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 .button[data-variant="primary"]:where(:enabled):hover {
   background: var(--koto-accent-hover);
@@ -90,9 +90,11 @@
   box-sizing: border-box;
   width: 100%;
 }
+.option:focus,
 .option:focus-visible,
+.input:focus,
 .input:focus-visible,
+.textArea:focus,
 .textArea:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }

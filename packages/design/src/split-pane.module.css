@@ -59,7 +59,7 @@
 .handle[aria-orientation="horizontal"]::after {
   inset: 3px 0 4px;
 }
-.handle:is(:hover, :active, :focus-visible)::after {
+.handle:is(:hover, :active)::after {
   background: var(--koto-border-focus);
   box-shadow: 0 0 0 1px var(--koto-border-focus);
 }
