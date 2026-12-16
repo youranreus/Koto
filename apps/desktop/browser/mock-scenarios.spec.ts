@@ -42,9 +42,14 @@ test("支持切换项目、新建会话并发送消息观察完整流式回复",
   await page.getByRole("button", { name: "新建会话" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: /设计文档/ }).click();
+  await dialog.getByRole("button", { name: /Koto/ }).click();
 
-  await expect(page.getByRole("button", { name: "切换项目" })).toContainText("设计文档");
+  // Switch project directly from the New Session header dropdown (exercises newSession intent).
+  const projectSwitcher = page.getByRole("button", { name: "切换项目" });
+  await expect(projectSwitcher).toContainText("Koto");
+  await projectSwitcher.click();
+  await page.getByRole("menuitem", { name: "设计文档" }).click();
+  await expect(projectSwitcher).toContainText("设计文档");
 
   const editor = page.locator("[data-lexical-editor]");
   await editor.click();

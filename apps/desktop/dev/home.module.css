@@ -140,6 +140,14 @@ body {
   color: var(--koto-status-online-text);
 }
 
+.syncNotice[data-tone="warning"] {
+  color: var(--koto-status-attention-text);
+}
+
+.syncNotice[data-tone="error"] {
+  color: var(--koto-status-danger-text);
+}
+
 .tagList {
   display: flex;
   flex-wrap: wrap;

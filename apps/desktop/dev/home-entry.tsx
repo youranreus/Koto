@@ -18,7 +18,10 @@ function formatTime(iso: string): string {
 
 function DevHomePage() {
   const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("system"));
-  const [syncNotice, setSyncNotice] = useState("");
+  const [syncNotice, setSyncNotice] = useState<{
+    text: string;
+    tone: "success" | "warning" | "error";
+  }>();
   const [status, setStatus] = useState<DevStatusPayload>({
     connected: false,
     count: 0,
@@ -55,7 +58,7 @@ function DevHomePage() {
   }, []);
 
   async function openInElectron(scenario: MockScenarioId, targetTheme: ThemeMode) {
-    setSyncNotice("");
+    setSyncNotice(undefined);
     try {
       const res = await fetch("/__koto_dev/electron/navigate", {
         method: "POST",
@@ -65,12 +68,21 @@ function DevHomePage() {
       const data = (await res.json()) as { delivered?: number; url?: string };
       if (res.ok && (data.delivered ?? 0) > 0) {
         const title = MOCK_SCENARIOS.find((item) => item.id === scenario)?.title ?? scenario;
-        setSyncNotice(`已将「${title}」同步到 Electron 模拟窗口。`);
+        setSyncNotice({
+          text: `已将「${title}」同步到 Electron 模拟窗口。`,
+          tone: "success",
+        });
       } else {
-        setSyncNotice("当前没有在线的 Electron 模拟窗口，可先运行 pnpm dev:electron。");
+        setSyncNotice({
+          text: "当前没有在线的 Electron 模拟窗口，可先运行 pnpm dev:electron。",
+          tone: "warning",
+        });
       }
     } catch {
-      setSyncNotice("同步到 Electron 模拟窗口失败，请确认开发服务仍在运行。");
+      setSyncNotice({
+        text: "同步到 Electron 模拟窗口失败，请确认开发服务仍在运行。",
+        tone: "error",
+      });
     }
   }
 
@@ -188,8 +200,13 @@ function DevHomePage() {
           <div className={styles.sectionHeader}>
             <h2 className={styles.sectionTitle}>可交互模拟场景（双端复现）</h2>
             {syncNotice && (
-              <span role="status" className={styles.syncNotice} data-testid="electron-sync-notice">
-                {syncNotice}
+              <span
+                role="status"
+                className={styles.syncNotice}
+                data-tone={syncNotice.tone}
+                data-testid="electron-sync-notice"
+              >
+                {syncNotice.text}
               </span>
             )}
           </div>

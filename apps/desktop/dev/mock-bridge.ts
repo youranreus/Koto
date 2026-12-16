@@ -49,6 +49,10 @@ export {
 export interface MockScenarioControllerOptions {
   initialScenario?: MockScenarioId;
   stepDelayMs?: number;
+  /** When false, initial scenario loads without starting auto-stream timers until selectScenario/reset/replay. */
+  autoStart?: boolean;
+  /** When false, onTerminal subscribers do not auto-replay history (caller invokes replayTerminalOutputs explicitly). */
+  autoReplayTerminal?: boolean;
 }
 
 export interface MockScenarioController {
@@ -58,6 +62,7 @@ export interface MockScenarioController {
   selectScenario(id: MockScenarioId): View;
   reset(): View;
   replay(): View;
+  pause(): void;
   replayTerminalOutputs(): void;
   subscribeState(listener: (state: MockScenarioState) => void): () => void;
   dispose(): void;
@@ -99,6 +104,8 @@ export function createMockScenarioController(
   options: MockScenarioControllerOptions = {},
 ): MockScenarioController {
   const stepDelayMs = Math.max(10, options.stepDelayMs ?? 180);
+  const autoStart = options.autoStart ?? true;
+  const autoReplayTerminal = options.autoReplayTerminal ?? true;
   const viewListeners = new Set<(view: View) => void>();
   const stateListeners = new Set<(state: MockScenarioState) => void>();
   const terminalListeners = new Set<(frame: TerminalFrame) => void | Promise<void>>();
@@ -136,6 +143,10 @@ export function createMockScenarioController(
 
   function draftKey(projectId: string, sessionId?: string): string {
     return `${projectId}::${sessionId ?? ""}`;
+  }
+
+  function isStaleTarget(candidate: string | undefined): boolean {
+    return candidate !== undefined && candidate !== targetKey;
   }
 
   function cancelAllTimers() {
@@ -322,6 +333,23 @@ export function createMockScenarioController(
     });
   }
 
+  function runSimulatedCommand(
+    termId: string,
+    command: string,
+    cwd: string,
+    branch: string,
+    expectedGeneration: number,
+    lineIntervalMs: number,
+  ) {
+    const lines = simulateTerminalCommand(command, cwd, branch);
+    lines.forEach((line, index) => {
+      schedule(lineIntervalMs * (index + 1), expectedGeneration, () => {
+        const suffix = index === lines.length - 1 ? "" : "\r\n";
+        emitTerminalText(termId, `${line}${suffix}`, expectedGeneration);
+      });
+    });
+  }
+
   function updateSession(sessionId: string, updater: (record: MockSessionRecord) => void) {
     const found = sessions.find((entry) => entry.item.sessionId === sessionId);
     if (found) updater(found);
@@ -351,6 +379,44 @@ export function createMockScenarioController(
     const assistantRowId = `${turnId}-assistant`;
     const startedAt = Date.now();
 
+    function applyAssistantChunk(text: string, isLast: boolean): boolean {
+      let updated = false;
+      updateSession(sessionId, (record) => {
+        if (!record.turnActive || record.stopTarget?.turnId !== turnId) return;
+        updated = true;
+        record.rows = record.rows.map((row) =>
+          row.id === assistantRowId
+            ? {
+                ...row,
+                text,
+                ...(isLast
+                  ? {
+                      status: "success" as const,
+                      durationMs: Math.max(800, Date.now() - startedAt),
+                      ...(changes ? { changes } : {}),
+                      ...(diffHash ? { diffHash } : {}),
+                    }
+                  : {}),
+              }
+            : row,
+        );
+        if (isLast) {
+          record.turnActive = false;
+          record.stopTarget = undefined;
+          record.item = {
+            ...record.item,
+            running: false,
+            attention: false,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      });
+      if (!updated) return false;
+      if (isLast) replaying = false;
+      emitView();
+      return true;
+    }
+
     updateSession(sessionId, (record) => {
       record.turnActive = true;
       record.stopTarget = { sessionId, turnId };
@@ -375,6 +441,7 @@ export function createMockScenarioController(
       expectedGeneration,
       () => {
         let progressed = false;
+        const firstChunk = chunks[0] ?? "";
         updateSession(sessionId, (record) => {
           if (!record.turnActive || record.stopTarget?.turnId !== turnId) return;
           progressed = true;
@@ -389,7 +456,7 @@ export function createMockScenarioController(
               seq: nextSeq,
               kind: "assistant",
               status: "running",
-              text: chunks[0] ?? "",
+              text: firstChunk,
               timestamp: Date.now(),
             },
           ];
@@ -397,7 +464,19 @@ export function createMockScenarioController(
         if (!progressed) return;
         emitView();
 
-        let accumulated = chunks[0] ?? "";
+        if (chunks.length <= 1) {
+          schedule(
+            stepDelayMs,
+            expectedGeneration,
+            () => {
+              applyAssistantChunk(firstChunk, true);
+            },
+            turnId,
+          );
+          return;
+        }
+
+        let accumulated = firstChunk;
         for (let i = 1; i < chunks.length; i += 1) {
           const piece = chunks[i] ?? "";
           const isLast = i === chunks.length - 1;
@@ -406,79 +485,7 @@ export function createMockScenarioController(
             expectedGeneration,
             () => {
               accumulated += piece;
-              let updated = false;
-              updateSession(sessionId, (record) => {
-                if (!record.turnActive || record.stopTarget?.turnId !== turnId) return;
-                updated = true;
-                record.rows = record.rows.map((row) =>
-                  row.id === assistantRowId
-                    ? {
-                        ...row,
-                        text: accumulated,
-                        ...(isLast
-                          ? {
-                              status: "success" as const,
-                              durationMs: Math.max(800, Date.now() - startedAt),
-                              ...(changes ? { changes } : {}),
-                              ...(diffHash ? { diffHash } : {}),
-                            }
-                          : {}),
-                      }
-                    : row,
-                );
-                if (isLast) {
-                  record.turnActive = false;
-                  record.stopTarget = undefined;
-                  record.item = {
-                    ...record.item,
-                    running: false,
-                    attention: false,
-                    updatedAt: new Date().toISOString(),
-                  };
-                }
-              });
-              if (!updated) return;
-              if (isLast) {
-                replaying = false;
-              }
-              emitView();
-            },
-            turnId,
-          );
-        }
-
-        if (chunks.length <= 1) {
-          schedule(
-            stepDelayMs,
-            expectedGeneration,
-            () => {
-              let updated = false;
-              updateSession(sessionId, (record) => {
-                if (!record.turnActive || record.stopTarget?.turnId !== turnId) return;
-                updated = true;
-                record.rows = record.rows.map((row) =>
-                  row.id === assistantRowId
-                    ? {
-                        ...row,
-                        status: "success" as const,
-                        durationMs: Math.max(800, Date.now() - startedAt),
-                        ...(changes ? { changes } : {}),
-                        ...(diffHash ? { diffHash } : {}),
-                      }
-                    : row,
-                );
-                record.turnActive = false;
-                record.stopTarget = undefined;
-                record.item = {
-                  ...record.item,
-                  running: false,
-                  attention: false,
-                  updatedAt: new Date().toISOString(),
-                };
-              });
-              if (!updated) return;
-              replaying = false;
-              emitView();
+              applyAssistantChunk(accumulated, isLast);
             },
             turnId,
           );
@@ -525,42 +532,38 @@ export function createMockScenarioController(
     terminalBuffers = new Map([["term-1", banner]]);
     terminalInputLines = new Map([["term-1", ""]]);
 
-    if (seed.autoStream) {
+    const shouldStartScheduled = mode !== "init" || autoStart;
+    if (shouldStartScheduled && seed.autoStream) {
       startStreamedTurn({
         ...seed.autoStream,
         expectedGeneration: currentGen,
       });
-    } else if (mode === "replay" && scenarioId === "default" && active) {
-      const turnId = `replay-default-${currentGen}`;
-      const nextSeq = active.rows.length + 1;
-      active.rows = [
-        ...active.rows,
-        {
-          id: `${turnId}-u`,
-          seq: nextSeq,
-          kind: "user",
-          text: "重放一次完整的流式回复流程。",
-          timestamp: Date.now(),
-        },
-      ];
+    } else if (mode === "replay" && seed.replayStream) {
+      const replaySpec = seed.replayStream;
+      if (replaySpec.userPrompt) {
+        updateSession(replaySpec.sessionId, (record) => {
+          const nextSeq = record.rows.length + 1;
+          record.rows = [
+            ...record.rows,
+            {
+              id: `${replaySpec.turnId}-${currentGen}-u`,
+              seq: nextSeq,
+              kind: "user",
+              text: replaySpec.userPrompt ?? "",
+              timestamp: Date.now(),
+            },
+          ];
+        });
+      }
       startStreamedTurn({
-        sessionId: active.item.sessionId,
-        turnId,
-        stepTitle: "重放模拟工作流",
-        stepText: "核对双端模拟场景与工作台状态",
-        chunks: [
-          "正在重放默认工作台的流式回复过程。",
-          "\n\n本次重放完全由本地模拟场景驱动，不连接日常本机后台服务，也不调用真实模型。",
-        ],
+        ...replaySpec,
+        turnId: `${replaySpec.turnId}-${currentGen}`,
         expectedGeneration: currentGen,
       });
-    } else if (mode === "replay" && scenarioId === "workbench") {
+    } else if (mode === "replay" && seed.replayTerminalText) {
+      const replayOutput = seed.replayTerminalText;
       schedule(stepDelayMs, currentGen, () => {
-        emitTerminalText(
-          "term-1",
-          "\r\n$ git status\r\nOn branch feat/electron-dev-environment\r\n  modified:   packages/design/src/index.tsx\r\n$ ",
-          currentGen,
-        );
+        emitTerminalText("term-1", replayOutput, currentGen);
         replaying = false;
         emitState();
       });
@@ -568,11 +571,7 @@ export function createMockScenarioController(
       replaying = false;
     }
 
-    const view = emitView();
-    for (const listener of [...terminalListeners]) {
-      flushTerminalHistoryTo(listener, currentGen);
-    }
-    return view;
+    return emitView();
   }
 
   // Initialize first scenario synchronously so revision starts at 1.
@@ -580,17 +579,17 @@ export function createMockScenarioController(
 
   const bridge: DesktopBridge = {
     async local(intent: Intent): Promise<View> {
+      if (intent.kind === "read") {
+        return snapshot();
+      }
+      if (isStaleTarget(intent.targetKey)) {
+        return snapshot();
+      }
       const currentGen = generation;
       notice = undefined;
       switch (intent.kind) {
-        case "read":
-          return snapshot();
-
         case "select":
-          activeProjectId = intent.projectId;
-          activeSessionId = undefined;
-          return emitView();
-
+        case "newSession":
         case "startSession":
           activeProjectId = intent.projectId;
           activeSessionId = undefined;
@@ -911,6 +910,7 @@ export function createMockScenarioController(
     },
 
     async complete(input: CompletionQuery) {
+      if (isStaleTarget(input.targetKey)) return [];
       const q = input.query.trim().toLowerCase();
       if (input.kind === "file") {
         return MOCK_WORKSPACE_FILES.filter((item) => !q || item.path.toLowerCase().includes(q)).map(
@@ -940,6 +940,9 @@ export function createMockScenarioController(
     },
 
     async files(request) {
+      if (isStaleTarget(request.targetKey)) {
+        return { kind: "cancelled" };
+      }
       if (request.kind === "list") {
         return {
           kind: "list",
@@ -987,6 +990,9 @@ export function createMockScenarioController(
     },
 
     async diff(request) {
+      if (isStaleTarget(request.targetKey)) {
+        return { kind: "closed" };
+      }
       const current = currentSession();
       const cwd = current?.cwd ?? "/mock/workspace/koto";
       const branch = current?.branch ?? "feat/electron-dev-environment";
@@ -1076,6 +1082,9 @@ export function createMockScenarioController(
     },
 
     async terminal(request) {
+      if (isStaleTarget(request.targetKey)) {
+        return undefined;
+      }
       const currentGen = generation;
       const active = currentSession();
       const cwd = active?.cwd ?? "/mock/workspace/koto";
@@ -1176,14 +1185,15 @@ export function createMockScenarioController(
           if (!targetId) return undefined;
           terminalLayout = { ...terminalLayout, collapsed: false };
           emitView();
-          const lines = simulateTerminalCommand(command, cwd, branch);
           emitTerminalText(targetId, `${command}\r\n`, currentGen);
-          lines.forEach((line, index) => {
-            schedule(stepDelayMs * (index + 1) * 0.4, currentGen, () => {
-              const suffix = index === lines.length - 1 ? "" : "\r\n";
-              emitTerminalText(targetId, `${line}${suffix}`, currentGen);
-            });
-          });
+          runSimulatedCommand(
+            targetId,
+            command,
+            cwd,
+            branch,
+            currentGen,
+            Math.max(10, Math.round(stepDelayMs * 0.4)),
+          );
           return undefined;
         }
 
@@ -1195,17 +1205,14 @@ export function createMockScenarioController(
               const command = buffer;
               buffer = "";
               emitTerminalText(id, "\r\n", currentGen);
-              const lines = simulateTerminalCommand(command, cwd, branch);
-              lines.forEach((line, index) => {
-                schedule(
-                  Math.max(10, Math.round(stepDelayMs * 0.25)) * (index + 1),
-                  currentGen,
-                  () => {
-                    const suffix = index === lines.length - 1 ? "" : "\r\n";
-                    emitTerminalText(id, `${line}${suffix}`, currentGen);
-                  },
-                );
-              });
+              runSimulatedCommand(
+                id,
+                command,
+                cwd,
+                branch,
+                currentGen,
+                Math.max(10, Math.round(stepDelayMs * 0.25)),
+              );
             } else if (ch === "\x7f" || ch === "\b") {
               if (buffer.length > 0) {
                 buffer = buffer.slice(0, -1);
@@ -1232,7 +1239,9 @@ export function createMockScenarioController(
 
     onTerminal(listener) {
       terminalListeners.add(listener);
-      flushTerminalHistoryTo(listener, generation);
+      if (autoReplayTerminal) {
+        flushTerminalHistoryTo(listener, generation);
+      }
       return () => {
         terminalListeners.delete(listener);
       };
@@ -1254,6 +1263,10 @@ export function createMockScenarioController(
     selectScenario: (id) => loadScenario(id, "switch"),
     reset: () => loadScenario(scenarioId, "reset"),
     replay: () => loadScenario(scenarioId, "replay"),
+    pause() {
+      cancelAllTimers();
+      replaying = false;
+    },
     replayTerminalOutputs() {
       for (const listener of [...terminalListeners]) {
         flushTerminalHistoryTo(listener, generation);

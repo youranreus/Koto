@@ -48,7 +48,11 @@ const cleanupProfile = () => {
 };
 process.once("exit", cleanupProfile);
 
-const controller = createMockScenarioController({ initialScenario });
+const controller = createMockScenarioController({
+  initialScenario,
+  autoStart: false,
+  autoReplayTerminal: false,
+});
 const mockBridge = controller.bridge;
 let mainWindow: BrowserWindow | undefined;
 let holdRequest: ClientRequest | undefined;
@@ -87,8 +91,7 @@ function handleNavigateCommand(rawUrl: string) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.pathname !== "/app" && parsed.pathname !== "/app.html") return;
-    const scenario = parseScenarioId(parsed.searchParams.get("scenario"), "default");
-    controller.selectScenario(scenario);
+    controller.pause();
     void mainWindow.loadURL(parsed.toString());
     if (!headless) {
       mainWindow.show();
@@ -172,27 +175,17 @@ function assertTrusted(event: Electron.IpcMainInvokeEvent) {
   }
 }
 
+function sendToWindow(channel: string, payload: unknown) {
+  const content = mainWindow?.webContents;
+  if (content && !content.isDestroyed() && !content.isCrashed()) {
+    content.send(channel, payload);
+  }
+}
+
 function registerDevIpc() {
-  mockBridge.listen((view) => {
-    const content = mainWindow?.webContents;
-    if (content && !content.isDestroyed() && !content.isCrashed()) {
-      content.send(devChannels.updates, view);
-    }
-  });
-
-  mockBridge.onTerminal?.((frame) => {
-    const content = mainWindow?.webContents;
-    if (content && !content.isDestroyed() && !content.isCrashed()) {
-      content.send(devChannels.terminalData, frame);
-    }
-  });
-
-  controller.subscribeState((state) => {
-    const content = mainWindow?.webContents;
-    if (content && !content.isDestroyed() && !content.isCrashed()) {
-      content.send(devChannels.scenarioState, state);
-    }
-  });
+  mockBridge.listen((view) => sendToWindow(devChannels.updates, view));
+  mockBridge.onTerminal?.((frame) => sendToWindow(devChannels.terminalData, frame));
+  controller.subscribeState((state) => sendToWindow(devChannels.scenarioState, state));
 
   ipcMain.handle(devChannels.local, async (event, intent: Intent) => {
     assertTrusted(event);
@@ -286,6 +279,11 @@ function createDevWindow() {
   win.webContents.on("will-navigate", (event, url) => {
     if (!isAllowedDevRequest(url, devOrigin)) {
       event.preventDefault();
+    }
+  });
+  win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      controller.pause();
     }
   });
 

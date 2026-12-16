@@ -512,4 +512,97 @@ describe("createMockScenarioController", () => {
       vi.useRealTimers();
     }
   });
+
+  it("handles newSession project switching, rejects stale targetKey intents, and supports deferred autoStart", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = createMockScenarioController({
+        initialScenario: "streaming",
+        stepDelayMs: 40,
+        autoStart: false,
+        autoReplayTerminal: false,
+      });
+      const { bridge } = controller;
+
+      // With autoStart: false, timers stay paused until selectScenario is called.
+      const beforeStart = await bridge.local({ kind: "read" });
+      await vi.advanceTimersByTimeAsync(500);
+      expect((await bridge.local({ kind: "read" })).revision).toBe(beforeStart.revision);
+
+      // With autoReplayTerminal: false, subscribing does not auto-emit until replayTerminalOutputs().
+      const termFrames: TerminalFrame[] = [];
+      const stopTerm = bridge.onTerminal?.((frame) => {
+        termFrames.push(frame);
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(termFrames).toHaveLength(0);
+      controller.replayTerminalOutputs();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(termFrames).toHaveLength(1);
+      stopTerm?.();
+
+      // Switch to default and verify newSession switches projects on the New Session screen.
+      const defaultView = controller.selectScenario("default");
+      const oldTargetKey = defaultView.targetKey ?? "";
+      const draftStart = await bridge.local({
+        kind: "startSession",
+        targetKey: oldTargetKey,
+        machineId: defaultView.machineId ?? "mock-mac",
+        projectId: "koto",
+        projectPath: "/mock/workspace/koto",
+      });
+      expect(draftStart.projectId).toBe("koto");
+      expect(draftStart.sessionId).toBeUndefined();
+
+      const switchedProject = await bridge.local({
+        kind: "newSession",
+        targetKey: oldTargetKey,
+        projectId: "docs",
+      });
+      expect(switchedProject.projectId).toBe("docs");
+      expect(switchedProject.sessionId).toBeUndefined();
+      expect(switchedProject.notice).toBeUndefined();
+
+      // Reset creates a fresh targetKey; late intents carrying oldTargetKey must not mutate state.
+      const offlineView = controller.selectScenario("offline");
+      const staleSend = await bridge.local({
+        kind: "send",
+        targetKey: oldTargetKey,
+        projectId: "docs",
+        harnessId: "claude",
+        prompt: "延迟到达的旧消息",
+      });
+      expect(staleSend.targetKey).toBe(offlineView.targetKey);
+      expect(staleSend.revision).toBe(offlineView.revision);
+      expect(staleSend.connected).toBe(false);
+
+      const staleDiff = await bridge.diff?.({
+        targetKey: oldTargetKey,
+        sessionId: "mock-session-1",
+        scope: offlineView.workbench?.scope ?? "",
+        kind: "commit",
+        reviewId: "old-review",
+        message: "stale",
+        stageAll: true,
+        push: false,
+        confirmed: true,
+      });
+      expect(staleDiff).toEqual({ kind: "closed" });
+      expect((await bridge.local({ kind: "read" })).changedFilesCount).toBe(2);
+
+      const staleFiles = await bridge.files?.({
+        targetKey: oldTargetKey,
+        sessionId: "mock-session-1",
+        scope: offlineView.workbench?.scope ?? "",
+        kind: "read",
+        readId: "old-read",
+        path: "README.md",
+      });
+      expect(staleFiles).toEqual({ kind: "cancelled" });
+
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

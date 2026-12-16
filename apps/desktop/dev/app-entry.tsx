@@ -84,6 +84,7 @@ function syncLocationQuery(scenario: MockScenarioId, theme: ThemeMode) {
 
 function DevAppRoot() {
   const [theme, setTheme] = useState<ThemeMode>(() => readThemeParam("system"));
+  const [ready, setReady] = useState(() => !runtime.isElectron);
   const [state, setState] = useState<MockScenarioState>({
     scenarioId: runtime.initialScenario,
     generation: 1,
@@ -101,16 +102,18 @@ function DevAppRoot() {
     const stop = runtime.control.onState((next) => {
       if (active) setState(next);
     });
-    void runtime.control.getState().then((current) => {
-      if (!active) return;
-      if (runtime.isElectron && current.scenarioId !== runtime.initialScenario) {
-        void runtime.control.selectScenario(runtime.initialScenario).then((synced) => {
-          if (active) setState(synced);
-        });
-      } else {
-        setState(current);
-      }
-    });
+    if (runtime.isElectron) {
+      // Always initialize a fresh generation on Electron load/reload so starting state matches browser.
+      void runtime.control.selectScenario(runtime.initialScenario).then((synced) => {
+        if (!active) return;
+        setState(synced);
+        setReady(true);
+      });
+    } else {
+      void runtime.control.getState().then((current) => {
+        if (active) setState(current);
+      });
+    }
     return () => {
       active = false;
       stop();
@@ -154,9 +157,7 @@ function DevAppRoot() {
   return (
     <DesignProvider theme={theme}>
       <div className={styles.root}>
-        <div className={styles.stage}>
-          <Workspace bridge={runtime.bridge} />
-        </div>
+        <div className={styles.stage}>{ready ? <Workspace bridge={runtime.bridge} /> : null}</div>
         {!hideToolbar &&
           (collapsed ? (
             <div className={styles.collapsedPill}>

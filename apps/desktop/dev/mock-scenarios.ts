@@ -188,7 +188,7 @@ export const MOCK_WORKSPACE_FILES: readonly MockFileEntry[] = [
       "",
       "- 切换项目并新建会话，发送消息观察流式回复",
       "- 在权限请求卡片中体验允许或拒绝",
-      "- 在右侧工作台浏览模拟文件与变更审阅（Diff）",
+      "- 在右侧工作台浏览模拟文件与变更审阅",
       "- 在底部或右侧打开模拟终端并输入 `help`、`ls` 或 `git status`",
     ].join("\n"),
   },
@@ -468,6 +468,17 @@ export interface MockSessionRecord {
   detail: LocalView["detail"];
 }
 
+export interface ScenarioStreamSpec {
+  sessionId: string;
+  turnId: string;
+  userPrompt?: string;
+  stepTitle: string;
+  stepText: string;
+  chunks: readonly string[];
+  changes?: string[];
+  diffHash?: string;
+}
+
 export interface ScenarioSeed {
   scenarioId: MockScenarioId;
   connected: boolean;
@@ -478,14 +489,76 @@ export interface ScenarioSeed {
   drafts: Array<{ key: string; value: NonNullable<LocalView["composer"]> }>;
   terminalCollapsed: boolean;
   terminalDock: "bottom" | "right";
-  autoStream?: {
-    sessionId: string;
-    turnId: string;
-    stepTitle: string;
-    stepText: string;
-    chunks: readonly string[];
-    changes?: string[];
-    diffHash?: string;
+  autoStream?: ScenarioStreamSpec;
+  replayStream?: ScenarioStreamSpec;
+  replayTerminalText?: string;
+}
+
+function makeSessionRecord(options: {
+  sessionId: string;
+  title: string;
+  rows: LocalView["rows"];
+  updatedAt: string;
+  projectId?: string;
+  branch?: string;
+  harnessId?: "claude" | "codex";
+  model?: string;
+  thinkingLevel?: string;
+  runtimeMode?: NonNullable<LocalView["strategy"]>["runtimeMode"];
+  online?: boolean;
+  running?: boolean;
+  settled?: boolean;
+  attention?: boolean;
+  requests?: readonly RequestCard[];
+  failed?: LocalView["failed"];
+  turnActive?: boolean;
+  stopTarget?: LocalView["stopTarget"];
+}): MockSessionRecord {
+  const project =
+    MOCK_PROJECTS.find((entry) => entry.id === (options.projectId ?? "koto")) ?? MOCK_PROJECTS[0];
+  const projectId = project?.id ?? "koto";
+  const projectName = project?.name ?? "Koto";
+  const projectPath = project?.path ?? "/mock/workspace/koto";
+  const branch = options.branch ?? "feat/electron-dev-environment";
+  const harnessId = options.harnessId ?? "claude";
+  const harness = MOCK_HARNESSES.find((entry) => entry.id === harnessId);
+  const settled = options.settled ?? false;
+
+  return {
+    item: {
+      machineId: MOCK_MACHINE_ID,
+      machine: "本机",
+      online: options.online ?? true,
+      projectId,
+      project: projectName,
+      projectPath,
+      path: projectPath,
+      sessionId: options.sessionId,
+      title: options.title,
+      branch,
+      tool: harness?.name ?? "Claude",
+      running: options.running ?? false,
+      settled,
+      attention: options.attention ?? false,
+      updatedAt: options.updatedAt,
+    },
+    title: options.title,
+    cwd: projectPath,
+    branch,
+    strategy: {
+      harnessId,
+      model: options.model ?? harness?.defaultModel ?? "claude-sonnet-4-6",
+      thinkingLevel: options.thinkingLevel ?? "medium",
+      runtimeMode: options.runtimeMode ?? "approval-required",
+      levels: MOCK_THINKING_LEVELS,
+      settled,
+    },
+    detail: "ready",
+    rows: options.rows,
+    ...(options.requests ? { requests: options.requests } : {}),
+    ...(options.failed ? { failed: options.failed } : {}),
+    ...(options.turnActive !== undefined ? { turnActive: options.turnActive } : {}),
+    ...(options.stopTarget ? { stopTarget: options.stopTarget } : {}),
   };
 }
 
@@ -493,36 +566,10 @@ function makeBaseSessions(now: number): MockSessionRecord[] {
   const isoNow = new Date(now).toISOString();
   const isoEarlier = new Date(now - 1000 * 60 * 35).toISOString();
   return [
-    {
-      item: {
-        machineId: MOCK_MACHINE_ID,
-        machine: "本机",
-        online: true,
-        projectId: "koto",
-        project: "Koto",
-        projectPath: "/mock/workspace/koto",
-        path: "/mock/workspace/koto",
-        sessionId: "mock-session-1",
-        title: "本地开发环境验证",
-        branch: "feat/electron-dev-environment",
-        tool: "Claude",
-        running: false,
-        settled: false,
-        attention: false,
-        updatedAt: isoNow,
-      },
+    makeSessionRecord({
+      sessionId: "mock-session-1",
       title: "本地开发环境验证",
-      cwd: "/mock/workspace/koto",
-      branch: "feat/electron-dev-environment",
-      strategy: {
-        harnessId: "claude",
-        model: "claude-sonnet-4-6",
-        thinkingLevel: "medium",
-        runtimeMode: "approval-required",
-        levels: MOCK_THINKING_LEVELS,
-        settled: false,
-      },
-      detail: "ready",
+      updatedAt: isoNow,
       rows: [
         {
           id: "mock-row-1",
@@ -542,37 +589,16 @@ function makeBaseSessions(now: number): MockSessionRecord[] {
           diffHash: "mock-diff-design-index-v1-1",
         },
       ],
-    },
-    {
-      item: {
-        machineId: MOCK_MACHINE_ID,
-        machine: "本机",
-        online: true,
-        projectId: "docs",
-        project: "设计文档",
-        projectPath: "/mock/workspace/docs",
-        path: "/mock/workspace/docs",
-        sessionId: "mock-session-2",
-        title: "核对按钮与浮层间距",
-        branch: "main",
-        tool: "Codex",
-        running: false,
-        settled: true,
-        attention: false,
-        updatedAt: isoEarlier,
-      },
+    }),
+    makeSessionRecord({
+      sessionId: "mock-session-2",
       title: "核对按钮与浮层间距",
-      cwd: "/mock/workspace/docs",
+      projectId: "docs",
       branch: "main",
-      strategy: {
-        harnessId: "codex",
-        model: "gpt-5.4",
-        thinkingLevel: "medium",
-        runtimeMode: "auto-accept-edits",
-        levels: MOCK_THINKING_LEVELS,
-        settled: true,
-      },
-      detail: "ready",
+      harnessId: "codex",
+      runtimeMode: "auto-accept-edits",
+      settled: true,
+      updatedAt: isoEarlier,
       rows: [
         {
           id: "mock-row-3",
@@ -590,12 +616,13 @@ function makeBaseSessions(now: number): MockSessionRecord[] {
           durationMs: 1200,
         },
       ],
-    },
+    }),
   ];
 }
 
 export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
   const now = Date.now();
+  const isoNow = new Date(now).toISOString();
   const baseSessions = makeBaseSessions(now);
 
   switch (scenarioId) {
@@ -610,43 +637,30 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
         drafts: [],
         terminalCollapsed: true,
         terminalDock: "bottom",
+        replayStream: {
+          sessionId: "mock-session-1",
+          turnId: "replay-default",
+          userPrompt: "重放一次完整的流式回复流程。",
+          stepTitle: "重放模拟工作流",
+          stepText: "核对双端模拟场景与工作台状态",
+          chunks: [
+            "正在重放默认工作台的流式回复过程。",
+            "\n\n本次重放完全由本地模拟场景驱动，不连接日常本机后台服务，也不调用真实模型。",
+          ],
+        },
       };
 
     case "streaming": {
       const sessionId = "mock-streaming-1";
       const turnId = "turn-streaming-1";
-      const streamingSession: MockSessionRecord = {
-        item: {
-          machineId: MOCK_MACHINE_ID,
-          machine: "本机",
-          online: true,
-          projectId: "koto",
-          project: "Koto",
-          projectPath: "/mock/workspace/koto",
-          path: "/mock/workspace/koto",
-          sessionId,
-          title: "流式回复与中途重置验证",
-          branch: "feat/electron-dev-environment",
-          tool: "Claude",
-          running: true,
-          settled: false,
-          attention: false,
-          updatedAt: new Date(now).toISOString(),
-        },
+      const streamingSession = makeSessionRecord({
+        sessionId,
         title: "流式回复与中途重置验证",
-        cwd: "/mock/workspace/koto",
-        branch: "feat/electron-dev-environment",
-        strategy: {
-          harnessId: "claude",
-          model: "claude-sonnet-4-6",
-          thinkingLevel: "high",
-          runtimeMode: "approval-required",
-          levels: MOCK_THINKING_LEVELS,
-          settled: false,
-        },
-        detail: "ready",
+        thinkingLevel: "high",
+        running: true,
         turnActive: true,
         stopTarget: { sessionId, turnId },
+        updatedAt: isoNow,
         rows: [
           {
             id: "stream-u1",
@@ -656,7 +670,7 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
             timestamp: now - 5_000,
           },
         ],
-      };
+      });
       return {
         scenarioId,
         connected: true,
@@ -674,7 +688,7 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
           stepText: "读取 apps/desktop/dev/mock-bridge.ts 与 apps/desktop/src/workspace-ui.tsx",
           chunks: [
             "已完成第一阶段分析：浏览器与 Electron 共享同一套模拟状态控制器。",
-            "\n\n每次切换场景、重置或重放都会递增状态代次（generation）与修订号，并立即取消旧定时器。",
+            "\n\n每次切换场景、重置或重放都会递增状态代次与修订号，并立即取消旧定时器。",
             "\n\n因此即便在流式回复中途重置或切换场景，旧订阅与延迟事件也不会写回新场景。",
           ],
           changes: ["apps/desktop/src/workspace-ui.tsx"],
@@ -686,36 +700,11 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
     case "approval": {
       const sessionId = "mock-approval-1";
       const turnId = "turn-approval-1";
-      const approvalSession: MockSessionRecord = {
-        item: {
-          machineId: MOCK_MACHINE_ID,
-          machine: "本机",
-          online: true,
-          projectId: "koto",
-          project: "Koto",
-          projectPath: "/mock/workspace/koto",
-          path: "/mock/workspace/koto",
-          sessionId,
-          title: "权限审批与拒绝验证",
-          branch: "feat/electron-dev-environment",
-          tool: "Claude",
-          running: false,
-          settled: false,
-          attention: true,
-          updatedAt: new Date(now).toISOString(),
-        },
+      const approvalSession = makeSessionRecord({
+        sessionId,
         title: "权限审批与拒绝验证",
-        cwd: "/mock/workspace/koto",
-        branch: "feat/electron-dev-environment",
-        strategy: {
-          harnessId: "claude",
-          model: "claude-sonnet-4-6",
-          thinkingLevel: "medium",
-          runtimeMode: "approval-required",
-          levels: MOCK_THINKING_LEVELS,
-          settled: false,
-        },
-        detail: "ready",
+        attention: true,
+        updatedAt: isoNow,
         requests: [
           {
             kind: "permission",
@@ -746,7 +735,7 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
             timestamp: now - 40_000,
           },
         ],
-      };
+      });
       return {
         scenarioId,
         connected: true,
@@ -762,36 +751,11 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
 
     case "offline": {
       const sessionId = "mock-offline-1";
-      const offlineSession: MockSessionRecord = {
-        item: {
-          machineId: MOCK_MACHINE_ID,
-          machine: "本机",
-          online: false,
-          projectId: "koto",
-          project: "Koto",
-          projectPath: "/mock/workspace/koto",
-          path: "/mock/workspace/koto",
-          sessionId,
-          title: "离线编辑草稿与重连",
-          branch: "feat/electron-dev-environment",
-          tool: "Claude",
-          running: false,
-          settled: false,
-          attention: false,
-          updatedAt: new Date(now).toISOString(),
-        },
+      const offlineSession = makeSessionRecord({
+        sessionId,
         title: "离线编辑草稿与重连",
-        cwd: "/mock/workspace/koto",
-        branch: "feat/electron-dev-environment",
-        strategy: {
-          harnessId: "claude",
-          model: "claude-sonnet-4-6",
-          thinkingLevel: "medium",
-          runtimeMode: "approval-required",
-          levels: MOCK_THINKING_LEVELS,
-          settled: false,
-        },
-        detail: "ready",
+        online: false,
+        updatedAt: isoNow,
         rows: [
           {
             id: "offline-u1",
@@ -809,7 +773,7 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
             durationMs: 900,
           },
         ],
-      };
+      });
       return {
         scenarioId,
         connected: false,
@@ -840,36 +804,11 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
 
     case "failure": {
       const sessionId = "mock-failure-1";
-      const failureSession: MockSessionRecord = {
-        item: {
-          machineId: MOCK_MACHINE_ID,
-          machine: "本机",
-          online: true,
-          projectId: "koto",
-          project: "Koto",
-          projectPath: "/mock/workspace/koto",
-          path: "/mock/workspace/koto",
-          sessionId,
-          title: "发送失败与重试恢复",
-          branch: "feat/electron-dev-environment",
-          tool: "Claude",
-          running: false,
-          settled: false,
-          attention: true,
-          updatedAt: new Date(now).toISOString(),
-        },
+      const failureSession = makeSessionRecord({
+        sessionId,
         title: "发送失败与重试恢复",
-        cwd: "/mock/workspace/koto",
-        branch: "feat/electron-dev-environment",
-        strategy: {
-          harnessId: "claude",
-          model: "claude-sonnet-4-6",
-          thinkingLevel: "medium",
-          runtimeMode: "approval-required",
-          levels: MOCK_THINKING_LEVELS,
-          settled: false,
-        },
-        detail: "ready",
+        attention: true,
+        updatedAt: isoNow,
         failed: {
           id: "mock-failed-1",
           prompt: "请整理当前分支的模拟变更摘要",
@@ -892,7 +831,7 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
             durationMs: 1100,
           },
         ],
-      };
+      });
       return {
         scenarioId,
         connected: true,
@@ -923,6 +862,8 @@ export function createScenarioSeed(scenarioId: MockScenarioId): ScenarioSeed {
         drafts: [],
         terminalCollapsed: false,
         terminalDock: "bottom",
+        replayTerminalText:
+          "\r\n$ git status\r\nOn branch feat/electron-dev-environment\r\n  modified:   packages/design/src/index.tsx\r\n$ ",
       };
     }
   }
