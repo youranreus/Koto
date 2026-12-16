@@ -128,9 +128,19 @@ export function transcript({
 }): LocalView["rows"] {
   const rows = new Map<string, LocalView["rows"][number]>();
   const turnState = new Map<unknown, "success" | "failed">();
-  for (const { event, payload } of events) {
-    if (event === "session.turn.completed" || event === "session.assistant_message")
+  const turnStart = new Map<unknown, number>();
+  const turnDuration = new Map<unknown, number>();
+  for (const frame of events) {
+    const { event, payload } = frame;
+    const ts = Date.parse(frame.timestamp);
+    if (payload.turnId !== undefined && Number.isFinite(ts) && !turnStart.has(payload.turnId))
+      turnStart.set(payload.turnId, ts);
+    if (event === "session.turn.completed") {
       turnState.set(payload.turnId, "success");
+      if (typeof payload.durationMs === "number" && payload.durationMs > 0)
+        turnDuration.set(payload.turnId, payload.durationMs);
+    }
+    if (event === "session.assistant_message") turnState.set(payload.turnId, "success");
     if (
       ["session.turn.cancelled", "session.turn.interrupted", "session.turn.failed"].includes(event)
     )
@@ -144,6 +154,7 @@ export function transcript({
     seq?: number,
     status?: LocalView["rows"][number]["status"],
     title?: string,
+    durationMs?: number,
   ) {
     if (typeof text === "string" && text)
       rows.set(id, {
@@ -154,6 +165,7 @@ export function transcript({
         ...(status && { status }),
         ...(title && { title }),
         ...(timestamp && { timestamp }),
+        ...(durationMs && durationMs > 0 ? { durationMs } : {}),
       });
   }
   function step(turn: unknown, value: unknown) {
@@ -231,14 +243,24 @@ export function transcript({
         );
         break;
       }
-      case "session.assistant_message":
+      case "session.assistant_message": {
+        const started = turnStart.get(turnId);
+        const computed =
+          turnDuration.get(turnId) ??
+          (started !== undefined && timestamp !== undefined && timestamp > started
+            ? timestamp - started
+            : undefined);
         add(
           `${turnId}:reply`,
           "assistant",
           text,
           typeof text === "string" && text.trim() ? frame.seq : undefined,
+          undefined,
+          undefined,
+          computed,
         );
         break;
+      }
       case "session.thinking":
         add(
           `${turnId}:thinking`,

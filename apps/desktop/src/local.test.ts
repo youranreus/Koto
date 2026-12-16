@@ -957,3 +957,36 @@ test("only workspace events offer a historical patch lookup, never an unrelated 
   expect(rows[0]).not.toHaveProperty("diffHash");
   expect(rows[1]).toMatchObject({ changes: ["a.ts"], diffHash: "workspace" });
 });
+
+test("computes assistant turn durationMs for the 0ms timestamp tooltip", () => {
+  const base = {
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+  } as const;
+  const rows = transcript({
+    events: [
+      {
+        ...base,
+        seq: 1,
+        timestamp: "2026-12-15T10:00:00.000Z",
+        event: "session.thinking",
+        payload: { turnId: "t1", text: "分析中" },
+      },
+      {
+        ...base,
+        seq: 2,
+        timestamp: "2026-12-15T10:00:38.000Z",
+        event: "session.assistant_message",
+        payload: { turnId: "t1", text: "已完成" },
+      },
+    ],
+    draft: undefined,
+    pending: undefined,
+  });
+  const reply = rows.find((row) => row.kind === "assistant");
+  expect(reply).toMatchObject({
+    text: "已完成",
+    durationMs: 38_000,
+  });
+});

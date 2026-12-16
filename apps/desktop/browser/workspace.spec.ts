@@ -354,10 +354,10 @@ test("manages a session, opts into Worktree deletion separately and preserves br
   ).toBeVisible();
   await button("新建会话").click();
   await page.getByRole("button", { name: /Koto ·/ }).click();
-  await page.getByText("Codex", { exact: true }).click();
-  await page.getByText("标准", { exact: true }).click();
-  await page.getByRole("combobox", { name: "思考深度" }).click();
-  await page.getByRole("option", { name: "高" }).click();
+  await page.getByRole("button", { name: "模型与思考深度", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Codex" }).hover();
+  await page.getByRole("menuitemradio", { name: "标准" }).hover();
+  await page.getByRole("menuitemradio", { name: "高" }).click();
   await page.getByText("新建 Worktree", { exact: true }).click();
   await page.getByLabel("分支名").fill("feature/x");
   await page.getByLabel("首条消息").fill("第一条");
@@ -414,11 +414,12 @@ test("strategy saves leave other choices and send available", async ({ page }) =
   await expect(page.getByRole("option").locator("svg").first()).toBeVisible();
   await expect(page.getByRole("option").filter({ has: page.locator("svg") })).toHaveCount(4);
   await page.getByRole("option", { name: "自动执行" }).click();
-  const levels = page.getByRole("combobox", { name: "思考深度" });
-  await expect(levels).toBeEnabled();
-  await levels.click();
-  await expect(page.getByRole("option", { name: "其他档位" })).toBeVisible();
-  await page.getByRole("option", { name: "高" }).click();
+  const cascade = page.getByRole("button", { name: "模型与思考深度", exact: true });
+  await expect(cascade).toBeEnabled();
+  await cascade.click();
+  await page.getByRole("menuitemradio", { name: "标准" }).hover();
+  await expect(page.getByRole("menuitemradio", { name: "其他档位" })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "高" }).click();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { actions: string[] }).actions.slice(-3)))
