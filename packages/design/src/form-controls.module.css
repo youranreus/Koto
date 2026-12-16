@@ -18,8 +18,16 @@
     box-shadow var(--koto-motion-fast, 100ms) ease-out;
 }
 
-.searchWrap:hover:not([data-disabled="true"]):not(:focus-within) {
+.searchWrap:where(
+  :not([data-disabled="true"]):not(:focus-within):not([data-invalid="true"])
+):hover {
   border-color: var(--koto-border-primary);
+}
+
+.searchWrap[data-disabled="true"] {
+  background: var(--koto-fill-secondary-disabled);
+  border-color: var(--koto-border-quaternary);
+  cursor: not-allowed;
 }
 
 .searchWrap:focus-within {
@@ -36,12 +44,6 @@
 .searchWrap[data-invalid="true"]:focus-within {
   border-color: var(--koto-status-danger);
   box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
-}
-
-.searchWrap[data-disabled="true"] {
-  background: var(--koto-fill-secondary-disabled);
-  border-color: var(--koto-border-quaternary);
-  cursor: not-allowed;
 }
 
 .searchIcon {
@@ -156,9 +158,13 @@
     transform var(--koto-motion-fast, 100ms) ease-out;
 }
 
-.checkRow:hover:not([data-disabled="true"]) .checkBox {
+.checkRow:where(:not([data-disabled="true"])):hover .checkBox {
   border-color: var(--koto-text-secondary);
   background: var(--koto-fill-hover);
+}
+
+.checkRow:where(:not([data-disabled="true"])):active .checkBox {
+  transform: scale(var(--koto-press-scale, 0.98));
 }
 
 .checkRow[data-state="checked"] .checkBox,
@@ -167,24 +173,20 @@
   border-color: var(--koto-accent-fill);
 }
 
-.checkRow[data-state="checked"]:hover:not([data-disabled="true"]) .checkBox,
-.checkRow[data-state="indeterminate"]:hover:not([data-disabled="true"]) .checkBox {
-  background: var(--koto-accent-hover);
-  border-color: var(--koto-accent-hover);
-}
-
 .checkRow[data-invalid="true"] .checkBox {
   border-color: var(--koto-status-danger);
   background: var(--koto-status-danger-tint);
 }
 
-.checkRow:active:not([data-disabled="true"]) .checkBox {
-  transform: scale(var(--koto-press-scale, 0.98));
-}
-
 .checkNative:focus-visible + .checkBox {
   outline: 2px solid var(--koto-border-focus);
   outline-offset: 2px;
+}
+
+.checkRow[data-state="checked"]:where(:not([data-disabled="true"])):hover .checkBox,
+.checkRow[data-state="indeterminate"]:where(:not([data-disabled="true"])):hover .checkBox {
+  background: var(--koto-accent-hover);
+  border-color: var(--koto-accent-hover);
 }
 
 .checkText {
@@ -257,7 +259,7 @@
     transform var(--koto-motion-fast, 100ms) ease-out;
 }
 
-.radioRow:hover:not([data-disabled="true"]) .radioButton {
+:where(.radioRow:not([data-disabled="true"]):hover) .radioButton {
   border-color: var(--koto-text-secondary);
   background: var(--koto-fill-hover);
 }
@@ -267,13 +269,14 @@
   background: var(--koto-accent-fill);
 }
 
-.radioRow:hover:not([data-disabled="true"]) .radioButton[data-state="checked"] {
+:where(.radioRow:not([data-disabled="true"]):hover) .radioButton[data-state="checked"] {
   border-color: var(--koto-accent-hover);
   background: var(--koto-accent-hover);
 }
 
 .radioButton[data-invalid="true"] {
   border-color: var(--koto-status-danger);
+  background: var(--koto-status-danger-tint);
 }
 
 .radioButton:focus {
@@ -380,11 +383,11 @@
   box-shadow: 0 1px 3px var(--koto-elevation-control-shadow);
 }
 
-.sliderInput:hover:not(:disabled)::-webkit-slider-thumb {
+.sliderInput:where(:enabled):hover::-webkit-slider-thumb {
   border-color: var(--koto-text-primary);
 }
 
-.sliderInput:active:not(:disabled)::-webkit-slider-thumb {
+.sliderInput:where(:enabled):active::-webkit-slider-thumb {
   transform: scale(var(--koto-press-scale, 0.98));
 }
 
@@ -453,7 +456,7 @@
   transition: color var(--koto-motion-fast, 100ms) ease-out;
 }
 
-.segmentedItem:hover:not(:disabled) {
+.segmentedItem:where(:enabled):hover {
   color: var(--koto-text-primary);
 }
 

@@ -1,12 +1,16 @@
+import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
 import { buildDesignSystemPreview } from "../dev/build-preview.ts";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 
+const EVIDENCE_DIR = resolve(import.meta.dirname, "../dist/preview/evidence-131");
+
 let server: DevServerHandle;
 
 test.beforeAll(async () => {
+  mkdirSync(EVIDENCE_DIR, { recursive: true });
   server = await startDevServer({ port: 0, strictPort: false });
 });
 
@@ -15,15 +19,20 @@ test.afterAll(async () => {
 });
 
 test.describe("Koto Design System 独立展示页验收", () => {
-  test.use({ reducedMotion: "no-preference" });
+  test.use({ reducedMotion: "no-preference", viewport: { width: 1280, height: 800 } });
 
-  test("切换深浅主题、字号行高联动，并渲染全部 132 个 Kubai Line 图标", async ({ page }) => {
+  test("切换深浅主题、字号行高与代码字号联动，并渲染全部 132 个 Kubai Line 图标", async ({
+    page,
+  }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto(`${server.url}/design-system`);
     await expect(page).toHaveTitle("Koto Design System");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+    // Capture Light 1280x800 Foundations evidence screenshot
+    await page.screenshot({ path: resolve(EVIDENCE_DIR, "light-1280x800-foundations.png") });
 
     // Verify Light theme computed colors (canvas #FCFCFC, monochrome high-contrast primary button #1C1C1C)
     const lightColors = await page.evaluate(() => {
@@ -45,7 +54,6 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await themeGroup.getByRole("radio", { name: "深色" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-    // Wait for 100ms button background-color transition to complete after Dark switch
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
       .toBe("rgb(18, 18, 18)");
@@ -64,10 +72,11 @@ test.describe("Koto Design System 独立展示页验收", () => {
       .evaluate((el) => el.getBoundingClientRect().height);
     expect(scaledHeight).toBeGreaterThan(lightColors.primaryHeight);
 
-    // Scale message font size 15px -> 18px -> 22px and verify H1–H3 & coupled line heights
+    // Scale message font size 15px -> 18px and verify H1–H3 & coupled line heights
     await expect(page.getByTestId("measured-assistant-type")).toHaveText("15px / 22px");
     await expect(page.getByTestId("measured-coding-type")).toHaveText("15px / 24px");
     await expect(page.getByTestId("measured-h1-type")).toHaveText("22px / 28px");
+    await expect(page.getByTestId("measured-code-type")).toHaveText("12px / 20px");
 
     await page.getByRole("combobox", { name: "消息字号" }).click();
     await page.getByRole("option", { name: "18 px" }).click();
@@ -77,10 +86,20 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await expect(page.getByTestId("measured-h2-type")).toHaveText("23px / 31px");
     await expect(page.getByTestId("measured-h3-type")).toHaveText("20px / 29px");
 
-    // Manual unified line height overrides both assistant and coding line heights
+    // Adjustable code font size (12px -> 16px)
+    await page.getByRole("combobox", { name: "代码字号" }).click();
+    await page.getByRole("option", { name: "16 px" }).click();
+    await expect(page.getByTestId("measured-code-type")).toHaveText("16px / 27px");
+
+    // Adjustable unified line height (default 28px -> 32px) overrides both assistant & coding
     await page.getByRole("switch", { name: "统一消息行高" }).click();
     await expect(page.getByTestId("measured-assistant-type")).toHaveText("18px / 28px");
     await expect(page.getByTestId("measured-coding-type")).toHaveText("18px / 28px");
+
+    await page.getByRole("combobox", { name: "统一行高值" }).click();
+    await page.getByRole("option", { name: "32 px" }).click();
+    await expect(page.getByTestId("measured-assistant-type")).toHaveText("18px / 32px");
+    await expect(page.getByTestId("measured-coding-type")).toHaveText("18px / 32px");
 
     // Verify all 132 Kubai Line icons render with unique mask IDs & search filters cleanly
     await expect(page.getByTestId("icon-count-readout")).toHaveText("显示 132 / 132");
@@ -95,13 +114,29 @@ test.describe("Koto Design System 独立展示页验收", () => {
     expect(errors).toEqual([]);
   });
 
-  test("逐一操作全部基础控件与状态，完成填写、选择、确认、取消与撤销闭环", async ({ page }) => {
+  test("逐一操作全部基础控件与错误态，完成填写、选择、确认、取消与撤销闭环", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto(`${server.url}/design-system`);
 
-    // Buttons & circular send/stop toggle
+    // Capture Dark 1280x800 Controls + error states evidence screenshot
+    await page
+      .getByRole("radiogroup", { name: "外观主题" })
+      .getByRole("radio", { name: "深色" })
+      .click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.locator("#controls").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: resolve(EVIDENCE_DIR, "dark-1280x800-controls.png") });
+
+    // Switch back to Light for interactive checks
+    await page
+      .getByRole("radiogroup", { name: "外观主题" })
+      .getByRole("radio", { name: "浅色" })
+      .click();
+
+    // Buttons & circular send/stop toggle (danger button uses approved copy "移除项目")
+    await expect(page.getByTestId("btn-danger")).toHaveText("移除项目");
     await page.getByTestId("btn-primary").click();
     await expect(page.getByTestId("button-feedback")).toContainText("主要按钮");
     const sendStop = page.getByTestId("btn-send-stop");
@@ -109,18 +144,46 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await sendStop.click();
     await expect(sendStop).toHaveAttribute("aria-label", "停止生成");
 
-    // SearchInput clear & error state toggle
+    // SearchInput clear
     const demoSearch = page.getByRole("searchbox", { name: "示例搜索" });
     await expect(demoSearch).toHaveValue("设置");
     await demoSearch.press("Escape");
     await expect(demoSearch).toHaveValue("");
 
-    const errorInput = page.locator("#demo-input-error");
-    await expect(errorInput).toHaveAttribute("aria-invalid", "true");
-    await page.getByRole("switch", { name: "展示输入错误态" }).click();
-    await expect(errorInput).not.toHaveAttribute("aria-invalid", "true");
+    // Error states with inline FieldError across Input, TextArea, Select, Checkbox, RadioGroup
+    await expect(page.locator("#demo-input-error")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#demo-input-error-msg")).toBeVisible();
+    await expect(page.locator("#demo-textarea")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#demo-textarea-error-msg")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "错误态下拉选择" })).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(page.locator("#demo-select-error-msg")).toBeVisible();
 
-    // Indeterminate Checkbox -> checked -> unchecked
+    // Error-state Checkbox is genuinely interactive and clears its inline error when checked
+    const errorCheckbox = page.getByRole("checkbox", { name: "必选确认项（错误态）" });
+    await expect(errorCheckbox).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#demo-checkbox-error-msg")).toBeVisible();
+    await errorCheckbox.click();
+    await expect(errorCheckbox).toBeChecked();
+    await expect(page.locator("#demo-checkbox-error-msg")).toBeHidden();
+
+    // Error-state RadioGroup shows inline error and clears it once a choice is selected
+    await expect(page.locator("#demo-radio-error-msg")).toBeVisible();
+    await page
+      .getByRole("radiogroup", { name: "必选权限级别" })
+      .getByRole("radio", { name: "需审批" })
+      .click();
+    await expect(page.locator("#demo-radio-error-msg")).toBeHidden();
+
+    // Global error toggle clears remaining forced invalid states
+    await page.getByRole("switch", { name: "展示输入错误态" }).click();
+    await expect(page.locator("#demo-input-error")).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#demo-textarea-error-msg")).toBeHidden();
+    await expect(page.locator("#demo-select-error-msg")).toBeHidden();
+
+    // Indeterminate Checkbox -> checked
     const parentCheck = page.getByRole("checkbox", { name: "同步全部界面偏好（父级半选联动）" });
     await expect(parentCheck).toHaveAttribute("aria-checked", "mixed");
     await parentCheck.click();
@@ -181,28 +244,53 @@ test.describe("Koto Design System 独立展示页验收", () => {
 
     await page.goto(`${server.url}/design-system`);
 
-    // 1. DropdownMenu multi-level submenu via keyboard + layer-by-layer Escape back to trigger
+    // 1. DropdownMenu multi-level submenu via keyboard + genuine 2-step Escape back to trigger
     const menuTrigger = page.getByTestId("submenu-dropdown-trigger");
+    await menuTrigger.scrollIntoViewIfNeeded();
     await menuTrigger.focus();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("menuitem", { name: "重命名会话" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(page.getByRole("menuitem", { name: "导出内容" })).toBeFocused();
+    const exportSubTrigger = page.getByRole("menuitem", { name: "导出内容" });
+    await expect(exportSubTrigger).toBeFocused();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("menuitem", { name: "导出 Markdown" })).toBeFocused();
+    const exportMdItem = page.getByRole("menuitem", { name: "导出 Markdown" });
+    await expect(exportMdItem).toBeFocused();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('[role="menu"]')].every(
+            (el) => Number(getComputedStyle(el).opacity) >= 0.99,
+          ),
+        ),
+      )
+      .toBe(true);
+
+    // Capture Light 1280x800 Overlays + open submenu evidence screenshot
+    await page.screenshot({ path: resolve(EVIDENCE_DIR, "light-1280x800-overlays-submenu.png") });
+
+    // Esc 1: closes ONLY the submenu; root menu stays open and focus returns to SubTrigger
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("menuitem", { name: "导出 Markdown" })).toBeHidden();
+    await expect(exportMdItem).toBeHidden();
+    await expect(exportSubTrigger).toBeVisible();
+    await expect(exportSubTrigger).toBeFocused();
+
+    // Esc 2: closes the root menu and focus returns to root trigger
+    await page.keyboard.press("Escape");
+    await expect(exportSubTrigger).toBeHidden();
     await expect(menuTrigger).toBeFocused();
 
-    // 2. CascadeMenu keyboard navigation into submenu and layer-by-layer Escape
+    // 2. CascadeMenu: does NOT auto-open submenu on trigger click; ArrowRight opens submenu; 2-step Esc
     const cascadeTrigger = page.getByRole("button", { name: "模型与思考深度级联菜单" });
     await cascadeTrigger.click();
     await expect(page.getByRole("menu", { name: "模型与思考深度级联菜单" })).toBeVisible();
+    await expect(page.getByRole("menu", { name: "选择模型" })).toHaveCount(0);
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("menu", { name: "选择模型" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu", { name: "选择模型" })).toBeHidden();
     await expect(page.getByRole("menu", { name: "模型与思考深度级联菜单" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /选择模型/ })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu", { name: "模型与思考深度级联菜单" })).toBeHidden();
     await expect(cascadeTrigger).toBeFocused();
@@ -221,13 +309,21 @@ test.describe("Koto Design System 独立展示页验收", () => {
       .toBe(1);
     await page.keyboard.press("Escape");
 
-    // 4. Right-click ContextMenu with nested submenu
+    // 4. Right-click ContextMenu with nested submenu + 2-step Escape
     await page.getByTestId("context-menu-zone").click({ button: "right" });
     const copySubTrigger = page.getByRole("menuitem", { name: "复制到剪贴板" });
     await expect(copySubTrigger).toBeVisible();
     await copySubTrigger.hover();
-    await expect(page.getByRole("menuitem", { name: "复制相对路径" })).toBeVisible();
+    const copyRelItem = page.getByRole("menuitem", { name: "复制相对路径" });
+    await expect(copyRelItem).toBeVisible();
+    // Esc 1 closes ONLY context submenu, leaving parent menu open & SubTrigger focused
     await page.keyboard.press("Escape");
+    await expect(copyRelItem).toBeHidden();
+    await expect(copySubTrigger).toBeVisible();
+    await expect(copySubTrigger).toBeFocused();
+    // Esc 2 closes parent context menu
+    await page.keyboard.press("Escape");
+    await expect(copySubTrigger).toBeHidden();
 
     // 5. Edge collision avoidance: right-edge menu & submenu stay strictly inside viewport
     const edgeTrigger = page.getByTestId("edge-menu-trigger");
@@ -250,7 +346,11 @@ test.describe("Koto Design System 独立展示页验收", () => {
       expect(box.top).toBeGreaterThanOrEqual(0);
       expect(box.bottom).toBeLessThanOrEqual(viewport.height + 1);
     }
+    // 2-step Escape closes edge submenu then edge root menu
     await page.keyboard.press("Escape");
+    await expect(edgeSubItem).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(edgeSub).toBeHidden();
 
     // 6. Non-modal Popover outside-click close & pass-through to background button
     await page.getByTestId("popover-info-trigger").click();
@@ -295,7 +395,7 @@ test.describe("Koto Design System 独立展示页验收", () => {
     expect(errors).toEqual([]);
   });
 
-  test("复测同组连续提示延迟与动画分离、复制对勾与撤销、常显滚动条与减少动态效果", async ({
+  test("复测同组连续提示延迟与动画分离、复制对勾与撤销、系统/常显滚动条与减少动态效果", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -320,7 +420,7 @@ test.describe("Koto Design System 独立展示页验收", () => {
       layerScale: "0.98",
     });
 
-    // TooltipGroup: 400ms initial open -> 0ms sibling transfer -> 100ms close delay
+    // TooltipGroup: 400ms initial open -> 0ms sibling transfer -> 100ms close delay + 100ms fade-out
     const tip1 = page.getByTestId("tip-group-1");
     const tip2 = page.getByTestId("tip-group-2");
     await tip1.hover();
@@ -335,9 +435,12 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await expect(page.getByRole("tooltip")).toContainText("搜索会话");
     await expect(page.getByRole("tooltip")).toHaveAttribute("data-wait-delay-ms", "0");
 
-    // Move away -> closes after 100ms close delay
+    // Move away -> closes after 100ms close delay + 100ms fade-out and records grouped close event
     await page.mouse.move(10, 10);
     await expect(page.getByRole("tooltip")).toHaveCount(0, { timeout: 1000 });
+    await expect(page.getByTestId("timing-log")).toContainText(
+      "搜索会话 · 关闭（来源:pointer）｜等待延迟=100ms ｜动画过渡=100ms",
+    );
 
     // Info preview -> 250ms wait delay
     await page.getByTestId("tip-preview-trigger").hover();
@@ -370,15 +473,27 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await page.getByRole("button", { name: "模拟重连" }).click();
     await expect(page.getByText("连接已恢复正常")).toBeVisible();
 
-    // Always-show scrollbar preference
-    await page.getByRole("switch", { name: "始终显示滚动条" }).click();
+    // Scrollbar mode: default "system" detection -> explicit "always" -> explicit "overlay"
+    await expect(page.locator("html")).toHaveAttribute("data-scrollbar-preference", "system");
+    await page.getByRole("combobox", { name: "滚动条模式" }).click();
+    await page.getByRole("option", { name: "始终显示" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-scrollbar-preference", "always");
     await expect(page.locator("html")).toHaveAttribute("data-scrollbar", "always");
     const gutter = await page
       .getByTestId("global-scroll-box")
       .evaluate((el) => getComputedStyle(el).scrollbarGutter);
     expect(gutter).toContain("stable");
 
-    // Reduced motion via system media emulation AND via UI toggle
+    // Capture Dark 1280x800 Motion & Feedback evidence screenshot
+    await page
+      .getByRole("radiogroup", { name: "外观主题" })
+      .getByRole("radio", { name: "深色" })
+      .click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.locator("#motion-feedback").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: resolve(EVIDENCE_DIR, "dark-1280x800-motion-feedback.png") });
+
+    // Reduced motion via system media emulation AND via UI toggle, plus HoverTip 0.01ms fade check
     await page.emulateMedia({ reducedMotion: "reduce" });
     const mediaReduced = await page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
@@ -398,6 +513,12 @@ test.describe("Koto Design System 独立展示页验收", () => {
       layerOffset: "0px",
     });
 
+    await tip1.hover();
+    await expect(page.getByRole("tooltip")).toBeVisible({ timeout: 1500 });
+    await expect(page.getByRole("tooltip")).toHaveAttribute("data-fade-duration-ms", "0.01");
+    await page.mouse.move(10, 10);
+    await expect(page.getByRole("tooltip")).toHaveCount(0, { timeout: 1000 });
+
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.getByRole("switch", { name: "减少动态效果" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "reduce");
@@ -409,7 +530,7 @@ test.describe("Koto Design System 独立展示页验收", () => {
     expect(errors).toEqual([]);
   });
 
-  test("六档窗口矩阵在浅深主题下无横向溢出，最小边界 440×400 可关闭浮层并继续输入", async ({
+  test("六档窗口矩阵在默认与放大字号及浅深主题下无横向溢出，440×400 可关闭浮层并恢复焦点", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -424,29 +545,49 @@ test.describe("Koto Design System 独立展示页验收", () => {
       { width: 440, height: 400 },
     ] as const;
 
-    await page.goto(`${server.url}/design-system`);
+    const fontConfigs = [
+      { label: "default-13-15", uiSize: 13, msgSize: 15 },
+      { label: "enlarged-16-18", uiSize: 16, msgSize: 18 },
+    ] as const;
 
-    for (const theme of ["light", "dark"] as const) {
-      const themeGroup = page.getByRole("radiogroup", { name: "外观主题" });
-      await themeGroup.getByRole("radio", { name: theme === "dark" ? "深色" : "浅色" }).click();
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-
-      for (const size of sizes) {
-        await page.setViewportSize(size);
-        const overflow = await page.evaluate(
-          () => document.documentElement.scrollWidth - window.innerWidth,
+    for (const fontCfg of fontConfigs) {
+      for (const theme of ["light", "dark"] as const) {
+        await page.goto(
+          `${server.url}/design-system?theme=${theme}&uiSize=${fontCfg.uiSize}&msgSize=${fontCfg.msgSize}`,
         );
-        expect(overflow, `${theme} @ ${size.width}×${size.height} overflow`).toBeLessThanOrEqual(1);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+        for (const size of sizes) {
+          await page.setViewportSize(size);
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          );
+          expect(
+            overflow,
+            `${theme} ${fontCfg.label} @ ${size.width}×${size.height} overflow`,
+          ).toBeLessThanOrEqual(1);
+        }
+
+        if (fontCfg.label === "default-13-15" && theme === "light") {
+          await page.screenshot({ path: resolve(EVIDENCE_DIR, "light-440x400-minimal.png") });
+        }
       }
     }
 
-    // Minimal boundary 440x400: open centered search modal, type, press Escape, return to input
+    // Minimal boundary 440x400 (Dark, enlarged 16/18): open centered search modal, type, press Escape, return to trigger
     await page.setViewportSize({ width: 440, height: 400 });
     const searchBtn = page.getByTestId("search-dialog-trigger");
     await searchBtn.scrollIntoViewIfNeeded();
     await searchBtn.click();
     const modalSearch = page.getByRole("searchbox", { name: "弹窗搜索输入" });
     await expect(modalSearch).toBeVisible();
+    await expect
+      .poll(() =>
+        page.getByRole("dialog").evaluate((el) => Number(getComputedStyle(el).opacity) >= 0.99),
+      )
+      .toBe(true);
+    await page.screenshot({ path: resolve(EVIDENCE_DIR, "dark-440x400-search-modal.png") });
+
     await modalSearch.fill("Koto");
     await page.keyboard.press("Escape"); // clears non-empty search first
     await expect(modalSearch).toHaveValue("");

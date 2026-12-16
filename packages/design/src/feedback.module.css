@@ -37,12 +37,26 @@
     0 0 0 1px var(--koto-elevation-ring);
 }
 
+.hoverPortal[data-state="closed"] {
+  animation: koto-hover-fade-out var(--koto-motion-fast, 100ms) ease-out forwards;
+  pointer-events: none;
+}
+
 @keyframes koto-hover-fade {
   from {
     opacity: 0;
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes koto-hover-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 
@@ -74,12 +88,12 @@
   min-width: calc(var(--koto-ui-line-height, 18px) + 10px);
 }
 
-.copyButton:hover:not(:disabled) {
+.copyButton:where(:enabled):hover {
   background: var(--koto-fill-hover);
   border-color: var(--koto-border-primary);
 }
 
-.copyButton:active:not(:disabled) {
+.copyButton:where(:enabled):active {
   transform: scale(var(--koto-press-scale, 0.98));
 }
 
@@ -189,12 +203,6 @@
   background: var(--koto-accent-link-hover);
 }
 
-.toastUndo:focus-visible,
-.toastDismiss:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
-}
-
 .toastDismiss {
   display: inline-flex;
   align-items: center;
@@ -215,6 +223,12 @@
 .toastDismiss:hover {
   background: var(--koto-fill-hover);
   color: var(--koto-icon-primary);
+}
+
+.toastUndo:focus-visible,
+.toastDismiss:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
 }
 
 /* Persistent StatusBanner */

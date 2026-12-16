@@ -11,7 +11,23 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import styles from "./feedback.module.css";
+import { isTopLayer } from "./layer-stack.ts";
 import { Icon, type IconName } from "./widgets.tsx";
+
+function isReducedMotionActive(): boolean {
+  if (typeof document === "undefined") return false;
+  const attr = document.documentElement.dataset.reducedMotion;
+  if (attr === "reduce") return true;
+  if (attr === "no-preference") return false;
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  return false;
+}
+
+function getEffectiveFadeDurationMs(): number {
+  return isReducedMotionActive() ? 0.01 : 100;
+}
 
 export interface TooltipTimingEvent {
   kind: "open" | "close";
@@ -25,7 +41,7 @@ interface TooltipGroupContextValue {
   activeId: string | null;
   isWarm(): boolean;
   activate(id: string): void;
-  deactivate(id: string, closeDelayMs: number): void;
+  deactivate(id: string, closeDelayMs: number, onDeactivate?: () => void): void;
   deactivateNow(id: string): void;
   cancelClose(): void;
 }
@@ -34,6 +50,7 @@ const TooltipGroupContext = createContext<TooltipGroupContextValue | null>(null)
 
 export function TooltipGroup({ children }: { children?: ReactNode }) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeIdRef = useRef<string | null>(null);
   const warmRef = useRef(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -48,6 +65,7 @@ export function TooltipGroup({ children }: { children?: ReactNode }) {
     (id: string) => {
       cancelClose();
       warmRef.current = true;
+      activeIdRef.current = id;
       setActiveId(id);
     },
     [cancelClose],
@@ -57,18 +75,25 @@ export function TooltipGroup({ children }: { children?: ReactNode }) {
     (id: string) => {
       cancelClose();
       warmRef.current = false;
-      setActiveId((prev) => (prev === id ? null : prev));
+      if (activeIdRef.current === id) {
+        activeIdRef.current = null;
+        setActiveId(null);
+      }
     },
     [cancelClose],
   );
 
   const deactivate = useCallback(
-    (id: string, closeDelayMs: number) => {
+    (id: string, closeDelayMs: number, onDeactivate?: () => void) => {
       cancelClose();
       closeTimerRef.current = setTimeout(() => {
         closeTimerRef.current = undefined;
         warmRef.current = false;
-        setActiveId((prev) => (prev === id ? null : prev));
+        if (activeIdRef.current === id) {
+          activeIdRef.current = null;
+          setActiveId(null);
+          onDeactivate?.();
+        }
       }, closeDelayMs);
     },
     [cancelClose],
@@ -114,14 +139,28 @@ export function HoverTip({
   const defaultOpenDelay = openDelayMs ?? (kind === "preview" ? 250 : 400);
 
   const [localOpen, setLocalOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [waitDelayUsed, setWaitDelayUsed] = useState<number>(defaultOpenDelay);
+  const [fadeDurationUsed, setFadeDurationUsed] = useState<number>(() =>
+    getEffectiveFadeDurationMs(),
+  );
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const portalRef = useRef<HTMLDivElement>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const localCloseTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const isOpen = group ? group.activeId === id : localOpen;
+  const isClosing = closing && !isOpen && (!group || group.activeId === null);
+  const isRendered = isOpen || isClosing;
+
+  const clearFadeTimer = useCallback(() => {
+    if (fadeTimerRef.current !== undefined) {
+      clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = undefined;
+    }
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== undefined) {
@@ -132,12 +171,41 @@ export function HoverTip({
       clearTimeout(localCloseTimerRef.current);
       localCloseTimerRef.current = undefined;
     }
-  }, []);
+    clearFadeTimer();
+  }, [clearFadeTimer]);
+
+  const startFadeOut = useCallback(
+    (waitDelayMs: number, source: "escape" | "focus" | "pointer") => {
+      clearFadeTimer();
+      const fadeDurationMs = getEffectiveFadeDurationMs();
+      setFadeDurationUsed(fadeDurationMs);
+      onTimingEvent?.({
+        kind: "close",
+        waitDelayMs,
+        fadeDurationMs,
+        source,
+        label,
+      });
+      if (fadeDurationMs > 1) {
+        setClosing(true);
+        fadeTimerRef.current = setTimeout(() => {
+          fadeTimerRef.current = undefined;
+          setClosing(false);
+        }, fadeDurationMs);
+      } else {
+        setClosing(false);
+      }
+    },
+    [clearFadeTimer, label, onTimingEvent],
+  );
 
   const showNow = useCallback(
     (delayUsed: number, source: "pointer" | "focus") => {
       clearTimers();
+      setClosing(false);
+      const fadeDurationMs = getEffectiveFadeDurationMs();
       setWaitDelayUsed(delayUsed);
+      setFadeDurationUsed(fadeDurationMs);
       if (group) {
         group.activate(id);
       } else {
@@ -146,7 +214,7 @@ export function HoverTip({
       onTimingEvent?.({
         kind: "open",
         waitDelayMs: delayUsed,
-        fadeDurationMs: 100,
+        fadeDurationMs,
         source,
         label,
       });
@@ -156,21 +224,20 @@ export function HoverTip({
 
   const hideNow = useCallback(
     (source: "escape" | "focus" | "pointer") => {
+      const wasOpen = group ? group.activeId === id : localOpen;
       clearTimers();
       if (group) {
         group.deactivateNow(id);
       } else {
         setLocalOpen(false);
       }
-      onTimingEvent?.({
-        kind: "close",
-        waitDelayMs: 0,
-        fadeDurationMs: 100,
-        source,
-        label,
-      });
+      if (wasOpen) {
+        startFadeOut(0, source);
+      } else {
+        setClosing(false);
+      }
     },
-    [clearTimers, group, id, label, onTimingEvent],
+    [clearTimers, group, id, localOpen, startFadeOut],
   );
 
   const scheduleHide = useCallback(() => {
@@ -179,22 +246,27 @@ export function HoverTip({
       openTimerRef.current = undefined;
     }
     if (group) {
-      group.deactivate(id, closeDelayMs);
+      if (group.activeId !== id) return;
+      group.deactivate(id, closeDelayMs, () => {
+        startFadeOut(closeDelayMs, "pointer");
+      });
     } else {
+      if (!localOpen) return;
       if (localCloseTimerRef.current !== undefined) clearTimeout(localCloseTimerRef.current);
       localCloseTimerRef.current = setTimeout(() => {
         localCloseTimerRef.current = undefined;
         setLocalOpen(false);
-        onTimingEvent?.({
-          kind: "close",
-          waitDelayMs: closeDelayMs,
-          fadeDurationMs: 100,
-          source: "pointer",
-          label,
-        });
+        startFadeOut(closeDelayMs, "pointer");
       }, closeDelayMs);
     }
-  }, [closeDelayMs, group, id, label, onTimingEvent]);
+  }, [closeDelayMs, group, id, localOpen, startFadeOut]);
+
+  useEffect(() => {
+    if (group && group.activeId !== null && group.activeId !== id && closing) {
+      clearFadeTimer();
+      setClosing(false);
+    }
+  }, [clearFadeTimer, closing, group, id]);
 
   const handlePointerEnter = () => {
     clearTimers();
@@ -220,9 +292,7 @@ export function HoverTip({
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      const layers = document.querySelectorAll("[data-koto-layer]");
-      const topLayer = layers[layers.length - 1]?.getAttribute("data-koto-layer");
-      if (topLayer && topLayer !== id) return;
+      if (!isTopLayer(id)) return;
       event.stopPropagation();
       hideNow("escape");
     };
@@ -231,10 +301,11 @@ export function HoverTip({
   }, [isOpen, id, hideNow]);
 
   useLayoutEffect(() => {
-    if (!isOpen || !anchorRef.current) {
+    if (!isRendered) {
       setCoords(null);
       return;
     }
+    if (!isOpen || !anchorRef.current) return;
     const anchor = anchorRef.current.getBoundingClientRect();
     const tipEl = portalRef.current;
     const tipW = tipEl?.offsetWidth || 120;
@@ -258,7 +329,7 @@ export function HoverTip({
     const clampedLeft = Math.max(8, Math.min(window.innerWidth - tipW - 8, left));
     const clampedTop = Math.max(8, Math.min(window.innerHeight - tipH - 8, top));
     setCoords({ left: clampedLeft, top: clampedTop });
-  }, [isOpen, side]);
+  }, [isOpen, isRendered, side]);
 
   return (
     <>
@@ -273,16 +344,17 @@ export function HoverTip({
       >
         {children}
       </span>
-      {isOpen &&
+      {isRendered &&
         createPortal(
           <div
             ref={portalRef}
             role="tooltip"
             data-koto-layer={id}
+            data-state={isClosing ? "closed" : "open"}
             data-kind={kind}
             data-side={side}
             data-wait-delay-ms={String(waitDelayUsed)}
-            data-fade-duration-ms="100"
+            data-fade-duration-ms={String(fadeDurationUsed)}
             className={styles.hoverPortal}
             style={
               coords
@@ -294,6 +366,7 @@ export function HoverTip({
                 ? () => {
                     clearTimers();
                     group?.cancelClose();
+                    if (isClosing) showNow(0, "pointer");
                   }
                 : undefined
             }

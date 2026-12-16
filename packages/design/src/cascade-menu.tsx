@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import styles from "./cascade-menu.module.css";
+import { isTopLayer } from "./layer-stack.ts";
 import { Icon, type IconName } from "./widgets.tsx";
 
 export interface CascadeMenuItem {
@@ -63,6 +64,12 @@ export function CascadeMenu({
   const panelRefs = useRef<Array<HTMLDivElement | null>>([]);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const directionRef = useRef<1 | -1>(1);
+  const focusSeqRef = useRef(0);
+  const [focusTarget, setFocusTarget] = useState<{
+    depth: number;
+    index: number;
+    seq: number;
+  } | null>(null);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -86,9 +93,33 @@ export function CascadeMenu({
     return result;
   }, [items, path, expandedDepth]);
 
+  const focusRow = useCallback((depth: number, index: number | undefined) => {
+    if (index === undefined) return;
+    focusSeqRef.current += 1;
+    setFocusTarget({ depth, index, seq: focusSeqRef.current });
+  }, []);
+
+  useEffect(() => {
+    if (!open || !focusTarget) return;
+    const btn =
+      panelRefs.current[focusTarget.depth]?.querySelectorAll<HTMLButtonElement>("button")[
+        focusTarget.index
+      ];
+    btn?.focus({ preventScroll: true });
+  }, [open, focusTarget]);
+
+  const openMenu = useCallback(() => {
+    const first = items.findIndex((i) => !i.disabled);
+    setPath(first >= 0 ? [first] : []);
+    setExpandedDepth(0);
+    setOpen(true);
+    if (first >= 0) focusRow(0, first);
+  }, [focusRow, items, setOpen]);
+
   const close = useCallback(
     (restoreFocus = false) => {
       clearTimeout(hoverTimer.current);
+      setFocusTarget(null);
       setOpen(false);
       setPath([]);
       setExpandedDepth(0);
@@ -114,32 +145,39 @@ export function CascadeMenu({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
-        const layers = document.querySelectorAll("[data-koto-layer]");
-        const topLayer = layers[layers.length - 1]?.getAttribute("data-koto-layer") ?? "";
-        if (topLayer && !topLayer.startsWith(`${layerBaseId}:`)) return;
+        const topId = `${layerBaseId}:${columns.length - 1}`;
+        if (!isTopLayer(topId)) return;
         event.preventDefault();
         event.stopPropagation();
         if (columns.length > 1) {
           const nextDepth = columns.length - 2;
+          const parentIdx = path[nextDepth];
           setExpandedDepth(nextDepth);
           setPath((prev) => prev.slice(0, nextDepth + 1));
+          focusRow(nextDepth, parentIdx);
         } else {
           close(true);
         }
       } else if (event.key === "ArrowLeft" && columns.length > 1) {
         event.preventDefault();
         const nextDepth = columns.length - 2;
+        const parentIdx = path[nextDepth];
         setExpandedDepth(nextDepth);
         setPath((prev) => prev.slice(0, nextDepth + 1));
+        focusRow(nextDepth, parentIdx);
       } else if (event.key === "ArrowRight") {
         const depth = Math.max(0, path.length - 1);
         const cur = path[depth];
         const row = cur !== undefined ? columns[depth]?.items[cur] : undefined;
         if (row?.children) {
           event.preventDefault();
-          const first = row.children.findIndex((c) => !c.disabled);
+          const first = Math.max(
+            row.children.findIndex((c) => !c.disabled),
+            0,
+          );
           setExpandedDepth(depth + 1);
-          setPath((prev) => [...prev.slice(0, depth + 1), Math.max(first, 0)]);
+          setPath((prev) => [...prev.slice(0, depth + 1), first]);
+          focusRow(depth + 1, first);
         }
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -154,6 +192,7 @@ export function CascadeMenu({
         if (next !== undefined) {
           setExpandedDepth(depth);
           setPath((prev) => [...prev.slice(0, depth), next]);
+          focusRow(depth, next);
         }
       } else if (event.key === "Enter") {
         const depth = Math.max(0, path.length - 1);
@@ -165,21 +204,45 @@ export function CascadeMenu({
           row.onSelect();
           if (row.dismissOnSelect !== false) close(true);
         } else if (row.children) {
-          const first = row.children.findIndex((c) => !c.disabled);
+          const first = Math.max(
+            row.children.findIndex((c) => !c.disabled),
+            0,
+          );
           setExpandedDepth(depth + 1);
-          setPath((prev) => [...prev.slice(0, depth + 1), Math.max(first, 0)]);
+          setPath((prev) => [...prev.slice(0, depth + 1), first]);
+          focusRow(depth + 1, first);
         }
       }
     };
+    const onPointerEnterDelegated = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      for (let depth = 0; depth < columns.length; depth++) {
+        const panel = panelRefs.current[depth];
+        if (!panel || target === panel || !panel.contains(target)) continue;
+        const btn = target.closest("button");
+        if (!btn) continue;
+        const buttons = [...panel.querySelectorAll("button")];
+        const idx = buttons.indexOf(btn);
+        const item = idx >= 0 ? columns[depth]?.items[idx] : undefined;
+        if (!item || item.disabled) return;
+        clearTimeout(hoverTimer.current);
+        setPath((prev) => [...prev.slice(0, depth), idx]);
+        setExpandedDepth(item.children ? depth + 1 : depth);
+        return;
+      }
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointerenter", onPointerEnterDelegated);
     window.addEventListener("resize", onResize);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointerenter", onPointerEnterDelegated);
       window.removeEventListener("resize", onResize);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, path, columns, close, layerBaseId]);
+  }, [open, path, columns, close, focusRow, layerBaseId]);
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
@@ -237,10 +300,13 @@ export function CascadeMenu({
           if (open) {
             close(true);
           } else {
-            const first = items.findIndex((i) => !i.disabled);
-            setPath(first >= 0 ? [first] : []);
-            setExpandedDepth(first >= 0 && items[first]?.children ? 1 : 0);
-            setOpen(true);
+            openMenu();
+          }
+        }}
+        onKeyDown={(event) => {
+          if (!open && event.key === "ArrowDown") {
+            event.preventDefault();
+            openMenu();
           }
         }}
       >

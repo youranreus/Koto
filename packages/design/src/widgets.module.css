@@ -65,12 +65,16 @@
   border-radius: var(--koto-radius-base);
   justify-content: space-between;
 }
-.select:enabled:hover {
+.select:where(:enabled):hover {
   background: var(--koto-fill-secondary);
   border-color: var(--koto-border-primary);
 }
+.select:focus {
+  outline: none;
+}
 .select[data-state="open"],
 .select:focus-visible {
+  outline: none;
   background: var(--koto-bg-pane);
   border-color: var(--koto-border-focus);
   box-shadow: 0 0 0 2px var(--koto-accent-tint);
@@ -83,7 +87,7 @@
   border-color: var(--koto-status-danger);
   box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
 }
-.tab:enabled:hover {
+.tab:where(:enabled):hover {
   background: var(--koto-bg-workbench-hover);
 }
 .tab[data-state="active"] {
@@ -105,7 +109,7 @@
   box-sizing: border-box;
   flex: none;
 }
-.switchTrack:enabled:hover {
+.switchTrack:where(:enabled):hover {
   background: var(--koto-text-tertiary);
 }
 .thumb {
@@ -119,20 +123,17 @@
   background: var(--koto-accent-fill);
   justify-content: flex-end;
 }
-.switchTrack[data-state="checked"]:enabled:hover {
+.switchTrack[data-state="checked"]:where(:enabled):hover {
   background: var(--koto-accent-hover);
 }
 :is(.tab, .switchTrack, .select):disabled {
   cursor: not-allowed;
   opacity: 0.48;
 }
-:is(.tab, .switchTrack, .select):focus {
+:is(.tab, .switchTrack):focus {
   outline: none;
 }
 :is(.tab, .switchTrack):focus-visible {
   outline: 2px solid var(--koto-border-focus);
   outline-offset: 2px;
-}
-.select:focus-visible {
-  outline: none;
 }

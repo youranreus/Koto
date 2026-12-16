@@ -5,8 +5,8 @@ import * as Bar from "@radix-ui/react-toolbar";
 import { motion } from "motion/react";
 import { type ComponentProps, useId } from "react";
 import artwork from "../../design-tokens/generated/kubai-line-svgs.json" with { type: "json" };
+import { useLayer } from "./layer-stack.ts";
 import layers from "./layers.module.css";
-import { useLayer } from "./layers.tsx";
 import styles from "./widgets.module.css";
 
 export type IconName = keyof typeof artwork.icons;

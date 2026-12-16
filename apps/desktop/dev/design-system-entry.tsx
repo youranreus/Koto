@@ -18,6 +18,7 @@ import styles from "./design-system/design-system.module.css";
 import { FoundationsSection } from "./design-system/foundations-section.tsx";
 import { MotionFeedbackSection } from "./design-system/motion-feedback-section.tsx";
 import { OverlaysSection } from "./design-system/overlays-section.tsx";
+import type { ShowcaseToastAction } from "./design-system/types.ts";
 
 function readQueryTheme(): "light" | "dark" {
   try {
@@ -46,9 +47,14 @@ function DesignSystemApp() {
     readQueryNumber("msgSize", 15, [15, 16, 18, 22]),
   );
   const [lineHeightMode, setLineHeightMode] = useState<"auto" | "unified">("auto");
-  const [unifiedLineHeight] = useState<number>(28);
+  const [unifiedLineHeight, setUnifiedLineHeight] = useState<number>(() =>
+    readQueryNumber("unifiedLineHeight", 28, [20, 22, 24, 26, 28, 30, 32, 34, 36]),
+  );
+  const [codeSize, setCodeSize] = useState<number>(() =>
+    readQueryNumber("codeSize", 12, [10, 12, 14, 16, 18, 20, 22]),
+  );
   const [reducedMotion, setReducedMotion] = useState<ReducedMotionPreference>("user");
-  const [scrollbarMode, setScrollbarMode] = useState<ScrollbarMode>("overlay");
+  const [scrollbarMode, setScrollbarMode] = useState<ScrollbarMode>("system");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [viewport, setViewport] = useState(() =>
     typeof window !== "undefined" ? `${window.innerWidth}×${window.innerHeight}` : "1280×800",
@@ -61,26 +67,19 @@ function DesignSystemApp() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const pushToast = useCallback(
-    (input: {
-      message: string;
-      detail?: string | undefined;
-      onUndo?: (() => void) | undefined;
-    }) => {
-      const id = `toast-${toastSeq.current++}`;
-      setToasts((prev) => [
-        {
-          id,
-          message: input.message,
-          detail: input.detail,
-          undoLabel: input.onUndo ? "撤销" : undefined,
-          onUndo: input.onUndo,
-        },
-        ...prev.slice(0, 3),
-      ]);
-    },
-    [],
-  );
+  const pushToast = useCallback((input: ShowcaseToastAction) => {
+    const id = `toast-${toastSeq.current++}`;
+    setToasts((prev) => [
+      {
+        id,
+        message: input.message,
+        detail: input.detail,
+        undoLabel: input.onUndo ? "撤销" : undefined,
+        onUndo: input.onUndo,
+      },
+      ...prev.slice(0, 3),
+    ]);
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -91,8 +90,10 @@ function DesignSystemApp() {
     setUiSize(13);
     setMessageSize(15);
     setLineHeightMode("auto");
+    setUnifiedLineHeight(28);
+    setCodeSize(12);
     setReducedMotion("user");
-    setScrollbarMode("overlay");
+    setScrollbarMode("system");
     pushToast({ message: "已恢复默认外观、字号与交互偏好" });
   };
 
@@ -106,7 +107,7 @@ function DesignSystemApp() {
         messageSize,
         lineHeightMode,
         unifiedLineHeight,
-        codeSize: 12,
+        codeSize,
       }}
     >
       <div className={styles.shell}>
@@ -170,12 +171,53 @@ function DesignSystemApp() {
               </div>
 
               <div className={styles.controlGroup}>
+                <span className={styles.controlLabel}>代码字号</span>
+                <Select.Root value={String(codeSize)} onValueChange={(v) => setCodeSize(Number(v))}>
+                  <Select.Trigger aria-label="代码字号" className={styles.selectCompact}>
+                    <Select.Value />
+                    <Select.Icon />
+                  </Select.Trigger>
+                  <Select.Content>
+                    <Select.Item value="10">10 px</Select.Item>
+                    <Select.Item value="12">12 px（默认）</Select.Item>
+                    <Select.Item value="14">14 px</Select.Item>
+                    <Select.Item value="16">16 px</Select.Item>
+                    <Select.Item value="18">18 px</Select.Item>
+                    <Select.Item value="20">20 px</Select.Item>
+                    <Select.Item value="22">22 px</Select.Item>
+                  </Select.Content>
+                </Select.Root>
+              </div>
+
+              <div className={styles.controlGroup}>
                 <Switch
                   aria-label="统一消息行高"
                   checked={lineHeightMode === "unified"}
                   onCheckedChange={(checked) => setLineHeightMode(checked ? "unified" : "auto")}
                 />
                 <span className={styles.controlLabel}>统一行高</span>
+                {lineHeightMode === "unified" && (
+                  <Select.Root
+                    value={String(unifiedLineHeight)}
+                    onValueChange={(v) => setUnifiedLineHeight(Number(v))}
+                  >
+                    <Select.Trigger aria-label="统一行高值" className={styles.selectCompact}>
+                      <Select.Value />
+                      <Select.Icon />
+                    </Select.Trigger>
+                    <Select.Content>
+                      <Select.Item value="20">20 px</Select.Item>
+                      <Select.Item value="22">22 px</Select.Item>
+                      <Select.Item value="24">24 px</Select.Item>
+                      <Select.Item value="26">26 px</Select.Item>
+                      <Select.Item value="28">28 px（默认）</Select.Item>
+                      <Select.Item value="30">30 px</Select.Item>
+                      <Select.Item value="32">32 px</Select.Item>
+                      <Select.Item value="34">34 px</Select.Item>
+                      <Select.Item value="36">36 px</Select.Item>
+                    </Select.Content>
+                  </Select.Root>
+                )}
               </div>
 
               <div className={styles.controlGroup}>
@@ -188,12 +230,21 @@ function DesignSystemApp() {
               </div>
 
               <div className={styles.controlGroup}>
-                <Switch
-                  aria-label="始终显示滚动条"
-                  checked={scrollbarMode === "always"}
-                  onCheckedChange={(checked) => setScrollbarMode(checked ? "always" : "overlay")}
-                />
-                <span className={styles.controlLabel}>常显滚动条</span>
+                <span className={styles.controlLabel}>滚动条</span>
+                <Select.Root
+                  value={scrollbarMode}
+                  onValueChange={(v) => setScrollbarMode(v as ScrollbarMode)}
+                >
+                  <Select.Trigger aria-label="滚动条模式" className={styles.selectCompact}>
+                    <Select.Value />
+                    <Select.Icon />
+                  </Select.Trigger>
+                  <Select.Content>
+                    <Select.Item value="system">跟随系统</Select.Item>
+                    <Select.Item value="overlay">浮现</Select.Item>
+                    <Select.Item value="always">始终显示</Select.Item>
+                  </Select.Content>
+                </Select.Root>
               </div>
 
               <Button size="sm" variant="ghost" onClick={resetDefaults}>
@@ -228,6 +279,7 @@ function DesignSystemApp() {
             theme={theme}
             uiSize={uiSize}
             messageSize={messageSize}
+            codeSize={codeSize}
             lineHeightMode={lineHeightMode}
             unifiedLineHeight={unifiedLineHeight}
             onNotify={(message) => pushToast({ message })}

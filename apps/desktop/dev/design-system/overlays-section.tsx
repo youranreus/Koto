@@ -13,23 +13,16 @@ import {
 } from "@koto/design";
 import { useMemo, useState } from "react";
 import styles from "./design-system.module.css";
+import type { ToastCallback } from "./types.ts";
 
 const MOCK_SESSIONS = [
   { id: "s1", title: "Koto 桌面交互预览", meta: "个人电脑 · Claude" },
   { id: "s2", title: "重构变更审阅页签", meta: "公司电脑 · Codex" },
   { id: "s3", title: "排查快捷键冲突", meta: "云主机 · Claude" },
-  { id: "s4", title: "助理：本周发布计划", meta: "助理主对话" },
+  { id: "s4", title: "助理：本周发布计划", meta: "助理会话" },
 ] as const;
 
-export function OverlaysSection({
-  onToast,
-}: {
-  onToast: (toast: {
-    message: string;
-    detail?: string | undefined;
-    onUndo?: (() => void) | undefined;
-  }) => void;
-}) {
+export function OverlaysSection({ onToast }: { onToast: ToastCallback }) {
   const [overlayStatus, setOverlayStatus] = useState("可用鼠标或方向键 + Esc 测试所有浮层与菜单。");
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState("Claude Sonnet");
@@ -211,7 +204,7 @@ export function OverlaysSection({
                   </DropdownMenu.SubContent>
                 </DropdownMenu.Sub>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item disabled>已归档（禁用）</DropdownMenu.Item>
+                <DropdownMenu.Item disabled>已完成（禁用）</DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Root>
 

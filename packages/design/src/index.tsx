@@ -3,9 +3,9 @@ import * as RadixRadioGroup from "@radix-ui/react-radio-group";
 import type { ComponentProps } from "react";
 import styles from "./controls.module.css";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "quiet" | "danger" | "accent";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "quiet" | "danger";
 export type ButtonSize = "sm" | "md" | "lg";
-export type ButtonShape = "rect" | "pill" | "square" | "circle";
+export type ButtonShape = "rect" | "square" | "circle";
 
 export function Button({
   variant = "secondary",
@@ -108,6 +108,7 @@ export {
   DesignProvider,
   Dialog,
   DropdownMenu,
+  detectSystemScrollbarMode,
   Popover,
   type ReducedMotionPreference,
   resolveTypographyVars,

@@ -10,17 +10,41 @@ import {
   createContext,
   type KeyboardEventHandler,
   type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
   useContext,
-  useId,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
+import { useLayer } from "./layer-stack.ts";
 import styles from "./layers.module.css";
 import "./tokens-runtime.css";
+import { Icon } from "./widgets.tsx";
+
+export { isTopLayer, useLayer } from "./layer-stack.ts";
 
 export type ThemeMode = "system" | "light" | "dark";
 export type ReducedMotionPreference = "user" | "always" | "never";
-export type ScrollbarMode = "overlay" | "always";
+export type ScrollbarMode = "system" | "overlay" | "always";
+
+export function detectSystemScrollbarMode(): "overlay" | "always" {
+  if (typeof document === "undefined" || !document.body) return "overlay";
+  const probe = document.createElement("div");
+  probe.style.position = "fixed";
+  probe.style.top = "-9999px";
+  probe.style.left = "-9999px";
+  probe.style.width = "100px";
+  probe.style.height = "100px";
+  probe.style.overflow = "scroll";
+  probe.style.visibility = "hidden";
+  probe.style.pointerEvents = "none";
+  document.body.appendChild(probe);
+  const width = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
+  return width > 0 ? "always" : "overlay";
+}
 
 export interface TypographyPreferences {
   uiSize?: number | undefined;
@@ -41,14 +65,12 @@ export function resolveTypographyVars(prefs: TypographyPreferences): Record<stri
   const codeSize = prefs.codeSize ?? 12;
   const codeLineHeight = scalePx(20, codeSize, 12);
 
-  const isUnified =
-    prefs.lineHeightMode === "unified" && typeof prefs.unifiedLineHeight === "number";
-  const assistantLineHeight = isUnified
-    ? Math.round(prefs.unifiedLineHeight!)
-    : scalePx(22, msgSize, 15);
-  const codingLineHeight = isUnified
-    ? Math.round(prefs.unifiedLineHeight!)
-    : scalePx(24, msgSize, 15);
+  const unifiedLineHeight =
+    prefs.lineHeightMode === "unified" && typeof prefs.unifiedLineHeight === "number"
+      ? Math.round(prefs.unifiedLineHeight)
+      : undefined;
+  const assistantLineHeight = unifiedLineHeight ?? scalePx(22, msgSize, 15);
+  const codingLineHeight = unifiedLineHeight ?? scalePx(24, msgSize, 15);
 
   // Proportional heading scale matching Appendix B measurements (15/16/18/22px)
   const h1Size = scalePx(22, msgSize, 15);
@@ -84,6 +106,7 @@ export function resolveTypographyVars(prefs: TypographyPreferences): Record<stri
 }
 
 const ThemeContext = createContext<ThemeMode | undefined>(undefined);
+const ScrollbarContext = createContext<ScrollbarMode | undefined>(undefined);
 
 export function DesignProvider({
   children,
@@ -101,8 +124,11 @@ export function DesignProvider({
   typography?: TypographyPreferences | undefined;
 }) {
   const inheritedTheme = useContext(ThemeContext);
+  const inheritedScrollbar = useContext(ScrollbarContext);
   const ownsTheme = theme !== undefined || inheritedTheme === undefined;
   const resolvedTheme = theme ?? inheritedTheme ?? "system";
+  const ownsScrollbar = scrollbarMode !== undefined || inheritedScrollbar === undefined;
+  const resolvedScrollbarPref = scrollbarMode ?? inheritedScrollbar ?? "system";
   const resolvedMotion = reducedMotion ?? "user";
 
   useLayoutEffect(() => {
@@ -148,15 +174,29 @@ export function DesignProvider({
   }, [reducedMotion]);
 
   useLayoutEffect(() => {
-    if (scrollbarMode === undefined) return;
+    if (!ownsScrollbar) return;
     const root = document.documentElement;
     const previous = root.getAttribute("data-scrollbar");
-    root.dataset.scrollbar = scrollbarMode;
+    const previousPref = root.getAttribute("data-scrollbar-preference");
+    const sync = () => {
+      root.dataset.scrollbarPreference = resolvedScrollbarPref;
+      root.dataset.scrollbar =
+        resolvedScrollbarPref === "system" ? detectSystemScrollbarMode() : resolvedScrollbarPref;
+    };
+    sync();
+    if (resolvedScrollbarPref === "system") {
+      window.addEventListener("resize", sync);
+    }
     return () => {
+      if (resolvedScrollbarPref === "system") {
+        window.removeEventListener("resize", sync);
+      }
       if (previous === null) root.removeAttribute("data-scrollbar");
       else root.dataset.scrollbar = previous;
+      if (previousPref === null) root.removeAttribute("data-scrollbar-preference");
+      else root.dataset.scrollbarPreference = previousPref;
     };
-  }, [scrollbarMode]);
+  }, [ownsScrollbar, resolvedScrollbarPref]);
 
   const typographyUiSize = typography?.uiSize;
   const typographyMsgSize = typography?.messageSize;
@@ -208,30 +248,18 @@ export function DesignProvider({
   }, [systemPanelOpen]);
   return (
     <ThemeContext.Provider value={resolvedTheme}>
-      <MotionConfig reducedMotion={resolvedMotion} transition={{ duration: 0.15, ease: "easeOut" }}>
-        <Tip.Provider delayDuration={400} skipDelayDuration={350}>
-          {children}
-        </Tip.Provider>
-      </MotionConfig>
+      <ScrollbarContext.Provider value={resolvedScrollbarPref}>
+        <MotionConfig
+          reducedMotion={resolvedMotion}
+          transition={{ duration: 0.15, ease: "easeOut" }}
+        >
+          <Tip.Provider delayDuration={400} skipDelayDuration={350}>
+            {children}
+          </Tip.Provider>
+        </MotionConfig>
+      </ScrollbarContext.Provider>
     </ThemeContext.Provider>
   );
-}
-
-// Radix registers its document listener in a passive effect. During portal handoff the previous
-// listener can still fire. Never let it dismiss a parent while a newer layer owns Escape.
-export function useLayer(onEscape?: (event: KeyboardEvent) => void) {
-  const id = useId();
-  return {
-    "data-koto-layer": id,
-    onEscapeKeyDown(event: KeyboardEvent) {
-      const layers = document.querySelectorAll("[data-koto-layer]");
-      if (layers[layers.length - 1]?.getAttribute("data-koto-layer") !== id) {
-        event.preventDefault();
-        return;
-      }
-      onEscape?.(event);
-    },
-  };
 }
 
 export const Dialog = {
@@ -356,6 +384,107 @@ function useMenuKeys(onCapture?: KeyboardEventHandler<HTMLDivElement>) {
   return capture;
 }
 
+interface SubMenuContextValue {
+  closeSub: () => void;
+  isOpenRef: RefObject<boolean>;
+  triggerRef: RefObject<HTMLDivElement | null>;
+}
+
+const SubMenuContext = createContext<SubMenuContextValue | null>(null);
+
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (!ref) return;
+  if (typeof ref === "function") {
+    ref(value);
+  } else {
+    (ref as { current: T | null }).current = value;
+  }
+}
+
+function useSubMenuEscape(onEscapeKeyDown?: (event: KeyboardEvent) => void) {
+  const subCtx = useContext(SubMenuContext);
+  return useLayer((event) => {
+    onEscapeKeyDown?.(event);
+    if (event.defaultPrevented || !subCtx || !subCtx.isOpenRef.current) return;
+    event.preventDefault();
+    subCtx.isOpenRef.current = false;
+    subCtx.closeSub();
+    const trigger = subCtx.triggerRef.current;
+    if (trigger) {
+      trigger.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (document.activeElement !== trigger) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
+    }
+  });
+}
+
+function DropdownSub({
+  open,
+  defaultOpen = false,
+  onOpenChange,
+  children,
+}: ComponentProps<typeof Dropdown.Sub>) {
+  const isControlled = open !== undefined;
+  const [innerOpen, setInnerOpen] = useState(defaultOpen);
+  const currentOpen = isControlled ? open : innerOpen;
+  const isOpenRef = useRef(currentOpen);
+  isOpenRef.current = currentOpen;
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      isOpenRef.current = next;
+      if (!isControlled) setInnerOpen(next);
+      onOpenChange?.(next);
+    },
+    [isControlled, onOpenChange],
+  );
+  const closeSub = useCallback(() => handleOpenChange(false), [handleOpenChange]);
+
+  return (
+    <SubMenuContext.Provider value={{ closeSub, isOpenRef, triggerRef }}>
+      <Dropdown.Sub open={currentOpen} onOpenChange={handleOpenChange}>
+        {children}
+      </Dropdown.Sub>
+    </SubMenuContext.Provider>
+  );
+}
+
+function ContextSub({
+  open,
+  defaultOpen = false,
+  onOpenChange,
+  children,
+}: ComponentProps<typeof Context.Sub>) {
+  const isControlled = open !== undefined;
+  const [innerOpen, setInnerOpen] = useState(defaultOpen);
+  const currentOpen = isControlled ? open : innerOpen;
+  const isOpenRef = useRef(currentOpen);
+  isOpenRef.current = currentOpen;
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      isOpenRef.current = next;
+      if (!isControlled) setInnerOpen(next);
+      onOpenChange?.(next);
+    },
+    [isControlled, onOpenChange],
+  );
+  const closeSub = useCallback(() => handleOpenChange(false), [handleOpenChange]);
+
+  return (
+    <SubMenuContext.Provider value={{ closeSub, isOpenRef, triggerRef }}>
+      <Context.Sub open={currentOpen} onOpenChange={handleOpenChange}>
+        {children}
+      </Context.Sub>
+    </SubMenuContext.Provider>
+  );
+}
+
 export const DropdownMenu = {
   Root(props: Omit<ComponentProps<typeof Dropdown.Root>, "modal">) {
     return <Dropdown.Root {...props} modal={false} />;
@@ -367,13 +496,30 @@ export const DropdownMenu = {
   RadioItem: Dropdown.RadioItem,
   Separator: Dropdown.Separator,
   Label: Dropdown.Label,
-  Sub: Dropdown.Sub,
-  SubTrigger({ className = "", children, ...props }: ComponentProps<typeof Dropdown.SubTrigger>) {
+  Sub: DropdownSub,
+  SubTrigger({
+    className = "",
+    children,
+    ref,
+    ...props
+  }: ComponentProps<typeof Dropdown.SubTrigger>) {
+    const subCtx = useContext(SubMenuContext);
+    const mergedRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        if (subCtx) subCtx.triggerRef.current = node;
+        assignRef(ref, node);
+      },
+      [ref, subCtx],
+    );
     return (
-      <Dropdown.SubTrigger {...props} className={`${styles.subTrigger} ${className}`}>
+      <Dropdown.SubTrigger
+        {...props}
+        ref={mergedRef}
+        className={`${styles.subTrigger} ${className}`}
+      >
         <span className={styles.subTriggerLabel}>{children}</span>
         <span className={styles.subTriggerChevron} aria-hidden="true">
-          ›
+          <Icon name="chevron-right" size="xs" />
         </span>
       </Dropdown.SubTrigger>
     );
@@ -384,7 +530,7 @@ export const DropdownMenu = {
     ...props
   }: ComponentProps<typeof Dropdown.SubContent>) {
     const capture = useMenuKeys(onKeyDownCapture);
-    const layer = useLayer(props.onEscapeKeyDown);
+    const layer = useSubMenuEscape(props.onEscapeKeyDown);
     return (
       <Dropdown.Portal>
         <Dropdown.SubContent
@@ -428,13 +574,30 @@ export const ContextMenu = {
   RadioItem: Context.RadioItem,
   Separator: Context.Separator,
   Label: Context.Label,
-  Sub: Context.Sub,
-  SubTrigger({ className = "", children, ...props }: ComponentProps<typeof Context.SubTrigger>) {
+  Sub: ContextSub,
+  SubTrigger({
+    className = "",
+    children,
+    ref,
+    ...props
+  }: ComponentProps<typeof Context.SubTrigger>) {
+    const subCtx = useContext(SubMenuContext);
+    const mergedRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        if (subCtx) subCtx.triggerRef.current = node;
+        assignRef(ref, node);
+      },
+      [ref, subCtx],
+    );
     return (
-      <Context.SubTrigger {...props} className={`${styles.subTrigger} ${className}`}>
+      <Context.SubTrigger
+        {...props}
+        ref={mergedRef}
+        className={`${styles.subTrigger} ${className}`}
+      >
         <span className={styles.subTriggerLabel}>{children}</span>
         <span className={styles.subTriggerChevron} aria-hidden="true">
-          ›
+          <Icon name="chevron-right" size="xs" />
         </span>
       </Context.SubTrigger>
     );
@@ -445,7 +608,7 @@ export const ContextMenu = {
     ...props
   }: ComponentProps<typeof Context.SubContent>) {
     const capture = useMenuKeys(onKeyDownCapture);
-    const layer = useLayer(props.onEscapeKeyDown);
+    const layer = useSubMenuEscape(props.onEscapeKeyDown);
     return (
       <Context.Portal>
         <Context.SubContent

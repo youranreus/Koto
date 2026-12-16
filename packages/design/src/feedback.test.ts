@@ -68,7 +68,7 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
     expect(ContextMenu.SubContent).toBeDefined();
   });
 
-  it("CascadeMenu marks trigger with data-menu-open and panels with data-koto-layer", () => {
+  it("CascadeMenu does not auto-open submenu on trigger click and closes layer-by-layer on Escape", () => {
     const onOpenChange = vi.fn();
     const view = mount(
       createElement(CascadeMenu, {
@@ -89,17 +89,40 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
     const trigger = view.host.querySelector<HTMLButtonElement>("button");
     expect(trigger?.getAttribute("data-menu-open")).toBeNull();
 
+    // Initial click opens ONLY root menu (submenu must not auto-open)
     act(() => {
       trigger?.click();
     });
     expect(onOpenChange).toHaveBeenCalledWith(true);
     expect(trigger?.getAttribute("data-menu-open")).toBe("true");
+    expect(document.body.querySelectorAll('[role="menu"]').length).toBe(1);
     const panel = document.body.querySelector('[role="menu"]');
     expect(panel?.getAttribute("data-koto-layer")).toBeTruthy();
+
+    // ArrowRight opens submenu
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(document.body.querySelectorAll('[role="menu"]').length).toBe(2);
+
+    // First Escape closes only the submenu and keeps root menu open with parent row focused
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.body.querySelectorAll('[role="menu"]').length).toBe(1);
+    expect(document.activeElement?.textContent).toContain("导出");
+
+    // Second Escape closes root menu and returns focus to trigger
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.body.querySelectorAll('[role="menu"]').length).toBe(0);
+    expect(document.activeElement).toBe(trigger);
   });
 
-  it("TooltipGroup enforces 400ms initial open, 0ms sibling transfer, 100ms close delay, and 250ms info preview", () => {
+  it("TooltipGroup enforces 400ms open, 0ms sibling transfer, 100ms close delay + 100ms fade-out, grouped close event, and 250ms preview", () => {
     vi.useFakeTimers();
+    const events: Array<{ kind: string; waitDelayMs: number; fadeDurationMs: number }> = [];
     const view = mount(
       createElement(
         "div",
@@ -109,18 +132,23 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
           null,
           createElement(
             HoverTip,
-            { content: "新建会话" },
+            { content: "新建会话", label: "新建", onTimingEvent: (e) => events.push(e) },
             createElement("button", { type: "button" }, "新建"),
           ),
           createElement(
             HoverTip,
-            { content: "搜索会话" },
+            { content: "搜索会话", label: "搜索", onTimingEvent: (e) => events.push(e) },
             createElement("button", { type: "button" }, "搜索"),
           ),
         ),
         createElement(
           HoverTip,
-          { kind: "preview", content: "会话详情预览" },
+          {
+            kind: "preview",
+            content: "会话详情预览",
+            label: "预览",
+            onTimingEvent: (e) => events.push(e),
+          },
           createElement("button", { type: "button" }, "预览"),
         ),
       ),
@@ -144,6 +172,8 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
     const firstTip = document.body.querySelector('[role="tooltip"]');
     expect(firstTip?.textContent).toBe("新建会话");
     expect(firstTip?.getAttribute("data-wait-delay-ms")).toBe("400");
+    expect(firstTip?.getAttribute("data-fade-duration-ms")).toBe("100");
+    expect(firstTip?.getAttribute("data-state")).toBe("open");
 
     // 2. Continuous move to sibling in same group opens with 0ms delay
     act(() => {
@@ -158,10 +188,30 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
     expect(siblingTip?.textContent).toBe("搜索会话");
     expect(siblingTip?.getAttribute("data-wait-delay-ms")).toBe("0");
 
-    // 3. Pointer leave waits 100ms close delay before disappearing
+    // 3. Pointer leave waits 100ms close delay, then enters 100ms closing fade-out before unmounting
     act(() => {
       btnSearch?.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
     });
+    act(() => {
+      vi.advanceTimersByTime(99);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')?.getAttribute("data-state")).toBe(
+      "open",
+    );
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    // Close delay elapsed -> closing phase active (100ms fade-out) & grouped close timing event recorded
+    expect(document.body.querySelector('[role="tooltip"]')?.getAttribute("data-state")).toBe(
+      "closed",
+    );
+    expect(events[events.length - 1]).toMatchObject({
+      kind: "close",
+      waitDelayMs: 100,
+      fadeDurationMs: 100,
+      source: "pointer",
+    });
+
     act(() => {
       vi.advanceTimersByTime(99);
     });
@@ -185,6 +235,47 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
     const previewTip = document.body.querySelector('[role="tooltip"]');
     expect(previewTip?.textContent).toBe("会话详情预览");
     expect(previewTip?.getAttribute("data-wait-delay-ms")).toBe("250");
+  });
+
+  it("HoverTip reports 0.01ms fade duration under reduced motion", () => {
+    vi.useFakeTimers();
+    const events: Array<{ kind: string; waitDelayMs: number; fadeDurationMs: number }> = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        createElement(
+          DesignProvider,
+          { theme: "light", reducedMotion: "always" },
+          createElement(
+            HoverTip,
+            { content: "减少动效提示", label: "动效", onTimingEvent: (e) => events.push(e) },
+            createElement("button", { type: "button" }, "触发"),
+          ),
+        ),
+      );
+    });
+    cleanups.push(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+
+    const btn = host.querySelector("button");
+    act(() => {
+      btn?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      vi.advanceTimersByTime(400);
+    });
+    const tip = document.body.querySelector('[role="tooltip"]');
+    expect(tip?.getAttribute("data-fade-duration-ms")).toBe("0.01");
+    expect(events[0]).toMatchObject({ kind: "open", waitDelayMs: 400, fadeDurationMs: 0.01 });
+
+    act(() => {
+      btn?.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
+      vi.advanceTimersByTime(100);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+    expect(events[1]).toMatchObject({ kind: "close", waitDelayMs: 100, fadeDurationMs: 0.01 });
   });
 
   it("CopyButton swaps in-place to checkmark for 2000ms then reverts", () => {

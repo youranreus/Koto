@@ -283,6 +283,7 @@
   font-size: var(--koto-font-size-xxs);
   line-height: var(--koto-line-height-xxs);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   background: var(--koto-fill-secondary);
   color: var(--koto-text-secondary);
   white-space: nowrap;
@@ -320,6 +321,7 @@
   color: var(--koto-text-secondary);
   font-size: var(--koto-font-size-xs);
   line-height: var(--koto-line-height-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Swatches & Token Table */
@@ -471,6 +473,7 @@
   justify-content: center;
   font-family: var(--koto-font-mono);
   font-size: var(--koto-font-size-xxs);
+  font-variant-numeric: tabular-nums;
 }
 
 .concentricOuter {
@@ -694,6 +697,7 @@
   font-family: var(--koto-font-mono);
   font-size: var(--koto-font-size-xs);
   line-height: var(--koto-line-height-xs);
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
   gap: 4px;

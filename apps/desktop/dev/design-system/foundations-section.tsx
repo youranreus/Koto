@@ -145,6 +145,7 @@ export function FoundationsSection({
   theme,
   uiSize,
   messageSize,
+  codeSize,
   lineHeightMode,
   unifiedLineHeight,
   onNotify,
@@ -152,6 +153,7 @@ export function FoundationsSection({
   theme: "light" | "dark";
   uiSize: number;
   messageSize: number;
+  codeSize: number;
   lineHeightMode: "auto" | "unified";
   unifiedLineHeight: number;
   onNotify: (message: string) => void;
@@ -167,8 +169,9 @@ export function FoundationsSection({
   const h1Ref = useRef<HTMLHeadingElement>(null);
   const h2Ref = useRef<HTMLHeadingElement>(null);
   const h3Ref = useRef<HTMLHeadingElement>(null);
+  const codeRef = useRef<HTMLPreElement>(null);
 
-  const measureKey = `${theme}:${uiSize}:${messageSize}:${lineHeightMode}:${unifiedLineHeight}`;
+  const measureKey = `${theme}:${uiSize}:${messageSize}:${codeSize}:${lineHeightMode}:${unifiedLineHeight}`;
 
   useEffect(() => {
     if (!measureKey) return;
@@ -195,6 +198,7 @@ export function FoundationsSection({
         h1: measure(h1Ref.current),
         h2: measure(h2Ref.current),
         h3: measure(h3Ref.current),
+        code: measure(codeRef.current),
       });
     });
     return () => cancelAnimationFrame(raf);
@@ -354,7 +358,7 @@ export function FoundationsSection({
               </span>
             </div>
             <div ref={codingRef} className={styles.specimenCoding}>
-              已完成三处状态边界检查：窗口缩至最小尺寸后仍可返回对话、关闭浮层并继续输入，无横向溢出。
+              已完成三处状态边界检查：窗口缩至最小尺寸后仍可返回会话、关闭浮层并继续输入，无横向溢出。
             </div>
           </div>
         </div>
@@ -390,9 +394,17 @@ export function FoundationsSection({
               </span>
             </div>
           </div>
-          <pre className={styles.specimenCode}>
-            {`// 等宽代码默认 12/20px（范围 10–22px）\nconst layout = { minWindow: "440×400", hairline: "1px", stroke: 2 };`}
-          </pre>
+          <div className={styles.cardSubtle}>
+            <div className={styles.rowBetween}>
+              <span className={styles.fieldLabel}>代码块（默认 12 / 20 px，范围 10–22 px）</span>
+              <span className={styles.mono} data-testid="measured-code-type">
+                {measuredType.code ?? "—"}
+              </span>
+            </div>
+            <pre ref={codeRef} className={styles.specimenCode}>
+              {`// 等宽代码当前 ${codeSize}px（范围 10–22px）\nconst layout = { minWindow: "440×400", hairline: "1px", stroke: 2 };`}
+            </pre>
+          </div>
           <p className={styles.cardMeta}>
             调节范围注记：代码字号 10–22px
             已由调研记录确认；界面字号（12–16px）与消息字号（13–22px）范围标{" "}

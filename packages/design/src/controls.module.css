@@ -36,10 +36,6 @@
   padding: var(--koto-spacing-sm) var(--koto-spacing-lg);
 }
 
-.button[data-shape="pill"] {
-  border-radius: var(--koto-radius-pill);
-}
-
 .button[data-shape="square"] {
   border-radius: var(--koto-radius-base);
   padding: 0;
@@ -89,21 +85,6 @@
   background: var(--koto-fill-primary-disabled);
   color: var(--koto-text-quaternary);
   opacity: 1;
-}
-
-.button[data-variant="accent"] {
-  background: var(--koto-accent-fill);
-  color: var(--koto-text-on-primary);
-  border-color: transparent;
-}
-
-.button[data-variant="accent"]:where(:enabled):hover {
-  background: var(--koto-accent-hover);
-  border-color: transparent;
-}
-
-.button[data-variant="accent"]:where(:enabled):active {
-  background: var(--koto-accent-pressed);
 }
 
 .button[data-variant="ghost"],
@@ -230,9 +211,17 @@
   color: var(--koto-text-quaternary);
 }
 
-.input:hover:not(:disabled):not(:focus),
-.textArea:hover:not(:disabled):not(:focus) {
+.input:where(:enabled:not(:focus):not([data-invalid="true"])):hover,
+.textArea:where(:enabled:not(:focus):not([data-invalid="true"])):hover {
   border-color: var(--koto-border-primary);
+}
+
+.input:disabled,
+.textArea:disabled {
+  background: var(--koto-fill-secondary-disabled);
+  color: var(--koto-text-quaternary);
+  border-color: var(--koto-border-quaternary);
+  cursor: not-allowed;
 }
 
 .input:focus,
@@ -257,12 +246,4 @@
 .textArea[data-invalid="true"]:focus-visible {
   border-color: var(--koto-status-danger);
   box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
-}
-
-.input:disabled,
-.textArea:disabled {
-  background: var(--koto-fill-secondary-disabled);
-  color: var(--koto-text-quaternary);
-  border-color: var(--koto-border-quaternary);
-  cursor: not-allowed;
 }

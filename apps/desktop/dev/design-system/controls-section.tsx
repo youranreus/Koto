@@ -15,6 +15,7 @@ import {
 } from "@koto/design";
 import { useState } from "react";
 import styles from "./design-system.module.css";
+import type { ToastCallback } from "./types.ts";
 
 interface FormDraft {
   alias: string;
@@ -38,15 +39,7 @@ const INITIAL_FORM: FormDraft = {
   scalePercent: 100,
 };
 
-export function ControlsSection({
-  onToast,
-}: {
-  onToast: (toast: {
-    message: string;
-    detail?: string | undefined;
-    onUndo?: (() => void) | undefined;
-  }) => void;
-}) {
+export function ControlsSection({ onToast }: { onToast: ToastCallback }) {
   const [buttonFeedback, setButtonFeedback] = useState(
     "点击任意按钮查看反馈，Tab 键可核对焦点环。",
   );
@@ -57,7 +50,9 @@ export function ControlsSection({
   const [forceInvalid, setForceInvalid] = useState(true);
   const [selectedModel, setSelectedModel] = useState("claude-sonnet");
   const [checkItems, setCheckItems] = useState({ a: true, b: false });
+  const [requiredAgreed, setRequiredAgreed] = useState(false);
   const [radioValue, setRadioValue] = useState("auto");
+  const [errorRadioValue, setErrorRadioValue] = useState("");
   const [switchOn, setSwitchOn] = useState(true);
   const [sliderValue, setSliderValue] = useState(72);
   const [segmentValue, setSegmentValue] = useState("preview");
@@ -152,10 +147,7 @@ export function ControlsSection({
             data-testid="btn-danger"
             onClick={() => setButtonFeedback("已触发：危险操作按钮（红色）")}
           >
-            删除项目
-          </Button>
-          <Button variant="accent" onClick={() => setButtonFeedback("已触发：强调按钮（蓝色）")}>
-            连接设备
+            移除项目
           </Button>
           <Button variant="primary" disabled>
             禁用主按钮
@@ -275,15 +267,19 @@ export function ControlsSection({
 
           <div className={styles.fieldGroup}>
             <label htmlFor="demo-textarea" className={styles.fieldLabel}>
-              多行说明输入
+              多行说明输入（错误态含就地提示）
             </label>
             <TextArea
               id="demo-textarea"
               rows={2}
               invalid={forceInvalid}
+              aria-describedby={forceInvalid ? "demo-textarea-error-msg" : undefined}
               placeholder="输入补充说明…"
               defaultValue="支持中文输入与多行扩展。"
             />
+            {forceInvalid && (
+              <FieldError id="demo-textarea-error-msg">补充说明过短，请至少填写两句说明</FieldError>
+            )}
           </div>
         </div>
 
@@ -306,7 +302,11 @@ export function ControlsSection({
               </Select.Root>
 
               <Select.Root defaultValue="unset">
-                <Select.Trigger aria-label="错误态下拉选择" invalid={forceInvalid}>
+                <Select.Trigger
+                  aria-label="错误态下拉选择"
+                  invalid={forceInvalid}
+                  aria-describedby={forceInvalid ? "demo-select-error-msg" : undefined}
+                >
                   <Select.Value />
                   <Select.Icon />
                 </Select.Trigger>
@@ -326,6 +326,9 @@ export function ControlsSection({
                 </Select.Content>
               </Select.Root>
             </div>
+            {forceInvalid && (
+              <FieldError id="demo-select-error-msg">请选择一台在线设备后再继续</FieldError>
+            )}
           </div>
 
           <div className={styles.fieldGroup}>
@@ -352,14 +355,27 @@ export function ControlsSection({
                 />
               </div>
               <div className={styles.row}>
-                <Checkbox label="必选确认项（错误态）" checked={false} invalid={forceInvalid} />
+                <Checkbox
+                  label="必选确认项（错误态）"
+                  checked={requiredAgreed}
+                  onCheckedChange={setRequiredAgreed}
+                  invalid={forceInvalid && !requiredAgreed}
+                  aria-describedby={
+                    forceInvalid && !requiredAgreed ? "demo-checkbox-error-msg" : undefined
+                  }
+                />
                 <Checkbox label="禁用已勾选" checked={true} disabled />
               </div>
+              {forceInvalid && !requiredAgreed && (
+                <FieldError id="demo-checkbox-error-msg">
+                  请先勾选此项以确认本地模拟操作范围
+                </FieldError>
+              )}
             </div>
           </div>
 
           <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>单选组</span>
+            <span className={styles.fieldLabel}>单选组（常规与错误态）</span>
             <RadioGroup.Root
               aria-label="连接策略"
               orientation="horizontal"
@@ -370,6 +386,29 @@ export function ControlsSection({
               <RadioGroup.Item value="manual" label="仅手动连接" />
               <RadioGroup.Item value="disabled" label="只读模式（禁用）" disabled />
             </RadioGroup.Root>
+            <RadioGroup.Root
+              aria-label="必选权限级别"
+              orientation="horizontal"
+              value={errorRadioValue}
+              onValueChange={setErrorRadioValue}
+              aria-describedby={
+                forceInvalid && !errorRadioValue ? "demo-radio-error-msg" : undefined
+              }
+            >
+              <RadioGroup.Item
+                value="approve"
+                label="需审批"
+                invalid={forceInvalid && !errorRadioValue}
+              />
+              <RadioGroup.Item
+                value="auto-edit"
+                label="自动改文件"
+                invalid={forceInvalid && !errorRadioValue}
+              />
+            </RadioGroup.Root>
+            {forceInvalid && !errorRadioValue && (
+              <FieldError id="demo-radio-error-msg">请先选择一个默认执行权限</FieldError>
+            )}
           </div>
 
           <div className={styles.rowBetween}>

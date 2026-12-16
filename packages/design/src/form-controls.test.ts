@@ -95,8 +95,7 @@ describe("Shared form and interactive controls", () => {
         createElement(Button, { variant: "primary" }, "发送"),
         createElement(Button, { variant: "secondary" }, "取消"),
         createElement(Button, { variant: "ghost" }, "更多"),
-        createElement(Button, { variant: "danger" }, "删除"),
-        createElement(Button, { variant: "accent" }, "连接"),
+        createElement(Button, { variant: "danger" }, "移除"),
         createElement(Button, { shape: "circle", "aria-label": "停止生成" }, "停"),
         createElement(Button, { shape: "square", "aria-label": "复制" }, "复"),
       ),
@@ -109,12 +108,11 @@ describe("Shared form and interactive controls", () => {
       "secondary",
       "ghost",
       "danger",
-      "accent",
       "secondary",
       "secondary",
     ]);
-    expect(buttons[5]?.dataset.shape).toBe("circle");
-    expect(buttons[6]?.dataset.shape).toBe("square");
+    expect(buttons[4]?.dataset.shape).toBe("circle");
+    expect(buttons[5]?.dataset.shape).toBe("square");
   });
 
   it("marks Input and TextArea with aria-invalid when invalid is true", () => {

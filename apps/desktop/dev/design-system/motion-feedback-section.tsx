@@ -1,20 +1,25 @@
 import {
   Button,
   CopyButton,
+  detectSystemScrollbarMode,
   HoverTip,
   Icon,
+  type ScrollbarMode,
   StatusBanner,
   TooltipGroup,
   type TooltipTimingEvent,
 } from "@koto/design";
 import { useEffect, useRef, useState } from "react";
 import styles from "./design-system.module.css";
+import type { ToastCallback } from "./types.ts";
 
 interface LiveAuditSnapshot {
   viewport: string;
   theme: string;
   reducedMotionAttr: string;
+  scrollbarPreference: string;
   scrollbarAttr: string;
+  detectedSystemScrollbar: "overlay" | "always";
   motionFast: string;
   motionNormal: string;
   pressScale: string;
@@ -102,12 +107,8 @@ export function MotionFeedbackSection({
   uiSize: number;
   messageSize: number;
   reducedMotion: "user" | "always" | "never";
-  scrollbarMode: "overlay" | "always";
-  onToast: (toast: {
-    message: string;
-    detail?: string | undefined;
-    onUndo?: (() => void) | undefined;
-  }) => void;
+  scrollbarMode: ScrollbarMode;
+  onToast: ToastCallback;
 }) {
   const eventSeq = useRef(1);
   const [timingEvents, setTimingEvents] = useState<Array<{ id: number; text: string }>>([
@@ -138,7 +139,9 @@ export function MotionFeedbackSection({
         viewport: `${window.innerWidth}×${window.innerHeight}`,
         theme: root.dataset.theme ?? theme,
         reducedMotionAttr: root.dataset.reducedMotion ?? "system",
-        scrollbarAttr: root.dataset.scrollbar ?? scrollbarMode,
+        scrollbarPreference: root.dataset.scrollbarPreference ?? scrollbarMode,
+        scrollbarAttr: root.dataset.scrollbar ?? "overlay",
+        detectedSystemScrollbar: detectSystemScrollbarMode(),
         motionFast: cs.getPropertyValue("--koto-motion-fast").trim(),
         motionNormal: cs.getPropertyValue("--koto-motion-normal").trim(),
         pressScale: cs.getPropertyValue("--koto-press-scale").trim(),
@@ -336,18 +339,27 @@ export function MotionFeedbackSection({
               <span className={`${styles.badge} ${styles.badgePending}`}>宽度待校准</span>
             </h3>
             <p className={styles.cardMeta}>
-              浮现模式静息隐藏、悬停显现并加粗；切换到顶部「始终显示滚动条」时保留轨道槽位并常驻可见。
+              浮现模式静息隐藏、悬停显现并加粗（6px→10px）；始终显示保留 12px
+              轨道槽位；默认跟随系统偏好自动探测。
             </p>
           </div>
           <span className={styles.mono} data-testid="scrollbar-mode-badge">
-            当前全局模式：{scrollbarMode === "always" ? "始终显示" : "浮现加粗"}
+            偏好：
+            {scrollbarMode === "system"
+              ? "跟随系统"
+              : scrollbarMode === "always"
+                ? "始终显示"
+                : "浮现"}{" "}
+            · 系统探测：{audit?.detectedSystemScrollbar === "always" ? "常显" : "浮现"} · 实际生效：
+            {audit?.scrollbarAttr === "always" ? "始终显示" : "浮现加粗"}
           </span>
         </div>
 
         <div className={styles.grid}>
           <div className={styles.stack}>
             <span className={styles.fieldLabel}>
-              跟随顶部全局开关（data-scrollbar={scrollbarMode}）
+              跟随顶部设置（preference={audit?.scrollbarPreference ?? scrollbarMode} →
+              data-scrollbar={audit?.scrollbarAttr ?? "overlay"}）
             </span>
             <section
               className={`${styles.scrollDemoBox} koto-scroll-area`}
@@ -433,7 +445,8 @@ export function MotionFeedbackSection({
                   <tr>
                     <td>减少动态效果 / 滚动条属性</td>
                     <td className={styles.mono}>
-                      motion={audit.reducedMotionAttr} · scrollbar={audit.scrollbarAttr}
+                      motion={audit.reducedMotionAttr} · pref={audit.scrollbarPreference} ·
+                      resolved={audit.scrollbarAttr}（OS:{audit.detectedSystemScrollbar}）
                     </td>
                   </tr>
                   <tr>
