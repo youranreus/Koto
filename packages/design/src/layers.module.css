@@ -10,7 +10,9 @@
 .floating,
 .tip {
   color: var(--koto-text-primary);
-  font: var(--koto-font-size-base) / var(--koto-line-height-base) var(--koto-font-sans);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
   background: var(--koto-bg-elevated);
   border: 0;
   border-radius: var(--koto-radius-xxl);
@@ -42,11 +44,12 @@
     0 6px 14px -4px var(--koto-elevation-modal-key),
     0 0 0 1px var(--koto-elevation-ring);
   background: var(--koto-bg-canvas);
-  width: 420px;
+  width: min(440px, calc(100vw - 24px));
 }
 .modal h2 {
   margin: 0;
   font-size: var(--koto-font-size-xl);
+  line-height: var(--koto-line-height-xl);
 }
 .modal p {
   color: var(--koto-text-secondary);
@@ -55,6 +58,7 @@
   padding: 6px 10px;
   border-radius: var(--koto-radius-base);
   font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
   box-shadow:
     0 4px 12px -1px var(--koto-elevation-inline-ambient),
     0 2px 4px -2px var(--koto-elevation-inline-key),
@@ -62,48 +66,129 @@
 }
 .menu {
   padding: var(--koto-spacing-xs);
-  min-width: min(160px, 100vw - 16px);
+  min-width: min(176px, 100vw - 16px);
 }
-.menu :is([role="menuitem"], [role="option"]) {
+.menu :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]) {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--koto-spacing-sm);
-  min-height: var(--koto-workbench-menu-row-height);
-  padding: 0 var(--koto-spacing-sm);
+  min-height: max(
+    var(--koto-workbench-menu-row-height),
+    calc(var(--koto-ui-line-height, 18px) + 12px)
+  );
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
   border-radius: var(--koto-radius-menu-row);
   cursor: pointer;
   outline: none;
+  user-select: none;
+  transition: background-color var(--koto-motion-fast, 100ms) ease-out;
 }
 .menu [data-highlighted] {
   background: var(--koto-fill-hover);
 }
+.menu [data-state="open"][aria-haspopup="menu"] {
+  background: var(--koto-fill-hover);
+}
 .menu [data-disabled] {
-  opacity: 0.5;
-  cursor: default;
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 .menu [role="separator"] {
   height: 1px;
   margin: var(--koto-spacing-xs);
   background: var(--koto-border-tertiary);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .modal,
-  .menu,
-  .floating,
-  .tip,
-  .overlay {
-    animation: appear 140ms ease-out;
-  }
-  :is(.modal, .menu, .floating, .tip, .overlay)[data-state="closed"] {
-    animation: disappear 120ms ease-out;
-    pointer-events: none;
-  }
-  /* Radix keeps its positioning box mounted until the content finishes fading. */
-  [data-radix-popper-content-wrapper]:has(> :is(.floating, .menu, .tip)[data-state="closed"]) {
-    pointer-events: none;
+.subTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-sm);
+}
+.subTriggerLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  min-width: 0;
+}
+.subTriggerChevron {
+  color: var(--koto-icon-tertiary);
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* Directional layer offset variables (Appendix C & Spec 130 §7) */
+.menu[data-side="bottom"],
+.floating[data-side="bottom"] {
+  --koto-shift-x: 0px;
+  --koto-shift-y: calc(-1 * var(--koto-layer-offset, 2px));
+}
+.menu[data-side="top"],
+.floating[data-side="top"] {
+  --koto-shift-x: 0px;
+  --koto-shift-y: var(--koto-layer-offset, 2px);
+}
+.menu[data-side="right"],
+.floating[data-side="right"] {
+  --koto-shift-x: calc(-1 * var(--koto-layer-offset, 2px));
+  --koto-shift-y: 0px;
+}
+.menu[data-side="left"],
+.floating[data-side="left"] {
+  --koto-shift-x: var(--koto-layer-offset, 2px);
+  --koto-shift-y: 0px;
+}
+
+.overlay {
+  animation: koto-fade-in var(--koto-motion-normal, 150ms) ease-out;
+}
+.overlay[data-state="closed"] {
+  animation: koto-fade-out var(--koto-motion-normal, 150ms) ease-out;
+  pointer-events: none;
+}
+
+.modal {
+  animation: koto-modal-in var(--koto-motion-normal, 150ms) var(--koto-ease-out);
+}
+.modal[data-state="closed"] {
+  animation: koto-modal-out var(--koto-motion-normal, 150ms) ease-out;
+  pointer-events: none;
+}
+
+.menu,
+.floating {
+  animation: koto-shift-in var(--koto-motion-normal, 150ms) var(--koto-ease-out);
+}
+:is(.menu, .floating)[data-state="closed"] {
+  animation: koto-shift-out var(--koto-motion-normal, 150ms) ease-out;
+  pointer-events: none;
+}
+
+.tip {
+  animation: koto-fade-in var(--koto-motion-fast, 100ms) ease-out;
+}
+.tip[data-state="closed"] {
+  animation: koto-fade-out var(--koto-motion-fast, 100ms) ease-out;
+  pointer-events: none;
+}
+
+/* Radix keeps its positioning box mounted until the content finishes fading. */
+[data-radix-popper-content-wrapper]:has(> :is(.floating, .menu, .tip)[data-state="closed"]) {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="no-preference"]) :is(.modal, .menu, .floating, .tip, .overlay) {
+    animation: none;
   }
 }
-@keyframes appear {
+
+:root[data-reduced-motion="reduce"] :is(.modal, .menu, .floating, .tip, .overlay) {
+  animation: none;
+}
+
+@keyframes koto-fade-in {
   from {
     opacity: 0;
   }
@@ -111,11 +196,51 @@
     opacity: 1;
   }
 }
-@keyframes disappear {
+@keyframes koto-fade-out {
   from {
     opacity: 1;
   }
   to {
     opacity: 0;
+  }
+}
+@keyframes koto-modal-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(var(--koto-layer-scale, 0.98));
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes koto-modal-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(var(--koto-layer-scale, 0.98));
+  }
+}
+@keyframes koto-shift-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--koto-shift-x, 0px), var(--koto-shift-y, 0px));
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+@keyframes koto-shift-out {
+  from {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--koto-shift-x, 0px), var(--koto-shift-y, 0px));
   }
 }

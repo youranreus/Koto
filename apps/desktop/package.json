@@ -11,6 +11,8 @@
     "dev:connect": "node dev/runner.ts --mode=dev",
     "dev:machine": "node dev/dev-machine.ts",
     "dev:reset": "node dev/dev-reset.ts",
+    "preview:design-system": "node dev/preview-runner.ts",
+    "preview:build": "node dev/build-preview.ts",
     "build": "node scripts/build.ts",
     "package:mac": "pnpm build && node scripts/package.ts",
     "test:browser": "pnpm build && playwright test",

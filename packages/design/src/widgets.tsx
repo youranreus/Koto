@@ -10,6 +10,7 @@ import { useLayer } from "./layers.tsx";
 import styles from "./widgets.module.css";
 
 export type IconName = keyof typeof artwork.icons;
+export const ICON_NAMES: readonly IconName[] = Object.keys(artwork.icons) as IconName[];
 export function Icon({
   name,
   size = "base",
@@ -84,8 +85,19 @@ export const Select = {
       </Options.Icon>
     );
   },
-  Trigger({ className = "", ...props }: ComponentProps<typeof Options.Trigger>) {
-    return <Options.Trigger {...props} className={`${styles.select} ${className}`} />;
+  Trigger({
+    className = "",
+    invalid = false,
+    ...props
+  }: ComponentProps<typeof Options.Trigger> & { invalid?: boolean | undefined }) {
+    return (
+      <Options.Trigger
+        {...props}
+        aria-invalid={invalid || props["aria-invalid"]}
+        data-invalid={invalid ? "true" : undefined}
+        className={`${styles.select} ${className}`}
+      />
+    );
   },
   Content({
     className = "",

@@ -1,100 +1,268 @@
 @import "../../design-tokens/generated/koto-tokens.css";
+
 .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--koto-spacing-xs);
   cursor: pointer;
-  border: 1px solid var(--koto-border-secondary);
-  border-radius: var(--koto-radius-pill);
+  border: 1px solid var(--koto-border-quaternary);
+  border-radius: var(--koto-radius-base);
   color: var(--koto-text-primary);
-  background: var(--koto-bg-pane);
-  padding: var(--koto-spacing-sm) var(--koto-spacing-lg);
-  font: inherit;
-  font-weight: 500;
-  transition:
-    background-color 140ms ease-out,
-    transform 120ms ease-out;
-}
-.button[data-size="sm"] {
+  background: var(--koto-fill-secondary);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
   padding: var(--koto-spacing-xs) var(--koto-spacing-md);
-  font-size: var(--koto-font-size-sm);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  font-weight: 500;
+  box-sizing: border-box;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    background-color var(--koto-motion-fast, 100ms) ease-out,
+    border-color var(--koto-motion-fast, 100ms) ease-out,
+    color var(--koto-motion-fast, 100ms) ease-out,
+    transform var(--koto-motion-fast, 100ms) ease-out;
 }
-.button[data-variant="quiet"] {
-  border-color: transparent;
-  background: transparent;
+
+.button[data-size="sm"] {
+  min-height: calc(var(--koto-ui-line-height, 18px) + 10px);
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
 }
+
+.button[data-size="lg"] {
+  min-height: calc(var(--koto-ui-line-height, 18px) + 18px);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-lg);
+}
+
+.button[data-shape="pill"] {
+  border-radius: var(--koto-radius-pill);
+}
+
+.button[data-shape="square"] {
+  border-radius: var(--koto-radius-base);
+  padding: 0;
+  min-width: calc(var(--koto-ui-line-height, 18px) + 14px);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
+}
+
+.button[data-shape="square"][data-size="sm"] {
+  min-width: calc(var(--koto-ui-line-height, 18px) + 10px);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 10px);
+}
+
+.button[data-shape="circle"] {
+  border-radius: var(--koto-radius-full);
+  padding: 0;
+  min-width: calc(var(--koto-ui-line-height, 18px) + 14px);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
+}
+
+.button[data-shape="circle"][data-size="sm"] {
+  min-width: calc(var(--koto-ui-line-height, 18px) + 10px);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 10px);
+}
+
 .button:where(:enabled):hover {
-  background: var(--koto-bg-elevated-hover);
+  background: var(--koto-fill-secondary-hover);
+  border-color: var(--koto-border-tertiary);
 }
+
+.button:where(:enabled):active {
+  background: var(--koto-fill-secondary-active);
+  transform: scale(var(--koto-press-scale, 0.98));
+}
+
 .button[data-variant="primary"] {
+  background: var(--koto-fill-primary);
+  color: var(--koto-text-inverted);
+  border-color: transparent;
+}
+
+.button[data-variant="primary"]:where(:enabled):hover {
+  background: var(--koto-fill-primary-hover);
+  border-color: transparent;
+}
+
+.button[data-variant="primary"]:disabled {
+  background: var(--koto-fill-primary-disabled);
+  color: var(--koto-text-quaternary);
+  opacity: 1;
+}
+
+.button[data-variant="accent"] {
   background: var(--koto-accent-fill);
   color: var(--koto-text-on-primary);
   border-color: transparent;
 }
-.button:disabled {
-  cursor: default;
-  opacity: 0.54;
+
+.button[data-variant="accent"]:where(:enabled):hover {
+  background: var(--koto-accent-hover);
+  border-color: transparent;
 }
-.button:focus,
-.button:focus-visible {
+
+.button[data-variant="accent"]:where(:enabled):active {
+  background: var(--koto-accent-pressed);
+}
+
+.button[data-variant="ghost"],
+.button[data-variant="quiet"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--koto-text-primary);
+}
+
+.button[data-variant="ghost"]:where(:enabled):hover,
+.button[data-variant="quiet"]:where(:enabled):hover {
+  background: var(--koto-fill-hover);
+  border-color: transparent;
+}
+
+.button[data-variant="ghost"]:where(:enabled):active,
+.button[data-variant="quiet"]:where(:enabled):active {
+  background: var(--koto-fill-active);
+}
+
+.button[data-variant="danger"] {
+  background: var(--koto-status-danger);
+  color: var(--koto-text-on-primary);
+  border-color: transparent;
+}
+
+.button[data-variant="danger"]:where(:enabled):hover {
+  background: var(--koto-status-danger-hover);
+  border-color: transparent;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+  transform: none;
+}
+
+.button:focus {
   outline: none;
 }
-.button[data-variant="primary"]:where(:enabled):hover {
-  background: var(--koto-accent-hover);
+
+.button:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .button:enabled:active {
-    transform: scale(0.98);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .button {
-    transition: none;
-  }
-}
+
 .group {
   display: flex;
   gap: var(--koto-spacing-xs);
   flex-wrap: wrap;
   align-items: center;
 }
+
 .option {
   max-width: 100%;
   overflow-wrap: anywhere;
   color: var(--koto-text-secondary);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-pane);
-  padding: var(--koto-spacing-xs) var(--koto-spacing-md);
-  font: inherit;
+  min-height: calc(var(--koto-ui-line-height, 18px) + 10px);
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-md);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
   border-radius: var(--koto-radius-menu-row);
   cursor: pointer;
+  transition:
+    background-color var(--koto-motion-fast, 100ms) ease-out,
+    border-color var(--koto-motion-fast, 100ms) ease-out,
+    color var(--koto-motion-fast, 100ms) ease-out;
 }
+
 .option:where(:enabled):hover {
   background: var(--koto-bg-elevated-hover);
 }
+
 .option:disabled {
-  opacity: 0.58;
-  cursor: default;
+  opacity: 0.5;
+  cursor: not-allowed;
 }
+
 .option[data-state="checked"] {
   color: var(--koto-accent-text);
   background: var(--koto-accent-tint);
   border-color: var(--koto-accent-fill);
 }
+
+.option:focus {
+  outline: none;
+}
+
+.option:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
+}
+
 .input,
 .textArea {
-  font: var(--koto-font-size-lg) / var(--koto-line-height-lg) var(--koto-font-sans);
-  background: var(--koto-bg-pane);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  background: var(--koto-fill-quaternary);
   border: 1px solid var(--koto-border-secondary);
-  border-radius: var(--koto-radius-lg);
-  resize: vertical;
-  padding: var(--koto-spacing-md);
-  color: inherit;
+  border-radius: var(--koto-radius-base);
+  padding: var(--koto-spacing-xs) var(--koto-spacing-md);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
+  color: var(--koto-text-primary);
   box-sizing: border-box;
   width: 100%;
+  transition:
+    background-color var(--koto-motion-fast, 100ms) ease-out,
+    border-color var(--koto-motion-fast, 100ms) ease-out,
+    box-shadow var(--koto-motion-fast, 100ms) ease-out;
 }
-.option:focus,
-.option:focus-visible,
+
+.textArea {
+  resize: vertical;
+  min-height: calc(var(--koto-ui-line-height, 18px) * 3 + 16px);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+}
+
+.input::placeholder,
+.textArea::placeholder {
+  color: var(--koto-text-quaternary);
+}
+
+.input:hover:not(:disabled):not(:focus),
+.textArea:hover:not(:disabled):not(:focus) {
+  border-color: var(--koto-border-primary);
+}
+
 .input:focus,
 .input:focus-visible,
 .textArea:focus,
 .textArea:focus-visible {
   outline: none;
+  background: var(--koto-bg-pane);
+  border-color: var(--koto-border-focus);
+  box-shadow: 0 0 0 2px var(--koto-accent-tint);
+}
+
+.input[data-invalid="true"],
+.textArea[data-invalid="true"] {
+  border-color: var(--koto-status-danger);
+  background: var(--koto-status-danger-tint);
+}
+
+.input[data-invalid="true"]:focus,
+.input[data-invalid="true"]:focus-visible,
+.textArea[data-invalid="true"]:focus,
+.textArea[data-invalid="true"]:focus-visible {
+  border-color: var(--koto-status-danger);
+  box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
+}
+
+.input:disabled,
+.textArea:disabled {
+  background: var(--koto-fill-secondary-disabled);
+  color: var(--koto-text-quaternary);
+  border-color: var(--koto-border-quaternary);
+  cursor: not-allowed;
 }

@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -32,6 +33,7 @@ interface CascadeMenuProps {
   align?: "start" | "end" | undefined;
   side?: "top" | "bottom" | undefined;
   items: readonly CascadeMenuItem[];
+  onOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 function treeDepth(items: readonly CascadeMenuItem[]): number {
@@ -50,20 +52,31 @@ export function CascadeMenu({
   align = "start",
   side = "bottom",
   items,
+  onOpenChange,
 }: CascadeMenuProps) {
-  const [open, setOpen] = useState(false);
+  const layerBaseId = useId();
+  const [open, setOpenState] = useState(false);
   const [path, setPath] = useState<number[]>([]);
+  const [expandedDepth, setExpandedDepth] = useState(0);
   const [rects, setRects] = useState<Array<{ left: number; top: number }>>([]);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRefs = useRef<Array<HTMLDivElement | null>>([]);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const directionRef = useRef<1 | -1>(1);
 
+  const setOpen = useCallback(
+    (next: boolean) => {
+      setOpenState(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange],
+  );
+
   const columns = useMemo(() => {
     const result: Array<{ key: string; items: readonly CascadeMenuItem[] }> = [
       { key: "root", items },
     ];
-    for (let depth = 0; depth < path.length; depth++) {
+    for (let depth = 0; depth < expandedDepth && depth < path.length; depth++) {
       const idx = path[depth];
       const row = idx !== undefined ? result[depth]?.items[idx] : undefined;
       if (row?.children)
@@ -71,15 +84,19 @@ export function CascadeMenu({
       else break;
     }
     return result;
-  }, [items, path]);
+  }, [items, path, expandedDepth]);
 
-  const close = useCallback((restoreFocus = false) => {
-    clearTimeout(hoverTimer.current);
-    setOpen(false);
-    setPath([]);
-    setRects([]);
-    if (restoreFocus) triggerRef.current?.focus();
-  }, []);
+  const close = useCallback(
+    (restoreFocus = false) => {
+      clearTimeout(hoverTimer.current);
+      setOpen(false);
+      setPath([]);
+      setExpandedDepth(0);
+      setRects([]);
+      if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+    },
+    [setOpen],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -95,14 +112,25 @@ export function CascadeMenu({
     };
     const onResize = () => close(false);
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
+        const layers = document.querySelectorAll("[data-koto-layer]");
+        const topLayer = layers[layers.length - 1]?.getAttribute("data-koto-layer") ?? "";
+        if (topLayer && !topLayer.startsWith(`${layerBaseId}:`)) return;
         event.preventDefault();
         event.stopPropagation();
-        if (path.length > 1) setPath((prev) => prev.slice(0, -1));
-        else close(true);
-      } else if (event.key === "ArrowLeft" && path.length > 1) {
+        if (columns.length > 1) {
+          const nextDepth = columns.length - 2;
+          setExpandedDepth(nextDepth);
+          setPath((prev) => prev.slice(0, nextDepth + 1));
+        } else {
+          close(true);
+        }
+      } else if (event.key === "ArrowLeft" && columns.length > 1) {
         event.preventDefault();
-        setPath((prev) => prev.slice(0, -1));
+        const nextDepth = columns.length - 2;
+        setExpandedDepth(nextDepth);
+        setPath((prev) => prev.slice(0, nextDepth + 1));
       } else if (event.key === "ArrowRight") {
         const depth = Math.max(0, path.length - 1);
         const cur = path[depth];
@@ -110,6 +138,7 @@ export function CascadeMenu({
         if (row?.children) {
           event.preventDefault();
           const first = row.children.findIndex((c) => !c.disabled);
+          setExpandedDepth(depth + 1);
           setPath((prev) => [...prev.slice(0, depth + 1), Math.max(first, 0)]);
         }
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -122,7 +151,10 @@ export function CascadeMenu({
         const pos = cur !== undefined ? enabled.indexOf(cur) : -1;
         const delta = event.key === "ArrowDown" ? 1 : -1;
         const next = enabled[(pos + delta + enabled.length) % enabled.length] ?? enabled[0];
-        if (next !== undefined) setPath((prev) => [...prev.slice(0, depth), next]);
+        if (next !== undefined) {
+          setExpandedDepth(depth);
+          setPath((prev) => [...prev.slice(0, depth), next]);
+        }
       } else if (event.key === "Enter") {
         const depth = Math.max(0, path.length - 1);
         const cur = path[depth];
@@ -134,6 +166,7 @@ export function CascadeMenu({
           if (row.dismissOnSelect !== false) close(true);
         } else if (row.children) {
           const first = row.children.findIndex((c) => !c.disabled);
+          setExpandedDepth(depth + 1);
           setPath((prev) => [...prev.slice(0, depth + 1), Math.max(first, 0)]);
         }
       }
@@ -146,7 +179,7 @@ export function CascadeMenu({
       window.removeEventListener("resize", onResize);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, path, columns, close]);
+  }, [open, path, columns, close, layerBaseId]);
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
@@ -198,6 +231,7 @@ export function CascadeMenu({
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
+        data-menu-open={open ? "true" : undefined}
         className={`${styles.trigger} ${triggerClassName}`}
         onClick={() => {
           if (open) {
@@ -205,6 +239,7 @@ export function CascadeMenu({
           } else {
             const first = items.findIndex((i) => !i.disabled);
             setPath(first >= 0 ? [first] : []);
+            setExpandedDepth(first >= 0 && items[first]?.children ? 1 : 0);
             setOpen(true);
           }
         }}
@@ -223,6 +258,8 @@ export function CascadeMenu({
                   panelRefs.current[depth] = node;
                 }}
                 role="menu"
+                data-koto-layer={`${layerBaseId}:${depth}`}
+                data-side={depth === 0 ? side : directionRef.current > 0 ? "right" : "left"}
                 aria-label={
                   depth === 0
                     ? label
@@ -245,6 +282,7 @@ export function CascadeMenu({
                     const activate = () => {
                       if (item.disabled) return;
                       setPath((prev) => [...prev.slice(0, depth), idx]);
+                      setExpandedDepth(item.children ? depth + 1 : depth);
                     };
                     const commonProps = {
                       type: "button" as const,

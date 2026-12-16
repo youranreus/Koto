@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+import { act, createElement, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  CascadeMenu,
+  ContextMenu,
+  CopyButton,
+  DesignProvider,
+  DropdownMenu,
+  HoverTip,
+  StatusBanner,
+  ToastStack,
+  TooltipGroup,
+} from "./index.tsx";
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+function mount(node: React.ReactElement) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() => {
+    root.render(createElement(DesignProvider, { theme: "light" }, node));
+  });
+  return {
+    host,
+    unmount() {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+function ToastHarness({ onUndo }: { onUndo: () => void }) {
+  const [items, setItems] = useState([
+    {
+      id: "t1",
+      message: "已标记会话为已完成",
+      undoLabel: "撤销",
+      onUndo: () => {
+        onUndo();
+        setItems([]);
+      },
+    },
+  ]);
+  return createElement(ToastStack, {
+    items,
+    onDismiss: (id: string) => setItems((prev) => prev.filter((item) => item.id !== id)),
+  });
+}
+
+describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
+  const cleanups: Array<() => void> = [];
+  afterEach(() => {
+    vi.useRealTimers();
+    while (cleanups.length > 0) cleanups.pop()?.();
+  });
+
+  it("exports Sub/SubTrigger/SubContent on DropdownMenu and ContextMenu", () => {
+    expect(DropdownMenu.Sub).toBeDefined();
+    expect(DropdownMenu.SubTrigger).toBeDefined();
+    expect(DropdownMenu.SubContent).toBeDefined();
+    expect(ContextMenu.Sub).toBeDefined();
+    expect(ContextMenu.SubTrigger).toBeDefined();
+    expect(ContextMenu.SubContent).toBeDefined();
+  });
+
+  it("CascadeMenu marks trigger with data-menu-open and panels with data-koto-layer", () => {
+    const onOpenChange = vi.fn();
+    const view = mount(
+      createElement(CascadeMenu, {
+        label: "更多操作",
+        trigger: "操作",
+        onOpenChange,
+        items: [
+          {
+            id: "export",
+            label: "导出",
+            children: [{ id: "md", label: "导出 Markdown" }],
+          },
+        ],
+      }),
+    );
+    cleanups.push(view.unmount);
+
+    const trigger = view.host.querySelector<HTMLButtonElement>("button");
+    expect(trigger?.getAttribute("data-menu-open")).toBeNull();
+
+    act(() => {
+      trigger?.click();
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(trigger?.getAttribute("data-menu-open")).toBe("true");
+    const panel = document.body.querySelector('[role="menu"]');
+    expect(panel?.getAttribute("data-koto-layer")).toBeTruthy();
+  });
+
+  it("TooltipGroup enforces 400ms initial open, 0ms sibling transfer, 100ms close delay, and 250ms info preview", () => {
+    vi.useFakeTimers();
+    const view = mount(
+      createElement(
+        "div",
+        null,
+        createElement(
+          TooltipGroup,
+          null,
+          createElement(
+            HoverTip,
+            { content: "新建会话" },
+            createElement("button", { type: "button" }, "新建"),
+          ),
+          createElement(
+            HoverTip,
+            { content: "搜索会话" },
+            createElement("button", { type: "button" }, "搜索"),
+          ),
+        ),
+        createElement(
+          HoverTip,
+          { kind: "preview", content: "会话详情预览" },
+          createElement("button", { type: "button" }, "预览"),
+        ),
+      ),
+    );
+    cleanups.push(view.unmount);
+
+    const [btnNew, btnSearch, btnPreview] = [...view.host.querySelectorAll("button")];
+
+    // 1. Standard icon tooltip waits 400ms
+    act(() => {
+      btnNew?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(399);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    const firstTip = document.body.querySelector('[role="tooltip"]');
+    expect(firstTip?.textContent).toBe("新建会话");
+    expect(firstTip?.getAttribute("data-wait-delay-ms")).toBe("400");
+
+    // 2. Continuous move to sibling in same group opens with 0ms delay
+    act(() => {
+      btnNew?.dispatchEvent(
+        new MouseEvent("pointerout", { bubbles: true, relatedTarget: btnSearch ?? null }),
+      );
+      btnSearch?.dispatchEvent(
+        new MouseEvent("pointerover", { bubbles: true, relatedTarget: btnNew ?? null }),
+      );
+    });
+    const siblingTip = document.body.querySelector('[role="tooltip"]');
+    expect(siblingTip?.textContent).toBe("搜索会话");
+    expect(siblingTip?.getAttribute("data-wait-delay-ms")).toBe("0");
+
+    // 3. Pointer leave waits 100ms close delay before disappearing
+    act(() => {
+      btnSearch?.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(99);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+
+    // 4. Info preview waits 250ms
+    act(() => {
+      btnPreview?.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+    });
+    act(() => {
+      vi.advanceTimersByTime(249);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    const previewTip = document.body.querySelector('[role="tooltip"]');
+    expect(previewTip?.textContent).toBe("会话详情预览");
+    expect(previewTip?.getAttribute("data-wait-delay-ms")).toBe("250");
+  });
+
+  it("CopyButton swaps in-place to checkmark for 2000ms then reverts", () => {
+    vi.useFakeTimers();
+    const onCopy = vi.fn();
+    const view = mount(
+      createElement(CopyButton, {
+        text: "pnpm preview:design-system",
+        label: "复制命令",
+        onCopy,
+      }),
+    );
+    cleanups.push(view.unmount);
+
+    const btn = view.host.querySelector<HTMLButtonElement>("button");
+    expect(btn?.dataset.copied).toBe("false");
+
+    act(() => {
+      btn?.click();
+    });
+    expect(onCopy).toHaveBeenCalledWith("pnpm preview:design-system");
+    expect(btn?.dataset.copied).toBe("true");
+
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
+    expect(btn?.dataset.copied).toBe("true");
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(btn?.dataset.copied).toBe("false");
+  });
+
+  it("ToastStack displays transient notification and supports Undo and dismiss", () => {
+    const onUndo = vi.fn();
+    const view = mount(createElement(ToastHarness, { onUndo }));
+    cleanups.push(view.unmount);
+
+    expect(view.host.querySelector('[role="status"]')?.textContent).toContain("已标记会话为已完成");
+    const undoBtn = [...view.host.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "撤销",
+    );
+    act(() => {
+      undoBtn?.click();
+    });
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("StatusBanner renders persistent offline status with action button", () => {
+    const onAction = vi.fn();
+    const view = mount(
+      createElement(StatusBanner, {
+        tone: "offline",
+        title: "连接已断开",
+        description: "当前处于离线状态，更改将在恢复连接后同步。",
+        actionLabel: "重新连接",
+        onAction,
+      }),
+    );
+    cleanups.push(view.unmount);
+
+    const banner = view.host.querySelector('[role="status"]');
+    expect(banner?.textContent).toContain("连接已断开");
+    const actionBtn = [...view.host.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "重新连接",
+    );
+    act(() => {
+      actionBtn?.click();
+    });
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+});
