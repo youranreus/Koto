@@ -226,9 +226,12 @@ test("composer menus, file and skill completion across coding, assistant and new
   await page.goto("https://desktop.invalid/index.html");
   const article = page.getByRole("article", { name: "会话消息" });
   const timeEl = article.locator("time").first();
-  await timeEl.hover();
   const tooltip = article.getByRole("tooltip").first();
-  await expect(tooltip).toBeVisible();
+  const tooltipVisible = () =>
+    tooltip.evaluate((el) => el.checkVisibility({ opacityProperty: true }));
+  await expect.poll(tooltipVisible).toBe(false);
+  await timeEl.hover();
+  await expect.poll(tooltipVisible).toBe(true);
   await expect(tooltip).toContainText("已工作 38秒");
 
   const composer = page.locator("[data-composer]");

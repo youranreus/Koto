@@ -9,7 +9,7 @@
 | `pnpm typecheck`、`pnpm lint` | 均通过 | 均通过 |
 | `pnpm test` | 1054 通过，1 跳过 | 1054 通过，1 跳过 |
 | `pnpm exec vitest run apps/desktop/src` | 317 通过 | 317 通过 |
-| `pnpm --filter @koto/desktop test:browser` | 88 通过，1 失败 | 82 通过 |
+| `pnpm --filter @koto/desktop test:browser` | 88 通过，1 失败 | 83 通过 |
 | `pnpm --filter @koto/design test:browser` | 21 通过 | 19 通过 |
 | `pnpm --filter @koto/desktop smoke` | 通过 | 通过 |
 
@@ -21,9 +21,9 @@
 
 | 文件 | 前 → 后 | 删并原因和保留位置 |
 | --- | --- | --- |
-| Desktop `visual.spec.ts` | 5 → 0 | 删除设置字体、阴影与保存栏像素比较。设置下拉框、Esc 焦点恢复、保存可达性、缩放时焦点与草稿转入 `workspace.spec.ts`。浅深两套整窗截图重复了下列引导、会话、文件、变更、终端和助理路径，删除截图脚本与 visual 命令。 |
-| `workspace.spec.ts` | 21 → 20 | 合并两套主题下的壳层操作，移除坐标、边框和焦点环断言。只切换一次深浅外观验证实时响应。保留拖动、折叠、页签、助理切换、引导、组词、权限和凭证重试。 |
-| `welcome-composer.spec.ts` | 4 → 2 | 去掉主题重复与居中、圆角、间距检查。保留稍后设置、继续连接、附件、级联选择、文件及技能补全。 |
+| Desktop `visual.spec.ts` | 5 → 0 | 删除设置字体、阴影与保存栏像素比较。设置下拉框、Esc 焦点恢复、滚动后保存按钮完整可见、缩放时焦点与草稿转入 `workspace.spec.ts`。浅深两套整窗截图重复了下列引导、会话、文件、变更、终端和助理路径，删除截图脚本与 visual 命令。 |
+| `workspace.spec.ts` | 21 → 21 | 合并两套主题下的壳层操作，单列助理设置的滚动和焦点测试，移除坐标、边框和焦点环断言。只切换一次深浅外观验证实时响应。保留拖动、折叠、页签、助理切换、引导、组词、权限和凭证重试。 |
+| `welcome-composer.spec.ts` | 4 → 2 | 去掉主题重复与居中、圆角、间距检查。保留时间提示的悬停显示、稍后设置、继续连接、附件、级联选择、文件及技能补全。 |
 | `workbench-tabs-files.spec.ts` | 4 → 4 | 去掉行高、字形和浮层宽度。保留临时页签固定、批量关闭、目录浮层、读取和查找。 |
 | `diff-review.spec.ts` | 18 → 18 | 去掉工具栏和行高测量，按控件组合选取宽度。保留窄屏导航、分栏切换和只读比较中提交、暂存、取消暂存、丢弃入口均消失。写入授权另由 `src/diff-access.test.ts` 验证。 |
 | `terminal-dock.spec.ts` | 5 → 6 | 去掉控件尺寸及字重，分开两种选区。保留键盘调节、停靠往返、原实例、输出缓冲和无新建进程请求。 |

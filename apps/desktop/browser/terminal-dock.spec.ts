@@ -217,6 +217,14 @@ async function mountTerminalWorkspace(page: import("@playwright/test").Page, ini
   await page.goto("https://desktop.invalid/index.html");
 }
 
+async function pushTerminalOutput(page: import("@playwright/test").Page, text: string) {
+  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
+  await page.evaluate((output) => {
+    const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
+    win.__pushTerminalOutput("term-1", output);
+  }, text);
+}
+
 test("keyboard resizing and dock migration preserve the terminal and its output", async ({
   page,
 }) => {
@@ -240,11 +248,7 @@ test("keyboard resizing and dock migration preserve the terminal and its output"
   );
 
   // Write output buffer and rename terminal
-  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
-  await page.evaluate(() => {
-    const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
-    win.__pushTerminalOutput("term-1", "Koto % echo ok\r\nlossless-buffer-token\r\n");
-  });
+  await pushTerminalOutput(page, "Koto % echo ok\r\nlossless-buffer-token\r\n");
   await expect(page.locator('[data-terminal-host="term-1"]')).toContainText(
     "lossless-buffer-token",
   );
@@ -371,11 +375,7 @@ test("fix selected output appends to draft without overwriting and unmaximizes w
     }),
   );
 
-  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
-  await page.evaluate(() => {
-    const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
-    win.__pushTerminalOutput("term-1", "Error: Cannot find module './missing'\r\n");
-  });
+  await pushTerminalOutput(page, "Error: Cannot find module './missing'\r\n");
   await expect(page.locator('[data-terminal-host="term-1"]')).toContainText("Cannot find module");
 
   // Triple-click the error line in xterm to select the line just like a user
@@ -457,11 +457,7 @@ test("clicking an error path in terminal output opens the source file at that li
   await mountTerminalWorkspace(page, makeTerminalView());
   await expect(page.locator('[data-terminal-drawer="bottom"]')).toBeVisible();
 
-  await expect(page.locator('[data-terminal-host="term-1"] .xterm-screen')).toBeVisible();
-  await page.evaluate(() => {
-    const win = window as unknown as { __pushTerminalOutput: (id: string, text: string) => void };
-    win.__pushTerminalOutput("term-1", "src/Reader.tsx:12:5 - error TS2345\r\n");
-  });
+  await pushTerminalOutput(page, "src/Reader.tsx:12:5 - error TS2345\r\n");
   const host = page.locator('[data-terminal-host="term-1"]');
   await expect(host).toContainText("src/Reader.tsx:12:5");
 

@@ -83,9 +83,7 @@ test("resizing and toggling panes preserves draft and focus", async ({ page, con
   }
 });
 
-test("sidebar opens the assistant task drawer and restores the coding workbench", async ({
-  page,
-}) => {
+async function openAssistantWorkspace(page: import("@playwright/test").Page) {
   await serveWorkspace(page);
   await page.addInitScript(
     (initial) => {
@@ -169,7 +167,34 @@ test("sidebar opens the assistant task drawer and restores the coding workbench"
     } satisfies View,
   );
   await page.goto("https://desktop.invalid/index.html");
+}
 
+test("assistant settings keep Save reachable during scrolling and restore focus on Escape", async ({
+  page,
+}) => {
+  await openAssistantWorkspace(page);
+  const settings = page.getByRole("button", { name: "设置", exact: true });
+  await settings.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "小满" }).click();
+  const panel = dialog.getByRole("tabpanel");
+  await panel.evaluate((el) => el.scrollBy(0, el.clientHeight / 2));
+  await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  await dialog.getByRole("combobox", { name: "思考深度" }).click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeFocused();
+});
+
+test("sidebar opens the assistant task drawer and restores the coding workbench", async ({
+  page,
+}) => {
+  await openAssistantWorkspace(page);
   const aside = page.locator("aside");
   const asideText = (await aside.textContent()) ?? "";
   for (const forbidden of ["运行方式", "Hub 与多机", "本机状态", "重新检查"]) {
@@ -180,17 +205,6 @@ test("sidebar opens the assistant task drawer and restores the coding workbench"
   await expect(aside.getByRole("button", { name: "新建会话", exact: true })).toBeVisible();
   await expect(aside.getByRole("button", { name: "添加项目文件夹", exact: true })).toBeVisible();
   await expect(aside.getByRole("button", { name: "刷新工作台", exact: true })).toBeVisible();
-  const settings = aside.getByRole("button", { name: "设置", exact: true });
-  await settings.click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("tab", { name: "小满" }).click();
-  await dialog.getByRole("combobox", { name: "思考深度" }).click();
-  await expect(page.getByRole("listbox")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(settings).toBeFocused();
-
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("展开工作台").click();
   await button("最大化工作台").click();
