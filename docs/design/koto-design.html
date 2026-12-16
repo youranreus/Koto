@@ -1053,6 +1053,11 @@ function components() {
           "</div></div>",
       )
       .join("") +
+    '<div><strong>工作台原版</strong><div>' +
+    btn("文件", "original:file") +
+    btn("变更审阅", "original:diff") +
+    btn("终端", "original:term") +
+    '<small>独立原型 · 在新标签页打开</small></div></div>' +
     "</div>" +
     head("顶部控件", "38 px 高度 · 16 px 两侧留白") +
     grid(
@@ -1304,6 +1309,9 @@ document.onclick = (e) => {
   if (el.dataset.theme) return setTheme(el.dataset.theme);
   let [a, k] = (el.dataset.action || "").split(":");
   switch (a) {
+    case "original":
+      window.open("./ade-workbench-prototype.html?variant=" + k, "_blank", "noopener");
+      return;
     case "page":
       return show(+k);
     case "scene":
