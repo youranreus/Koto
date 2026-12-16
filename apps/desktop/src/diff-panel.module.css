@@ -4,27 +4,54 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  gap: var(--koto-spacing-sm);
   overflow-wrap: anywhere;
 }
+
 .panel {
   height: 100%;
   font-size: var(--koto-font-size-sm);
 }
-.toolbar {
+
+.dialog {
+  gap: var(--koto-spacing-sm);
+}
+
+.dialogActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--koto-spacing-xs);
   align-items: center;
+  justify-content: flex-end;
 }
-.toolbar > * {
-  max-width: 100%;
+
+.status {
+  padding: var(--koto-spacing-md);
+  color: var(--koto-text-secondary);
 }
+
+.banner {
+  margin: 0;
+  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
+  border-bottom: var(--koto-hairline-width) solid var(--koto-bg-workbench-divider);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  flex: none;
+}
+
 .body {
   flex: 1;
   min-height: 0;
   min-width: 0;
 }
+
+.headerAction {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--koto-radius-md);
+}
+
 .dialog label {
   display: flex;
   align-items: center;

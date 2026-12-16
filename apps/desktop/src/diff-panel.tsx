@@ -1,4 +1,4 @@
-import { Button, Dialog, Select, Switch, TextArea } from "@koto/design";
+import { Button, Dialog, Icon, Switch, TextArea } from "@koto/design";
 import { isGitReviewVersion } from "@koto/protocol";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type DiffBridge, type DiffResult, gitGesture, type WriteChange } from "./diff-access.ts";
@@ -100,7 +100,7 @@ export function DiffPanel({
   }, [bridge, target.sessionId, target.targetKey, target.scope]);
   if (!current)
     return (
-      <div role="status">
+      <div role="status" className={styles.status}>
         {notice}
         {error ? (
           <>
@@ -113,7 +113,7 @@ export function DiffPanel({
       </div>
     );
   const { summary, reviewId } = current;
-  const { files, branch = "", baseRef = "", branchRefs = [] } = summary;
+  const { files, branch = "", baseRef = "" } = summary;
   const state = saved.find((item) => item.baseRef === baseRef && item.branch === branch)?.state;
   const writable =
     summary.isGitRepository && !baseRef && isGitReviewVersion(summary.workspaceVersion);
@@ -122,7 +122,8 @@ export function DiffPanel({
     !!branch &&
     files.length > 0 &&
     files.every((f) => f.actionVersion && f.actionVersion !== "unavailable");
-  function action(label: string, write: WriteChange, disabled = false) {
+
+  function confirmAction(label: string, write: WriteChange, disabled = false) {
     return (
       <Button
         size="sm"
@@ -134,59 +135,53 @@ export function DiffPanel({
       </Button>
     );
   }
+
+  function headerIconAction(
+    label: string,
+    icon: "circle-plus" | "circle-minus",
+    write: WriteChange,
+  ) {
+    return (
+      <Button
+        size="sm"
+        variant="quiet"
+        className={styles.headerAction}
+        aria-label={label}
+        title={label}
+        data-git-action={gitGesture({ ...target, ...write })}
+        onClick={() => void refresh("", write)}
+      >
+        <Icon name={icon} size="sm" />
+      </Button>
+    );
+  }
+
   return (
     <div className={styles.panel}>
-      <div className={styles.toolbar}>
-        <strong>{branch || "未选择分支"}</strong>
-        <Select.Root
-          value={baseRef ? `ref:${baseRef}` : "workspace"}
-          onValueChange={(value) => void refresh(value === "workspace" ? "" : value.slice(4))}
-        >
-          <Select.Trigger aria-label="比较分支">
-            <Select.Value />
-            <Select.Icon />
-          </Select.Trigger>
-          <Select.Content>
-            <Select.Item value="workspace">工作区</Select.Item>
-            {branchRefs
-              .filter((r) => r === baseRef || (r !== branch && r !== `refs/heads/${branch}`))
-              .map((ref) => (
-                <Select.Item key={ref} value={`ref:${ref}`}>
-                  与 {ref.replace(/^refs\/(heads|remotes)\//, "")} 比较（只读）
-                </Select.Item>
-              ))}
-          </Select.Content>
-        </Select.Root>
-        <Button size="sm" variant="quiet" onClick={() => void refresh(baseRef)}>
-          刷新变更
-        </Button>
-        {commitAllowed && (
-          <Button
-            size="sm"
-            onClick={() => {
-              setStageAll(!summary.stagedCount);
-              setPush(false);
-              confirm("commit");
-            }}
-          >
-            提交…
-          </Button>
-        )}
-      </div>
-      {notice && <div role="status">{notice}</div>}
       {!summary.isGitRepository ? (
-        <p>此目录没有 Git 仓库。</p>
+        <p className={styles.status}>此目录没有 Git 仓库。</p>
       ) : (
         <>
-          {!writable && !baseRef && <p>无法确认版本，仅可查看变更。</p>}
+          {!writable && !baseRef && <p className={styles.banner}>无法确认版本，仅可查看变更。</p>}
           <div className={styles.body}>
             <DiffReview
               key={reviewId}
               summary={summary}
               state={state}
-              onState={(state, scrolling) => save({ baseRef, branch, state }, scrolling)}
-              onQuote={(path, first, last, text) => append(codeQuote(path, first, last, text))}
+              notice={notice}
+              onState={(next, scrolling) => save({ baseRef, branch, state: next }, scrolling)}
+              onQuote={(path, first, last, text, side) =>
+                append(codeQuote(path, first, last, text, side))
+              }
               onOpen={open}
+              onSelectBaseRef={(ref) => void refresh(ref)}
+              onRefresh={() => void refresh(baseRef)}
+              commitAllowed={commitAllowed}
+              onCommit={() => {
+                setStageAll(!summary.stagedCount);
+                setPush(false);
+                confirm("commit");
+              }}
               validate={async (path, range) => {
                 const result = await bridge({ ...target, kind: "validate", reviewId, path, range });
                 if (result.kind !== "validated") throw Error();
@@ -208,17 +203,29 @@ export function DiffPanel({
                 file.actionVersion !== "unavailable" && (
                   <>
                     {file.staged &&
-                      action("取消暂存", {
+                      headerIconAction("取消暂存", "circle-minus", {
                         kind: "file",
                         reviewId,
                         path: file.path,
                         action: "unstage",
                       })}
                     {file.unstaged &&
-                      action("暂存", { kind: "file", reviewId, path: file.path, action: "stage" })}
+                      headerIconAction("暂存", "circle-plus", {
+                        kind: "file",
+                        reviewId,
+                        path: file.path,
+                        action: "stage",
+                      })}
                     {(file.unstaged || file.staged) && !file.submodule && (
-                      <Button size="sm" variant="quiet" onClick={() => confirm(file)}>
-                        丢弃更改…
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        className={styles.headerAction}
+                        aria-label="丢弃更改…"
+                        title="丢弃更改…"
+                        onClick={() => confirm(file)}
+                      >
+                        <Icon name="undo-2" size="sm" />
                       </Button>
                     )}
                   </>
@@ -285,17 +292,17 @@ export function DiffPanel({
                 此操作无法撤销。
               </p>
             )}
-            <div className={styles.toolbar}>
+            <div className={styles.dialogActions}>
               <Dialog.Close asChild>
                 <Button>取消</Button>
               </Dialog.Close>
               {confirmation === "commit"
-                ? action(
+                ? confirmAction(
                     push ? "确认提交并推送" : "确认提交",
                     { kind: "commit", message, stageAll, push, reviewId, confirmed: true },
                     !message.trim() || (!stageAll && !summary.stagedCount),
                   )
-                : action("确认丢弃", {
+                : confirmAction("确认丢弃", {
                     kind: "file",
                     path: confirmation.path,
                     reviewId,

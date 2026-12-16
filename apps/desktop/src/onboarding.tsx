@@ -870,9 +870,15 @@ function Transcript({
   onComposerAction,
 }: OnboardingProps & { skillNames?: readonly string[] | undefined; hasComposer?: boolean }) {
   const sessionId = editorSession(view);
-  function quote(path: string, first: number, last: number, text: string) {
+  function quote(
+    path: string,
+    first: number,
+    last: number,
+    text: string,
+    side?: "additions" | "deletions",
+  ) {
     if (referenceSink && typeof referenceSink !== "function")
-      referenceSink.current?.(codeQuote(path, first, last, text));
+      referenceSink.current?.(codeQuote(path, first, last, text, side));
   }
   const { projectId, manualReturnId } = view;
   const returnableId = manualReturnId ?? view.returnableId;

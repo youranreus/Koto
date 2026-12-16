@@ -2,10 +2,12 @@ import type { GitFileScope } from "@koto/protocol";
 import { type FileLocation, workspacePath } from "./file-access.ts";
 
 type Marker = { path: string; scope: GitFileScope; version: string };
+export type DiffLayoutMode = "auto" | "unified" | "split";
 export interface ReviewState {
   changeTree?: { pane: StoredPane; folded: string[] };
   scope: GitFileScope;
   split: boolean;
+  layoutMode?: DiffLayoutMode;
   pendingOnly: boolean;
   path?: string;
   y?: number;
@@ -189,9 +191,17 @@ function validReview(review: WorkspaceLayout["review"]) {
     text(review.branch) &&
     !!state &&
     Object.keys(state).every((k) =>
-      ["changeTree", "path", "y", "version", "scope", "split", "pendingOnly", "reviewed"].includes(
-        k,
-      ),
+      [
+        "changeTree",
+        "path",
+        "y",
+        "version",
+        "scope",
+        "split",
+        "layoutMode",
+        "pendingOnly",
+        "reviewed",
+      ].includes(k),
     ) &&
     (!("changeTree" in state) ||
       (!!state.changeTree &&
@@ -199,6 +209,9 @@ function validReview(review: WorkspaceLayout["review"]) {
         treePane(state.changeTree.pane, state.changeTree.folded))) &&
     scope(state.scope) &&
     typeof state.split === "boolean" &&
+    (!("layoutMode" in state) ||
+      (typeof state.layoutMode === "string" &&
+        ["auto", "unified", "split"].includes(state.layoutMode))) &&
     typeof state.pendingOnly === "boolean" &&
     (!("path" in state) || workspacePath(state.path)) &&
     (!("version" in state) || text(state.version)) &&

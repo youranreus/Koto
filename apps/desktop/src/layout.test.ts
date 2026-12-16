@@ -113,6 +113,7 @@ test("only persists scoped versioned review markers, never arbitrary patch conte
       state: {
         scope: "all",
         split: false,
+        layoutMode: "auto",
         pendingOnly: true,
         changeTree: { pane: { mode: "collapsed", size: 150 }, folded: ["src"] },
         reviewed: [{ path: "main.ts", version: "hash", scope: "all" }],
@@ -121,8 +122,20 @@ test("only persists scoped versioned review markers, never arbitrary patch conte
   };
   const request = { kind: "layout", targetKey: "desktop", scope: "a".repeat(64), layout };
   expect(parseIntent(request)).toEqual(request);
+  for (const mode of ["auto", "unified", "split"] as const) {
+    expect(
+      parseIntent({
+        ...request,
+        layout: {
+          ...layout,
+          review: { ...layout.review, state: { ...layout.review.state, layoutMode: mode } },
+        },
+      }),
+    ).toBeDefined();
+  }
   for (const invalid of [
     { patch: "secret" },
+    { layoutMode: "wide" },
     { changeTree: { pane: { mode: "collapsed", size: 150 }, folded: ["/src"] } },
     { reviewed: [{ path: "../main", version: "hash", scope: "all" }] },
     { reviewed: [{ path: "main.ts", version: "hash", scope: "all", patch: "secret" }] },
