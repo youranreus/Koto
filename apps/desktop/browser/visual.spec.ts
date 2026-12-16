@@ -142,10 +142,11 @@ async function checkPanes(page: Page) {
     }),
   );
   if (!header || !sidebar || !editor || !tabs) throw Error("Missing pane");
-  expect(header.y + header.height).toBeLessThanOrEqual(Math.min(sidebar.y, editor.y, tabs.y));
+  expect(sidebar.x).toBe(0);
+  expect(sidebar.y).toBe(0);
+  expect(header.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width - 1);
   expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(editor.x);
   expect(editor.x + editor.width).toBeLessThanOrEqual(tabs.x);
-  expect(sidebar.x).toBe(0);
   await expect(page.locator("[data-composer]")).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeInViewport({
     ratio: 1,

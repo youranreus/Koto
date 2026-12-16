@@ -1,57 +1,17 @@
-import { Button } from "@koto/design";
+import { Icon } from "@koto/design";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { DesktopBridge, Intent, Snapshot, View } from "./access.ts";
+import type { DesktopBridge, Intent, View } from "./access.ts";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { AssistantSurface, resolveSource, sourceOptions } from "./assistant-surface.tsx";
-import { Devices } from "./devices.tsx";
 import { DispatchPanel, HandoffPanel } from "./dispatch-panel.tsx";
 import { fileLocation } from "./file-access.ts";
 import { Onboarding } from "./onboarding.tsx";
 import { SessionNavigation } from "./session-navigation.tsx";
 import { Settings } from "./settings.tsx";
+import styles from "./shell.module.css";
 import { Shell } from "./shell.tsx";
 import { useWorkspaceCommands } from "./workspace-commands.ts";
 
-const label = {
-  enabled: "已启用",
-  requiresApproval: "等待批准",
-  notRegistered: "未启用",
-  notFound: "未安装",
-  granted: "已允许",
-  denied: "未允许",
-  unknown: "未确定",
-};
-
-function Status({ bridge }: { bridge: DesktopBridge }) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>();
-  const refresh = useCallback(() => {
-    setSnapshot(undefined);
-    void bridge.readStatus().then(setSnapshot, () => setSnapshot(null));
-  }, [bridge]);
-  useEffect(refresh, [refresh]);
-  return (
-    <>
-      <h1>本机状态</h1>
-      {snapshot ? (
-        <dl>
-          <dt>本机后台服务</dt>
-          <dd>{label[snapshot.service]}</dd>
-          <dt>完全磁盘访问权限</dt>
-          <dd>{label[snapshot.disk]}</dd>
-          <dt>终端自动化</dt>
-          <dd>{label[snapshot.automation]}</dd>
-          <dt>浏览器</dt>
-          <dd>{snapshot.browserCount ? `已找到 ${snapshot.browserCount} 个` : "系统默认"}</dd>
-        </dl>
-      ) : (
-        <p>{snapshot === null ? "无法读取本机状态，请重试" : "正在检查…"}</p>
-      )}
-      <Button data-check-service="" disabled={snapshot === undefined} onClick={refresh}>
-        重新检查
-      </Button>
-    </>
-  );
-}
 const initial: View = {
   revision: 0,
   connected: false,
@@ -65,7 +25,6 @@ const initial: View = {
 export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   const [view, setView] = useState(initial);
   const [operation, setOperation] = useState<{ targetKey: string; intent: Intent }>();
-  const [statusKey, setStatusKey] = useState(0);
   const update = useCallback(
     (next: View) => setView((current) => (next.revision > current.revision ? next : current)),
     [],
@@ -105,8 +64,6 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
           : current,
       );
     } finally {
-      if (intent.kind === "enable" || intent.kind === "takeover")
-        setStatusKey((value) => value + 1);
       if (intent.kind !== "draft")
         setOperation((current) => (current?.intent === intent ? undefined : current));
     }
@@ -188,22 +145,49 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
         commands={commands}
         view={view}
         bridge={bridge}
+        busy={busy}
+        onAddProject={() => void run({ kind: "pick" })}
         key={targetKey}
         status={
           <>
             {view.assistant && (
-              <div>
-                <Button size="sm" variant="quiet" onClick={commands.assistant}>
-                  {view.assistantName ?? "助理"}
-                </Button>
-                <Button size="sm" variant="quiet" onClick={() => commands.board()}>
-                  任务看板
-                </Button>
+              <div className={styles.assistantNav}>
+                <button
+                  type="button"
+                  className={styles.assistantEntry}
+                  data-active={commands.page?.kind === "assistant" || undefined}
+                  title={`切换到${view.assistantName ?? "助理"}（⌘1）`}
+                  onClick={commands.assistant}
+                >
+                  <span className={styles.assistantAvatar} aria-hidden="true">
+                    {Array.from((view.assistantName ?? "助理").trim())[0] ?? "助"}
+                  </span>
+                  <span className={styles.assistantEntryLabel}>{view.assistantName ?? "助理"}</span>
+                  {view.assistant.dispatch.globalLocked && (
+                    <small className={styles.lockedHint}>已紧急停止</small>
+                  )}
+                  {view.assistant.dispatch.proposals.filter((p) => p.status === "pending").length >
+                    0 && (
+                    <span className={styles.dispatchBadge} data-dispatch-badge="">
+                      {
+                        view.assistant.dispatch.proposals.filter((p) => p.status === "pending")
+                          .length
+                      }
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={styles.assistantEntry}
+                  data-active={commands.page?.kind === "kanban" || undefined}
+                  onClick={() => commands.board()}
+                >
+                  <Icon name="layout-grid" size="sm" />
+                  <span className={styles.assistantEntryLabel}>任务看板</span>
+                </button>
               </div>
             )}
             <SessionNavigation view={view} run={run} busy={busy} commands={commands} />
-            <Devices view={view} busy={busy} onIntent={run} />
-            {view.mode !== "remote" && <Status key={statusKey} bridge={bridge} />}
           </>
         }
       >

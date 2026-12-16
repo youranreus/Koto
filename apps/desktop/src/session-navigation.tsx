@@ -161,14 +161,6 @@ export function SessionNavigation({
   const common = { items, busy, selected, onSelect };
   return (
     <>
-      <div className={styles.actions}>
-        <Button size="sm" onClick={commands.create} disabled={busy}>
-          新建会话
-        </Button>
-        <Button size="sm" onClick={commands.search} disabled={busy}>
-          搜索会话
-        </Button>
-      </div>
       {undo && valid(undo) && selected?.settled && (
         <div role="status">
           已将「{undo.item.title}」标记完成{" "}

@@ -334,3 +334,141 @@ it("drops late workspace reads and never reuses a result from a same-named file 
   expect(JSON.stringify(calls)).not.toContain("old");
   expect(document.body.textContent).not.toContain("foreign");
 });
+
+it("renders a clean sidebar without settings/status blocks and wires top chrome, assistant entry, and footer controls", async () => {
+  const { AssistantDesktop } = await import("./assistant.ts");
+  const { tmpdir } = await import("node:os");
+  const assistant = new AssistantDesktop(
+    tmpdir(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    () => {},
+  );
+  const assistantView = {
+    ...assistant.view(),
+    dispatch: {
+      ...assistant.view().dispatch,
+      proposals: [
+        {
+          proposalId: "p1",
+          sourceMindSessionId: "mind-1",
+          status: "pending" as const,
+          action: "continue_coding_session" as const,
+          prompt: "检查状态",
+          title: "检查状态",
+          workspace: "existing_worktree" as const,
+          branch: "main",
+          dirty: false,
+          mindMaxRuntimeMode: "approval-required" as const,
+          requestedRuntimeMode: "approval-required" as const,
+          targetMachineId: "m",
+          targetMachineName: "本机",
+          targetProjectId: "p",
+          targetProjectName: "项目",
+          targetHarnessId: "codex" as const,
+          expiresAt: "2026-12-15T00:15:00Z",
+          targetSessionId: undefined,
+          dispatchedSessionId: undefined,
+        },
+      ],
+    },
+  };
+  await act(async () =>
+    emit({
+      ...view,
+      revision: 2,
+      mode: "embedded",
+      remote: false,
+      machines: [{ machineId: "m", name: "工作室", local: true, connected: true }],
+      assistantName: "小满",
+      assistant: assistantView,
+    }),
+  );
+  const aside = document.querySelector("aside");
+  expect(aside).toBeTruthy();
+  const text = aside?.textContent ?? "";
+  expect(text).not.toContain("运行方式");
+  expect(text).not.toContain("Hub 与多机");
+  expect(text).not.toContain("本机状态");
+  expect(text).not.toContain("重新检查");
+  expect(aside?.querySelector('button[aria-label="收起侧栏"]')).toBeTruthy();
+  expect(aside?.querySelector('button[aria-label="搜索会话"]')).toBeTruthy();
+  expect(aside?.querySelector('button[aria-label="新建会话"]')).toBeTruthy();
+  expect(aside?.querySelector('button[aria-label="添加项目文件夹"]')).toBeTruthy();
+  expect(aside?.querySelector('button[aria-label="刷新工作台"]')).toBeTruthy();
+  expect(text).toContain("本机");
+  expect(text).toContain("小满");
+  expect(text).toContain("任务看板");
+  expect(aside?.querySelector("[data-dispatch-badge]")?.textContent).toBe("1");
+  await click("添加项目文件夹");
+  expect(calls.at(-1)).toEqual({ kind: "pick", targetKey: "machine" });
+  assistant.close();
+});
+
+it("shows centered Mind pill that toggles task drawer, hides workbench in Mind and restores it on return, and displays diff change count", async () => {
+  const { AssistantDesktop } = await import("./assistant.ts");
+  const { tmpdir } = await import("node:os");
+  const assistant = new AssistantDesktop(
+    tmpdir(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    () => {},
+  );
+  const diffBridge: DesktopBridge = {
+    readStatus: vi.fn(),
+    diff: vi.fn(),
+    listen(fn) {
+      emit = fn;
+      return () => {};
+    },
+    onSystem(fn) {
+      dispatch = fn;
+      return () => {};
+    },
+    async local(input) {
+      calls.push(input);
+      return view;
+    },
+    async system(input) {
+      system.push(input);
+      return {};
+    },
+  };
+  await act(async () => root.render(createElement(Workspace, { bridge: diffBridge })));
+  await act(async () =>
+    emit({
+      ...view,
+      revision: 2,
+      assistantName: "小满",
+      assistant: assistant.view(),
+      changedFilesCount: 3,
+    }),
+  );
+  expect(document.querySelector("[data-diff-count]")?.textContent).toBe("3");
+  await click("展开工作台");
+  expect(document.querySelector('[role="tablist"][aria-label="工作台页签"]')).toBeTruthy();
+  await act(async () => dispatch({ kind: "command", command: "assistant" }));
+  expect(document.querySelector('[role="tablist"][aria-label="工作台页签"]')).toBeNull();
+  const mindPill = document.querySelector<HTMLButtonElement>("[data-mind-pill]");
+  expect(mindPill?.textContent).toContain("小满");
+  expect(mindPill?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => mindPill?.click());
+  expect(mindPill?.getAttribute("aria-expanded")).toBe("true");
+  await act(async () =>
+    emit({
+      ...view,
+      revision: 3,
+      assistantName: "小满",
+      assistant: assistant.view(),
+      changedFilesCount: 3,
+    }),
+  );
+  // Return to coding session via session switch
+  await act(async () => dispatch({ kind: "command", command: "kanban" }));
+  const back = Array.from(document.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes("返回编码"),
+  );
+  await act(async () => back?.click());
+  expect(document.querySelector('[role="tablist"][aria-label="工作台页签"]')).toBeTruthy();
+  assistant.close();
+});

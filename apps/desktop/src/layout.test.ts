@@ -19,6 +19,15 @@ const target: View = {
   rows: [],
   pending: false,
 };
+test("defaultLayout matches #87 sidebar (268pt) and workbench (480pt) widths", () => {
+  expect(defaultLayout()).toEqual({
+    sidebar: { size: 268, mode: "split" },
+    right: { size: 480, mode: "collapsed" },
+    pinned: [],
+    selected: null,
+  });
+});
+
 test("restores pinned tabs and split sizes only for the verified session, machine, root and pairing", ({
   onTestFinished,
 }) => {

@@ -2,7 +2,7 @@ import { Button, Dialog, Input, Tabs, TextArea } from "@koto/design";
 import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "./access.ts";
-import { ModeChoice, PairingChoice } from "./devices.tsx";
+import { MachineChoice, ModeChoice, PairingChoice } from "./devices.tsx";
 import {
   BrowserPreference,
   EditorPreference,
@@ -389,7 +389,12 @@ export function Settings({
             </Tabs.List>
             <Tabs.Content value={tab} key={tab} className={styles.body}>
               {tab === "projects" && <ProjectSettings {...props} />}
-              {tab === "hub" && <HubSettings {...props} />}
+              {tab === "hub" && (
+                <>
+                  <HubSettings {...props} />
+                  <MachineChoice view={view} busy={busy} onIntent={run} />
+                </>
+              )}
               {tab === "tools" && <ToolSettings key={view.targetKey} {...props} />}
               {tab === "general" && (
                 <>

@@ -1,3 +1,36 @@
+.nav {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.activeGroups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.settledSection {
+  flex: none;
+  padding-top: var(--koto-spacing-xxs);
+  border-top: var(--koto-hairline-width) solid var(--koto-border-quaternary);
+}
+.settledToggle {
+  width: 100%;
+  justify-content: flex-start;
+  color: var(--koto-text-secondary);
+}
+.settledList {
+  max-height: 180px;
+  overflow-y: auto;
+}
+.empty {
+  margin: var(--koto-spacing-md) var(--koto-spacing-sm);
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-font-size-xs);
+}
+.heading[data-attention="true"] {
+  color: var(--koto-status-attention-text);
+}
 .search.search {
   width: 580px;
   display: flex;

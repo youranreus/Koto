@@ -21,10 +21,11 @@ interface Props {
   busy: boolean;
   onIntent: (intent: Intent) => void;
 }
-export function PairingChoice({ view, busy, onIntent }: Props) {
+export function MachineChoice({ view, busy, onIntent }: Props) {
   const mode = view.mode ?? "embedded";
   const hub = view.hubStatus ?? "unpaired";
   const devices = view.machines?.filter((item) => mode !== "remote" || !item.local) ?? [];
+  if (!devices.length) return null;
   const names = new Set(["本机"]);
   const duplicates = new Set<string>();
   for (const item of devices) {
@@ -32,6 +33,28 @@ export function PairingChoice({ view, busy, onIntent }: Props) {
     if (names.has(item.name)) duplicates.add(item.name);
     names.add(item.name);
   }
+  return (
+    <ChoiceGroup.Root
+      aria-label="设备"
+      value={view.machineId ?? ""}
+      disabled={busy}
+      className={styles.list}
+      orientation="vertical"
+      onValueChange={(machineId) => onIntent({ kind: "switch", machineId })}
+    >
+      {devices.map((item) => (
+        <ChoiceGroup.Item key={item.machineId} value={item.machineId}>
+          {item.local ? "本机" : item.name}
+          {!item.local && duplicates.has(item.name) && `（${item.machineId}）`}
+          {!item.connected && (item.local || hub !== "connected" ? " · 离线" : " · 未连接")}
+        </ChoiceGroup.Item>
+      ))}
+    </ChoiceGroup.Root>
+  );
+}
+
+export function PairingChoice({ view, busy, onIntent }: Props) {
+  const hub = view.hubStatus ?? "unpaired";
   return (
     <section>
       <h2>Hub 与多机</h2>
@@ -46,24 +69,7 @@ export function PairingChoice({ view, busy, onIntent }: Props) {
           重连 Hub
         </Button>
       )}
-      {devices.length > 0 && (
-        <ChoiceGroup.Root
-          aria-label="设备"
-          value={view.machineId ?? ""}
-          disabled={busy}
-          className={styles.list}
-          orientation="vertical"
-          onValueChange={(machineId) => onIntent({ kind: "switch", machineId })}
-        >
-          {devices.map((item) => (
-            <ChoiceGroup.Item key={item.machineId} value={item.machineId}>
-              {item.local ? "本机" : item.name}
-              {!item.local && duplicates.has(item.name) && `（${item.machineId}）`}
-              {!item.connected && (item.local || hub !== "connected" ? " · 离线" : " · 未连接")}
-            </ChoiceGroup.Item>
-          ))}
-        </ChoiceGroup.Root>
-      )}
+      <MachineChoice view={view} busy={busy} onIntent={onIntent} />
     </section>
   );
 }

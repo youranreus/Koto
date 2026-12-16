@@ -117,39 +117,56 @@ function SessionRow({
 export function SessionSidebar({ items, ...props }: SidebarProps) {
   const groups = useMemo(() => searchSessions(items, ""), [items]);
   const [expanded, setExpanded] = useState(false);
+  const activeGroups = groups.filter((group) => group.id !== "settled");
+  const settledGroup = groups.find((group) => group.id === "settled");
+  const selected = props.selected;
+  const settledSelected =
+    settledGroup &&
+    selected &&
+    settledGroup.rows.some((row) => sessionKey(row) === sessionKey(selected));
+  const settledVisible = Boolean(settledGroup && (expanded || settledSelected));
   return (
-    <nav aria-label="会话">
-      {groups.map((group) => {
-        const done = group.id === "settled";
-        const selected = props.selected;
-        const containsSelection =
-          selected && group.rows.some((row) => sessionKey(row) === sessionKey(selected));
-        const visible = !done || expanded || containsSelection;
-        return (
+    <nav aria-label="会话" className={styles.nav}>
+      <div className={styles.activeGroups}>
+        {activeGroups.map((group) => (
           <section key={group.id}>
-            {done && !containsSelection ? (
-              <Button
-                variant="quiet"
-                size="sm"
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
-              >
-                <Icon size="xs" name={expanded ? "chevron-down" : "chevron-right"} />{" "}
-                <span>{group.title}</span> · {group.rows.length}
-              </Button>
-            ) : (
-              <div className={styles.heading}>
-                {group.title} · {group.rows.length}
-              </div>
-            )}
-            {visible &&
-              group.rows.map((item) => (
+            <div className={styles.heading} data-attention={group.id === "attention" || undefined}>
+              {group.title} · {group.rows.length}
+            </div>
+            {group.rows.map((item) => (
+              <SessionRow key={sessionKey(item)} item={item} {...props} />
+            ))}
+          </section>
+        ))}
+        {!groups.length && <p className={styles.empty}>还没有会话，点击「新建会话」开始</p>}
+      </div>
+      {settledGroup && (
+        <section className={styles.settledSection}>
+          {!settledSelected ? (
+            <Button
+              variant="quiet"
+              size="sm"
+              className={styles.settledToggle}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <Icon size="xs" name={expanded ? "chevron-down" : "chevron-right"} />{" "}
+              <span>{settledGroup.title}</span> · {settledGroup.rows.length}
+            </Button>
+          ) : (
+            <div className={styles.heading}>
+              {settledGroup.title} · {settledGroup.rows.length}
+            </div>
+          )}
+          {settledVisible && (
+            <div className={styles.settledList}>
+              {settledGroup.rows.map((item) => (
                 <SessionRow key={sessionKey(item)} item={item} {...props} />
               ))}
-          </section>
-        );
-      })}
-      {!groups.length && <p>还没有会话，点击「新建会话」开始</p>}
+            </div>
+          )}
+        </section>
+      )}
     </nav>
   );
 }
