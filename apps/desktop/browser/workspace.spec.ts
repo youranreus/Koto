@@ -88,7 +88,10 @@ test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills,
         koto: {
           listen: () => () => {},
           system: async () => ({}),
-          onSystem: () => () => {},
+          onSystem: (fn: unknown) => {
+            Object.assign(window, { dispatch: fn });
+            return () => {};
+          },
           settings: async () => ({
             assistant: {
               displayName: "小满",
@@ -225,7 +228,12 @@ test("full-height sidebar (y = 0, 268/480 defaults), floating single-ring pills,
   expect(Math.abs(pillCenter - headerCenter)).toBeLessThanOrEqual(24);
   await mindPill.click();
   await expect(page.getByText("核对壳层尺寸")).toBeVisible();
-  await aside.getByRole("button", { name: "任务看板" }).click();
+  await page.evaluate(() =>
+    (window as unknown as { dispatch: (e: unknown) => void }).dispatch({
+      kind: "command",
+      command: "kanban",
+    }),
+  );
   await button("返回编码").click();
   await expect(page.getByRole("tablist", { name: "工作台页签" })).toBeVisible();
 

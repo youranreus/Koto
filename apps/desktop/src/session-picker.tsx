@@ -1,4 +1,12 @@
-import { Button, ContextMenu, Dialog, DropdownMenu, Icon, Input, Keycap } from "@koto/design";
+import {
+  ContextMenu,
+  Dialog,
+  DropdownMenu,
+  Icon,
+  type IconName,
+  Input,
+  Keycap,
+} from "@koto/design";
 import { type KeyboardEvent, useId, useLayoutEffect, useMemo, useState } from "react";
 import styles from "./session-picker.module.css";
 import {
@@ -25,12 +33,31 @@ type SidebarProps = Common & {
   onManage: (action: SessionAction, item: SessionItem) => void;
 };
 
-function Summary({ item, expanded = false }: { item: SessionItem; expanded?: boolean }) {
-  const subtitle = [item.project, item.machine, ...(expanded ? [item.branch, item.tool] : [])]
-    .filter(Boolean)
-    .join(" · ");
+function formatRelativeTime(iso: string | undefined): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "刚刚";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 172800) return "昨天";
+  if (diffSec < 2592000) return `${Math.floor(diffSec / 86400)} 天前`;
+  if (diffSec < 31536000) return `${Math.floor(diffSec / 2592000)} 个月前`;
+  return `${Math.floor(diffSec / 31536000)} 年前`;
+}
+
+function harnessIconName(tool: string | undefined): IconName {
+  const lower = tool?.trim().toLowerCase() ?? "";
+  if (lower.includes("claude")) return "sparkles";
+  if (lower.includes("codex")) return "code";
+  return "cpu";
+}
+
+function SearchSummary({ item }: { item: SessionItem }) {
+  const subtitle = [item.project, item.machine, item.branch, item.tool].filter(Boolean).join(" · ");
   return (
-    <span className={styles.summary} title={[item.title, subtitle, item.path].join("\n")}>
+    <span className={styles.searchSummary} title={[item.title, subtitle, item.path].join("\n")}>
       <bdi>{item.title || "未命名会话"}</bdi>
       <small>
         {!item.online ? "离线 · " : item.running ? "运行中 · " : ""}
@@ -52,7 +79,12 @@ function SessionRow({
   const source = item.sourceMindSessionId;
   const title = item.title || "未命名会话";
   const disabled = busy || !item.online;
-  const current = selected && sessionKey(item) === sessionKey(selected);
+  const current = Boolean(selected && sessionKey(item) === sessionKey(selected));
+  const subtitle = [item.project, item.machine, !item.online ? "离线" : undefined]
+    .filter(Boolean)
+    .join(" · ");
+  const relTime = formatRelativeTime(item.updatedAt);
+
   function actions(Menu: typeof ContextMenu | typeof DropdownMenu) {
     function command(action: SessionAction, label: string) {
       return (
@@ -75,42 +107,87 @@ function SessionRow({
       </>
     );
   }
+
   return (
-    <div className={styles.bar} data-active={Boolean(current)}>
-      <ContextMenu.Root>
-        <ContextMenu.Trigger asChild disabled={disabled}>
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild disabled={disabled}>
+        <div
+          className={styles.row}
+          data-active={current || undefined}
+          data-session-row=""
+          title={[title, subtitle, item.path].filter(Boolean).join("\n")}
+        >
           <button
             type="button"
-            className={styles.row}
-            aria-current={current}
+            className={styles.rowButton}
+            aria-current={current || undefined}
             disabled={busy}
             onClick={() => onSelect(item)}
           >
-            <Summary item={item} />
+            <span className={styles.rowTop}>
+              <span className={styles.rowTitle}>
+                <bdi>{title}</bdi>
+              </span>
+              {relTime && <time className={styles.rowTime}>{relTime}</time>}
+            </span>
+            <span className={styles.rowMeta}>
+              <span className={styles.rowSubtitle}>{subtitle}</span>
+              {item.attention ? (
+                <span className={styles.attentionIcon} title="需要关注">
+                  <Icon name="circle-alert" size="xs" label="需要关注" />
+                </span>
+              ) : item.running ? (
+                <span className={styles.runningDot} role="img" aria-label="运行中" title="运行中" />
+              ) : null}
+              {item.tool && (
+                <span className={styles.toolIcon} aria-hidden="true" title={item.tool}>
+                  <Icon name={harnessIconName(item.tool)} size="xs" />
+                </span>
+              )}
+            </span>
           </button>
-        </ContextMenu.Trigger>
-        <ContextMenu.Content>{actions(ContextMenu)}</ContextMenu.Content>
-      </ContextMenu.Root>
-      {source && onSource && (
-        <Button size="sm" variant="quiet" disabled={busy} onClick={() => onSource(source)}>
-          {assistantName ?? "助理"}派发
-        </Button>
-      )}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <Button
-            className={styles.more}
-            variant="quiet"
-            size="sm"
-            aria-label={`管理${title}`}
-            disabled={disabled}
-          >
-            <Icon name="more-horizontal" size="sm" />
-          </Button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content>{actions(DropdownMenu)}</DropdownMenu.Content>
-      </DropdownMenu.Root>
-    </div>
+          <div className={styles.rowActions}>
+            <button
+              type="button"
+              className={styles.quickButton}
+              disabled={disabled}
+              aria-label={item.settled ? `重新打开${title}` : `标记完成${title}`}
+              title={item.settled ? "重新打开" : "标记完成"}
+              onClick={() => {
+                if (!disabled) onManage(item.settled ? "reopen" : "settle", item);
+              }}
+            >
+              <Icon name={item.settled ? "undo-2" : "circle-check"} size="sm" />
+            </button>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  className={styles.quickButton}
+                  aria-label={`管理${title}`}
+                  title="更多操作"
+                  disabled={disabled}
+                >
+                  <Icon name="more-horizontal" size="sm" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content>{actions(DropdownMenu)}</DropdownMenu.Content>
+            </DropdownMenu.Root>
+          </div>
+          {source && onSource && (
+            <button
+              type="button"
+              className={styles.sourceBadge}
+              disabled={busy}
+              onClick={() => onSource(source)}
+            >
+              {assistantName ?? "助理"}派发
+            </button>
+          )}
+        </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Content>{actions(ContextMenu)}</ContextMenu.Content>
+    </ContextMenu.Root>
   );
 }
 
@@ -125,13 +202,15 @@ export function SessionSidebar({ items, ...props }: SidebarProps) {
     selected &&
     settledGroup.rows.some((row) => sessionKey(row) === sessionKey(selected));
   const settledVisible = Boolean(settledGroup && (expanded || settledSelected));
+
   return (
     <nav aria-label="会话" className={styles.nav}>
       <div className={styles.activeGroups}>
         {activeGroups.map((group) => (
           <section key={group.id}>
-            <div className={styles.heading} data-attention={group.id === "attention" || undefined}>
-              {group.title} · {group.rows.length}
+            <div className={styles.group} data-attention={group.id === "attention" || undefined}>
+              <span>{group.title}</span>
+              <small>{group.rows.length}</small>
             </div>
             {group.rows.map((item) => (
               <SessionRow key={sessionKey(item)} item={item} {...props} />
@@ -142,22 +221,18 @@ export function SessionSidebar({ items, ...props }: SidebarProps) {
       </div>
       {settledGroup && (
         <section className={styles.settledSection}>
-          {!settledSelected ? (
-            <Button
-              variant="quiet"
-              size="sm"
-              className={styles.settledToggle}
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <Icon size="xs" name={expanded ? "chevron-down" : "chevron-right"} />{" "}
-              <span>{settledGroup.title}</span> · {settledGroup.rows.length}
-            </Button>
-          ) : (
-            <div className={styles.heading}>
-              {settledGroup.title} · {settledGroup.rows.length}
-            </div>
-          )}
+          <button
+            type="button"
+            className={styles.settledToggle}
+            aria-expanded={settledVisible}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            <span>{settledGroup.title}</span>
+            <span className={styles.settledCount}>
+              <span>{settledGroup.rows.length}</span>
+              <Icon size="xs" name={settledVisible ? "chevron-down" : "chevron-right"} />
+            </span>
+          </button>
           {settledVisible && (
             <div className={styles.settledList}>
               {settledGroup.rows.map((item) => (
@@ -170,6 +245,7 @@ export function SessionSidebar({ items, ...props }: SidebarProps) {
     </nav>
   );
 }
+
 export function SessionSearch(props: DialogProps) {
   return (
     <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
@@ -272,14 +348,15 @@ function SearchResults({
       <div role="listbox" id={list} aria-label="搜索结果" className={styles.results}>
         {groups.map((group) => (
           <fieldset aria-label={group.title} key={group.id}>
-            <div className={styles.heading}>
-              {group.title} · {group.rows.length}
+            <div className={styles.group} data-attention={group.id === "attention" || undefined}>
+              <span>{group.title}</span>
+              <small>{group.rows.length}</small>
             </div>
             {group.rows.map((item) => {
               const index = offset++;
               return (
                 <button
-                  className={styles.row}
+                  className={styles.searchRow}
                   key={sessionKey(item)}
                   type="button"
                   role="option"
@@ -290,7 +367,7 @@ function SearchResults({
                   onMouseMove={() => setHighlight(sessionKey(item))}
                   onClick={() => choose(item)}
                 >
-                  <Summary item={item} expanded />
+                  <SearchSummary item={item} />
                   {index < 9 && <Keycap>⌘{index + 1}</Keycap>}
                 </button>
               );

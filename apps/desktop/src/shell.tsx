@@ -155,6 +155,10 @@ export function Shell({
       sidebar: { ...sidebar, mode: "collapsed" },
     });
   const assistantName = view.assistantName ?? "助理";
+  const pendingProposals =
+    view.assistant?.dispatch.proposals.filter((p) => p.status === "pending").length ?? 0;
+  const globalLocked = Boolean(view.assistant?.dispatch.globalLocked);
+  const isDraft = !commands.page && !view.session && Boolean(view.composerTarget);
   const machine = machineStatusText(view);
   const machineLabel = machine.offline ? `${machine.name} · 离线` : machine.name;
   const hasNotice =
@@ -177,27 +181,54 @@ export function Shell({
                 <Tool
                   name="sidebar"
                   label="收起侧栏"
-                  className={styles.chromeButton}
+                  className={styles.collapseButton}
                   onClick={collapseSidebar}
                 />
                 <span className={styles.spacer} />
-                <Tool
-                  name="search"
-                  label="搜索会话"
+                <button
+                  type="button"
+                  className={styles.chromeAction}
+                  aria-label="搜索会话"
                   title="搜索会话（⌘K）"
-                  className={styles.chromeButton}
                   disabled={busy}
                   onClick={commands.search}
-                />
-                <Tool
-                  name="plus"
-                  label="新建会话"
+                >
+                  <Icon name="search" size="base" />
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.chromeAction} ${styles.chromeNewAction}`}
+                  data-active={commands.dialog === "newSession" || isDraft || undefined}
+                  aria-label="新建会话"
                   title="新建会话（⌘N）"
-                  className={styles.chromeButton}
                   disabled={busy}
                   onClick={commands.create}
-                />
+                >
+                  <Icon name="plus" size="base" />
+                </button>
               </div>
+              <button
+                type="button"
+                className={styles.hero}
+                data-mind-hero=""
+                data-active={commands.page?.kind === "assistant" || undefined}
+                title={`切换到${assistantName}（⌘1）`}
+                onClick={() => {
+                  if (view.assistant) commands.assistant();
+                  else commands.showSettings();
+                }}
+              >
+                <span className={styles.heroAvatar} aria-hidden="true">
+                  {assistantInitial(assistantName)}
+                </span>
+                <span className={styles.heroLabel}>{assistantName}</span>
+                {globalLocked && <small className={styles.lockedHint}>已紧急停止</small>}
+                {pendingProposals > 0 && (
+                  <span className={styles.dispatchBadge} data-dispatch-badge="">
+                    {pendingProposals}
+                  </span>
+                )}
+              </button>
               <div className={styles.sidebarBody}>{status}</div>
               <footer className={styles.sidebarFooter}>
                 <Tool
@@ -331,6 +362,7 @@ export function Shell({
                           <div
                             className={`${styles.pill} ${styles.identityPill}`}
                             data-identity-pill=""
+                            data-has-expand={hideSidebar || undefined}
                           >
                             {hideSidebar && (
                               <Tool
@@ -363,7 +395,7 @@ export function Shell({
                                   aria-label="项目与会话信息"
                                   title="项目与会话信息（⌘I）"
                                 >
-                                  <Icon name="info" size="sm" />
+                                  <Icon name="layout-grid" size="sm" />
                                 </Button>
                               </Popover.Trigger>
                               <Popover.Content
@@ -379,7 +411,7 @@ export function Shell({
                               <Tool
                                 name="folder"
                                 label="浏览会话文件"
-                                title="浏览会话文件（⇧⌘E）"
+                                title="工作台（⇧⌘E）"
                                 className={styles.toolButton}
                                 onClick={() => commands.openPage("files")}
                               />
