@@ -284,10 +284,7 @@ export function Onboarding(props: OnboardingProps) {
           {showEditor && editor}
           {view.session && !showEditor && (
             <div className={styles.contextBar} data-context-bar="">
-              <span className={styles.contextItem}>
-                <Icon name="folder" size="xs" />
-                <bdi>{view.session.cwd}</bdi>
-              </span>
+              <SessionContextMeta session={view.session} />
             </div>
           )}
         </>
@@ -755,12 +752,7 @@ function Composer({
           </>
         ) : (
           <>
-            {view.session && (
-              <span className={styles.contextItem}>
-                <Icon name="folder" size="xs" />
-                <bdi>{view.session.cwd}</bdi>
-              </span>
-            )}
+            {view.session && <SessionContextMeta session={view.session} />}
             {view.strategy?.settled && (
               <span className={styles.contextHint}>会话已完成，发送消息后将重新打开。</span>
             )}
@@ -783,6 +775,26 @@ function Composer({
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+function SessionContextMeta({ session }: { session: NonNullable<LocalView["session"]> }) {
+  return (
+    <>
+      <span className={styles.contextItem} data-workspace-kind="">
+        {session.worktreeId ? "Worktree" : "主目录"}
+      </span>
+      {session.branch && (
+        <span className={styles.contextItem} data-session-branch="">
+          <Icon name="git-branch" size="xs" />
+          <bdi>{session.branch}</bdi>
+        </span>
+      )}
+      <span className={styles.contextItem}>
+        <Icon name="folder" size="xs" />
+        <bdi>{session.cwd}</bdi>
+      </span>
     </>
   );
 }

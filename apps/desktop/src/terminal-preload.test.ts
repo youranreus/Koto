@@ -254,3 +254,40 @@ it("authorizes confirmed command bar execution only for the exact displayed comm
     input.remove();
   }
 });
+
+it("authorizes workbench menu terminal open on click and keyboard Enter/Space selection", async () => {
+  const openRequest = {
+    targetKey: request.targetKey,
+    scope: request.scope,
+    sessionId: request.sessionId,
+    kind: "open",
+  } as const;
+  const item = document.createElement("div");
+  item.setAttribute("role", "menuitem");
+  item.dataset.terminalAction = terminalGesture(openRequest);
+  document.body.append(item);
+  try {
+    capture("click", MouseEvent.prototype, { target: item });
+    await terminal(openRequest);
+    expect(invoke).toHaveBeenCalledWith(terminalChannel, openRequest);
+
+    for (const key of ["Enter", " "]) {
+      capture("keydown", KeyboardEvent.prototype, {
+        target: item,
+        key,
+        isComposing: false,
+      });
+      await terminal(openRequest);
+    }
+    expect(invoke).toHaveBeenCalledTimes(3);
+
+    capture("keydown", KeyboardEvent.prototype, {
+      target: item,
+      key: "a",
+      isComposing: false,
+    });
+    await expect(terminal(openRequest)).rejects.toThrow("拒绝访问");
+  } finally {
+    item.remove();
+  }
+});

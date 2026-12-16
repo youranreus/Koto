@@ -426,12 +426,25 @@ export function WorkspaceTabs({
           <span>变更审阅</span>
         </DropdownMenu.Item>
       )}
-      {view.connected && view.terminals && bridge.terminal && (
-        <DropdownMenu.Item onSelect={openTerminalTool}>
-          <Icon name="terminal" size="sm" />
-          <span>终端</span>
-        </DropdownMenu.Item>
-      )}
+      {view.connected &&
+        view.terminals &&
+        bridge.terminal &&
+        view.targetKey &&
+        view.sessionId &&
+        view.workbench && (
+          <DropdownMenu.Item
+            data-terminal-action={terminalGesture({
+              targetKey: view.targetKey,
+              sessionId: view.sessionId,
+              scope: view.workbench.scope,
+              kind: "open",
+            })}
+            onSelect={openTerminalTool}
+          >
+            <Icon name="terminal" size="sm" />
+            <span>终端</span>
+          </DropdownMenu.Item>
+        )}
       {(bridge.files || bridge.diff || (view.connected && view.terminals && bridge.terminal)) &&
         staticPages.length > 0 && <DropdownMenu.Separator />}
       {staticPages.map((page) => (

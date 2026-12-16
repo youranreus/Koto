@@ -497,3 +497,36 @@ test("selection quote adds (old) tag on old side, preserves draft, and blocks cr
   await page.mouse.up();
   await expect(page.locator("[data-diff-quote]")).toHaveCount(0);
 });
+
+test("resizing across 480pt keeps SplitPane and Virtualizer mounted and preserves scroll position", async ({
+  page,
+}) => {
+  await page.goto("https://review.invalid/#responsive");
+  await page.reload();
+  await page.locator("[data-panel-frame]").evaluate((el) => {
+    (el as HTMLElement).style.height = "240px";
+  });
+  await page.getByRole("button", { name: "w:480", exact: true }).click();
+  const scroller = page.locator("[data-diff-layout] > *").first();
+  await expect(page.locator('section[data-path="src/a.txt"] [data-diff-type]')).toBeVisible();
+  await expect(page.locator('section[data-path="src/b.txt"] [data-diff-type]')).toBeVisible();
+
+  const initialTop = await scroller.evaluate((el) => {
+    el.setAttribute("data-scroll-sentinel", "kept");
+    el.scrollTop = Math.max(80, Math.floor((el.scrollHeight - el.clientHeight) / 2));
+    return el.scrollTop;
+  });
+  expect(initialTop).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "w:479", exact: true }).click();
+  await expect(page.getByRole("separator", { name: "变更树" })).toHaveCount(0);
+  await expect(scroller).toHaveAttribute("data-scroll-sentinel", "kept");
+  const narrowTop = await scroller.evaluate((el) => el.scrollTop);
+  expect(narrowTop).toBeGreaterThan(0);
+
+  await page.getByRole("button", { name: "w:480", exact: true }).click();
+  await expect(page.getByRole("separator", { name: "变更树" })).toHaveCount(1);
+  await expect(scroller).toHaveAttribute("data-scroll-sentinel", "kept");
+  const restoredTop = await scroller.evaluate((el) => el.scrollTop);
+  expect(restoredTop).toBeGreaterThan(0);
+});
