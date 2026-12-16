@@ -48,12 +48,15 @@ describe("startDevServer", () => {
         url: server.url,
       });
 
-      for (const route of ["/", "/app", "/review"]) {
+      for (const route of ["/", "/app", "/review", "/design-system"]) {
         const res = await fetch(`${server.url}${route}`);
         expect(res.status).toBe(200);
         expect(res.headers.get("content-type")).toContain("text/html");
         const html = await res.text();
         expect(html).toContain("<html");
+        if (route === "/design-system") {
+          expect(html).toContain("<title>Koto Design System</title>");
+        }
       }
 
       for (const proto of [

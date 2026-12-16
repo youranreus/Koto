@@ -1,0 +1,314 @@
+/* HoverTip, CopyButton, ToastStack, StatusBanner — 100% --koto-* semantic tokens */
+
+.hoverAnchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hoverPortal {
+  position: fixed;
+  z-index: 160;
+  pointer-events: none;
+  color: var(--koto-text-primary);
+  background: var(--koto-bg-elevated);
+  border-radius: var(--koto-radius-base);
+  padding: 6px 10px;
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  max-width: min(300px, calc(100vw - 16px));
+  box-shadow:
+    0 4px 12px -1px var(--koto-elevation-inline-ambient),
+    0 2px 4px -2px var(--koto-elevation-inline-key),
+    0 0 0 1px var(--koto-elevation-ring);
+  animation: koto-hover-fade var(--koto-motion-fast, 100ms) ease-out;
+  box-sizing: border-box;
+}
+
+.hoverPortal[data-kind="preview"] {
+  pointer-events: auto;
+  border-radius: var(--koto-radius-lg);
+  padding: var(--koto-spacing-md);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  box-shadow:
+    0 10px 20px -3px var(--koto-elevation-popover-ambient),
+    0 4px 6px -4px var(--koto-elevation-popover-key),
+    0 0 0 1px var(--koto-elevation-ring);
+}
+
+@keyframes koto-hover-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* CopyButton */
+.copyButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--koto-spacing-xs);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 10px);
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-fill-quaternary);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  cursor: pointer;
+  transition:
+    background-color var(--koto-motion-fast, 100ms) ease-out,
+    border-color var(--koto-motion-fast, 100ms) ease-out,
+    color var(--koto-motion-fast, 100ms) ease-out,
+    transform var(--koto-motion-fast, 100ms) ease-out;
+}
+
+.copyButton[data-icon-only="true"] {
+  padding: 0;
+  min-width: calc(var(--koto-ui-line-height, 18px) + 10px);
+}
+
+.copyButton:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  border-color: var(--koto-border-primary);
+}
+
+.copyButton:active:not(:disabled) {
+  transform: scale(var(--koto-press-scale, 0.98));
+}
+
+.copyButton[data-copied="true"] {
+  color: var(--koto-status-online-text);
+  background: var(--koto-status-online-tint);
+  border-color: var(--koto-status-online);
+}
+
+.copyButton:focus {
+  outline: none;
+}
+
+.copyButton:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
+}
+
+/* ToastStack */
+.toastStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-sm);
+  max-width: 100%;
+}
+
+.toastStack[data-floating="true"] {
+  position: fixed;
+  right: var(--koto-spacing-lg);
+  bottom: var(--koto-spacing-lg);
+  z-index: 140;
+  width: min(380px, calc(100vw - 32px));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-md);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  box-shadow:
+    0 10px 20px -3px var(--koto-elevation-popover-ambient),
+    0 4px 6px -4px var(--koto-elevation-popover-key),
+    0 0 0 1px var(--koto-elevation-ring);
+  animation: koto-toast-in var(--koto-motion-normal, 150ms) var(--koto-ease-out);
+}
+
+@keyframes koto-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--koto-layer-offset, 2px));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toastLead {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  min-width: 0;
+}
+
+.toastText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toastDetail {
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-secondary);
+}
+
+.toastActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  flex: none;
+}
+
+.toastUndo {
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-accent-tint);
+  color: var(--koto-accent-text);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  font-weight: 500;
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  cursor: pointer;
+  transition: background-color var(--koto-motion-fast, 100ms) ease-out;
+}
+
+.toastUndo:hover {
+  background: var(--koto-accent-link-hover);
+}
+
+.toastUndo:focus-visible,
+.toastDismiss:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
+}
+
+.toastDismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-icon-tertiary);
+  cursor: pointer;
+  padding: 0;
+  transition:
+    background-color var(--koto-motion-fast, 100ms) ease-out,
+    color var(--koto-motion-fast, 100ms) ease-out;
+}
+
+.toastDismiss:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-icon-primary);
+}
+
+/* Persistent StatusBanner */
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--koto-spacing-md);
+  padding: var(--koto-spacing-sm) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-lg);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+}
+
+.banner[data-tone="offline"] {
+  background: var(--koto-status-attention-tint);
+  border-color: var(--koto-status-attention);
+}
+
+.banner[data-tone="danger"] {
+  background: var(--koto-status-danger-tint);
+  border-color: var(--koto-status-danger);
+}
+
+.banner[data-tone="online"] {
+  background: var(--koto-status-online-tint);
+  border-color: var(--koto-status-online);
+}
+
+.bannerLead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--koto-spacing-sm);
+  min-width: 0;
+  flex: 1;
+}
+
+.bannerIcon {
+  margin-top: 1px;
+  flex: none;
+  color: var(--koto-status-attention-text);
+}
+
+.banner[data-tone="danger"] .bannerIcon {
+  color: var(--koto-status-danger-text);
+}
+
+.banner[data-tone="online"] .bannerIcon {
+  color: var(--koto-status-online-text);
+}
+
+.bannerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bannerTitle {
+  font-weight: 600;
+  color: var(--koto-text-primary);
+}
+
+.bannerDesc {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+}
+
+.bannerAction {
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  font-weight: 500;
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  cursor: pointer;
+  flex: none;
+  transition: background-color var(--koto-motion-fast, 100ms) ease-out;
+}
+
+.bannerAction:hover {
+  background: var(--koto-fill-hover);
+}
+
+.bannerAction:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
+}

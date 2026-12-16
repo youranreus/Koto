@@ -1,0 +1,152 @@
+@import "../../design-tokens/generated/koto-tokens.css";
+
+:root {
+  /* Wait delays (separated from transition/animation durations per Spec 130 §7) */
+  --koto-delay-tooltip: 400ms;
+  --koto-delay-tooltip-group: 0ms;
+  --koto-delay-preview: 250ms;
+  --koto-delay-close: 100ms;
+
+  /* Animation & transition durations */
+  --koto-motion-fast: 100ms;
+  --koto-motion-normal: 150ms;
+  --koto-motion-panel: 200ms;
+  --koto-motion-instant: 0ms;
+
+  /* Geometry deltas for press & overlay transitions */
+  --koto-press-scale: 0.98;
+  --koto-layer-offset: 2px;
+  --koto-layer-scale: 0.98;
+
+  /* Easing curves */
+  --koto-ease-sharp: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --koto-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Dynamic typography runtime variables */
+  --koto-ui-font-size: var(--koto-font-size-sm);
+  --koto-ui-line-height: var(--koto-line-height-sm);
+  --koto-msg-font-size: var(--koto-font-size-lg);
+  --koto-assistant-line-height: var(--koto-line-height-lg);
+  --koto-coding-line-height: var(--koto-line-height-transcript);
+  --koto-code-font-size: var(--koto-font-size-code-block);
+  --koto-code-line-height: var(--koto-line-height-code-block);
+  --koto-heading1-font-size: var(--koto-font-size-heading1);
+  --koto-heading1-line-height: var(--koto-line-height-heading1);
+  --koto-heading2-font-size: var(--koto-font-size-heading2);
+  --koto-heading2-line-height: var(--koto-line-height-heading2);
+  --koto-heading3-font-size: var(--koto-font-size-heading3);
+  --koto-heading3-line-height: var(--koto-line-height-heading3);
+  --koto-heading4-font-size: var(--koto-font-size-heading4);
+  --koto-heading4-line-height: var(--koto-line-height-heading4);
+  --koto-heading5-font-size: var(--koto-font-size-heading5);
+  --koto-heading5-line-height: var(--koto-line-height-heading5);
+
+  /* Scrollbar sizing tokens (待校准: Build 3.34.23 exact scrollbar track/thumb px) */
+  --koto-scrollbar-size-overlay: 10px;
+  --koto-scrollbar-size-always: 12px;
+  --koto-scrollbar-thumb-idle: transparent;
+  --koto-scrollbar-thumb-hover: var(--koto-border-secondary);
+  --koto-scrollbar-thumb-active: var(--koto-border-primary);
+  --koto-scrollbar-track-always: var(--koto-fill-quaternary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="no-preference"]) {
+    --koto-motion-fast: 0.01ms;
+    --koto-motion-normal: 0.01ms;
+    --koto-motion-panel: 0.01ms;
+    --koto-press-scale: 1;
+    --koto-layer-scale: 1;
+    --koto-layer-offset: 0px;
+  }
+}
+
+:root[data-reduced-motion="reduce"] {
+  --koto-motion-fast: 0.01ms;
+  --koto-motion-normal: 0.01ms;
+  --koto-motion-panel: 0.01ms;
+  --koto-press-scale: 1;
+  --koto-layer-scale: 1;
+  --koto-layer-offset: 0px;
+}
+
+/* Shared Koto Scrollbar System: Overlay (hover-thickening) vs Always-Show */
+.koto-scroll-area {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.koto-scroll-area:hover,
+.koto-scroll-area:focus-within,
+.koto-scroll-area[data-scrolling="true"] {
+  scrollbar-color: var(--koto-border-secondary) transparent;
+}
+
+.koto-scroll-area::-webkit-scrollbar {
+  width: var(--koto-scrollbar-size-overlay);
+  height: var(--koto-scrollbar-size-overlay);
+}
+
+.koto-scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.koto-scroll-area::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.koto-scroll-area::-webkit-scrollbar-thumb {
+  background-color: var(--koto-scrollbar-thumb-idle);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: var(--koto-radius-full);
+  transition:
+    background-color var(--koto-motion-fast) ease-out,
+    border-width var(--koto-motion-fast) ease-out;
+}
+
+.koto-scroll-area:hover::-webkit-scrollbar-thumb,
+.koto-scroll-area:focus-within::-webkit-scrollbar-thumb,
+.koto-scroll-area[data-scrolling="true"]::-webkit-scrollbar-thumb {
+  background-color: var(--koto-scrollbar-thumb-hover);
+  border: 2px solid transparent;
+}
+
+.koto-scroll-area::-webkit-scrollbar-thumb:hover {
+  background-color: var(--koto-scrollbar-thumb-active);
+  border: 1px solid transparent;
+}
+
+:root[data-scrollbar="always"] .koto-scroll-area,
+.koto-scroll-area[data-scrollbar="always"] {
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: var(--koto-border-primary) var(--koto-scrollbar-track-always);
+}
+
+:root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar,
+.koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar {
+  width: var(--koto-scrollbar-size-always);
+  height: var(--koto-scrollbar-size-always);
+}
+
+:root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar-track,
+.koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar-track {
+  background: var(--koto-scrollbar-track-always);
+  border-left: 1px solid var(--koto-border-quaternary);
+}
+
+:root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar-thumb,
+.koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar-thumb {
+  background-color: var(--koto-border-primary);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: var(--koto-radius-full);
+}
+
+:root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar-thumb:hover,
+.koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar-thumb:hover {
+  background-color: var(--koto-text-tertiary);
+  border: 1px solid transparent;
+}

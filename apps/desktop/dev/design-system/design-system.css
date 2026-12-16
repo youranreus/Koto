@@ -1,0 +1,26 @@
+@import "../../../../packages/design-tokens/generated/koto-tokens.css";
+@import "../../../../packages/design/src/tokens-runtime.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100vh;
+}

@@ -42,28 +42,46 @@
 .tab {
   color: var(--koto-text-primary);
   background: transparent;
-  font: inherit;
-  font-size: var(--koto-font-size-sm);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
   font-weight: 400;
   border: 0;
   cursor: pointer;
   border-radius: var(--koto-radius-md);
-  padding: 0 var(--koto-spacing-sm);
-  min-height: var(--koto-workbench-tab-height);
-  height: var(--koto-workbench-tab-height);
-  transition: background-color 120ms ease-out;
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  min-height: max(var(--koto-workbench-tab-height), calc(var(--koto-ui-line-height, 18px) + 8px));
+  box-sizing: border-box;
+  transition:
+    background-color var(--koto-motion-fast, 100ms) ease-out,
+    border-color var(--koto-motion-fast, 100ms) ease-out,
+    box-shadow var(--koto-motion-fast, 100ms) ease-out;
 }
 .select {
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
-  background: var(--koto-bg-elevated);
-  border: 1px solid var(--koto-border-tertiary);
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
+  padding: var(--koto-spacing-xs) 10px;
+  background: var(--koto-fill-quaternary);
+  border: 1px solid var(--koto-border-secondary);
   border-radius: var(--koto-radius-base);
+  justify-content: space-between;
 }
 .select:enabled:hover {
-  background: var(--koto-bg-elevated-hover);
-  border-color: var(--koto-border-secondary);
+  background: var(--koto-fill-secondary);
+  border-color: var(--koto-border-primary);
+}
+.select[data-state="open"],
+.select:focus-visible {
+  background: var(--koto-bg-pane);
+  border-color: var(--koto-border-focus);
+  box-shadow: 0 0 0 2px var(--koto-accent-tint);
+}
+.select[data-invalid="true"] {
+  border-color: var(--koto-status-danger);
+  background: var(--koto-status-danger-tint);
+}
+.select[data-invalid="true"]:focus-visible {
+  border-color: var(--koto-status-danger);
+  box-shadow: 0 0 0 2px var(--koto-status-danger-tint);
 }
 .tab:enabled:hover {
   background: var(--koto-bg-workbench-hover);
@@ -79,15 +97,20 @@
   border: 0;
   border-radius: var(--koto-radius-full);
   width: 38px;
-  height: 24px;
+  height: 22px;
   padding: 2px;
   cursor: pointer;
   background: var(--koto-border-primary);
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--koto-motion-fast, 100ms) ease-out;
+  box-sizing: border-box;
+  flex: none;
+}
+.switchTrack:enabled:hover {
+  background: var(--koto-text-tertiary);
 }
 .thumb {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--koto-text-on-primary);
   box-shadow: 0 1px 3px var(--koto-elevation-control-shadow);
@@ -96,11 +119,20 @@
   background: var(--koto-accent-fill);
   justify-content: flex-end;
 }
-:is(.tab, .switchTrack, .select):disabled {
-  cursor: default;
-  opacity: 0.54;
+.switchTrack[data-state="checked"]:enabled:hover {
+  background: var(--koto-accent-hover);
 }
-:is(.tab, .switchTrack, .select):focus,
-:is(.tab, .switchTrack, .select):focus-visible {
+:is(.tab, .switchTrack, .select):disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+:is(.tab, .switchTrack, .select):focus {
+  outline: none;
+}
+:is(.tab, .switchTrack):focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: 2px;
+}
+.select:focus-visible {
   outline: none;
 }
