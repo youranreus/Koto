@@ -16,9 +16,101 @@
 }
 .lane {
   width: 100%;
-  max-width: 780px;
-  margin: auto;
+  max-width: 740px;
+  margin-inline: auto;
   min-width: 0;
+}
+.welcomeWrap {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--koto-spacing-md);
+  padding: var(--koto-spacing-xl) 0;
+  box-sizing: border-box;
+}
+.welcomeCard {
+  width: min(440px, 100%);
+  padding: var(--koto-spacing-xxl) var(--koto-spacing-xl);
+  border: 0;
+  border-radius: var(--koto-radius-settings-card);
+  background: var(--koto-bg-elevated);
+  box-shadow:
+    0 2px 6px var(--koto-elevation-inline-key),
+    0 12px 32px -6px var(--koto-elevation-inline-ambient),
+    0 0 0 1px var(--koto-elevation-ring);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--koto-spacing-sm);
+}
+.welcomeIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-icon-primary);
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--koto-spacing-xs);
+}
+.welcomeCard h2 {
+  margin: 0;
+  font: 600 var(--koto-font-size-xxl) / var(--koto-line-height-xxl) var(--koto-font-sans);
+  color: var(--koto-text-primary);
+}
+.welcomeCard p {
+  margin: 0;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  color: var(--koto-text-secondary);
+}
+.welcomeActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  margin-top: var(--koto-spacing-md);
+}
+.offlineBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-xs) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-status-attention-tint);
+  border: var(--koto-hairline-width) solid var(--koto-border-tertiary);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+}
+.contextBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-xs) var(--koto-spacing-xs) 0;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+.contextItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--koto-text-secondary);
+}
+.contextItem bdi {
+  font-family: var(--koto-font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
 }
 .lane h2 {
   margin: 0 0 var(--koto-spacing-lg);
@@ -51,16 +143,43 @@
 .error {
   color: var(--koto-status-danger-text);
 }
-.composer {
-  margin-top: var(--koto-spacing-xl);
-  padding: var(--koto-spacing-md);
-  background: var(--koto-bg-pane);
-  border: 1px solid var(--koto-border-secondary);
-  border-radius: var(--koto-radius-composer);
-  box-shadow: 0 3px 12px var(--koto-border-quaternary);
-  display: grid;
-  justify-items: end;
+.composerWrap {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xs);
+}
+.newSessionWrap {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--koto-spacing-lg);
+}
+.projectPicker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--koto-spacing-sm);
+}
+.composer {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-md) var(--koto-spacing-md) 10px;
+  background: var(--koto-bg-elevated);
+  border: 0;
+  border-radius: var(--koto-radius-composer);
+  box-shadow:
+    0 2px 6px var(--koto-elevation-inline-key),
+    0 8px 24px -4px var(--koto-elevation-inline-ambient),
+    0 0 0 1px var(--koto-elevation-ring);
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xs);
 }
 .composer textarea {
   border-color: transparent;
@@ -80,9 +199,9 @@
   margin-block: 0;
 }
 .transcript {
+  flex: 1 1 auto;
   min-height: 160px;
-  height: clamp(160px, 48vh, 1000px);
-  margin: var(--koto-spacing-md) 0;
+  margin: 0 0 var(--koto-spacing-xs);
 }
 @media (max-width: 740px) {
   .layout {
@@ -94,7 +213,10 @@
   list-style: none;
   padding: 0;
   margin: 0;
-  font-size: var(--koto-font-size-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--koto-spacing-xxs);
+  font-size: var(--koto-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 .pastes li {
@@ -102,24 +224,36 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-xxs) var(--koto-spacing-sm);
+  border-radius: var(--koto-radius-menu-row);
+  background: var(--koto-fill-secondary);
 }
 
-.request {
-  margin-block: var(--koto-spacing-lg);
-  padding: var(--koto-spacing-lg);
-  border: 1px solid var(--koto-border-secondary);
-  border-radius: var(--koto-radius-settings-card);
-  background: var(--koto-bg-pane);
+.request,
+.failure {
+  margin-block: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-md) var(--koto-spacing-lg);
+  border: var(--koto-hairline-width) solid var(--koto-border-tertiary);
+  border-radius: var(--koto-radius-xxl);
+  background: var(--koto-status-attention-tint);
 }
-.request > span {
-  color: var(--koto-text-secondary);
-  font-size: var(--koto-font-size-sm);
+.failure {
+  background: var(--koto-status-danger-tint);
 }
-.request h3 {
-  margin-top: var(--koto-spacing-sm);
+.request > span,
+.failure > span {
+  color: var(--koto-status-attention-text);
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+}
+.request h3,
+.failure h3 {
+  margin: var(--koto-spacing-xxs) 0 var(--koto-spacing-xs);
   font-weight: 600;
 }
-.request p {
+.request p,
+.failure p {
+  margin: var(--koto-spacing-xxs) 0;
   white-space: pre-wrap;
   user-select: text;
 }
@@ -127,11 +261,161 @@
 .controls {
   display: flex;
   flex-wrap: wrap;
-  justify-self: stretch;
-  gap: var(--koto-spacing-sm);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-xs);
+  width: 100%;
+  min-width: 0;
 }
-.controls > :last-child {
+.controlsLeft,
+.controlsRight {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  min-width: 0;
+}
+.controlsRight {
   margin-inline-start: auto;
+}
+.iconAction {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--koto-radius-full);
+  color: var(--koto-icon-secondary);
+}
+.iconAction:hover:not(:disabled) {
+  color: var(--koto-icon-primary);
+}
+.compactSelect {
+  display: inline-flex;
+  align-items: center;
+}
+.composerTrigger {
+  border: 0;
+  background: transparent;
+  height: 28px;
+  padding: 0 var(--koto-spacing-xs);
+  border-radius: var(--koto-radius-base);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  box-shadow: none;
+}
+.composerTrigger:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+.cascadeTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  height: 28px;
+  max-width: 240px;
+  padding: 0 var(--koto-spacing-xs);
+  border: 0;
+  border-radius: var(--koto-radius-base);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font: inherit;
+  font-size: var(--koto-font-size-xs);
+  cursor: pointer;
+}
+.cascadeTrigger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cascadeTrigger:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+.cascadeLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.sendButton,
+.stopButton {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--koto-radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: var(--koto-accent-fill);
+  color: var(--koto-text-on-primary);
+}
+.sendButton:disabled {
+  background: var(--koto-fill-primary-disabled);
+  color: var(--koto-text-on-primary);
+  cursor: default;
+}
+.sendButton:hover:not(:disabled) {
+  background: var(--koto-accent-hover);
+}
+.stopButton {
+  background: var(--koto-status-danger);
+  color: var(--koto-text-on-primary);
+}
+.stopButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stopButton:hover:not(:disabled) {
+  background: var(--koto-status-danger-hover);
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.contextHint {
+  color: var(--koto-text-tertiary);
+}
+.contextStatus {
+  margin-inline-start: auto;
+  color: var(--koto-accent-text);
+  font-weight: 500;
+}
+.contextOffline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  margin-inline-start: auto;
+  color: var(--koto-status-attention-text);
+}
+.workspaceControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  width: 100%;
+}
+.worktreeDetails {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--koto-spacing-xs);
+  width: 100%;
+  padding-top: var(--koto-spacing-xxs);
+}
+.checkboxLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
 }
 .quote {
   white-space: pre-wrap;

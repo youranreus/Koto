@@ -1,4 +1,13 @@
-import { Button, ChoiceGroup, Icon, type IconName, Input, Select } from "@koto/design";
+import {
+  Button,
+  CascadeMenu,
+  type CascadeMenuItem,
+  ChoiceGroup,
+  Icon,
+  type IconName,
+  Input,
+  Select,
+} from "@koto/design";
 import styles from "./onboarding.module.css";
 import type { LocalView, OnboardingProps } from "./onboarding-types.ts";
 import { runtimeNames, type SessionOptions } from "./session-actions.ts";
@@ -16,18 +25,20 @@ function Choice({
   items,
   onChange,
   disabled = false,
+  compact = false,
 }: {
   label: string;
   value: string;
   items: { id: string; name: string; icon?: IconName }[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   return (
-    <span>
-      {label}{" "}
+    <span className={compact ? styles.compactSelect : undefined}>
+      {!compact && `${label} `}
       <Select.Root disabled={disabled} value={value} onValueChange={onChange}>
-        <Select.Trigger aria-label={label}>
+        <Select.Trigger aria-label={label} className={compact ? styles.composerTrigger : undefined}>
           <Select.Value placeholder="请选择" />
           <Select.Icon />
         </Select.Trigger>
@@ -42,12 +53,14 @@ function Choice({
     </span>
   );
 }
+
 const runtimeIcons = {
   "approval-required": "shield",
   "auto-accept-edits": "pencil",
   auto: "terminal",
   "full-access": "laugh",
 } satisfies Record<keyof typeof runtimeNames, IconName>;
+
 const levelNames = new Map([
   ["low", "低"],
   ["medium", "中"],
@@ -59,10 +72,12 @@ const levelNames = new Map([
   ["adaptive", "自适应"],
   ["none", "关闭"],
 ]);
+
 export function thinkingLevelName(id: string, label: string) {
   return levelNames.get(id) ?? (label.trim() && label !== id ? label : "其他档位");
 }
-export function SessionOptionsEditor({
+
+export function RuntimeModeSelect({
   view,
   projectId,
   sessionId,
@@ -81,76 +96,248 @@ export function SessionOptionsEditor({
 }) {
   const strategy = sessionId ? view.strategy : undefined;
   const selected = strategy ?? draft;
-  const tool = view.harnesses.find((h) => h.id === selected.harnessId);
-  const model = tool?.models.find((m) => m.id === (selected.model ?? tool.defaultModel));
-  const levels = strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
-  const mode = selected.runtimeMode ?? "approval-required";
-  const options = view.workspaceOptions;
-  const change = (patch: Partial<Draft>) => update({ ...draft, runtimeMode: mode, ...patch });
   if (sessionId && !strategy) return null;
+  const mode = selected.runtimeMode ?? "approval-required";
   return (
-    <>
-      {tool && (
-        <div className={styles.actions}>
-          {strategy && sessionId && tool.models.length > 0 && (
-            <Choice
-              label="模型"
-              disabled={disabled}
-              value={model?.id ?? ""}
-              items={tool.models.map(({ id, name }) => ({ id, name }))}
-              onChange={(model) => act({ kind: "strategy", projectId, sessionId, model })}
-            />
-          )}
-          {!!levels.length && (
-            <Choice
-              label="思考深度"
-              disabled={disabled}
-              value={selected.thinkingLevel ?? (strategy ? "" : "@default")}
-              items={[
-                ...(!strategy ? [{ id: "@default", name: "默认" }] : []),
-                ...levels.map(({ value: id, label }) => ({
-                  id,
-                  name: thinkingLevelName(id, label),
-                })),
-              ]}
-              onChange={(thinkingLevel) =>
-                sessionId
-                  ? act({ kind: "strategy", projectId, sessionId, thinkingLevel })
-                  : change({
-                      thinkingLevel: thinkingLevel === "@default" ? undefined : thinkingLevel,
-                    })
-              }
-            />
-          )}
-          <Choice
-            label="执行权限"
-            disabled={disabled}
-            value={mode}
-            items={Object.entries(runtimeNames).map(([id, name]) => ({
-              id,
-              name,
-              icon: runtimeIcons[id as keyof typeof runtimeNames],
-            }))}
-            onChange={(id) => {
-              if (!Object.hasOwn(runtimeNames, id)) return;
-              const runtimeMode = id as keyof typeof runtimeNames;
-              if (sessionId) act({ kind: "strategy", projectId, sessionId, runtimeMode });
-              else change({ runtimeMode });
-            }}
-          />
-        </div>
-      )}
-      {strategy?.settled && <p>会话已完成，发送消息后将重新打开。</p>}
-      {!sessionId && (
-        <WorkspaceOptionsEditor
-          draft={draft}
-          options={options}
-          change={change}
-          disabled={disabled}
-          load={() => act({ kind: "workspaceOptions", projectId })}
-        />
-      )}
-    </>
+    <Choice
+      compact
+      label="执行权限"
+      disabled={disabled}
+      value={mode}
+      items={Object.entries(runtimeNames).map(([id, name]) => ({
+        id,
+        name,
+        icon: runtimeIcons[id as keyof typeof runtimeNames],
+      }))}
+      onChange={(id) => {
+        if (!Object.hasOwn(runtimeNames, id)) return;
+        const runtimeMode = id as keyof typeof runtimeNames;
+        if (sessionId) act({ kind: "strategy", projectId, sessionId, runtimeMode });
+        else update({ ...draft, runtimeMode });
+      }}
+    />
+  );
+}
+
+export function ModelCascadeSelector({
+  view,
+  projectId,
+  sessionId,
+  draft,
+  update,
+  disabled,
+  act,
+}: {
+  view: LocalView;
+  projectId: string;
+  sessionId: string | undefined;
+  draft: Draft;
+  update: (next: Draft) => void;
+  disabled: boolean;
+  act?: OnboardingProps["onSessionAction"];
+}) {
+  if (sessionId) {
+    const strategy = view.strategy;
+    if (!strategy || !act) return null;
+    const tool = view.harnesses.find((h) => h.id === strategy.harnessId);
+    if (!tool) return null;
+    const currentModel = tool.models.find((m) => m.id === (strategy.model ?? tool.defaultModel));
+    const activeLevels = strategy.levels.length ? strategy.levels : (currentModel?.levels ?? []);
+    const levelObj = activeLevels.find((l) => l.value === strategy.thinkingLevel);
+    const levelLabel = levelObj ? thinkingLevelName(levelObj.value, levelObj.label) : undefined;
+
+    const items: CascadeMenuItem[] = tool.models.length
+      ? tool.models.map((m) => {
+          const isCurrentModel = m.id === currentModel?.id;
+          const modelLevels =
+            isCurrentModel && strategy.levels.length ? strategy.levels : (m.levels ?? []);
+          const children: CascadeMenuItem[] | undefined = modelLevels.length
+            ? modelLevels.map((level) => ({
+                id: level.value,
+                label: thinkingLevelName(level.value, level.label),
+                mark: {
+                  kind: "radio",
+                  checked: isCurrentModel && strategy.thinkingLevel === level.value,
+                },
+                onSelect: () =>
+                  act({
+                    kind: "strategy",
+                    projectId,
+                    sessionId,
+                    ...(isCurrentModel ? {} : { model: m.id }),
+                    thinkingLevel: level.value,
+                  }),
+              }))
+            : undefined;
+          return {
+            id: m.id,
+            label: m.name,
+            mark: { kind: "radio", checked: isCurrentModel },
+            onSelect: () => act({ kind: "strategy", projectId, sessionId, model: m.id }),
+            ...(children ? { children } : {}),
+          };
+        })
+      : activeLevels.map((level) => ({
+          id: level.value,
+          label: thinkingLevelName(level.value, level.label),
+          mark: { kind: "radio", checked: strategy.thinkingLevel === level.value },
+          onSelect: () =>
+            act({ kind: "strategy", projectId, sessionId, thinkingLevel: level.value }),
+        }));
+
+    if (items.length === 0) return null;
+    const triggerText = [currentModel?.name ?? tool.name, levelLabel].filter(Boolean).join(" · ");
+    return (
+      <CascadeMenu
+        label="模型与思考深度"
+        side="top"
+        align="end"
+        disabled={disabled}
+        triggerClassName={styles.cascadeTrigger}
+        trigger={
+          <>
+            <Icon name="cpu" size="xs" />
+            <span className={styles.cascadeLabel}>{triggerText}</span>
+            <Icon name="chevron-down" size="xs" />
+          </>
+        }
+        items={items}
+      />
+    );
+  }
+
+  // New session: 3-level CascadeMenu (智能体 → 模型 → 思考深度)
+  const pastedTexts = draft.pastedTexts ?? [];
+  const selectedHarness = view.harnesses.find(
+    (item) => item.id === draft.harnessId && !item.unavailable,
+  );
+  const selectedModel = selectedHarness?.models.find(
+    (m) => m.id === (draft.model ?? selectedHarness.defaultModel),
+  );
+  const selectedLevel = (selectedModel?.levels ?? []).find((l) => l.value === draft.thinkingLevel);
+  const levelLabel = selectedLevel
+    ? thinkingLevelName(selectedLevel.value, selectedLevel.label)
+    : undefined;
+
+  const items: CascadeMenuItem[] = view.harnesses.map((h) => {
+    const isHarness = h.id === selectedHarness?.id;
+    const modelChildren: CascadeMenuItem[] | undefined =
+      !h.unavailable && h.models.length
+        ? [
+            {
+              id: "__default__",
+              label: "默认",
+              mark: { kind: "radio" as const, checked: isHarness && !draft.model },
+              onSelect: () =>
+                update({
+                  ...draft,
+                  pastedTexts,
+                  harnessId: h.id,
+                  model: undefined,
+                  thinkingLevel: undefined,
+                }),
+            },
+            ...h.models.map((m) => {
+              const isModel = isHarness && draft.model === m.id;
+              const levels = m.levels ?? [];
+              const levelChildren: CascadeMenuItem[] | undefined = levels.length
+                ? [
+                    {
+                      id: "@default",
+                      label: "默认",
+                      mark: { kind: "radio" as const, checked: isModel && !draft.thinkingLevel },
+                      onSelect: () =>
+                        update({
+                          ...draft,
+                          pastedTexts,
+                          harnessId: h.id,
+                          model: m.id,
+                          thinkingLevel: undefined,
+                        }),
+                    },
+                    ...levels.map((level) => ({
+                      id: level.value,
+                      label: thinkingLevelName(level.value, level.label),
+                      mark: {
+                        kind: "radio" as const,
+                        checked: isModel && draft.thinkingLevel === level.value,
+                      },
+                      onSelect: () =>
+                        update({
+                          ...draft,
+                          pastedTexts,
+                          harnessId: h.id,
+                          model: m.id,
+                          thinkingLevel: level.value,
+                        }),
+                    })),
+                  ]
+                : undefined;
+              return {
+                id: m.id,
+                label: m.name,
+                mark: { kind: "radio" as const, checked: isModel },
+                onSelect: () =>
+                  update({
+                    ...draft,
+                    pastedTexts,
+                    harnessId: h.id,
+                    model: m.id,
+                    thinkingLevel: undefined,
+                  }),
+                ...(levelChildren ? { children: levelChildren } : {}),
+              };
+            }),
+          ]
+        : undefined;
+    return {
+      id: h.id,
+      label: h.name,
+      disabled: Boolean(h.unavailable),
+      ...(h.unavailable ? { detail: h.unavailable } : {}),
+      mark: { kind: "radio", checked: isHarness },
+      onSelect: h.unavailable
+        ? undefined
+        : () =>
+            update({
+              ...draft,
+              pastedTexts,
+              harnessId: h.id,
+              model: undefined,
+              thinkingLevel: undefined,
+            }),
+      ...(modelChildren ? { children: modelChildren } : {}),
+    };
+  });
+
+  const triggerText = selectedHarness
+    ? [
+        selectedHarness.name,
+        draft.model ? (selectedModel?.name ?? draft.model) : "默认",
+        levelLabel,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : view.harnesses.length === 0
+      ? "暂无可用智能体"
+      : "选择智能体";
+
+  return (
+    <CascadeMenu
+      label="模型与思考深度"
+      side="top"
+      align="end"
+      disabled={disabled || view.harnesses.length === 0}
+      triggerClassName={styles.cascadeTrigger}
+      trigger={
+        <>
+          <Icon name="cpu" size="xs" />
+          <span className={styles.cascadeLabel}>{triggerText}</span>
+          <Icon name="chevron-down" size="xs" />
+        </>
+      }
+      items={items}
+    />
   );
 }
 
@@ -170,7 +357,7 @@ export function WorkspaceOptionsEditor({
   const create = draft.createWorktree;
   const value = create ? "new" : draft.worktreeId ? "existing" : "main";
   return (
-    <div className={styles.actions}>
+    <div className={styles.workspaceControls}>
       <ChoiceGroup.Root
         aria-label="工作目录"
         disabled={disabled}
@@ -190,7 +377,7 @@ export function WorkspaceOptionsEditor({
         )}
       </ChoiceGroup.Root>
       {!options && (
-        <Button size="sm" disabled={disabled} onClick={load}>
+        <Button size="sm" variant="quiet" disabled={disabled} onClick={load}>
           读取分支和 Worktree
         </Button>
       )}
@@ -206,7 +393,7 @@ export function WorkspaceOptionsEditor({
         />
       )}
       {create && (
-        <>
+        <div className={styles.worktreeDetails}>
           {options && !options.git && (
             <p role="status">该项目不是 Git 仓库，无法创建 Worktree。请切换到主目录。</p>
           )}
@@ -259,7 +446,7 @@ export function WorkspaceOptionsEditor({
               }
             />
           )}
-          <label>
+          <label className={styles.checkboxLabel}>
             <input
               type="checkbox"
               disabled={disabled}
@@ -272,7 +459,7 @@ export function WorkspaceOptionsEditor({
             />
             运行项目初始化命令
           </label>
-        </>
+        </div>
       )}
     </div>
   );
