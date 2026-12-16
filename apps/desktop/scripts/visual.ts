@@ -22,10 +22,18 @@ await writeFile(join(run, "checks.txt"), log);
 const paths = await readdir(results, { recursive: true });
 const sections = [];
 for (const [scene, label] of Object.entries({
-  assistant: "助理会话",
-  coding: "编码会话",
-  workbench: "工作台",
-  settings: "设置",
+  welcome: "未连接欢迎引导页",
+  coding: "编码会话与级联菜单",
+  "new-session": "新建会话",
+  "workbench-files": "工作台 · 文件浏览（宽屏右树）",
+  "workbench-files-narrow": "工作台 · 文件浏览（479pt 窄屏浮层）",
+  "workbench-diff-unified": "工作台 · 变更审阅（单栏）",
+  "workbench-diff-split": "工作台 · 变更审阅（双栏）",
+  "workbench-terminal-bottom": "工作台 · 终端（底部停靠）",
+  "workbench-terminal-right": "工作台 · 终端（右侧工作台）",
+  assistant: "助理视图",
+  "settings-general": "设置 · 通用",
+  "settings-assistant": "设置 · 助理",
 })) {
   const figures = [];
   for (const [theme, title] of Object.entries({ light: "浅色", dark: "深色" })) {

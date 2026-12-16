@@ -189,8 +189,8 @@
 .lane:has(> .transcript) {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;
   min-height: 0;
-  height: 100%;
 }
 .lane:has(> .transcript) > :not(.transcript) {
   flex-shrink: 0;

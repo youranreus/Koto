@@ -414,7 +414,9 @@
   box-sizing: border-box;
   height: 100%;
   overflow: auto;
-  padding: 64px clamp(16px, 3vw, 48px) var(--koto-spacing-xl);
+  display: flex;
+  flex-direction: column;
+  padding: 64px clamp(16px, 3vw, 48px) var(--koto-spacing-lg);
 }
 .lane:has(> * > [data-composer]) {
   display: flex;
@@ -436,6 +438,10 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.content[hidden],
+.content[data-state="inactive"] {
+  display: none;
 }
 .content[data-padded="true"] {
   padding: var(--koto-spacing-md);

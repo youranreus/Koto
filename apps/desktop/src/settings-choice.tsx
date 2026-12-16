@@ -17,6 +17,7 @@ export function OptionList({
     >
       <Select.Trigger aria-label={label}>
         <Select.Value />
+        <Select.Icon />
       </Select.Trigger>
       <Select.Content>
         {items.map((item) => (
