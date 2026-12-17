@@ -43,7 +43,6 @@ export type RequestCard = TurnTarget & {
   requestId: string;
   title: string;
   message?: string | undefined;
-  createdAt?: string | undefined;
   toolCall?:
     | {
         toolCallId: string;

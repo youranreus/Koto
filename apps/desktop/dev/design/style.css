@@ -1467,7 +1467,7 @@ body {
 .stepShellOutput {
   margin: 0;
   padding: 8px 12px;
-  max-height: 200px;
+  max-height: var(--koto-ade-step-detail-max-height, 260px);
   overflow: auto;
   font-family: var(--koto-font-mono);
   font-size: var(--koto-code-font-size);
@@ -1497,7 +1497,7 @@ body {
 .stepMcpPre {
   margin: 0;
   padding: 8px 12px;
-  max-height: 240px;
+  max-height: var(--koto-ade-step-detail-max-height, 260px);
   overflow: auto;
   font-family: var(--koto-font-mono);
   font-size: var(--koto-code-font-size);

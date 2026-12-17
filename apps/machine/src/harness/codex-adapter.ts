@@ -1450,12 +1450,17 @@ export class CodexHarnessAdapter implements HarnessAdapter {
               }
               proc.activeToolItems.delete(summary.toolCallId);
             }
-            const mergedRawOutput =
-              summary.rawOutput !== undefined
-                ? summary.rawOutput
-                : tracked && tracked.output.length > 0
-                  ? { output: tracked.output }
-                  : undefined;
+            let mergedRawOutput = summary.rawOutput;
+            if (tracked && tracked.output.length > 0) {
+              const outRec = asRecord(mergedRawOutput);
+              if (outRec !== null) {
+                if (typeof outRec.output !== "string" || outRec.output.length === 0) {
+                  mergedRawOutput = { ...outRec, output: tracked.output };
+                }
+              } else if (mergedRawOutput === undefined) {
+                mergedRawOutput = { output: tracked.output };
+              }
+            }
             const mergedRawInput = summary.rawInput ?? tracked?.rawInput;
             proc.activeCallbacks?.onToolCallUpdate({
               toolCallId: summary.toolCallId,

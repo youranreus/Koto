@@ -191,7 +191,7 @@ function extractToolData(
 }
 
 function card(request: RuntimeRequest): RequestCard {
-  const { sessionId, turnId, requestId, title, message, kind, createdAt, toolCall } = request;
+  const { sessionId, turnId, requestId, title, message, kind, toolCall } = request;
   const toolData = toolCall ? extractToolData(toolCall.rawInput, toolCall.rawOutput) : undefined;
   const header = {
     sessionId,
@@ -199,7 +199,6 @@ function card(request: RuntimeRequest): RequestCard {
     requestId,
     title: requestTitle(title),
     message,
-    ...(createdAt ? { createdAt } : {}),
     ...(toolCall
       ? {
           toolCall: {

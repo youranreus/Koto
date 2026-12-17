@@ -1046,7 +1046,7 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
   await expect(approvalCard.getByRole("button", { name: "本会话允许" })).toBeVisible();
   await expect(approvalCard.getByRole("button", { name: "始终允许" })).toBeVisible();
-  await approvalCard.getByRole("button", { name: "允许修改" }).click();
+  await approvalCard.getByRole("button", { name: "允许本次" }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({

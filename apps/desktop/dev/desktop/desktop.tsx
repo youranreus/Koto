@@ -21,6 +21,18 @@ import { openTranscriptLink } from "./transcript-link.ts";
 
 type Run = (...actions: Intent[]) => Promise<boolean>;
 
+function localizeTurnError(raw?: string): string {
+  if (!raw || !raw.trim()) return "执行未完成，请查看具体步骤或重试";
+  // Keep readable Chinese error messages; map raw English backend errors to Chinese per docs/agents/ui-copy.md
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw;
+  if (/timeout|timed out/i.test(raw)) return "响应超时，请稍后重试";
+  if (/auth|login|unauthorized|unauthenticated/i.test(raw))
+    return "登录状态已失效，请重新登录后重试";
+  if (/rate.?limit|quota|429/i.test(raw)) return "请求频率达到上限，请稍后重试";
+  if (/network|econn|socket|stream|closed/i.test(raw)) return "连接中断，请检查网络后重试";
+  return "执行异常，请展开步骤查看详情或重试";
+}
+
 export default function Desktop({
   bridge,
   control,
@@ -273,7 +285,7 @@ function turns(
 
     if (row.eventKind === "turn_failed") {
       turn.errorKind = "technical";
-      turn.errorMessage = row.errorMessage ?? "执行未完成";
+      turn.errorMessage = localizeTurnError(row.errorMessage);
       turn.completedAtMs = row.timestamp ?? turn.completedAtMs;
       continue;
     }
@@ -710,8 +722,13 @@ function ConnectedWindow({
       {view.requests && view.requests.length > 0 && (
         <HoistedRequests
           requests={view.requests}
-          disabled={busy || !view.connected || view.detail !== "ready"}
+          disabled={busy || isStopping || !view.connected || view.detail !== "ready"}
           offline={!view.connected}
+          expired={
+            isStopping ||
+            !view.turnActive ||
+            Boolean(view.stopTarget && view.requests[0]?.turnId !== view.stopTarget.turnId)
+          }
           onAnswer={(answer) => run({ kind: "answer", ...answer })}
         />
       )}

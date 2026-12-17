@@ -775,8 +775,8 @@ function ActivityStepRow({
       item.approvalDetail,
   );
 
-  // Preserve failed step detail when errored (user can still collapse)
-  const open = foldOverrides[stepFoldKey] ?? false;
+  // Preserve failed step detail when errored so failure diagnostics stay immediately visible (user can still collapse)
+  const open = foldOverrides[stepFoldKey] ?? isError;
   const { verb, target, secondary } = getToolVerbAndTarget(item);
 
   const handleToggle = () => {
@@ -1145,6 +1145,7 @@ export function CodingTurnView({
     rows,
     pendingApprovalTitle: turn.pendingApprovalTitle,
     pendingQuestionTitle: turn.pendingQuestionTitle,
+    hasVisibleBlockingCard: Boolean(turn.pendingApprovalTitle || turn.pendingQuestionTitle),
     expandedGroupKeys,
   });
 

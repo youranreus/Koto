@@ -47,6 +47,26 @@ export function resolveActivityStatus(row: ViewRow, hasPendingApproval: boolean)
   return "done";
 }
 
+function localizeFallbackTitle(title: string): string {
+  switch (title) {
+    case "Apply file changes":
+      return "文件更改";
+    case "Run command":
+    case "Run shell command":
+      return "运行命令";
+    case "Web search":
+      return "网页搜索";
+    case "View image":
+      return "查看图片";
+    case "MCP tool":
+      return "MCP 工具";
+    case "agent":
+      return "子任务";
+    default:
+      return title;
+  }
+}
+
 export function toolActivity(
   row: ViewRow,
 ): Omit<ActivityTurnItem, "id" | "status" | "startMs" | "completedAtMs"> {
@@ -61,7 +81,8 @@ export function toolActivity(
   }
 
   const data = row.toolData;
-  const title = row.toolTitle;
+  const rawTitle = row.toolTitle;
+  const title = localizeFallbackTitle(rawTitle);
   const kind = row.toolKind;
   const output = data?.output !== undefined ? stripAnsi(data.output) : undefined;
   const common = {
@@ -166,10 +187,14 @@ export function toolActivity(
     const rawChanges = data?.changes;
     if (rawChanges && rawChanges.length > 0) {
       const parsedChanges: ToolFileChange[] = [];
+      let singleDiffLines: ActivityTurnItem["diffLines"];
       let totalAdded = 0;
       let totalRemoved = 0;
       for (const change of rawChanges) {
         const parsed = change.diff ? parseUnifiedDiffLines(change.diff) : undefined;
+        if (rawChanges.length === 1 && parsed && parsed.lines.length > 0) {
+          singleDiffLines = parsed.lines;
+        }
         const added = parsed?.additions ?? 0;
         const removed = parsed?.deletions ?? 0;
         totalAdded += added;
@@ -183,7 +208,6 @@ export function toolActivity(
         });
       }
       const single = parsedChanges.length === 1 ? parsedChanges[0] : undefined;
-      const singleDiff = single?.diff ? parseUnifiedDiffLines(single.diff) : undefined;
       return {
         ...common,
         kind: kind === "delete" || single?.kind === "delete" ? "delete" : "edit",
@@ -195,7 +219,7 @@ export function toolActivity(
         deleted: single?.kind === "delete",
         fileChanges: parsedChanges,
         ...(single?.diff ? { diffText: single.diff } : {}),
-        ...(singleDiff && singleDiff.lines.length > 0 ? { diffLines: singleDiff.lines } : {}),
+        ...(singleDiffLines ? { diffLines: singleDiffLines } : {}),
         detail: title,
       };
     }

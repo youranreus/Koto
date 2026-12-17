@@ -1061,6 +1061,19 @@ export function computeActivityGroupSummary(
     };
   }
 
+  // 3b. v3e: Pure images group
+  if (toolSteps.every((i) => i.kind === "image")) {
+    return {
+      loadingAction: "正在生成图片",
+      completedAction: "已生成",
+      completedDetails: `${toolSteps.length} 张图片`,
+      isPureThinking: false,
+      expandable: true,
+      hasError,
+      hasAborted,
+    };
+  }
+
   // 4. f3e: All skipped
   if (toolSteps.every((i) => i.status === "skipped")) {
     const paths = new Set(toolSteps.map((i) => i.path).filter((p): p is string => Boolean(p)));
@@ -1074,6 +1087,24 @@ export function computeActivityGroupSummary(
           : paths.size > 1
             ? `${paths.size} 个文件`
             : `${toolSteps.length} 项操作`,
+      isPureThinking: false,
+      expandable: true,
+      hasError,
+      hasAborted,
+    };
+  }
+
+  // 4b. v3e: Failed / declined / aborted MCP-only group
+  if (
+    toolSteps.every((i) => i.kind === "mcp") &&
+    toolSteps.every((i) => i.status === "error" || i.status === "aborted" || i.status === "skipped")
+  ) {
+    const anyAborted = toolSteps.some((i) => i.status === "aborted");
+    const anyError = toolSteps.some((i) => i.status === "error");
+    return {
+      loadingAction: "正在调用",
+      completedAction: anyAborted ? "已中止" : anyError ? "调用失败" : "已跳过",
+      completedDetails: `${toolSteps.length} 次工具调用`,
       isPureThinking: false,
       expandable: true,
       hasError,
@@ -1290,6 +1321,7 @@ export interface ComputeTailStatusInput {
   rows: readonly RenderedTurnRow[];
   pendingApprovalTitle?: string | undefined;
   pendingQuestionTitle?: string | undefined;
+  hasVisibleBlockingCard?: boolean | undefined;
   expandedGroupKeys: ReadonlySet<string>;
 }
 
@@ -1297,12 +1329,13 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (!input.isGenerating) return null;
 
   // Priority 3: blocking (approval / user question)
+  // Grok Build Pit: suppress duplicate tail status when the hoisted approval/question card is already rendered below
   if (input.pendingApprovalTitle) {
     return {
       priority: "blocking",
       label: "等待审批",
       detail: input.pendingApprovalTitle,
-      placement: "tail",
+      placement: input.hasVisibleBlockingCard ? "suppressed" : "tail",
     };
   }
   if (input.pendingQuestionTitle) {
@@ -1310,7 +1343,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
       priority: "blocking",
       label: "等待回复",
       detail: input.pendingQuestionTitle,
-      placement: "tail",
+      placement: input.hasVisibleBlockingCard ? "suppressed" : "tail",
     };
   }
 

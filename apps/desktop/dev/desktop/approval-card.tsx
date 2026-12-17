@@ -9,14 +9,8 @@ export interface HoistedRequestsProps {
   requests: readonly RequestCard[];
   disabled: boolean;
   offline: boolean;
+  expired?: boolean | undefined;
   onAnswer: (answer: RuntimeAnswer) => Promise<unknown>;
-}
-
-function primaryAcceptLabel(request: Extract<RequestCard, { kind: "permission" }>): string {
-  const kind = request.toolCall?.kind;
-  if (kind === "execute") return "允许运行";
-  if (kind === "edit" || kind === "delete") return "允许修改";
-  return decisionLabels.accept;
 }
 
 function PermissionCard({
@@ -24,16 +18,18 @@ function PermissionCard({
   queuedBehind,
   disabled,
   offline,
+  expired,
   onAnswer,
 }: {
   request: Extract<RequestCard, { kind: "permission" }>;
   queuedBehind: number;
   disabled: boolean;
   offline: boolean;
+  expired: boolean;
   onAnswer: (answer: RuntimeAnswer) => Promise<unknown>;
 }) {
   const [submitting, setSubmitting] = useState(false);
-  const locked = disabled || submitting;
+  const locked = disabled || submitting || expired;
   const tool = request.toolCall;
   const data = tool?.toolData;
   const isShell = tool?.kind === "execute" || Boolean(data?.command);
@@ -125,7 +121,7 @@ function PermissionCard({
 
         {!changes?.length && (data?.path || data?.grantRoot) && (
           <div className="approvalTargetPath">
-            <FileIcon path={data.path ?? data.grantRoot ?? ""} />
+            {data.path ? <FileIcon path={data.path} /> : <Icon name="folder" size="xs" />}
             <span>{data.path ?? data.grantRoot}</span>
           </div>
         )}
@@ -144,6 +140,8 @@ function PermissionCard({
       <div className="approvalCardFooter">
         {offline ? (
           <span className="approvalStatusNote">连接已断开，重连后可继续处理。</span>
+        ) : expired ? (
+          <span className="approvalStatusNote">此操作已失效或正在停止，无法继续操作。</span>
         ) : submitting ? (
           <span className="approvalStatusNote">正在提交决定…</span>
         ) : !request.decisions.length ? (
@@ -181,7 +179,7 @@ function PermissionCard({
                   disabled={locked}
                   onClick={() => void decide("accept")}
                 >
-                  {primaryAcceptLabel(request)}
+                  {decisionLabels.accept}
                 </Button>
               )}
             </div>
@@ -197,17 +195,19 @@ function ElicitationCard({
   queuedBehind,
   disabled,
   offline,
+  expired,
   onAnswer,
 }: {
   request: Extract<RequestCard, { kind: "elicitation" }>;
   queuedBehind: number;
   disabled: boolean;
   offline: boolean;
+  expired: boolean;
   onAnswer: (answer: RuntimeAnswer) => Promise<unknown>;
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [inputs, setInputs] = useState(new Map<string, { choice: string; text: string }>());
-  const locked = disabled || submitting;
+  const locked = disabled || submitting || expired;
 
   const questions = request.questions ?? [
     {
@@ -353,6 +353,8 @@ function ElicitationCard({
       <div className="approvalCardFooter">
         {offline ? (
           <span className="approvalStatusNote">连接已断开，重连后可继续回答。</span>
+        ) : expired ? (
+          <span className="approvalStatusNote">此提问已失效或正在停止，无法继续回答。</span>
         ) : submitting ? (
           <span className="approvalStatusNote">正在提交回答…</span>
         ) : (
@@ -384,7 +386,13 @@ function ElicitationCard({
   );
 }
 
-export function HoistedRequests({ requests, disabled, offline, onAnswer }: HoistedRequestsProps) {
+export function HoistedRequests({
+  requests,
+  disabled,
+  offline,
+  expired = false,
+  onAnswer,
+}: HoistedRequestsProps) {
   if (!requests.length) return null;
   const current = requests[0];
   if (!current) return null;
@@ -415,6 +423,7 @@ export function HoistedRequests({ requests, disabled, offline, onAnswer }: Hoist
         queuedBehind={queuedBehind}
         disabled={disabled}
         offline={offline}
+        expired={expired}
         onAnswer={onAnswer}
       />
     );
@@ -427,6 +436,7 @@ export function HoistedRequests({ requests, disabled, offline, onAnswer }: Hoist
       queuedBehind={queuedBehind}
       disabled={disabled}
       offline={offline}
+      expired={expired}
       onAnswer={onAnswer}
     />
   );
