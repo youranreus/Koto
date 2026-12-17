@@ -1,5 +1,14 @@
-import { AlertDialog, Button, DropdownMenu, FileIcon, Icon, Input } from "@koto/design";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertDialog,
+  Button,
+  Checkbox,
+  ContextMenu,
+  DropdownMenu,
+  FileIcon,
+  Icon,
+} from "@koto/design";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ResizeSash } from "./resize-sash.tsx";
 import { SyntaxHighlightedLine } from "./rich-content.tsx";
 import type { DiffLineEntry, MockDiffFile } from "./workbench-mock-data.ts";
 import {
@@ -8,6 +17,7 @@ import {
   type DiffLayoutMode,
   type DiffScope,
   type DiffWorkbenchTab,
+  dirname,
   FILE_BODY_MIN_WIDTH,
   FILE_TREE_MIN_WIDTH,
   filterDiffsByScope,
@@ -26,6 +36,7 @@ export interface WorkbenchDiffProps {
   onResizeTree: (width: number) => void;
   onUpdateTab: (patch: Partial<DiffWorkbenchTab>) => void;
   onDiffAction: (path: string, action: "stage" | "unstage" | "discard" | "toggleReviewed") => void;
+  onStageAll: (stage: boolean) => void;
   onRefresh: () => void;
   onOpenFile: (path: string) => void;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
@@ -33,7 +44,7 @@ export interface WorkbenchDiffProps {
 }
 
 const SCOPE_LABELS: Record<DiffScope, string> = {
-  uncommitted: "全部未提交",
+  uncommitted: "未提交",
   unstaged: "未暂存",
   staged: "已暂存",
   branch: "分支比较",
@@ -85,7 +96,8 @@ function pairSplitRows(lines: readonly DiffLineEntry[]): Array<{
   }> = [];
   let i = 0;
   while (i < lines.length) {
-    const cur = lines[i]!;
+    const cur = lines[i];
+    if (!cur) break;
     if (cur.kind === "context") {
       rows.push({ key: cur.id, left: cur, right: cur });
       i += 1;
@@ -93,12 +105,14 @@ function pairSplitRows(lines: readonly DiffLineEntry[]): Array<{
     }
     const removed: DiffLineEntry[] = [];
     const added: DiffLineEntry[] = [];
-    while (i < lines.length && lines[i]!.kind === "removed") {
-      removed.push(lines[i]!);
+    while (i < lines.length && lines[i]?.kind === "removed") {
+      const item = lines[i];
+      if (item) removed.push(item);
       i += 1;
     }
-    while (i < lines.length && lines[i]!.kind === "added") {
-      added.push(lines[i]!);
+    while (i < lines.length && lines[i]?.kind === "added") {
+      const item = lines[i];
+      if (item) added.push(item);
       i += 1;
     }
     const maxLen = Math.max(removed.length, added.length);
@@ -122,6 +136,20 @@ function inferLang(path: string): string {
   return "ts";
 }
 
+function groupFilesByFolder(files: readonly MockDiffFile[]): Array<{
+  folder: string;
+  items: MockDiffFile[];
+}> {
+  const map = new Map<string, MockDiffFile[]>();
+  for (const file of files) {
+    const dir = dirname(file.path) || ".";
+    const list = map.get(dir) ?? [];
+    list.push(file);
+    map.set(dir, list);
+  }
+  return Array.from(map.entries()).map(([folder, items]) => ({ folder, items }));
+}
+
 export function WorkbenchDiff({
   tab,
   diffs,
@@ -134,6 +162,7 @@ export function WorkbenchDiff({
   onResizeTree,
   onUpdateTab,
   onDiffAction,
+  onStageAll,
   onRefresh,
   onOpenFile,
   onQuoteToDraft,
@@ -144,9 +173,9 @@ export function WorkbenchDiff({
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const sashOriginRef = useRef({ x: 0, width: treeWidth });
 
   const layout = computeDiffLayout(workbenchWidth, treeWidth, treeOpen, tab.layoutMode);
   const isReadOnly = tab.scope === "branch";
@@ -161,9 +190,11 @@ export function WorkbenchDiff({
     });
   }, [scopedFiles, tab.filterUnreviewedOnly, tab.searchQuery]);
 
-  const reviewedCount = scopedFiles.filter((f) => f.reviewed).length;
+  const groupedTree = useMemo(() => groupFilesByFolder(visibleFiles), [visibleFiles]);
   const totalAdded = scopedFiles.reduce((sum, f) => sum + f.added, 0);
   const totalRemoved = scopedFiles.reduce((sum, f) => sum + f.removed, 0);
+  const allStaged = visibleFiles.length > 0 && visibleFiles.every((f) => f.staged);
+  const someStaged = visibleFiles.some((f) => f.staged);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -181,7 +212,6 @@ export function WorkbenchDiff({
   const scrollTopRef = useRef(tab.scrollTop);
   scrollTopRef.current = tab.scrollTop;
 
-  // Restore scroll position on mount / tab change
   useEffect(() => {
     void tab.id;
     const el = scrollerRef.current;
@@ -190,7 +220,6 @@ export function WorkbenchDiff({
 
   function scrollToFile(filePath: string) {
     setActiveFilePath(filePath);
-    // Ensure file is expanded if user clicked it in the tree
     if (tab.collapsedFiles[filePath]) {
       onUpdateTab({ collapsedFiles: { ...tab.collapsedFiles, [filePath]: false } });
     }
@@ -205,14 +234,6 @@ export function WorkbenchDiff({
     }
   }
 
-  function jumpNextUnreviewed() {
-    const unreviewed = scopedFiles.filter((f) => !f.reviewed);
-    if (unreviewed.length === 0) return;
-    const curIdx = unreviewed.findIndex((f) => f.path === activeFilePath);
-    const next = unreviewed[(curIdx + 1) % unreviewed.length] ?? unreviewed[0];
-    if (next) scrollToFile(next.path);
-  }
-
   function startLineSelect(
     filePath: string,
     hunkId: string,
@@ -220,7 +241,6 @@ export function WorkbenchDiff({
     lineNo: number,
     shiftKey: boolean,
   ) {
-    // Strictly forbid cross-file, cross-side, or cross-hidden-hunk selection!
     if (
       shiftKey &&
       selection &&
@@ -237,7 +257,6 @@ export function WorkbenchDiff({
 
   function extendLineSelect(filePath: string, hunkId: string, side: "old" | "new", lineNo: number) {
     if (!isDragging || !selection) return;
-    // Enforce same file, same hunk (no cross-hidden-line), same side!
     if (selection.filePath !== filePath || selection.hunkId !== hunkId || selection.side !== side) {
       return;
     }
@@ -298,21 +317,23 @@ export function WorkbenchDiff({
       data-diff-show-filter={layout.showFilterAndRefresh ? "true" : "false"}
       data-diff-tree-mode={layout.treeMode}
     >
-      {/* 44px Progressive-Disclosure Diff Toolbar (480px & 620px tiers) */}
+      {/* 44px Grok Build Clean Diff Toolbar: [± 未提交 +15 -4 ⌄] [main ⌄]  ...  [...] [>|] */}
       <div className="wbToolbar wbDiffToolbar" role="toolbar" aria-label="变更审阅工具栏">
         <div className="wbToolbarGroup">
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
+                className="wbDiffScopeBtn"
                 aria-label="比较范围"
                 data-diff-scope-trigger="true"
               >
+                <Icon name="diff" size="sm" />
                 <span>{SCOPE_LABELS[tab.scope]}</span>
                 <span className="wbDiffToolbarStats">
                   <span className="isAdd">+{totalAdded}</span>
-                  <span className="isDel">-{totalRemoved}</span>
+                  {totalRemoved > 0 && <span className="isDel">-{totalRemoved}</span>}
                 </span>
                 <Icon name="chevron-down" size="xs" />
               </Button>
@@ -342,75 +363,26 @@ export function WorkbenchDiff({
           </DropdownMenu.Root>
 
           {layout.showBaselineAndJump && (
-            <>
-              <span className="wbDiffBaselinePill" data-diff-baseline="true">
-                <Icon name="git-branch" size="xs" />
-                <span>
-                  {tab.scope === "branch" ? `${baseBranch} → ${branch}` : `基线 ${baseBranch}`}
-                </span>
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="下一未审阅"
-                title="跳转到下一个未审阅文件"
-                data-diff-next-unreviewed="true"
-                disabled={reviewedCount >= scopedFiles.length}
-                onClick={jumpNextUnreviewed}
-              >
-                <Icon name="circle-chevron-down" size="xs" />
-                <span>未审阅 ({Math.max(0, scopedFiles.length - reviewedCount)})</span>
-              </Button>
-            </>
+            <span className="wbDiffBranchLabel" data-diff-baseline="true">
+              <span>{tab.scope === "branch" ? `${baseBranch} → ${branch}` : baseBranch}</span>
+              <Icon name="chevron-down" size="xs" />
+            </span>
           )}
         </div>
 
         <div className="wbToolbarSpacer" />
 
         <div className="wbToolbarGroup">
-          {layout.showFilterAndRefresh && (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-pressed={tab.filterUnreviewedOnly}
-                data-diff-filter-btn="true"
-                onClick={() => onUpdateTab({ filterUnreviewedOnly: !tab.filterUnreviewedOnly })}
-              >
-                <span>仅未审阅</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                shape="square"
-                aria-label="刷新变更"
-                title="刷新变更"
-                data-diff-refresh-btn="true"
-                onClick={onRefresh}
-              >
-                <Icon name="rotate-cw" size="sm" />
-              </Button>
-            </>
-          )}
-
-          {/* Layout mode: Auto / Split / Unified */}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label="视图模式"
-                data-diff-layout-trigger="true"
-                title={`当前：${layout.effectiveSplit ? "双栏" : "单栏"}`}
+                shape="square"
+                aria-label="更多审阅操作"
+                data-diff-options-trigger="true"
               >
-                <Icon name={layout.effectiveSplit ? "columns-2" : "rows"} size="sm" />
-                <span>
-                  {tab.layoutMode === "auto"
-                    ? layout.effectiveSplit
-                      ? "双栏"
-                      : "单栏"
-                    : LAYOUT_LABELS[tab.layoutMode]}
-                </span>
+                <Icon name="more-horizontal" size="base" />
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end">
@@ -424,52 +396,24 @@ export function WorkbenchDiff({
                   />
                   <span>
                     {mode === "auto"
-                      ? `自动（当前${layout.effectiveSplit ? "双栏" : "单栏"}）`
-                      : LAYOUT_LABELS[mode]}
+                      ? `自动布局（当前${layout.effectiveSplit ? "双栏" : "单栏"}）`
+                      : `${LAYOUT_LABELS[mode]}视图`}
                   </span>
                 </DropdownMenu.Item>
               ))}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item onSelect={onRefresh}>
+                <Icon name="rotate-cw" size="sm" />
+                刷新变更
+              </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
-
-          {(!layout.showBaselineAndJump || !layout.showFilterAndRefresh) && (
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <Button size="sm" variant="ghost" shape="square" aria-label="更多审阅操作">
-                  <Icon name="more-horizontal" size="base" />
-                </Button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Content align="end">
-                {!layout.showBaselineAndJump && (
-                  <DropdownMenu.Item onSelect={jumpNextUnreviewed}>
-                    <Icon name="circle-chevron-down" size="sm" />
-                    下一未审阅
-                  </DropdownMenu.Item>
-                )}
-                {!layout.showFilterAndRefresh && (
-                  <>
-                    <DropdownMenu.Item
-                      onSelect={() =>
-                        onUpdateTab({ filterUnreviewedOnly: !tab.filterUnreviewedOnly })
-                      }
-                    >
-                      <Icon name={tab.filterUnreviewedOnly ? "check" : "circle"} size="sm" />
-                      仅未审阅
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item onSelect={onRefresh}>
-                      <Icon name="rotate-cw" size="sm" />
-                      刷新变更
-                    </DropdownMenu.Item>
-                  </>
-                )}
-              </DropdownMenu.Content>
-            </DropdownMenu.Root>
-          )}
 
           <Button
             size="sm"
             variant="ghost"
             shape="square"
+            className="wbSidebarToggleBtn"
             aria-label="切换变更列表"
             title="显示或隐藏变更文件列表"
             aria-pressed={treeOpen}
@@ -480,7 +424,7 @@ export function WorkbenchDiff({
         </div>
       </div>
 
-      {/* Main Continuous Diff Stream (Left) + Independent Changed Files List (Right) */}
+      {/* Continuous Diff Stream (Left) + Grok Build Changed Files Tree (Right) */}
       <div className="wbSplitContainer">
         <div
           ref={scrollerRef}
@@ -497,7 +441,7 @@ export function WorkbenchDiff({
             <div className="wbDiffReadOnlyBanner">
               <Icon name="git-branch" size="xs" />
               <span>
-                只读分支比较（{baseBranch} → {branch}）：仅支持阅读、标记审阅与引用追问
+                只读分支比较（{baseBranch} → {branch}）：仅支持阅读与引用追问
               </span>
             </div>
           )}
@@ -531,8 +475,8 @@ export function WorkbenchDiff({
           {visibleFiles.length === 0 ? (
             <div className="wbDiffEmpty">
               <Icon name="circle-check" size="xl" />
-              <strong>当前范围没有待审阅的变更</strong>
-              <p>可切换比较范围或取消「仅未审阅」筛选。</p>
+              <strong>当前范围没有更改</strong>
+              <p>可切换比较范围或清空搜索筛选。</p>
             </div>
           ) : (
             visibleFiles.map((file) => {
@@ -541,110 +485,98 @@ export function WorkbenchDiff({
               return (
                 <section
                   key={file.path}
-                  className={`wbDiffFileCard ${file.reviewed ? "isReviewed" : ""}`}
+                  className="wbDiffFileCard"
                   data-diff-file={file.path}
                   data-reviewed={file.reviewed ? "true" : "false"}
                   data-staged={file.staged ? "true" : "false"}
                 >
-                  {/* 36px Sticky File Header (Grok Build 3.35.4 icon<->chevron swap + copy path + actions) */}
-                  <header className="wbDiffFileHeader" data-diff-file-header="true">
-                    <button
-                      type="button"
-                      className="wbDiffHeaderToggle"
-                      aria-expanded={!collapsed}
-                      onClick={() =>
-                        onUpdateTab({
-                          collapsedFiles: { ...tab.collapsedFiles, [file.path]: !collapsed },
-                        })
-                      }
-                    >
-                      <span className="wbDiffFileIconSlot">
-                        <span className="wbDiffFileIcon">
-                          <FileIcon path={file.path} />
+                  {/* 36px Grok Build Sticky File Header (Image 7 exact layout!) */}
+                  <ContextMenu.Root>
+                    <ContextMenu.Trigger asChild>
+                      <header className="wbDiffFileHeader" data-diff-file-header="true">
+                        <button
+                          type="button"
+                          className="wbDiffHeaderToggle"
+                          aria-expanded={!collapsed}
+                          onClick={() =>
+                            onUpdateTab({
+                              collapsedFiles: { ...tab.collapsedFiles, [file.path]: !collapsed },
+                            })
+                          }
+                          onDoubleClick={() => onOpenFile(file.path)}
+                        >
+                          <span className="wbDiffFileIconSlot">
+                            <span className="wbDiffFileIcon">
+                              <FileIcon path={file.path} />
+                            </span>
+                            <span className="wbDiffChevronIcon">
+                              <Icon name={collapsed ? "chevron-right" : "chevron-down"} size="xs" />
+                            </span>
+                          </span>
+                          <span className="wbDiffFilePath">{file.path}</span>
+                        </button>
+
+                        <span className="wbDiffFileStats">
+                          {file.added > 0 && <span className="isAdd">+{file.added}</span>}
+                          {file.removed > 0 && <span className="isDel">-{file.removed}</span>}
                         </span>
-                        <span className="wbDiffChevronIcon">
-                          <Icon name={collapsed ? "chevron-right" : "chevron-down"} size="xs" />
-                        </span>
-                      </span>
-                      <span className="wbDiffFilePath">{file.path}</span>
-                    </button>
 
-                    <span className="wbDiffFileStats">
-                      <span className="isAdd">+{file.added}</span>
-                      <span className="isDel">-{file.removed}</span>
-                    </span>
+                        <button
+                          type="button"
+                          className="wbDiffCopyPathBtn"
+                          aria-label={`复制路径 ${file.path}`}
+                          title="复制路径"
+                          onClick={() => {
+                            onCopyPath(file.path);
+                            setCopiedPath(file.path);
+                          }}
+                        >
+                          <Icon name={copiedPath === file.path ? "check" : "copy"} size="xs" />
+                        </button>
 
-                    <button
-                      type="button"
-                      className="wbDiffCopyPathBtn"
-                      aria-label={`复制路径 ${file.path}`}
-                      title="复制路径"
-                      onClick={() => {
-                        onCopyPath(file.path);
-                        setCopiedPath(file.path);
-                      }}
-                    >
-                      <Icon name={copiedPath === file.path ? "check" : "copy"} size="xs" />
-                    </button>
+                        <div className="wbDiffHeaderSpacer" />
 
-                    <div className="wbDiffHeaderSpacer" />
-
-                    <div className="wbDiffFileActions">
-                      {!isReadOnly && (
-                        <>
-                          {file.staged ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label={`取消暂存 ${file.path}`}
-                              onClick={() => onDiffAction(file.path, "unstage")}
-                            >
-                              取消暂存
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label={`暂存 ${file.path}`}
-                              onClick={() => onDiffAction(file.path, "stage")}
-                            >
-                              暂存
-                            </Button>
+                        <div className="wbDiffFileActions">
+                          {file.status === "added" && (
+                            <span className="wbDiffCreatedTag">已创建</span>
                           )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            shape="square"
-                            aria-label={`丢弃更改 ${file.path}`}
-                            title="丢弃更改"
-                            onClick={() => setDiscardTarget(file.path)}
-                          >
-                            <Icon name="trash" size="xs" />
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        shape="square"
-                        aria-label={`打开文件 ${file.path}`}
-                        title="在文件页签打开"
-                        onClick={() => onOpenFile(file.path)}
-                      >
-                        <Icon name="square-arrow-up-right" size="xs" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={file.reviewed ? "secondary" : "ghost"}
-                        aria-pressed={file.reviewed}
-                        aria-label={`${file.reviewed ? "取消已审阅" : "标记已审阅"} ${file.path}`}
-                        onClick={() => onDiffAction(file.path, "toggleReviewed")}
-                      >
-                        <Icon name={file.reviewed ? "circle-check" : "circle"} size="xs" />
-                        <span>{file.reviewed ? "已审阅" : "审阅"}</span>
-                      </Button>
-                    </div>
-                  </header>
+                          {!isReadOnly && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                shape="square"
+                                aria-label={`丢弃更改 ${file.path}`}
+                                title="放弃更改"
+                                onClick={() => setDiscardTarget(file.path)}
+                              >
+                                <Icon name="undo-2" size="sm" />
+                              </Button>
+                              <Checkbox
+                                className="wbDiffCheck"
+                                aria-label={`${file.staged ? "取消暂存" : "暂存"} ${file.path}`}
+                                checked={file.staged}
+                                onCheckedChange={() =>
+                                  onDiffAction(file.path, file.staged ? "unstage" : "stage")
+                                }
+                              />
+                            </>
+                          )}
+                        </div>
+                      </header>
+                    </ContextMenu.Trigger>
+                    <ContextMenu.Content>
+                      <ContextMenu.Item onSelect={() => onOpenFile(file.path)}>
+                        打开文件
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={() => onCopyPath(file.path)}>
+                        复制路径
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={() => onDiffAction(file.path, "toggleReviewed")}>
+                        {file.reviewed ? "标记为未审阅" : "标记为已审阅"}
+                      </ContextMenu.Item>
+                    </ContextMenu.Content>
+                  </ContextMenu.Root>
 
                   {!collapsed && (
                     <div className="wbDiffFileBody">
@@ -930,7 +862,7 @@ export function WorkbenchDiff({
           )}
         </div>
 
-        {/* Right Changed Files List (Independent of file browser tree!) */}
+        {/* Grok Build Right Changed Files Sidebar (Image 7 exact layout!) */}
         {treeOpen && layout.treeMode === "overlay" && (
           <button
             type="button"
@@ -951,94 +883,140 @@ export function WorkbenchDiff({
             }}
           >
             {layout.treeMode === "docked" && (
-              <input
-                type="range"
-                className="wbTreeSash"
-                aria-label="变更列表宽度"
+              <ResizeSash
+                label="变更列表宽度"
+                side="left"
+                reverse
                 min={FILE_TREE_MIN_WIDTH}
                 max={Math.max(FILE_TREE_MIN_WIDTH, workbenchWidth - FILE_BODY_MIN_WIDTH)}
                 value={layout.treeWidth}
-                onChange={(e) => onResizeTree(e.target.valueAsNumber)}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  sashOriginRef.current = { x: e.clientX, width: layout.treeWidth };
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                  const delta = sashOriginRef.current.x - e.clientX;
-                  const maxW = Math.max(FILE_TREE_MIN_WIDTH, workbenchWidth - FILE_BODY_MIN_WIDTH);
-                  onResizeTree(
-                    Math.max(
-                      FILE_TREE_MIN_WIDTH,
-                      Math.min(maxW, sashOriginRef.current.width + delta),
-                    ),
-                  );
-                }}
+                onResize={onResizeTree}
               />
             )}
-            <div className="wbTreeHeader">
-              <span className="wbTreeRootTitle">
-                已审阅 {reviewedCount} / {scopedFiles.length}
-              </span>
-              {layout.treeMode === "overlay" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  shape="square"
-                  aria-label="收起变更列表"
-                  onClick={onToggleTree}
-                >
-                  <Icon name="x" size="xs" />
-                </Button>
-              )}
-            </div>
-            {layout.showFilterAndRefresh && (
-              <div className="wbTreeSearchWrap">
-                <Input
-                  aria-label="筛选变更文件"
-                  placeholder="筛选文件…"
+
+            {/* Top Search + Filter row (Image 7) */}
+            <div className="wbDiffTreeSearchRow">
+              <div className="wbDiffSearchBox">
+                <Icon name="search" size="xs" />
+                <input
+                  className="wbDiffSearchInput"
+                  aria-label="搜索文件"
+                  placeholder="搜索文件"
                   value={tab.searchQuery}
                   onChange={(e) => onUpdateTab({ searchQuery: e.target.value })}
                 />
-              </div>
-            )}
-            {(tab.searchQuery.trim() || tab.filterUnreviewedOnly) &&
-              !layout.showFilterAndRefresh && (
-                <div className="wbTreeSearchWrap">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => onUpdateTab({ searchQuery: "", filterUnreviewedOnly: false })}
-                  >
-                    <Icon name="x" size="xs" />
-                    清除筛选
-                  </Button>
-                </div>
-              )}
-            <ul className="wbTreeScroll koto-scroll-area wbResetList" aria-label="变更文件列表">
-              {visibleFiles.map((file) => (
-                <li key={file.path}>
+                {tab.searchQuery && (
                   <button
                     type="button"
-                    className={`wbTreeRow wbDiffTreeRow ${activeFilePath === file.path ? "isActive" : ""} ${file.reviewed ? "isReviewed" : ""}`}
-                    data-diff-tree-item={file.path}
-                    onClick={() => scrollToFile(file.path)}
+                    className="wbDiffSearchClear"
+                    aria-label="清空搜索"
+                    onClick={() => onUpdateTab({ searchQuery: "" })}
                   >
-                    <span className="wbTreeIcon">
-                      <FileIcon path={file.path} />
-                    </span>
-                    <span className={`wbTreeLabel isStatus-${file.status}`}>
-                      {basename(file.path)}
-                    </span>
-                    <span className="wbDiffTreeMeta">
-                      {file.reviewed && <Icon name="check" size="xs" />}
-                      <span className="isAdd">+{file.added}</span>
-                    </span>
+                    <Icon name="x" size="xs" />
                   </button>
-                </li>
-              ))}
-            </ul>
+                )}
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                shape="square"
+                aria-label="筛选文件"
+                title={tab.filterUnreviewedOnly ? "当前：仅未审阅" : "筛选仅未审阅"}
+                aria-pressed={tab.filterUnreviewedOnly}
+                data-diff-filter-btn="true"
+                onClick={() => onUpdateTab({ filterUnreviewedOnly: !tab.filterUnreviewedOnly })}
+              >
+                <Icon name="sliders" size="xs" />
+              </Button>
+            </div>
+
+            {/* Summary row + Hierarchical Folder Tree (Image 7) */}
+            <section className="wbTreeScroll koto-scroll-area" aria-label="变更文件列表">
+              <div className="wbDiffTreeSummary">
+                {!isReadOnly && (
+                  <Checkbox
+                    className="wbDiffCheck"
+                    aria-label={allStaged ? "取消暂存全部文件" : "暂存全部文件"}
+                    checked={allStaged ? true : someStaged ? "indeterminate" : false}
+                    onCheckedChange={() => onStageAll(!allStaged)}
+                  />
+                )}
+                <span>{visibleFiles.length} 个文件已更改</span>
+              </div>
+
+              <ul className="wbResetList wbDiffFolderTree">
+                {groupedTree.map(({ folder, items }) => {
+                  const isCollapsed = Boolean(collapsedFolders[folder]);
+                  return (
+                    <li key={folder} className="wbDiffFolderGroup">
+                      <button
+                        type="button"
+                        className="wbDiffFolderRow"
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsedFolders((prev) => ({
+                            ...prev,
+                            [folder]: !prev[folder],
+                          }))
+                        }
+                      >
+                        <Icon name={isCollapsed ? "chevron-right" : "chevron-down"} size="xs" />
+                        <span>{folder}</span>
+                      </button>
+
+                      {!isCollapsed && (
+                        <ul className="wbResetList">
+                          {items.map((file) => (
+                            <li key={file.path} className="wbDiffTreeFileItem">
+                              {!isReadOnly && (
+                                <Checkbox
+                                  className="wbDiffCheck"
+                                  aria-label={`列表中${file.staged ? "取消暂存" : "暂存"} ${file.path}`}
+                                  checked={file.staged}
+                                  onCheckedChange={() =>
+                                    onDiffAction(file.path, file.staged ? "unstage" : "stage")
+                                  }
+                                />
+                              )}
+                              <button
+                                type="button"
+                                className={`wbTreeRow wbDiffTreeRow ${activeFilePath === file.path ? "isActive" : ""}`}
+                                data-diff-tree-item={file.path}
+                                onClick={() => scrollToFile(file.path)}
+                              >
+                                <span className="wbTreeIcon">
+                                  <FileIcon path={file.path} />
+                                </span>
+                                <span className="wbTreeLabel">{basename(file.path)}</span>
+                                <span className="wbDiffTreeMeta">
+                                  {file.added > 0 && <span className="isAdd">+{file.added}</span>}
+                                  <span
+                                    className={`wbGitBadge is-${file.status}`}
+                                    title={
+                                      file.status === "added"
+                                        ? "新增"
+                                        : file.status === "deleted"
+                                          ? "删除"
+                                          : "修改"
+                                    }
+                                  >
+                                    {file.status === "added"
+                                      ? "+"
+                                      : file.status === "deleted"
+                                        ? "-"
+                                        : "M"}
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           </div>
         )}
       </div>

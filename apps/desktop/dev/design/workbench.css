@@ -1,16 +1,21 @@
 /* ============================================================================
  * Right-Side Session Workbench (Issue 134)
- * Calibrated from Grok Build 3.35.4 (REA ev_694eddd1...) + Grok Bot 1.11.0 (REA ev_a7108247...)
+ * Calibrated from Grok Build 3.35.4 (REA ev_694eddd1 / ev_42e465d3) + Grok Bot 1.11.0 (REA ev_a7108247)
  * Zero bare hex colors: 100% Koto semantic tokens.
  * ============================================================================ */
 
 aside {
   background: var(--koto-bg-workbench);
   transition: width var(--koto-motion-panel) var(--koto-ease-out);
-  box-shadow: inset 1px 0 0 var(--koto-border-tertiary);
-  overflow: clip;
+  border-left: 1px solid var(--koto-border-tertiary);
+  overflow: visible;
   display: flex;
   flex-direction: column;
+}
+
+aside[aria-hidden="true"] {
+  border-left-width: 0;
+  overflow: clip;
 }
 
 aside.isMaximized {
@@ -18,6 +23,7 @@ aside.isMaximized {
 }
 
 aside > .wbShell {
+  width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -25,32 +31,91 @@ aside > .wbShell {
   padding: 0;
 }
 
-aside .divider {
-  right: auto;
-  left: -3px;
-  width: 7px;
-  z-index: 12;
-}
-
+.desktop:has(.wbSashWrap[data-resizing="true"]) aside,
 .desktop:has(.divider:active) aside {
   transition: none;
 }
 
-/* --- 40px Tab Bar --- */
+/* --- Grok Build Unified Resize Sash (2px accent blue line + halo on hover/drag) --- */
+.wbSashWrap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.wbSashWrap.is-left {
+  left: -5px;
+}
+
+.wbSashWrap.is-right {
+  right: -5px;
+}
+
+.wbSashLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2px;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    background-color var(--koto-motion-fast),
+    box-shadow var(--koto-motion-fast);
+}
+
+.wbSashWrap:hover .wbSashLine,
+.wbSashWrap:focus-within .wbSashLine,
+.wbSashWrap[data-resizing="true"] .wbSashLine {
+  background: var(--koto-accent-bright);
+  box-shadow: 0 0 0 2px var(--koto-accent-link-hover);
+}
+
+.wbSashWrap .wbSashInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: col-resize;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* --- 40px Grok Build Tab Bar --- */
 .wbTabBar {
   flex: none;
   height: var(--koto-workbench-tab-bar-height, 40px);
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 6px 0 8px;
+  padding: 0 8px;
   background: var(--koto-bg-workbench);
   border-bottom: 1px solid var(--koto-border-tertiary);
   user-select: none;
 }
 
-.wbTabStrip {
+.wbTabBar.isEmpty {
+  border-bottom-color: transparent;
+}
+
+.wbTabStripArea {
   flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.wbTabStrip {
+  flex: 0 1 auto;
   min-width: 0;
   height: 100%;
   display: flex;
@@ -68,7 +133,7 @@ aside .divider {
 .wbTab {
   position: relative;
   flex: 0 1 auto;
-  min-width: 64px;
+  min-width: 80px;
   max-width: var(--koto-workbench-tab-max-width, 160px);
   height: var(--koto-workbench-tab-height, 26px);
   display: inline-flex;
@@ -229,61 +294,57 @@ aside .divider {
   overflow: hidden;
 }
 
-/* --- Empty State (Icon + Name + Shortcut vertical list) --- */
+/* --- Grok Build Empty State: Centered 5:4 Tool Card Grid --- */
 .wbEmptyState {
   flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+}
+
+.wbEmptyGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(0, 7.5rem));
+  justify-content: center;
+  width: min(100%, 24rem);
+}
+
+.wbEmptyCard {
+  aspect-ratio: 5 / 4;
+  border: 1px solid var(--koto-border-tertiary);
+  border-radius: var(--koto-radius-lg);
+  background: transparent;
+  color: var(--koto-text-primary);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 28px 20px;
-  gap: 16px;
+  gap: 8px;
+  padding: 12px 8px;
+  cursor: pointer;
+  transition:
+    background-color var(--koto-motion-fast),
+    border-color var(--koto-motion-fast);
 }
 
-.wbEmptyHeader {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  text-align: center;
+.wbEmptyCard:hover {
+  background: var(--koto-fill-tertiary);
+  border-color: var(--koto-border-secondary);
 }
 
-.wbEmptyTitle {
-  font-size: var(--koto-font-size-base);
-  font-weight: 500;
-  color: var(--koto-text-primary);
-}
-
-.wbEmptyList {
-  width: min(280px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.wbEmptyItem {
-  width: 100%;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--koto-radius-base);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--koto-text-primary);
-  background: transparent;
-  transition: background-color var(--koto-motion-fast);
-}
-
-.wbEmptyItem:hover {
-  background: var(--koto-bg-workbench-hover);
-}
-
-.wbEmptyItemLeft {
+.wbEmptyCardIcon {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  color: var(--koto-icon-primary);
+  justify-content: center;
+  color: var(--koto-icon-secondary);
+}
+
+.wbEmptyCardLabel {
+  font-size: var(--koto-font-size-sm);
+  font-weight: 400;
+  color: var(--koto-text-primary);
 }
 
 /* --- Shared 44px Toolbar --- */
@@ -323,6 +384,11 @@ aside .divider {
   align-items: center;
   gap: 6px;
   flex: none;
+}
+
+.wbSidebarToggleBtn[aria-pressed="true"] {
+  background: var(--koto-fill-active);
+  color: var(--koto-icon-primary);
 }
 
 /* --- Shared Split Container (Body Left + Tree Right) --- */
@@ -368,61 +434,14 @@ aside .divider {
   background: var(--koto-bg-scrim);
 }
 
-.wbTreeSash {
-  position: absolute;
-  top: 0;
-  left: -3px;
-  width: 6px;
-  height: 100%;
-  padding: 0;
-  margin: 0;
-  appearance: none;
-  background: transparent;
-  cursor: col-resize;
-  z-index: 5;
-  touch-action: none;
-}
-
-.wbTreeSash::-webkit-slider-thumb {
-  appearance: none;
-}
-
-.wbTreeSash:hover {
-  background: var(--koto-border-secondary);
-}
-
-.wbTreeHeader {
-  flex: none;
-  height: 32px;
-  padding: 0 8px 0 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  border-bottom: 1px solid var(--koto-border-quaternary);
-}
-
-.wbTreeRootTitle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.wbTreeRootCaption {
+  padding: 6px 12px 4px;
   font-size: var(--koto-font-size-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--koto-text-secondary);
+  color: var(--koto-text-tertiary);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.wbTreeSearchWrap {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--koto-border-quaternary);
-}
-
-.wbTreeSearchWrap input {
-  width: 100%;
-  height: 26px;
-  font-size: var(--koto-font-size-xs);
+  user-select: none;
 }
 
 .wbTreeScroll {
@@ -435,11 +454,11 @@ aside .divider {
 .wbTreeRow {
   width: 100%;
   height: var(--koto-workbench-tree-row-height, 28px);
-  padding: 0 6px;
+  padding: 0 8px;
   border-radius: var(--koto-radius-md);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font-size: var(--koto-font-size-sm);
   line-height: 1.5;
   color: var(--koto-text-primary);
@@ -453,17 +472,6 @@ aside .divider {
 
 .wbTreeRow.isActive {
   background: var(--koto-bg-workbench-selected);
-}
-
-.wbTreeChevron,
-.wbTreeChevronSpacer {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--koto-icon-tertiary);
 }
 
 .wbTreeIcon {
@@ -482,20 +490,7 @@ aside .divider {
   text-overflow: ellipsis;
 }
 
-.wbTreeLabel.isStatus-added {
-  color: var(--koto-status-addition);
-}
-
-.wbTreeLabel.isStatus-modified {
-  color: var(--koto-status-attention-text);
-}
-
-.wbTreeLabel.isStatus-deleted {
-  color: var(--koto-status-deletion);
-  text-decoration: line-through;
-}
-
-/* --- File Browser & Reader --- */
+/* --- File Browser & Reader (Grok Build Clean Breadcrumb + Options Menu) --- */
 .wbFilesRoot,
 .wbFilesEmpty {
   flex: 1 1 auto;
@@ -505,48 +500,46 @@ aside .divider {
   overflow: hidden;
 }
 
-.wbFilesEmptyHeader {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--koto-border-tertiary);
-}
-
-.wbTreeRootLabel {
+.wbBreadcrumb {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-weight: 500;
-}
-
-.wbFilesHint {
-  color: var(--koto-text-tertiary);
-}
-
-.wbFileTitleWrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
   overflow: hidden;
-}
-
-.wbFileTitleName {
+  margin-left: 4px;
   font-size: var(--koto-font-size-sm);
-  color: var(--koto-text-primary);
+}
+
+.wbBreadcrumbParent {
+  color: var(--koto-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.wbFileTitleDir {
-  font-size: var(--koto-font-size-xs);
-  color: var(--koto-text-tertiary);
+.wbBreadcrumbSep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--koto-icon-tertiary);
+  flex: none;
+}
+
+.wbBreadcrumbCurrent {
+  color: var(--koto-text-primary);
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.wbFileOptionsMenu {
+  min-width: 216px;
+}
+
+.wbMenuSwitchRow {
+  justify-content: space-between;
+  gap: 20px;
 }
 
 .wbResetList {
@@ -651,29 +644,6 @@ aside .divider {
   min-height: 100%;
 }
 
-.wbSourceMetaStrip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  font-size: var(--koto-font-size-xxs);
-  font-variant-numeric: tabular-nums;
-  color: var(--koto-text-tertiary);
-  border-bottom: 1px solid var(--koto-border-quaternary);
-}
-
-.wbSourceMetaStrip > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wbSourceMetaStrip > span:last-child {
-  flex: none;
-  white-space: nowrap;
-}
-
 .wbSourceLines {
   padding: 8px 0 24px;
   overflow-x: auto;
@@ -682,11 +652,20 @@ aside .divider {
     var(--koto-font-mono);
 }
 
+.wbSourceViewer.isWrapped .wbSourceLines {
+  overflow-x: hidden;
+}
+
 .wbSourceRow {
   display: flex;
   align-items: stretch;
   min-width: max-content;
   padding-right: 12px;
+}
+
+.wbSourceViewer.isWrapped .wbSourceRow {
+  min-width: 0;
+  width: 100%;
 }
 
 .wbSourceRow.isLocated {
@@ -725,13 +704,40 @@ aside .divider {
   padding-left: 8px;
 }
 
-/* --- Continuous Diff Review --- */
+.wbFilesRoot[data-line-numbers="false"] .wbSourceCode {
+  padding-left: 16px;
+}
+
+.wbSourceViewer.isWrapped .wbSourceCode {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* --- Continuous Diff Review (Grok Build Clean Header + Hierarchical Tree) --- */
 .wbDiffRoot {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.wbDiffScopeBtn {
+  font-weight: 500;
+  gap: 6px;
+  padding: 0 6px;
+  height: 28px;
+}
+
+.wbDiffBranchLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 28px;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+  white-space: nowrap;
 }
 
 .wbDiffToolbarStats,
@@ -749,18 +755,6 @@ aside .divider {
 
 .isDel {
   color: var(--koto-status-deletion);
-}
-
-.wbDiffBaselinePill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--koto-radius-md);
-  background: var(--koto-fill-quaternary);
-  color: var(--koto-text-secondary);
-  font-size: var(--koto-font-size-xs);
-  white-space: nowrap;
 }
 
 .wbDiffStream {
@@ -803,7 +797,7 @@ aside .divider {
   z-index: 4;
   height: var(--koto-workbench-diff-header-height, 36px);
   min-height: var(--koto-workbench-diff-header-height, 36px);
-  padding: 0 8px;
+  padding: 0 10px 0 8px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -818,7 +812,7 @@ aside .divider {
   padding: 4px 6px;
   border-radius: var(--koto-radius-md);
   min-width: 0;
-  max-width: 55%;
+  max-width: 65%;
 }
 
 /* Grok Build 3.35.4 file-icon <-> chevron swap on hover in grid-area 1/1 */
@@ -884,8 +878,25 @@ aside .divider {
 .wbDiffFileActions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: none;
+}
+
+.wbDiffCreatedTag {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-status-addition);
+  font-weight: 500;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+/* Override global label min-height: 52px from style.css for compact diff checkboxes */
+label.wbDiffCheck {
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  flex: none;
+  justify-content: center;
 }
 
 .wbDiffFileBody {
@@ -1032,18 +1043,148 @@ aside .divider {
   background: var(--koto-status-deletion-inline);
 }
 
-.wbDiffTreeRow.isReviewed {
-  opacity: 0.72;
+/* --- Grok Build Diff Right Changed-Files Sidebar --- */
+.wbDiffTreeSearchRow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 6px;
+}
+
+.wbDiffSearchBox {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-md);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  color: var(--koto-icon-tertiary);
+}
+
+.wbDiffSearchBox:focus-within {
+  border-color: var(--koto-border-focus);
+}
+
+.wbDiffSearchInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--koto-text-primary);
+  font: inherit;
+  font-size: var(--koto-font-size-xs);
+  outline: none;
+  padding: 0;
+}
+
+.wbDiffSearchInput::placeholder {
+  color: var(--koto-text-tertiary);
+}
+
+.wbDiffSearchClear {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--koto-radius-sm);
+  color: var(--koto-icon-tertiary);
+}
+
+.wbDiffTreeSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wbDiffFolderTree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wbDiffFolderGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.wbDiffFolderRow {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-md);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  background: transparent;
+  text-align: left;
+}
+
+.wbDiffFolderRow:hover {
+  background: var(--koto-bg-workbench-hover);
+  color: var(--koto-text-primary);
+}
+
+.wbDiffTreeFileItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 10px;
+}
+
+.wbDiffTreeRow {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+  gap: 5px;
 }
 
 .wbDiffTreeMeta {
+  flex: none;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
   font-size: var(--koto-font-size-xxs);
   font-variant-numeric: tabular-nums;
-  color: var(--koto-status-online-text);
+}
+
+.wbGitBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: var(--koto-radius-sm);
+  border: 1px solid currentColor;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex: none;
+}
+
+.wbGitBadge.is-added {
+  color: var(--koto-status-addition);
+}
+
+.wbGitBadge.is-modified {
+  color: var(--koto-status-attention);
+}
+
+.wbGitBadge.is-deleted {
+  color: var(--koto-status-deletion);
 }
 
 .wbDiscardDialog {

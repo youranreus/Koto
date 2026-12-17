@@ -95,6 +95,9 @@ aside {
   position: relative;
   flex: none;
 }
+.rail {
+  border-right: 1px solid var(--koto-border-tertiary);
+}
 
 nav,
 .chat {
@@ -231,17 +234,12 @@ footer .row > button:first-child span {
 }
 
 .divider {
-  position: absolute;
-  top: 0;
-  right: -4px;
-  z-index: 2;
   appearance: none;
   cursor: col-resize;
   touch-action: none;
-  width: 8px;
-  height: 100%;
   padding: 0;
   margin: 0;
+  background: transparent;
 }
 .divider::-webkit-slider-thumb {
   appearance: none;
@@ -249,11 +247,6 @@ footer .row > button:first-child span {
 .empty + button {
   display: flex;
   margin: auto;
-}
-
-aside .divider {
-  right: auto;
-  left: 0;
 }
 .chat {
   position: relative;

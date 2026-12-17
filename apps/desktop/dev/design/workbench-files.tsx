@@ -1,11 +1,11 @@
-import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input } from "@koto/design";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ResizeSash } from "./resize-sash.tsx";
 import { RichMarkdown, SyntaxHighlightedLine } from "./rich-content.tsx";
 import type { MockFileNode, SessionWorkbenchFixtures } from "./workbench-mock-data.ts";
 import {
   basename,
   computeFileTreeLayout,
-  dirname,
   FILE_BODY_MIN_WIDTH,
   FILE_TREE_MIN_WIDTH,
   type FileWorkbenchTab,
@@ -20,7 +20,6 @@ export interface WorkbenchFilesProps {
   treeOpen: boolean;
   treeWidth: number;
   expandedDirs: Record<string, boolean>;
-  duplicateBasename: boolean;
   onToggleTree: () => void;
   onResizeTree: (width: number) => void;
   onToggleDir: (path: string) => void;
@@ -29,7 +28,9 @@ export interface WorkbenchFilesProps {
   onNavigateHistory: (dir: "back" | "forward") => void;
   onUpdateTab: (patch: Partial<FileWorkbenchTab>) => void;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
-  onCopyPath: (path: string) => void;
+  onCopyFullPath: (path: string) => void;
+  onCopyRelativePath: (path: string) => void;
+  onRevealInFinder: (path: string) => void;
 }
 
 function FileTreeBranch({
@@ -40,7 +41,8 @@ function FileTreeBranch({
   onToggleDir,
   onOpenFile,
   onQuoteToDraft,
-  onCopyPath,
+  onCopyFullPath,
+  onCopyRelativePath,
 }: {
   nodes: readonly MockFileNode[];
   depth: number;
@@ -49,7 +51,8 @@ function FileTreeBranch({
   onToggleDir: (path: string) => void;
   onOpenFile: (path: string, preview: boolean) => void;
   onQuoteToDraft: (reference: string) => void;
-  onCopyPath: (path: string) => void;
+  onCopyFullPath: (path: string) => void;
+  onCopyRelativePath: (path: string) => void;
 }) {
   return (
     <>
@@ -64,7 +67,7 @@ function FileTreeBranch({
                 <button
                   type="button"
                   className={`wbTreeRow ${isActive ? "isActive" : ""}`}
-                  style={{ paddingLeft: 8 + depth * 14 }}
+                  style={{ paddingLeft: 10 + depth * 14 }}
                   data-tree-path={node.path}
                   data-tree-kind={node.kind}
                   aria-current={isActive ? "true" : undefined}
@@ -82,13 +85,6 @@ function FileTreeBranch({
                     }
                   }}
                 >
-                  {isDir ? (
-                    <span className="wbTreeChevron">
-                      <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size="xs" />
-                    </span>
-                  ) : (
-                    <span className="wbTreeChevronSpacer" aria-hidden="true" />
-                  )}
                   <span className="wbTreeIcon">
                     {isDir ? (
                       <Icon name={isExpanded ? "folder-open" : "folder"} size="sm" />
@@ -110,10 +106,14 @@ function FileTreeBranch({
                   onSelect={() => onQuoteToDraft(isDir ? `${node.path}/` : node.path)}
                 >
                   <Icon name="text-quote" size="sm" />
-                  {isDir ? "引用目录" : "引用文件"}
+                  添加到对话
                 </ContextMenu.Item>
                 <ContextMenu.Separator />
-                <ContextMenu.Item onSelect={() => onCopyPath(node.path)}>
+                <ContextMenu.Item onSelect={() => onCopyFullPath(node.path)}>
+                  <Icon name="copy" size="sm" />
+                  复制路径
+                </ContextMenu.Item>
+                <ContextMenu.Item onSelect={() => onCopyRelativePath(node.path)}>
                   <Icon name="copy" size="sm" />
                   复制相对路径
                 </ContextMenu.Item>
@@ -128,7 +128,8 @@ function FileTreeBranch({
                 onToggleDir={onToggleDir}
                 onOpenFile={onOpenFile}
                 onQuoteToDraft={onQuoteToDraft}
-                onCopyPath={onCopyPath}
+                onCopyFullPath={onCopyFullPath}
+                onCopyRelativePath={onCopyRelativePath}
               />
             )}
           </div>
@@ -145,7 +146,6 @@ export function WorkbenchFiles({
   treeOpen,
   treeWidth,
   expandedDirs,
-  duplicateBasename,
   onToggleTree,
   onResizeTree,
   onToggleDir,
@@ -154,18 +154,21 @@ export function WorkbenchFiles({
   onNavigateHistory,
   onUpdateTab,
   onQuoteToDraft,
-  onCopyPath,
+  onCopyFullPath,
+  onCopyRelativePath,
+  onRevealInFinder,
 }: WorkbenchFilesProps) {
   const [selectedRange, setSelectedRange] = useState<{ start: number; end: number } | null>(null);
   const [draggingLine, setDraggingLine] = useState<number | null>(null);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [goToLineOpen, setGoToLineOpen] = useState(false);
   const [goToLineDraft, setGoToLineDraft] = useState("");
+  const [showLineNumbers, setShowLineNumbers] = useState(true);
+  const [wordWrap, setWordWrap] = useState(false);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const goToLineInputRef = useRef<HTMLInputElement>(null);
-  const sashOriginRef = useRef({ x: 0, width: treeWidth });
   const handledLocateNonceRef = useRef(tab.locateNonce);
 
   const fileNode = tab.path ? fixtures.filesByPath[tab.path] : undefined;
@@ -181,7 +184,6 @@ export function WorkbenchFiles({
   const scrollTopRef = useRef(tab.scrollTop);
   scrollTopRef.current = tab.scrollTop;
 
-  // Reset line selection when switching files
   useEffect(() => {
     void tab.path;
     setSelectedRange(null);
@@ -189,7 +191,6 @@ export function WorkbenchFiles({
     setActiveMatchIdx(0);
   }, [tab.path]);
 
-  // Restore saved reading scroll position on mount / path switch, OR jump when an explicit locate arrives
   useEffect(() => {
     void [tab.id, tab.path];
     const scroller = bodyRef.current;
@@ -220,7 +221,6 @@ export function WorkbenchFiles({
     }
   }, [goToLineOpen]);
 
-  // Finish drag selection on window pointerup
   useEffect(() => {
     if (draggingLine === null) return;
     const stop = () => setDraggingLine(null);
@@ -228,7 +228,6 @@ export function WorkbenchFiles({
     return () => window.removeEventListener("pointerup", stop);
   }, [draggingLine]);
 
-  // Find matches in current file
   const matchLines = useMemo(() => {
     const q = tab.findQuery.trim().toLowerCase();
     if (!q) return [];
@@ -280,19 +279,12 @@ export function WorkbenchFiles({
     onQuoteToDraft(reference, includeSnippet ? snippet : undefined);
   }
 
-  // Empty file tab -> show full directory tree!
+  // Empty file tab -> clean full directory tree (no extra header clutter)
   if (!tab.path || !fileNode) {
     return (
       <div className="wbFilesEmpty" data-workbench-files-empty="true">
-        <div className="wbFilesEmptyHeader">
-          <div className="wbTreeRootLabel">
-            <Icon name="folder-open" size="sm" />
-            <span>{fixtures.rootLabel}</span>
-            <small>{fixtures.device}</small>
-          </div>
-          <small className="wbFilesHint">单击预览 · 双击固定页签</small>
-        </div>
         <div className="wbTreeScroll koto-scroll-area" role="tree" aria-label="项目目录">
+          <div className="wbTreeRootCaption">{fixtures.rootLabel}</div>
           <FileTreeBranch
             nodes={fixtures.tree}
             depth={0}
@@ -301,14 +293,15 @@ export function WorkbenchFiles({
             onToggleDir={onToggleDir}
             onOpenFile={(p, preview) => onOpenFile(p, { preview })}
             onQuoteToDraft={(ref) => onQuoteToDraft(ref)}
-            onCopyPath={onCopyPath}
+            onCopyFullPath={onCopyFullPath}
+            onCopyRelativePath={onCopyRelativePath}
           />
         </div>
       </div>
     );
   }
 
-  const fileDir = dirname(tab.path);
+  const segments = tab.path.split("/").filter(Boolean);
   const digits = Math.max(2, String(lines.length).length);
   const selLo = selectedRange ? Math.min(selectedRange.start, selectedRange.end) : null;
   const selHi = selectedRange ? Math.max(selectedRange.start, selectedRange.end) : null;
@@ -318,10 +311,13 @@ export function WorkbenchFiles({
       className="wbFilesRoot"
       data-workbench-file-path={tab.path}
       data-workbench-file-mode={tab.viewMode}
+      data-workbench-device={fixtures.device}
       data-tree-mode={treeLayout.mode}
       data-tree-open={treeOpen ? "true" : "false"}
+      data-line-numbers={showLineNumbers ? "true" : "false"}
+      data-word-wrap={wordWrap ? "true" : "false"}
     >
-      {/* 44px File Toolbar: Back, Forward, Filename, Spacer, Preview/Source, More, Find, Tree */}
+      {/* 44px Grok Build Clean File Toolbar: [←] [→] [src > chart > index.ts]  ...  [...] [🔍] [>|] */}
       <div className="wbToolbar wbFileToolbar" role="toolbar" aria-label="文件工具栏">
         <div className="wbToolbarGroup">
           <Button
@@ -348,12 +344,20 @@ export function WorkbenchFiles({
           </Button>
         </div>
 
-        <div className="wbFileTitleWrap" title={`${fixtures.directory}/${tab.path}`}>
-          <FileIcon path={tab.path} />
-          <span className="wbFileTitleName">{basename(tab.path)}</span>
-          {(duplicateBasename || fileDir) && (
-            <span className="wbFileTitleDir">{fileDir || "."}</span>
-          )}
+        <div className="wbBreadcrumb" title={`${fixtures.directory}/${tab.path}`}>
+          {segments.map((seg, idx) => {
+            const isLast = idx === segments.length - 1;
+            return (
+              <Fragment key={`${segments.slice(0, idx + 1).join("/")}`}>
+                {idx > 0 && (
+                  <span className="wbBreadcrumbSep" aria-hidden="true">
+                    <Icon name="chevron-right" size="xs" />
+                  </span>
+                )}
+                <span className={isLast ? "wbBreadcrumbCurrent" : "wbBreadcrumbParent"}>{seg}</span>
+              </Fragment>
+            );
+          })}
         </div>
 
         <div className="wbToolbarSpacer" />
@@ -390,6 +394,7 @@ export function WorkbenchFiles({
             </fieldset>
           )}
 
+          {/* Grok Build File Options Menu (Image 6 exact items!) */}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
@@ -397,12 +402,12 @@ export function WorkbenchFiles({
                 size="sm"
                 shape="square"
                 aria-label="文件操作"
-                title="文件操作"
+                title="文件选项"
               >
                 <Icon name="more-horizontal" size="base" />
               </Button>
             </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
+            <DropdownMenu.Content align="end" className="wbFileOptionsMenu">
               {previewable && narrowToolbar && (
                 <>
                   <DropdownMenu.Item
@@ -410,41 +415,80 @@ export function WorkbenchFiles({
                       onUpdateTab({ viewMode: tab.viewMode === "preview" ? "source" : "preview" })
                     }
                   >
-                    <Icon name={tab.viewMode === "preview" ? "code" : "file-text"} size="sm" />
-                    {tab.viewMode === "preview" ? "切换至源码" : "切换至预览"}
+                    <span>{tab.viewMode === "preview" ? "切换至源码" : "切换至预览"}</span>
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator />
                 </>
               )}
               <DropdownMenu.Item
                 onSelect={() => {
-                  setGoToLineOpen(true);
-                  setGoToLineDraft(String(tab.highlightLine ?? 1));
-                }}
-              >
-                <Icon name="corner-down-right" size="sm" />
-                转到行…
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => quoteCurrentSelection(true)}>
-                <Icon name="text-quote" size="sm" />
-                引用当前行到对话
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                onSelect={() => {
                   if (tab.path) onQuoteToDraft(tab.path);
                 }}
               >
-                <Icon name="file" size="sm" />
-                引用整个文件
+                <span>添加到对话</span>
               </DropdownMenu.Item>
               <DropdownMenu.Separator />
               <DropdownMenu.Item
                 onSelect={() => {
-                  if (tab.path) onCopyPath(tab.path);
+                  if (tab.path) onCopyFullPath(tab.path);
                 }}
               >
-                <Icon name="copy" size="sm" />
-                复制路径
+                <span>复制路径</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                onSelect={() => {
+                  if (tab.path) onCopyRelativePath(tab.path);
+                }}
+              >
+                <span>复制相对路径</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                onSelect={() => {
+                  if (tab.path) onRevealInFinder(tab.path);
+                }}
+              >
+                <span>在 Finder 中显示</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                className="wbMenuSwitchRow"
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setShowLineNumbers((v) => !v);
+                }}
+              >
+                <span>行号</span>
+                <Switch
+                  aria-label="行号"
+                  checked={showLineNumbers}
+                  onCheckedChange={setShowLineNumbers}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                className="wbMenuSwitchRow"
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setWordWrap((v) => !v);
+                }}
+              >
+                <span>自动换行</span>
+                <Switch
+                  aria-label="自动换行"
+                  checked={wordWrap}
+                  onCheckedChange={setWordWrap}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                onSelect={() => {
+                  setGoToLineOpen(true);
+                  setGoToLineDraft(String(tab.highlightLine ?? 1));
+                }}
+              >
+                <span>转到行…</span>
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
@@ -471,6 +515,7 @@ export function WorkbenchFiles({
             variant="ghost"
             size="sm"
             shape="square"
+            className="wbSidebarToggleBtn"
             aria-label="切换目录"
             title="显示或隐藏目录"
             aria-pressed={treeOpen}
@@ -588,7 +633,7 @@ export function WorkbenchFiles({
         </form>
       )}
 
-      {/* Body Left + Directory Tree Right */}
+      {/* Clean Split Body (Left: Code directly starting at line 1; Right: Clean File Tree) */}
       <div className="wbSplitContainer">
         <div
           ref={bodyRef}
@@ -601,7 +646,6 @@ export function WorkbenchFiles({
             }
           }}
         >
-          {/* Floating / inline line selection or located-line quote bar */}
           {tab.viewMode === "source" && (selectedRange || tab.highlightLine) && (
             <div className="wbQuoteBar" data-source-quote-bar="true">
               <span className="wbQuoteBarMeta">
@@ -645,13 +689,10 @@ export function WorkbenchFiles({
               />
             </div>
           ) : (
-            <div className="wbSourceViewer" data-file-source="true">
-              <div className="wbSourceMetaStrip">
-                <span>
-                  {fixtures.device} · {fixtures.directory}/{tab.path}
-                </span>
-                <span>{lines.length} 行</span>
-              </div>
+            <div
+              className={`wbSourceViewer ${wordWrap ? "isWrapped" : ""}`}
+              data-file-source="true"
+            >
               <div className="wbSourceLines" style={{ ["--wb-line-digits" as string]: digits }}>
                 {lines.map((lineText, idx) => {
                   const lineNo = idx + 1;
@@ -671,22 +712,24 @@ export function WorkbenchFiles({
                         }
                       }}
                     >
-                      <button
-                        type="button"
-                        className="wbSourceGutter"
-                        aria-label={`选择第 ${lineNo} 行`}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          if (e.shiftKey && selectedRange) {
-                            setSelectedRange({ start: selectedRange.start, end: lineNo });
-                          } else {
-                            setDraggingLine(lineNo);
-                            setSelectedRange({ start: lineNo, end: lineNo });
-                          }
-                        }}
-                      >
-                        {String(lineNo).padStart(digits, " ")}
-                      </button>
+                      {showLineNumbers && (
+                        <button
+                          type="button"
+                          className="wbSourceGutter"
+                          aria-label={`选择第 ${lineNo} 行`}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            if (e.shiftKey && selectedRange) {
+                              setSelectedRange({ start: selectedRange.start, end: lineNo });
+                            } else {
+                              setDraggingLine(lineNo);
+                              setSelectedRange({ start: lineNo, end: lineNo });
+                            }
+                          }}
+                        >
+                          {String(lineNo).padStart(digits, " ")}
+                        </button>
+                      )}
                       <span className="wbSourceCode">
                         <SyntaxHighlightedLine text={lineText} lang={fileNode.language ?? "ts"} />
                       </span>
@@ -698,7 +741,7 @@ export function WorkbenchFiles({
           )}
         </div>
 
-        {/* Right Directory Tree: Docked (>= 480px) or Overlay (< 480px, max 80%, no drag) */}
+        {/* Right File Tree: Clean Grok Build layout (no separate bordered header bar!) */}
         {treeOpen && treeLayout.mode === "overlay" && (
           <button
             type="button"
@@ -720,50 +763,31 @@ export function WorkbenchFiles({
             }}
           >
             {treeLayout.draggable && (
-              <input
-                type="range"
-                className="wbTreeSash"
-                aria-label="文件目录宽度"
+              <ResizeSash
+                label="文件目录宽度"
+                side="left"
+                reverse
                 min={FILE_TREE_MIN_WIDTH}
                 max={Math.max(FILE_TREE_MIN_WIDTH, workbenchWidth - FILE_BODY_MIN_WIDTH)}
                 value={treeLayout.width}
-                onChange={(e) => onResizeTree(e.target.valueAsNumber)}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  sashOriginRef.current = { x: e.clientX, width: treeLayout.width };
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                  const delta = sashOriginRef.current.x - e.clientX;
-                  const maxW = Math.max(FILE_TREE_MIN_WIDTH, workbenchWidth - FILE_BODY_MIN_WIDTH);
-                  onResizeTree(
-                    Math.max(
-                      FILE_TREE_MIN_WIDTH,
-                      Math.min(maxW, sashOriginRef.current.width + delta),
-                    ),
-                  );
-                }}
+                onResize={onResizeTree}
               />
             )}
-            <div className="wbTreeHeader">
-              <span className="wbTreeRootTitle">
-                <Icon name="folder-open" size="xs" />
-                {fixtures.rootLabel}
-              </span>
-              {treeLayout.mode === "overlay" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  shape="square"
-                  aria-label="收起目录"
-                  onClick={onToggleTree}
-                >
-                  <Icon name="x" size="xs" />
-                </Button>
-              )}
-            </div>
             <div className="wbTreeScroll koto-scroll-area" role="tree" aria-label="文件目录">
+              <div className="wbTreeRootCaption">
+                <span>{fixtures.rootLabel}</span>
+                {treeLayout.mode === "overlay" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    shape="square"
+                    aria-label="收起目录"
+                    onClick={onToggleTree}
+                  >
+                    <Icon name="x" size="xs" />
+                  </Button>
+                )}
+              </div>
               <FileTreeBranch
                 nodes={fixtures.tree}
                 depth={0}
@@ -775,7 +799,8 @@ export function WorkbenchFiles({
                   if (treeLayout.mode === "overlay") onToggleTree();
                 }}
                 onQuoteToDraft={(ref) => onQuoteToDraft(ref)}
-                onCopyPath={onCopyPath}
+                onCopyFullPath={onCopyFullPath}
+                onCopyRelativePath={onCopyRelativePath}
               />
             </div>
           </div>

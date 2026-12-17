@@ -344,7 +344,7 @@ export function openDiffTab(state: WorkbenchState, baseBranch = "main"): Workben
   const tab: DiffWorkbenchTab = {
     id,
     kind: "diff",
-    title: "变更审阅",
+    title: "更改",
     preview: false,
     pinned: true,
     scope: "uncommitted",

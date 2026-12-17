@@ -550,7 +550,10 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   // Click coding file link -> verify workbench opens src/chart.ts at line 18 for 林间的 MacBook
   await button(page, "src/chart.ts:18").click();
   await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toBeVisible();
-  await expect(page.locator(".wbSourceMetaStrip")).toContainText("林间的 MacBook");
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toHaveAttribute(
+    "data-workbench-device",
+    "林间的 MacBook",
+  );
   await expect(page.locator("[data-source-line='18']")).toHaveClass(/isLocated/);
   await button(page, "收起工作台").click();
 

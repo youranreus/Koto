@@ -9,6 +9,7 @@ import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts
 import { ConversationSearch } from "./conversation-search.tsx";
 import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
+import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
   type CopyRecord,
@@ -152,45 +153,6 @@ function NewSession({
         创建会话
       </Button>
     </form>
-  );
-}
-
-function Divider({
-  label,
-  value,
-  min,
-  max,
-  resize,
-  reverse = false,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  resize: (n: number) => void;
-  reverse?: boolean;
-}) {
-  const origin = useRef({ x: 0, width: value });
-  return (
-    <input
-      className="divider"
-      type="range"
-      aria-label={label}
-      value={value}
-      min={min}
-      max={max}
-      onChange={(e) => resize(e.target.valueAsNumber)}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        origin.current = { x: e.clientX, width: value };
-        e.currentTarget.setPointerCapture(e.pointerId);
-      }}
-      onPointerMove={(e) => {
-        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        const delta = e.clientX - origin.current.x;
-        resize(Math.max(min, Math.min(max, origin.current.width + (reverse ? -delta : delta))));
-      }}
-    />
   );
 }
 
@@ -1398,12 +1360,13 @@ function Desktop({ reset }: { reset: () => void }) {
         {!floating && (
           <div className="rail" style={{ width: nav }}>
             {navigation}
-            <Divider
+            <ResizeSash
               label="导航宽度"
+              side="right"
               min={220}
               max={width - (opened ? 700 : 360)}
               value={nav}
-              resize={setLeft}
+              onResize={setLeft}
             />
           </div>
         )}
@@ -1673,13 +1636,14 @@ function Desktop({ reset }: { reset: () => void }) {
           style={{ width: opened ? panel : 0 }}
         >
           {opened && !overlay && !maximized && (
-            <Divider
+            <ResizeSash
               label="工作台宽度"
+              side="left"
               reverse
               min={340}
               max={Math.max(340, width - nav - 360)}
               value={panel}
-              resize={(nextWidth) => updateWorkbench((prev) => ({ ...prev, width: nextWidth }))}
+              onResize={(nextWidth) => updateWorkbench((prev) => ({ ...prev, width: nextWidth }))}
             />
           )}
           {current && (

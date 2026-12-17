@@ -1,4 +1,4 @@
-import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Keycap } from "@koto/design";
+import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
 import { useEffect, useRef, useState } from "react";
 import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
 import { WorkbenchDiff } from "./workbench-diff.tsx";
@@ -75,14 +75,15 @@ export function WorkbenchPanel({
 
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId) ?? state.tabs[0] ?? null;
   const labels = disambiguateTabLabels(state.tabs);
+  const hasTabs = state.tabs.length > 0;
 
-  function copyPath(path: string) {
+  function copyText(value: string, notice: string) {
     try {
-      void navigator.clipboard?.writeText(path);
+      void navigator.clipboard?.writeText(value);
     } catch {
       // Ignore in headless environments
     }
-    onNotify(`已复制路径：${path}`);
+    onNotify(notice);
   }
 
   function quoteAndUnmaximize(reference: string, snippet?: string) {
@@ -106,220 +107,231 @@ export function WorkbenchPanel({
   return (
     <div
       className="wbShell"
-      style={{ width: panelWidth }}
       data-workbench-shell="true"
       data-workbench-width={Math.round(panelWidth)}
       data-workbench-maximized={state.maximized ? "true" : "false"}
       data-session-directory={fixtures.directory}
     >
-      {/* 40px Grok Build-calibrated Tab Strip */}
-      <div className="wbTabBar" data-workbench-tabbar="true">
-        <div className="wbTabStrip koto-scroll-area" role="tablist" aria-label="工作台页签">
-          {state.tabs.map((tab) => {
-            const isActive = activeTab?.id === tab.id;
-            const isPreview = tab.kind === "file" && tab.preview;
-            const labelInfo = labels[tab.id] ?? { primary: tab.title };
-            const isDragging = dragTabId === tab.id;
-            const isDropTarget = dropTargetId === tab.id && dragTabId !== tab.id;
+      {/* 40px Grok Build Tab Strip: [Tabs...] [+]  ...spacer...  [Maximize] [Collapse] */}
+      <div className={`wbTabBar ${hasTabs ? "hasTabs" : "isEmpty"}`} data-workbench-tabbar="true">
+        <div className="wbTabStripArea">
+          {hasTabs && (
+            <div className="wbTabStrip koto-scroll-area" role="tablist" aria-label="工作台页签">
+              {state.tabs.map((tab) => {
+                const isActive = activeTab?.id === tab.id;
+                const isPreview = tab.kind === "file" && tab.preview;
+                const labelInfo = labels[tab.id] ?? { primary: tab.title };
+                const isDragging = dragTabId === tab.id;
+                const isDropTarget = dropTargetId === tab.id && dragTabId !== tab.id;
 
-            return (
-              <ContextMenu.Root key={tab.id}>
-                <ContextMenu.Trigger asChild>
-                  <div
-                    role="tab"
-                    tabIndex={isActive ? 0 : -1}
-                    aria-selected={isActive}
-                    draggable
-                    data-wb-tab-id={tab.id}
-                    data-wb-tab-kind={tab.kind}
-                    data-wb-tab-preview={isPreview ? "true" : "false"}
-                    data-wb-tab-pinned={tab.pinned ? "true" : "false"}
-                    className={`wbTab ${isActive ? "isActive" : ""} ${isPreview ? "isPreview" : ""} ${isDragging ? "isDragging" : ""} ${isDropTarget ? "isDropTarget" : ""}`}
-                    title={
-                      tab.kind === "file" && tab.path
-                        ? `${fixtures.directory}/${tab.path}`
-                        : tab.title
-                    }
-                    onClick={() => onChangeState((prev) => ({ ...prev, activeTabId: tab.id }))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onChangeState((prev) => ({ ...prev, activeTabId: tab.id }));
-                      } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                        const idx = state.tabs.findIndex((t) => t.id === tab.id);
-                        if (idx < 0) return;
-                        const delta = e.key === "ArrowRight" ? 1 : -1;
-                        const next =
-                          state.tabs[(idx + delta + state.tabs.length) % state.tabs.length];
-                        if (next) {
-                          e.preventDefault();
-                          onChangeState((prev) => ({ ...prev, activeTabId: next.id }));
+                return (
+                  <ContextMenu.Root key={tab.id}>
+                    <ContextMenu.Trigger asChild>
+                      <div
+                        role="tab"
+                        tabIndex={isActive ? 0 : -1}
+                        aria-selected={isActive}
+                        draggable
+                        data-wb-tab-id={tab.id}
+                        data-wb-tab-kind={tab.kind}
+                        data-wb-tab-preview={isPreview ? "true" : "false"}
+                        data-wb-tab-pinned={tab.pinned ? "true" : "false"}
+                        className={`wbTab ${isActive ? "isActive" : ""} ${isPreview ? "isPreview" : ""} ${isDragging ? "isDragging" : ""} ${isDropTarget ? "isDropTarget" : ""}`}
+                        title={
+                          tab.kind === "file" && tab.path
+                            ? `${fixtures.directory}/${tab.path}`
+                            : tab.title
                         }
-                      }
-                    }}
-                    onDoubleClick={() => {
-                      if (tab.kind === "file" && tab.preview) {
-                        onChangeState((prev) => pinTab(prev, tab.id));
-                      } else if (tab.kind === "terminal") {
-                        setRenamingTabId(tab.id);
-                        setRenameValue(tab.title);
-                      }
-                    }}
-                    onAuxClick={(e) => {
-                      // Middle-click closes tab
-                      if (e.button === 1) {
-                        e.preventDefault();
-                        onChangeState((prev) => closeTab(prev, tab.id));
-                      }
-                    }}
-                    onDragStart={(e) => {
-                      setDragTabId(tab.id);
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", tab.id);
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      setDropTargetId(tab.id);
-                    }}
-                    onDragLeave={() => {
-                      if (dropTargetId === tab.id) setDropTargetId(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const sourceId = dragTabId || e.dataTransfer.getData("text/plain");
-                      if (sourceId && sourceId !== tab.id) {
-                        onChangeState((prev) => reorderTabs(prev, sourceId, tab.id));
-                      }
-                      setDragTabId(null);
-                      setDropTargetId(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragTabId(null);
-                      setDropTargetId(null);
-                    }}
-                  >
-                    <span className="wbTabIcon">
-                      <TabLeadingIcon tab={tab} />
-                    </span>
-                    {renamingTabId === tab.id ? (
-                      <input
-                        ref={renameInputRef}
-                        className="wbTabRenameInput"
-                        aria-label="重命名页签"
-                        value={renameValue}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onBlur={() => commitTabRename(tab.id)}
+                        onClick={() => onChangeState((prev) => ({ ...prev, activeTabId: tab.id }))}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") {
+                          if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            commitTabRename(tab.id);
-                          } else if (e.key === "Escape") {
-                            e.preventDefault();
-                            setRenamingTabId(null);
+                            onChangeState((prev) => ({ ...prev, activeTabId: tab.id }));
+                          } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                            const idx = state.tabs.findIndex((t) => t.id === tab.id);
+                            if (idx < 0) return;
+                            const delta = e.key === "ArrowRight" ? 1 : -1;
+                            const next =
+                              state.tabs[(idx + delta + state.tabs.length) % state.tabs.length];
+                            if (next) {
+                              e.preventDefault();
+                              onChangeState((prev) => ({ ...prev, activeTabId: next.id }));
+                            }
                           }
                         }}
-                      />
-                    ) : (
-                      <span className="wbTabLabelWrap">
-                        <span className="wbTabLabelPrimary">{labelInfo.primary}</span>
-                        {labelInfo.secondary && (
-                          <span className="wbTabLabelSecondary">{labelInfo.secondary}</span>
-                        )}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="wbTabCloseBtn"
-                      aria-label={`关闭页签 ${labelInfo.primary}`}
-                      title="关闭"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onChangeState((prev) => closeTab(prev, tab.id));
-                      }}
-                    >
-                      <Icon name="x" size="xs" />
-                    </button>
-                  </div>
-                </ContextMenu.Trigger>
-                <ContextMenu.Content>
-                  {tab.kind === "file" && (
-                    <ContextMenu.Item
-                      onSelect={() => onChangeState((prev) => togglePinTab(prev, tab.id))}
-                    >
-                      <Icon name="pin" size="sm" />
-                      {tab.pinned ? "取消固定" : "固定页签"}
-                    </ContextMenu.Item>
-                  )}
-                  {tab.kind === "file" && tab.path && (
-                    <ContextMenu.Item
-                      onSelect={() => {
-                        if (tab.path) copyPath(tab.path);
-                      }}
-                    >
-                      <Icon name="copy" size="sm" />
-                      复制路径
-                    </ContextMenu.Item>
-                  )}
-                  {tab.kind === "terminal" && (
-                    <>
-                      <ContextMenu.Item
-                        onSelect={() => {
-                          setRenamingTabId(tab.id);
-                          setRenameValue(tab.title);
+                        onDoubleClick={() => {
+                          if (tab.kind === "file" && tab.preview) {
+                            onChangeState((prev) => pinTab(prev, tab.id));
+                          } else if (tab.kind === "terminal") {
+                            setRenamingTabId(tab.id);
+                            setRenameValue(tab.title);
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            onChangeState((prev) => closeTab(prev, tab.id));
+                          }
+                        }}
+                        onDragStart={(e) => {
+                          setDragTabId(tab.id);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", tab.id);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          setDropTargetId(tab.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetId === tab.id) setDropTargetId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceId = dragTabId || e.dataTransfer.getData("text/plain");
+                          if (sourceId && sourceId !== tab.id) {
+                            onChangeState((prev) => reorderTabs(prev, sourceId, tab.id));
+                          }
+                          setDragTabId(null);
+                          setDropTargetId(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragTabId(null);
+                          setDropTargetId(null);
                         }}
                       >
-                        <Icon name="pencil" size="sm" />
-                        重命名终端
+                        <span className="wbTabIcon">
+                          <TabLeadingIcon tab={tab} />
+                        </span>
+                        {renamingTabId === tab.id ? (
+                          <input
+                            ref={renameInputRef}
+                            className="wbTabRenameInput"
+                            aria-label="重命名页签"
+                            value={renameValue}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameValue(e.target.value)}
+                            onBlur={() => commitTabRename(tab.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitTabRename(tab.id);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setRenamingTabId(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <span className="wbTabLabelWrap">
+                            <span className="wbTabLabelPrimary">{labelInfo.primary}</span>
+                            {labelInfo.secondary && (
+                              <span className="wbTabLabelSecondary">{labelInfo.secondary}</span>
+                            )}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="wbTabCloseBtn"
+                          aria-label={`关闭页签 ${labelInfo.primary}`}
+                          title="关闭"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onChangeState((prev) => closeTab(prev, tab.id));
+                          }}
+                        >
+                          <Icon name="x" size="xs" />
+                        </button>
+                      </div>
+                    </ContextMenu.Trigger>
+                    <ContextMenu.Content>
+                      {tab.kind === "file" && (
+                        <ContextMenu.Item
+                          onSelect={() => onChangeState((prev) => togglePinTab(prev, tab.id))}
+                        >
+                          <Icon name="pin" size="sm" />
+                          {tab.pinned ? "取消固定" : "固定页签"}
+                        </ContextMenu.Item>
+                      )}
+                      {tab.kind === "file" && tab.path && (
+                        <ContextMenu.Item
+                          onSelect={() => {
+                            if (tab.path) {
+                              copyText(
+                                `${fixtures.directory}/${tab.path}`,
+                                `已复制路径：${fixtures.directory}/${tab.path}`,
+                              );
+                            }
+                          }}
+                        >
+                          <Icon name="copy" size="sm" />
+                          复制路径
+                        </ContextMenu.Item>
+                      )}
+                      {tab.kind === "terminal" && (
+                        <>
+                          <ContextMenu.Item
+                            onSelect={() => {
+                              setRenamingTabId(tab.id);
+                              setRenameValue(tab.title);
+                            }}
+                          >
+                            <Icon name="pencil" size="sm" />
+                            重命名终端
+                          </ContextMenu.Item>
+                          <ContextMenu.Item
+                            onSelect={() =>
+                              onChangeState((prev) => ({
+                                ...prev,
+                                tabs: prev.tabs.map((t) =>
+                                  t.id === tab.id && t.kind === "terminal"
+                                    ? { ...t, lines: [], selectedOutput: "" }
+                                    : t,
+                                ),
+                              }))
+                            }
+                          >
+                            <Icon name="eraser" size="sm" />
+                            清屏
+                          </ContextMenu.Item>
+                        </>
+                      )}
+                      <ContextMenu.Separator />
+                      <ContextMenu.Item
+                        onSelect={() => onChangeState((prev) => closeTab(prev, tab.id))}
+                      >
+                        <Icon name="x" size="sm" />
+                        关闭页签
                       </ContextMenu.Item>
                       <ContextMenu.Item
                         onSelect={() =>
-                          onChangeState((prev) => ({
-                            ...prev,
-                            tabs: prev.tabs.map((t) =>
-                              t.id === tab.id && t.kind === "terminal"
-                                ? { ...t, lines: [], selectedOutput: "" }
-                                : t,
-                            ),
-                          }))
+                          onChangeState((prev) => closeBatchTabs(prev, tab.id, "others"))
                         }
                       >
-                        <Icon name="eraser" size="sm" />
-                        清屏
+                        关闭其他
                       </ContextMenu.Item>
-                    </>
-                  )}
-                  <ContextMenu.Separator />
-                  <ContextMenu.Item
-                    onSelect={() => onChangeState((prev) => closeTab(prev, tab.id))}
-                  >
-                    <Icon name="x" size="sm" />
-                    关闭页签
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    onSelect={() => onChangeState((prev) => closeBatchTabs(prev, tab.id, "others"))}
-                  >
-                    关闭其他
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    onSelect={() => onChangeState((prev) => closeBatchTabs(prev, tab.id, "right"))}
-                  >
-                    关闭右侧
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    onSelect={() => onChangeState((prev) => closeBatchTabs(prev, tab.id, "all"))}
-                  >
-                    关闭全部
-                  </ContextMenu.Item>
-                </ContextMenu.Content>
-              </ContextMenu.Root>
-            );
-          })}
-        </div>
+                      <ContextMenu.Item
+                        onSelect={() =>
+                          onChangeState((prev) => closeBatchTabs(prev, tab.id, "right"))
+                        }
+                      >
+                        关闭右侧
+                      </ContextMenu.Item>
+                      <ContextMenu.Item
+                        onSelect={() =>
+                          onChangeState((prev) => closeBatchTabs(prev, tab.id, "all"))
+                        }
+                      >
+                        关闭全部
+                      </ContextMenu.Item>
+                    </ContextMenu.Content>
+                  </ContextMenu.Root>
+                );
+              })}
+            </div>
+          )}
 
-        {/* Fixed Right Chrome: Add (+), Maximize/Restore, Collapse */}
-        <div className="wbTabChrome">
+          {/* Grok Build: `+` button sits immediately after the tabs (far left when empty) */}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
@@ -327,15 +339,15 @@ export function WorkbenchPanel({
                 size="sm"
                 shape="square"
                 aria-label="打开工具"
-                title="打开工具"
+                title="新建页签"
                 data-wb-add-trigger="true"
               >
                 <Icon name="plus" size="base" />
               </Button>
             </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
+            <DropdownMenu.Content align="start">
               <DropdownMenu.Item onSelect={() => onChangeState((prev) => openBlankFileTab(prev))}>
-                <Icon name="folder-open" size="sm" />
+                <Icon name="file" size="sm" />
                 <span>文件</span>
                 <span className="wbMenuShortcut">⇧⌘E</span>
               </DropdownMenu.Item>
@@ -343,7 +355,7 @@ export function WorkbenchPanel({
                 onSelect={() => onChangeState((prev) => openDiffTab(prev, fixtures.baseBranch))}
               >
                 <Icon name="diff" size="sm" />
-                <span>变更审阅</span>
+                <span>更改</span>
                 <span className="wbMenuShortcut">⇧⌘G</span>
               </DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => onChangeState((prev) => openTerminalTab(prev))}>
@@ -353,7 +365,10 @@ export function WorkbenchPanel({
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
+        </div>
 
+        {/* Fixed Right Chrome: ONLY Maximize/Restore + Collapse (Grok Build layout) */}
+        <div className="wbTabChrome">
           {!overlay && (
             <Button
               variant="ghost"
@@ -387,57 +402,42 @@ export function WorkbenchPanel({
         </div>
       </div>
 
-      {/* Active Tab Body OR Empty Workbench Launcher */}
+      {/* Active Tab Body OR Grok Build Centered Card Grid Empty State */}
       <div className="wbContent">
         {!activeTab ? (
           <div className="wbEmptyState" data-workbench-empty="true">
-            <div className="wbEmptyHeader">
-              <span className="wbEmptyTitle">打开工具</span>
-              <small>
-                {fixtures.device} · {fixtures.directory}
-              </small>
-            </div>
-            <ul className="wbEmptyList wbResetList" aria-label="可用工作台工具">
-              <li>
-                <button
-                  type="button"
-                  className="wbEmptyItem"
-                  onClick={() => onChangeState((prev) => openBlankFileTab(prev))}
-                >
-                  <span className="wbEmptyItemLeft">
-                    <Icon name="folder-open" size="base" />
-                    <span>文件</span>
-                  </span>
-                  <Keycap>⇧⌘E</Keycap>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className="wbEmptyItem"
-                  onClick={() => onChangeState((prev) => openDiffTab(prev, fixtures.baseBranch))}
-                >
-                  <span className="wbEmptyItemLeft">
-                    <Icon name="diff" size="base" />
-                    <span>变更审阅</span>
-                  </span>
-                  <Keycap>⇧⌘G</Keycap>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className="wbEmptyItem"
-                  onClick={() => onChangeState((prev) => openTerminalTab(prev))}
-                >
-                  <span className="wbEmptyItemLeft">
-                    <Icon name="terminal" size="base" />
-                    <span>终端</span>
-                  </span>
-                  <Keycap>⌘J</Keycap>
-                </button>
-              </li>
-            </ul>
+            <section className="wbEmptyGrid" aria-label="可用工作台工具">
+              <button
+                type="button"
+                className="wbEmptyCard"
+                onClick={() => onChangeState((prev) => openBlankFileTab(prev))}
+              >
+                <span className="wbEmptyCardIcon">
+                  <Icon name="file" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">文件</span>
+              </button>
+              <button
+                type="button"
+                className="wbEmptyCard"
+                onClick={() => onChangeState((prev) => openDiffTab(prev, fixtures.baseBranch))}
+              >
+                <span className="wbEmptyCardIcon">
+                  <Icon name="diff" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">更改</span>
+              </button>
+              <button
+                type="button"
+                className="wbEmptyCard"
+                onClick={() => onChangeState((prev) => openTerminalTab(prev))}
+              >
+                <span className="wbEmptyCardIcon">
+                  <Icon name="terminal" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">终端</span>
+              </button>
+            </section>
           </div>
         ) : activeTab.kind === "file" ? (
           <WorkbenchFiles
@@ -448,7 +448,6 @@ export function WorkbenchPanel({
             treeOpen={state.fileTreeOpen}
             treeWidth={state.fileTreeWidth}
             expandedDirs={state.expandedDirs ?? {}}
-            duplicateBasename={Boolean(labels[activeTab.id]?.secondary)}
             onToggleTree={() =>
               onChangeState((prev) => ({ ...prev, fileTreeOpen: !prev.fileTreeOpen }))
             }
@@ -460,7 +459,7 @@ export function WorkbenchPanel({
                 ...prev,
                 expandedDirs: {
                   ...(prev.expandedDirs ?? {}),
-                  [dirPath]: !((prev.expandedDirs ?? {})[dirPath] ?? true),
+                  [dirPath]: !(prev.expandedDirs?.[dirPath] ?? true),
                 },
               }))
             }
@@ -488,7 +487,13 @@ export function WorkbenchPanel({
               }))
             }
             onQuoteToDraft={quoteAndUnmaximize}
-            onCopyPath={copyPath}
+            onCopyFullPath={(path) =>
+              copyText(`${fixtures.directory}/${path}`, `已复制路径：${fixtures.directory}/${path}`)
+            }
+            onCopyRelativePath={(path) => copyText(path, `已复制相对路径：${path}`)}
+            onRevealInFinder={(path) =>
+              onNotify(`已在 Finder 中显示：${fixtures.directory}/${path}`)
+            }
           />
         ) : activeTab.kind === "diff" ? (
           <WorkbenchDiff
@@ -520,12 +525,20 @@ export function WorkbenchPanel({
                 diffs: applyDiffAction(prev.diffs, path, action),
               }))
             }
+            onStageAll={(stage) =>
+              onChangeState((prev) => ({
+                ...prev,
+                diffs: prev.diffs.map((f) =>
+                  f.discarded || f.branchOnly ? f : { ...f, staged: stage, unstaged: !stage },
+                ),
+              }))
+            }
             onRefresh={() => onNotify("已刷新模拟工作区变更状态")}
             onOpenFile={(path) =>
               onChangeState((prev) => openFileTab(prev, path, { preview: true }))
             }
             onQuoteToDraft={quoteAndUnmaximize}
-            onCopyPath={copyPath}
+            onCopyPath={(path) => copyText(path, `已复制路径：${path}`)}
           />
         ) : activeTab.kind === "terminal" ? (
           <WorkbenchTerminal

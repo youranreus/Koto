@@ -48,13 +48,23 @@ async function setWorkbenchWidth(page: Page, targetPx: number) {
 test("空工作台、+菜单、快捷键、临时预览/固定/拖动/批量关闭、最大化与跨会话独立恢复", async ({
   page,
 }) => {
-  // 1. Open empty workbench & verify vertical list of icon + name + shortcut
+  // 1. Open empty workbench & verify Grok Build centered card grid + left `+` button + unbroken divider
   await button(page, "工作台").click();
   await expect(page.locator("[data-workbench-empty='true']")).toBeVisible();
   await expect(page.locator("[data-workbench-empty='true']")).toContainText("文件");
-  await expect(page.locator("[data-workbench-empty='true']")).toContainText("变更审阅");
+  await expect(page.locator("[data-workbench-empty='true']")).toContainText("更改");
   await expect(page.locator("[data-workbench-empty='true']")).toContainText("终端");
+  await expect(page.locator("aside")).toHaveCSS("border-left-width", "1px");
+  const tabBarBox = await page.locator("[data-workbench-tabbar='true']").boundingBox();
+  const addBtnBox = await page.locator("[data-wb-add-trigger='true']").boundingBox();
+  expect((addBtnBox?.x ?? 9999) - (tabBarBox?.x ?? 0)).toBeLessThan(60);
   await page.screenshot({ path: resolve(evidence, "浅色-空工作台.png") });
+
+  // Verify Grok Build blue accent sash highlight on hover
+  const wbSash = page.locator("aside > .wbSashWrap");
+  await wbSash.hover();
+  await expect(wbSash.locator(".wbSashLine")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.screenshot({ path: resolve(evidence, "浅色-分割线悬浮高亮.png") });
 
   // 2. Exact tab bar geometry (40px height)
   await expect(page.locator("[data-workbench-tabbar='true']")).toHaveCSS("height", "40px");
@@ -222,8 +232,36 @@ test("文件浏览与阅读：479/480px 目录边界、同名文件消歧、预�
   await button(page, "前进").click();
   await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toBeVisible();
 
-  // In-file go-to-line UI jumps straight into source mode at line 25
+  // Grok Build File Options menu: exact items, Line Numbers & Word Wrap switches, Go to Line
+  await expect(page.locator(".wbSourceMetaStrip")).toHaveCount(0);
+  await expect(page.locator(".wbBreadcrumb")).toContainText("src");
+  await expect(page.locator(".wbBreadcrumb")).toContainText("chart.ts");
+
   await button(page, "文件操作").click();
+  await expect(page.getByRole("menuitem", { name: "添加到对话" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "复制路径" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "复制相对路径" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "在 Finder 中显示" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /行号/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /自动换行/ })).toBeVisible();
+  await page.screenshot({ path: resolve(evidence, "浅色-文件操作菜单.png") });
+
+  // Toggle Line Numbers off then back on, toggle Word Wrap on
+  await page.getByRole("menuitem", { name: /行号/ }).click();
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toHaveAttribute(
+    "data-line-numbers",
+    "false",
+  );
+  await page.getByRole("menuitem", { name: /行号/ }).click();
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toHaveAttribute(
+    "data-line-numbers",
+    "true",
+  );
+  await page.getByRole("menuitem", { name: /自动换行/ }).click();
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toHaveAttribute(
+    "data-word-wrap",
+    "true",
+  );
   await page.getByRole("menuitem", { name: "转到行…" }).click();
   await page.getByLabel("指定行号").fill("25");
   await button(page, "定位").click();
@@ -257,27 +295,31 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
   const input = page.getByLabel("消息", { exact: true });
   await input.fill("审阅草稿保留");
 
-  // Open diff review
+  // Open diff review from Grok Build empty card ("更改")
   await button(page, "工作台").click();
-  await page
-    .locator("[data-workbench-empty='true']")
-    .getByRole("button", { name: /变更审阅/ })
-    .click();
+  await page.locator("[data-workbench-empty='true']").getByRole("button", { name: /更改/ }).click();
   await expect(page.locator("[data-workbench-diff='true']")).toBeVisible();
   await expect(page.locator("[data-diff-file-header='true']").first()).toHaveCSS("height", "36px");
 
-  // 479 vs 480 baseline & next-unreviewed disclosure
+  // 479 vs 480 baseline disclosure
   await setWorkbenchWidth(page, 479);
   await expect(page.locator("[data-diff-baseline='true']")).toHaveCount(0);
   await setWorkbenchWidth(page, 480);
   await expect(page.locator("[data-diff-baseline='true']")).toBeVisible();
 
-  // 619 vs 620 filter & refresh disclosure
+  // 619 vs 620 filter/refresh breakpoint attribute & right sidebar search/filter/tree
   await setWorkbenchWidth(page, 619);
-  await expect(page.locator("[data-diff-filter-btn='true']")).toHaveCount(0);
+  await expect(page.locator("[data-workbench-diff='true']")).toHaveAttribute(
+    "data-diff-show-filter",
+    "false",
+  );
   await setWorkbenchWidth(page, 620);
+  await expect(page.locator("[data-workbench-diff='true']")).toHaveAttribute(
+    "data-diff-show-filter",
+    "true",
+  );
   await expect(page.locator("[data-diff-filter-btn='true']")).toBeVisible();
-  await expect(page.locator("[data-diff-refresh-btn='true']")).toBeVisible();
+  await expect(page.locator(".wbGitBadge")).toHaveCount(4);
 
   // 719 vs 720 & body >= 560 auto-split rules!
   await setWorkbenchWidth(page, 719);
@@ -334,13 +376,13 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
   expect(afterQuote).toContain("审阅草稿保留");
   expect(afterQuote).toContain("src/chart.ts:15 (old)");
 
-  // Stage & unstage src/chart.ts
-  await page.getByRole("button", { name: "暂存 src/chart.ts" }).click();
+  // Stage & unstage src/chart.ts via Grok Build 16x16 staging checkbox
+  await page.getByRole("checkbox", { name: "暂存 src/chart.ts", exact: true }).click();
   await expect(page.locator("[data-diff-file='src/chart.ts']")).toHaveAttribute(
     "data-staged",
     "true",
   );
-  await page.getByRole("button", { name: "取消暂存 src/chart.ts" }).click();
+  await page.getByRole("checkbox", { name: "取消暂存 src/chart.ts", exact: true }).click();
   await expect(page.locator("[data-diff-file='src/chart.ts']")).toHaveAttribute(
     "data-staged",
     "false",
@@ -356,8 +398,11 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
   await button(page, "确认丢弃").click();
   await expect(page.locator("[data-diff-file='src/stations.ts']")).toHaveCount(0);
 
-  // Mark src/chart.ts reviewed & verify progress persists across session switch
-  await page.getByRole("button", { name: "标记已审阅 src/chart.ts" }).click();
+  // Mark src/chart.ts reviewed via file header context menu & verify progress persists across session switch
+  await page
+    .locator("[data-diff-file='src/chart.ts'] [data-diff-file-header='true']")
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "标记为已审阅" }).click();
   await expect(page.locator("[data-diff-file='src/chart.ts']")).toHaveAttribute(
     "data-reviewed",
     "true",
@@ -374,7 +419,7 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
   await page.getByRole("menuitem", { name: /分支比较/ }).click();
   await expect(page.getByText(/只读分支比较/)).toBeVisible();
   await expect(page.locator("[data-diff-file='src/theme.css']")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^暂存 / })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /^暂存 / })).toHaveCount(0);
 });
 
 test("右侧双终端独立输入输出、重命名、断开重连、报错定位、无底部抽屉与恢复", async ({ page }) => {
