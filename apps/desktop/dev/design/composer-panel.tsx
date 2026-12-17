@@ -1,5 +1,13 @@
 import { Button, DropdownMenu, FileIcon, Icon, Popover } from "@koto/design";
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import claudeIcon from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-claude.png";
 import codexIcon from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-codex.png";
 import {
@@ -127,6 +135,58 @@ export interface ComposerPanelProps {
   onRespondApproval: (decision: "once" | "session" | "reject") => void;
 }
 
+/**
+ * Keeps floating trays/buttons mounted briefly during exit so Grok Build's
+ * scale/opacity/height enter & exit transitions play smoothly before unmount.
+ */
+function AnimatedTray({
+  visible,
+  className = "",
+  children,
+}: {
+  visible: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [rendered, setRendered] = useState(visible);
+  const [phase, setPhase] = useState<"entering" | "open" | "exiting">(visible ? "open" : "exiting");
+  const lastContentRef = useRef<ReactNode>(children);
+  if (visible) {
+    lastContentRef.current = children;
+  }
+
+  useEffect(() => {
+    if (visible) {
+      setRendered(true);
+      setPhase("entering");
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setPhase("open"));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
+    setPhase("exiting");
+    const timer = setTimeout(() => setRendered(false), 180);
+    return () => clearTimeout(timer);
+  }, [visible]);
+
+  if (!rendered) return null;
+
+  return (
+    <div
+      className={`animatedTray ${className}`}
+      data-tray-phase={phase}
+      aria-hidden={!visible || undefined}
+      inert={!visible ? true : undefined}
+    >
+      <div className="animatedTrayInner">{visible ? children : lastContentRef.current}</div>
+    </div>
+  );
+}
+
 function CascadingModelPicker({
   sessionKind,
   tool,
@@ -244,146 +304,166 @@ function CascadingModelPicker({
           aria-label="模型与思考深度设置"
           data-cascade-model-picker="true"
         >
-          <button
-            type="button"
-            role="menuitem"
-            aria-haspopup="menu"
-            aria-expanded={submenu === "effort"}
-            className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
-            onMouseEnter={() => setSubmenu("effort")}
-            onClick={() => setSubmenu("effort")}
-          >
-            <span className="cascadeRowLabel">思考深度</span>
-            <span className="cascadeRowValue">
-              <span>{effort}</span>
-              <Icon name="chevron-right" size="xs" />
-            </span>
-          </button>
+          <div className="cascadeRowAnchor">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={submenu === "effort"}
+              className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
+              onMouseEnter={() => setSubmenu("effort")}
+              onClick={() => setSubmenu("effort")}
+            >
+              <span className="cascadeRowLabel">思考深度</span>
+              <span className="cascadeRowValue">
+                <span>{effort}</span>
+                <Icon name="chevron-right" size="xs" />
+              </span>
+            </button>
+
+            {submenu === "effort" && (
+              <div
+                className="cascadePanel subPanel effortSubPanel"
+                role="menu"
+                aria-label="思考深度"
+                data-cascade-submenu="effort"
+              >
+                {EFFORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={opt === effort}
+                    className="cascadeRow"
+                    onClick={() => {
+                      onChangeEffort(opt);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="cascadeRowLabel">{opt}</span>
+                    {opt === effort && <Icon name="check" size="xs" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <hr className="cascadeDivider" />
 
-          <button
-            type="button"
-            role="menuitem"
-            aria-haspopup="menu"
-            aria-expanded={submenu === "model"}
-            className={`cascadeRow ${submenu === "model" ? "active" : ""}`}
-            onMouseEnter={() => setSubmenu("model")}
-            onClick={() => setSubmenu("model")}
-          >
-            <span className="cascadeRowLabel">模型</span>
-            <span className="cascadeRowValue">
-              <span>{model}</span>
-              <Icon name="chevron-right" size="xs" />
-            </span>
-          </button>
+          <div className="cascadeRowAnchor">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={submenu === "model"}
+              className={`cascadeRow ${submenu === "model" ? "active" : ""}`}
+              onMouseEnter={() => setSubmenu("model")}
+              onClick={() => setSubmenu("model")}
+            >
+              <span className="cascadeRowLabel">模型</span>
+              <span className="cascadeRowValue">
+                <span>{model}</span>
+                <Icon name="chevron-right" size="xs" />
+              </span>
+            </button>
 
-          {submenu === "effort" && (
-            <div className="cascadePanel subPanel effortSubPanel" role="menu" aria-label="思考深度">
-              {EFFORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={opt === effort}
-                  className="cascadeRow"
-                  onClick={() => {
-                    onChangeEffort(opt);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="cascadeRowLabel">{opt}</span>
-                  {opt === effort && <Icon name="check" size="xs" />}
-                </button>
-              ))}
-            </div>
-          )}
+            {submenu === "model" && (
+              <div
+                className="cascadePanel subPanel modelSubPanel"
+                role="menu"
+                aria-label="选择模型"
+                data-cascade-submenu="model"
+              >
+                <div className="cascadeSearchWrap">
+                  <Icon name="search" size="xs" />
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    className="cascadeSearchInput"
+                    aria-label="搜索模型"
+                    placeholder="搜索模型"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </div>
 
-          {submenu === "model" && (
-            <div className="cascadePanel subPanel modelSubPanel" role="menu" aria-label="选择模型">
-              <div className="cascadeSearchWrap">
-                <Icon name="search" size="xs" />
-                <input
-                  ref={searchRef}
-                  type="text"
-                  className="cascadeSearchInput"
-                  aria-label="搜索模型"
-                  placeholder="搜索模型"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-
-              <div className="cascadeModelList koto-scroll-area">
-                {codexModels.length > 0 && (
-                  <>
-                    <div className="cascadeGroupHeader">
-                      <span className="cascadeHarnessTitle">
-                        <img src={codexIcon} alt="" className="codexMark" width="13" height="13" />
-                        <span>Codex</span>
-                      </span>
-                    </div>
-                    {codexModels.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={opt.id === model}
-                        className="cascadeRow"
-                        onClick={() => {
-                          onChangeModel(opt.id);
-                          setOpen(false);
-                        }}
-                      >
-                        <span className="cascadeModelName">
-                          <span>{opt.name}</span>
-                          <span className="cascadeModelTier">
-                            {opt.meta} {effort}
-                          </span>
+                <div className="cascadeModelList koto-scroll-area">
+                  {codexModels.length > 0 && (
+                    <>
+                      <div className="cascadeGroupHeader">
+                        <span className="cascadeHarnessTitle">
+                          <img
+                            src={codexIcon}
+                            alt=""
+                            className="codexMark"
+                            width="13"
+                            height="13"
+                          />
+                          <span>Codex</span>
                         </span>
-                        {opt.id === model && <Icon name="check" size="xs" />}
-                      </button>
-                    ))}
-                  </>
-                )}
-
-                {claudeModels.length > 0 && (
-                  <>
-                    {codexModels.length > 0 && <hr className="cascadeDivider" />}
-                    <div className="cascadeGroupHeader">
-                      <span className="cascadeHarnessTitle">
-                        <img src={claudeIcon} alt="" width="13" height="13" />
-                        <span>Claude Code</span>
-                      </span>
-                    </div>
-                    {claudeModels.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={opt.id === model}
-                        className="cascadeRow"
-                        onClick={() => {
-                          onChangeModel(opt.id);
-                          setOpen(false);
-                        }}
-                      >
-                        <span className="cascadeModelName">
-                          <span>{opt.name}</span>
-                          <span className="cascadeModelTier">
-                            {opt.meta} {effort}
+                      </div>
+                      {codexModels.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={opt.id === model}
+                          className="cascadeRow"
+                          onClick={() => {
+                            onChangeModel(opt.id);
+                            setOpen(false);
+                          }}
+                        >
+                          <span className="cascadeModelName">
+                            <span>{opt.name}</span>
+                            <span className="cascadeModelTier">
+                              {opt.meta} {effort}
+                            </span>
                           </span>
-                        </span>
-                        {opt.id === model && <Icon name="check" size="xs" />}
-                      </button>
-                    ))}
-                  </>
-                )}
+                          {opt.id === model && <Icon name="check" size="xs" />}
+                        </button>
+                      ))}
+                    </>
+                  )}
 
-                {filteredModels.length === 0 && <p className="cascadeEmpty">没有匹配的模型</p>}
+                  {claudeModels.length > 0 && (
+                    <>
+                      {codexModels.length > 0 && <hr className="cascadeDivider" />}
+                      <div className="cascadeGroupHeader">
+                        <span className="cascadeHarnessTitle">
+                          <img src={claudeIcon} alt="" width="13" height="13" />
+                          <span>Claude Code</span>
+                        </span>
+                      </div>
+                      {claudeModels.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={opt.id === model}
+                          className="cascadeRow"
+                          onClick={() => {
+                            onChangeModel(opt.id);
+                            setOpen(false);
+                          }}
+                        >
+                          <span className="cascadeModelName">
+                            <span>{opt.name}</span>
+                            <span className="cascadeModelTier">
+                              {opt.meta} {effort}
+                            </span>
+                          </span>
+                          {opt.id === model && <Icon name="check" size="xs" />}
+                        </button>
+                      ))}
+                    </>
+                  )}
+
+                  {filteredModels.length === 0 && <p className="cascadeEmpty">没有匹配的模型</p>}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -782,144 +862,157 @@ export function ComposerPanel(props: ComposerPanelProps) {
   return (
     <div ref={dockRef} className="composerDock" data-composer-dock="true">
       <div className="composerRegion">
-        {/* 1. Pending approval card surfaced ABOVE the header tray & composer — NEVER folded */}
-        {pendingApproval && (
-          <section className="approvalCard" aria-label="待确认请求" data-pending-approval="current">
-            <div className="approvalCardHead">
-              <span className="approvalBadge">
-                <Icon name="shield-alert" size="sm" />
-                <strong>{pendingApproval.approvalTitle ?? pendingApproval.label}</strong>
-              </span>
-              {queuedApprovalsBehind > 0 && (
-                <small className="approvalQueueCount">还有 {queuedApprovalsBehind} 项待确认</small>
+        {/* 1. Pending approval card surfaced ABOVE the header tray & composer — animated enter/exit */}
+        <AnimatedTray visible={Boolean(pendingApproval)} className="dockTraySlot">
+          {pendingApproval && (
+            <section
+              className="approvalCard"
+              aria-label="待确认请求"
+              data-pending-approval="current"
+            >
+              <div className="approvalCardHead">
+                <span className="approvalBadge">
+                  <Icon name="shield-alert" size="sm" />
+                  <strong>{pendingApproval.approvalTitle ?? pendingApproval.label}</strong>
+                </span>
+                {queuedApprovalsBehind > 0 && (
+                  <small className="approvalQueueCount">
+                    还有 {queuedApprovalsBehind} 项待确认
+                  </small>
+                )}
+              </div>
+              {pendingApproval.approvalDetail && (
+                <p className="approvalDetail">{pendingApproval.approvalDetail}</p>
               )}
-            </div>
-            {pendingApproval.approvalDetail && (
-              <p className="approvalDetail">{pendingApproval.approvalDetail}</p>
-            )}
-            <div className="approvalActions">
-              <Button size="sm" variant="primary" onClick={() => onRespondApproval("once")}>
-                仅允许这次
-              </Button>
-              <Button size="sm" variant="secondary" onClick={() => onRespondApproval("session")}>
-                本会话允许
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => onRespondApproval("reject")}>
-                拒绝
-              </Button>
-            </div>
-          </section>
-        )}
+              <div className="approvalActions">
+                <Button size="sm" variant="primary" onClick={() => onRespondApproval("once")}>
+                  仅允许这次
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => onRespondApproval("session")}>
+                  本会话允许
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => onRespondApproval("reject")}>
+                  拒绝
+                </Button>
+              </div>
+            </section>
+          )}
+        </AnimatedTray>
 
-        {/* Queued follow-up messages tray */}
-        {queue.length > 0 && (
-          <section className="queueTray" aria-label="排队消息" data-queue-tray="true">
-            <div className="queueTrayHead">
-              <span>排队消息（{queue.length}）</span>
-              <small>当前轮结束后按顺序发送</small>
-            </div>
-            <ul className="queueList">
-              {queue.map((item, idx) => (
-                <li key={item.id} className="queueItem" data-queue-item={item.id}>
-                  {editingQueueId === item.id ? (
-                    <div className="queueEditRow">
-                      <input
-                        type="text"
-                        aria-label="编辑排队消息"
-                        value={editingQueueText}
-                        onChange={(e) => setEditingQueueText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                            e.preventDefault();
+        {/* Queued follow-up messages tray — animated enter/exit */}
+        <AnimatedTray visible={queue.length > 0} className="dockTraySlot">
+          {queue.length > 0 && (
+            <section className="queueTray" aria-label="排队消息" data-queue-tray="true">
+              <div className="queueTrayHead">
+                <span>排队消息（{queue.length}）</span>
+                <small>当前轮结束后按顺序发送</small>
+              </div>
+              <ul className="queueList">
+                {queue.map((item, idx) => (
+                  <li key={item.id} className="queueItem" data-queue-item={item.id}>
+                    {editingQueueId === item.id ? (
+                      <div className="queueEditRow">
+                        <input
+                          type="text"
+                          aria-label="编辑排队消息"
+                          value={editingQueueText}
+                          onChange={(e) => setEditingQueueText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                              e.preventDefault();
+                              if (editingQueueText.trim()) {
+                                onEditQueued(item.id, editingQueueText.trim());
+                                setEditingQueueId(null);
+                              }
+                            } else if (e.key === "Escape") {
+                              setEditingQueueId(null);
+                            }
+                          }}
+                        />
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => {
                             if (editingQueueText.trim()) {
                               onEditQueued(item.id, editingQueueText.trim());
                               setEditingQueueId(null);
                             }
-                          } else if (e.key === "Escape") {
-                            setEditingQueueId(null);
-                          }
-                        }}
-                      />
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => {
-                          if (editingQueueText.trim()) {
-                            onEditQueued(item.id, editingQueueText.trim());
-                            setEditingQueueId(null);
-                          }
-                        }}
-                      >
-                        保存
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditingQueueId(null)}>
-                        取消
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <span className="queueText">
-                        <span className="queueIndex">{idx + 1}.</span>
-                        <span>{item.text}</span>
-                      </span>
-                      <div className="queueItemActions">
-                        {canSteer && isRunning && (
+                          }}
+                        >
+                          保存
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setEditingQueueId(null)}>
+                          取消
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className="queueText">
+                          <span className="queueIndex">{idx + 1}.</span>
+                          <span>{item.text}</span>
+                        </span>
+                        <div className="queueItemActions">
+                          {canSteer && isRunning && (
+                            <button
+                              type="button"
+                              className="queueMiniBtn"
+                              onClick={() => onSteerQueued(item.id)}
+                            >
+                              立即补充
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="queueMiniBtn"
-                            onClick={() => onSteerQueued(item.id)}
+                            aria-label={`上移第 ${idx + 1} 条排队消息`}
+                            disabled={idx === 0}
+                            onClick={() => onMoveQueued(item.id, "up")}
                           >
-                            立即补充
+                            <Icon name="chevron-up" size="xs" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="queueMiniBtn"
-                          aria-label={`上移第 ${idx + 1} 条排队消息`}
-                          disabled={idx === 0}
-                          onClick={() => onMoveQueued(item.id, "up")}
-                        >
-                          <Icon name="chevron-up" size="xs" />
-                        </button>
-                        <button
-                          type="button"
-                          className="queueMiniBtn"
-                          aria-label={`下移第 ${idx + 1} 条排队消息`}
-                          disabled={idx === queue.length - 1}
-                          onClick={() => onMoveQueued(item.id, "down")}
-                        >
-                          <Icon name="chevron-down" size="xs" />
-                        </button>
-                        <button
-                          type="button"
-                          className="queueMiniBtn"
-                          aria-label={`编辑第 ${idx + 1} 条排队消息`}
-                          onClick={() => {
-                            setEditingQueueId(item.id);
-                            setEditingQueueText(item.text);
-                          }}
-                        >
-                          <Icon name="pencil" size="xs" />
-                        </button>
-                        <button
-                          type="button"
-                          className="queueMiniBtn"
-                          aria-label={`删除第 ${idx + 1} 条排队消息`}
-                          onClick={() => onDeleteQueued(item.id)}
-                        >
-                          <Icon name="trash" size="xs" />
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+                          <button
+                            type="button"
+                            className="queueMiniBtn"
+                            aria-label={`下移第 ${idx + 1} 条排队消息`}
+                            disabled={idx === queue.length - 1}
+                            onClick={() => onMoveQueued(item.id, "down")}
+                          >
+                            <Icon name="chevron-down" size="xs" />
+                          </button>
+                          <button
+                            type="button"
+                            className="queueMiniBtn"
+                            aria-label={`编辑第 ${idx + 1} 条排队消息`}
+                            onClick={() => {
+                              setEditingQueueId(item.id);
+                              setEditingQueueText(item.text);
+                            }}
+                          >
+                            <Icon name="pencil" size="xs" />
+                          </button>
+                          <button
+                            type="button"
+                            className="queueMiniBtn"
+                            aria-label={`删除第 ${idx + 1} 条排队消息`}
+                            onClick={() => onDeleteQueued(item.id)}
+                          >
+                            <Icon name="trash" size="xs" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </AnimatedTray>
 
-        {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer */}
-        {showScrollToBottom && onScrollToBottom && (
+        {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
+        <AnimatedTray
+          visible={Boolean(showScrollToBottom && onScrollToBottom)}
+          className="dockHeaderTraySlot"
+        >
           <div className="composerHeaderTray" data-composer-header-tray="true">
             <button
               type="button"
@@ -931,7 +1024,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
               <Icon name="arrow-down" size="sm" />
             </button>
           </div>
-        )}
+        </AnimatedTray>
 
         {/* 3. Main Composer Capsule / Expanded Card */}
         <div

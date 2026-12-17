@@ -56,14 +56,17 @@ test("输入框：中文选词不误发、499/500/501 宽度阈值、附件增�
   // 501 & 500 stay compact (proving bare content height <= 24px), 499 expands,
   // and widening back to 500 while non-empty keeps expanded until cleared (Appendix A)!
   await input.fill("短句");
+  const scrollGutter = await page
+    .locator(".scroll")
+    .evaluate((el: HTMLElement) => Math.max(0, el.offsetWidth - el.clientWidth));
   for (const [boxW, expectedCompact] of [
     [501, "true"],
     [500, "true"],
     [499, "false"],
     [500, "false"],
   ] as const) {
-    // Nav is 268px when >= 628, composerRegion has 24px horizontal margin
-    await page.setViewportSize({ width: 268 + 24 + boxW, height: 800 });
+    // Nav is 268px when >= 628, composerDock has 24px horizontal padding + scrollGutter right offset
+    await page.setViewportSize({ width: 268 + 24 + scrollGutter + boxW, height: 800 });
     await expect(composer).toHaveAttribute("data-width-px", String(boxW));
     await expect(composer).toHaveAttribute("data-compact", expectedCompact);
   }
@@ -139,8 +142,11 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   await modelTrigger.click();
   const rootMenu = page.locator("[data-cascade-model-picker='true']");
   await expect(rootMenu).toBeVisible();
+  // Wait for 150ms scale-in animation to settle before measuring anchor position
+  await page.waitForTimeout(180);
   const rootBefore = await rootMenu.boundingBox();
   await page.getByRole("menuitem", { name: /^模型/ }).click();
+  await page.waitForTimeout(180);
   const rootAfter = await rootMenu.boundingBox();
   // Root panel must stay anchored above trigger and NEVER shift when submenu opens
   expect(Math.abs((rootAfter?.x ?? 0) - (rootBefore?.x ?? 0))).toBeLessThanOrEqual(1);
@@ -154,7 +160,20 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   await expect(modelTrigger).toContainText("Claude Opus 4.6");
 
   await modelTrigger.click();
-  await page.getByRole("menuitem", { name: /^思考深度/ }).click();
+  const effortTrigger = page.getByRole("menuitem", { name: /^思考深度/ });
+  await effortTrigger.click();
+  await page.waitForTimeout(180);
+  const effortTriggerBox = await effortTrigger.boundingBox();
+  const effortSubBox = await page.locator("[data-cascade-submenu='effort']").boundingBox();
+  // Submenu bottom aligns with its triggering row bottom (within panel padding tolerance)
+  expect(
+    Math.abs(
+      (effortSubBox?.y ?? 0) +
+        (effortSubBox?.height ?? 0) -
+        ((effortTriggerBox?.y ?? 0) + (effortTriggerBox?.height ?? 0) + 5),
+    ),
+  ).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: resolve(evidence, "浅色-思考深度次级菜单对齐.png") });
   await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
   await expect(modelTrigger).toContainText("高");
 
@@ -357,13 +376,24 @@ test("上滚阅读稳定不被拉底、79/80/81px 回到底部按钮边界与停
     }
   }
 
-  // Verify vertical order inside floating bottom dock: Approval card -> Scroll-to-bottom tray -> Composer
+  // Verify vertical order & horizontal 0px alignment with transcript content (scrollbar-compensated)
   const approvalBox = await page.locator("[data-pending-approval='current']").boundingBox();
   const scrollBtnBox = await button(page, "回到底部").boundingBox();
   const composerBox = await page.locator("[data-composer-box]").boundingBox();
-  expect(approvalBox && scrollBtnBox && composerBox).toBeTruthy();
+  const changeCardBox = await page.locator(".changeSummaryCard").first().boundingBox();
+  expect(approvalBox && scrollBtnBox && composerBox && changeCardBox).toBeTruthy();
   expect((approvalBox?.y ?? 0) < (scrollBtnBox?.y ?? 0)).toBe(true);
   expect((scrollBtnBox?.y ?? 0) < (composerBox?.y ?? 0)).toBe(true);
+  expect(Math.abs((changeCardBox?.x ?? 0) - (composerBox?.x ?? 0))).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(
+      (changeCardBox?.x ?? 0) +
+        (changeCardBox?.width ?? 0) -
+        ((composerBox?.x ?? 0) + (composerBox?.width ?? 0)),
+    ),
+  ).toBeLessThanOrEqual(1);
+  // Wait for 150ms tray enter animation to finish before capturing steady-state screenshot
+  await page.waitForTimeout(200);
   await page.screenshot({ path: resolve(evidence, "浅色-浮动底部区与渐变.png") });
 
   // While scrolled up (caughtUp="false"), insert images & new messages -> scrollTop must NOT jump to bottom!
@@ -469,6 +499,7 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   await composerRegion.screenshot({ path: resolve(evidence, "浅色-底部单行输入框.png") });
   await page.locator("[data-model-picker-trigger='true']").click();
   await page.getByRole("menuitem", { name: /^模型/ }).click();
+  await page.waitForTimeout(200);
   await page.screenshot({ path: resolve(evidence, "浅色-级联模型选择器.png") });
   await esc(page);
   await page.getByLabel("消息", { exact: true }).fill("第一行内容\n第二行多行展开样式");

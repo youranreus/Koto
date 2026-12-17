@@ -2392,25 +2392,38 @@ body {
   color: var(--koto-status-attention-text);
 }
 
-/* ---------- Floating Bottom Composer Dock (Grok Build Overlay + Canvas Gradient Fade) ---------- */
+/* ---------- Floating Bottom Composer Dock (Grok Build Overlay + Scrollbar-Aligned + Composer-Height Gradient) ---------- */
 .composerDock {
+  position: absolute;
+  left: 0;
+  right: var(--scroll-gutter-right, 0px);
+  bottom: 0;
+  z-index: 4;
+  pointer-events: none;
+  padding: 0 12px 12px;
+}
+/* Gradient radiates ONLY from bottom edge up to just above the composer (leaves approval card & header tray backdrop clear) */
+.composerDock::before {
+  content: "";
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 4;
+  height: 108px;
   pointer-events: none;
-  padding: 34px 12px 12px;
+  z-index: 0;
   background: linear-gradient(
     to top,
     var(--koto-bg-canvas) 0%,
-    var(--koto-bg-canvas) 48%,
-    color-mix(in srgb, var(--koto-bg-canvas) 84%, transparent) 74%,
+    var(--koto-bg-canvas) 36%,
+    color-mix(in srgb, var(--koto-bg-canvas) 76%, transparent) 68%,
     transparent 100%
   );
 }
 
 .composerRegion {
+  position: relative;
+  z-index: 1;
   width: min(764px, 100%);
   margin: 0 auto;
   display: flex;
@@ -2425,6 +2438,41 @@ body {
 .composerRegion .composer,
 .composerRegion .composerFooter {
   pointer-events: auto;
+}
+
+/* Grok Build PromptInputHeaderTray enter/exit animation (opacity + scale(0.95) + height collapse) */
+.animatedTray {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(6px) scale(0.95);
+  transform-origin: bottom;
+  will-change: opacity, transform;
+  transition:
+    grid-template-rows var(--koto-motion-panel) var(--koto-ease-out),
+    opacity var(--koto-motion-normal) var(--koto-ease-sharp),
+    transform var(--koto-motion-normal) var(--koto-ease-sharp);
+}
+.animatedTray[data-tray-phase="open"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.animatedTray[data-tray-phase="exiting"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(6px) scale(0.95);
+  pointer-events: none;
+}
+.animatedTrayInner {
+  overflow: hidden;
+  min-height: 0;
+}
+.animatedTray[data-tray-phase="open"] .animatedTrayInner {
+  overflow: visible;
+}
+.dockHeaderTraySlot {
+  transform-origin: left bottom;
 }
 
 .approvalCard {
@@ -2791,6 +2839,17 @@ body {
   font-weight: 400;
 }
 
+@keyframes koto-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .cascadePanel {
   background: var(--koto-bg-elevated);
   border: 1px solid var(--koto-border-secondary);
@@ -2802,6 +2861,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transform-origin: bottom right;
+  animation: koto-panel-enter var(--koto-motion-normal) var(--koto-ease-sharp) both;
 }
 .cascadePanel.rootPanel {
   position: absolute;
@@ -2810,16 +2871,22 @@ body {
   z-index: 30;
   min-width: 224px;
 }
+.cascadeRowAnchor {
+  position: relative;
+}
+/* Submenu aligns directly with its triggering row (bottom edge matches row bottom minus 5px panel pad) */
 .cascadePanel.subPanel {
   position: absolute;
-  bottom: 0;
+  bottom: -5px;
   z-index: 31;
 }
 .cascadePanel.rootPanel.subLeft .cascadePanel.subPanel {
-  right: calc(100% + 6px);
+  right: calc(100% + 11px);
+  transform-origin: bottom right;
 }
 .cascadePanel.rootPanel.subRight .cascadePanel.subPanel {
-  left: calc(100% + 6px);
+  left: calc(100% + 11px);
+  transform-origin: bottom left;
 }
 .cascadePanel.effortSubPanel {
   min-width: 132px;

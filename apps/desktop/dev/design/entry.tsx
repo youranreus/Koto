@@ -1157,6 +1157,24 @@ function Desktop({ reset }: { reset: () => void }) {
     }
   }, [contentFingerprint, w.pending]);
 
+  // Sync exact scrollbar gutter width on .scroll into parent .chat so floating composer aligns 0.0px with .lane
+  useLayoutEffect(() => {
+    void [active, prefs.scrollbar, opened, width];
+    const el = scrollRef.current;
+    if (!el) return;
+    const syncGutter = () => {
+      const chatEl = el.closest<HTMLElement>(".chat");
+      if (!chatEl) return;
+      const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
+      chatEl.style.setProperty("--scroll-gutter-right", `${gutter}px`);
+    };
+    syncGutter();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncGutter);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active, prefs.scrollbar, opened, width]);
+
   useEffect(() => {
     function resize() {
       measure(window.innerWidth);
