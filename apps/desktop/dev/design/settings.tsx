@@ -30,7 +30,7 @@ const defaults = {
   unifiedLineHeight: 24,
   codeSize: 12,
   terminal: 13,
-  agent: 13,
+  agent: 15,
   auto: true,
   font: "系统默认",
 };

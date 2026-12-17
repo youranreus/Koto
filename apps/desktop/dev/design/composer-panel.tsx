@@ -38,31 +38,30 @@ export interface ModelCatalogEntry {
   name: string;
   meta: string;
   contextLabel: string;
-  group: "auto" | "codex" | "claude";
+  harness: "Codex" | "Claude Code";
 }
 
 export const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
-  { id: "Auto", name: "Auto", meta: "均衡", contextLabel: "Auto", group: "auto" },
   {
     id: "GPT-5.3 Codex",
     name: "GPT-5.3 Codex",
     meta: "256K",
     contextLabel: "256K",
-    group: "codex",
+    harness: "Codex",
   },
   {
     id: "Claude Sonnet 4.6",
     name: "Claude Sonnet 4.6",
     meta: "200K",
     contextLabel: "200K",
-    group: "claude",
+    harness: "Claude Code",
   },
   {
     id: "Claude Opus 4.6",
     name: "Claude Opus 4.6",
     meta: "200K",
     contextLabel: "200K",
-    group: "claude",
+    harness: "Claude Code",
   },
 ] as const;
 
@@ -202,13 +201,13 @@ function CascadingModelPicker({
     return MODEL_CATALOG.filter(
       (m) =>
         m.name.toLowerCase().includes(normalizedQuery) ||
+        m.harness.toLowerCase().includes(normalizedQuery) ||
         m.meta.toLowerCase().includes(normalizedQuery),
     );
   }, [normalizedQuery]);
 
-  const autoModels = filteredModels.filter((m) => m.group === "auto");
-  const codexModels = filteredModels.filter((m) => m.group === "codex");
-  const claudeModels = filteredModels.filter((m) => m.group === "claude");
+  const codexModels = filteredModels.filter((m) => m.harness === "Codex");
+  const claudeModels = filteredModels.filter((m) => m.harness === "Claude Code");
 
   return (
     <div ref={rootRef} className="modelPickerAnchor">
@@ -240,44 +239,44 @@ function CascadingModelPicker({
 
       {open && (
         <div
-          className={`cascadePickerWrap ${flipLeft ? "flipLeft" : ""}`}
+          className={`cascadePanel rootPanel ${flipLeft ? "subLeft" : "subRight"}`}
+          role="menu"
+          aria-label="模型与思考深度设置"
           data-cascade-model-picker="true"
         >
-          <div className="cascadePanel rootPanel" role="menu" aria-label="模型与思考深度设置">
-            <button
-              type="button"
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={submenu === "effort"}
-              className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
-              onMouseEnter={() => setSubmenu("effort")}
-              onClick={() => setSubmenu("effort")}
-            >
-              <span className="cascadeRowLabel">思考深度</span>
-              <span className="cascadeRowValue">
-                <span>{effort}</span>
-                <Icon name="chevron-right" size="xs" />
-              </span>
-            </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={submenu === "effort"}
+            className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
+            onMouseEnter={() => setSubmenu("effort")}
+            onClick={() => setSubmenu("effort")}
+          >
+            <span className="cascadeRowLabel">思考深度</span>
+            <span className="cascadeRowValue">
+              <span>{effort}</span>
+              <Icon name="chevron-right" size="xs" />
+            </span>
+          </button>
 
-            <hr className="cascadeDivider" />
+          <hr className="cascadeDivider" />
 
-            <button
-              type="button"
-              role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={submenu === "model"}
-              className={`cascadeRow ${submenu === "model" ? "active" : ""}`}
-              onMouseEnter={() => setSubmenu("model")}
-              onClick={() => setSubmenu("model")}
-            >
-              <span className="cascadeRowLabel">模型</span>
-              <span className="cascadeRowValue">
-                <span>{model}</span>
-                <Icon name="chevron-right" size="xs" />
-              </span>
-            </button>
-          </div>
+          <button
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={submenu === "model"}
+            className={`cascadeRow ${submenu === "model" ? "active" : ""}`}
+            onMouseEnter={() => setSubmenu("model")}
+            onClick={() => setSubmenu("model")}
+          >
+            <span className="cascadeRowLabel">模型</span>
+            <span className="cascadeRowValue">
+              <span>{model}</span>
+              <Icon name="chevron-right" size="xs" />
+            </span>
+          </button>
 
           {submenu === "effort" && (
             <div className="cascadePanel subPanel effortSubPanel" role="menu" aria-label="思考深度">
@@ -316,32 +315,13 @@ function CascadingModelPicker({
               </div>
 
               <div className="cascadeModelList koto-scroll-area">
-                {autoModels.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={opt.id === model}
-                    className="cascadeRow"
-                    onClick={() => {
-                      onChangeModel(opt.id);
-                      setOpen(false);
-                    }}
-                  >
-                    <span className="cascadeModelName">
-                      <span>{opt.name}</span>
-                      <span className="cascadeModelTier">{opt.meta}</span>
-                    </span>
-                    {opt.id === model && <Icon name="check" size="xs" />}
-                  </button>
-                ))}
-
                 {codexModels.length > 0 && (
                   <>
-                    <hr className="cascadeDivider" />
                     <div className="cascadeGroupHeader">
-                      <span>Codex 模型</span>
-                      <span>已使用 23%</span>
+                      <span className="cascadeHarnessTitle">
+                        <img src={codexIcon} alt="" className="codexMark" width="13" height="13" />
+                        <span>Codex</span>
+                      </span>
                     </div>
                     {codexModels.map((opt) => (
                       <button
@@ -369,10 +349,12 @@ function CascadingModelPicker({
 
                 {claudeModels.length > 0 && (
                   <>
-                    <hr className="cascadeDivider" />
+                    {codexModels.length > 0 && <hr className="cascadeDivider" />}
                     <div className="cascadeGroupHeader">
-                      <span>Claude 模型</span>
-                      <span>已使用 18%</span>
+                      <span className="cascadeHarnessTitle">
+                        <img src={claudeIcon} alt="" width="13" height="13" />
+                        <span>Claude Code</span>
+                      </span>
                     </div>
                     {claudeModels.map((opt) => (
                       <button
@@ -455,8 +437,27 @@ export function ComposerPanel(props: ComposerPanelProps) {
     onRespondApproval,
   } = props;
 
+  const dockRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLSpanElement>(null);
+
+  // Sync floating dock height into parent .chat CSS variable so .lane bottom padding matches dynamically
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const syncDock = () => {
+      const chatEl = dock.closest<HTMLElement>(".chat");
+      if (chatEl) {
+        const h = Math.ceil(dock.getBoundingClientRect().height);
+        chatEl.style.setProperty("--composer-dock-height", `${h}px`);
+      }
+    };
+    syncDock();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncDock);
+    ro.observe(dock);
+    return () => ro.disconnect();
+  }, []);
   const composingRef = useRef(false);
   const restoringSelectionRef = useRef(false);
   const [boxWidth, setBoxWidth] = useState(0);
@@ -779,362 +780,364 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const ringDash = ringCirc * (1 - usageSummary.percent / 100);
 
   return (
-    <div className="composerRegion">
-      {/* Header tray docked directly above composer (Grok Build PromptInputHeaderTray) */}
-      {showScrollToBottom && onScrollToBottom && (
-        <div className="composerHeaderTray" data-composer-header-tray="true">
-          <button
-            type="button"
-            className="scrollToBottomBtn"
-            aria-label="回到底部"
-            title="回到底部"
-            onClick={onScrollToBottom}
-          >
-            <Icon name="arrow-down" size="sm" />
-          </button>
-        </div>
-      )}
-
-      {/* Pending approval card surfaced near composer — NEVER folded */}
-      {pendingApproval && (
-        <section className="approvalCard" aria-label="待确认请求" data-pending-approval="current">
-          <div className="approvalCardHead">
-            <span className="approvalBadge">
-              <Icon name="shield-alert" size="sm" />
-              <strong>{pendingApproval.approvalTitle ?? pendingApproval.label}</strong>
-            </span>
-            {queuedApprovalsBehind > 0 && (
-              <small className="approvalQueueCount">还有 {queuedApprovalsBehind} 项待确认</small>
+    <div ref={dockRef} className="composerDock" data-composer-dock="true">
+      <div className="composerRegion">
+        {/* 1. Pending approval card surfaced ABOVE the header tray & composer — NEVER folded */}
+        {pendingApproval && (
+          <section className="approvalCard" aria-label="待确认请求" data-pending-approval="current">
+            <div className="approvalCardHead">
+              <span className="approvalBadge">
+                <Icon name="shield-alert" size="sm" />
+                <strong>{pendingApproval.approvalTitle ?? pendingApproval.label}</strong>
+              </span>
+              {queuedApprovalsBehind > 0 && (
+                <small className="approvalQueueCount">还有 {queuedApprovalsBehind} 项待确认</small>
+              )}
+            </div>
+            {pendingApproval.approvalDetail && (
+              <p className="approvalDetail">{pendingApproval.approvalDetail}</p>
             )}
-          </div>
-          {pendingApproval.approvalDetail && (
-            <p className="approvalDetail">{pendingApproval.approvalDetail}</p>
-          )}
-          <div className="approvalActions">
-            <Button size="sm" variant="primary" onClick={() => onRespondApproval("once")}>
-              仅允许这次
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => onRespondApproval("session")}>
-              本会话允许
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => onRespondApproval("reject")}>
-              拒绝
-            </Button>
-          </div>
-        </section>
-      )}
+            <div className="approvalActions">
+              <Button size="sm" variant="primary" onClick={() => onRespondApproval("once")}>
+                仅允许这次
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => onRespondApproval("session")}>
+                本会话允许
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => onRespondApproval("reject")}>
+                拒绝
+              </Button>
+            </div>
+          </section>
+        )}
 
-      {/* Queued follow-up messages tray */}
-      {queue.length > 0 && (
-        <section className="queueTray" aria-label="排队消息" data-queue-tray="true">
-          <div className="queueTrayHead">
-            <span>排队消息（{queue.length}）</span>
-            <small>当前轮结束后按顺序发送</small>
-          </div>
-          <ul className="queueList">
-            {queue.map((item, idx) => (
-              <li key={item.id} className="queueItem" data-queue-item={item.id}>
-                {editingQueueId === item.id ? (
-                  <div className="queueEditRow">
-                    <input
-                      type="text"
-                      aria-label="编辑排队消息"
-                      value={editingQueueText}
-                      onChange={(e) => setEditingQueueText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
+        {/* Queued follow-up messages tray */}
+        {queue.length > 0 && (
+          <section className="queueTray" aria-label="排队消息" data-queue-tray="true">
+            <div className="queueTrayHead">
+              <span>排队消息（{queue.length}）</span>
+              <small>当前轮结束后按顺序发送</small>
+            </div>
+            <ul className="queueList">
+              {queue.map((item, idx) => (
+                <li key={item.id} className="queueItem" data-queue-item={item.id}>
+                  {editingQueueId === item.id ? (
+                    <div className="queueEditRow">
+                      <input
+                        type="text"
+                        aria-label="编辑排队消息"
+                        value={editingQueueText}
+                        onChange={(e) => setEditingQueueText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            if (editingQueueText.trim()) {
+                              onEditQueued(item.id, editingQueueText.trim());
+                              setEditingQueueId(null);
+                            }
+                          } else if (e.key === "Escape") {
+                            setEditingQueueId(null);
+                          }
+                        }}
+                      />
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
                           if (editingQueueText.trim()) {
                             onEditQueued(item.id, editingQueueText.trim());
                             setEditingQueueId(null);
                           }
-                        } else if (e.key === "Escape") {
-                          setEditingQueueId(null);
-                        }
-                      }}
-                    />
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        if (editingQueueText.trim()) {
-                          onEditQueued(item.id, editingQueueText.trim());
-                          setEditingQueueId(null);
-                        }
-                      }}
-                    >
-                      保存
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditingQueueId(null)}>
-                      取消
-                    </Button>
-                  </div>
-                ) : (
-                  <>
-                    <span className="queueText">
-                      <span className="queueIndex">{idx + 1}.</span>
-                      <span>{item.text}</span>
-                    </span>
-                    <div className="queueItemActions">
-                      {canSteer && isRunning && (
+                        }}
+                      >
+                        保存
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditingQueueId(null)}>
+                        取消
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="queueText">
+                        <span className="queueIndex">{idx + 1}.</span>
+                        <span>{item.text}</span>
+                      </span>
+                      <div className="queueItemActions">
+                        {canSteer && isRunning && (
+                          <button
+                            type="button"
+                            className="queueMiniBtn"
+                            onClick={() => onSteerQueued(item.id)}
+                          >
+                            立即补充
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="queueMiniBtn"
-                          onClick={() => onSteerQueued(item.id)}
+                          aria-label={`上移第 ${idx + 1} 条排队消息`}
+                          disabled={idx === 0}
+                          onClick={() => onMoveQueued(item.id, "up")}
                         >
-                          立即补充
+                          <Icon name="chevron-up" size="xs" />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        className="queueMiniBtn"
-                        aria-label={`上移第 ${idx + 1} 条排队消息`}
-                        disabled={idx === 0}
-                        onClick={() => onMoveQueued(item.id, "up")}
-                      >
-                        <Icon name="chevron-up" size="xs" />
-                      </button>
-                      <button
-                        type="button"
-                        className="queueMiniBtn"
-                        aria-label={`下移第 ${idx + 1} 条排队消息`}
-                        disabled={idx === queue.length - 1}
-                        onClick={() => onMoveQueued(item.id, "down")}
-                      >
-                        <Icon name="chevron-down" size="xs" />
-                      </button>
-                      <button
-                        type="button"
-                        className="queueMiniBtn"
-                        aria-label={`编辑第 ${idx + 1} 条排队消息`}
-                        onClick={() => {
-                          setEditingQueueId(item.id);
-                          setEditingQueueText(item.text);
-                        }}
-                      >
-                        <Icon name="pencil" size="xs" />
-                      </button>
-                      <button
-                        type="button"
-                        className="queueMiniBtn"
-                        aria-label={`删除第 ${idx + 1} 条排队消息`}
-                        onClick={() => onDeleteQueued(item.id)}
-                      >
-                        <Icon name="trash" size="xs" />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {/* Main Composer Capsule / Expanded Card */}
-      <div
-        ref={boxRef}
-        className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
-        data-composer-box="true"
-        data-compact={isCompact ? "true" : "false"}
-        data-width-px={boxWidth}
-      >
-        {/* Inline @file / $skill completion popup */}
-        {mentionTrigger && mentionCandidates.length > 0 && (
-          <div className="composerMentionMenu" role="listbox" aria-label="插入引用">
-            {mentionCandidates.map((cand) => (
-              <button
-                key={cand.value}
-                type="button"
-                role="option"
-                aria-selected="false"
-                className="composerMentionOption"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  applyMentionCandidate(cand.value);
-                }}
-              >
-                <span className="mentionInlineIcon">
-                  {cand.kind === "skill" ? (
-                    <Icon name="zap" size="sm" />
-                  ) : (
-                    <FileIcon path={cand.label.replace(/:\d+(?:-\d+)?$/, "")} />
+                        <button
+                          type="button"
+                          className="queueMiniBtn"
+                          aria-label={`下移第 ${idx + 1} 条排队消息`}
+                          disabled={idx === queue.length - 1}
+                          onClick={() => onMoveQueued(item.id, "down")}
+                        >
+                          <Icon name="chevron-down" size="xs" />
+                        </button>
+                        <button
+                          type="button"
+                          className="queueMiniBtn"
+                          aria-label={`编辑第 ${idx + 1} 条排队消息`}
+                          onClick={() => {
+                            setEditingQueueId(item.id);
+                            setEditingQueueText(item.text);
+                          }}
+                        >
+                          <Icon name="pencil" size="xs" />
+                        </button>
+                        <button
+                          type="button"
+                          className="queueMiniBtn"
+                          aria-label={`删除第 ${idx + 1} 条排队消息`}
+                          onClick={() => onDeleteQueued(item.id)}
+                        >
+                          <Icon name="trash" size="xs" />
+                        </button>
+                      </div>
+                    </>
                   )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer */}
+        {showScrollToBottom && onScrollToBottom && (
+          <div className="composerHeaderTray" data-composer-header-tray="true">
+            <button
+              type="button"
+              className="scrollToBottomBtn"
+              aria-label="回到底部"
+              title="回到底部"
+              onClick={onScrollToBottom}
+            >
+              <Icon name="arrow-down" size="sm" />
+            </button>
+          </div>
+        )}
+
+        {/* 3. Main Composer Capsule / Expanded Card */}
+        <div
+          ref={boxRef}
+          className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
+          data-composer-box="true"
+          data-compact={isCompact ? "true" : "false"}
+          data-width-px={boxWidth}
+        >
+          {/* Inline @file / $skill completion popup */}
+          {mentionTrigger && mentionCandidates.length > 0 && (
+            <div className="composerMentionMenu" role="listbox" aria-label="插入引用">
+              {mentionCandidates.map((cand) => (
+                <button
+                  key={cand.value}
+                  type="button"
+                  role="option"
+                  aria-selected="false"
+                  className="composerMentionOption"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyMentionCandidate(cand.value);
+                  }}
+                >
+                  <span className="mentionInlineIcon">
+                    {cand.kind === "skill" ? (
+                      <Icon name="zap" size="sm" />
+                    ) : (
+                      <FileIcon path={cand.label.replace(/:\d+(?:-\d+)?$/, "")} />
+                    )}
+                  </span>
+                  <span className="composerMentionLabel">{cand.label}</span>
+                  <span className="composerMentionDetail">{cand.detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Uploaded file / image attachments */}
+          {attachments.length > 0 && (
+            <div className="composerAttachments" data-composer-attachments="true">
+              {attachments.map((att) => (
+                <button
+                  type="button"
+                  key={att.id}
+                  className="composerAttachPill"
+                  aria-label={`移除附件 ${att.name}`}
+                  onClick={() => onRemoveAttachment(att.id)}
+                >
+                  {att.kind === "image" ? (
+                    <Icon name="image" size="xs" />
+                  ) : (
+                    <FileIcon path={att.name} />
+                  )}
+                  <span>{att.name}</span>
+                  <Icon name="x" size="xs" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Hidden mirror span to measure horizontal text width accurately */}
+          <span ref={mirrorRef} className="composerMeasureMirror" aria-hidden="true">
+            {draft || " "}
+          </span>
+
+          {/* Single persistent textarea node across compact & expanded layouts (preserves IME, focus & selection) */}
+          <div className={isCompact ? "composerCompactRow" : "composerExpandedStack"}>
+            <div className="composerEditorLine">
+              {references.length > 0 && (
+                <span className="composerInlineMentions" data-composer-mentions="true">
+                  {references.map((refStr) => {
+                    const isSkill = refStr.startsWith("skill:");
+                    const display = isSkill ? refStr.slice(6) : refStr;
+                    const path = display.replace(/:\d+(?:-\d+)?$/, "");
+                    return (
+                      <button
+                        type="button"
+                        key={`ref:${refStr}`}
+                        className="inlineMentionTag composerMentionTag"
+                        data-mention-kind={isSkill ? "skill" : "file"}
+                        aria-label={`移除引用 ${display}`}
+                        title={`点击移除 ${display}`}
+                        onClick={() => onRemoveReference(refStr)}
+                      >
+                        {isSkill ? <Icon name="zap" size="sm" /> : <FileIcon path={path} />}
+                        <span>{display}</span>
+                        <span className="mentionRemoveIcon" aria-hidden="true">
+                          <Icon name="x" size="xs" />
+                        </span>
+                      </button>
+                    );
+                  })}
                 </span>
-                <span className="composerMentionLabel">{cand.label}</span>
-                <span className="composerMentionDetail">{cand.detail}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Uploaded file / image attachments */}
-        {attachments.length > 0 && (
-          <div className="composerAttachments" data-composer-attachments="true">
-            {attachments.map((att) => (
-              <button
-                type="button"
-                key={att.id}
-                className="composerAttachPill"
-                aria-label={`移除附件 ${att.name}`}
-                onClick={() => onRemoveAttachment(att.id)}
-              >
-                {att.kind === "image" ? (
-                  <Icon name="image" size="xs" />
-                ) : (
-                  <FileIcon path={att.name} />
-                )}
-                <span>{att.name}</span>
-                <Icon name="x" size="xs" />
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Hidden mirror span to measure horizontal text width accurately */}
-        <span ref={mirrorRef} className="composerMeasureMirror" aria-hidden="true">
-          {draft || " "}
-        </span>
-
-        {/* Single persistent textarea node across compact & expanded layouts (preserves IME, focus & selection) */}
-        <div className={isCompact ? "composerCompactRow" : "composerExpandedStack"}>
-          <div className="composerEditorLine">
-            {references.length > 0 && (
-              <span className="composerInlineMentions" data-composer-mentions="true">
-                {references.map((refStr) => {
-                  const isSkill = refStr.startsWith("skill:");
-                  const display = isSkill ? refStr.slice(6) : refStr;
-                  const path = display.replace(/:\d+(?:-\d+)?$/, "");
-                  return (
-                    <button
-                      type="button"
-                      key={`ref:${refStr}`}
-                      className="inlineMentionTag composerMentionTag"
-                      data-mention-kind={isSkill ? "skill" : "file"}
-                      aria-label={`移除引用 ${display}`}
-                      title={`点击移除 ${display}`}
-                      onClick={() => onRemoveReference(refStr)}
-                    >
-                      {isSkill ? <Icon name="zap" size="sm" /> : <FileIcon path={path} />}
-                      <span>{display}</span>
-                      <span className="mentionRemoveIcon" aria-hidden="true">
-                        <Icon name="x" size="xs" />
-                      </span>
-                    </button>
-                  );
-                })}
-              </span>
-            )}
-            <textarea
-              ref={draftRef}
-              rows={isCompact ? 1 : 2}
-              className={isCompact ? "composerInput" : "composerInput expanded"}
-              aria-label="消息"
-              placeholder={
-                sessionKind === "coding" ? "描述要修改的内容" : `给${assistantName}发消息`
-              }
-              value={draft}
-              onCompositionStart={() => {
-                composingRef.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                composingRef.current = false;
-                const el = e.currentTarget;
-                onChangeDraft(el.value, el.selectionStart, el.selectionEnd);
-              }}
-              onChange={(e) => {
-                const el = e.currentTarget;
-                onChangeDraft(el.value, el.selectionStart, el.selectionEnd);
-              }}
-              onSelect={(e) => {
-                if (restoringSelectionRef.current) return;
-                const el = e.currentTarget;
-                onChangeSelection(el.selectionStart, el.selectionEnd);
-              }}
-              onKeyDown={handleKeyDown}
-            />
-          </div>
-          <div className={isCompact ? "composerInlineTools" : "composerToolbar"}>
-            <div className="composerToolbarLeft">{plusMenu}</div>
-            <div className="composerToolbarRight">
-              {modelControls}
-              {primaryActions}
+              )}
+              <textarea
+                ref={draftRef}
+                rows={isCompact ? 1 : 2}
+                className={isCompact ? "composerInput" : "composerInput expanded"}
+                aria-label="消息"
+                placeholder={
+                  sessionKind === "coding" ? "描述要修改的内容" : `给${assistantName}发消息`
+                }
+                value={draft}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  composingRef.current = false;
+                  const el = e.currentTarget;
+                  onChangeDraft(el.value, el.selectionStart, el.selectionEnd);
+                }}
+                onChange={(e) => {
+                  const el = e.currentTarget;
+                  onChangeDraft(el.value, el.selectionStart, el.selectionEnd);
+                }}
+                onSelect={(e) => {
+                  if (restoringSelectionRef.current) return;
+                  const el = e.currentTarget;
+                  onChangeSelection(el.selectionStart, el.selectionEnd);
+                }}
+                onKeyDown={handleKeyDown}
+              />
+            </div>
+            <div className={isCompact ? "composerInlineTools" : "composerToolbar"}>
+              <div className="composerToolbarLeft">{plusMenu}</div>
+              <div className="composerToolbarRight">
+                {modelControls}
+                {primaryActions}
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
-      <div className="composerFooter" data-composer-footer="true">
-        <div className="composerEnvMeta">
-          {sessionKind === "coding" && branch && (
-            <span className="envTag">
-              <Icon name="git-branch" size="xs" />
-              <span>{branch}</span>
-            </span>
-          )}
-          <span className="envTag">
-            <Icon name="laptop" size="xs" />
-            <span>{device}</span>
-          </span>
-        </div>
-
-        <div className="composerUsageArea">
-          {usageSummary.showRing ? (
-            <Popover.Root>
-              <Popover.Trigger asChild>
-                <button
-                  type="button"
-                  className="usageRingTrigger"
-                  aria-label={`上下文用量 ${usageSummary.percent}%`}
-                  title={`上下文用量 ${usageSummary.percent}%`}
-                  data-usage-ring="true"
-                  data-usage-percent={usageSummary.percent}
-                >
-                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                    <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
-                    <circle
-                      cx="8"
-                      cy="8"
-                      r={ringRadius}
-                      className="usageRingFill"
-                      strokeDasharray={ringCirc}
-                      strokeDashoffset={ringDash}
-                    />
-                  </svg>
-                </button>
-              </Popover.Trigger>
-              <Popover.Content align="end" side="top">
-                <div className="usagePopover">
-                  <strong>上下文占用（只读）</strong>
-                  <p className="usageSummaryLine">
-                    {usageSummary.totalTokens.toLocaleString()} /{" "}
-                    {usageSummary.capacityTokens.toLocaleString()}（{usageSummary.percent}%）
-                  </p>
-                  <ul className="usageBreakdown">
-                    {usageSummary.categories.map((cat) => (
-                      <li key={cat.id}>
-                        <span>{cat.label}</span>
-                        <span>{cat.tokens.toLocaleString()}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  {usage.cumulativeTokens !== undefined && (
-                    <div className="usageCumulative">
-                      <span>本次会话累计用量</span>
-                      <span>{usage.cumulativeTokens.toLocaleString()}</span>
-                    </div>
-                  )}
-                </div>
-              </Popover.Content>
-            </Popover.Root>
-          ) : (
-            usage.cumulativeTokens !== undefined && (
-              <span className="usageTextOnly" data-usage-ring="false">
-                累计用量 {usage.cumulativeTokens.toLocaleString()}
+        {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
+        <div className="composerFooter" data-composer-footer="true">
+          <div className="composerEnvMeta">
+            {sessionKind === "coding" && branch && (
+              <span className="envTag">
+                <Icon name="git-branch" size="xs" />
+                <span>{branch}</span>
               </span>
-            )
-          )}
+            )}
+            <span className="envTag">
+              <Icon name="laptop" size="xs" />
+              <span>{device}</span>
+            </span>
+          </div>
+
+          <div className="composerUsageArea">
+            {usageSummary.showRing ? (
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="usageRingTrigger"
+                    aria-label={`上下文用量 ${usageSummary.percent}%`}
+                    title={`上下文用量 ${usageSummary.percent}%`}
+                    data-usage-ring="true"
+                    data-usage-percent={usageSummary.percent}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                      <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r={ringRadius}
+                        className="usageRingFill"
+                        strokeDasharray={ringCirc}
+                        strokeDashoffset={ringDash}
+                      />
+                    </svg>
+                  </button>
+                </Popover.Trigger>
+                <Popover.Content align="end" side="top">
+                  <div className="usagePopover">
+                    <strong>上下文占用（只读）</strong>
+                    <p className="usageSummaryLine">
+                      {usageSummary.totalTokens.toLocaleString()} /{" "}
+                      {usageSummary.capacityTokens.toLocaleString()}（{usageSummary.percent}%）
+                    </p>
+                    <ul className="usageBreakdown">
+                      {usageSummary.categories.map((cat) => (
+                        <li key={cat.id}>
+                          <span>{cat.label}</span>
+                          <span>{cat.tokens.toLocaleString()}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {usage.cumulativeTokens !== undefined && (
+                      <div className="usageCumulative">
+                        <span>本次会话累计用量</span>
+                        <span>{usage.cumulativeTokens.toLocaleString()}</span>
+                      </div>
+                    )}
+                  </div>
+                </Popover.Content>
+              </Popover.Root>
+            ) : (
+              usage.cumulativeTokens !== undefined && (
+                <span className="usageTextOnly" data-usage-ring="false">
+                  累计用量 {usage.cumulativeTokens.toLocaleString()}
+                </span>
+              )
+            )}
+          </div>
         </div>
       </div>
     </div>

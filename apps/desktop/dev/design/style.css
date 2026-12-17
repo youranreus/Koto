@@ -162,6 +162,10 @@ nav {
   font-size: 1.2em;
   color: var(--koto-text-primary);
 }
+.scroll {
+  position: relative;
+  z-index: 1;
+}
 .history,
 .scroll,
 .settings section,
@@ -253,6 +257,7 @@ aside .divider {
 .chat {
   position: relative;
   flex: 1;
+  overflow: hidden;
 }
 header {
   justify-content: space-between;
@@ -273,7 +278,7 @@ header {
 .lane {
   margin: auto;
   width: 100%;
-  padding: 24px 8px 36px;
+  padding: 24px 8px calc(var(--composer-dock-height, 148px) + 20px);
 }
 .message,
 textarea {
@@ -384,7 +389,8 @@ textarea:focus-visible,
   width: 34px;
   height: 34px;
 }
-:root[data-theme="dark"] img[alt="Codex"] {
+:root[data-theme="dark"] img[alt="Codex"],
+:root[data-theme="dark"] img.codexMark {
   filter: invert(1);
 }
 :root[data-theme="dark"] {
@@ -665,7 +671,7 @@ body {
 
 .chatBar {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   flex: none;
   pointer-events: none;
   background: linear-gradient(var(--koto-bg-canvas), transparent);
@@ -992,9 +998,62 @@ body {
 }
 
 .userTimestamp {
-  font-size: max(12px, 0.88em);
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
   color: var(--koto-text-tertiary);
   padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.timestampTooltipAnchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.timestampTooltipCard {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 25;
+  min-width: max-content;
+  padding: 8px 12px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
+  box-shadow:
+    0 6px 20px var(--koto-elevation-popover-ambient),
+    0 1px 4px var(--koto-elevation-popover-key);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition:
+    opacity var(--koto-motion-fast) ease-out,
+    transform var(--koto-motion-fast) ease-out;
+}
+.userMessageWrap .timestampTooltipCard {
+  left: auto;
+  right: 0;
+}
+.timestampTooltipAnchor:hover .timestampTooltipCard,
+.timestampTooltipAnchor:focus-within .timestampTooltipCard {
+  opacity: 1;
+  transform: translateY(0);
+}
+.timestampTooltipDate {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--koto-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.timestampTooltipWork {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--koto-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1594,10 +1653,11 @@ body {
   gap: var(--koto-ade-footer-timestamp-gap, 8px);
 }
 .turnFooterTime {
-  font-size: var(--koto-msg-font-size);
-  line-height: 1;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
   color: var(--koto-text-tertiary);
   font-variant-numeric: tabular-nums;
+  cursor: default;
   opacity: 0;
   transition: opacity var(--koto-motion-fast) ease-out;
 }
@@ -1791,7 +1851,8 @@ body {
   border-radius: var(--koto-radius-base);
   color: var(--koto-icon-secondary);
 }
-.codePillIconBtn:hover {
+.codePillIconBtn:hover,
+.codePillIconBtn[aria-expanded="true"] {
   color: var(--koto-icon-primary);
   background: var(--koto-fill-hover);
 }
@@ -1803,36 +1864,55 @@ body {
   padding: 0 8px;
   border-radius: var(--koto-radius-base);
   font-size: 12px;
-  font-weight: 500;
-  color: var(--koto-accent-text);
-  background: var(--koto-accent-tint);
+  font-weight: 450;
+  color: var(--koto-icon-secondary);
+  background: transparent;
 }
 .codePillPreviewBtn:hover {
-  background: var(--koto-accent-link-hover);
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
 }
 
+[data-side].codeSettingsPopoverContent {
+  padding: 4px;
+  border-radius: var(--koto-radius-lg);
+  min-width: 176px;
+}
 .codeSettingsPopover {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-width: 172px;
-  padding: 2px 0;
+  gap: 2px;
+  min-width: 168px;
 }
 .codeSettingRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 28px;
-  gap: 20px;
-  padding: 2px 2px;
-  font-size: 13.5px;
+  min-height: 30px;
+  gap: 16px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-base);
+  font-size: 13px;
   color: var(--koto-text-primary);
+  transition: background var(--koto-motion-fast) ease-out;
+}
+.codeSettingRow:hover {
+  background: var(--koto-fill-hover);
 }
 .codeSettingRow label {
   min-height: 0;
   padding: 0;
   cursor: pointer;
   flex: 1;
+}
+.codeSettingRow button.codeSettingSwitch {
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+}
+.codeSettingRow button.codeSettingSwitch span {
+  width: 12px;
+  height: 12px;
 }
 
 .codeBlockHeader {
@@ -1967,13 +2047,14 @@ body {
   background: transparent;
 }
 
-/* Wide Tables (Appendix B §5: inner scroll, 14/20px, max(100%, 662px), hover copy+zoom) */
+/* Wide Tables (Appendix B §5: inner scroll, 14/20px, hover copy+zoom, full-width header/borders) */
 .tableCard {
   position: relative;
   max-width: 100%;
   border-radius: var(--koto-radius-base);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-pane);
+  overflow: hidden;
 }
 .tableToolbar {
   position: absolute;
@@ -2003,17 +2084,15 @@ body {
   border-collapse: collapse;
   width: max-content;
   min-width: 100%;
-  max-width: max(100%, 662px);
   font-size: 14px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
 .richTable th,
 .richTable td {
-  padding: 8px 10px;
+  padding: 8px 12px;
   text-align: left;
   border-bottom: 1px solid var(--koto-border-tertiary);
-  max-width: 28ch;
   white-space: nowrap;
 }
 .richTable th {
@@ -2313,14 +2392,39 @@ body {
   color: var(--koto-status-attention-text);
 }
 
-/* ---------- Adaptive Composer, Approvals, Queue & Status Footer ---------- */
+/* ---------- Floating Bottom Composer Dock (Grok Build Overlay + Canvas Gradient Fade) ---------- */
+.composerDock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  pointer-events: none;
+  padding: 34px 12px 12px;
+  background: linear-gradient(
+    to top,
+    var(--koto-bg-canvas) 0%,
+    var(--koto-bg-canvas) 48%,
+    color-mix(in srgb, var(--koto-bg-canvas) 84%, transparent) 74%,
+    transparent 100%
+  );
+}
+
 .composerRegion {
-  width: min(764px, calc(100% - 24px));
-  margin: 8px auto 14px;
+  width: min(764px, 100%);
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: none;
+  pointer-events: none;
+}
+
+.composerRegion .approvalCard,
+.composerRegion .queueTray,
+.composerRegion .scrollToBottomBtn,
+.composerRegion .composer,
+.composerRegion .composerFooter {
+  pointer-events: auto;
 }
 
 .approvalCard {
@@ -2687,18 +2791,6 @@ body {
   font-weight: 400;
 }
 
-.cascadePickerWrap {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  z-index: 30;
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-}
-.cascadePickerWrap.flipLeft {
-  flex-direction: row-reverse;
-}
 .cascadePanel {
   background: var(--koto-bg-elevated);
   border: 1px solid var(--koto-border-secondary);
@@ -2712,7 +2804,22 @@ body {
   gap: 2px;
 }
 .cascadePanel.rootPanel {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
   min-width: 224px;
+}
+.cascadePanel.subPanel {
+  position: absolute;
+  bottom: 0;
+  z-index: 31;
+}
+.cascadePanel.rootPanel.subLeft .cascadePanel.subPanel {
+  right: calc(100% + 6px);
+}
+.cascadePanel.rootPanel.subRight .cascadePanel.subPanel {
+  left: calc(100% + 6px);
 }
 .cascadePanel.effortSubPanel {
   min-width: 132px;
@@ -2800,7 +2907,13 @@ body {
   padding: 6px 10px 4px;
   font-size: 12px;
   color: var(--koto-text-tertiary);
-  font-variant-numeric: tabular-nums;
+}
+.cascadeHarnessTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--koto-text-secondary);
 }
 .cascadeEmpty {
   margin: 8px 10px;

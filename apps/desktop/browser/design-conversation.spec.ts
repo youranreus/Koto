@@ -137,8 +137,18 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   const modelTrigger = page.locator("[data-model-picker-trigger='true']");
   await expect(page.locator(".composerToolBadge img")).toHaveAttribute("alt", "Codex");
   await modelTrigger.click();
-  await expect(page.locator("[data-cascade-model-picker='true']")).toBeVisible();
+  const rootMenu = page.locator("[data-cascade-model-picker='true']");
+  await expect(rootMenu).toBeVisible();
+  const rootBefore = await rootMenu.boundingBox();
   await page.getByRole("menuitem", { name: /^模型/ }).click();
+  const rootAfter = await rootMenu.boundingBox();
+  // Root panel must stay anchored above trigger and NEVER shift when submenu opens
+  expect(Math.abs((rootAfter?.x ?? 0) - (rootBefore?.x ?? 0))).toBeLessThanOrEqual(1);
+  // No Auto, no quota usage, grouped by Harness names (Codex & Claude Code)
+  await expect(rootMenu).not.toContainText("Auto");
+  await expect(rootMenu).not.toContainText("已使用");
+  await expect(rootMenu).toContainText("Codex");
+  await expect(rootMenu).toContainText("Claude Code");
   await page.getByLabel("搜索模型").fill("Opus");
   await page.getByRole("menuitemradio", { name: /Claude Opus 4\.6/ }).click();
   await expect(modelTrigger).toContainText("Claude Opus 4.6");
@@ -239,9 +249,11 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
 test("助理连续气泡、跨日分隔、三点等待态转换与编码 WorkGroup 刷新后保留展开选择", async ({
   page,
 }) => {
-  // 1. Coding WorkGroup collapsed by default -> expand -> verify flush-left thinking, tool calls & inline diff!
+  // 1. Coding WorkGroup collapsed by default -> verify 15px font & 14px timestamp -> expand -> inline diff!
   const workGroup = page.locator("[data-work-group='true']").first();
   await expect(workGroup).toHaveAttribute("data-open", "false");
+  await expect(workGroup.locator(".workGroupHeader")).toHaveCSS("font-size", "15px");
+  await expect(page.locator(".userTimestamp").first()).toHaveCSS("font-size", "14px");
   await workGroup.locator(".workGroupHeader").click();
   await expect(workGroup).toHaveAttribute("data-open", "true");
   await expect(workGroup).toContainText("思考了");
@@ -345,6 +357,15 @@ test("上滚阅读稳定不被拉底、79/80/81px 回到底部按钮边界与停
     }
   }
 
+  // Verify vertical order inside floating bottom dock: Approval card -> Scroll-to-bottom tray -> Composer
+  const approvalBox = await page.locator("[data-pending-approval='current']").boundingBox();
+  const scrollBtnBox = await button(page, "回到底部").boundingBox();
+  const composerBox = await page.locator("[data-composer-box]").boundingBox();
+  expect(approvalBox && scrollBtnBox && composerBox).toBeTruthy();
+  expect((approvalBox?.y ?? 0) < (scrollBtnBox?.y ?? 0)).toBe(true);
+  expect((scrollBtnBox?.y ?? 0) < (composerBox?.y ?? 0)).toBe(true);
+  await page.screenshot({ path: resolve(evidence, "浅色-浮动底部区与渐变.png") });
+
   // While scrolled up (caughtUp="false"), insert images & new messages -> scrollTop must NOT jump to bottom!
   await expect(scroller).toHaveAttribute("data-caught-up", "false");
   const topBefore = await scroller.evaluate((el) => Math.round(el.scrollTop));
@@ -404,12 +425,43 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   await copyCodeBtn.click();
   await expect(tsBlock.locator("[data-copied='true']")).toBeVisible();
 
-  // Changed-files card screenshot (zero internal horizontal dividers)
+  // Changed-files card & turn footer hover tooltip (date + work duration)
   await page
     .locator(".changeSummaryCard")
     .first()
     .screenshot({
       path: resolve(evidence, "浅色-变更文件卡片.png"),
+    });
+  const turnTime = page.locator(".turnFooterTime").first();
+  await turnTime.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await turnTime.hover();
+  await expect(page.locator(".turnFooter [data-timestamp-tooltip='true']").first()).toContainText(
+    "已工作",
+  );
+  await page.screenshot({ path: resolve(evidence, "浅色-时间戳悬浮提示.png") });
+
+  // HTML code block floating pill (neutral preview button at rest)
+  const htmlBlock = page.locator(".codeBlock[data-lang='html']").first();
+  await expect(htmlBlock.getByRole("button", { name: "预览 HTML" })).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await htmlBlock.screenshot({ path: resolve(evidence, "浅色-HTML代码块悬浮胶囊.png") });
+
+  // Wide table right-edge scroll check: table element spans full scrollWidth (no text spilling outside header/border)
+  const codingTableScroll = page.locator("[data-table-scroll='true']").first();
+  const tableWidthMatch = await codingTableScroll.evaluate((el) => {
+    const tbl = el.querySelector("table");
+    if (!tbl) return false;
+    el.scrollLeft = el.scrollWidth;
+    return Math.abs(tbl.scrollWidth - el.scrollWidth) <= 2;
+  });
+  expect(tableWidthMatch).toBe(true);
+  await page
+    .locator("[data-rich-table='true']")
+    .first()
+    .screenshot({
+      path: resolve(evidence, "浅色-宽表右滑对齐.png"),
     });
 
   // Composer single-line, cascading model picker, and multi-line expanded screenshots

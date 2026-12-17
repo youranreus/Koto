@@ -50,9 +50,31 @@ export interface CodingTurn {
 
 function formatAbsoluteTime(timestampMs: number): string {
   const d = new Date(timestampMs);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate(),
-  ).padStart(2, "0")} ${formatTimeHm(timestampMs)}`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${formatTimeHm(timestampMs)}`;
+}
+
+function TimestampWithTooltip({
+  timestampMs,
+  className,
+  workDurationLabel,
+}: {
+  timestampMs: number;
+  className: string;
+  workDurationLabel?: string | undefined;
+}) {
+  return (
+    <span className="timestampTooltipAnchor">
+      <time className={className} dateTime={new Date(timestampMs).toISOString()}>
+        {formatRelativeTime(timestampMs)}
+      </time>
+      <span className="timestampTooltipCard" role="tooltip" data-timestamp-tooltip="true">
+        <span className="timestampTooltipDate">{formatAbsoluteTime(timestampMs)}</span>
+        {workDurationLabel && (
+          <span className="timestampTooltipWork">已工作 {workDurationLabel}</span>
+        )}
+      </span>
+    </span>
+  );
 }
 
 function inferLangFromPath(path?: string): string {
@@ -275,13 +297,7 @@ export function UserMessageBubble({
           />
         </div>
       </div>
-      <time
-        className="userTimestamp"
-        dateTime={new Date(timestampMs).toISOString()}
-        title={formatAbsoluteTime(timestampMs)}
-      >
-        {formatRelativeTime(timestampMs)}
-      </time>
+      <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
     </div>
   );
 }
@@ -935,15 +951,11 @@ export function CodingTurnView({
               className="msgCopyBtn turnFooterCopy"
               onCopy={() => writeClipboardText(finalCopyText, "text", callbacks.onCopyRecord)}
             />
-            <time
+            <TimestampWithTooltip
+              timestampMs={turnEndMs}
               className="turnFooterTime"
-              dateTime={new Date(turnEndMs).toISOString()}
-              title={`${formatAbsoluteTime(turnEndMs)}${
-                workDurationLabel ? ` · 用时 ${workDurationLabel}` : ""
-              }`}
-            >
-              {formatRelativeTime(turnEndMs)}
-            </time>
+              workDurationLabel={workDurationLabel || undefined}
+            />
           </div>
         )}
       </div>

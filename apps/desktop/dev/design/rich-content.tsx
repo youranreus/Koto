@@ -526,12 +526,18 @@ export function CodeBlockView({
               <Icon name="sliders" size="sm" />
             </button>
           </Popover.Trigger>
-          <Popover.Content align="end" side="bottom" sideOffset={6}>
+          <Popover.Content
+            align="end"
+            side="bottom"
+            sideOffset={6}
+            className="codeSettingsPopoverContent"
+          >
             <div className="codeSettingsPopover" data-code-settings-popover="true">
               <div className="codeSettingRow">
                 <label htmlFor={wrapSwitchId}>自动换行</label>
                 <Switch
                   id={wrapSwitchId}
+                  className="codeSettingSwitch"
                   aria-label="自动换行"
                   checked={wrap}
                   onCheckedChange={setWrap}
@@ -541,6 +547,7 @@ export function CodeBlockView({
                 <label htmlFor={linesSwitchId}>显示行号</label>
                 <Switch
                   id={linesSwitchId}
+                  className="codeSettingSwitch"
                   aria-label="显示行号"
                   checked={showLines}
                   onCheckedChange={setShowLines}
