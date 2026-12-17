@@ -3058,6 +3058,33 @@ body {
 .demoReplayActions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 12px;
+}
+.demoCrossLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
+  padding: var(--koto-spacing-xs) var(--koto-spacing-md);
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-quaternary);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-primary);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  font-weight: 500;
+  text-decoration: none;
+  box-sizing: border-box;
+  transition: background-color var(--koto-motion-fast, 100ms) ease-out;
+}
+.demoCrossLink:hover {
+  background: var(--koto-fill-secondary-hover);
+}
+.settings a.deviceStatus {
+  color: var(--koto-accent-text);
+  text-decoration: none;
+}
+.settings a.deviceStatus:hover {
+  text-decoration: underline;
 }

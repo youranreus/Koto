@@ -334,7 +334,12 @@ export function ControlsSection({ onToast }: { onToast: ToastCallback }) {
           <div className={styles.fieldGroup}>
             <span className={styles.fieldLabel}>
               多选框（含半选、错误与禁用态）{" "}
-              <span className={`${styles.badge} ${styles.badgePending}`}>尺寸待校准</span>
+              <span
+                className={`${styles.badge} ${styles.badgeAligned}`}
+                title="对照 Build 3.35.4（Checkbox 13/14/15px、Radio 13/14/15px、Switch 26×16–38×24px），Koto 桌面端统一采用 16×16px 勾选与 38×22px 开关"
+              >
+                已对照 Build 3.35.4 校准
+              </span>
             </span>
             <div className={styles.stack}>
               <Checkbox

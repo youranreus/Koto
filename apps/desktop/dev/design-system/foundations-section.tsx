@@ -19,36 +19,36 @@ const COLOR_AUDIT_ROWS: readonly ColorAuditRow[] = [
     cssVar: "--koto-bg-sidebar",
     light: rawTokens.colors.surfaces.sidebar.light,
     dark: rawTokens.colors.surfaces.sidebar.dark,
-    reference: "Bot #F5F5F5 / #0E0E0E；Build 3.34.23 暗色侧栏未复采",
-    status: "pending",
-    note: "沿用共享令牌，Build 3.34.23 暗色侧栏标待校准",
+    reference: "Bot 1.12.1 #F5F5F5 / #0E0E0E；Build 3.35.4 暗色 #101010",
+    status: "diff",
+    note: "暗色 Koto #0E0E0E 对齐 Bot，较 Build 3.35.4 #101010 深 2 阶（沿用共享令牌）",
   },
   {
     label: "主画布背景",
     cssVar: "--koto-bg-canvas",
     light: rawTokens.colors.surfaces.canvas.light,
     dark: rawTokens.colors.surfaces.canvas.dark,
-    reference: "Build 3.34.14: #FCFCFC / #141414",
+    reference: "Build 3.35.4 / Bot 1.12.1: #FCFCFC / #141414",
     status: "diff",
-    note: "暗色画布 Koto #121212 vs Build #141414（沿用共享令牌）",
+    note: "暗色画布 Koto #121212 vs Build 3.35.4 #141414（沿用共享令牌）",
   },
   {
     label: "内嵌面板 / 编辑器",
     cssVar: "--koto-bg-pane",
     light: rawTokens.colors.surfaces.pane.light,
     dark: rawTokens.colors.surfaces.pane.dark,
-    reference: "Build 3.34.14: #FFFFFF / #191919",
+    reference: "Build 3.35.4: #FFFFFF / #191919",
     status: "diff",
-    note: "暗色面板 Koto #161616 vs Build #191919（沿用共享令牌）",
+    note: "暗色面板 Koto #161616 vs Build 3.35.4 #191919（沿用共享令牌）",
   },
   {
     label: "浮起卡片 / 菜单表面",
     cssVar: "--koto-bg-elevated",
     light: rawTokens.colors.surfaces.elevated.light,
     dark: rawTokens.colors.surfaces.elevated.dark,
-    reference: "Bot #FFFFFF / #1F1F1F；Build 3.34.23 浮层未复采",
-    status: "pending",
-    note: "沿用共享令牌，Build 3.34.23 浮层底色标待校准",
+    reference: "Bot 1.12.1 #FFFFFF / #1F1F1F；Build 3.35.4 暗色 #191919",
+    status: "diff",
+    note: "暗色 Koto #1F1F1F 对齐 Bot 保持 Z 轴单调提亮（Build 3.35.4 复用 #191919）",
   },
   {
     label: "工作台底面 / 选中",
@@ -225,7 +225,8 @@ export function FoundationsSection({
             一、基础视觉规范（色阶、字阶、几何与图标）
           </h2>
           <p className={styles.sectionDesc}>
-            沿用共享语义令牌（packages/design-tokens/tokens.json），实时呈现当前主题与字号下的计算结果，并对缺少实测的值明确标注待校准。
+            沿用共享语义令牌（packages/design-tokens/tokens.json），实时呈现当前主题与字号下的计算结果，并与
+            Grok Build 3.35.4 及 Grok Bot 1.12.1 实测值逐项对照。
           </p>
         </div>
         <span className={styles.badge}>
@@ -406,9 +407,9 @@ export function FoundationsSection({
             </pre>
           </div>
           <p className={styles.cardMeta}>
-            调节范围注记：代码字号 10–22px
-            已由调研记录确认；界面字号（12–16px）与消息字号（13–22px）范围标{" "}
-            <span className={`${styles.badge} ${styles.badgePending}`}>待校准</span>。
+            调节范围注记：代码字号 10–22px（对照 Build 3.35.4 `codeFontSizeCssPx`）；界面字号
+            12–16px、消息字号 12–22px 已在双预览中统一校准{" "}
+            <span className={`${styles.badge} ${styles.badgeAligned}`}>已校准</span>。
           </p>
         </div>
       </div>

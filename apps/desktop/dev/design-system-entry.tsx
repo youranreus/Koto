@@ -13,6 +13,7 @@ import {
 } from "@koto/design";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { buildCrossPreviewHref } from "./design/settings-nav.ts";
 import { ControlsSection } from "./design-system/controls-section.tsx";
 import styles from "./design-system/design-system.module.css";
 import { FoundationsSection } from "./design-system/foundations-section.tsx";
@@ -44,7 +45,7 @@ function DesignSystemApp() {
     readQueryNumber("uiSize", 13, [12, 13, 14, 15, 16]),
   );
   const [messageSize, setMessageSize] = useState<number>(() =>
-    readQueryNumber("msgSize", 15, [15, 16, 18, 22]),
+    readQueryNumber("msgSize", 15, [12, 13, 15, 16, 18, 22]),
   );
   const [lineHeightMode, setLineHeightMode] = useState<"auto" | "unified">("auto");
   const [unifiedLineHeight, setUnifiedLineHeight] = useState<number>(() =>
@@ -162,6 +163,8 @@ function DesignSystemApp() {
                     <Select.Icon />
                   </Select.Trigger>
                   <Select.Content>
+                    <Select.Item value="12">12 px</Select.Item>
+                    <Select.Item value="13">13 px</Select.Item>
                     <Select.Item value="15">15 px（默认）</Select.Item>
                     <Select.Item value="16">16 px</Select.Item>
                     <Select.Item value="18">18 px</Select.Item>
@@ -250,6 +253,18 @@ function DesignSystemApp() {
               <Button size="sm" variant="ghost" onClick={resetDefaults}>
                 恢复默认
               </Button>
+
+              <a
+                className={styles.navLink}
+                data-testid="open-app-preview-link"
+                href={buildCrossPreviewHref(
+                  "design",
+                  typeof window !== "undefined" ? window.location.protocol : "http:",
+                  { theme, uiSize, msgSize: messageSize, codeSize },
+                )}
+              >
+                打开应用预览 ↗
+              </a>
             </div>
           </div>
         </header>

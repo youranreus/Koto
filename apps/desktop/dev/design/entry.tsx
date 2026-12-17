@@ -40,6 +40,7 @@ import {
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
 import { initial, motions, Settings, scrollbars } from "./settings.tsx";
+import { buildCrossPreviewHref } from "./settings-nav.ts";
 import { Choice, Modal } from "./shared.tsx";
 import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
 import { WorkbenchPanel } from "./workbench-panel.tsx";
@@ -313,6 +314,7 @@ function PlaybackDriver({
           const last = turns[turns.length - 1];
           if (!last?.isGenerating) return prev;
           const now = Date.now();
+          if (last.items.some((i) => i.id === `${last.id}-r2`)) return prev;
           const nextItems: TurnItem[] = [
             ...last.items.map((item) =>
               item.kind !== "markdown" && item.status === "running"
@@ -342,6 +344,7 @@ function PlaybackDriver({
           const last = turns[turns.length - 1];
           if (!last?.isGenerating) return prev;
           const now = Date.now();
+          if (last.items.some((i) => i.id === `${last.id}-mid`)) return prev;
           const nextItems: TurnItem[] = [
             ...last.items.map((item) =>
               item.kind !== "markdown" && item.status === "running"
@@ -431,9 +434,37 @@ function PlaybackDriver({
   return null;
 }
 
+function readInitialPrefs(): typeof initial {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const themeParam = q.get("theme");
+    const uiParam = Number(q.get("uiSize"));
+    const msgParam = Number(q.get("msgSize"));
+    const codeParam = Number(q.get("codeSize"));
+    const nextShared = {
+      ...initial.shared,
+      ...(Number.isFinite(uiParam) && uiParam >= 12 && uiParam <= 16 ? { uiSize: uiParam } : {}),
+      ...(Number.isFinite(msgParam) && msgParam >= 12 && msgParam <= 22
+        ? { messageSize: msgParam }
+        : {}),
+      ...(Number.isFinite(codeParam) && codeParam >= 10 && codeParam <= 22
+        ? { codeSize: codeParam }
+        : {}),
+    };
+    return {
+      ...initial,
+      ...(themeParam === "dark" ? { theme: "深色" as const } : {}),
+      ...(themeParam === "light" ? { theme: "浅色" as const } : {}),
+      shared: nextShared,
+    };
+  } catch {
+    return initial;
+  }
+}
+
 function Desktop({ reset }: { reset: () => void }) {
   const initialPersisted = useMemo(() => loadPersisted(), []);
-  const [prefs, update] = useState(initial);
+  const [prefs, update] = useState(readInitialPrefs);
   const [scene, setScene] = useState<Scene>("多机协作");
   const [fault, fail] = useState<Fault>("正常");
   const [speed, pace] = useState("1×");
@@ -470,6 +501,9 @@ function Desktop({ reset }: { reset: () => void }) {
     distanceFromBottom: 0,
     caughtUp: true,
   });
+  const scrollPositionsRef = useRef<
+    Record<string, { scrollTop: number; caughtUp: boolean; distanceFromBottom: number }>
+  >({});
   const lastUserScrollInputRef = useRef(0);
   const programmaticFollowUntilRef = useRef(0);
 
@@ -574,9 +608,26 @@ function Desktop({ reset }: { reset: () => void }) {
   }
 
   function select(id: string) {
+    const scroller = scrollRef.current;
+    if (scroller) {
+      const dist = Math.max(
+        0,
+        Math.round(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight),
+      );
+      scrollPositionsRef.current[active] = {
+        scrollTop: Math.round(scroller.scrollTop),
+        caughtUp: isNearBottom(dist),
+        distanceFromBottom: dist,
+      };
+    }
     activate(id);
     setSendError("");
-    setScrollState({ distanceFromBottom: 0, caughtUp: true });
+    const savedScroll = scrollPositionsRef.current[id];
+    setScrollState(
+      savedScroll
+        ? { distanceFromBottom: savedScroll.distanceFromBottom, caughtUp: savedScroll.caughtUp }
+        : { distanceFromBottom: 0, caughtUp: true },
+    );
     if (modal === "搜索会话" && overlay) updateWorkbench((prev) => ({ ...prev, open: false }), id);
     if (modal) {
       focusAfterSelection.current = true;
@@ -589,12 +640,17 @@ function Desktop({ reset }: { reset: () => void }) {
   function create(s: Session) {
     const row = { ...s, id: s.id + ++serial.current };
     setSessions((prev) => [row, ...prev]);
-    store((prev) => ({ ...prev, [row.id]: { ...workspace(row.id), codingTurns: [] } }));
+    store((prev) => ({ ...prev, [row.id]: { ...workspace(row.id, row), codingTurns: [] } }));
     select(row.id);
   }
 
   function start(next: Scene) {
     clearPersisted();
+    scrollPositionsRef.current = {};
+    setZoomPayload(null);
+    setAssistantHtml(null);
+    setLinkToast("");
+    setLastCopy(null);
     setScene(next);
     fail("正常");
     setSendError("");
@@ -609,7 +665,7 @@ function Desktop({ reset }: { reset: () => void }) {
       setSessions([fresh, ...samples]);
       store((prev) => ({
         ...prev,
-        [fresh.id]: { ...workspace(fresh.id), codingTurns: [] },
+        [fresh.id]: { ...workspace(fresh.id, fresh), codingTurns: [] },
       }));
       activate(fresh.id);
     }
@@ -1179,6 +1235,29 @@ function Desktop({ reset }: { reset: () => void }) {
     }
   }
 
+  // Restore saved conversation reading scroll position when switching back to a session
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const saved = scrollPositionsRef.current[active];
+    if (!saved) return;
+    const switchStartedAt = Date.now();
+    const applySaved = () => {
+      if (lastUserScrollInputRef.current >= switchStartedAt) return;
+      programmaticFollowUntilRef.current = Date.now() + 80;
+      el.scrollTop = saved.scrollTop;
+      const dist = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+      setScrollState({ distanceFromBottom: dist, caughtUp: isNearBottom(dist) });
+    };
+    applySaved();
+    const raf = requestAnimationFrame(applySaved);
+    const afterTransition = setTimeout(applySaved, 240);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(afterTransition);
+    };
+  }, [active]);
+
   // Smooth auto-follow ONLY when caughtUp === true (never pulls user back when reading scrolled up!)
   const contentFingerprint = `${active}:${w.codingTurns.length}:${w.codingTurns
     .map((t) => `${t.items.length}:${t.isGenerating}`)
@@ -1487,6 +1566,11 @@ function Desktop({ reset }: { reset: () => void }) {
                 distanceFromBottom: dist,
                 caughtUp: isNearBottom(dist),
               });
+              scrollPositionsRef.current[active] = {
+                scrollTop: Math.round(el.scrollTop),
+                caughtUp: isNearBottom(dist),
+                distanceFromBottom: dist,
+              };
             }}
           >
             <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
@@ -1824,15 +1908,33 @@ function Desktop({ reset }: { reset: () => void }) {
                   模拟发送失败（保留草稿）
                 </Button>
               </div>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  clearPersisted();
-                  reset();
-                }}
-              >
-                重置演示数据
-              </Button>
+              <div className="demoReplayActions">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    clearPersisted();
+                    reset();
+                  }}
+                >
+                  重置演示数据
+                </Button>
+                <a
+                  className="demoCrossLink"
+                  data-testid="demo-open-design-system"
+                  href={buildCrossPreviewHref(
+                    "design-system",
+                    typeof window !== "undefined" ? window.location.protocol : "http:",
+                    {
+                      theme: prefs.theme === "深色" ? "dark" : "light",
+                      uiSize: p.uiSize,
+                      msgSize: p.messageSize,
+                      codeSize: p.codeSize,
+                    },
+                  )}
+                >
+                  打开设计系统预览 ↗
+                </a>
+              </div>
             </>
           )}
           {modal === "设置" && (

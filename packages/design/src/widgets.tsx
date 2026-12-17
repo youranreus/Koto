@@ -2,7 +2,6 @@ import * as Options from "@radix-ui/react-select";
 import * as Toggle from "@radix-ui/react-switch";
 import * as Group from "@radix-ui/react-tabs";
 import * as Bar from "@radix-ui/react-toolbar";
-import { motion } from "motion/react";
 import { type ComponentProps, useId } from "react";
 import artwork from "../../design-tokens/generated/kubai-line-svgs.json" with { type: "json" };
 import { useLayer } from "./layer-stack.ts";
@@ -67,9 +66,7 @@ export function Switch({
 }: Omit<ComponentProps<typeof Toggle.Root>, "asChild" | "children">) {
   return (
     <Toggle.Root {...props} className={`${styles.switchTrack} ${className}`}>
-      <Toggle.Thumb asChild>
-        <motion.span layout="position" className={styles.thumb} />
-      </Toggle.Thumb>
+      <Toggle.Thumb className={styles.thumb} />
     </Toggle.Root>
   );
 }

@@ -336,11 +336,13 @@ export function MotionFeedbackSection({
           <div>
             <h3 className={styles.cardTitle}>
               滚动条行为（浮现加粗 vs 系统常显）{" "}
-              <span className={`${styles.badge} ${styles.badgePending}`}>宽度待校准</span>
+              <span className={`${styles.badge} ${styles.badgeAligned}`}>
+                已对照 Build 3.35.4 校准
+              </span>
             </h3>
             <p className={styles.cardMeta}>
-              浮现模式静息隐藏、悬停显现并加粗（6px→10px）；始终显示保留 12px
-              轨道槽位；默认跟随系统偏好自动探测。
+              浮现模式静息隐藏、悬停显现并加粗（6px→8px，对齐 Build 3.35.4 8px
+              滚动槽）；始终显示保留 12px 轨道槽位；默认跟随系统偏好自动探测。
             </p>
           </div>
           <span className={styles.mono} data-testid="scrollbar-mode-badge">

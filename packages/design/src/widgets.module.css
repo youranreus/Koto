@@ -112,15 +112,20 @@
   background: var(--koto-text-tertiary);
 }
 .thumb {
+  display: block;
   width: 18px;
   height: 18px;
   border-radius: 50%;
   background: var(--koto-text-on-primary);
   box-shadow: 0 1px 3px var(--koto-elevation-control-shadow);
+  transform: translateX(0);
+  transition: transform var(--koto-motion-fast, 100ms) var(--koto-ease-out, ease-out);
 }
 .switchTrack[data-state="checked"] {
   background: var(--koto-accent-fill);
-  justify-content: flex-end;
+}
+.switchTrack[data-state="checked"] .thumb {
+  transform: translateX(16px);
 }
 .switchTrack[data-state="checked"]:where(:enabled):hover {
   background: var(--koto-accent-hover);

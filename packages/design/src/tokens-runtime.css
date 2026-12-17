@@ -41,8 +41,8 @@
   --koto-heading5-font-size: var(--koto-font-size-heading5);
   --koto-heading5-line-height: var(--koto-line-height-heading5);
 
-  /* Scrollbar sizing tokens (待校准: Build 3.34.23 exact scrollbar track/thumb px) */
-  --koto-scrollbar-size-overlay: 10px;
+  /* Scrollbar sizing tokens (calibrated against Grok Build 3.35.4: --cursor-scrollbar-vertical-size: 8px) */
+  --koto-scrollbar-size-overlay: 8px;
   --koto-scrollbar-size-always: 12px;
   --koto-scrollbar-thumb-idle: transparent;
   --koto-scrollbar-thumb-hover: var(--koto-border-secondary);
@@ -70,7 +70,7 @@
   --koto-layer-offset: 0px;
 }
 
-/* Shared Koto Scrollbar System: Overlay (6px idle -> 10px hover thickening) vs Always-Show (12px) */
+/* Shared Koto Scrollbar System: Overlay (6px idle -> 8px hover thickening, Build 3.35.4) vs Always-Show (12px) */
 .koto-scroll-area {
   overflow: auto;
 }
@@ -97,7 +97,7 @@
   .koto-scroll-area::-webkit-scrollbar-thumb {
     background-color: var(--koto-scrollbar-thumb-idle);
     background-clip: content-box;
-    border: 2px solid transparent;
+    border: 1px solid transparent;
     border-radius: var(--koto-radius-full);
     transition:
       background-color var(--koto-motion-fast) ease-out,
@@ -108,7 +108,7 @@
   .koto-scroll-area:focus-within::-webkit-scrollbar-thumb,
   .koto-scroll-area[data-scrolling="true"]::-webkit-scrollbar-thumb {
     background-color: var(--koto-scrollbar-thumb-hover);
-    border: 2px solid transparent;
+    border: 1px solid transparent;
   }
 
   .koto-scroll-area::-webkit-scrollbar-thumb:hover {
