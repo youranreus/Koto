@@ -49,6 +49,9 @@ export const initial = {
   tool: "Codex" as Tool,
   name: "",
   shortcut: "Mod+N",
+  sendShortcut: "Enter 发送" as "Enter 发送" | "⌘/Ctrl+Enter 发送",
+  showPublicProseAlways: false,
+  collapseLongCode: true,
   address: "https://hub.example",
   wide: false,
   permissions: { device: "需审批", project: "需审批", assistant: "需审批" },
@@ -426,16 +429,46 @@ export function Settings({
               )}
               {page === "外观" && <Appearance prefs={prefs} patch={patch} />}
               {page === "对话" && (
-                <label htmlFor="wide-chat">
-                  <span>
-                    宽对话<small>在大窗口中增加消息的显示宽度</small>
-                  </span>
-                  <Switch
-                    id="wide-chat"
-                    checked={prefs.wide}
-                    onCheckedChange={(checked) => patch({ wide: checked })}
+                <>
+                  <label htmlFor="wide-chat">
+                    <span>
+                      宽对话<small>在大窗口中增加消息的显示宽度</small>
+                    </span>
+                    <Switch
+                      id="wide-chat"
+                      checked={prefs.wide}
+                      onCheckedChange={(checked) => patch({ wide: checked })}
+                    />
+                  </label>
+                  <Choice
+                    label="发送快捷键"
+                    items={["Enter 发送", "⌘/Ctrl+Enter 发送"] as const}
+                    value={prefs.sendShortcut}
+                    change={(sendShortcut) => patch({ sendShortcut })}
                   />
-                </label>
+                  <label htmlFor="public-prose-always">
+                    <span>
+                      公开中间说明始终可见
+                      <small>完成后仍保留执行过程中的公开说明文字</small>
+                    </span>
+                    <Switch
+                      id="public-prose-always"
+                      checked={prefs.showPublicProseAlways}
+                      onCheckedChange={(checked) => patch({ showPublicProseAlways: checked })}
+                    />
+                  </label>
+                  <label htmlFor="collapse-long-code">
+                    <span>
+                      默认折叠长代码块
+                      <small>超过 14 行的代码块自动收起以保持正文连贯</small>
+                    </span>
+                    <Switch
+                      id="collapse-long-code"
+                      checked={prefs.collapseLongCode}
+                      onCheckedChange={(checked) => patch({ collapseLongCode: checked })}
+                    />
+                  </label>
+                </>
               )}
               {page === "工作台" && (
                 <NumberField

@@ -1,17 +1,31 @@
 import "./style.css";
 import { Button, DesignProvider, Icon, Input } from "@koto/design";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
+import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
+import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
+import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
+import {
+  AssistantHtmlOverlay,
+  type CopyRecord,
+  type FileOpenPayload,
+  type HtmlPreviewPayload,
+  type RichContentCallbacks,
+  ZoomOverlay,
+  type ZoomPayload,
+} from "./rich-content.tsx";
 import {
   type Fault,
   faults,
   file,
-  openingMessage,
   type Project,
   projects,
+  type ReceiverRequest,
+  SAMPLE_HTML_SNIPPET,
   type Session,
   samples,
   session,
@@ -20,12 +34,68 @@ import {
   type Workspace,
   workspace,
 } from "./scenes.ts";
+import {
+  isNearBottom,
+  shouldAutoFollow,
+  shouldShowScrollToBottomButton,
+  shouldUseSmoothFollow,
+} from "./scroll-follow.ts";
 import { initial, motions, Settings, scrollbars } from "./settings.tsx";
 import { Choice, Modal } from "./shared.tsx";
+
+const STORAGE_KEY = "koto.design.preview.v3";
+
+interface PersistedDraft {
+  draft: string;
+  selectionStart: number;
+  selectionEnd: number;
+  attachments: ComposerAttachment[];
+  references: string[];
+  expanded: boolean;
+}
+
+interface PersistedState {
+  drafts: Record<string, PersistedDraft>;
+  foldOverrides: Record<string, boolean>;
+}
+
+function loadPersisted(): PersistedState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { drafts: {}, foldOverrides: {} };
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    return {
+      drafts: parsed.drafts && typeof parsed.drafts === "object" ? parsed.drafts : {},
+      foldOverrides:
+        parsed.foldOverrides && typeof parsed.foldOverrides === "object"
+          ? parsed.foldOverrides
+          : {},
+    };
+  } catch {
+    return { drafts: {}, foldOverrides: {} };
+  }
+}
+
+function savePersisted(state: PersistedState): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors in private browsing
+  }
+}
+
+function clearPersisted(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 function projectLabel(p: Project) {
   return `${p.name} · ${p.device}`;
 }
+
 function NewSession({
   available,
   tool,
@@ -115,38 +185,266 @@ function Divider({
 
 const scenes = ["多机协作", "无项目", "新会话", "助理主对话"] as const;
 type Scene = (typeof scenes)[number];
-function Replay({
+
+function createInitialSpaces(
+  sessionList: readonly Session[],
+  persistedDrafts: Record<string, PersistedDraft>,
+): Record<string, Workspace> {
+  const map: Record<string, Workspace> = {};
+  const applyDraft = (id: string, base: Workspace): Workspace => {
+    const saved = persistedDrafts[id];
+    if (!saved) return base;
+    return {
+      ...base,
+      draft: saved.draft,
+      selectionStart: saved.selectionStart,
+      selectionEnd: saved.selectionEnd,
+      attachments: saved.attachments,
+      references: saved.references,
+      expanded: saved.expanded,
+    };
+  };
+  map.mind = applyDraft("mind", workspace("mind"));
+  for (const s of sessionList) {
+    map[s.id] = applyDraft(s.id, workspace(s.id, s));
+  }
+  return map;
+}
+
+function PlaybackDriver({
   id,
+  isMind,
   speed,
   store,
+  onStartQueued,
 }: {
   id: string;
+  isMind: boolean;
   speed: string;
   store: React.Dispatch<React.SetStateAction<Record<string, Workspace>>>;
+  onStartQueued: (sessionId: string) => void;
 }) {
   useEffect(() => {
-    const timer = setTimeout(
-      () =>
+    const factor = Number.parseFloat(speed) || 1;
+    const stepMs = Math.max(90, Math.round(450 / factor));
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    const schedule = (delay: number, fn: () => void) => {
+      const t = setTimeout(() => {
+        if (!cancelled) fn();
+      }, delay);
+      timers.push(t);
+    };
+
+    if (isMind) {
+      // Stage 1: working (already set on launch) -> Stage 2: typing
+      schedule(stepMs, () => {
         store((prev) => {
           const target = prev[id];
           if (!target?.pending) return prev;
+          return { ...prev, [id]: { ...target, assistantWaiting: "typing" } };
+        });
+      });
+
+      // Stage 3: streaming prose replaces waiting bubble
+      schedule(stepMs * 2, () => {
+        store((prev) => {
+          const target = prev[id];
+          if (!target?.pending) return prev;
+          const msgId = `mind-stream-${Date.now()}`;
+          const nextMsg: AssistantMessage = {
+            id: msgId,
+            role: "assistant",
+            text: "正在结合今日潮汐表为你整理第一部分要点，东澳湾 16:30 满潮。",
+            timestampMs: Date.now(),
+            streaming: true,
+          };
+          return {
+            ...prev,
+            [id]: {
+              ...target,
+              assistantWaiting: "none",
+              assistantMessages: [...target.assistantMessages, nextMsg],
+            },
+          };
+        });
+      });
+
+      // Stage 4: first bubble finishes, new working bubble spawns for subsequent background work
+      schedule(stepMs * 3, () => {
+        store((prev) => {
+          const target = prev[id];
+          if (!target?.pending) return prev;
+          const updated = target.assistantMessages.map((m, idx) =>
+            idx === target.assistantMessages.length - 1 ? { ...m, streaming: false } : m,
+          );
+          return {
+            ...prev,
+            [id]: {
+              ...target,
+              assistantMessages: updated,
+              assistantWaiting: "working",
+            },
+          };
+        });
+      });
+
+      // Stage 5: second consecutive assistant bubble completes
+      schedule(stepMs * 4, () => {
+        store((prev) => {
+          const target = prev[id];
+          if (!target?.pending) return prev;
+          const finalMsg: AssistantMessage = {
+            id: `mind-final-${Date.now()}`,
+            role: "assistant",
+            text: "已收到，我会继续整理。",
+            timestampMs: Date.now(),
+            streaming: false,
+          };
+          return {
+            ...prev,
+            [id]: {
+              ...target,
+              pending: false,
+              assistantWaiting: "none",
+              messages: [...target.messages, "已收到，我会继续整理。"],
+              assistantMessages: [...target.assistantMessages, finalMsg],
+            },
+          };
+        });
+        onStartQueued(id);
+      });
+    } else {
+      // Coding playback: R1 running -> R2 running -> public prose + streaming code tail -> completed & folded
+      schedule(stepMs, () => {
+        store((prev) => {
+          const target = prev[id];
+          if (!target?.pending) return prev;
+          const turns = [...target.codingTurns];
+          const last = turns[turns.length - 1];
+          if (!last?.isGenerating) return prev;
+          const now = Date.now();
+          const nextItems: TurnItem[] = [
+            ...last.items.map((item) =>
+              item.kind !== "markdown" && item.status === "running"
+                ? { ...item, status: "done" as const, completedAtMs: now }
+                : item,
+            ),
+            {
+              id: `${last.id}-r2`,
+              kind: "read",
+              label: "读取坐标轴格式化",
+              path: "src/scale.ts",
+              detail: "src/scale.ts:1-24 · 核对时间刻度与标签间距",
+              status: "running",
+              startMs: now,
+            },
+          ];
+          turns[turns.length - 1] = { ...last, items: nextItems };
+          return { ...prev, [id]: { ...target, codingTurns: turns } };
+        });
+      });
+
+      schedule(stepMs * 2, () => {
+        store((prev) => {
+          const target = prev[id];
+          if (!target?.pending) return prev;
+          const turns = [...target.codingTurns];
+          const last = turns[turns.length - 1];
+          if (!last?.isGenerating) return prev;
+          const now = Date.now();
+          const nextItems: TurnItem[] = [
+            ...last.items.map((item) =>
+              item.kind !== "markdown" && item.status === "running"
+                ? { ...item, status: "done" as const, completedAtMs: now }
+                : item,
+            ),
+            {
+              id: `${last.id}-mid`,
+              kind: "markdown",
+              text: [
+                "已读取两处刻度源码，正在输出更新片段（含流式未闭合尾行）：",
+                "",
+                "```ts",
+                "const 甲 = 24;",
+                "const 乙",
+              ].join("\n"),
+              streaming: true,
+              startMs: now,
+            },
+          ];
+          turns[turns.length - 1] = { ...last, items: nextItems };
+          return { ...prev, [id]: { ...target, codingTurns: turns } };
+        });
+      });
+
+      schedule(stepMs * 3, () => {
+        store((prev) => {
+          const target = prev[id];
+          if (!target?.pending) return prev;
+          const turns = [...target.codingTurns];
+          const last = turns[turns.length - 1];
+          if (!last?.isGenerating) return prev;
+          const now = Date.now();
+          const nextItems: TurnItem[] = last.items.map((item) =>
+            item.id === `${last.id}-mid` && item.kind === "markdown"
+              ? {
+                  ...item,
+                  streaming: false,
+                  text: [
+                    "已完成两处刻度校准与代码片段验证：",
+                    "",
+                    "```ts",
+                    "const 甲 = 24;",
+                    "const 乙 = 6;",
+                    "",
+                    "// 😺 跨午夜安全刻度",
+                    "export const ticks = [甲, 乙];",
+                    "```",
+                  ].join("\n"),
+                  completedAtMs: now,
+                }
+              : item,
+          );
+          nextItems.push({
+            id: `${last.id}-final`,
+            kind: "markdown",
+            text: "已收到，我会继续整理。",
+            startMs: now,
+            completedAtMs: now,
+          });
+          turns[turns.length - 1] = {
+            ...last,
+            items: nextItems,
+            isGenerating: false,
+            completedAtMs: now,
+          };
           return {
             ...prev,
             [id]: {
               ...target,
               pending: false,
               messages: [...target.messages, "已收到，我会继续整理。"],
+              codingTurns: turns,
             },
           };
-        }),
-      1800 / Number.parseFloat(speed),
-    );
-    return () => clearTimeout(timer);
-  }, [id, speed, store]);
+        });
+        onStartQueued(id);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      for (const t of timers) clearTimeout(t);
+    };
+  }, [id, isMind, speed, store, onStartQueued]);
+
   return null;
 }
 
 function Desktop({ reset }: { reset: () => void }) {
+  const initialPersisted = useMemo(() => loadPersisted(), []);
   const [prefs, update] = useState(initial);
   const [scene, setScene] = useState<Scene>("多机协作");
   const [fault, fail] = useState<Fault>("正常");
@@ -161,12 +459,32 @@ function Desktop({ reset }: { reset: () => void }) {
   const [available, setProjects] = useState<Project[]>([...projects]);
   const [sessions, setSessions] = useState(samples);
   const [active, activate] = useState(samples[0]?.id ?? "mind");
-  const [spaces, store] = useState<Record<string, Workspace>>({});
-  const draft = useRef<HTMLTextAreaElement>(null);
+  const [spaces, store] = useState<Record<string, Workspace>>(() =>
+    createInitialSpaces(samples, initialPersisted.drafts),
+  );
+  const [foldOverrides, setFoldOverrides] = useState<Record<string, boolean>>(
+    initialPersisted.foldOverrides,
+  );
+  const [zoomPayload, setZoomPayload] = useState<ZoomPayload | null>(null);
+  const [assistantHtml, setAssistantHtml] = useState<HtmlPreviewPayload | null>(null);
+  const [lastCopy, setLastCopy] = useState<CopyRecord | null>(null);
+  const [sendError, setSendError] = useState<string>("");
+  const [linkToast, setLinkToast] = useState<string>("");
+
+  const draftRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const focusAfterSelection = useRef(false);
   const serial = useRef(0);
+  const queueSerial = useRef(0);
+
+  // Reading position / scroll-follow tracking (Appendix C interaction.md)
+  const [scrollState, setScrollState] = useState({
+    distanceFromBottom: 0,
+    caughtUp: true,
+  });
+
   const current = sessions.find((s) => s.id === active);
-  const w = spaces[active] ?? workspace();
+  const w = spaces[active] ?? workspace(active, current);
   const name = prefs.name.trim() || "助理";
   const p = prefs.local ?? prefs.shared;
   const offline = fault === "离线" || fault === "连接中断";
@@ -175,6 +493,30 @@ function Desktop({ reset }: { reset: () => void }) {
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
   const panel = overlay ? width : Math.min(w.width, width - nav - 360);
+
+  // Persist drafts & manual fold overrides to localStorage across browser reloads
+  useEffect(() => {
+    const drafts: Record<string, PersistedDraft> = {};
+    for (const [id, space] of Object.entries(spaces)) {
+      if (
+        space.draft ||
+        space.attachments.length > 0 ||
+        space.references.length > 0 ||
+        space.expanded
+      ) {
+        drafts[id] = {
+          draft: space.draft,
+          selectionStart: space.selectionStart,
+          selectionEnd: space.selectionEnd,
+          attachments: space.attachments,
+          references: space.references,
+          expanded: space.expanded,
+        };
+      }
+    }
+    savePersisted({ drafts, foldOverrides });
+  }, [spaces, foldOverrides]);
+
   const identity = current ? (
     <>
       <span className="projectName">{current.project.name}</span>
@@ -187,54 +529,626 @@ function Desktop({ reset }: { reset: () => void }) {
       <strong>{name}</strong>
     </>
   );
+
   function patch(next: Partial<typeof prefs>) {
     update((prev) => ({ ...prev, ...next }));
   }
-  function change(next: Partial<Workspace>, id = active) {
-    store((prev) => ({ ...prev, [id]: { ...(prev[id] ?? workspace()), ...next } }));
-  }
+
+  const change = useCallback(
+    (next: Partial<Workspace>, id = active) => {
+      store((prev) => {
+        const matched = sessions.find((s) => s.id === id);
+        return { ...prev, [id]: { ...(prev[id] ?? workspace(id, matched)), ...next } };
+      });
+    },
+    [active, sessions],
+  );
+
   function close() {
     show("");
   }
+
   function settings(page = "") {
     category(page);
     show("设置");
   }
+
   function select(id: string) {
     activate(id);
+    setSendError("");
+    setScrollState({ distanceFromBottom: 0, caughtUp: true });
     if (modal === "搜索会话" && overlay) change({ open: false }, id);
     if (modal) {
       focusAfterSelection.current = true;
       close();
-    } else requestAnimationFrame(() => draft.current?.focus());
+    } else {
+      requestAnimationFrame(() => draftRef.current?.focus());
+    }
   }
+
   function create(s: Session) {
     const row = { ...s, id: s.id + ++serial.current };
     setSessions((prev) => [row, ...prev]);
+    store((prev) => ({ ...prev, [row.id]: { ...workspace(row.id), codingTurns: [] } }));
     select(row.id);
   }
+
   function start(next: Scene) {
+    clearPersisted();
     setScene(next);
     fail("正常");
-    store({});
+    setSendError("");
+    setFoldOverrides({});
     setProjects(next === "无项目" ? [] : [...projects]);
-    setSessions(next === "无项目" ? [] : samples);
+    const nextSessions = next === "无项目" ? [] : samples;
+    setSessions(nextSessions);
+    store(createInitialSpaces(nextSessions, {}));
     activate(next === "多机协作" && samples[0] ? samples[0].id : "mind");
     if (next === "新会话") {
       const fresh = session(projects[0], "新会话", prefs.tool, "进行中", "刚刚");
       setSessions([fresh, ...samples]);
+      store((prev) => ({
+        ...prev,
+        [fresh.id]: { ...workspace(fresh.id), codingTurns: [] },
+      }));
       activate(fresh.id);
     }
   }
+
+  const launchMessage = useCallback(
+    (
+      sessionId: string,
+      text: string,
+      attachments: ComposerAttachment[],
+      references: string[],
+      clearDraft: boolean,
+    ) => {
+      const now = Date.now();
+      const isMind = sessionId === "mind";
+      store((prev) => {
+        const matched = sessions.find((s) => s.id === sessionId);
+        const target = prev[sessionId] ?? workspace(sessionId, matched);
+        const combined = [...references, text].filter(Boolean).join(" ");
+        const draftPatch = clearDraft
+          ? {
+              draft: "",
+              selectionStart: 0,
+              selectionEnd: 0,
+              attachments: [],
+              references: [],
+              expanded: false,
+            }
+          : {};
+
+        if (isMind) {
+          const userMsg: AssistantMessage = {
+            id: `u-${now}-${++serial.current}`,
+            role: "user",
+            text,
+            timestampMs: now,
+            attachments: attachments.length ? attachments : undefined,
+            references: references.length ? references : undefined,
+          };
+          return {
+            ...prev,
+            [sessionId]: {
+              ...target,
+              ...draftPatch,
+              messages: [...target.messages, combined],
+              assistantMessages: [...target.assistantMessages, userMsg],
+              assistantWaiting: "working" as AssistantWaitingVariant,
+              pending: true,
+            },
+          };
+        }
+
+        const turnId = `turn-${now}-${++serial.current}`;
+        const newTurn: CodingTurn = {
+          id: turnId,
+          userText: text,
+          userTimestampMs: now,
+          userAttachments: attachments.length ? attachments : undefined,
+          userReferences: references.length ? references : undefined,
+          isGenerating: true,
+          items: [
+            {
+              id: `${turnId}-r1`,
+              kind: "read",
+              label: "读取目标文件",
+              path: "src/chart.ts",
+              detail: "src/chart.ts:1-42 · 检查潮位时间刻度配置",
+              status: "running",
+              startMs: now,
+            },
+          ],
+        };
+        return {
+          ...prev,
+          [sessionId]: {
+            ...target,
+            ...draftPatch,
+            messages: [...target.messages, combined],
+            codingTurns: [...target.codingTurns, newTurn],
+            pending: true,
+          },
+        };
+      });
+    },
+    [sessions],
+  );
+
+  const startNextQueued = useCallback(
+    (sessionId: string) => {
+      let nextItem: {
+        text: string;
+        attachments: ComposerAttachment[];
+        references: string[];
+      } | null = null;
+      store((prev) => {
+        const target = prev[sessionId];
+        if (!target || target.pending || target.queue.length === 0) return prev;
+        const [head, ...rest] = target.queue;
+        if (!head) return prev;
+        nextItem = { text: head.text, attachments: head.attachments, references: head.references };
+        return { ...prev, [sessionId]: { ...target, queue: rest } };
+      });
+      if (nextItem) {
+        const item = nextItem as {
+          text: string;
+          attachments: ComposerAttachment[];
+          references: string[];
+        };
+        setTimeout(() => {
+          launchMessage(sessionId, item.text, item.attachments, item.references, false);
+        }, 40);
+      }
+    },
+    [launchMessage],
+  );
+
   function send() {
-    if (!w.draft.trim() || w.pending || fault !== "正常") return;
+    if ((!w.draft.trim() && w.attachments.length === 0) || w.pending) return;
+    if (fault !== "正常") {
+      setSendError(`发送失败（${fault}），已为你保留当前草稿与选区。`);
+      return;
+    }
+    setSendError("");
+    launchMessage(active, w.draft, w.attachments, w.references, true);
+  }
+
+  function queueDraft() {
+    if (!w.draft.trim() && w.attachments.length === 0) return;
+    if (fault !== "正常") {
+      setSendError(`加入队列失败（${fault}），已为你保留当前草稿。`);
+      return;
+    }
+    const id = `q-${++queueSerial.current}`;
     change({
-      messages: [...w.messages, [...w.references, w.draft].join(" ")],
+      queue: [
+        ...w.queue,
+        {
+          id,
+          text: w.draft.trim() || "(仅附件)",
+          attachments: [...w.attachments],
+          references: [...w.references],
+        },
+      ],
       draft: "",
+      selectionStart: 0,
+      selectionEnd: 0,
+      attachments: [],
       references: [],
-      pending: true,
+      expanded: false,
     });
   }
+
+  function steerWith(explicitText?: string) {
+    const text = (explicitText ?? w.draft).trim();
+    if (!text || !w.pending) return;
+    const now = Date.now();
+    store((prev) => {
+      const target = prev[active];
+      if (!target) return prev;
+      const clearDraft = explicitText === undefined;
+      const draftPatch = clearDraft
+        ? {
+            draft: "",
+            selectionStart: 0,
+            selectionEnd: 0,
+            attachments: [],
+            references: [],
+            expanded: false,
+          }
+        : {};
+      if (active === "mind") {
+        const steerMsg: AssistantMessage = {
+          id: `steer-${now}`,
+          role: "user",
+          text: `[立即补充] ${text}`,
+          timestampMs: now,
+        };
+        return {
+          ...prev,
+          [active]: {
+            ...target,
+            ...draftPatch,
+            assistantMessages: [...target.assistantMessages, steerMsg],
+          },
+        };
+      }
+      const turns = [...target.codingTurns];
+      const last = turns[turns.length - 1];
+      if (last) {
+        turns[turns.length - 1] = {
+          ...last,
+          items: [
+            ...last.items,
+            {
+              id: `steer-${now}`,
+              kind: "markdown",
+              text: `> 已收到立即补充指令：${text}`,
+              startMs: now,
+            },
+          ],
+        };
+      }
+      return {
+        ...prev,
+        [active]: {
+          ...target,
+          ...draftPatch,
+          codingTurns: turns,
+        },
+      };
+    });
+  }
+
+  function stopGeneration() {
+    // Works even when user has typed draft text! Preserves all already streamed text.
+    store((prev) => {
+      const target = prev[active];
+      if (!target?.pending) return prev;
+      const now = Date.now();
+      if (active === "mind") {
+        const msgs = [...target.assistantMessages];
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === "assistant") {
+          msgs[msgs.length - 1] = { ...last, streaming: false, stopped: true };
+        } else {
+          msgs.push({
+            id: `stopped-${now}`,
+            role: "assistant",
+            text: "已按要求停止等待。",
+            timestampMs: now,
+            stopped: true,
+          });
+        }
+        return {
+          ...prev,
+          [active]: {
+            ...target,
+            pending: false,
+            assistantWaiting: "none",
+            assistantMessages: msgs,
+          },
+        };
+      }
+      const turns = [...target.codingTurns];
+      const last = turns[turns.length - 1];
+      if (last) {
+        turns[turns.length - 1] = {
+          ...last,
+          isGenerating: false,
+          stoppedByUser: true,
+          completedAtMs: now,
+          items: last.items.map((item) => {
+            if (item.kind === "markdown") return { ...item, streaming: false };
+            if (item.status === "running")
+              return { ...item, status: "aborted", completedAtMs: now };
+            return item;
+          }),
+        };
+      }
+      return {
+        ...prev,
+        [active]: {
+          ...target,
+          pending: false,
+          codingTurns: turns,
+        },
+      };
+    });
+  }
+
+  // Pending approvals across active coding session (NEVER folded)
+  const allTurnItems = useMemo(
+    () => (current ? w.codingTurns.flatMap((t) => t.items) : []),
+    [current, w.codingTurns],
+  );
+  const approvalState = useMemo(() => extractPendingApprovals(allTurnItems), [allTurnItems]);
+
+  function respondApproval(decision: "once" | "session" | "reject") {
+    const pending = approvalState.current;
+    if (!pending) return;
+    const now = Date.now();
+    const isReject = decision === "reject";
+    const statusText = isReject
+      ? "已取消更新。"
+      : decision === "session"
+        ? "已在本会话允许此操作，正在更新图表样式。"
+        : "正在更新图表样式。";
+
+    // Single-use / session-scoped approval NEVER changes long-term permissions in prefs!
+    if (current) {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === current.id ? { ...s, group: isReject ? "已完成" : "进行中" } : s,
+        ),
+      );
+    }
+
+    store((prev) => {
+      const target = prev[active];
+      if (!target) return prev;
+      const turns = target.codingTurns.map((turn) => {
+        if (!turn.items.some((item) => item.id === pending.id)) return turn;
+        const nextItems: TurnItem[] = turn.items.map((item) =>
+          item.id === pending.id && item.kind !== "markdown"
+            ? {
+                ...item,
+                status: isReject ? "aborted" : "done",
+                completedAtMs: now,
+                detail:
+                  decision === "once"
+                    ? "用户选择：仅允许这次（未提升长期权限）"
+                    : decision === "session"
+                      ? "用户选择：本会话允许（未提升长期权限）"
+                      : "用户拒绝了该操作",
+              }
+            : item,
+        );
+        nextItems.push({
+          id: `appr-res-${now}`,
+          kind: "markdown",
+          text: statusText,
+          startMs: now,
+          completedAtMs: now,
+        });
+        return { ...turn, items: nextItems, completedAtMs: now };
+      });
+      return {
+        ...prev,
+        [active]: {
+          ...target,
+          codingTurns: turns,
+          messages: [...target.messages, statusText],
+        },
+      };
+    });
+  }
+
+  function openFileRequest(payload: FileOpenPayload) {
+    if (!current) return;
+    const req: ReceiverRequest = {
+      kind: "file",
+      targetSurface: "workbench-file",
+      sessionId: current.id,
+      sessionTitle: current.title,
+      device: current.project.device,
+      projectName: current.project.name,
+      directory: current.directory,
+      path: payload.path,
+      line: payload.line ?? 18,
+      timestampMs: Date.now(),
+    };
+    change({
+      open: true,
+      view: "文件",
+      located: true,
+      locatedPath: payload.path,
+      locatedLine: payload.line ?? 18,
+      lastReceiverRequest: req,
+    });
+  }
+
+  function openHtmlRequest(payload: HtmlPreviewPayload) {
+    if (current) {
+      const req: ReceiverRequest = {
+        kind: "html",
+        targetSurface: "workbench-html",
+        sessionId: current.id,
+        sessionTitle: current.title,
+        device: current.project.device,
+        projectName: current.project.name,
+        directory: current.directory,
+        title: payload.title,
+        html: payload.html,
+        timestampMs: Date.now(),
+      };
+      change({
+        open: true,
+        view: "HTML 预览",
+        htmlPreviewTitle: payload.title,
+        htmlPreviewCode: payload.html,
+        htmlStopped: false,
+        htmlShowSource: false,
+        htmlReloadCount: (w.htmlReloadCount ?? 0) + 1,
+        lastReceiverRequest: req,
+      });
+    } else {
+      const req: ReceiverRequest = {
+        kind: "html",
+        targetSurface: "assistant-html-overlay",
+        sessionId: "mind",
+        sessionTitle: name,
+        device: "林间的 MacBook",
+        projectName: "助理主对话",
+        directory: "~",
+        title: payload.title,
+        html: payload.html,
+        timestampMs: Date.now(),
+      };
+      change({ lastReceiverRequest: req });
+      setAssistantHtml(payload);
+    }
+  }
+
+  function referenceFromWorkbench() {
+    const refStr = w.located ? `${w.locatedPath}:${w.locatedLine}` : file;
+    change({
+      references: Array.from(new Set([...w.references, refStr])),
+      open: !overlay && w.open,
+    });
+    requestAnimationFrame(() => draftRef.current?.focus());
+  }
+
+  function retryLatestTurn() {
+    if (active === "mind") {
+      launchMessage("mind", "重新整理刚才的结果", [], [], false);
+      return;
+    }
+    const lastTurn = w.codingTurns[w.codingTurns.length - 1];
+    launchMessage(active, lastTurn?.userText ?? "重试上一轮任务", [], [], false);
+  }
+
+  // Triggered from Demo Controls (⌘⇧D) to verify edge cases interactively
+  function injectReadingInsertions() {
+    const now = Date.now();
+    if (active === "mind") {
+      const extra: AssistantMessage[] = [
+        {
+          id: `ins-img-${now}`,
+          role: "assistant",
+          text: "",
+          mediaOnly: true,
+          imageCaption: "新到达的东澳湾潮位插图",
+          timestampMs: now,
+        },
+        {
+          id: `ins-msg-${now + 1}`,
+          role: "assistant",
+          text: "刚刚同步了一条新的潮位播报：预计 17:10 起开始落潮。",
+          timestampMs: now + 1000,
+        },
+      ];
+      change({ assistantMessages: [...w.assistantMessages, ...extra] });
+    } else {
+      const extraTurn: CodingTurn = {
+        id: `ins-turn-${now}`,
+        userText: "追加核对最新实测插图与工具输出",
+        userTimestampMs: now,
+        isGenerating: false,
+        completedAtMs: now + 2000,
+        items: [
+          {
+            id: `ins-r1-${now}`,
+            kind: "read",
+            label: "读取新增潮位插图",
+            path: "assets/tide-live.svg",
+            status: "done",
+            startMs: now,
+            completedAtMs: now + 1000,
+          },
+          {
+            id: `ins-md-${now}`,
+            kind: "markdown",
+            text: "![东澳湾实时潮位](tide-coast)\n\n已插入新图片与后续工具输出。",
+            startMs: now + 1200,
+            completedAtMs: now + 2000,
+          },
+        ],
+      };
+      change({ codingTurns: [...w.codingTurns, extraTurn] });
+    }
+  }
+
+  function triggerFailureState(kind: "business" | "technical") {
+    const now = Date.now();
+    if (active === "mind") {
+      const errMsg: AssistantMessage = {
+        id: `err-${now}`,
+        role: "assistant",
+        text:
+          kind === "business"
+            ? "未能生成指定日期的潮汐表。"
+            : "流式连接在输出中途断开，以上为已收到部分。",
+        timestampMs: now,
+        errorKind: kind,
+        errorMessage:
+          kind === "business" ? "缺少 2026-12-20 站点数据" : "上游响应超时（已保留已有正文）",
+      };
+      change({
+        pending: false,
+        assistantWaiting: "none",
+        assistantMessages: [...w.assistantMessages, errMsg],
+      });
+    } else {
+      const errTurn: CodingTurn = {
+        id: `err-turn-${now}`,
+        userText: kind === "business" ? "执行潮位单元测试" : "同步远程构建产物",
+        userTimestampMs: now,
+        isGenerating: false,
+        errorKind: kind,
+        errorMessage:
+          kind === "business"
+            ? "断言失败：满潮刻度偏差超过 5 分钟"
+            : "模型流式通道中断（网络抖动）",
+        completedAtMs: now + 1500,
+        items: [
+          {
+            id: `err-step-${now}`,
+            kind: "command",
+            label: kind === "business" ? "pnpm test src/chart.test.ts" : "sync-artifacts",
+            detail:
+              kind === "business"
+                ? "AssertionError: expected 16:30 to equal 16:25"
+                : "ETIMEDOUT: stream closed unexpectedly",
+            status: "error",
+            startMs: now,
+            completedAtMs: now + 1200,
+          },
+          {
+            id: `err-prose-${now}`,
+            kind: "markdown",
+            text:
+              kind === "business"
+                ? "测试执行阶段发现刻度偏差，你可以展开步骤查看错误堆栈或点击重试。"
+                : "连接中断前已保留部分说明，点击重试可继续执行。",
+            startMs: now + 1300,
+          },
+        ],
+      };
+      change({ pending: false, codingTurns: [...w.codingTurns, errTurn] });
+    }
+  }
+
+  // Smooth auto-follow ONLY when caughtUp === true (never pulls user back when reading scrolled up!)
+  const contentFingerprint = `${active}:${w.codingTurns.length}:${w.codingTurns
+    .map((t) => `${t.items.length}:${t.isGenerating}`)
+    .join(",")}:${w.assistantMessages.length}:${w.assistantWaiting}`;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Fingerprint intentionally triggers scroll follow when transcript grows.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+    if (
+      shouldAutoFollow({
+        isGenerating: w.pending,
+        caughtUp: scrollState.caughtUp,
+        isAppendedPrompt: false,
+      })
+    ) {
+      const behavior = shouldUseSmoothFollow(distance, el.clientHeight) ? "smooth" : "auto";
+      el.scrollTo({ top: el.scrollHeight, behavior });
+      setScrollState({ distanceFromBottom: 0, caughtUp: true });
+    } else {
+      setScrollState((prev) =>
+        prev.distanceFromBottom === distance ? prev : { ...prev, distanceFromBottom: distance },
+      );
+    }
+  }, [contentFingerprint, w.pending]);
+
   useEffect(() => {
     function resize() {
       measure(window.innerWidth);
@@ -246,10 +1160,10 @@ function Desktop({ reset }: { reset: () => void }) {
         if (!modal || modal === "演示控制") show(modal ? "" : "演示控制");
         return;
       }
-      if (modal) return;
+      if (modal || zoomPayload || assistantHtml) return;
       if (e.key === "Escape" && opened) {
         change({ open: false });
-        requestAnimationFrame(() => draft.current?.focus());
+        requestAnimationFrame(() => draftRef.current?.focus());
       }
       if (!e.metaKey && !e.ctrlKey) return;
       if (e.code === `Key${prefs.shortcut.slice(-1)}`) {
@@ -272,6 +1186,24 @@ function Desktop({ reset }: { reset: () => void }) {
       window.removeEventListener("keydown", key);
     };
   });
+
+  useEffect(() => {
+    if (!linkToast) return;
+    const timer = setTimeout(() => setLinkToast(""), 2600);
+    return () => clearTimeout(timer);
+  }, [linkToast]);
+
+  const richCallbacks: RichContentCallbacks = {
+    sessionKind: current ? "coding" : "assistant",
+    collapseLongCode: prefs.collapseLongCode,
+    offline,
+    onOpenFile: openFileRequest,
+    onOpenHtml: openHtmlRequest,
+    onOpenLink: (url, title) => setLinkToast(`已模拟打开链接：${title}（${url}）`),
+    onZoom: (payload) => setZoomPayload(payload),
+    onCopyRecord: (record) => setLastCopy(record),
+  };
+
   const navigation = (
     <Navigation
       {...{ sessions, active, name, select, offline, settings }}
@@ -280,12 +1212,19 @@ function Desktop({ reset }: { reset: () => void }) {
       openSearch={() => show("搜索会话")}
     />
   );
-  function reference() {
-    change({ references: Array.from(new Set([...w.references, file])), open: !overlay && w.open });
-    requestAnimationFrame(() => draft.current?.focus());
-  }
-  const recover = () => fail("正常");
-  const opening = openingMessage(active);
+
+  const recover = () => {
+    fail("正常");
+    setSendError("");
+  };
+
+  const showScrollButton = shouldShowScrollToBottomButton({
+    distanceFromBottom: scrollState.distanceFromBottom,
+    isPinnedToBottom: scrollState.caughtUp,
+    isObstructed: Boolean(modal || zoomPayload || assistantHtml),
+    hasNewMessageBanner: false,
+  });
+
   return (
     <DesignProvider
       reducedMotion={motions[prefs.motion]}
@@ -295,6 +1234,23 @@ function Desktop({ reset }: { reset: () => void }) {
     >
       <div
         className="desktop"
+        data-last-copy-kind={lastCopy?.kind ?? ""}
+        data-last-copy-text={lastCopy?.text ?? ""}
+        data-last-copy-html={lastCopy?.html ?? ""}
+        data-last-receiver={
+          w.lastReceiverRequest
+            ? JSON.stringify({
+                kind: w.lastReceiverRequest.kind,
+                targetSurface: w.lastReceiverRequest.targetSurface,
+                sessionTitle: w.lastReceiverRequest.sessionTitle,
+                device: w.lastReceiverRequest.device,
+                directory: w.lastReceiverRequest.directory,
+                path: w.lastReceiverRequest.path,
+                line: w.lastReceiverRequest.line,
+                title: w.lastReceiverRequest.title,
+              })
+            : ""
+        }
         style={{ fontFamily: p.font === "宋体" ? "STSong, serif" : "var(--koto-font-sans)" }}
       >
         {!floating && (
@@ -346,6 +1302,7 @@ function Desktop({ reset }: { reset: () => void }) {
               </div>
             )}
           </header>
+
           {fault !== "正常" && (
             <div className="warning" role="alert">
               <Icon name="circle-alert" />
@@ -358,129 +1315,187 @@ function Desktop({ reset }: { reset: () => void }) {
               </button>
             </div>
           )}
-          <div className="scroll koto-scroll-area" key={active}>
+
+          {sendError && (
+            <div className="warning sendFailureBanner" role="alert">
+              <Icon name="circle-alert" />
+              <span>{sendError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  recover();
+                  draftRef.current?.focus();
+                }}
+              >
+                恢复并继续编辑
+              </button>
+            </div>
+          )}
+
+          {linkToast && (
+            <div className="inlineToast" role="status">
+              <Icon name="link" size="xs" />
+              <span>{linkToast}</span>
+            </div>
+          )}
+
+          <div
+            ref={scrollRef}
+            className="scroll koto-scroll-area"
+            data-distance-from-bottom={scrollState.distanceFromBottom}
+            data-caught-up={scrollState.caughtUp ? "true" : "false"}
+            key={active}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              const dist = Math.max(
+                0,
+                Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
+              );
+              setScrollState({
+                distanceFromBottom: dist,
+                caughtUp: isNearBottom(dist),
+              });
+            }}
+          >
             <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
               {!available.length ? (
                 <>
                   <div className="empty">
                     <Icon name="folder-plus" size="hero" />
                     <h2>还没有项目</h2>
+                    <p>先添加一个项目文件夹，即可创建编码会话</p>
                   </div>
                   <Button type="button" variant="primary" onClick={() => show("添加项目文件夹")}>
                     添加项目文件夹
                   </Button>
                 </>
-              ) : current && !opening ? (
-                !w.messages.length && (
-                  <div className="empty">
-                    <Icon name="message-square-plus" size="hero" />
-                    输入消息，开始新会话
-                  </div>
-                )
+              ) : current && w.codingTurns.length === 0 ? (
+                <div className="empty">
+                  <Icon name="message-square-plus" size="hero" />
+                  输入消息，开始新会话
+                </div>
               ) : current ? (
-                <>
-                  <p className="bubble message">{current.title}</p>
-                  <small style={{ fontSize: p.agent }}>已读取 2 个文件</small>
-                  <p className="message">{opening}</p>
-                  <div className="row wrap">
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={() => change({ open: true, view: "文件", located: true })}
-                    >
-                      <Icon name="file-text" />
-                      {file}
-                    </button>
-                    <button type="button" className="chip" onClick={reference}>
-                      <Icon name="text-quote" />
-                      追加引用
-                    </button>
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={() => change({ open: true, view: "HTML 预览" })}
-                    >
-                      预览 HTML
-                    </button>
-                  </div>
-                  {current.group === "需要关注" && (
-                    <article>
-                      允许更新图表样式吗？
-                      <div className="row">
-                        {["仅允许这次", "拒绝"].map((action, i) => (
-                          <button
-                            type="button"
-                            key={action}
-                            onClick={() => {
-                              setSessions(
-                                sessions.map((s) =>
-                                  s === current ? { ...s, group: i ? "已完成" : "进行中" } : s,
-                                ),
-                              );
-                              change({
-                                messages: [
-                                  ...w.messages,
-                                  i ? "已取消更新。" : "正在更新图表样式。",
-                                ],
-                              });
-                            }}
-                          >
-                            {action}
-                          </button>
-                        ))}
-                      </div>
-                    </article>
-                  )}
-                </>
+                <div className="codingTranscript" data-transcript-kind="coding">
+                  {w.codingTurns.map((turn, idx) => (
+                    <CodingTurnView
+                      key={turn.id}
+                      sessionId={active}
+                      turn={turn}
+                      showPublicProseAlways={prefs.showPublicProseAlways}
+                      foldOverrides={foldOverrides}
+                      onToggleFold={(key, next) =>
+                        setFoldOverrides((prev) => ({ ...prev, [key]: next }))
+                      }
+                      agentFontSize={p.agent}
+                      callbacks={richCallbacks}
+                      onOpenReview={() => change({ open: true, view: "变更" })}
+                      onRetry={retryLatestTurn}
+                      isLatestTurn={idx === w.codingTurns.length - 1}
+                    />
+                  ))}
+                </div>
               ) : (
-                <p className="message assistant">{opening}</p>
+                <AssistantTranscriptView
+                  messages={w.assistantMessages}
+                  waitingVariant={w.assistantWaiting}
+                  callbacks={richCallbacks}
+                  onRetry={retryLatestTurn}
+                />
               )}
-              {w.messages.map((text, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: The transcript only appends rows.
-                <p className="message" key={i}>
-                  {text}
-                </p>
-              ))}
-              {w.pending && <small>正在整理…</small>}
             </div>
           </div>
-          <div className="composer">
-            {w.references.map((r, i) => (
-              <button
-                type="button"
-                key={r}
-                onClick={() => change({ references: w.references.filter((_, j) => i !== j) })}
-              >
-                {r}
-                <Icon name="x" />
-              </button>
-            ))}
-            <div className="row">
-              <textarea
-                ref={draft}
-                aria-label="消息"
-                placeholder={current ? "描述要修改的内容" : `给${name}发消息`}
-                value={w.draft}
-                onChange={(e) => change({ draft: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                variant="primary"
-                aria-label="发送"
-                disabled={!w.draft.trim() || w.pending || fault !== "正常"}
-                onClick={send}
-              >
-                <Icon name="arrow-up" />
-              </Button>
-            </div>
-          </div>
+
+          {showScrollButton && (
+            <button
+              type="button"
+              className="scrollToBottomBtn"
+              aria-label="回到底部"
+              title="回到底部"
+              onClick={() => {
+                const el = scrollRef.current;
+                if (!el) return;
+                el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                setScrollState({ distanceFromBottom: 0, caughtUp: true });
+              }}
+            >
+              <Icon name="arrow-down" size="sm" />
+            </button>
+          )}
+
+          <ComposerPanel
+            sessionId={active}
+            sessionKind={current ? "coding" : "assistant"}
+            assistantName={name}
+            tool={current?.tool}
+            device={current?.project.device ?? "林间的 MacBook"}
+            branch={current?.branch}
+            draft={w.draft}
+            selectionStart={w.selectionStart}
+            selectionEnd={w.selectionEnd}
+            attachments={w.attachments}
+            references={w.references}
+            expanded={w.expanded}
+            model={w.model}
+            effort={w.effort}
+            usage={w.usage}
+            isRunning={w.pending}
+            canSteer={w.canSteer}
+            disabled={fault !== "正常"}
+            sendShortcut={prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter"}
+            queue={w.queue}
+            pendingApproval={current ? approvalState.current : null}
+            queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
+            draftRef={draftRef}
+            onChangeDraft={(text, selectionStart, selectionEnd) => {
+              setSendError("");
+              change({ draft: text, selectionStart, selectionEnd });
+            }}
+            onChangeSelection={(selectionStart, selectionEnd) =>
+              change({ selectionStart, selectionEnd })
+            }
+            onChangeExpanded={(expanded) => change({ expanded })}
+            onAddAttachment={(att) => change({ attachments: [...w.attachments, att] })}
+            onRemoveAttachment={(attId) =>
+              change({ attachments: w.attachments.filter((a) => a.id !== attId) })
+            }
+            onAddReference={(refStr) =>
+              change({ references: Array.from(new Set([...w.references, refStr])) })
+            }
+            onRemoveReference={(refStr) =>
+              change({ references: w.references.filter((r) => r !== refStr) })
+            }
+            onChangeModel={(model) => change({ model })}
+            onChangeEffort={(effort) => change({ effort })}
+            onSend={send}
+            onQueue={queueDraft}
+            onSteer={steerWith}
+            onStop={stopGeneration}
+            onEditQueued={(qId, text) =>
+              change({
+                queue: w.queue.map((item) => (item.id === qId ? { ...item, text } : item)),
+              })
+            }
+            onDeleteQueued={(qId) => change({ queue: w.queue.filter((item) => item.id !== qId) })}
+            onMoveQueued={(qId, dir) => {
+              const idx = w.queue.findIndex((item) => item.id === qId);
+              if (idx < 0) return;
+              const targetIdx = dir === "up" ? idx - 1 : idx + 1;
+              if (targetIdx < 0 || targetIdx >= w.queue.length) return;
+              const next = [...w.queue];
+              const [moved] = next.splice(idx, 1);
+              if (moved) next.splice(targetIdx, 0, moved);
+              change({ queue: next });
+            }}
+            onSteerQueued={(qId) => {
+              const found = w.queue.find((item) => item.id === qId);
+              if (!found) return;
+              change({ queue: w.queue.filter((item) => item.id !== qId) });
+              steerWith(found.text);
+            }}
+            onRespondApproval={respondApproval}
+          />
         </div>
+
         <aside
           aria-label="工作台"
           aria-hidden={!opened}
@@ -494,7 +1509,7 @@ function Desktop({ reset }: { reset: () => void }) {
               min={340}
               max={width - nav - 360}
               value={panel}
-              resize={(width) => change({ width })}
+              resize={(nextWidth) => change({ width: nextWidth })}
             />
           )}
           {current && (
@@ -505,7 +1520,7 @@ function Desktop({ reset }: { reset: () => void }) {
                   type="button"
                   onClick={() => {
                     change({ open: false });
-                    requestAnimationFrame(() => draft.current?.focus());
+                    requestAnimationFrame(() => draftRef.current?.focus());
                   }}
                 >
                   返回对话
@@ -528,41 +1543,135 @@ function Desktop({ reset }: { reset: () => void }) {
                   {current.project.device} · {current.directory}
                 </small>
                 <h3>{current.title}</h3>
+                {w.lastReceiverRequest && (
+                  <div className="receiverMeta" data-receiver-panel="true">
+                    <small>
+                      模拟接收端 ·{" "}
+                      {w.lastReceiverRequest.targetSurface === "workbench-html"
+                        ? "编码工作台独立页签"
+                        : "编码工作台文件定位"}
+                    </small>
+                    <small>
+                      目标会话：{w.lastReceiverRequest.sessionTitle} · 设备：
+                      {w.lastReceiverRequest.device}
+                    </small>
+                    {w.lastReceiverRequest.path && (
+                      <small>
+                        定位：{w.lastReceiverRequest.path}:{w.lastReceiverRequest.line ?? 1}
+                      </small>
+                    )}
+                  </div>
+                )}
                 {w.view === "文件" &&
                   (w.located ? (
                     <>
                       <code>
-                        {file}
+                        {w.locatedPath}:{w.locatedLine}
                         <br />
                         const step = 6
                       </code>
-                      <button type="button" onClick={reference}>
+                      <button type="button" onClick={referenceFromWorkbench}>
                         引用到对话
                       </button>
                     </>
                   ) : (
-                    <button type="button" onClick={() => change({ located: true })}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openFileRequest({ path: "src/chart.ts", line: 18, label: file })
+                      }
+                    >
                       打开 {file}
                     </button>
                   ))}
                 {w.view === "HTML 预览" && (
-                  <div className="sample">
-                    <h2>潮汐预报</h2>下一次涨潮 · 16:30
+                  <div className="workbenchHtmlPanel" data-html-workbench-tab="true">
+                    <div className="row wrap">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          change({
+                            htmlStopped: false,
+                            htmlShowSource: false,
+                            htmlReloadCount: (w.htmlReloadCount ?? 1) + 1,
+                          })
+                        }
+                      >
+                        刷新
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={Boolean(w.htmlStopped)}
+                        onClick={() => change({ htmlStopped: true })}
+                      >
+                        停止
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => change({ htmlShowSource: !w.htmlShowSource })}
+                      >
+                        {w.htmlShowSource ? "返回预览" : "查看源码"}
+                      </Button>
+                    </div>
+                    {w.htmlShowSource ? (
+                      <pre className="htmlSourceView koto-scroll-area">
+                        <code>{w.htmlPreviewCode ?? SAMPLE_HTML_SNIPPET}</code>
+                      </pre>
+                    ) : (
+                      <div className="sample">
+                        <h2>{w.htmlPreviewTitle ?? "潮汐预报"}</h2>
+                        <p>下一次涨潮 · 16:30（第 {w.htmlReloadCount ?? 1} 次加载）</p>
+                        {w.htmlStopped && <small>已停止预览更新</small>}
+                      </div>
+                    )}
                   </div>
                 )}
                 {w.view === "终端" && (
                   <code style={{ fontSize: p.terminal }}>{current.directory} ❯</code>
                 )}
-                {w.view === "变更" && "暂无变更"}
+                {w.view === "变更" && "已汇总本轮 6 个文件的变更，可在阶段 04 工作台逐行审阅。"}
               </article>
             </div>
           )}
         </aside>
       </div>
+
       {fault === "正常" &&
         Object.entries(spaces).map(
-          ([id, space]) => space.pending && <Replay key={id} id={id} speed={speed} store={store} />,
+          ([id, space]) =>
+            space.pending && (
+              <PlaybackDriver
+                key={id}
+                id={id}
+                isMind={id === "mind"}
+                speed={speed}
+                store={store}
+                onStartQueued={startNextQueued}
+              />
+            ),
         )}
+
+      {zoomPayload && (
+        <ZoomOverlay
+          payload={zoomPayload}
+          close={() => setZoomPayload(null)}
+          onCopyRecord={(record) => setLastCopy(record)}
+        />
+      )}
+
+      {assistantHtml && (
+        <AssistantHtmlOverlay
+          title={assistantHtml.title}
+          html={assistantHtml.html}
+          sessionName={name}
+          device="林间的 MacBook"
+          close={() => setAssistantHtml(null)}
+        />
+      )}
+
       {modal && (
         <Modal
           key={modal}
@@ -573,7 +1682,7 @@ function Desktop({ reset }: { reset: () => void }) {
           restoreFocus={() => {
             if (!focusAfterSelection.current) return false;
             focusAfterSelection.current = false;
-            draft.current?.focus();
+            draftRef.current?.focus();
             return true;
           }}
         >
@@ -587,6 +1696,7 @@ function Desktop({ reset }: { reset: () => void }) {
                   ["项目", current.project.name],
                   ["设备", current.project.device],
                   ["编码工具", current.tool],
+                  ["分支", current.branch],
                   ["工作目录", current.directory],
                 ].map(([key, value]) => (
                   <div key={key}>
@@ -613,7 +1723,73 @@ function Desktop({ reset }: { reset: () => void }) {
                 change={(theme) => patch({ theme })}
               />
               <Choice label="异常" items={faults} value={fault} change={fail} />
-              <Button variant="secondary" onClick={reset}>
+              <div className="demoReplayActions">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    launchMessage(
+                      active,
+                      active === "mind"
+                        ? "帮我再核对一次东澳湾今晚的落潮窗口"
+                        : "重新核对刻度步长并输出流式代码片段",
+                      [],
+                      [],
+                      false,
+                    );
+                  }}
+                >
+                  {active === "mind" ? "开始助理等待与流式回放" : "开始编码流式回放"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    injectReadingInsertions();
+                  }}
+                >
+                  插入图片与后续消息
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    triggerFailureState("business");
+                  }}
+                >
+                  模拟业务失败
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    triggerFailureState("technical");
+                  }}
+                >
+                  模拟技术异常
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    setSendError("发送失败（模拟网络超时），已为你保留当前草稿与选区。");
+                  }}
+                >
+                  模拟发送失败（保留草稿）
+                </Button>
+              </div>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  clearPersisted();
+                  reset();
+                }}
+              >
                 重置演示数据
               </Button>
             </>
@@ -653,9 +1829,11 @@ function Desktop({ reset }: { reset: () => void }) {
     </DesignProvider>
   );
 }
+
 function App() {
   const [epoch, set] = useState(0);
   return <Desktop key={epoch} reset={() => set(epoch + 1)} />;
 }
+
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);

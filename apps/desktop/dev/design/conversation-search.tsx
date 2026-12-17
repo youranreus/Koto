@@ -28,9 +28,17 @@ export function ConversationSearch({
     })),
   ].flatMap((row) => {
     if ([row.title, row.detail].some((value) => value.toLowerCase().includes(term))) return [row];
-    const match = [openingMessage(row.id), ...(spaces[row.id]?.messages ?? [])].find((text) =>
-      text.toLowerCase().includes(term),
-    );
+    const space = spaces[row.id];
+    const searchable = [
+      openingMessage(row.id),
+      ...(space?.messages ?? []),
+      ...(space?.assistantMessages.map((m) => m.text) ?? []),
+      ...(space?.codingTurns.flatMap((t) => [
+        t.userText,
+        ...t.items.map((item) => (item.kind === "markdown" ? item.text : item.label)),
+      ]) ?? []),
+    ];
+    const match = searchable.find((text) => text.toLowerCase().includes(term));
     return match ? [{ ...row, detail: `${row.detail} · ${match}` }] : [];
   });
   function update(value: string) {
