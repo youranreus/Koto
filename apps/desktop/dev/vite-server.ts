@@ -317,6 +317,8 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
           req.url = `/app.html${parsed.search}`;
         } else if (parsed.pathname === "/review" || parsed.pathname === "/review/") {
           req.url = `/review.html${parsed.search}`;
+        } else if (parsed.pathname === "/design" || parsed.pathname === "/design/") {
+          req.url = `/design.html${parsed.search}`;
         } else if (parsed.pathname === "/design-system" || parsed.pathname === "/design-system/") {
           req.url = `/design-system.html${parsed.search}`;
         }
