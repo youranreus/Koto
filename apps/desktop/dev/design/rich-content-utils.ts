@@ -1,3 +1,5 @@
+import { workspacePath } from "@koto/design";
+
 export interface StreamingCodeSplit {
   lines: number;
   prefix: string;
@@ -144,7 +146,7 @@ export function parseInlineMentions(
   }
 
   const pattern =
-    /(\[skill:[^\]]+\]|\[file:[^\]]+\]|@[\w./-]+\.[a-z0-9]+(?::\d+(?:-\d+)?)?|\$[A-Za-z\u4e00-\u9fa5][\w\u4e00-\u9fa5-]*)/gi;
+    /(\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+)\)|\[skill:[^\]]+\]|\[file:[^\]]+\]|@[\w./-]+\.[a-z0-9]+(?::\d+(?:-\d+)?)?|\$[A-Za-z\u4e00-\u9fa5][\w\u4e00-\u9fa5-]*)/gi;
   let lastIndex = 0;
   for (const match of text.matchAll(pattern)) {
     const idx = match.index ?? 0;
@@ -152,7 +154,16 @@ export function parseInlineMentions(
       segments.push({ kind: "text", text: text.slice(lastIndex, idx) });
     }
     const raw = match[0] ?? "";
-    if (raw.startsWith("[skill:") && raw.endsWith("]")) {
+    if (match[2]) {
+      const href = workspacePath(match[2]);
+      if (href)
+        segments.push({
+          kind: "file",
+          path: decodeURIComponent(href),
+          label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+        });
+      else segments.push({ kind: "text", text: raw });
+    } else if (raw.startsWith("[skill:") && raw.endsWith("]")) {
       const name = raw.slice(7, -1).trim();
       segments.push({ kind: "skill", name, label: name });
     } else if (raw.startsWith("[file:") && raw.endsWith("]")) {

@@ -1,4 +1,12 @@
-import { Button, DropdownMenu, FileIcon, Icon, Popover } from "@koto/design";
+import {
+  Button,
+  type Complete,
+  ComposerEditor,
+  DropdownMenu,
+  FileIcon,
+  Icon,
+  Popover,
+} from "@koto/design";
 import {
   type ReactNode,
   type RefObject,
@@ -10,6 +18,7 @@ import {
 } from "react";
 import claudeIcon from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-claude.png";
 import codexIcon from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-codex.png";
+import { ComposerInput, useComposerDock } from "./composer-input.tsx";
 import {
   COMPOSER_DEFAULT_SINGLE_LINE_PX,
   type ContextUsageCategory,
@@ -66,7 +75,7 @@ export const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
 ] as const;
 
 export const MODEL_OPTIONS = ["GPT-5.3 Codex", "Claude Sonnet 4.6", "Claude Opus 4.6"] as const;
-export const EFFORT_OPTIONS = ["默认", "低", "中", "高"] as const;
+export const EFFORT_OPTIONS = ["Default", "Low", "Medium", "High"] as const;
 
 const MENTION_FILES = [
   { label: "src/chart.ts:18-24", detail: "潮位刻度配置" },
@@ -82,6 +91,18 @@ const MENTION_SKILLS = [
 ] as const;
 
 export interface ComposerPanelProps {
+  connected?:
+    | {
+        attach: () => void;
+        removeAttachment: (id: string) => void;
+        skillLabels: ReadonlyMap<string, string>;
+        complete: Complete;
+        controls: ReactNode;
+        branchControl: ReactNode;
+        path: string;
+        canStop: boolean;
+      }
+    | undefined;
   sessionId: string;
   sessionKind: "assistant" | "coding";
   assistantName: string;
@@ -179,7 +200,11 @@ function AnimatedTray({
   );
 }
 
-function CascadingModelPicker({
+export function CascadingModelPicker({
+  deferred,
+  catalog = MODEL_CATALOG,
+  levels,
+  disabled,
   sessionKind,
   tool,
   model,
@@ -187,6 +212,10 @@ function CascadingModelPicker({
   onChangeModel,
   onChangeEffort,
 }: {
+  deferred?: boolean;
+  catalog?: readonly ModelCatalogEntry[];
+  levels?: { value: string; label: string }[];
+  disabled?: boolean;
   sessionKind: "assistant" | "coding";
   tool?: Tool | undefined;
   model: string;
@@ -249,13 +278,16 @@ function CascadingModelPicker({
 
   const normalizedQuery = query.trim().toLowerCase();
   const filteredModels = useMemo(() => {
-    if (!normalizedQuery) return MODEL_CATALOG;
-    return MODEL_CATALOG.filter(
+    if (!normalizedQuery) return catalog;
+    return catalog.filter(
       (m) =>
         m.name.toLowerCase().includes(normalizedQuery) ||
         m.harness.toLowerCase().includes(normalizedQuery),
     );
-  }, [normalizedQuery]);
+  }, [normalizedQuery, catalog]);
+  const modelLabel = catalog.find((m) => m.id === model)?.name ?? model;
+  const options = levels ?? EFFORT_OPTIONS.map((value) => ({ value, label: value }));
+  const effortLabel = options.find((o) => o.value === effort)?.label ?? effort;
 
   const codexModels = filteredModels.filter((m) => m.harness === "Codex");
   const claudeModels = filteredModels.filter((m) => m.harness === "Claude Code");
@@ -265,6 +297,7 @@ function CascadingModelPicker({
       <button
         type="button"
         className="composerModelTrigger"
+        disabled={disabled}
         aria-label="选择模型与思考深度"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -281,8 +314,11 @@ function CascadingModelPicker({
             />
           </span>
         )}
-        <span className="modelTriggerPrimary">{model}</span>
-        <span className="modelTriggerMeta">{effort}</span>
+        <span className="modelTriggerPrimary">{modelLabel}</span>
+        <span className="modelTriggerMeta">
+          {effortLabel}
+          {deferred && " · 下轮生效"}
+        </span>
         <Icon name="chevron-down" size="xs" />
       </button>
 
@@ -298,14 +334,15 @@ function CascadingModelPicker({
               type="button"
               role="menuitem"
               aria-haspopup="menu"
+              disabled={!options.length}
               aria-expanded={submenu === "effort"}
               className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
-              onMouseEnter={() => setSubmenu("effort")}
+              onMouseEnter={() => options.length && setSubmenu("effort")}
               onClick={() => setSubmenu("effort")}
             >
               <span className="cascadeRowLabel">思考深度</span>
               <span className="cascadeRowValue">
-                <span>{effort}</span>
+                <span>{effortLabel}</span>
                 <Icon name="chevron-right" size="xs" />
               </span>
             </button>
@@ -317,20 +354,20 @@ function CascadingModelPicker({
                 aria-label="思考深度"
                 data-cascade-submenu="effort"
               >
-                {EFFORT_OPTIONS.map((opt) => (
+                {options.map((opt) => (
                   <button
-                    key={opt}
+                    key={opt.value}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={opt === effort}
+                    aria-checked={opt.value === effort}
                     className="cascadeRow"
                     onClick={() => {
-                      onChangeEffort(opt);
+                      onChangeEffort(opt.value);
                       setOpen(false);
                     }}
                   >
-                    <span className="cascadeRowLabel">{opt}</span>
-                    {opt === effort && <Icon name="check" size="xs" />}
+                    <span className="cascadeRowLabel">{opt.label}</span>
+                    {opt.value === effort && <Icon name="check" size="xs" />}
                   </button>
                 ))}
               </div>
@@ -351,7 +388,7 @@ function CascadingModelPicker({
             >
               <span className="cascadeRowLabel">模型</span>
               <span className="cascadeRowValue">
-                <span>{model}</span>
+                <span>{modelLabel}</span>
                 <Icon name="chevron-right" size="xs" />
               </span>
             </button>
@@ -405,7 +442,6 @@ function CascadingModelPicker({
                         >
                           <span className="cascadeModelName">
                             <span>{opt.name}</span>
-                            <span className="cascadeModelTier">{effort}</span>
                           </span>
                           {opt.id === model && <Icon name="check" size="xs" />}
                         </button>
@@ -436,7 +472,6 @@ function CascadingModelPicker({
                         >
                           <span className="cascadeModelName">
                             <span>{opt.name}</span>
-                            <span className="cascadeModelTier">{effort}</span>
                           </span>
                           {opt.id === model && <Icon name="check" size="xs" />}
                         </button>
@@ -502,27 +537,14 @@ export function ComposerPanel(props: ComposerPanelProps) {
     onRespondApproval,
   } = props;
 
-  const dockRef = useRef<HTMLDivElement>(null);
+  const { connected } = props;
+  const skillNames = useMemo(
+    () => Array.from(connected?.skillLabels.keys() ?? []),
+    [connected?.skillLabels],
+  );
+  const dockRef = useComposerDock();
   const boxRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLSpanElement>(null);
-
-  // Sync floating dock height into parent .chat CSS variable so .lane bottom padding matches dynamically
-  useLayoutEffect(() => {
-    const dock = dockRef.current;
-    if (!dock) return;
-    const syncDock = () => {
-      const chatEl = dock.closest<HTMLElement>(".chat");
-      if (chatEl) {
-        const h = Math.ceil(dock.getBoundingClientRect().height);
-        chatEl.style.setProperty("--composer-dock-height", `${h}px`);
-      }
-    };
-    syncDock();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(syncDock);
-    ro.observe(dock);
-    return () => ro.disconnect();
-  }, []);
   const composingRef = useRef(false);
   const restoringSelectionRef = useRef(false);
   const [boxWidth, setBoxWidth] = useState(0);
@@ -548,7 +570,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
   }, [draft, selectionStart]);
 
   const mentionCandidates = useMemo(() => {
-    if (!mentionTrigger) return [];
+    if (connected || !mentionTrigger) return [];
     if (mentionTrigger.kind === "file") {
       return MENTION_FILES.filter(
         (f) =>
@@ -568,7 +590,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
       label: s.name,
       detail: s.detail,
     }));
-  }, [mentionTrigger]);
+  }, [mentionTrigger, connected]);
 
   // Measure component width via ResizeObserver (Appendix A UOr: 0 < w < 500)
   useLayoutEffect(() => {
@@ -591,7 +613,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
   });
 
   useLayoutEffect(() => {
-    const ta = draftRef.current;
+    const ta =
+      draftRef.current ?? boxRef.current?.querySelector<HTMLElement>("[data-lexical-editor]");
     if (!ta) return;
     void [draft.length, boxWidth, expanded];
     const style = getComputedStyle(ta);
@@ -604,9 +627,10 @@ export function ComposerPanel(props: ComposerPanelProps) {
     const contentHeight = Math.max(0, Math.round(ta.scrollHeight - padTop - padBottom));
     ta.style.height = prevHeight;
 
-    const mirrorWidth = mirrorRef.current
-      ? Math.ceil(mirrorRef.current.getBoundingClientRect().width)
-      : 0;
+    const mirrorWidth =
+      ta instanceof HTMLTextAreaElement && mirrorRef.current
+        ? Math.ceil(mirrorRef.current.getBoundingClientRect().width)
+        : 0;
     const clientWidth = Math.round(ta.clientWidth);
 
     setMeasured({
@@ -729,7 +753,18 @@ export function ComposerPanel(props: ComposerPanelProps) {
     else if (intent === "steer") onSteer();
   };
 
-  const plusMenu = (
+  const plusMenu = connected ? (
+    <button
+      type="button"
+      disabled={disabled}
+      className="composerPlusBtn"
+      aria-label="添加附件"
+      title="添加附件"
+      onClick={connected.attach}
+    >
+      <Icon name="plus" size="base" />
+    </button>
+  ) : (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button
@@ -782,7 +817,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
     </DropdownMenu.Root>
   );
 
-  const modelControls = (
+  const modelControls = connected?.controls ?? (
     <CascadingModelPicker
       sessionKind={sessionKind}
       tool={tool}
@@ -795,7 +830,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
   const primaryActions = (
     <div className="composerActionBtns">
-      {isRunning && hasContent && canSteer && (
+      {!connected && isRunning && hasContent && canSteer && (
         <Button
           type="button"
           size="sm"
@@ -806,7 +841,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
           立即补充
         </Button>
       )}
-      {isRunning && hasContent && (
+      {!connected && isRunning && hasContent && (
         <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={onQueue}>
           加入队列
         </Button>
@@ -816,6 +851,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
           type="button"
           variant="primary"
           shape="circle"
+          disabled={connected && !connected.canStop}
           className="composerStopBtn"
           aria-label="停止生成"
           title="停止生成"
@@ -823,7 +859,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
         >
           <Icon name="stop" size="sm" />
         </Button>
-      ) : (
+      ) : null}
+      {(!isRunning || (connected && hasContent)) && (
         <Button
           type="button"
           variant="primary"
@@ -832,7 +869,9 @@ export function ComposerPanel(props: ComposerPanelProps) {
           aria-label="发送"
           title={sendShortcut === "enter" ? "发送（Enter）" : "发送（⌘/Ctrl+Enter）"}
           disabled={!hasContent || disabled}
-          onClick={onSend}
+          onClick={() => {
+            if (!composingRef.current) onSend();
+          }}
         >
           <Icon name="arrow-up" size="sm" />
         </Button>
@@ -993,167 +1032,175 @@ export function ComposerPanel(props: ComposerPanelProps) {
           )}
         </AnimatedTray>
 
-        {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
-        <AnimatedTray
-          visible={Boolean(showScrollToBottom && onScrollToBottom)}
-          className="dockHeaderTraySlot"
-        >
-          <div className="composerHeaderTray" data-composer-header-tray="true">
-            <button
-              type="button"
-              className="scrollToBottomBtn"
-              aria-label="回到底部"
-              title="回到底部"
-              onClick={onScrollToBottom}
-            >
-              <Icon name="arrow-down" size="sm" />
-            </button>
-          </div>
-        </AnimatedTray>
+        <div className="composerAnchor">
+          {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
+          <AnimatedTray
+            visible={Boolean(showScrollToBottom && onScrollToBottom)}
+            className="dockHeaderTraySlot"
+          >
+            <div className="composerHeaderTray" data-composer-header-tray="true">
+              <button
+                type="button"
+                className="scrollToBottomBtn"
+                aria-label="回到底部"
+                title="回到底部"
+                onClick={onScrollToBottom}
+              >
+                <Icon name="arrow-down" size="sm" />
+              </button>
+            </div>
+          </AnimatedTray>
 
-        {/* 3. Main Composer Capsule / Expanded Card */}
-        <div
-          ref={boxRef}
-          className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
-          data-composer-box="true"
-          data-compact={isCompact ? "true" : "false"}
-          data-width-px={boxWidth}
-        >
-          {/* Inline @file / $skill completion popup */}
-          {mentionTrigger && mentionCandidates.length > 0 && (
-            <div className="composerMentionMenu" role="listbox" aria-label="插入引用">
-              {mentionCandidates.map((cand) => (
-                <button
-                  key={cand.value}
-                  type="button"
-                  role="option"
-                  aria-selected="false"
-                  className="composerMentionOption"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    applyMentionCandidate(cand.value);
-                  }}
-                >
-                  <span className="mentionInlineIcon">
-                    {cand.kind === "skill" ? (
-                      <Icon name="zap" size="sm" />
+          {/* 3. Main Composer Capsule / Expanded Card */}
+          <div
+            ref={boxRef}
+            className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
+            data-composer-box="true"
+            data-compact={isCompact ? "true" : "false"}
+            data-width-px={boxWidth}
+          >
+            {/* Inline @file / $skill completion popup */}
+            {mentionTrigger && mentionCandidates.length > 0 && (
+              <div className="composerMentionMenu" role="listbox" aria-label="插入引用">
+                {mentionCandidates.map((cand) => (
+                  <button
+                    key={cand.value}
+                    type="button"
+                    role="option"
+                    aria-selected="false"
+                    className="composerMentionOption"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyMentionCandidate(cand.value);
+                    }}
+                  >
+                    <span className="mentionInlineIcon">
+                      {cand.kind === "skill" ? (
+                        <Icon name="zap" size="sm" />
+                      ) : (
+                        <FileIcon path={cand.label.replace(/:\d+(?:-\d+)?$/, "")} />
+                      )}
+                    </span>
+                    <span className="composerMentionLabel">{cand.label}</span>
+                    <span className="composerMentionDetail">{cand.detail}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Uploaded file / image attachments */}
+            {attachments.length > 0 && (
+              <div className="composerAttachments" data-composer-attachments="true">
+                {attachments.map((att) => (
+                  <button
+                    type="button"
+                    key={att.id}
+                    className="composerAttachPill"
+                    aria-label={`移除附件 ${att.name}`}
+                    disabled={disabled}
+                    onClick={() => (connected?.removeAttachment ?? onRemoveAttachment)(att.id)}
+                  >
+                    {att.kind === "image" ? (
+                      <Icon name="image" size="xs" />
                     ) : (
-                      <FileIcon path={cand.label.replace(/:\d+(?:-\d+)?$/, "")} />
+                      <FileIcon path={att.name} />
                     )}
+                    <span>{att.name}</span>
+                    <Icon name="x" size="xs" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Hidden mirror span to measure horizontal text width accurately */}
+            <span ref={mirrorRef} className="composerMeasureMirror" aria-hidden="true">
+              {draft || " "}
+            </span>
+
+            {/* Single persistent textarea node across compact & expanded layouts (preserves IME, focus & selection) */}
+            <div className={isCompact ? "composerCompactRow" : "composerExpandedStack"}>
+              <div className="composerEditorLine">
+                {references.length > 0 && (
+                  <span className="composerInlineMentions" data-composer-mentions="true">
+                    {references.map((refStr) => {
+                      const isSkill = refStr.startsWith("skill:");
+                      const display = isSkill ? refStr.slice(6) : refStr;
+                      const path = display.replace(/:\d+(?:-\d+)?$/, "");
+                      return (
+                        <button
+                          type="button"
+                          key={`ref:${refStr}`}
+                          className="inlineMentionTag composerMentionTag"
+                          data-mention-kind={isSkill ? "skill" : "file"}
+                          aria-label={`移除引用 ${display}`}
+                          title={`点击移除 ${display}`}
+                          onClick={() => onRemoveReference(refStr)}
+                        >
+                          {isSkill ? <Icon name="zap" size="sm" /> : <FileIcon path={path} />}
+                          <span>{display}</span>
+                          <span className="mentionRemoveIcon" aria-hidden="true">
+                            <Icon name="x" size="xs" />
+                          </span>
+                        </button>
+                      );
+                    })}
                   </span>
-                  <span className="composerMentionLabel">{cand.label}</span>
-                  <span className="composerMentionDetail">{cand.detail}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Uploaded file / image attachments */}
-          {attachments.length > 0 && (
-            <div className="composerAttachments" data-composer-attachments="true">
-              {attachments.map((att) => (
-                <button
-                  type="button"
-                  key={att.id}
-                  className="composerAttachPill"
-                  aria-label={`移除附件 ${att.name}`}
-                  onClick={() => onRemoveAttachment(att.id)}
-                >
-                  {att.kind === "image" ? (
-                    <Icon name="image" size="xs" />
-                  ) : (
-                    <FileIcon path={att.name} />
-                  )}
-                  <span>{att.name}</span>
-                  <Icon name="x" size="xs" />
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Hidden mirror span to measure horizontal text width accurately */}
-          <span ref={mirrorRef} className="composerMeasureMirror" aria-hidden="true">
-            {draft || " "}
-          </span>
-
-          {/* Single persistent textarea node across compact & expanded layouts (preserves IME, focus & selection) */}
-          <div className={isCompact ? "composerCompactRow" : "composerExpandedStack"}>
-            <div className="composerEditorLine">
-              {references.length > 0 && (
-                <span className="composerInlineMentions" data-composer-mentions="true">
-                  {references.map((refStr) => {
-                    const isSkill = refStr.startsWith("skill:");
-                    const display = isSkill ? refStr.slice(6) : refStr;
-                    const path = display.replace(/:\d+(?:-\d+)?$/, "");
-                    return (
-                      <button
-                        type="button"
-                        key={`ref:${refStr}`}
-                        className="inlineMentionTag composerMentionTag"
-                        data-mention-kind={isSkill ? "skill" : "file"}
-                        aria-label={`移除引用 ${display}`}
-                        title={`点击移除 ${display}`}
-                        onClick={() => onRemoveReference(refStr)}
-                      >
-                        {isSkill ? <Icon name="zap" size="sm" /> : <FileIcon path={path} />}
-                        <span>{display}</span>
-                        <span className="mentionRemoveIcon" aria-hidden="true">
-                          <Icon name="x" size="xs" />
-                        </span>
-                      </button>
-                    );
-                  })}
-                </span>
-              )}
-              <textarea
-                ref={draftRef}
-                rows={isCompact ? 1 : 2}
-                className={isCompact ? "composerInput" : "composerInput expanded"}
-                aria-label="消息"
-                placeholder={
-                  sessionKind === "coding" ? "描述要修改的内容" : `给${assistantName}发消息`
-                }
-                value={draft}
-                onCompositionStart={() => {
-                  composingRef.current = true;
-                }}
-                onCompositionEnd={(e) => {
-                  composingRef.current = false;
-                  const el = e.currentTarget;
-                  onChangeDraft(el.value, el.selectionStart, el.selectionEnd);
-                }}
-                onChange={(e) => {
-                  const el = e.currentTarget;
-                  onChangeDraft(el.value, el.selectionStart, el.selectionEnd);
-                }}
-                onSelect={(e) => {
-                  if (restoringSelectionRef.current) return;
-                  const el = e.currentTarget;
-                  onChangeSelection(el.selectionStart, el.selectionEnd);
-                }}
-                onKeyDown={handleKeyDown}
-              />
-            </div>
-            <div className={isCompact ? "composerInlineTools" : "composerToolbar"}>
-              <div className="composerToolbarLeft">{plusMenu}</div>
-              <div className="composerToolbarRight">
-                {modelControls}
-                {primaryActions}
+                )}
+                {connected ? (
+                  <ComposerEditor
+                    label="消息"
+                    placeholder="描述要修改的内容"
+                    context={sessionId}
+                    value={draft}
+                    disabled={disabled}
+                    inlineSkills={connected.skillLabels}
+                    skillNames={skillNames}
+                    complete={connected.complete}
+                    onChange={(value) => onChangeDraft(value, value.length, value.length)}
+                    onSubmit={onSend}
+                    modEnter={sendShortcut === "mod-enter"}
+                    inline
+                  />
+                ) : (
+                  <ComposerInput
+                    {...{
+                      draftRef,
+                      isCompact,
+                      sessionKind,
+                      assistantName,
+                      draft,
+                      composingRef,
+                      restoringSelectionRef,
+                      onChangeDraft,
+                      onChangeSelection,
+                      handleKeyDown,
+                    }}
+                  />
+                )}
+              </div>
+              <div className={isCompact ? "composerInlineTools" : "composerToolbar"}>
+                <div className="composerToolbarLeft">{plusMenu}</div>
+                <div className="composerToolbarRight">
+                  {modelControls}
+                  {primaryActions}
+                </div>
               </div>
             </div>
           </div>
         </div>
-
         {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
         <div className="composerFooter" data-composer-footer="true">
           <div className="composerEnvMeta">
-            {sessionKind === "coding" && branch && (
-              <span className="envTag">
-                <Icon name="git-branch" size="xs" />
-                <span>{branch}</span>
-              </span>
-            )}
-            <span className="envTag">
+            {connected
+              ? connected.branchControl
+              : sessionKind === "coding" &&
+                branch && (
+                  <span className="envTag">
+                    <Icon name="git-branch" size="xs" />
+                    <span>{branch}</span>
+                  </span>
+                )}
+            <span className="envTag" title={connected?.path}>
               <Icon name="laptop" size="xs" />
               <span>{device}</span>
             </span>

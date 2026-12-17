@@ -176,8 +176,8 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
     ),
   ).toBeLessThanOrEqual(2);
   await page.screenshot({ path: resolve(evidence, "浅色-思考深度次级菜单对齐.png") });
-  await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
-  await expect(modelTrigger).toContainText("高");
+  await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+  await expect(modelTrigger).toContainText("High");
 
   // Clean ring-only indicator (no inline percentage clutter), full breakdown on click
   await expect(page.locator("[data-usage-ring='true']")).toHaveAttribute(
@@ -360,6 +360,9 @@ test("上滚阅读稳定不被拉底、79/80/81px 回到底部按钮边界与停
   }));
   expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight + 120);
 
+  const dockHeight = () =>
+    page.locator("[data-composer-dock]").evaluate((el) => el.getBoundingClientRect().height);
+  const initialHeight = await dockHeight();
   // Test exact 79 / 80 / 81 px distanceFromBottom threshold
   for (const [dist, visible] of [
     [79, false],
@@ -377,6 +380,8 @@ test("上滚阅读稳定不被拉底、79/80/81px 回到底部按钮边界与停
       await expect(button(page, "回到底部")).toHaveCount(0);
     }
   }
+
+  expect(await dockHeight()).toBe(initialHeight);
 
   // Verify vertical order & horizontal 0px alignment with transcript content (scrollbar-compensated)
   const approvalBox = await page.locator("[data-pending-approval='current']").boundingBox();

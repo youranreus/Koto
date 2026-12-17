@@ -374,6 +374,13 @@ describe("HarnessSkillDiscoveryService", () => {
       },
     ]);
 
+    const named = new HarnessSkillDiscoveryService({
+      listCodexSkills: async () => [{ name: "ask-matt", interface: { displayName: "Ask Matt" } }],
+    });
+    expect(
+      (await named.listSkills({ harnessId: "codex", cwd: projectDir })).skills[0],
+    ).toMatchObject({ name: "ask-matt", displayName: "Ask Matt" });
+
     // Graceful degradation when codex RPC fails
     const failingService = new HarnessSkillDiscoveryService({
       listCodexSkills: async () => {

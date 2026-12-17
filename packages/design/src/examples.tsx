@@ -18,9 +18,9 @@ import {
 } from "./index.tsx";
 
 const THINKING_LABELS: Record<string, string> = {
-  low: "低",
-  medium: "中",
-  high: "高",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
   auto: "默认",
 };
 
@@ -89,9 +89,9 @@ export function ControlsShowcase({ showTitle = true }: { showTitle?: boolean }) 
               setActionNotice(`已切换思考深度：${THINKING_LABELS[next] ?? "其他档位"}`);
             }}
           >
-            <ChoiceGroup.Item value="low">低</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="medium">中</ChoiceGroup.Item>
-            <ChoiceGroup.Item value="high">高</ChoiceGroup.Item>
+            <ChoiceGroup.Item value="low">Low</ChoiceGroup.Item>
+            <ChoiceGroup.Item value="medium">Medium</ChoiceGroup.Item>
+            <ChoiceGroup.Item value="high">High</ChoiceGroup.Item>
             <ChoiceGroup.Item value="auto" disabled>
               默认
             </ChoiceGroup.Item>

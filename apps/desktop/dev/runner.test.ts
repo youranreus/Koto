@@ -98,3 +98,12 @@ describe("parseRunnerArgs", () => {
     expect(() => parseRunnerArgs(["--mode=dev", "--harness=invalid"], {})).toThrow();
   });
 });
+
+it("starts the integrated window on its own real instance by default", () => {
+  expect(parseRunnerArgs(["--mode=koto"], {})).toMatchObject({
+    mode: "koto",
+    harnessMode: "real",
+    instance: "koto",
+    openBrowser: false,
+  });
+});

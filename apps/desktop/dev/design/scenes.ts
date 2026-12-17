@@ -14,7 +14,7 @@ export const projects = [
   { device: "工作室 Mac mini", name: "潮汐", root: "/Users/studio/tide" },
   { device: "工作室 Mac mini", name: "岛屿手记", root: "/Users/studio/islands" },
 ] as const;
-export type Project = (typeof projects)[number];
+export type Project = { device: string; name: string; root: string };
 export type Tool = "Codex" | "Claude";
 
 export function session(
@@ -618,7 +618,7 @@ export function workspace(sessionId = "", sample?: Session): Workspace {
     messages: [],
     pending: false,
     model: matched?.tool === "Claude" ? "Claude Sonnet 4.6" : "GPT-5.3 Codex",
-    effort: "中",
+    effort: "Medium",
     queue: [],
     codingTurns: matched ? buildCodingSeed(matched) : [],
     assistantMessages: isMind ? buildAssistantSeed() : [],

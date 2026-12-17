@@ -1800,7 +1800,7 @@ export class GitDiffManager {
     const previousBranch = repo.branch;
     const checkoutArgs = params.createBranch
       ? ["checkout", "-b", targetBranch]
-      : ["checkout", targetBranch];
+      : ["checkout", targetBranch, "--"];
     this.resolveSessionWorkingDirectory(params.sessionId);
     const checkoutRes = await this.runGit(repo.repoRoot, checkoutArgs, {
       allowExitCodes: [0, 1, 128],

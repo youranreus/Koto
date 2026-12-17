@@ -579,9 +579,15 @@ export class HarnessSkillDiscoveryService {
             ? (parseYaml11Boolean(rawUserInvocationOnly) ?? false)
             : false;
 
+      const ui =
+        raw.interface && typeof raw.interface === "object"
+          ? (raw.interface as Record<string, unknown>)
+          : undefined;
+      const display = ui?.displayName ?? ui?.display_name ?? raw.displayName;
       seen.add(name);
       out.push({
         name,
+        ...(typeof display === "string" && display.trim() ? { displayName: display.trim() } : {}),
         description: rawDescription,
         scope,
         path: rawPath,

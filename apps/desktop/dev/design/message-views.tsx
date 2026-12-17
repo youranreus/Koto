@@ -1,4 +1,4 @@
-import { Button, FileIcon, Icon } from "@koto/design";
+import { Button, FileIcon, Icon, skillDisplayName } from "@koto/design";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
@@ -37,11 +37,14 @@ import { getLongMessageMetrics, parseInlineMentions } from "./rich-content-utils
 export interface CodingTurn {
   id: string;
   userText: string;
+  skillLabels?: ReadonlyMap<string, string>;
+  steered?: boolean;
   userTimestampMs: number;
   userAttachments?: readonly { id: string; name: string; kind: "file" | "image" }[] | undefined;
   userReferences?: readonly string[] | undefined;
   items: TurnItem[];
   isGenerating: boolean;
+  awaitingInput?: boolean;
   stoppedByUser?: boolean | undefined;
   errorKind?: "business" | "technical" | undefined;
   errorMessage?: string | undefined;
@@ -163,6 +166,8 @@ export function ThreeDotsIndicator({
 }
 
 export function UserMessageBubble({
+  skillLabels,
+  steered,
   text,
   timestampMs,
   attachments,
@@ -176,6 +181,8 @@ export function UserMessageBubble({
   timestampMs: number;
   attachments?: readonly { id: string; name: string; kind: "file" | "image" }[] | undefined;
   references?: readonly string[] | undefined;
+  skillLabels?: ReadonlyMap<string, string> | undefined;
+  steered?: boolean | undefined;
   compactCorners?: { prev: boolean; next: boolean } | undefined;
   extraTopMarginPx?: number | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
@@ -193,6 +200,8 @@ export function UserMessageBubble({
     const measure = () => {
       const style = getComputedStyle(el);
       const lh = Number.parseFloat(style.lineHeight) || 24;
+      // Inline icons can make a single line taller than its computed line-height.
+      el.dataset.singleLine = String(el.scrollHeight < lh * 1.75);
       const m = getLongMessageMetrics(lh);
       // Align clamped height to a whole integer multiple of line-height so no line is sliced mid-glyph
       const wholeLines = Math.max(4, Math.floor(m.clampedHeightPx / lh));
@@ -268,7 +277,7 @@ export function UserMessageBubble({
               return (
                 <span key={key} className="inlineMentionTag" data-mention-kind="skill">
                   <Icon name="zap" size="sm" />
-                  <span>{seg.label}</span>
+                  <span>{skillLabels?.get(seg.name) ?? skillDisplayName(seg.label)}</span>
                 </span>
               );
             }
@@ -297,7 +306,10 @@ export function UserMessageBubble({
           />
         </div>
       </div>
-      <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
+      <div className="userMeta">
+        {steered && <span className="steerBadge">引导</span>}
+        <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
+      </div>
     </div>
   );
 }
@@ -457,7 +469,7 @@ function ThinkingStepView({
   const hasBody = Boolean(item.detail);
   const open = foldOverrides[stepFoldKey] ?? hasBody;
   const durationLabel =
-    item.completedAtMs && item.completedAtMs - item.startMs >= 1000
+    item.completedAtMs && item.completedAtMs - item.startMs >= 500
       ? formatWorkDuration(item.completedAtMs - item.startMs)
       : "片刻";
 
@@ -475,8 +487,16 @@ function ThinkingStepView({
         disabled={!hasBody}
         onClick={() => hasBody && onToggleFold(stepFoldKey, !open)}
       >
-        <span className="stepVerb">思考了</span>
-        <span className="stepMutedTarget">{durationLabel}</span>
+        {item.status === "running" ? (
+          <span className="stepVerb shimmerText" role="status">
+            思考中
+          </span>
+        ) : (
+          <>
+            <span className="stepVerb">思考了</span>
+            <span className="stepMutedTarget">{durationLabel}</span>
+          </>
+        )}
         {hasBody && (
           <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
             <Icon name="chevron-down" size="xs" />
@@ -562,7 +582,7 @@ function ActivityStepRow({
     }
     return (
       <>
-        <span className={isRunning ? "shimmerText" : ""}>{item.label}</span>
+        <span className="stepVerb">{item.label}</span>
         {item.path && <span className="stepMutedTarget">{item.path}</span>}
       </>
     );
@@ -587,6 +607,7 @@ function ActivityStepRow({
         {isError && <Icon name="circle-x" size="xs" />}
         {isAborted && <Icon name="circle-stop" size="xs" />}
         {isPendingApproval && <Icon name="shield-alert" size="xs" />}
+        {isRunning && <span role="status" aria-label="执行中" className="toolProgress" />}
         <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
           {renderLabelContent()}
         </span>
@@ -664,7 +685,12 @@ function ActivityGroupView({
         onClick={() => onToggleFold(foldKey, !isOpen, sourceIds)}
       >
         {hasError && <Icon name="circle-alert" size="xs" />}
-        <span className={isRunning ? "shimmerText" : ""}>{summary}</span>
+        {isRunning && !isOpen && (
+          <span role="status" aria-label="执行中" className="toolProgress" />
+        )}
+        <span className={isRunning ? "shimmerText" : ""}>
+          {isRunning ? `正在执行 · ${summary}` : summary}
+        </span>
         <span className={`stepChevron ${isOpen ? "open" : ""}`} aria-hidden="true">
           <Icon name="chevron-down" size="xs" />
         </span>
@@ -672,13 +698,16 @@ function ActivityGroupView({
 
       {row.activeTail && isRunning && !isOpen && (
         <div className="stepPeek koto-scroll-area" data-step-peek="true">
-          {row.items.map((item) => (
-            <div key={item.id} className="stepPeekLine">
-              <span className={item.status === "running" ? "shimmerText" : ""}>
-                {item.kind === "read" && item.path ? `读取 ${item.path}` : item.label}
-              </span>
-            </div>
-          ))}
+          {row.items
+            .filter((item) => item.status === "running")
+            .map((item) => (
+              <div key={item.id} className="stepPeekLine">
+                <span className={item.status === "running" ? "shimmerText" : ""}>
+                  {item.label}
+                  {item.path && ` ${item.path}`}
+                </span>
+              </div>
+            ))}
         </div>
       )}
 
@@ -768,6 +797,17 @@ export function CodingTurnView({
 }) {
   const [showAllChanges, setShowAllChanges] = useState(false);
 
+  const tail = turn.items.at(-1);
+  const showThinking =
+    turn.isGenerating &&
+    !turn.awaitingInput &&
+    !turn.stoppedByUser &&
+    !turn.errorKind &&
+    !(tail?.kind === "markdown" && tail.streaming && tail.text) &&
+    !turn.items.some(
+      (item) =>
+        item.kind !== "markdown" && (item.status === "pending" || item.status === "running"),
+    );
   const rows = buildTurnRows(turn.items, {
     isGenerating: turn.isGenerating,
     showPublicProseAlways,
@@ -798,6 +838,8 @@ export function CodingTurnView({
       data-generating={turn.isGenerating ? "true" : "false"}
     >
       <UserMessageBubble
+        skillLabels={turn.skillLabels}
+        steered={turn.steered}
         text={turn.userText}
         timestampMs={turn.userTimestampMs}
         attachments={turn.userAttachments}
@@ -871,6 +913,15 @@ export function CodingTurnView({
           );
         })}
 
+        {showThinking && (
+          <div
+            className="thinkingRow stepVerb shimmerText"
+            role="status"
+            style={{ fontSize: agentFontSize }}
+          >
+            思考中
+          </div>
+        )}
         {turn.stoppedByUser && (
           <div className="turnStatusTag stopped" role="status">
             <Icon name="circle-stop" size="xs" />

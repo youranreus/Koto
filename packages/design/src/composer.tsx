@@ -10,6 +10,7 @@ import {
   $getRoot,
   $getSelection,
   $hasUpdateTag,
+  $isNodeSelection,
   $isRangeSelection,
   $isTextNode,
   CLEAR_HISTORY_COMMAND,
@@ -28,10 +29,12 @@ import {
 } from "react";
 import styles from "./composer.module.css";
 import { FileIcon } from "./file-icon.tsx";
-import { skillMentions, workspacePath } from "./mentions.ts";
+import { MentionNode } from "./mention-node.tsx";
+import { skillDisplayName, skillMentions, workspacePath } from "./mentions.ts";
 import { Icon } from "./widgets.tsx";
 
 export type Completion = {
+  displayName?: string;
   label: string;
   detail?: string;
   token: string;
@@ -48,6 +51,8 @@ type Props = {
   placeholder: string;
   value: string;
   disabled?: boolean;
+  inline?: boolean;
+  modEnter?: boolean;
   panel?: boolean | undefined;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -55,6 +60,7 @@ type Props = {
   complete?: Complete | undefined;
   context?: string;
   skillNames?: readonly string[] | undefined;
+  inlineSkills?: ReadonlyMap<string, string> | undefined;
 };
 const noSkills: readonly string[] = [];
 function mentions(text: string, names: readonly string[]) {
@@ -73,7 +79,11 @@ function mentions(text: string, names: readonly string[]) {
   return result;
 }
 
-function $projectMentions(node: TextNode, names: readonly string[]) {
+function $projectMentions(
+  node: TextNode,
+  names: readonly string[],
+  inlineSkills?: ReadonlyMap<string, string>,
+) {
   if (node.isComposing()) return;
   const text = node.getTextContent();
   if (node.isToken()) {
@@ -86,28 +96,45 @@ function $projectMentions(node: TextNode, names: readonly string[]) {
   const starts = new Set(matches.map((m) => m.start));
   let offset = 0;
   for (const part of parts) {
-    if (starts.has(offset)) part.setMode("token");
+    const start = offset;
     offset += part.getTextContentSize();
+    if (!starts.has(start)) continue;
+    if (!inlineSkills) {
+      part.setMode("token");
+      continue;
+    }
+    const token = part.getTextContent();
+    const file = token.startsWith("[");
+    const label = file
+      ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]")
+      : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
+    part.replace(new MentionNode({ kind: file ? "file" : "skill", token, label }));
   }
 }
 
-function $load(text: string, names: readonly string[] = noSkills) {
+function $load(
+  text: string,
+  names: readonly string[] = noSkills,
+  inlineSkills?: ReadonlyMap<string, string>,
+) {
   const line = $createParagraphNode();
   if (text) {
     const node = $createTextNode(text);
     line.append(node);
-    $projectMentions(node, names);
+    $projectMentions(node, names, inlineSkills);
   }
   $getRoot().clear().append(line);
 }
-function $trigger() {
+function $trigger(inline = false) {
   const selection = $getSelection();
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) return;
   const node = selection.anchor.getNode();
   if (!$isTextNode(node) || node.isToken()) return;
   const offset = selection.anchor.offset;
   const prefix = node.getTextContent().slice(0, offset);
-  const match = /(?:^|[^\w./\\@\-$])([@$/])([^\s@$]*)$/u.exec(prefix);
+  const match = (inline ? /([@/])([^\s@]*)$/u : /(?:^|[^\w./\\@\-$])([@$/])([^\s@$]*)$/u).exec(
+    prefix,
+  );
   if (!match) return;
   const query = match[2] ?? "";
   const kind: Trigger["kind"] = match[1] === "@" ? "file" : match[1] === "$" ? "skill" : "slash";
@@ -136,12 +163,16 @@ function Editor({
   panel,
   disabled,
   context,
+  inline,
+  modEnter,
+  inlineSkills,
   skillNames = noSkills,
 }: Props) {
   const [editor] = useLexicalComposerContext();
   const props = useRef({ onChange, complete });
   const id = useId();
   const composing = useRef(false);
+
   const current = useRef(value);
   const [trigger, setTrigger] = useState<Active>();
   const [results, setResults] = useState<{
@@ -163,33 +194,38 @@ function Editor({
     if (current.current === value) return;
     current.current = value;
     setTrigger(undefined);
-    editor.update(() => $load(value, skillNames), { tag: SKIP_DOM_SELECTION_TAG, discrete: true });
+    editor.update(() => $load(value, skillNames, inlineSkills), {
+      tag: SKIP_DOM_SELECTION_TAG,
+      discrete: true,
+    });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-  }, [editor, value, skillNames]);
+  }, [editor, value, skillNames, inlineSkills]);
   // Only transform pasted text during its own history entry. Normal typing
   // must leave an unfinished skill name editable until the user confirms it.
   useLayoutEffect(
     () =>
       editor.registerNodeTransform(TextNode, (node) => {
-        if ($hasUpdateTag(PASTE_TAG) && !node.isToken()) $projectMentions(node, skillNames);
+        if ($hasUpdateTag(PASTE_TAG) && !node.isToken())
+          $projectMentions(node, skillNames, inlineSkills);
       }),
-    [editor, skillNames],
+    [editor, skillNames, inlineSkills],
   );
   // A catalog may arrive after the draft. Do not reload text or invalidate edits.
   useLayoutEffect(() => {
     editor.update(
       () => {
-        for (const node of $getRoot().getAllTextNodes()) $projectMentions(node, skillNames);
+        for (const node of $getRoot().getAllTextNodes())
+          $projectMentions(node, skillNames, inlineSkills);
       },
       { tag: SKIP_DOM_SELECTION_TAG },
     );
-  }, [editor, skillNames]);
+  }, [editor, skillNames, inlineSkills]);
   useLayoutEffect(
     () =>
       editor.registerUpdateListener(({ editorState }) => {
         const { next, active } = editorState.read(() => ({
           next: $getRoot().getTextContent(),
-          active: $trigger(),
+          active: $trigger(inline),
         }));
         if (current.current !== next) {
           current.current = next;
@@ -198,7 +234,7 @@ function Editor({
         if (!composing.current && editor.getRootElement() === document.activeElement)
           setTrigger((prev) => (same(prev, active) ? prev : active));
       }),
-    [editor],
+    [editor, inline],
   );
   useEffect(() => {
     if (!trigger || disabled || panel || !props.current.complete) return;
@@ -230,8 +266,20 @@ function Editor({
     editor.update(
       () => {
         const selection = $getSelection();
-        if (!trigger || !same(trigger, $trigger()) || !$isRangeSelection(selection)) return;
+        if (!trigger || !same(trigger, $trigger(inline)) || !$isRangeSelection(selection)) return;
         selection.anchor.set(trigger.key, trigger.offset - trigger.query.length - 1, "text");
+        if (inline && option.kind) {
+          const label =
+            option.kind === "skill"
+              ? (option.displayName ?? skillDisplayName(option.label))
+              : option.kind === "command" && !option.label.startsWith("/")
+                ? `/${option.label}`
+                : option.label;
+          const node = new MentionNode({ kind: option.kind, label, token: `${option.token} ` });
+          selection.insertNodes([node]);
+          node.selectNext(0, 0);
+          return;
+        }
         const token = $createTextNode(option.token).setMode("token");
         const tail = $createTextNode(" ");
         selection.insertNodes([token, tail]);
@@ -244,6 +292,7 @@ function Editor({
   return (
     <div
       className={styles.composer}
+      data-inline-editor={inline || undefined}
       onCompositionStartCapture={() => {
         composing.current = true;
         setTrigger(undefined);
@@ -268,6 +317,40 @@ function Editor({
           event.stopPropagation();
           return;
         }
+        if (
+          inline &&
+          (key === "ArrowLeft" ||
+            key === "ArrowRight" ||
+            key === "Backspace" ||
+            key === "Delete") &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.ctrlKey
+        ) {
+          const mentionSelected = editor.getEditorState().read(() => {
+            const selection = $getSelection();
+            return $isNodeSelection(selection) && selection.getNodes()[0] instanceof MentionNode;
+          });
+          if (mentionSelected) {
+            event.preventDefault();
+            event.stopPropagation();
+            editor.update(
+              () => {
+                const selection = $getSelection();
+                const node = $isNodeSelection(selection) && selection.getNodes()[0];
+                if (node instanceof MentionNode) {
+                  const offset = node.getIndexWithinParent() + Number(key === "ArrowRight");
+                  const parent = node.getParentOrThrow();
+                  if (key === "Backspace" || key === "Delete") node.remove();
+                  parent.select(offset, offset);
+                }
+              },
+              { discrete: true },
+            );
+            return;
+          }
+        }
         if (selected && (key === "ArrowUp" || key === "ArrowDown")) {
           event.preventDefault();
           event.stopPropagation();
@@ -281,7 +364,10 @@ function Editor({
           return;
         }
         if (
-          (key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey) ||
+          (key === "Enter" &&
+            !event.shiftKey &&
+            !event.altKey &&
+            (selected || (modEnter ? event.metaKey || event.ctrlKey : !event.ctrlKey))) ||
           (selected && key === "Tab" && !event.shiftKey)
         ) {
           event.preventDefault();
@@ -317,6 +403,17 @@ function Editor({
         />
       </div>
       <HistoryPlugin />
+      {inline && complete && trigger && !disabled && !selected && (
+        <div className={styles.menu} role="status">
+          <span className={styles.empty}>
+            {results?.target !== trigger
+              ? "正在查找…"
+              : trigger.kind === "file"
+                ? "未找到文件"
+                : "未找到命令或技能"}
+          </span>
+        </div>
+      )}
       {selected && (
         <div className={styles.menu} id={id} role="listbox" aria-label="补全">
           {items.map((item, i) => (
@@ -326,32 +423,35 @@ function Editor({
               aria-selected={i === index}
               id={id + i}
               key={item.token}
+              title={item.detail}
               tabIndex={-1}
               ref={(element) => {
                 if (i === index) element?.scrollIntoView?.({ block: "nearest" });
               }}
               onMouseDown={(e) => e.preventDefault()}
-              onMouseEnter={() => setIndex(i)}
+              onMouseMove={() => setIndex(i)}
               onClick={() => choose(item)}
             >
               {item.kind === "file" ? (
                 <>
                   <FileIcon path={item.path ?? item.label} />
                   <span className={styles.name}>{item.label}</span>
-                  {(item.directory || item.detail) && (
+                  {(item.directory || (item.detail && item.detail !== item.label)) && (
                     <span className={styles.dir}>{item.directory ?? item.detail}</span>
                   )}
                 </>
               ) : item.kind === "skill" ? (
                 <>
                   <span className={styles.skillIcon}>
-                    <Icon name="book-open" size="sm" />
+                    <Icon name={inline ? "zap" : "book-open"} size="sm" />
                   </span>
-                  <span>
-                    {item.prefix && <span className={styles.prefix}>{item.prefix}</span>}
-                    <span className={styles.name}>{item.label}</span>
+                  <span className={styles.skillLabel}>
+                    {!inline && item.prefix && <span className={styles.prefix}>{item.prefix}</span>}
+                    <span className={styles.name}>
+                      {inline ? (item.displayName ?? skillDisplayName(item.label)) : item.label}
+                    </span>
                   </span>
-                  {item.detail && <span className={styles.desc}>{item.detail}</span>}
+                  {!inline && item.detail && <span className={styles.desc}>{item.detail}</span>}
                   {item.scope && (
                     <span className={styles.scopeBadge}>
                       <Icon name={item.scope === "project" ? "folder" : "user"} size="xs" />
@@ -387,11 +487,12 @@ export function ComposerEditor(props: Props) {
     <LexicalComposer
       initialConfig={{
         namespace: "KotoComposer",
+        nodes: [MentionNode],
         editable: !props.disabled,
         onError(error) {
           throw error;
         },
-        editorState: () => $load(props.value, props.skillNames),
+        editorState: () => $load(props.value, props.skillNames, props.inlineSkills),
       }}
     >
       <Editor {...props} />

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "dev:koto": "node dev/runner.ts --mode=koto",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "dev": "node dev/runner.ts --mode=both",
     "dev:web": "node dev/runner.ts --mode=web",

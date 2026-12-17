@@ -1268,7 +1268,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         const usageNotif = rec as unknown as CodexThreadTokenUsageUpdatedNotification;
         const total = usageNotif.tokenUsage?.total;
         if (total !== undefined && typeof total.totalTokens === "number") {
+          const contextTokens = usageNotif.tokenUsage.last?.totalTokens;
           const tokenUsage: SessionTokenUsage = {
+            ...(typeof contextTokens === "number"
+              ? { contextTokens: Math.max(0, Math.round(contextTokens)) }
+              : {}),
             totalTokens: Math.max(0, Math.round(total.totalTokens)),
             inputTokens: Math.max(0, Math.round(total.inputTokens ?? 0)),
             ...(typeof total.cachedInputTokens === "number"

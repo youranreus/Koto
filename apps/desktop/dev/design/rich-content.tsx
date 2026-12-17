@@ -161,15 +161,47 @@ export function TideCoastGraphic({ title = "东澳湾 16:30 高潮水位实景" 
 
 export const TIDE_COAST_IMAGE = "tide-coast";
 
-function InlineRichText({ text, callbacks }: { text: string; callbacks: RichContentCallbacks }) {
+// Bound the animated tail. The stable prefix stays selectable and never replays
+// when a new token arrives. No timers, no extra characters in copied Markdown.
+function StreamingRun({ text }: { text: string }) {
+  const [run, setRun] = useState(() => ({ text, starts: [0] }));
+  if (text !== run.text) {
+    const starts =
+      text.startsWith(run.text) && run.text ? [...run.starts.slice(-15), run.text.length] : [0];
+    setRun({ text, starts });
+  }
+  return (
+    <>
+      {text.slice(0, run.starts[0])}
+      {run.starts.map((start, i) => (
+        <span className="streamDelta" key={start}>
+          {text.slice(start, run.starts[i + 1])}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function InlineRichText({
+  text,
+  callbacks,
+  streaming,
+}: {
+  text: string;
+  callbacks: RichContentCallbacks;
+  streaming?: boolean;
+}) {
   // Parse inline tokens: bold (**...**), inline code (`...`), inline math ($...$),
   // markdown links ([label](href)), and file:line tokens (`src/chart.ts:18`)
   const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]+\$|\[[^\]]+\]\([^)]+\))/g;
   const parts = text.split(pattern);
+  let offset = 0;
 
   return (
     <>
       {parts.map((part, idx) => {
+        const start = offset;
+        offset += part.length;
         const key = `${idx}-${part.slice(0, 12)}`;
         if (part.startsWith("**") && part.endsWith("**")) {
           return <strong key={key}>{part.slice(2, -2)}</strong>;
@@ -230,6 +262,7 @@ function InlineRichText({ text, callbacks }: { text: string; callbacks: RichCont
               key={key}
               type="button"
               className="inlineLink"
+              disabled={!callbacks.onOpenLink}
               onClick={() => callbacks.onOpenLink?.(href, label)}
             >
               <span>{label}</span>
@@ -237,7 +270,11 @@ function InlineRichText({ text, callbacks }: { text: string; callbacks: RichCont
             </button>
           );
         }
-        return <Fragment key={key}>{part}</Fragment>;
+        return streaming && part ? (
+          <StreamingRun key={`text-${start}`} text={part} />
+        ) : (
+          <Fragment key={key}>{part}</Fragment>
+        );
       })}
     </>
   );
@@ -567,6 +604,7 @@ export function CodeBlockView({
                 <button
                   type="button"
                   className="codeFileLink"
+                  disabled={!callbacks.onOpenFile}
                   onClick={() =>
                     callbacks.onOpenFile?.({
                       path: fileHeader,
@@ -749,6 +787,7 @@ export function RichImageView({
       <button
         type="button"
         className="imageTrigger"
+        disabled={!callbacks.onZoom}
         aria-label={`放大图片：${alt}`}
         onClick={() => callbacks.onZoom?.({ kind: "image", title: alt, caption, src })}
       >
@@ -1039,7 +1078,9 @@ export function RichMarkdown({
         switch (block.type) {
           case "heading": {
             const level = block.level ?? 2;
-            const content = <InlineRichText text={block.text ?? ""} callbacks={callbacks} />;
+            const content = (
+              <InlineRichText text={block.text ?? ""} callbacks={callbacks} streaming={streaming} />
+            );
             if (level === 1) return <h1 key={key}>{content}</h1>;
             if (level === 2) return <h2 key={key}>{content}</h2>;
             if (level === 3) return <h3 key={key}>{content}</h3>;
@@ -1049,13 +1090,21 @@ export function RichMarkdown({
           case "paragraph":
             return (
               <p key={key}>
-                <InlineRichText text={block.text ?? ""} callbacks={callbacks} />
+                <InlineRichText
+                  text={block.text ?? ""}
+                  callbacks={callbacks}
+                  streaming={streaming}
+                />
               </p>
             );
           case "quote":
             return (
               <blockquote key={key}>
-                <InlineRichText text={block.text ?? ""} callbacks={callbacks} />
+                <InlineRichText
+                  text={block.text ?? ""}
+                  callbacks={callbacks}
+                  streaming={streaming}
+                />
               </blockquote>
             );
           case "ul":
@@ -1063,7 +1112,7 @@ export function RichMarkdown({
               <ul key={key}>
                 {(block.items ?? []).map((item) => (
                   <li key={item}>
-                    <InlineRichText text={item} callbacks={callbacks} />
+                    <InlineRichText text={item} callbacks={callbacks} streaming={streaming} />
                   </li>
                 ))}
               </ul>
@@ -1079,7 +1128,7 @@ export function RichMarkdown({
               >
                 {(block.items ?? []).map((item) => (
                   <li key={item}>
-                    <InlineRichText text={item} callbacks={callbacks} />
+                    <InlineRichText text={item} callbacks={callbacks} streaming={streaming} />
                   </li>
                 ))}
               </ol>
@@ -1130,6 +1179,7 @@ export function RichMarkdown({
                 key={key}
                 type="button"
                 className="assistantLinkCard"
+                disabled={!callbacks.onOpenLink}
                 onClick={() => callbacks.onOpenLink?.(block.url ?? "", block.title ?? "")}
               >
                 <span className="linkCardIcon">

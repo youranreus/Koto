@@ -4901,6 +4901,7 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
 }
 
 public struct KotoHarnessSkillEntry: Codable, Sendable, Equatable {
+    public let displayName: String?
     public let name: String
     public let description: String
     public let scope: KotoHarnessSkillScope
@@ -4908,12 +4909,14 @@ public struct KotoHarnessSkillEntry: Codable, Sendable, Equatable {
     public let userInvocationOnly: Bool
 
     public init(
+        displayName: String? = nil,
         name: String,
         description: String,
         scope: KotoHarnessSkillScope,
         path: String,
         userInvocationOnly: Bool
     ) {
+        self.displayName = displayName
         self.name = name
         self.description = description
         self.scope = scope
@@ -10911,6 +10914,7 @@ public struct KotoSessionThinkingPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
+    public let contextTokens: Int?
     public let totalTokens: Int
     public let inputTokens: Int
     public let cachedInputTokens: Int?
@@ -10919,6 +10923,7 @@ public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
     public let modelContextWindow: Int?
 
     public init(
+        contextTokens: Int? = nil,
         totalTokens: Int,
         inputTokens: Int,
         cachedInputTokens: Int? = nil,
@@ -10926,6 +10931,7 @@ public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
         reasoningOutputTokens: Int? = nil,
         modelContextWindow: Int? = nil
     ) {
+        self.contextTokens = contextTokens
         self.totalTokens = totalTokens
         self.inputTokens = inputTokens
         self.cachedInputTokens = cachedInputTokens

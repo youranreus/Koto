@@ -2360,6 +2360,10 @@
         "description": {
           "type": "string"
         },
+        "displayName": {
+          "minLength": 1,
+          "type": "string"
+        },
         "name": {
           "minLength": 1,
           "type": "string"
@@ -11787,6 +11791,11 @@
       "additionalProperties": false,
       "properties": {
         "cachedInputTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contextTokens": {
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"

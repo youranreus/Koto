@@ -10,7 +10,7 @@ import { buildScenarioUrl, isScenarioId, type MockScenarioId } from "./mock-scen
 import { isThemeMode } from "./theme.ts";
 import { type DevServerHandle, startDevServer } from "./vite-server.ts";
 
-export type RunnerMode = "both" | "web" | "electron" | "dev";
+export type RunnerMode = "both" | "web" | "electron" | "dev" | "koto";
 
 export interface RunnerOptions {
   mode: RunnerMode;
@@ -66,7 +66,13 @@ export function parseRunnerArgs(
   for (const arg of argv) {
     if (arg.startsWith("--mode=")) {
       const value = arg.slice("--mode=".length);
-      if (value === "both" || value === "web" || value === "electron" || value === "dev") {
+      if (
+        value === "both" ||
+        value === "web" ||
+        value === "electron" ||
+        value === "dev" ||
+        value === "koto"
+      ) {
         mode = value;
       } else {
         throw Error(`不支持的启动模式：${value}`);
@@ -119,7 +125,11 @@ export function parseRunnerArgs(
     port = 5173;
   }
 
-  if (mode === "electron") {
+  if (mode === "koto") {
+    instance ??= "koto";
+    harnessMode ??= "real";
+  }
+  if (mode === "electron" || mode === "koto") {
     openBrowser = false;
   }
 
@@ -195,7 +205,7 @@ async function terminateProcess(child: ChildProcess | undefined): Promise<void> 
 }
 
 function printBanner(url: string, options: RunnerOptions) {
-  if (options.mode === "dev") {
+  if (options.mode === "dev" || options.mode === "koto") {
     const devConfig = resolveDevInstanceConfig({
       instance: options.instance,
       dataDir: options.dataDir,
@@ -212,7 +222,11 @@ function printBanner(url: string, options: RunnerOptions) {
       `  脱敏日志目录:     ${devConfig.logsDir}`,
       `  智能体模式:       ${devConfig.harnessMode === "real" ? "真实智能体（用户显式选择）" : "测试智能体（默认）"}`,
       "  说明: 仅连接上述隔离开发后台服务；服务未启动时停止连接，绝不回退到日常实例。",
-      `  启动独立服务:     pnpm dev:machine${devConfig.instance !== "default" ? ` -- --instance=${devConfig.instance}` : ""}${devConfig.harnessMode === "real" ? " --harness=real" : ""}`,
+      ...(options.mode === "koto"
+        ? [`  浏览器模拟:       ${url}/app?desktop=mock`]
+        : [
+            `  启动独立服务:     pnpm dev:machine${devConfig.instance !== "default" ? ` -- --instance=${devConfig.instance}` : ""}${devConfig.harnessMode === "real" ? " --harness=real" : ""}`,
+          ]),
       `  重置此开发实例:   pnpm dev:reset${devConfig.instance !== "default" ? ` -- --instance=${devConfig.instance}` : ""}`,
       "  按 Ctrl+C 停止本次启动的全部开发进程。",
       "",
@@ -247,7 +261,8 @@ export async function runDev(options: RunnerOptions) {
   let serverUrl: string;
   let ownsServer = false;
 
-  const isConnectedDev = options.mode === "dev";
+  const integrated = options.mode === "koto";
+  const isConnectedDev = options.mode === "dev" || integrated;
   const resolvedDevConfig = isConnectedDev
     ? resolveDevInstanceConfig({
         instance: options.instance,
@@ -258,7 +273,7 @@ export async function runDev(options: RunnerOptions) {
     : undefined;
 
   if (options.mode === "electron" || isConnectedDev) {
-    const existing = await probeExistingDevServer(options.port);
+    const existing = !integrated && (await probeExistingDevServer(options.port));
     if (existing) {
       serverUrl = existing;
       console.log(`[koto:dev] 已附着到运行中的本地开发服务：${serverUrl}`);
@@ -273,6 +288,10 @@ export async function runDev(options: RunnerOptions) {
     ownsServer = true;
   }
 
+  const machine =
+    integrated && resolvedDevConfig
+      ? (await import("./dev-machine.ts")).startDevMachine(resolvedDevConfig, { autoProbe: false })
+      : undefined;
   let shuttingDown = false;
   let electronChild: ChildProcess | undefined;
   let restartQueue: Promise<void> = Promise.resolve();
@@ -287,6 +306,7 @@ export async function runDev(options: RunnerOptions) {
     await Promise.allSettled([
       devBuildCtx?.dispose(),
       terminateProcess(activeChild),
+      machine?.then((handle) => handle.stop()),
       ownsServer ? server?.close() : Promise.resolve(),
     ]);
     process.exit(exitCode);
@@ -300,6 +320,7 @@ export async function runDev(options: RunnerOptions) {
   process.once("SIGTERM", () => void stopAll(0));
   process.once("SIGHUP", () => void stopAll(0));
 
+  await machine;
   const launchElectron = (reason: string) => {
     restartQueue = restartQueue.then(async () => {
       if (shuttingDown) return;
@@ -315,14 +336,16 @@ export async function runDev(options: RunnerOptions) {
       const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
         KOTO_DEV_SERVER_URL: serverUrl,
-        KOTO_DEV_APP_URL: isConnectedDev
-          ? options.theme
-            ? `${serverUrl}/app?theme=${encodeURIComponent(options.theme)}`
-            : `${serverUrl}/app`
-          : buildScenarioUrl(`${serverUrl}/app`, {
-              scenario: options.scenario,
-              theme: options.theme,
-            }),
+        KOTO_DEV_APP_URL: integrated
+          ? `${serverUrl}/app?desktop=koto`
+          : isConnectedDev
+            ? options.theme
+              ? `${serverUrl}/app?theme=${encodeURIComponent(options.theme)}`
+              : `${serverUrl}/app`
+            : buildScenarioUrl(`${serverUrl}/app`, {
+                scenario: options.scenario,
+                theme: options.theme,
+              }),
       };
       if (resolvedDevConfig) {
         childEnv.KOTO_DEV_INSTANCE = resolvedDevConfig.instance;

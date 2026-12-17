@@ -93,6 +93,7 @@ export async function startDevMachine(
   options: {
     readonly port?: number | undefined;
     readonly seedWorkspace?: boolean | undefined;
+    readonly autoProbe?: boolean;
   } = {},
 ): Promise<DevMachineHandle> {
   prepareDevInstanceDirectories(config);
@@ -108,7 +109,7 @@ export async function startDevMachine(
     managedBy: "cli",
     port: options.port ?? 0,
     autoConnectHub: false,
-    autoProbeHarnessesOnStart: !isTestHarness,
+    autoProbeHarnessesOnStart: !isTestHarness && (options.autoProbe ?? true),
     ...(isTestHarness
       ? {
           shellCapturer: async () => ({

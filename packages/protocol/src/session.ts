@@ -342,6 +342,7 @@ export const sessionPlanUpdatedPayloadSchema = z.object({
 export type SessionPlanUpdatedPayload = z.infer<typeof sessionPlanUpdatedPayloadSchema>;
 
 export const sessionTokenUsageSchema = z.object({
+  contextTokens: nonNegativeInt.optional(),
   totalTokens: nonNegativeInt,
   inputTokens: nonNegativeInt,
   cachedInputTokens: nonNegativeInt.optional(),

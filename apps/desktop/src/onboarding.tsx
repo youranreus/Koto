@@ -363,14 +363,14 @@ export function Onboarding(props: OnboardingProps) {
   );
 }
 
-function Failure({
+export function Failure({
   view,
   failed,
   projectId,
   busy,
   onComposerAction,
   onSessionAction,
-}: OnboardingProps & {
+}: Pick<OnboardingProps, "view" | "busy" | "onComposerAction" | "onSessionAction"> & {
   failed: NonNullable<LocalView["failed"]>;
   projectId: string;
 }) {
@@ -1104,7 +1104,7 @@ function Transcript({
   );
 }
 
-function Request({
+export function Request({
   request,
   disabled,
   onAnswer,

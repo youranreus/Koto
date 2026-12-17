@@ -1,8 +1,8 @@
 import "./style.css";
 import { Button, DesignProvider, Icon, Input } from "@koto/design";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import type { ConnectedDesktop } from "../desktop/desktop.tsx";
 import { buildCrossPreviewHref } from "../preview-links.ts";
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
 import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
@@ -111,14 +111,22 @@ function projectLabel(p: Project) {
 
 function NewSession({
   available,
+  connected,
   tool,
   create,
 }: {
+  connected?: Project | undefined;
   available: Project[];
   tool: Tool;
   create: (s: Session) => void;
 }) {
-  const [project, set] = useState(available[0]);
+  const [project, set] = useState(
+    available.find((item) => item.root === connected?.root) ?? available[0],
+  );
+  const label = (p: Project) =>
+    connected && available.some((other) => other.root !== p.root && other.name === p.name)
+      ? `${projectLabel(p)} · ${p.root}`
+      : projectLabel(p);
   const [selected, choose] = useState(tool);
   const [title, edit] = useState("");
   if (!project) return null;
@@ -129,24 +137,26 @@ function NewSession({
         create(session(project, title.trim() || "新会话", selected, "进行中", "刚刚"));
       }}
     >
-      <label htmlFor="sessionTitle">
-        标题
-        <Input
-          id="sessionTitle"
-          value={title}
-          placeholder="新会话"
-          onChange={(e) => edit(e.target.value)}
-        />
-      </label>
+      {!connected && (
+        <label htmlFor="sessionTitle">
+          标题
+          <Input
+            id="sessionTitle"
+            value={title}
+            placeholder="新会话"
+            onChange={(e) => edit(e.target.value)}
+          />
+        </label>
+      )}
       <Choice
         label="项目"
-        value={projectLabel(project)}
-        items={available.map(projectLabel)}
-        change={(v) => set(available.find((item) => projectLabel(item) === v))}
+        value={label(project)}
+        items={available.map(label)}
+        change={(v) => set(available.find((item) => label(item) === v))}
       />
       <Choice
         label="编码工具"
-        items={["Codex", "Claude"] as const}
+        items={connected ? ["Codex"] : (["Codex", "Claude"] as const)}
         value={selected}
         change={choose}
       />
@@ -481,8 +491,18 @@ function captureScrollSnapshot(el: HTMLElement) {
   };
 }
 
-function Desktop({ reset }: { reset: () => void }) {
-  const initialPersisted = useMemo(() => loadPersisted(), []);
+export function Desktop({
+  reset,
+  connected,
+}: {
+  reset?: () => void;
+  connected?: ConnectedDesktop;
+}) {
+  const live = !!connected;
+  const initialPersisted = useMemo(
+    () => (live ? { drafts: {}, foldOverrides: {}, workbenches: {} } : loadPersisted()),
+    [live],
+  );
   const [prefs, update] = useState(readInitialPrefs);
   const [scene, setScene] = useState<Scene>("多机协作");
   const [fault, fail] = useState<Fault>("正常");
@@ -494,11 +514,11 @@ function Desktop({ reset }: { reset: () => void }) {
   const [width, measure] = useState(window.innerWidth);
   const [left, setLeft] = useState(268);
 
-  const [available, setProjects] = useState<Project[]>([...projects]);
-  const [sessions, setSessions] = useState(samples);
-  const [active, activate] = useState(samples[0]?.id ?? "mind");
+  const [previewProjects, setProjects] = useState<Project[]>(live ? [] : [...projects]);
+  const [previewSessions, setSessions] = useState(live ? [] : samples);
+  const [previewActive, activate] = useState(live ? "" : (samples[0]?.id ?? "mind"));
   const [spaces, store] = useState<Record<string, Workspace>>(() =>
-    createInitialSpaces(samples, initialPersisted.drafts, initialPersisted.workbenches),
+    live ? {} : createInitialSpaces(samples, initialPersisted.drafts, initialPersisted.workbenches),
   );
   const [foldOverrides, setFoldOverrides] = useState<Record<string, boolean>>(
     initialPersisted.foldOverrides,
@@ -526,11 +546,14 @@ function Desktop({ reset }: { reset: () => void }) {
   const lastUserScrollInputRef = useRef(0);
   const programmaticFollowUntilRef = useRef(0);
 
-  const current = sessions.find((s) => s.id === active);
-  const w = spaces[active] ?? workspace(active, current);
+  const available = connected?.projects ?? previewProjects;
+  const sessions = connected?.sessions ?? previewSessions;
+  const active = connected?.current.id ?? previewActive;
+  const current = connected?.current ?? sessions.find((s) => s.id === active);
+  const w = connected?.workspace ?? spaces[active] ?? workspace(active, current);
   const name = prefs.name.trim() || "助理";
   const p = prefs.local ?? prefs.shared;
-  const offline = fault === "离线" || fault === "连接中断";
+  const offline = connected?.offline ?? (fault === "离线" || fault === "连接中断");
   const wb = w.workbench;
   const opened = !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
@@ -545,6 +568,7 @@ function Desktop({ reset }: { reset: () => void }) {
 
   // Persist drafts, manual fold overrides, and per-session workbench state to localStorage across reloads
   useEffect(() => {
+    if (live) return;
     const drafts: Record<string, PersistedDraft> = {};
     const workbenches: Record<string, WorkbenchState> = {};
     for (const [id, space] of Object.entries(spaces)) {
@@ -568,13 +592,15 @@ function Desktop({ reset }: { reset: () => void }) {
       }
     }
     savePersisted({ drafts, foldOverrides, workbenches });
-  }, [spaces, foldOverrides]);
+  }, [spaces, foldOverrides, live]);
 
   const identity = current ? (
     <>
-      <span className="projectName">{current.project.name}</span>
+      <span className="projectName" title={current.project.name}>
+        {current.project.name}
+      </span>
       <span className="slash">/</span>
-      <strong>{current.title}</strong>
+      <strong title={current.title}>{current.title}</strong>
     </>
   ) : (
     <>
@@ -589,12 +615,16 @@ function Desktop({ reset }: { reset: () => void }) {
 
   const change = useCallback(
     (next: Partial<Workspace>, id = active) => {
+      if (connected) {
+        connected.change(next);
+        return;
+      }
       store((prev) => {
         const matched = sessions.find((s) => s.id === id);
         return { ...prev, [id]: { ...(prev[id] ?? workspace(id, matched)), ...next } };
       });
     },
-    [active, sessions],
+    [active, sessions, connected],
   );
 
   const updateWorkbench = useCallback(
@@ -627,6 +657,11 @@ function Desktop({ reset }: { reset: () => void }) {
   }
 
   function select(id: string) {
+    if (connected) {
+      close();
+      connected.select(id);
+      return;
+    }
     const scroller = scrollRef.current;
     if (scroller) {
       scrollPositionsRef.current[active] = captureScrollSnapshot(scroller);
@@ -649,6 +684,11 @@ function Desktop({ reset }: { reset: () => void }) {
   }
 
   function create(s: Session) {
+    if (connected) {
+      close();
+      connected.create(s.project.root);
+      return;
+    }
     const row = { ...s, id: s.id + ++serial.current };
     setSessions((prev) => [row, ...prev]);
     store((prev) => ({ ...prev, [row.id]: { ...workspace(row.id, row), codingTurns: [] } }));
@@ -794,6 +834,10 @@ function Desktop({ reset }: { reset: () => void }) {
   );
 
   function send() {
+    if (connected) {
+      connected.send();
+      return;
+    }
     if ((!w.draft.trim() && w.attachments.length === 0 && w.references.length === 0) || w.pending)
       return;
     if (fault !== "正常") {
@@ -1292,7 +1336,7 @@ function Desktop({ reset }: { reset: () => void }) {
   }, [active]);
 
   // Smooth auto-follow ONLY when caughtUp === true (never pulls user back when reading scrolled up!)
-  const contentFingerprint = `${active}:${w.codingTurns.length}:${w.codingTurns
+  const contentFingerprint = `${connected?.revision}:${active}:${w.codingTurns.length}:${w.codingTurns
     .map((t) => `${t.items.length}:${t.isGenerating}`)
     .join(",")}:${w.assistantMessages.length}:${w.assistantWaiting}`;
 
@@ -1331,7 +1375,7 @@ function Desktop({ reset }: { reset: () => void }) {
       const chatEl = el.closest<HTMLElement>(".chat");
       if (!chatEl) return;
       const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
-      chatEl.style.setProperty("--scroll-gutter-right", `${gutter}px`);
+      chatEl.style.setProperty("--scroll-gutter-side", `${gutter / 2}px`);
     };
     syncGutter();
     if (typeof ResizeObserver === "undefined") return;
@@ -1346,6 +1390,23 @@ function Desktop({ reset }: { reset: () => void }) {
     }
     function key(e: KeyboardEvent) {
       if (e.isComposing || e.defaultPrevented) return;
+      if (connected) {
+        if (!modal && (e.metaKey || e.ctrlKey) && e.key === ",") {
+          e.preventDefault();
+          settings();
+          return;
+        }
+        if (
+          !modal &&
+          !connected.busy &&
+          (e.metaKey || e.ctrlKey) &&
+          e.code === `Key${prefs.shortcut.slice(-1)}`
+        ) {
+          e.preventDefault();
+          show("新建会话");
+        }
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "KeyD") {
         e.preventDefault();
         if (!modal || modal === "演示控制") show(modal ? "" : "演示控制");
@@ -1405,26 +1466,36 @@ function Desktop({ reset }: { reset: () => void }) {
     return () => clearTimeout(timer);
   }, [linkToast]);
 
-  const richCallbacks: RichContentCallbacks = {
-    sessionKind: current ? "coding" : "assistant",
-    collapseLongCode: prefs.collapseLongCode,
-    offline,
-    onOpenFile: openFileRequest,
-    onOpenHtml: openHtmlRequest,
-    onOpenLink: (url, title) => setLinkToast(`已模拟打开链接：${title}（${url}）`),
-    onQuoteReference: (refStr) => {
-      change({ references: Array.from(new Set([...w.references, refStr])) });
-      requestAnimationFrame(() => draftRef.current?.focus());
-    },
-    onZoom: (payload) => setZoomPayload(payload),
-    onCopyRecord: (record) => setLastCopy(record),
-  };
+  const richCallbacks: RichContentCallbacks = connected
+    ? {
+        sessionKind: "coding",
+        collapseLongCode: prefs.collapseLongCode,
+        onZoom: setZoomPayload,
+        onOpenLink: (href) => void connected.openLink(href).then(setLinkToast),
+        onOpenFile: ({ path, line }) =>
+          void connected.openLink(line ? `${path}:${line}` : path).then(setLinkToast),
+      }
+    : {
+        sessionKind: current ? "coding" : "assistant",
+        collapseLongCode: prefs.collapseLongCode,
+        offline,
+        onOpenFile: openFileRequest,
+        onOpenHtml: openHtmlRequest,
+        onOpenLink: (url, title) => setLinkToast(`已模拟打开链接：${title}（${url}）`),
+        onQuoteReference: (refStr) => {
+          change({ references: Array.from(new Set([...w.references, refStr])) });
+          requestAnimationFrame(() => draftRef.current?.focus());
+        },
+        onZoom: (payload) => setZoomPayload(payload),
+        onCopyRecord: (record) => setLastCopy(record),
+      };
 
   const navigation = (
     <Navigation
       {...{ sessions, active, name, select, offline, settings }}
-      create={() => show(available.length ? "新建会话" : "添加项目文件夹")}
-      add={() => show("添加项目文件夹")}
+      {...(connected ? { connected } : {})}
+      create={() => show(available.length || connected ? "新建会话" : "添加项目文件夹")}
+      add={connected ? connected.add : () => show("添加项目文件夹")}
       openSearch={() => show("搜索会话")}
     />
   );
@@ -1450,6 +1521,8 @@ function Desktop({ reset }: { reset: () => void }) {
     >
       <div
         className="desktop"
+        data-session={connected?.sessionId}
+        data-connected={live || undefined}
         data-last-copy-kind={lastCopy?.kind ?? ""}
         data-last-copy-text={lastCopy?.text ?? ""}
         data-last-copy-html={lastCopy?.html ?? ""}
@@ -1514,6 +1587,7 @@ function Desktop({ reset }: { reset: () => void }) {
                 <Button
                   variant="ghost"
                   shape="circle"
+                  disabled={live}
                   aria-label="工作台"
                   aria-pressed={opened}
                   onClick={() =>
@@ -1530,6 +1604,7 @@ function Desktop({ reset }: { reset: () => void }) {
             )}
           </header>
 
+          {connected?.notice}
           {fault !== "正常" && (
             <div className="warning" role="alert">
               <Icon name="circle-alert" />
@@ -1600,63 +1675,74 @@ function Desktop({ reset }: { reset: () => void }) {
             }}
           >
             <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
-              {!available.length ? (
-                <>
+              {connected?.loading ??
+                (!available.length ? (
+                  <>
+                    <div className="empty">
+                      <Icon name="folder-plus" size="hero" />
+                      <h2>还没有项目</h2>
+                      <p>先添加一个项目文件夹，即可创建编码会话</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={connected ? connected.add : () => show("添加项目文件夹")}
+                    >
+                      添加项目文件夹
+                    </Button>
+                  </>
+                ) : current && w.codingTurns.length === 0 ? (
                   <div className="empty">
-                    <Icon name="folder-plus" size="hero" />
-                    <h2>还没有项目</h2>
-                    <p>先添加一个项目文件夹，即可创建编码会话</p>
+                    <Icon name="message-square-plus" size="hero" />
+                    输入消息，开始新会话
                   </div>
-                  <Button type="button" variant="primary" onClick={() => show("添加项目文件夹")}>
-                    添加项目文件夹
-                  </Button>
-                </>
-              ) : current && w.codingTurns.length === 0 ? (
-                <div className="empty">
-                  <Icon name="message-square-plus" size="hero" />
-                  输入消息，开始新会话
-                </div>
-              ) : current ? (
-                <div className="codingTranscript" data-transcript-kind="coding">
-                  {w.codingTurns.map((turn, idx) => (
-                    <CodingTurnView
-                      key={turn.id}
-                      sessionId={active}
-                      turn={turn}
-                      showPublicProseAlways={prefs.showPublicProseAlways}
-                      foldOverrides={foldOverrides}
-                      onToggleFold={(key, next, sourceIds) =>
-                        setFoldOverrides((prev) => {
-                          const updated = { ...prev, [key]: next };
-                          if (sourceIds) {
-                            for (const sid of sourceIds) {
-                              updated[`src:${sid}`] = next;
+                ) : current ? (
+                  <div className="codingTranscript" data-transcript-kind="coding">
+                    {w.codingTurns.map((turn, idx) => (
+                      <CodingTurnView
+                        key={turn.id}
+                        sessionId={active}
+                        turn={turn}
+                        showPublicProseAlways={prefs.showPublicProseAlways}
+                        foldOverrides={foldOverrides}
+                        onToggleFold={(key, next, sourceIds) =>
+                          setFoldOverrides((prev) => {
+                            const updated = { ...prev, [key]: next };
+                            if (sourceIds) {
+                              for (const sid of sourceIds) {
+                                updated[`src:${sid}`] = next;
+                              }
                             }
-                          }
-                          return updated;
-                        })
-                      }
-                      agentFontSize={p.agent}
-                      callbacks={richCallbacks}
-                      onOpenReview={() => updateWorkbench((prev) => openDiffTab(prev, "main"))}
-                      onRetry={retryLatestTurn}
-                      isLatestTurn={idx === w.codingTurns.length - 1}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <AssistantTranscriptView
-                  messages={w.assistantMessages}
-                  waitingVariant={w.assistantWaiting}
-                  assistantName={name}
-                  callbacks={richCallbacks}
-                  onRetry={retryLatestTurn}
-                />
-              )}
+                            return updated;
+                          })
+                        }
+                        agentFontSize={p.agent}
+                        callbacks={richCallbacks}
+                        onOpenReview={
+                          live
+                            ? undefined
+                            : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
+                        }
+                        onRetry={live ? undefined : retryLatestTurn}
+                        isLatestTurn={idx === w.codingTurns.length - 1}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <AssistantTranscriptView
+                    messages={w.assistantMessages}
+                    waitingVariant={w.assistantWaiting}
+                    assistantName={name}
+                    callbacks={richCallbacks}
+                    onRetry={live ? undefined : retryLatestTurn}
+                  />
+                ))}
+              {connected?.requests}
             </div>
           </div>
 
           <ComposerPanel
+            connected={connected?.composer}
             sessionId={active}
             sessionKind={current ? "coding" : "assistant"}
             assistantName={name}
@@ -1674,7 +1760,7 @@ function Desktop({ reset }: { reset: () => void }) {
             usage={w.usage}
             isRunning={w.pending}
             canSteer={w.canSteer}
-            disabled={fault !== "正常"}
+            disabled={connected?.disabled ?? fault !== "正常"}
             sendShortcut={prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter"}
             queue={w.queue}
             pendingApproval={current ? approvalState.current : null}
@@ -1711,7 +1797,7 @@ function Desktop({ reset }: { reset: () => void }) {
             onSend={send}
             onQueue={queueDraft}
             onSteer={steerWith}
-            onStop={stopGeneration}
+            onStop={connected?.stop ?? stopGeneration}
             onEditQueued={(qId, text) =>
               change({
                 queue: w.queue.map((item) => (item.id === qId ? { ...item, text } : item)),
@@ -1756,7 +1842,7 @@ function Desktop({ reset }: { reset: () => void }) {
               onResize={(nextWidth) => updateWorkbench((prev) => ({ ...prev, width: nextWidth }))}
             />
           )}
-          {current && (
+          {!live && current && (
             <WorkbenchPanel
               key={active}
               state={wb}
@@ -1789,7 +1875,8 @@ function Desktop({ reset }: { reset: () => void }) {
         </aside>
       </div>
 
-      {fault === "正常" &&
+      {!live &&
+        fault === "正常" &&
         Object.entries(spaces).map(
           ([id, space]) =>
             space.pending && (
@@ -1849,6 +1936,7 @@ function Desktop({ reset }: { reset: () => void }) {
                   ["编码工具", current.tool],
                   ["分支", current.branch],
                   ["工作目录", current.directory],
+                  ...(connected?.sessionId ? [["会话标识", connected.sessionId]] : []),
                 ].map(([key, value]) => (
                   <div key={key}>
                     <dt>{key}</dt>
@@ -1939,7 +2027,7 @@ function Desktop({ reset }: { reset: () => void }) {
                   variant="secondary"
                   onClick={() => {
                     clearPersisted();
-                    reset();
+                    reset?.();
                   }}
                 >
                   重置演示数据
@@ -1963,7 +2051,8 @@ function Desktop({ reset }: { reset: () => void }) {
           {modal === "设置" && (
             <Settings
               {...{ prefs, patch, available, offline }}
-              start={section}
+              connectedPermissions={connected?.permissions}
+              start={connected ? "执行权限" : section}
               narrow={width < 700}
               recover={(reason) => {
                 if (reason === "权限不足" ? fault === reason : offline) recover();
@@ -1988,18 +2077,15 @@ function Desktop({ reset }: { reset: () => void }) {
               </button>
             ))}
           {modal === "新建会话" && (
-            <NewSession available={available} tool={prefs.tool} create={create} />
+            <NewSession
+              connected={connected?.current.project}
+              available={available}
+              tool={prefs.tool}
+              create={create}
+            />
           )}
         </Modal>
       )}
     </DesignProvider>
   );
 }
-
-function App() {
-  const [epoch, set] = useState(0);
-  return <Desktop key={epoch} reset={() => set(epoch + 1)} />;
-}
-
-const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);

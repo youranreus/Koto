@@ -136,6 +136,7 @@ export const harnessSkillScopeSchema = z.enum(HARNESS_SKILL_SCOPES);
 export type HarnessSkillScope = z.infer<typeof harnessSkillScopeSchema>;
 
 export const harnessSkillEntrySchema = z.object({
+  displayName: nonEmptyString.optional(),
   name: nonEmptyString,
   description: z.string(),
   scope: harnessSkillScopeSchema,

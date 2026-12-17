@@ -1,0 +1,41 @@
+.desktop[data-connected] .navTools,
+.desktop[data-connected] .chatBar {
+  -webkit-app-region: drag;
+  pointer-events: auto;
+}
+.desktop[data-connected] .navTools button,
+.desktop[data-connected] .chatBar > * {
+  -webkit-app-region: no-drag;
+}
+.desktop[data-connected] .identity,
+.desktop[data-connected] .identity > * {
+  -webkit-app-region: no-drag;
+  user-select: text;
+  cursor: text;
+}
+.desktop[data-connected] .identity {
+  max-width: calc(100% - 96px);
+}
+.desktop[data-connected] .identity .projectName {
+  max-width: min(18em, 32vw);
+}
+.desktop[data-connected] .identity strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.branchPicker {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  max-width: 36vw;
+}
+.branchPicker span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.branchPicker:hover {
+  color: var(--koto-accent-text);
+}

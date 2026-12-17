@@ -17,6 +17,7 @@ import {
   type SessionStrategyUpdateParams,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
+  sessionGitCheckoutResultSchema,
   sessionListResultSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
@@ -584,6 +585,7 @@ export class LocalClient {
   ): Promise<
     Array<{
       label: string;
+      displayName?: string;
       detail: string;
       token: string;
       kind?: "file" | "skill" | "command" | undefined;
@@ -667,6 +669,7 @@ export class LocalClient {
     const needle = query.toLowerCase().replace(/^skill:/, "");
     type CompletionChoice = {
       label: string;
+      displayName?: string;
       detail: string;
       token: string;
       kind: "skill" | "command";
@@ -676,9 +679,12 @@ export class LocalClient {
     };
     const choices: CompletionChoice[] = result.skills
       .filter(
-        (s) => !/\s/.test(s.name) && `${s.name} ${s.description}`.toLowerCase().includes(needle),
+        (s) =>
+          !/\s/.test(s.name) &&
+          `${s.name} ${s.displayName ?? ""} ${s.description}`.toLowerCase().includes(needle),
       )
-      .map(({ name, description, scope }) => ({
+      .map(({ name, description, scope, displayName }) => ({
+        ...(displayName ? { displayName } : {}),
         label: name,
         detail: input.kind === "catalog" ? "" : description.slice(0, 160),
         token: `$${name}`,
@@ -714,6 +720,7 @@ export class LocalClient {
       string,
       {
         label: string;
+        displayName?: string;
         detail: string;
         token: string;
         kind: "file" | "skill" | "command";
@@ -723,9 +730,10 @@ export class LocalClient {
         scope?: "project" | "user";
       }
     >();
-    for (const { label, detail, token, kind, prefix, scope } of choices) {
+    for (const { label, displayName, detail, token, kind, prefix, scope } of choices) {
       if (!unique.has(token))
         unique.set(token, {
+          ...(displayName ? { displayName } : {}),
           label,
           detail,
           token,
@@ -1027,6 +1035,30 @@ export class LocalClient {
     return this.changeSession("session.reopen", sessionId);
   }
   private readonly strategies = new SessionStrategies();
+  async checkoutBranch(sessionId: string, branch: string) {
+    const { connection, session } = this.requireSession(sessionId);
+    if (session.activeTurnId || session.status === "settled") throw Error("wrong_session");
+    const { branches } = await this.requestWorkspaceOptions(session.projectId);
+    if (
+      !branches.isGitRepository ||
+      !branches.branches.some((b) => !b.isRemote && b.name === branch) ||
+      this.requireSession(sessionId).connection !== connection ||
+      this.feed?.session.activeTurnId
+    )
+      throw Error("wrong_session");
+    const result = sessionGitCheckoutResultSchema.parse(
+      await connection.request("session.git.checkout", { sessionId, branch }, this.newId()),
+    );
+    if (
+      result.epochId !== connection.epochId ||
+      result.sessionId !== sessionId ||
+      result.cwd !== session.cwd ||
+      result.branch !== branch
+    )
+      throw Error("wrong_session");
+    if (this.online() === connection && this.feed?.session.sessionId === sessionId)
+      await this.refreshSession();
+  }
   async updateStrategy(input: SessionStrategyUpdateParams) {
     const { sessionId, ...patch } = sessionStrategyUpdateParamsSchema.strict().parse(input);
     const { connection, record, session } = this.requireSession(sessionId, true);

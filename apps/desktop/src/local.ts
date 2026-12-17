@@ -8,6 +8,7 @@ import {
   type RuntimeRequest,
   runtimeQuestions,
 } from "@koto/client-core";
+import { sessionTelemetryUpdatedPayloadSchema } from "@koto/protocol";
 import type { Intent, View } from "./access.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -170,13 +171,15 @@ export function transcript({
   }
   function step(turn: unknown, value: unknown) {
     if (!value || typeof value !== "object" || typeof turn !== "string") return;
-    const { toolCallId, title, status } = value as Record<string, unknown>;
+    const { toolCallId, title, status, kind } = value as Record<string, unknown>;
     if (typeof toolCallId !== "string" || typeof title !== "string") return;
     const id = `${turn}:tool:${toolCallId}`;
     const label = typeof status === "string" ? toolStatuses.get(status) : undefined;
     rows.set(id, {
       id,
       kind: "step",
+      toolTitle: title,
+      ...(typeof kind === "string" ? { toolKind: kind } : {}),
       text: `${label ?? "状态未知"} · ${title}`,
       status:
         status === "completed"
@@ -241,6 +244,8 @@ export function transcript({
           [body, ...labels].filter(Boolean).join("\n"),
           body.trim() ? frame.seq : undefined,
         );
+        const message = rows.get(String(frame.seq));
+        if (message && frame.payload.steered === true) message.steered = true;
         break;
       }
       case "session.assistant_message": {
@@ -486,6 +491,8 @@ export class LocalDesktop {
       projectId,
       path: state.project.rootPath,
       git: branches.isGitRepository,
+      currentBranch: branches.currentBranch,
+      localBranches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
       branches: branches.branches.map(({ name }) => name),
       worktrees: worktrees.map(({ worktreeId, branch, path }) => ({
         id: worktreeId,
@@ -552,6 +559,7 @@ export class LocalDesktop {
             ...(state.session.worktreeId ? { worktreeId: state.session.worktreeId } : {}),
           }
         : undefined,
+      tokenUsage: latestUsage(state),
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,
@@ -719,6 +727,12 @@ export class LocalDesktop {
         case "newSession":
           this.client.startSession(intent.projectId);
           await this.loadWorkspaceOptions(intent.projectId).catch(() => {});
+          break;
+        case "checkoutBranch":
+          if (this.client.snapshot().session?.projectId !== intent.projectId)
+            throw Error("wrong_session");
+          await this.client.checkoutBranch(intent.sessionId, intent.branch);
+          await this.loadWorkspaceOptions(intent.projectId);
           break;
         case "workspaceOptions":
           await this.loadWorkspaceOptions(intent.projectId);
@@ -929,4 +943,28 @@ export class LocalDesktop {
       if (this.busy === intent) this.busy = previous;
     }
   }
+}
+
+// Older Codex events only recorded cumulative totals. Their positive delta
+// approximates the last request, never the entire session's context.
+export function latestUsage(state: Pick<LocalSnapshot, "session" | "events" | "historyTruncated">) {
+  if (!state.session) return;
+  let latest: import("@koto/protocol").SessionTokenUsage | undefined;
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const event = state.events[i];
+    if (event?.event !== "session.telemetry.updated") continue;
+    const payload = sessionTelemetryUpdatedPayloadSchema.safeParse(event.payload).data;
+    if (payload?.sessionId !== state.session.sessionId || !payload.tokenUsage) continue;
+    const usage = payload.tokenUsage;
+    if (!latest) {
+      if (usage.contextTokens !== undefined || state.session.harnessId !== "codex") return usage;
+      latest = usage;
+    } else if (usage.totalTokens !== latest.totalTokens) {
+      const delta = latest.totalTokens - usage.totalTokens;
+      return delta > 0 ? { ...latest, contextTokens: delta } : latest;
+    }
+  }
+  return latest && !state.historyTruncated
+    ? { ...latest, contextTokens: latest.totalTokens }
+    : latest;
 }

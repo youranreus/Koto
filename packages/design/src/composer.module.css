@@ -132,3 +132,87 @@
   white-space: nowrap;
   flex: none;
 }
+
+.composer[data-inline-editor] {
+  position: static;
+  flex: 1;
+  font: var(--koto-msg-font-size) / var(--koto-coding-line-height) var(--koto-font-sans);
+}
+[data-inline-editor] .input,
+[data-inline-editor] .placeholder {
+  padding: 4px;
+  min-height: 0;
+  max-height: min(200px, 45vh);
+}
+:global(.isExpanded) [data-inline-editor] .input,
+:global(.isExpanded) [data-inline-editor] .placeholder {
+  min-height: 52px;
+  padding: 8px 0 2px;
+  scrollbar-gutter: stable;
+}
+[data-inline-editor] .menu {
+  max-height: min(320px, 40vh);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 0;
+  overscroll-behavior: contain;
+}
+[data-inline-editor] .menu [role="option"] {
+  min-height: 32px;
+  border-radius: 7px;
+  font-size: var(--koto-msg-font-size);
+}
+[data-inline-editor] .name {
+  font-weight: 400;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+[data-inline-editor] .skillLabel {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-inline-editor] .skillIcon {
+  color: var(--koto-icon-secondary);
+}
+[data-inline-editor] .scopeBadge {
+  margin-left: auto;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--koto-text-tertiary);
+}
+[data-inline-editor] .dir {
+  font-size: 12px;
+}
+.chip {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 3px;
+  margin: 0 1px;
+  max-width: 100%;
+  vertical-align: -2px;
+  color: var(--koto-accent-text);
+  line-height: inherit;
+  cursor: pointer;
+}
+.chip > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chip[data-selected="true"] {
+  background: color-mix(in srgb, var(--koto-accent-text) 24%, transparent);
+}
+.empty {
+  padding: 8px 10px;
+  color: var(--koto-text-secondary);
+}

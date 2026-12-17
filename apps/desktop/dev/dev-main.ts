@@ -69,6 +69,7 @@ import {
 
 const serverUrl = process.env.KOTO_DEV_SERVER_URL ?? "";
 const appUrl = process.env.KOTO_DEV_APP_URL ?? `${serverUrl}/app`;
+const integrated = new URL(appUrl).searchParams.get("desktop") === "koto";
 const headless = process.env.KOTO_DEV_ELECTRON_HEADLESS === "1";
 
 if (!isLoopbackDevUrl(serverUrl) || !isLoopbackDevUrl(appUrl)) {
@@ -334,6 +335,13 @@ function localWorkspace() {
             action,
             isCurrent,
           );
+          // Wait for the shell environment and Codex catalog before the first snapshot.
+          // A failed probe leaves the workspace available for a manual retry.
+          if (integrated && devConfig.harnessMode === "real") {
+            await connection
+              .request("harness.catalog.refresh", { harnessIds: ["codex"] })
+              .catch(() => logger.log("warn", "main", "无法读取 Codex 模型列表"));
+          }
           lastDiscovery = discovery;
           lastMachineError = null;
           logger.log(
@@ -401,6 +409,7 @@ function localWorkspace() {
         return active() ? input : undefined;
       },
       pick: async () => {
+        if (integrated && !ws.currentView().projects.length) return devConfig.workspaceDir;
         const owner = mainWindow;
         if (!owner) return;
         const renderer = owner.webContents.getOSProcessId();
@@ -409,7 +418,7 @@ function localWorkspace() {
           !owner.webContents.isCrashed() &&
           owner.webContents.getOSProcessId() === renderer;
         const { canceled, filePaths } = await choose(owner, {
-          title: "选择隔离开发项目文件夹",
+          title: "选择项目文件夹（文件修改将直接保存）",
           defaultPath: devConfig.workspaceDir,
           properties: ["openDirectory"],
         });

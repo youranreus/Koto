@@ -26,3 +26,8 @@ export function skillMentions(text: string, skillNames: readonly string[]) {
   }
   return parts;
 }
+
+// Keep the skill identifier intact for invocation, humanize only its label.
+export function skillDisplayName(name: string) {
+  return name.replace(/[-_]+/gu, " ").replace(/(^|\s)\p{Ll}/gu, (part) => part.toUpperCase());
+}

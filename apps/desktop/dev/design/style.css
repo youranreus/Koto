@@ -164,6 +164,7 @@ nav {
   color: var(--koto-text-primary);
 }
 .scroll {
+  scrollbar-gutter: stable both-edges;
   position: relative;
   z-index: 1;
 }
@@ -931,35 +932,24 @@ body {
   background: var(--koto-fill-active);
 }
 
+/* Only the last line fades. A single line has no opaque upper layer, so
+   even a tall file icon or hover fill disappears under the copy action. */
 .userBubble[data-collapsed="false"]:is(:hover, :focus-within) .userBubbleBody {
-  -webkit-mask-image:
-    linear-gradient(
-      to bottom,
-      var(--koto-fill-primary) calc(100% - 1.4em),
-      transparent calc(100% - 1.4em)
-    ),
-    linear-gradient(
-      to right,
-      var(--koto-fill-primary) calc(100% - 66px),
-      transparent calc(100% - 26px)
-    );
+  --copy-fade: linear-gradient(to right, black calc(100% - 64px), transparent calc(100% - 24px));
+  mask-image: var(--copy-fade);
+}
+.userBubble[data-collapsed="false"]:is(:hover, :focus-within)
+  .userBubbleBody[data-single-line="false"] {
   mask-image:
-    linear-gradient(
-      to bottom,
-      var(--koto-fill-primary) calc(100% - 1.4em),
-      transparent calc(100% - 1.4em)
-    ),
-    linear-gradient(
-      to right,
-      var(--koto-fill-primary) calc(100% - 66px),
-      transparent calc(100% - 26px)
-    );
+    var(--copy-fade),
+    linear-gradient(to bottom, black calc(100% - 1lh - 3px), transparent calc(100% - 1lh - 3px));
 }
 
 .userBubbleHoverAction {
   position: absolute;
   right: 6px;
   bottom: 6px;
+  display: inline-flex;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--koto-motion-fast) ease-out;
@@ -1385,6 +1375,8 @@ body {
 }
 
 .stepDetail {
+  overflow: auto;
+  overflow-wrap: anywhere;
   margin: 4px 0;
   padding: 8px 12px;
   max-height: var(--koto-ade-step-detail-max-height, 260px);
@@ -1725,10 +1717,14 @@ body {
   border: 0;
   border-radius: var(--koto-radius-sm);
   background: transparent;
-  vertical-align: -2px;
+  vertical-align: baseline;
   color: var(--koto-accent-text);
   font: inherit;
   line-height: inherit;
+}
+.fileLinkInline:enabled,
+.inlineLink:enabled {
+  cursor: pointer;
 }
 .fileLinkInline:hover,
 .inlineLink:hover {
@@ -2365,8 +2361,7 @@ body {
 /* ---------- Floating Bottom Composer Dock (Grok Build Overlay + Scrollbar-Aligned + Composer-Height Gradient) ---------- */
 .composerDock {
   position: absolute;
-  left: 0;
-  right: var(--scroll-gutter-right, 0px);
+  inset-inline: var(--scroll-gutter-side, 0px);
   bottom: 0;
   z-index: 4;
   pointer-events: none;
@@ -2441,8 +2436,23 @@ body {
 .animatedTray[data-tray-phase="open"] .animatedTrayInner {
   overflow: visible;
 }
+.composerAnchor {
+  position: relative;
+  min-width: 0;
+}
+.composerRegion:has(.approvalCard) .composerAnchor {
+  margin-top: 40px;
+}
 .dockHeaderTraySlot {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 2;
   transform-origin: left bottom;
+}
+.composerAnchor:has([data-inline-editor] [role="listbox"], [data-inline-editor] [role="status"])
+  .dockHeaderTraySlot {
+  visibility: hidden;
 }
 
 .approvalCard {
@@ -2566,7 +2576,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 12px 10px;
+  padding: 0 7px 7px;
   background: var(--koto-bg-elevated);
   border: 1px solid var(--koto-border-tertiary);
   box-shadow: 0 2px 10px var(--koto-elevation-inline-key);
@@ -2676,7 +2686,7 @@ body {
 .composerExpandedStack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 4px;
 }
 
 .composerEditorLine {
@@ -2731,8 +2741,12 @@ body {
   color: var(--koto-text-tertiary);
 }
 .composerInput.expanded {
+  field-sizing: content;
   min-height: 52px;
-  padding: 2px 4px;
+  max-height: min(200px, 45vh);
+  padding: 8px 0 2px;
+  scrollbar-gutter: stable;
+  border-radius: 0;
 }
 
 .composerToolbar {
@@ -2927,10 +2941,6 @@ body {
   gap: 6px;
   min-width: 0;
 }
-.cascadeModelTier {
-  color: var(--koto-text-tertiary);
-  font-size: 13px;
-}
 .cascadeDivider {
   border: 0;
   height: 1px;
@@ -3081,4 +3091,54 @@ body {
 }
 .demoCrossLink:hover {
   background: var(--koto-fill-secondary-hover);
+}
+
+@keyframes koto-stream-in {
+  from {
+    opacity: 0.12;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="reduce"]) .streamDelta {
+    animation: koto-stream-in 220ms ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmerText {
+    animation: none;
+  }
+}
+.userMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--koto-text-tertiary);
+}
+.steerBadge {
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: 6px;
+  background: var(--koto-fill-hover);
+  padding: 0 5px;
+}
+.toolProgress {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--koto-border-secondary);
+  border-top-color: var(--koto-text-secondary);
+}
+@keyframes tool-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="reduce"]) .toolProgress {
+    animation: tool-spin 0.85s linear infinite;
+  }
 }

@@ -1,5 +1,5 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import { type Project, projects, type Tool } from "./scenes.ts";
 import { nextSettingsNavIndex } from "./settings-nav.ts";
@@ -344,6 +344,7 @@ function VerifiedField({
   );
 }
 export function Settings({
+  connectedPermissions,
   prefs,
   patch,
   available,
@@ -357,6 +358,7 @@ export function Settings({
   available: Project[];
   offline: boolean;
   recover: (reason: "权限不足" | "离线") => void;
+  connectedPermissions?: ReactNode;
   start: string;
   narrow: boolean;
 }) {
@@ -365,7 +367,8 @@ export function Settings({
   const navRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const { local, shared } = prefs;
   const p = local ?? shared;
-  const allPages = sections.flat();
+  const groups = connectedPermissions ? [["执行权限"] as const] : sections;
+  const allPages = groups.flat();
   return (
     <div className="settings">
       {(!narrow || !page) && (
@@ -381,7 +384,7 @@ export function Settings({
             navRefs.current[nextIdx]?.focus();
           }}
         >
-          {sections.map((group) => (
+          {groups.map((group) => (
             <div key={group.join()}>
               {group.map((name) => {
                 const navIndex = allPages.indexOf(name);
@@ -540,7 +543,10 @@ export function Settings({
                   />
                 </label>
               )}
-              {page === "执行权限" && <Permissions prefs={prefs} patch={patch} recover={recover} />}
+              {page === "执行权限" &&
+                (connectedPermissions ?? (
+                  <Permissions prefs={prefs} patch={patch} recover={recover} />
+                ))}
               {page === "设备" && (
                 <>
                   {Array.from(new Set(projects.map((x) => x.device))).map((d) => (

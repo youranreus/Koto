@@ -611,6 +611,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       );
       const tokenEvent = parsedTelemetry.find((t) => t.tokenUsage !== undefined);
       expect(tokenEvent?.tokenUsage?.totalTokens).toBe(5400);
+      expect(tokenEvent?.tokenUsage?.contextTokens).toBe(3400);
       expect(tokenEvent?.tokenUsage?.modelContextWindow).toBe(200000);
 
       const quotaEvent = parsedTelemetry.find((t) => t.quota !== undefined);

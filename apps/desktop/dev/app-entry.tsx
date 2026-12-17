@@ -1,8 +1,8 @@
 import "../src/renderer-csp.ts";
 import "../src/app.css";
 import { Button, ChoiceGroup, DesignProvider, Icon, Select, type ThemeMode } from "@koto/design";
-import { useEffect, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import type { DesktopBridge } from "../src/access.ts";
 import { Workspace } from "../src/workspace-ui.tsx";
 import styles from "./app-bar.module.css";
@@ -40,7 +40,7 @@ type AppRuntime =
       dispose: () => void;
     };
 
-function createRuntime(): AppRuntime {
+function createRuntime(): AppRuntime | undefined {
   const initialScenario = readScenarioParam("default");
   const win = window as DevWindow;
   if (win.koto && win.kotoDevRuntime && !win.kotoDevMock) {
@@ -51,6 +51,7 @@ function createRuntime(): AppRuntime {
       dispose: () => {},
     };
   }
+  if (desktop === "koto" || win.kotoDevRuntime) return;
   if (win.koto && win.kotoDevMock) {
     return {
       kind: "mock",
@@ -90,8 +91,21 @@ function createRuntime(): AppRuntime {
   };
 }
 
-const runtime = createRuntime();
-window.addEventListener("beforeunload", () => runtime.dispose());
+const desktop = new URLSearchParams(location.search).get("desktop");
+const loadDesktop = () => lazy(() => import("./desktop/desktop.tsx"));
+// Keep one bridge subscription source and React root across Vite entry updates.
+const hot = (
+  import.meta as ImportMeta & {
+    hot?: { data: { root?: Root; runtime?: AppRuntime; desktop?: ReturnType<typeof loadDesktop> } };
+  }
+).hot;
+const IntegratedDesktop = hot?.data.desktop ?? loadDesktop();
+if (hot) hot.data.desktop = IntegratedDesktop;
+const runtime = hot?.data.runtime ?? createRuntime();
+if (runtime && !hot?.data.runtime) {
+  window.addEventListener("beforeunload", () => runtime.dispose());
+  if (hot) hot.data.runtime = runtime;
+}
 
 function syncLocationQuery(scenario: MockScenarioId, theme: ThemeMode) {
   const params = new URLSearchParams(window.location.search);
@@ -383,8 +397,22 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
 
 const main = document.querySelector("main");
 if (main) {
-  createRoot(main).render(
-    runtime.kind === "dev" ? (
+  const root = hot?.data.root ?? createRoot(main);
+  if (hot) hot.data.root = root;
+  root.render(
+    !runtime ? (
+      <div role="alert">
+        无法连接本机后台服务，请重新打开窗口。
+        <Button onClick={() => location.reload()}>重试</Button>
+      </div>
+    ) : desktop === "koto" || desktop === "mock" ? (
+      <Suspense fallback="正在打开项目…">
+        <IntegratedDesktop
+          bridge={runtime.bridge}
+          control={runtime.kind === "dev" ? runtime.runtimeControl : undefined}
+        />
+      </Suspense>
+    ) : runtime.kind === "dev" ? (
       <DevConnectedRoot bridge={runtime.bridge} runtimeControl={runtime.runtimeControl} />
     ) : (
       <DevAppRoot mockRuntime={runtime} />

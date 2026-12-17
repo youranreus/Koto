@@ -265,7 +265,7 @@ test("composer menus, file and skill completion across coding, assistant and new
   await page.getByRole("menuitemradio", { name: "GPT-5" }).hover();
   const menus2 = page.getByRole("menu");
   await expect(menus2).toHaveCount(2);
-  await page.getByRole("menuitemradio", { name: "高" }).click();
+  await page.getByRole("menuitemradio", { name: "high" }).click();
 
   const editor = composer.locator("[data-lexical-editor]");
   await editor.click();
@@ -304,8 +304,8 @@ test("composer menus, file and skill completion across coding, assistant and new
   await page.getByRole("menuitemradio", { name: "Sonnet" }).hover();
   const menus3 = page.getByRole("menu");
   await expect(menus3).toHaveCount(3);
-  await page.getByRole("menuitemradio", { name: "高" }).click();
+  await page.getByRole("menuitemradio", { name: "high" }).click();
   await expect(page.getByRole("button", { name: "模型与思考深度", exact: true })).toContainText(
-    "Claude · Sonnet · 高",
+    "Claude · Sonnet · high",
   );
 });

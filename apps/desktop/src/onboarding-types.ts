@@ -46,11 +46,14 @@ export interface Followup {
 type DisplayAttachments = readonly { id: string; filename: string; sizeBytes: number }[];
 
 export interface LocalView {
+  tokenUsage?: import("@koto/protocol").SessionTokenUsage | undefined;
   workspaceOptions?:
     | {
         projectId: string;
         path: string;
         git: boolean;
+        currentBranch?: string | undefined;
+        localBranches?: string[];
         branches: string[];
         worktrees: { id: string; branch: string; path: string }[];
       }
@@ -99,6 +102,9 @@ export interface LocalView {
     title?: string;
     timestamp?: number;
     durationMs?: number;
+    steered?: boolean;
+    toolTitle?: string;
+    toolKind?: string;
     rawStatus?: string;
     changes?: string[];
     diffHash?: string;

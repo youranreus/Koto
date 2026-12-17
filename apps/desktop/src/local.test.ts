@@ -220,7 +220,13 @@ test("a running tool changes in place and never discloses raw command payloads",
     channel: "session:s",
     timestamp: "2026-12-15T00:00:00.000Z",
   } as const;
-  const tool = { toolCallId: "id", title: "读取文件", rawInput: "sensitive" };
+  const tool = {
+    toolCallId: "id",
+    title: "读取文件",
+    kind: "read",
+    rawInput: "sensitive",
+    rawOutput: "sensitive",
+  };
   const rows = transcript({
     pending: undefined,
     draft: undefined,
@@ -238,10 +244,15 @@ test("a running tool changes in place and never discloses raw command payloads",
         event: "session.tool_call.updated",
         payload: { turnId: "t", toolCall: { ...tool, status: "completed" } },
       },
-      { ...base, seq: 4, event: "session.assistant_message", payload: { text: "done" } },
+      { ...base, seq: 4, event: "session.user_message", payload: { text: "补充", steered: true } },
+      { ...base, seq: 5, event: "session.assistant_message", payload: { text: "done" } },
     ],
   });
-  expect(rows.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "done"]);
+  expect(rows.map((row) => row.text)).toEqual(["go", "已完成 · 读取文件", "补充", "done"]);
+  expect(rows[1]).toMatchObject({ toolKind: "read", toolTitle: "读取文件", status: "success" });
+  expect(JSON.stringify(rows)).not.toContain("sensitive");
+  expect(rows[2]?.steered).toBe(true);
+  expect(rows[0]?.steered).toBeUndefined();
 });
 
 test("local connection stops and directs the user to upgrade on incompatible protocol", async () => {

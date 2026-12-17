@@ -12,6 +12,7 @@ export type SessionOptions = Pick<
 >;
 type Target = { projectId: string; sessionId: string };
 export type SessionIntent =
+  | (Target & { kind: "checkoutBranch"; branch: string })
   | { kind: "newSession" | "workspaceOptions"; projectId: string }
   | { kind: "editFailed"; projectId: string; failedId: string }
   | (Target &
@@ -65,6 +66,8 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
     return { kind, projectId, failedId };
   if (!text(sessionId)) return;
   const target = { projectId, sessionId };
+  if (kind === "checkoutBranch" && keys.length === 4 && text(r.branch) && !r.branch.startsWith("-"))
+    return { kind, ...target, branch: r.branch };
   if ((kind === "settleSession" || kind === "reopenSession") && keys.length === 3)
     return { kind, ...target };
   if (kind === "renameSession" && keys.length === 4 && text(title))

@@ -26,7 +26,7 @@ export function OverlaysSection({ onToast }: { onToast: ToastCallback }) {
   const [overlayStatus, setOverlayStatus] = useState("可用鼠标或方向键 + Esc 测试所有浮层与菜单。");
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState("Claude Sonnet");
-  const [selectedDepth, setSelectedDepth] = useState("中");
+  const [selectedDepth, setSelectedDepth] = useState("Medium");
 
   // Search modal state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -86,29 +86,29 @@ export function OverlaysSection({ onToast }: { onToast: ToastCallback }) {
         children: [
           {
             id: "low",
-            label: "低",
-            mark: { kind: "radio", checked: selectedDepth === "低" },
+            label: "Low",
+            mark: { kind: "radio", checked: selectedDepth === "Low" },
             onSelect: () => {
-              setSelectedDepth("低");
-              setOverlayStatus("级联菜单已切换思考深度：低");
+              setSelectedDepth("Low");
+              setOverlayStatus("级联菜单已切换思考深度：Low");
             },
           },
           {
             id: "medium",
-            label: "中",
-            mark: { kind: "radio", checked: selectedDepth === "中" },
+            label: "Medium",
+            mark: { kind: "radio", checked: selectedDepth === "Medium" },
             onSelect: () => {
-              setSelectedDepth("中");
-              setOverlayStatus("级联菜单已切换思考深度：中");
+              setSelectedDepth("Medium");
+              setOverlayStatus("级联菜单已切换思考深度：Medium");
             },
           },
           {
             id: "high",
-            label: "高",
-            mark: { kind: "radio", checked: selectedDepth === "高" },
+            label: "High",
+            mark: { kind: "radio", checked: selectedDepth === "High" },
             onSelect: () => {
-              setSelectedDepth("高");
-              setOverlayStatus("级联菜单已切换思考深度：高");
+              setSelectedDepth("High");
+              setOverlayStatus("级联菜单已切换思考深度：High");
             },
           },
         ],
@@ -119,7 +119,7 @@ export function OverlaysSection({ onToast }: { onToast: ToastCallback }) {
         icon: "rotate-ccw",
         onSelect: () => {
           setSelectedModel("Claude Sonnet");
-          setSelectedDepth("中");
+          setSelectedDepth("Medium");
           setOverlayStatus("已恢复默认模型与思考深度");
         },
       },

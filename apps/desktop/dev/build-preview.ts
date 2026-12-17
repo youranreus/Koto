@@ -27,7 +27,10 @@ export function buildAppPreview(options: BuildPreviewOptions = {}) {
 
 async function buildPreview(kind: "design" | "design-system", options: BuildPreviewOptions) {
   const outFile = options.outFile ?? resolve(desktopDir, `dist/preview/koto-${kind}.html`);
-  const entry = resolve(devDir, kind === "design" ? "design/entry.tsx" : "design-system-entry.tsx");
+  const entry = resolve(
+    devDir,
+    kind === "design" ? "design/preview.tsx" : "design-system-entry.tsx",
+  );
 
   const bundle = await build({
     entryPoints: [entry],

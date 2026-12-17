@@ -349,8 +349,8 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
             reasoningOutputTokens: 300,
           },
           last: {
-            totalTokens: 5400,
-            inputTokens: 4000,
+            totalTokens: 3400,
+            inputTokens: 2000,
             cachedInputTokens: 1500,
             cacheWriteInputTokens: 0,
             outputTokens: 1400,

@@ -9,6 +9,7 @@ import {
   Input,
   Select,
 } from "@koto/design";
+import { RUNTIME_MODES } from "@koto/protocol";
 import styles from "./onboarding.module.css";
 import type { LocalView, OnboardingProps } from "./onboarding-types.ts";
 import { runtimeNames, type SessionOptions } from "./session-actions.ts";
@@ -67,20 +68,8 @@ const runtimeIcons = {
   "full-access": "laugh",
 } satisfies Record<keyof typeof runtimeNames, IconName>;
 
-const levelNames = new Map([
-  ["low", "低"],
-  ["medium", "中"],
-  ["high", "高"],
-  ["xhigh", "极高"],
-  ["minimal", "最低"],
-  ["max", "最高"],
-  ["default", "默认"],
-  ["adaptive", "自适应"],
-  ["none", "关闭"],
-]);
-
 export function thinkingLevelName(id: string, label: string) {
-  return levelNames.get(id) ?? (label.trim() && label !== id ? label : "其他档位");
+  return label.trim() && !/\p{Script=Han}/u.test(label) ? label.trim() : id;
 }
 
 export function RuntimeModeSelect({
@@ -110,10 +99,10 @@ export function RuntimeModeSelect({
       label="执行权限"
       disabled={disabled}
       value={mode}
-      items={Object.entries(runtimeNames).map(([id, name]) => ({
+      items={RUNTIME_MODES.map((id) => ({
         id,
-        name,
-        icon: runtimeIcons[id as keyof typeof runtimeNames],
+        name: runtimeNames[id],
+        icon: runtimeIcons[id],
       }))}
       onChange={(id) => {
         if (!Object.hasOwn(runtimeNames, id)) return;

@@ -13,7 +13,9 @@ export function Navigation({
   offline,
   settings,
   openSearch,
+  connected,
 }: {
+  connected?: { label: string; busy: boolean; canAdd: boolean };
   sessions: Session[];
   active: string;
   name: string;
@@ -27,15 +29,16 @@ export function Navigation({
   return (
     <nav aria-label="会话导航">
       <div className="navTools">
-        <Button shape="circle" aria-label="搜索会话" onClick={openSearch}>
+        <Button shape="circle" disabled={!!connected} aria-label="搜索会话" onClick={openSearch}>
           <Icon name="search" />
         </Button>
-        <Button shape="circle" aria-label="新建会话" onClick={create}>
+        <Button shape="circle" disabled={connected?.busy} aria-label="新建会话" onClick={create}>
           <Icon name="plus" />
         </Button>
       </div>
       <button
         type="button"
+        disabled={!!connected}
         className="mind"
         aria-current={active === "mind"}
         onClick={() => select("mind")}
@@ -61,6 +64,7 @@ export function Navigation({
                   <button
                     type="button"
                     key={s.id}
+                    disabled={connected?.busy}
                     className="session"
                     aria-current={active === s.id}
                     onClick={() => select(s.id)}
@@ -91,7 +95,7 @@ export function Navigation({
           <div className="empty">
             <Icon name="messages" size="xl" />
             还没有会话
-            <Button size="sm" onClick={create}>
+            <Button size="sm" disabled={connected?.busy} onClick={create}>
               新建会话
             </Button>
           </div>
@@ -99,13 +103,14 @@ export function Navigation({
       </div>
       <footer>
         <div className="row">
-          <button type="button" onClick={() => settings("设备")}>
+          <button disabled={!!connected} type="button" onClick={() => settings("设备")}>
             <Icon name={offline ? "wifi-off" : "laptop"} />
-            <span>{offline ? "设备未连接" : "2 台设备已连接"}</span>
+            <span>{offline ? "设备未连接" : (connected?.label ?? "2 台设备已连接")}</span>
           </button>
           <Button
             variant="ghost"
             shape="circle"
+            disabled={connected && (!connected.canAdd || connected.busy)}
             aria-label="添加项目文件夹"
             title="添加项目文件夹"
             onClick={add}

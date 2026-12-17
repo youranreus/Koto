@@ -133,7 +133,17 @@ export function createEmptyWorkbenchState(
   device?: string,
   branch?: string,
 ): WorkbenchState {
-  const fixtures = getWorkbenchFixtures(directory, device, branch);
+  return blankWorkbench(
+    sessionId,
+    directory,
+    getWorkbenchFixtures(directory, device, branch).diffs,
+  );
+}
+export function blankWorkbench(
+  sessionId: string,
+  directory: string,
+  diffs: readonly MockDiffFile[] = [],
+): WorkbenchState {
   return {
     sessionId,
     directory,
@@ -147,7 +157,7 @@ export function createEmptyWorkbenchState(
     expandedDirs: {},
     diffTreeOpen: true,
     diffTreeWidth: FILE_TREE_DEFAULT_WIDTH,
-    diffs: fixtures.diffs.map((d) => ({ ...d })),
+    diffs: diffs.map((d) => ({ ...d })),
     nextTabSeq: 1,
     nextTerminalSeq: 1,
   };
