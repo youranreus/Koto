@@ -24,12 +24,9 @@
 .trigger[data-menu-open="true"] {
   background: var(--koto-bg-workbench-selected);
 }
-.trigger:focus {
-  outline: none;
-}
+.trigger:focus,
 .trigger:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 .trigger:disabled {
   opacity: 0.45;
@@ -127,8 +124,7 @@
   background: var(--koto-bg-workbench-selected);
 }
 .row:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: -2px;
+  outline: none;
 }
 .row:disabled {
   opacity: 0.4;

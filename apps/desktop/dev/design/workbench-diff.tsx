@@ -409,10 +409,7 @@ export function WorkbenchDiff({
               ))}
               <DropdownMenu.Separator />
               <DropdownMenu.Sub>
-                <DropdownMenu.SubTrigger
-                  className="wbScopeMenuItem"
-                  data-diff-commits-trigger="true"
-                >
+                <DropdownMenu.SubTrigger data-diff-commits-trigger="true">
                   <Icon name="git-branch" size="sm" />
                   <span>提交</span>
                 </DropdownMenu.SubTrigger>
@@ -481,7 +478,6 @@ export function WorkbenchDiff({
                 </Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="start" className="wbDiffBranchMenu">
-                <DropdownMenu.Label>基准分支</DropdownMenu.Label>
                 {availableBaseBranches.map((candidate) => (
                   <DropdownMenu.Item
                     key={candidate}
@@ -1057,18 +1053,6 @@ export function WorkbenchDiff({
                   </button>
                 )}
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                shape="square"
-                aria-label="筛选文件"
-                title={tab.filterUnreviewedOnly ? "当前：仅未审阅" : "筛选仅未审阅"}
-                aria-pressed={tab.filterUnreviewedOnly}
-                data-diff-filter-btn="true"
-                onClick={() => onUpdateTab({ filterUnreviewedOnly: !tab.filterUnreviewedOnly })}
-              >
-                <Icon name="sliders" size="xs" />
-              </Button>
             </div>
 
             {/* Summary row + Hierarchical Folder Tree (Image 7) */}

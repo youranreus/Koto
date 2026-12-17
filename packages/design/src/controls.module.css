@@ -67,7 +67,6 @@
 
 .button:where(:enabled):active {
   background: var(--koto-fill-secondary-active);
-  transform: scale(var(--koto-press-scale, 0.98));
 }
 
 .button[data-variant="primary"] {
@@ -122,13 +121,9 @@
   transform: none;
 }
 
-.button:focus {
-  outline: none;
-}
-
+.button:focus,
 .button:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .group {
@@ -172,13 +167,9 @@
   border-color: var(--koto-accent-fill);
 }
 
-.option:focus {
-  outline: none;
-}
-
+.option:focus,
 .option:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .input,

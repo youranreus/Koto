@@ -129,10 +129,7 @@
   cursor: not-allowed;
   opacity: 0.48;
 }
-:is(.tab, .switchTrack):focus {
-  outline: none;
-}
+:is(.tab, .switchTrack):focus,
 :is(.tab, .switchTrack):focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }

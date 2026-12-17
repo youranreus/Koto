@@ -355,7 +355,6 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
     "data-diff-show-filter",
     "true",
   );
-  await expect(page.locator("[data-diff-filter-btn='true']")).toBeVisible();
   await expect(page.locator(".wbGitBadge")).toHaveCount(4);
 
   // 719 vs 720 & body >= 560 auto-split rules!

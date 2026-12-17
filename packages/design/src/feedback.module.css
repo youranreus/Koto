@@ -94,7 +94,7 @@
 }
 
 .copyButton:where(:enabled):active {
-  transform: scale(var(--koto-press-scale, 0.98));
+  background: var(--koto-fill-active);
 }
 
 .copyButton[data-copied="true"] {
@@ -103,13 +103,9 @@
   border-color: var(--koto-status-online);
 }
 
-.copyButton:focus {
-  outline: none;
-}
-
+.copyButton:focus,
 .copyButton:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 /* ToastStack */
@@ -227,8 +223,7 @@
 
 .toastUndo:focus-visible,
 .toastDismiss:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 /* Persistent StatusBanner */
@@ -323,6 +318,5 @@
 }
 
 .bannerAction:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }

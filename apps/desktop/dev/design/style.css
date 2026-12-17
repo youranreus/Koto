@@ -34,7 +34,7 @@ body {
   background: var(--koto-fill-active);
 }
 :where(button:focus-visible) {
-  outline: 2px solid var(--koto-border-primary);
+  outline: none;
 }
 :where(button:disabled) {
   opacity: 0.5;
@@ -1051,10 +1051,6 @@ body {
 .richIconBtn:hover {
   color: var(--koto-icon-secondary);
   background: var(--koto-fill-hover);
-}
-.msgCopyBtn:active,
-.richIconBtn:active {
-  transform: scale(var(--koto-press-scale));
 }
 .msgCopyBtn[data-copied="true"],
 .richIconBtn[data-copied="true"] {

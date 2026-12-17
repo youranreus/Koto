@@ -908,9 +908,8 @@ export function WorkbenchFiles({
               />
             )}
             <div className="wbTreeScroll koto-scroll-area" role="tree" aria-label="文件目录">
-              <div className="wbTreeRootCaption">
-                <span>{fixtures.rootLabel}</span>
-                {treeLayout.mode === "overlay" && (
+              {treeLayout.mode === "overlay" && (
+                <div className="wbTreeRootCaption">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -920,8 +919,8 @@ export function WorkbenchFiles({
                   >
                     <Icon name="x" size="xs" />
                   </Button>
-                )}
-              </div>
+                </div>
+              )}
               <FileTreeBranch
                 nodes={fixtures.tree}
                 depth={0}

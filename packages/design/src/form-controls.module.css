@@ -102,8 +102,7 @@
 }
 
 .searchClear:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 1px;
+  outline: none;
 }
 
 /* Checkbox */
@@ -161,10 +160,6 @@
   background: var(--koto-fill-hover);
 }
 
-.checkRow:where(:not([data-disabled="true"])):active .checkBox {
-  transform: scale(var(--koto-press-scale, 0.98));
-}
-
 .checkRow[data-state="checked"] .checkBox,
 .checkRow[data-state="indeterminate"] .checkBox {
   background: var(--koto-accent-fill);
@@ -177,8 +172,7 @@
 }
 
 .checkNative:focus-visible + .checkBox {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .checkRow[data-state="checked"]:where(:not([data-disabled="true"])):hover .checkBox,
@@ -277,13 +271,9 @@
   background: var(--koto-status-danger-tint);
 }
 
-.radioButton:focus {
-  outline: none;
-}
-
+.radioButton:focus,
 .radioButton:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .radioDot {
@@ -385,17 +375,9 @@
   border-color: var(--koto-text-primary);
 }
 
-.sliderInput:where(:enabled):active::-webkit-slider-thumb {
-  transform: scale(var(--koto-press-scale, 0.98));
-}
-
-.sliderInput:focus {
-  outline: none;
-}
-
+.sliderInput:focus,
 .sliderInput:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .sliderInput:disabled {
@@ -469,13 +451,9 @@
   cursor: not-allowed;
 }
 
-.segmentedItem:focus {
-  outline: none;
-}
-
+.segmentedItem:focus,
 .segmentedItem:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: -2px;
+  outline: none;
 }
 
 /* Inline field error helper */
