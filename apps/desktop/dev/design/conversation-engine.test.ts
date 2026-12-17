@@ -247,6 +247,17 @@ describe("conversation-engine: outer WorkGroup folding, persistence, approvals &
       ),
     ).toEqual(["activity", "markdown"]);
     expect(buildTurnRows([think("t1"), think("t2")], { isGenerating: false })).toEqual([]);
+
+    // Failed step inside completed workGroup surfaces hasError + errorSummary
+    const failedRows = buildTurnRows(
+      [read("r1"), cmd("c-err", "pnpm test src/cache.test.ts", "error"), prose("m1", "已定位")],
+      { isGenerating: false },
+    );
+    expect(failedRows[0]).toMatchObject({
+      type: "workGroup",
+      hasError: true,
+      errorSummary: "pnpm test src/cache.test.ts",
+    });
   });
 
   test("manual expand/collapse override wins over defaultOpen (R5 semantics)", () => {

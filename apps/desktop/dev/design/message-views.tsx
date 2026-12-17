@@ -1,5 +1,5 @@
 import { Button, FileIcon, Icon } from "@koto/design";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
   type AssistantWaitingVariant,
@@ -27,6 +27,7 @@ import {
   RichImageView,
   RichMarkdown,
   TIDE_COAST_IMAGE,
+  TimedCopyIconButton,
   writeClipboardText,
 } from "./rich-content.tsx";
 import { getLongMessageMetrics } from "./rich-content-utils.ts";
@@ -52,53 +53,20 @@ function formatAbsoluteTime(timestampMs: number): string {
   ).padStart(2, "0")} ${formatTimeHm(timestampMs)}`;
 }
 
-function CopyFeedbackButton({
-  text,
-  label = "复制消息",
-  className = "",
-  onCopyRecord,
-}: {
-  text: string;
-  label?: string;
-  className?: string;
-  onCopyRecord?: ((record: CopyRecord) => void) | undefined;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  return (
-    <button
-      type="button"
-      className={`msgCopyBtn ${className}`}
-      data-copied={copied ? "true" : "false"}
-      aria-label={copied ? "已复制" : label}
-      title={copied ? "已复制" : label}
-      onClick={(e) => {
-        e.stopPropagation();
-        void writeClipboardText(text, "text", onCopyRecord);
-        setCopied(true);
-      }}
-    >
-      <Icon name={copied ? "check" : "copy"} size="sm" />
-    </button>
-  );
-}
-
 export function ThreeDotsIndicator({
   variant,
+  assistantName = "助理",
 }: {
   variant: Exclude<AssistantWaitingVariant, "none">;
+  assistantName?: string;
 }) {
   return (
     <div
       className="assistantWaitingBubble"
       role="status"
-      aria-label={variant === "working" ? "助理正在后台处理" : "助理正在准备回复"}
+      aria-label={
+        variant === "working" ? `${assistantName}正在后台处理` : `${assistantName}正在准备回复`
+      }
       data-waiting-variant={variant}
     >
       <span className={`threeDots ${variant}`} aria-hidden="true">
@@ -230,7 +198,11 @@ export function UserMessageBubble({
           </button>
         )}
         <div className="userBubbleHoverAction">
-          <CopyFeedbackButton text={text} label="复制用户消息" onCopyRecord={onCopyRecord} />
+          <TimedCopyIconButton
+            label="复制用户消息"
+            className="msgCopyBtn"
+            onCopy={() => writeClipboardText(text, "text", onCopyRecord)}
+          />
         </div>
       </div>
       <time
@@ -247,12 +219,14 @@ export function UserMessageBubble({
 export function AssistantTranscriptView({
   messages,
   waitingVariant,
+  assistantName = "助理",
   callbacks,
   onRetry,
   nowMs = Date.now(),
 }: {
   messages: readonly AssistantMessage[];
   waitingVariant: AssistantWaitingVariant;
+  assistantName?: string;
   callbacks: RichContentCallbacks;
   onRetry?: (() => void) | undefined;
   nowMs?: number | undefined;
@@ -355,10 +329,10 @@ export function AssistantTranscriptView({
               )}
               <div className="assistantHoverMeta">
                 {!isMediaOnly && msg.text.trim() && (
-                  <CopyFeedbackButton
-                    text={msg.text}
-                    label="复制助理消息"
-                    onCopyRecord={callbacks.onCopyRecord}
+                  <TimedCopyIconButton
+                    label={`复制${assistantName}消息`}
+                    className="msgCopyBtn"
+                    onCopy={() => writeClipboardText(msg.text, "text", callbacks.onCopyRecord)}
                   />
                 )}
                 <time
@@ -374,7 +348,7 @@ export function AssistantTranscriptView({
       })}
       {waitingVariant !== "none" && (
         <div className="assistantBubbleRow waitingRow">
-          <ThreeDotsIndicator variant={waitingVariant} />
+          <ThreeDotsIndicator variant={waitingVariant} assistantName={assistantName} />
         </div>
       )}
     </div>
@@ -383,12 +357,18 @@ export function AssistantTranscriptView({
 
 function ActivityStepRow({
   item,
+  stepFoldKey,
+  foldOverrides,
+  onToggleFold,
   agentFontSize,
 }: {
   item: ActivityTurnItem;
+  stepFoldKey: string;
+  foldOverrides: Record<string, boolean>;
+  onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
 }) {
-  const [open, setOpen] = useState(false);
+  const open = foldOverrides[stepFoldKey] ?? false;
   const isRunning = item.status === "running";
   const isError = item.status === "error";
   const isAborted = item.status === "aborted";
@@ -408,7 +388,7 @@ function ActivityStepRow({
         className="stepRowTrigger"
         aria-expanded={hasDetail ? open : undefined}
         disabled={!hasDetail}
-        onClick={() => hasDetail && setOpen((v) => !v)}
+        onClick={() => hasDetail && onToggleFold(stepFoldKey, !open)}
       >
         {isError && <Icon name="circle-x" size="xs" />}
         {isAborted && <Icon name="circle-stop" size="xs" />}
@@ -434,25 +414,30 @@ function ActivityStepRow({
 
 function ActivityGroupView({
   row,
+  sessionId,
+  turnId,
   foldKey,
   foldOverrides,
   onToggleFold,
   agentFontSize,
 }: {
   row: Extract<GroupedRow, { type: "activityGroup" }>;
+  sessionId: string;
+  turnId: string;
   foldKey: string;
   foldOverrides: Record<string, boolean>;
-  onToggleFold: (key: string, next: boolean) => void;
+  onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
 }) {
-  const sourceOverrides = row.items.map((item) => foldOverrides[`src:${item.id}`]);
+  const sourceIds = row.items.map((item) => item.id);
+  const sourceOverrides = sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
+  const hasError = row.items.some((item) => item.status === "error");
   const isOpen = resolveFoldOpen({
     overrides: sourceOverrides,
     groupOverride: foldOverrides[foldKey],
-    defaultOpen: false,
+    defaultOpen: hasError,
   });
   const isRunning = row.items.some((item) => item.status === "running");
-  const hasError = row.items.some((item) => item.status === "error");
   const summary = summarizeActivities(row.items);
 
   return (
@@ -466,7 +451,7 @@ function ActivityGroupView({
         type="button"
         className="activityGroupHeader"
         aria-expanded={isOpen}
-        onClick={() => onToggleFold(foldKey, !isOpen)}
+        onClick={() => onToggleFold(foldKey, !isOpen, sourceIds)}
       >
         {hasError && <Icon name="circle-alert" size="xs" />}
         <span className={isRunning ? "shimmerText" : ""}>{summary}</span>
@@ -489,7 +474,14 @@ function ActivityGroupView({
       {isOpen && (
         <div className="activityGroupBody">
           {row.items.map((item) => (
-            <ActivityStepRow key={item.id} item={item} agentFontSize={agentFontSize} />
+            <ActivityStepRow
+              key={item.id}
+              item={item}
+              stepFoldKey={`${sessionId}::${turnId}::step:${item.id}`}
+              foldOverrides={foldOverrides}
+              onToggleFold={onToggleFold}
+              agentFontSize={agentFontSize}
+            />
           ))}
         </div>
       )}
@@ -502,7 +494,7 @@ function renderGroupedRow(
   sessionId: string,
   turnId: string,
   foldOverrides: Record<string, boolean>,
-  onToggleFold: (key: string, next: boolean) => void,
+  onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void,
   agentFontSize: number,
   callbacks: RichContentCallbacks,
 ) {
@@ -514,13 +506,24 @@ function renderGroupedRow(
     );
   }
   if (row.type === "activity") {
-    return <ActivityStepRow key={row.id} item={row.item} agentFontSize={agentFontSize} />;
+    return (
+      <ActivityStepRow
+        key={row.id}
+        item={row.item}
+        stepFoldKey={`${sessionId}::${turnId}::step:${row.item.id}`}
+        foldOverrides={foldOverrides}
+        onToggleFold={onToggleFold}
+        agentFontSize={agentFontSize}
+      />
+    );
   }
   const foldKey = `${sessionId}::${turnId}::${row.id}`;
   return (
     <ActivityGroupView
       key={row.id}
       row={row}
+      sessionId={sessionId}
+      turnId={turnId}
       foldKey={foldKey}
       foldOverrides={foldOverrides}
       onToggleFold={onToggleFold}
@@ -545,7 +548,7 @@ export function CodingTurnView({
   turn: CodingTurn;
   showPublicProseAlways: boolean;
   foldOverrides: Record<string, boolean>;
-  onToggleFold: (key: string, next: boolean) => void;
+  onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
   callbacks: RichContentCallbacks;
   onOpenReview?: (() => void) | undefined;
@@ -600,7 +603,7 @@ export function CodingTurnView({
             const wgOpen = resolveFoldOpen({
               overrides: sourceOverrides,
               groupOverride: foldOverrides[wgKey],
-              defaultOpen: false,
+              defaultOpen: Boolean(row.hasError),
             });
             const label = formatWorkDuration(row.durationMs);
             return (
@@ -608,6 +611,7 @@ export function CodingTurnView({
                 key={row.id}
                 className="workGroup"
                 data-work-group="true"
+                data-has-error={row.hasError ? "true" : "false"}
                 data-open={wgOpen ? "true" : "false"}
                 style={{ fontSize: `${agentFontSize}px` }}
               >
@@ -615,9 +619,14 @@ export function CodingTurnView({
                   type="button"
                   className="workGroupHeader"
                   aria-expanded={wgOpen}
-                  onClick={() => onToggleFold(wgKey, !wgOpen)}
+                  onClick={() => onToggleFold(wgKey, !wgOpen, row.sourceIds)}
                 >
-                  <span>已工作{label ? ` 用时 ${label}` : ""}</span>
+                  {row.hasError && <Icon name="circle-alert" size="xs" />}
+                  <span>
+                    {row.hasError
+                      ? `执行含失败步骤：${row.errorSummary ?? "查看详情"}`
+                      : `已工作${label ? ` 用时 ${label}` : ""}`}
+                  </span>
                   <span className={`stepChevron ${wgOpen ? "open" : ""}`} aria-hidden="true">
                     <Icon name="chevron-right" size="xs" />
                   </span>
@@ -723,11 +732,10 @@ export function CodingTurnView({
 
         {!turn.isGenerating && finalCopyText.trim().length > 0 && (
           <div className={`turnFooter ${isLatestTurn ? "alwaysVisible" : ""}`}>
-            <CopyFeedbackButton
-              text={finalCopyText}
+            <TimedCopyIconButton
               label="复制本轮回复"
-              className="turnFooterCopy"
-              onCopyRecord={callbacks.onCopyRecord}
+              className="msgCopyBtn turnFooterCopy"
+              onCopy={() => writeClipboardText(finalCopyText, "text", callbacks.onCopyRecord)}
             />
             <time
               className="turnFooterTime"
@@ -737,7 +745,6 @@ export function CodingTurnView({
               }`}
             >
               {formatRelativeTime(turnEndMs)}
-              {workDurationLabel ? ` · 用时 ${workDurationLabel}` : ""}
             </time>
           </div>
         )}

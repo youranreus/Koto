@@ -162,10 +162,12 @@ export function ComposerPanel(props: ComposerPanelProps) {
     const style = getComputedStyle(ta);
     const lh = Math.round(Number.parseFloat(style.lineHeight)) || COMPOSER_DEFAULT_SINGLE_LINE_PX;
 
-    // Measure natural content height without distorting current layout
+    // Measure natural content height excluding textarea padding (Appendix A: measure bare prose height)
+    const padTop = Number.parseFloat(style.paddingTop) || 0;
+    const padBottom = Number.parseFloat(style.paddingBottom) || 0;
     const prevHeight = ta.style.height;
     ta.style.height = "auto";
-    const contentHeight = Math.round(ta.scrollHeight);
+    const contentHeight = Math.max(0, Math.round(ta.scrollHeight - padTop - padBottom));
     ta.style.height = prevHeight;
 
     const mirrorWidth = mirrorRef.current
@@ -333,7 +335,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const modelControls = (
     <div className="composerModelGroup">
       {sessionKind === "coding" && tool && (
-        <span className="composerToolBadge" title={`编码工具：${tool}`}>
+        <span className="composerToolBadge" title={`编码智能体：${tool}`}>
           <img src={tool === "Codex" ? codexIcon : claudeIcon} alt={tool} width="15" height="15" />
         </span>
       )}
@@ -356,7 +358,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <button type="button" className="composerSelectBtn" aria-label="推理强度">
+          <button type="button" className="composerSelectBtn" aria-label="思考深度">
             <span>{effort}</span>
             <Icon name="chevron-down" size="xs" />
           </button>
@@ -695,7 +697,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                   <strong>上下文占用（只读）</strong>
                   <p className="usageSummaryLine">
                     {usageSummary.totalTokens.toLocaleString()} /{" "}
-                    {usageSummary.capacityTokens.toLocaleString()} tokens（{usageSummary.percent}%）
+                    {usageSummary.capacityTokens.toLocaleString()}（{usageSummary.percent}%）
                   </p>
                   <ul className="usageBreakdown">
                     {usageSummary.categories.map((cat) => (
@@ -708,7 +710,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                   {usage.cumulativeTokens !== undefined && (
                     <div className="usageCumulative">
                       <span>本次会话累计用量</span>
-                      <span>{usage.cumulativeTokens.toLocaleString()} tokens</span>
+                      <span>{usage.cumulativeTokens.toLocaleString()}</span>
                     </div>
                   )}
                 </div>
@@ -717,7 +719,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
           ) : (
             usage.cumulativeTokens !== undefined && (
               <span className="usageTextOnly" data-usage-ring="false">
-                累计用量 {usage.cumulativeTokens.toLocaleString()} tokens
+                累计用量 {usage.cumulativeTokens.toLocaleString()}
               </span>
             )
           )}

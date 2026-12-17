@@ -88,7 +88,7 @@ export async function writeClipboardText(
   }
 }
 
-function TimedCopyIconButton({
+export function TimedCopyIconButton({
   label,
   copiedLabel = "已复制",
   onCopy,
@@ -128,25 +128,35 @@ function TimedCopyIconButton({
   );
 }
 
-// Offline data-URI illustrations so images work cleanly in single-file offline HTML
-export const TIDE_COAST_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
-    <defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#1E86FC" stop-opacity="0.32"/>
-        <stop offset="55%" stop-color="#13B7A2" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="#0B6DD3" stop-opacity="0.45"/>
-      </linearGradient>
-    </defs>
-    <rect width="640" height="360" fill="url(#sky)"/>
-    <circle cx="490" cy="92" r="34" fill="#F59312" fill-opacity="0.72"/>
-    <path d="M0 230 Q120 198 240 226 T480 218 T640 232 L640 360 L0 360 Z" fill="#1680F3" fill-opacity="0.42"/>
-    <path d="M0 262 Q160 238 320 264 T640 256 L640 360 L0 360 Z" fill="#0B6DD3" fill-opacity="0.58"/>
-    <path d="M40 295 H600" stroke="#FFFFFF" stroke-opacity="0.35" stroke-dasharray="6 6" stroke-width="2"/>
-    <text x="36" y="48" fill="#1C1C1C" font-family="-apple-system,PingFang SC,sans-serif" font-size="18" font-weight="600">东澳湾 16:30 满潮水位实景</text>
-    <text x="36" y="74" fill="#1C1C1C" fill-opacity="0.68" font-family="-apple-system,PingFang SC,sans-serif" font-size="13">潮高 2.42 m · 东北风 3 级 · 能见度 14 km</text>
-  </svg>`,
-)}`;
+// Token-driven inline SVG tide illustration (zero bare hex colors, adapts to light/dark themes)
+export function TideCoastGraphic({ title = "东澳湾 16:30 高潮水位实景" }: { title?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 640 360"
+      className="tideIllustrationSvg"
+      role="img"
+      aria-label={title}
+    >
+      <rect width="640" height="360" className="tideSky" />
+      <circle cx="490" cy="92" r="34" className="tideSun" />
+      <path
+        d="M0 230 Q120 198 240 226 T480 218 T640 232 L640 360 L0 360 Z"
+        className="tideWaveFar"
+      />
+      <path d="M0 262 Q160 238 320 264 T640 256 L640 360 L0 360 Z" className="tideWaveNear" />
+      <path d="M40 295 H600" className="tideWaterline" />
+      <text x="36" y="48" className="tideIllustTitle">
+        {title}
+      </text>
+      <text x="36" y="74" className="tideIllustSub">
+        潮高 2.42 m · 东北风 3 级 · 能见度 14 km
+      </text>
+    </svg>
+  );
+}
+
+export const TIDE_COAST_IMAGE = "tide-coast";
 
 function InlineRichText({ text, callbacks }: { text: string; callbacks: RichContentCallbacks }) {
   // Parse inline tokens: bold (**...**), inline code (`...`), inline math ($...$),
@@ -231,8 +241,36 @@ function InlineRichText({ text, callbacks }: { text: string; callbacks: RichCont
 }
 
 function formatMathUnicode(expr: string): string {
+  const subs: Record<string, string> = {
+    "0": "₀",
+    "1": "₁",
+    "2": "₂",
+    "3": "₃",
+    "4": "₄",
+    "5": "₅",
+    "6": "₆",
+    "7": "₇",
+    "8": "₈",
+    "9": "₉",
+    i: "ᵢ",
+  };
+  const sups: Record<string, string> = {
+    "0": "⁰",
+    "1": "¹",
+    "2": "²",
+    "3": "³",
+    "4": "⁴",
+    "5": "⁵",
+    "6": "⁶",
+    "7": "⁷",
+    "8": "⁸",
+    "9": "⁹",
+  };
   return expr
     .replaceAll(/\\text\{([^}]+)\}/g, "$1")
+    .replaceAll("\\cos", "cos")
+    .replaceAll("\\sin", "sin")
+    .replaceAll("\\tan", "tan")
     .replaceAll("\\pi", "π")
     .replaceAll("\\omega", "ω")
     .replaceAll("\\phi", "φ")
@@ -244,10 +282,8 @@ function formatMathUnicode(expr: string): string {
     .replaceAll("\\le", "≤")
     .replaceAll("\\ge", "≥")
     .replaceAll("\\approx", "≈")
-    .replaceAll("^{2}", "²")
-    .replaceAll("^2", "²")
-    .replaceAll("_0", "₀")
-    .replaceAll("_i", "ᵢ");
+    .replaceAll(/\^\{?([0-9])\}?/g, (_, d: string) => sups[d] ?? d)
+    .replaceAll(/_\{?([0-9i])\}?/g, (_, d: string) => subs[d] ?? d);
 }
 
 function MathBlock({ expr }: { expr: string }) {
@@ -399,6 +435,51 @@ export function CodeBlockView({
   const copySource = fullCode ?? code;
   const showCopy = chunkPosition !== "middle" && chunkPosition !== "end";
   const isHtml = lang === "html";
+  const hasTopBar = Boolean(fileHeader) || isHtml || streaming;
+
+  const actionControls = (
+    <div className="codeBlockActions">
+      {isHtml && !streaming && callbacks.onOpenHtml && (
+        <button
+          type="button"
+          className="codeActionBtn primary"
+          onClick={() =>
+            callbacks.onOpenHtml?.({
+              title: "潮汐预报",
+              html: copySource,
+            })
+          }
+        >
+          <Icon name="layout-template" size="xs" />
+          <span>预览 HTML</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="codeActionBtn"
+        aria-pressed={wrap}
+        title={wrap ? "取消自动换行" : "自动换行"}
+        onClick={() => setWrap((v) => !v)}
+      >
+        换行
+      </button>
+      <button
+        type="button"
+        className="codeActionBtn"
+        aria-pressed={showLines}
+        title={showLines ? "隐藏行号" : "显示行号"}
+        onClick={() => setShowLines((v) => !v)}
+      >
+        行号
+      </button>
+      {showCopy && (
+        <TimedCopyIconButton
+          label="复制代码"
+          onCopy={() => writeClipboardText(copySource, "code", callbacks.onCopyRecord)}
+        />
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -407,61 +488,26 @@ export function CodeBlockView({
       data-streaming={streaming ? "true" : "false"}
       data-wrap={wrap ? "true" : "false"}
       data-collapsed={collapsed ? "true" : "false"}
+      data-chunk-position={chunkPosition ?? "single"}
     >
-      <div className="codeBlockHeader">
-        <div className="codeBlockMeta">
-          {fileHeader ? (
-            <span className="codeFileTag">
-              <FileIcon path={fileHeader} />
-              <span>{fileHeader}</span>
-            </span>
-          ) : (
-            <span className="codeLangTag">{lang || "代码"}</span>
-          )}
-          {streaming && <span className="codeStreamTag">生成中</span>}
+      {hasTopBar ? (
+        <div className="codeBlockHeader">
+          <div className="codeBlockMeta">
+            {fileHeader ? (
+              <span className="codeFileTag">
+                <FileIcon path={fileHeader} />
+                <span>{fileHeader}</span>
+              </span>
+            ) : (
+              <span className="codeLangTag">{lang || "代码"}</span>
+            )}
+            {streaming && <span className="codeStreamTag">生成中</span>}
+          </div>
+          {actionControls}
         </div>
-        <div className="codeBlockActions">
-          {isHtml && !streaming && callbacks.onOpenHtml && (
-            <button
-              type="button"
-              className="codeActionBtn primary"
-              onClick={() =>
-                callbacks.onOpenHtml?.({
-                  title: "潮汐预报",
-                  html: copySource,
-                })
-              }
-            >
-              <Icon name="layout-template" size="xs" />
-              <span>预览 HTML</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="codeActionBtn"
-            aria-pressed={wrap}
-            title={wrap ? "取消自动换行" : "自动换行"}
-            onClick={() => setWrap((v) => !v)}
-          >
-            换行
-          </button>
-          <button
-            type="button"
-            className="codeActionBtn"
-            aria-pressed={showLines}
-            title={showLines ? "隐藏行号" : "显示行号"}
-            onClick={() => setShowLines((v) => !v)}
-          >
-            行号
-          </button>
-          {showCopy && (
-            <TimedCopyIconButton
-              label="复制代码"
-              onCopy={() => writeClipboardText(copySource, "code", callbacks.onCopyRecord)}
-            />
-          )}
-        </div>
-      </div>
+      ) : (
+        <div className="codeFloatingActions">{actionControls}</div>
+      )}
       <div className="codeScroll koto-scroll-area" data-code-scroll="true">
         <pre className="codePre">
           <code className="codeLines" style={{ ["--line-digits" as string]: digits }}>
@@ -500,6 +546,32 @@ export function CodeBlockView({
   );
 }
 
+function TableMarkup({ table, className }: { table: TableData; className: string }) {
+  return (
+    <table className={className}>
+      <thead>
+        <tr>
+          {table.headers.map((header) => (
+            <th key={header}>{header}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {table.rows.map((row) => {
+          const rowKey = row.join("\u001f");
+          return (
+            <tr key={rowKey}>
+              {row.map((cell, cellIdx) => (
+                <td key={`${rowKey}:${table.headers[cellIdx] ?? cell}`}>{cell}</td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export function RichTableView({
   table,
   title = "数据表",
@@ -535,27 +607,7 @@ export function RichTableView({
             )}
           </div>
           <div className="tableScroll koto-scroll-area" data-table-scroll="true">
-            <table className="richTable">
-              <thead>
-                <tr>
-                  {table.headers.map((header) => (
-                    <th key={header}>{header}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {table.rows.map((row) => {
-                  const rowKey = row.join("\u001f");
-                  return (
-                    <tr key={rowKey}>
-                      {row.map((cell, cellIdx) => (
-                        <td key={`${rowKey}:${table.headers[cellIdx] ?? cell}`}>{cell}</td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <TableMarkup table={table} className="richTable" />
           </div>
         </div>
       </ContextMenu.Trigger>
@@ -564,7 +616,7 @@ export function RichTableView({
           onSelect={() => void writeClipboardDual(tsv, html, callbacks.onCopyRecord)}
         >
           <Icon name="copy" size="sm" />
-          复制表格（TSV / HTML）
+          复制为表格
         </ContextMenu.Item>
         <ContextMenu.Item
           onSelect={() =>
@@ -620,7 +672,7 @@ export function RichImageView({
         aria-label={`放大图片：${alt}`}
         onClick={() => callbacks.onZoom?.({ kind: "image", title: alt, caption, src })}
       >
-        <img src={src} alt={alt} />
+        {src === TIDE_COAST_IMAGE ? <TideCoastGraphic title={alt} /> : <img src={src} alt={alt} />}
         <span className="imageZoomHint">
           <Icon name="maximize" size="xs" />
         </span>
@@ -649,14 +701,14 @@ interface ParsedBlock {
   lang?: string;
   fileHeader?: string | undefined;
   streaming?: boolean | undefined;
-  startLine?: number;
-  chunkPosition?: "first" | "middle" | "end";
-  fullCode?: string;
+  startLine?: number | undefined;
+  chunkPosition?: "first" | "middle" | "end" | undefined;
+  fullCode?: string | undefined;
   table?: TableData;
   items?: string[];
   start?: number;
   url?: string;
-  title?: string;
+  title?: string | undefined;
   desc?: string;
   src?: string;
   alt?: string;
@@ -703,12 +755,17 @@ function parseMarkdownBlocks(
       } else if (lang === "mermaid" && closed) {
         blocks.push({ type: "flowchart", title: meta || "执行流程示意图" });
       } else {
-        const fileMeta = meta.startsWith("file=") ? meta.slice(5) : undefined;
+        const fileMatch = /\bfile=([^\s]+)/.exec(meta);
+        const chunkMatch = /\bchunk=(first|middle|end)(?::([^\s]+))?/.exec(meta);
+        const startMatch = /\bstart=(\d+)/.exec(meta);
         blocks.push({
           type: "code",
           lang,
           text: code,
-          fileHeader: fileMeta,
+          fileHeader: fileMatch?.[1],
+          chunkPosition: chunkMatch?.[1] as "first" | "middle" | "end" | undefined,
+          startLine: startMatch ? Number(startMatch[1]) : undefined,
+          title: chunkMatch?.[2],
           streaming: streaming && !closed,
         });
       }
@@ -865,6 +922,21 @@ function parseMarkdownBlocks(
     blocks.push({ type: "paragraph", text: paraLines.join("\n") });
   }
 
+  // Link cross-chunk code blocks sharing a chunk group id so the first chunk carries fullCode
+  const chunkGroups = new Map<string, ParsedBlock[]>();
+  for (const b of blocks) {
+    if (b.type === "code" && b.chunkPosition && b.title) {
+      const list = chunkGroups.get(b.title) ?? [];
+      list.push(b);
+      chunkGroups.set(b.title, list);
+    }
+  }
+  for (const group of chunkGroups.values()) {
+    const combined = group.map((b) => b.text ?? "").join("\n");
+    const first = group.find((b) => b.chunkPosition === "first") ?? group[0];
+    if (first) first.fullCode = combined;
+  }
+
   return blocks;
 }
 
@@ -940,6 +1012,9 @@ export function RichMarkdown({
                 code={block.text ?? ""}
                 lang={block.lang ?? ""}
                 fileHeader={block.fileHeader}
+                startLine={block.startLine}
+                chunkPosition={block.chunkPosition}
+                fullCode={block.fullCode}
                 streaming={block.streaming}
                 callbacks={callbacks}
               />
@@ -1026,7 +1101,7 @@ export function ZoomOverlay({
                 }
               >
                 <Icon name="copy" size="sm" />
-                复制 TSV / HTML
+                复制为表格
               </Button>
               <Button
                 variant="secondary"
@@ -1044,27 +1119,7 @@ export function ZoomOverlay({
               </Button>
             </div>
             <section className="zoomTableSheet koto-scroll-area" aria-label="放大的表格">
-              <table className="richTable zoomTable">
-                <thead>
-                  <tr>
-                    {payload.table.headers.map((h) => (
-                      <th key={h}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {payload.table.rows.map((row) => {
-                    const rowKey = row.join("\u001f");
-                    return (
-                      <tr key={rowKey}>
-                        {row.map((cell, cIdx) => (
-                          <td key={`${rowKey}:${payload.table.headers[cIdx] ?? cell}`}>{cell}</td>
-                        ))}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <TableMarkup table={payload.table} className="richTable zoomTable" />
             </section>
           </>
         ) : (
@@ -1090,7 +1145,13 @@ export function ZoomOverlay({
               </Button>
             </div>
             <div className="zoomImageCanvas koto-scroll-area">
-              <img src={payload.src} alt={payload.title} style={{ transform: `scale(${scale})` }} />
+              <div style={{ transform: `scale(${scale})` }} className="zoomImageInner">
+                {payload.src === TIDE_COAST_IMAGE ? (
+                  <TideCoastGraphic title={payload.title} />
+                ) : (
+                  <img src={payload.src} alt={payload.title} />
+                )}
+              </div>
               {payload.caption && <p>{payload.caption}</p>}
             </div>
           </>

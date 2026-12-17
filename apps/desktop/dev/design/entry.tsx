@@ -39,6 +39,7 @@ import {
   shouldAutoFollow,
   shouldShowScrollToBottomButton,
   shouldUseSmoothFollow,
+  USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
 import { initial, motions, Settings, scrollbars } from "./settings.tsx";
 import { Choice, Modal } from "./shared.tsx";
@@ -482,6 +483,8 @@ function Desktop({ reset }: { reset: () => void }) {
     distanceFromBottom: 0,
     caughtUp: true,
   });
+  const lastUserScrollInputRef = useRef(0);
+  const programmaticFollowUntilRef = useRef(0);
 
   const current = sessions.find((s) => s.id === active);
   const w = spaces[active] ?? workspace(active, current);
@@ -1132,7 +1135,10 @@ function Desktop({ reset }: { reset: () => void }) {
     const el = scrollRef.current;
     if (!el) return;
     const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+    const userRecentlyInteracted =
+      Date.now() - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
     if (
+      !userRecentlyInteracted &&
       shouldAutoFollow({
         isGenerating: w.pending,
         caughtUp: scrollState.caughtUp,
@@ -1140,6 +1146,7 @@ function Desktop({ reset }: { reset: () => void }) {
       })
     ) {
       const behavior = shouldUseSmoothFollow(distance, el.clientHeight) ? "smooth" : "auto";
+      programmaticFollowUntilRef.current = Date.now() + (behavior === "smooth" ? 350 : 60);
       el.scrollTo({ top: el.scrollHeight, behavior });
       setScrollState({ distanceFromBottom: 0, caughtUp: true });
     } else {
@@ -1345,12 +1352,29 @@ function Desktop({ reset }: { reset: () => void }) {
             data-distance-from-bottom={scrollState.distanceFromBottom}
             data-caught-up={scrollState.caughtUp ? "true" : "false"}
             key={active}
+            onWheel={() => {
+              lastUserScrollInputRef.current = Date.now();
+              programmaticFollowUntilRef.current = 0;
+            }}
+            onTouchMove={() => {
+              lastUserScrollInputRef.current = Date.now();
+              programmaticFollowUntilRef.current = 0;
+            }}
             onScroll={(e) => {
               const el = e.currentTarget;
               const dist = Math.max(
                 0,
                 Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
               );
+              const now = Date.now();
+              const isUserWindow = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
+              const isProgrammatic = !isUserWindow && now < programmaticFollowUntilRef.current;
+              if (isProgrammatic) {
+                if (isNearBottom(dist)) {
+                  setScrollState({ distanceFromBottom: 0, caughtUp: true });
+                }
+                return;
+              }
               setScrollState({
                 distanceFromBottom: dist,
                 caughtUp: isNearBottom(dist),
@@ -1383,8 +1407,16 @@ function Desktop({ reset }: { reset: () => void }) {
                       turn={turn}
                       showPublicProseAlways={prefs.showPublicProseAlways}
                       foldOverrides={foldOverrides}
-                      onToggleFold={(key, next) =>
-                        setFoldOverrides((prev) => ({ ...prev, [key]: next }))
+                      onToggleFold={(key, next, sourceIds) =>
+                        setFoldOverrides((prev) => {
+                          const updated = { ...prev, [key]: next };
+                          if (sourceIds) {
+                            for (const sid of sourceIds) {
+                              updated[`src:${sid}`] = next;
+                            }
+                          }
+                          return updated;
+                        })
                       }
                       agentFontSize={p.agent}
                       callbacks={richCallbacks}
@@ -1398,6 +1430,7 @@ function Desktop({ reset }: { reset: () => void }) {
                 <AssistantTranscriptView
                   messages={w.assistantMessages}
                   waitingVariant={w.assistantWaiting}
+                  assistantName={name}
                   callbacks={richCallbacks}
                   onRetry={retryLatestTurn}
                 />
@@ -1414,6 +1447,7 @@ function Desktop({ reset }: { reset: () => void }) {
               onClick={() => {
                 const el = scrollRef.current;
                 if (!el) return;
+                programmaticFollowUntilRef.current = Date.now() + 350;
                 el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                 setScrollState({ distanceFromBottom: 0, caughtUp: true });
               }}

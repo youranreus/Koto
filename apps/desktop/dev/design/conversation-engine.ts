@@ -82,6 +82,8 @@ export type RenderedTurnRow =
       children: GroupedRow[];
       durationMs: number;
       sourceIds: string[];
+      hasError?: boolean | undefined;
+      errorSummary?: string | undefined;
     };
 
 const MAX_NON_BROWSER_GROUP = 200;
@@ -373,12 +375,18 @@ export function buildTurnRows(
     }
   }
 
+  const prefixItems = flattenGrouped(prefix);
+  const failedStep = prefixItems.find(
+    (item): item is ActivityTurnItem => item.kind !== "markdown" && item.status === "error",
+  );
   const workGroup: RenderedTurnRow = {
     type: "workGroup",
     id: `wg:${prefix[0]?.id ?? "turn"}`,
     children: prefix,
     durationMs: computeWorkDurationMs(items),
     sourceIds: collectSourceIds(prefix),
+    hasError: Boolean(failedStep),
+    errorSummary: failedStep?.label,
   };
 
   return [workGroup, ...rest];

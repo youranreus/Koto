@@ -52,20 +52,24 @@ test("输入框：中文选词不误发、499/500/501 宽度阈值、附件增�
     el.dispatchEvent(new CompositionEvent("compositionend", { data: "你好" }));
   });
 
-  // 2. Width boundary 499 / 500 / 501px (empty input)
-  await input.fill("");
+  // 2. Width boundary 501 / 500 / 499px with non-empty single-line text ("短句"):
+  // 501 & 500 stay compact (proving bare content height <= 24px), 499 expands,
+  // and widening back to 500 while non-empty keeps expanded until cleared (Appendix A)!
+  await input.fill("短句");
   for (const [boxW, expectedCompact] of [
-    [499, "false"],
-    [500, "true"],
     [501, "true"],
+    [500, "true"],
+    [499, "false"],
+    [500, "false"],
   ] as const) {
     // Nav is 268px when >= 628, composerRegion has 24px horizontal margin
     await page.setViewportSize({ width: 268 + 24 + boxW, height: 800 });
     await expect(composer).toHaveAttribute("data-width-px", String(boxW));
     await expect(composer).toHaveAttribute("data-compact", expectedCompact);
   }
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await input.fill("");
   await expect(composer).toHaveAttribute("data-compact", "true");
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // 3. Attachment add expands, removing all attachments while empty collapses back
   await button(page, "添加附件或引用").click();
@@ -135,14 +139,14 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   await page.getByRole("menuitem", { name: "Claude Opus 4.6" }).click();
   await expect(button(page, "选择模型")).toContainText("Claude Opus 4.6");
 
-  await button(page, "推理强度").click();
+  await button(page, "思考深度").click();
   await page.getByRole("menuitem", { name: "高" }).click();
-  await expect(button(page, "推理强度")).toContainText("高");
+  await expect(button(page, "思考深度")).toContainText("高");
 
   await expect(page.locator("[data-usage-ring='true']")).toContainText("23%");
   await page.locator("[data-usage-ring='true']").click();
   await expect(page.getByText("上下文占用（只读）")).toBeVisible();
-  await expect(page.getByText("142,800 tokens")).toBeVisible();
+  await expect(page.getByText("142,800")).toBeVisible();
   await expect(page.getByRole("button", { name: /压缩/ })).toHaveCount(0);
   await esc(page);
 
@@ -194,16 +198,30 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
     .click();
   await expect(page.getByText("已收到立即补充指令：请优先保持 24h 格式")).toBeVisible();
 
+  // Wait for streaming unclosed code tail during playback, then stop with draft
+  await expect(page.locator("[data-streaming-tail='true']")).toBeVisible({ timeout: 5000 });
+
   // Type a new draft and STOP generation while draft is non-empty!
   await input.fill("保留的草稿内容");
   await button(page, "停止生成").click();
   await expect(page.getByText("已主动停止生成，保留已输出内容")).toBeVisible();
   await expect(input).toHaveValue("保留的草稿内容");
 
+  // Failed session preserves failure summary & step detail expansion across reload
+  await page.locator(".session").nth(2).click();
+  await expect(page.locator("[data-work-group='true'][data-has-error='true']")).toContainText(
+    "执行含失败步骤：pnpm test src/cache.test.ts",
+  );
+  await button(page, "pnpm test src/cache.test.ts").click();
+  await expect(page.locator("[data-step-detail='true']")).toContainText("Expected 3600 to be 1800");
+  await page.reload();
+  await page.locator(".session").nth(2).click();
+  await expect(page.locator("[data-step-detail='true']")).toContainText("Expected 3600 to be 1800");
+
   // 3. Business failure & technical failure + retry
   await openDemoControls(page);
   await button(page, "模拟业务失败").click();
-  await expect(page.getByText(/业务校验未通过/)).toBeVisible();
+  await expect(page.getByText(/断言失败：满潮刻度偏差超过 5 分钟/)).toBeVisible();
   await openDemoControls(page);
   await button(page, "模拟技术异常").click();
   await expect(page.getByText(/技术异常中断/)).toBeVisible();
@@ -342,7 +360,7 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   await longUser.getByRole("button", { name: "展开全文" }).click();
   await expect(longUser).toHaveAttribute("data-collapsed", "false");
 
-  // 2. Long code block collapsed by default, radius 8px, >=2-digit line numbers, copy feedback
+  // 2. Long code block collapsed by default, radius 8px, >=2-digit line numbers, copy feedback, cross-chunk copy
   const tsBlock = page.locator(".codeBlock[data-lang='ts']").first();
   await expect(tsBlock).toHaveCSS("border-radius", "8px");
   await expect(tsBlock).toHaveAttribute("data-collapsed", "true");
@@ -351,6 +369,16 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   const copyCodeBtn = tsBlock.getByRole("button", { name: "复制代码" });
   await copyCodeBtn.click();
   await expect(tsBlock.locator("[data-copied='true']")).toBeVisible();
+
+  // Cross-chunk code copy: first chunk copies full code, end chunk hides copy button
+  const firstChunk = page.locator(".codeBlock[data-chunk-position='first']").first();
+  const endChunk = page.locator(".codeBlock[data-chunk-position='end']").first();
+  await expect(endChunk.getByRole("button", { name: "复制代码" })).toHaveCount(0);
+  await firstChunk.hover();
+  await firstChunk.getByRole("button", { name: "复制代码" }).click();
+  const fullChunkCopied = await desktop.getAttribute("data-last-copy-text");
+  expect(fullChunkCopied).toContain("MAJOR_STEP_HOURS");
+  expect(fullChunkCopied).toContain("isMajorHour");
 
   // 3. Wide table inner horizontal scroll, TSV/HTML dual copy, right-click Markdown copy, independent zoom overlay
   const tableCard = page.locator("[data-rich-table='true']").first();
@@ -374,10 +402,19 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   await page.screenshot({ path: resolve(evidence, "浅色-表格放大浮层.png") });
   await esc(page);
 
-  // 4. Math formula, SVG charts & inline coding link
+  // 4. Math formula (clean Unicode, no raw \cos or _1), SVG charts, inline link & file link receiver
   await expect(page.locator(".mathBlock")).toBeVisible();
+  await expect(page.locator(".mathBlock")).not.toContainText("\\cos");
+  await expect(page.locator(".mathBlock")).toContainText("ω₁");
   await expect(page.locator(".chartBlock")).toHaveCount(2);
   await expect(page.locator(".inlineLink", { hasText: "潮汐刻度接口说明" })).toBeVisible();
+
+  // Click coding file link -> verify mock receiver records target session, device & line
+  await button(page, "src/chart.ts:18").click();
+  await expect(page.locator("[data-receiver-panel='true']")).toContainText("编码工作台文件定位");
+  await expect(page.locator("[data-receiver-panel='true']")).toContainText("林间的 MacBook");
+  await expect(page.locator("[data-receiver-panel='true']")).toContainText("src/chart.ts:18");
+  await button(page, "返回对话").click();
 
   // 5. HTML default source-only -> Coding click opens workbench tab & mock receiver verifies target
   await expect(page.locator("[data-html-workbench-tab='true']")).toHaveCount(0);
@@ -397,17 +434,41 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   await button(page, "刷新").click();
   await expect(page.getByText("已停止预览更新")).toHaveCount(0);
 
-  // 6. Assistant session: link card, pure media image zoom, wide table inner scroll, HTML independent overlay
+  // 6. Assistant session: link card, pure media image zoom, wide table 6-width DOM check, HTML overlay
   await page.locator(".mind").click();
   await expect(page.locator(".assistantLinkCard")).toContainText("东澳湾潮汐开放数据说明");
-  await expect(page.locator("[data-media-only='true'] img")).toBeVisible();
+  await expect(page.locator("[data-media-only='true'] .tideIllustrationSvg")).toBeVisible();
 
-  // Wide table scrolls internally inside assistant bubble
-  const assistantTableScroll = page.locator("[data-table-scroll='true']").first();
-  const tableOverflow = await assistantTableScroll.evaluate(
-    (el) => el.scrollWidth > el.clientWidth,
+  // Measure assistant wide-table bubble & inner visible widths across 360/500/699/700/764/1184 containers
+  const lane = page.locator(".lane");
+  const tableBubble = page.locator(
+    "[data-assistant-bubble='true']:has([data-rich-table='true']) .assistantBubble",
   );
-  expect(tableOverflow).toBe(true);
+  const assistantTableScroll = page.locator("[data-table-scroll='true']").first();
+  for (const [containerW, expectedBubble, expectedVisible] of [
+    [360, 278, 254],
+    [500, 400, 376],
+    [699, 559, 535],
+    [700, 560, 536],
+    [764, 560, 536],
+    [1184, 560, 536],
+  ] as const) {
+    await page.setViewportSize({ width: Math.max(containerW + 320, 1280), height: 800 });
+    await lane.evaluate((el, w) => {
+      el.style.maxWidth = `${w + 16}px`;
+      el.style.width = `${w + 16}px`;
+    }, containerW);
+    const bW = Math.round((await tableBubble.boundingBox())?.width ?? 0);
+    const vW = Math.round((await assistantTableScroll.boundingBox())?.width ?? 0);
+    expect(Math.abs(bW - expectedBubble)).toBeLessThanOrEqual(1);
+    expect(Math.abs(vW - expectedVisible)).toBeLessThanOrEqual(2);
+    expect(await assistantTableScroll.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  }
+  await lane.evaluate((el) => {
+    el.style.width = "";
+    el.style.maxWidth = "";
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // Assistant HTML opens independent floating overlay (NOT workbench!)
   await page
