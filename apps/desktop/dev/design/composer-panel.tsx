@@ -91,6 +91,7 @@ const MENTION_SKILLS = [
 ] as const;
 
 export interface ComposerPanelProps {
+  draftControls?: ReactNode;
   connected?:
     | {
         attach: () => void;
@@ -641,20 +642,29 @@ export function ComposerPanel(props: ComposerPanelProps) {
     });
   }, [draft, boxWidth, expanded, draftRef]);
 
-  const isCompact = evaluateComposerCompact({
-    componentWidthPx: boxWidth,
-    text: draft,
-    attachmentCount: attachments.length,
-    hasCodeBlock: draft.includes("```"),
-    wasExpanded: expanded,
-    contentHeightPx: measured.contentHeight,
-    singleLineHeightPx: measured.singleLineHeight,
-    scrollWidthPx: measured.scrollWidth,
-    clientWidthPx: measured.clientWidth,
-  });
+  const starting = Boolean(props.draftControls);
+  useEffect(() => {
+    if (!starting || disabled) return;
+    const editor = boxRef.current?.querySelector<HTMLElement>("[role=textbox], textarea");
+    if (document.activeElement === document.body) editor?.focus();
+  }, [starting, disabled]);
+  const isCompact =
+    !starting &&
+    evaluateComposerCompact({
+      componentWidthPx: boxWidth,
+      text: draft,
+      attachmentCount: attachments.length,
+      hasCodeBlock: draft.includes("```"),
+      wasExpanded: expanded,
+      contentHeightPx: measured.contentHeight,
+      singleLineHeightPx: measured.singleLineHeight,
+      scrollWidthPx: measured.scrollWidth,
+      clientWidthPx: measured.clientWidth,
+    });
 
   // Sync sticky expanded state back to workspace when transitioning compact -> expanded or empty -> compact
   useEffect(() => {
+    if (starting) return;
     const shouldBeExpanded = !isCompact;
     if (shouldBeExpanded !== expanded) {
       const isNarrowOnly =
@@ -667,7 +677,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
         onChangeExpanded(shouldBeExpanded);
       }
     }
-  }, [isCompact, expanded, boxWidth, attachments.length, draft, onChangeExpanded]);
+  }, [starting, isCompact, expanded, boxWidth, attachments.length, draft, onChangeExpanded]);
 
   // Restore saved cursor selection range on initial mount (reload) and when switching sessions
   const lastRestoredSessionRef = useRef<string | null>(null);
@@ -1033,6 +1043,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
         </AnimatedTray>
 
         <div className="composerAnchor">
+          {props.draftControls}
           {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
           <AnimatedTray
             visible={Boolean(showScrollToBottom && onScrollToBottom)}

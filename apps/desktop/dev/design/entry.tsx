@@ -1,5 +1,5 @@
 import "./style.css";
-import { Button, DesignProvider, Icon, Input } from "@koto/design";
+import { Button, DesignProvider, Icon } from "@koto/design";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import type { ConnectedDesktop } from "../desktop/desktop.tsx";
@@ -8,6 +8,7 @@ import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubb
 import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
+import { DraftControls } from "./draft-controls.tsx";
 import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
 import { ResizeSash } from "./resize-sash.tsx";
@@ -103,68 +104,6 @@ function clearPersisted(): void {
   } catch {
     // Ignore
   }
-}
-
-function projectLabel(p: Project) {
-  return `${p.name} · ${p.device}`;
-}
-
-function NewSession({
-  available,
-  connected,
-  tool,
-  create,
-}: {
-  connected?: Project | undefined;
-  available: Project[];
-  tool: Tool;
-  create: (s: Session) => void;
-}) {
-  const [project, set] = useState(
-    available.find((item) => item.root === connected?.root) ?? available[0],
-  );
-  const label = (p: Project) =>
-    connected && available.some((other) => other.root !== p.root && other.name === p.name)
-      ? `${projectLabel(p)} · ${p.root}`
-      : projectLabel(p);
-  const [selected, choose] = useState(tool);
-  const [title, edit] = useState("");
-  if (!project) return null;
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        create(session(project, title.trim() || "新会话", selected, "进行中", "刚刚"));
-      }}
-    >
-      {!connected && (
-        <label htmlFor="sessionTitle">
-          标题
-          <Input
-            id="sessionTitle"
-            value={title}
-            placeholder="新会话"
-            onChange={(e) => edit(e.target.value)}
-          />
-        </label>
-      )}
-      <Choice
-        label="项目"
-        value={label(project)}
-        items={available.map(label)}
-        change={(v) => set(available.find((item) => label(item) === v))}
-      />
-      <Choice
-        label="编码工具"
-        items={connected ? ["Codex"] : (["Codex", "Claude"] as const)}
-        value={selected}
-        change={choose}
-      />
-      <Button variant="primary" type="submit">
-        创建会话
-      </Button>
-    </form>
-  );
 }
 
 const scenes = ["多机协作", "无项目", "新会话", "助理主对话"] as const;
@@ -508,7 +447,7 @@ export function Desktop({
   const [fault, fail] = useState<Fault>("正常");
   const [speed, pace] = useState("1×");
   const [modal, show] = useState<
-    "" | "搜索会话" | "会话导航" | "添加项目文件夹" | "新建会话" | "会话信息" | "设置" | "演示控制"
+    "" | "搜索会话" | "会话导航" | "添加项目文件夹" | "会话信息" | "设置" | "演示控制"
   >("");
   const [section, category] = useState("");
   const [width, measure] = useState(window.innerWidth);
@@ -516,6 +455,7 @@ export function Desktop({
 
   const [previewProjects, setProjects] = useState<Project[]>(live ? [] : [...projects]);
   const [previewSessions, setSessions] = useState(live ? [] : samples);
+  const [fresh, setFresh] = useState<Session>();
   const [previewActive, activate] = useState(live ? "" : (samples[0]?.id ?? "mind"));
   const [spaces, store] = useState<Record<string, Workspace>>(() =>
     live ? {} : createInitialSpaces(samples, initialPersisted.drafts, initialPersisted.workbenches),
@@ -549,7 +489,8 @@ export function Desktop({
   const available = connected?.projects ?? previewProjects;
   const sessions = connected?.sessions ?? previewSessions;
   const active = connected?.current.id ?? previewActive;
-  const current = connected?.current ?? sessions.find((s) => s.id === active);
+  const current =
+    connected?.current ?? (fresh?.id === active ? fresh : sessions.find((s) => s.id === active));
   const w = connected?.workspace ?? spaces[active] ?? workspace(active, current);
   const name = prefs.name.trim() || "助理";
   const p = prefs.local ?? prefs.shared;
@@ -683,17 +624,66 @@ export function Desktop({
     }
   }
 
-  function create(s: Session) {
-    if (connected) {
-      close();
-      connected.create(s.project.root);
-      return;
-    }
-    const row = { ...s, id: s.id + ++serial.current };
-    setSessions((prev) => [row, ...prev]);
+  function begin(project: Project) {
+    const seed = session(project, "新会话", prefs.tool, "进行中", "刚刚");
+    const row = { ...seed, id: seed.id + ++serial.current };
+    setFresh(row);
     store((prev) => ({ ...prev, [row.id]: { ...workspace(row.id, row), codingTurns: [] } }));
     select(row.id);
   }
+
+  function create() {
+    close();
+    const first = available[0];
+    if (!first) {
+      if (connected) connected.add();
+      else show("添加项目文件夹");
+    } else if (starting) {
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(".composer [role=textbox], .composer textarea")
+          ?.focus(),
+      );
+    } else if (connected) connected.create();
+    else if (fresh) select(fresh.id);
+    else begin(current?.project ?? first);
+  }
+
+  function reviseDraft(project: Project, tool: Tool) {
+    if (!fresh) return;
+    const row = { ...fresh, project, tool, directory: project.root };
+    const next = workspace(row.id, row);
+    setFresh(row);
+    change({ workbench: next.workbench, model: next.model });
+  }
+
+  function previewControls() {
+    if (!fresh || fresh.id !== active) return null;
+    const locations = Array.from(new Set(available.map((p) => p.device)), (machine) => ({
+      machine,
+      machineId: machine,
+      online: true,
+      projects: available
+        .filter((p) => p.device === machine)
+        .map((p) => ({ id: p.root, path: p.root, name: p.name })),
+    }));
+    const location = locations.find((m) => m.machine === fresh.project.device);
+    return (
+      location && (
+        <DraftControls
+          locations={locations}
+          location={location}
+          projectId={fresh.project.root}
+          tool={{ value: fresh.tool, change: (tool) => reviseDraft(fresh.project, tool) }}
+          choose={(machine, root) =>
+            reviseDraft({ device: machine.machine, name: root.name, root: root.path }, fresh.tool)
+          }
+        />
+      )
+    );
+  }
+  const draftControls = connected ? connected.draftControls : previewControls();
+  const starting = Boolean(draftControls);
 
   function start(next: Scene) {
     clearPersisted();
@@ -711,15 +701,8 @@ export function Desktop({
     setSessions(nextSessions);
     store(createInitialSpaces(nextSessions, {}));
     activate(next === "多机协作" && samples[0] ? samples[0].id : "mind");
-    if (next === "新会话") {
-      const fresh = session(projects[0], "新会话", prefs.tool, "进行中", "刚刚");
-      setSessions([fresh, ...samples]);
-      store((prev) => ({
-        ...prev,
-        [fresh.id]: { ...workspace(fresh.id, fresh), codingTurns: [] },
-      }));
-      activate(fresh.id);
-    }
+    setFresh(undefined);
+    if (next === "新会话") begin(projects[0]);
   }
 
   const launchMessage = useCallback(
@@ -845,6 +828,11 @@ export function Desktop({
       return;
     }
     setSendError("");
+    if (fresh && fresh.id === active) {
+      const row = { ...fresh, title: w.draft.trim().slice(0, 40) || fresh.title };
+      setSessions((prev) => [row, ...prev]);
+      setFresh(undefined);
+    }
     launchMessage(active, w.draft, w.attachments, w.references, true);
   }
 
@@ -1403,7 +1391,7 @@ export function Desktop({
           e.code === `Key${prefs.shortcut.slice(-1)}`
         ) {
           e.preventDefault();
-          show("新建会话");
+          create();
         }
         return;
       }
@@ -1430,7 +1418,7 @@ export function Desktop({
       }
       if (e.code === `Key${prefs.shortcut.slice(-1)}`) {
         e.preventDefault();
-        show(available.length ? "新建会话" : "添加项目文件夹");
+        create();
         return;
       }
       if (current && !e.shiftKey && e.code === "KeyJ") {
@@ -1494,7 +1482,7 @@ export function Desktop({
     <Navigation
       {...{ sessions, active, name, select, offline, settings }}
       {...(connected ? { connected } : {})}
-      create={() => show(available.length || connected ? "新建会话" : "添加项目文件夹")}
+      create={create}
       add={connected ? connected.add : () => show("添加项目文件夹")}
       openSearch={() => show("搜索会话")}
     />
@@ -1557,6 +1545,7 @@ export function Desktop({
         )}
         <div
           className="chat"
+          data-new-session={starting || undefined}
           inert={(overlay && opened) || maximized}
           style={maximized ? { display: "none" } : undefined}
         >
@@ -1572,9 +1561,9 @@ export function Desktop({
                 <Icon name="chevron-down" size="sm" />
               </button>
             ) : (
-              <div className="identity">{identity}</div>
+              !starting && <div className="identity">{identity}</div>
             )}
-            {current && (
+            {current && !starting && (
               <div className="actions">
                 <Button
                   variant="ghost"
@@ -1642,6 +1631,7 @@ export function Desktop({
           )}
 
           <div
+            hidden={starting}
             ref={scrollRef}
             className="scroll koto-scroll-area"
             data-distance-from-bottom={scrollState.distanceFromBottom}
@@ -1742,6 +1732,7 @@ export function Desktop({
           </div>
 
           <ComposerPanel
+            draftControls={draftControls}
             connected={connected?.composer}
             sessionId={active}
             sessionKind={current ? "coding" : "assistant"}
@@ -2076,14 +2067,6 @@ export function Desktop({
                 {available.includes(project) ? " · 已添加" : ""}
               </button>
             ))}
-          {modal === "新建会话" && (
-            <NewSession
-              connected={connected?.current.project}
-              available={available}
-              tool={prefs.tool}
-              create={create}
-            />
-          )}
         </Modal>
       )}
     </DesignProvider>

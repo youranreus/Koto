@@ -7,6 +7,7 @@ import { Failure, Request } from "../../src/onboarding.tsx";
 import { runtimeNames } from "../../src/session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../../src/session-options.tsx";
 import { CascadingModelPicker, type ComposerPanelProps } from "../design/composer-panel.tsx";
+import { DraftControls } from "../design/draft-controls.tsx";
 import { Desktop as DesignDesktop } from "../design/entry.tsx";
 import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
@@ -138,7 +139,11 @@ export default function Desktop({
   if (!view) return notice;
   return (
     <ConnectedWindow
-      key={JSON.stringify([view.targetKey, view.projectId, view.sessionId, view.failed?.id])}
+      key={
+        !view.sessionId && !view.failed
+          ? "draft"
+          : JSON.stringify([view.targetKey, view.projectId, view.sessionId, view.failed?.id])
+      }
       {...{ view, run, notice, mode, blocked, busy }}
       complete={bridge.complete}
       path={path ?? ""}
@@ -179,7 +184,8 @@ export interface ConnectedDesktop {
   requests: ReactNode;
   loading: ReactNode;
   change: (patch: Partial<Workspace>) => void;
-  create: (root: string) => void;
+  create: () => void;
+  draftControls: ReactNode;
   select: (id: string) => void;
   send: () => void;
   stop: () => void;
@@ -280,7 +286,18 @@ function ConnectedWindow({
   canAdd: boolean;
 }) {
   const { sessionId } = view;
-  const projects = view.projects.map((p) => ({ device: mode, name: p.name, root: p.path }));
+  const locations = view.directory?.locations ?? [];
+  const location = locations.find((m) => m.machineId === view.machineId) ?? {
+    machineId: view.machineId ?? "",
+    machine: mode,
+    online: view.connected,
+    projects: [...view.projects],
+  };
+  const projects = view.projects.map((p) => ({
+    device: location.machine,
+    name: p.name,
+    root: p.path,
+  }));
   const project = projects[view.projects.findIndex((p) => p.id === projectId)] ?? {
     name: "Koto",
     device: mode,
@@ -290,7 +307,7 @@ function ConnectedWindow({
     .filter((row) => row.tool === "Codex")
     .map((row) => ({
       id: row.sessionId,
-      project: { name: row.project, root: row.projectPath ?? row.path, device: mode },
+      project: { name: row.project, root: row.projectPath ?? row.path, device: row.machine },
       title: row.title,
       tool: "Codex",
       group: row.attention ? "需要关注" : row.settled ? "已完成" : "进行中",
@@ -302,7 +319,7 @@ function ConnectedWindow({
       branch: row.branch ?? "",
     }));
   const current: Session = {
-    id: sessionId ?? projectId,
+    id: sessionId ?? JSON.stringify([location.machineId, projectId]),
     project,
     title: view.session?.title ?? "新会话",
     tool: "Codex",
@@ -649,10 +666,43 @@ function ConnectedWindow({
         stop: () => {
           if (view.stopTarget) void run({ kind: "stop", ...view.stopTarget });
         },
-        create: (root) => {
-          const selected = view.projects.find((p) => p.path === root);
-          if (selected) void run({ kind: "newSession", projectId: selected.id });
+        create: () => {
+          const id = projectId || view.projects[0]?.id;
+          if (id) void run({ kind: "newSession", projectId: id });
         },
+        draftControls:
+          !sessionId &&
+          projects.length > 0 &&
+          !view.failed &&
+          !view.rows.length &&
+          !view.requests?.length ? (
+            <DraftControls
+              locations={locations.length ? locations : [location]}
+              location={location}
+              projectId={projectId}
+              disabled={blocked || files.length > 0}
+              branch={
+                options?.git && options.projectId === projectId ? options.currentBranch : undefined
+              }
+              add={canAdd ? () => void run({ kind: "pick" }) : undefined}
+              choose={(machine, root) => {
+                if (machine.machineId === location.machineId && root.id === projectId) return;
+                void run(
+                  machine.machineId
+                    ? {
+                        kind: "startSession",
+                        machineId: machine.machineId,
+                        projectId: root.id,
+                        projectPath: root.path,
+                      }
+                    : { kind: "newSession", projectId: root.id },
+                ).then((ok) => {
+                  if (ok && machine.machineId !== location.machineId)
+                    update((prev) => ({ prompt: prev.prompt, harnessId: "codex" }));
+                });
+              }}
+            />
+          ) : null,
         select: (id) => {
           const row = view.directory?.items.find((item) => item.sessionId === id);
           if (row)

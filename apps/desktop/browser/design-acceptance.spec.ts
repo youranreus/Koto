@@ -211,14 +211,14 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
 
     // 7. Regression check: newly created session on 工作室 Mac mini with Claude uses /Users/studio/tide & Claude model
     await page.getByRole("button", { name: "新建会话" }).click();
-    const newDialog = page.getByRole("dialog", { name: "新建会话" });
-    await newDialog.getByLabel("标题").fill("Mac mini 独立目录验证");
-    await newDialog.getByRole("combobox", { name: "项目" }).click();
-    await page.getByRole("option", { name: "潮汐 · 工作室 Mac mini" }).click();
-    await newDialog.getByRole("combobox", { name: "编码工具" }).click();
-    await page.getByRole("option", { name: "Claude" }).click();
-    await newDialog.getByRole("button", { name: "创建会话" }).click();
-
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByLabel("选择机器").click();
+    await page.getByRole("menuitem", { name: "工作室 Mac mini" }).click();
+    await page.getByLabel("选择编码工具").click();
+    await page.getByRole("menuitem", { name: "Claude" }).click();
+    const firstMessage = page.getByLabel("消息", { exact: true });
+    await firstMessage.fill("Mac mini 独立目录验证");
+    await firstMessage.press("Enter");
     await expect(page.locator("[data-composer-box]")).toContainText("Claude Sonnet 4.6");
     await page.getByRole("button", { name: "工作台" }).click();
     await expect(wb).toHaveAttribute("data-session-directory", "/Users/studio/tide");

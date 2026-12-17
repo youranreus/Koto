@@ -16,6 +16,27 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
       revision: 1,
       connected: true,
       targetKey: "local",
+      machineId: "local",
+      directory: {
+        items: [],
+        locations: [
+          {
+            machineId: "local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p", name: "示例", path: "/test/example" }],
+          },
+          {
+            machineId: "remote",
+            machine: "工作室",
+            online: true,
+            projects: [
+              { id: "q", name: "示例", path: "/studio/example" },
+              { id: "r", name: "笔记", path: "/studio/notes" },
+            ],
+          },
+        ],
+      },
       projects: [{ id: "p", name: "示例", path: "/test/example" }],
       projectId: "p",
       composerTarget: { projectId: "p" },
@@ -45,6 +66,18 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
           await (
             window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
           ).recordIntent(intent);
+          if (intent.kind === "startSession") {
+            const machine = view.directory?.locations.find((m) => m.machineId === intent.machineId);
+            if (!machine) throw Error("未知机器");
+            view = {
+              ...view,
+              machineId: machine.machineId,
+              projects: machine.projects,
+              projectId: intent.projectId,
+              targetKey: machine.machineId,
+              composerTarget: { projectId: intent.projectId },
+            };
+          }
           if (intent.kind === "send") {
             if (!failed) {
               failed = true;
@@ -102,10 +135,26 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.locator("nav .mind")).toContainText("助理");
   await expect(page.locator("nav footer")).toContainText("本机");
   await expect(page.locator(".navTools [aria-label=搜索会话]")).toBeDisabled();
-  await expect(page.locator(".chatBar [aria-label=会话信息]")).toBeVisible();
-  await expect(page.locator(".chatBar [aria-label=工作台]")).toBeDisabled();
+  await expect(page.locator(".chatBar .actions")).toHaveCount(0);
   await expect(page.locator(".composerPlusBtn")).toBeEnabled();
-  await expect(page.locator(".composerCompactRow")).toBeVisible();
+  await expect(page.locator(".composerExpandedStack")).toBeVisible();
+  await input.fill("保留草稿");
+  await page.getByLabel("选择机器").click();
+  await page.getByRole("menuitem", { name: "工作室" }).click();
+  await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/studio/example");
+  await page.getByLabel("选择项目").click();
+  await page.getByRole("menuitem", { name: /笔记/ }).click();
+  await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/studio/notes");
+  await expect(input).toHaveText("保留草稿");
+  expect(calls.filter((i) => i.kind === "startSession").at(-1)).toMatchObject({
+    machineId: "remote",
+    projectId: "r",
+    projectPath: "/studio/notes",
+  });
+  await page.getByLabel("选择机器").click();
+  await page.getByRole("menuitem", { name: "本机" }).click();
+  await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/test/example");
+  expect(calls.some((i) => i.kind === "send")).toBe(false);
   await expect(page.locator(".composer").getByText("完全访问")).toHaveCount(0);
   await expect(page.locator(".branchPicker")).toHaveCount(0);
   await page.getByLabel("设置", { exact: true }).click();
@@ -160,8 +209,15 @@ test("真实入口缺少桥接时停止，不加载模拟会话", async ({ page 
 test("浏览器模拟使用同一输入框，两个回合保留同一会话标识", async ({ page }) => {
   await page.goto(`${server.url}/app?desktop=mock`);
   await page.locator(".navTools [aria-label=新建会话]").click();
-  await page.getByRole("button", { name: "创建会话" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".chat[data-new-session]")).toBeVisible();
+  const chat = await page.locator(".chat").boundingBox();
+  const box = await page.locator("[data-composer-box]").boundingBox();
+  if (!chat || !box) throw Error("找不到新会话输入框");
+  expect(Math.abs(box.y + box.height / 2 - chat.y - chat.height / 2)).toBeLessThan(2);
+  expect(Math.abs(box.x + box.width / 2 - chat.x - chat.width / 2)).toBeLessThan(2);
   const input = page.getByRole("textbox", { name: "消息" });
+  await expect(input).toBeFocused();
   await input.fill("首次测试");
   await input.press("Enter");
   await expect(page.locator(".richMarkdown")).toContainText("已收到模拟消息");
@@ -171,6 +227,11 @@ test("浏览器模拟使用同一输入框，两个回合保留同一会话标�
   await input.press("Enter");
   await expect(page.locator(".richMarkdown").last()).toContainText("模拟回复：已收到「追问」");
   expect(await page.locator(".desktop").getAttribute("data-session")).toBe(session);
+  await expect(page.locator(".navTools [aria-label=新建会话]")).toBeEnabled();
+  await page.keyboard.press("Control+n");
+  await expect(page.getByLabel("选择项目")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(input).toBeEmpty();
 });
 
 test("多行输入自动增高，思考与增量正文交替，滚动不改变正文横坐标", async ({ page }) => {

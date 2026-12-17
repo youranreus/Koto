@@ -33,9 +33,11 @@ test("从无项目添加同名项目并按设备创建、搜索、重置", async
     await button(page, "添加项目文件夹").first().click();
     await button(page, `潮汐 · ${device}`).click();
     await page.getByLabel("新建会话", { exact: true }).click();
-    await page.getByLabel("标题").fill("同名会话");
-    await choose(page, "项目", `潮汐 · ${device}`);
-    await button(page, "创建会话").click();
+    await button(page, "选择机器").click();
+    await page.getByRole("menuitem", { name: device }).click();
+    const input = page.getByLabel("消息", { exact: true });
+    await input.fill("同名会话");
+    await input.press("Enter");
     await button(page, "会话信息").click();
     await expect(page.getByRole("dialog")).toContainText(device);
     await esc(page);
@@ -247,12 +249,15 @@ test("框架与设置的双主题状态、共享选择器和键盘层级", async
     await capture("助理");
     await page.locator(".session").first().click();
     await expect(page.getByRole("button", { name: "工作台", exact: true })).toBeVisible();
-    for (const name of ["会话信息", "新建会话", "添加项目文件夹"]) {
+    for (const name of ["会话信息", "添加项目文件夹"]) {
       await button(page, name).click();
       await expect(page.getByRole("dialog", { name })).toBeVisible();
       await capture(name);
       await esc(page);
     }
+    await button(page, "新建会话").click();
+    await expect(button(page, "选择项目")).toBeVisible();
+    await capture("新建会话");
     await button(page, "设置").click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.locator("select")).toHaveCount(0);

@@ -3142,3 +3142,56 @@ body {
     animation: tool-spin 0.85s linear infinite;
   }
 }
+
+.chat[data-new-session] .composerDock {
+  inset: 0;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+.chat[data-new-session] .composerDock::before,
+.chat[data-new-session] .composerFooter,
+.chat[data-new-session] .scroll,
+.chat[data-new-session] .scrollToBottomBtn {
+  display: none;
+}
+.draftControls {
+  position: absolute;
+  inset: auto 0 calc(100% + 6px);
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 4px;
+  color: var(--koto-text-secondary);
+  font-size: 14px;
+}
+.draftControls .envTag {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  padding: 5px 7px;
+  border-radius: 8px;
+}
+.draftLabel,
+.draftRoot > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draftControls button:hover:enabled {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+.draftRoot {
+  display: grid;
+  max-width: min(360px, 65vw);
+}
+.draftPath {
+  color: var(--koto-text-secondary);
+}
+.chat[data-new-session] [data-inline-editor] :is([role="listbox"], [role="status"]) {
+  inset: calc(100% + 8px) 0 auto;
+  max-height: min(320px, max(80px, calc(50vh - 120px)));
+}
