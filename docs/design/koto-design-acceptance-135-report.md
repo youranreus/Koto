@@ -155,6 +155,6 @@ open apps/desktop/dist/preview/koto-design-system.html
 4. **工作台页签最大宽 `160px`（Build 3.35.4 为 `140px`）与变更审阅快捷键 `⇧⌘G`（保留 `⌘⇧D` 给演示控制）**：依据 `#130 §6` 正文优先原则与无冲突快捷键约束确认。
 5. **非目标项排除**：不提供语音、工作模式、历史编辑重发/回溯、手动压缩、设置搜索、底部终端抽屉、左侧导航开关或真实后端联调。
 
-### 待用户最终实机验收结论
+### 用户最终实机验收结论
 
-- [ ] 人工打开 `pnpm preview:design` 与 `pnpm preview:design-system`（及离线 HTML）复核双主题视觉密度、动效手感与中文输入法选词体验后签字结项。
+- [x] **2026-12-17 用户实机验收通过**：已打开 `pnpm preview:design` 与 `pnpm preview:design-system`（及离线 HTML）复核双主题视觉、交互与跨场景恢复，确认无问题并同意结项。
