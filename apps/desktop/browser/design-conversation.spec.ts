@@ -150,9 +150,11 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   const rootAfter = await rootMenu.boundingBox();
   // Root panel must stay anchored above trigger and NEVER shift when submenu opens
   expect(Math.abs((rootAfter?.x ?? 0) - (rootBefore?.x ?? 0))).toBeLessThanOrEqual(1);
-  // No Auto, no quota usage, grouped by Harness names (Codex & Claude Code)
+  // No Auto, no quota usage, no context size (200K/256K), grouped by Harness names (Codex & Claude Code)
+  await expect(modelTrigger).not.toContainText(/200K|256K/);
   await expect(rootMenu).not.toContainText("Auto");
   await expect(rootMenu).not.toContainText("已使用");
+  await expect(rootMenu).not.toContainText(/200K|256K/);
   await expect(rootMenu).toContainText("Codex");
   await expect(rootMenu).toContainText("Claude Code");
   await page.getByLabel("搜索模型").fill("Opus");

@@ -44,8 +44,6 @@ export interface SessionUsageTelemetry {
 export interface ModelCatalogEntry {
   id: string;
   name: string;
-  meta: string;
-  contextLabel: string;
   harness: "Codex" | "Claude Code";
 }
 
@@ -53,22 +51,16 @@ export const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
   {
     id: "GPT-5.3 Codex",
     name: "GPT-5.3 Codex",
-    meta: "256K",
-    contextLabel: "256K",
     harness: "Codex",
   },
   {
     id: "Claude Sonnet 4.6",
     name: "Claude Sonnet 4.6",
-    meta: "200K",
-    contextLabel: "200K",
     harness: "Claude Code",
   },
   {
     id: "Claude Opus 4.6",
     name: "Claude Opus 4.6",
-    meta: "200K",
-    contextLabel: "200K",
     harness: "Claude Code",
   },
 ] as const;
@@ -209,9 +201,6 @@ function CascadingModelPicker({
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const selectedEntry = MODEL_CATALOG.find((m) => m.id === model);
-  const contextTag = selectedEntry?.contextLabel ?? "256K";
-
   useEffect(() => {
     if (!open) {
       setSubmenu("none");
@@ -261,8 +250,7 @@ function CascadingModelPicker({
     return MODEL_CATALOG.filter(
       (m) =>
         m.name.toLowerCase().includes(normalizedQuery) ||
-        m.harness.toLowerCase().includes(normalizedQuery) ||
-        m.meta.toLowerCase().includes(normalizedQuery),
+        m.harness.toLowerCase().includes(normalizedQuery),
     );
   }, [normalizedQuery]);
 
@@ -291,9 +279,7 @@ function CascadingModelPicker({
           </span>
         )}
         <span className="modelTriggerPrimary">{model}</span>
-        <span className="modelTriggerMeta">
-          {contextTag} {effort}
-        </span>
+        <span className="modelTriggerMeta">{effort}</span>
         <Icon name="chevron-down" size="xs" />
       </button>
 
@@ -416,9 +402,7 @@ function CascadingModelPicker({
                         >
                           <span className="cascadeModelName">
                             <span>{opt.name}</span>
-                            <span className="cascadeModelTier">
-                              {opt.meta} {effort}
-                            </span>
+                            <span className="cascadeModelTier">{effort}</span>
                           </span>
                           {opt.id === model && <Icon name="check" size="xs" />}
                         </button>
@@ -449,9 +433,7 @@ function CascadingModelPicker({
                         >
                           <span className="cascadeModelName">
                             <span>{opt.name}</span>
-                            <span className="cascadeModelTier">
-                              {opt.meta} {effort}
-                            </span>
+                            <span className="cascadeModelTier">{effort}</span>
                           </span>
                           {opt.id === model && <Icon name="check" size="xs" />}
                         </button>
