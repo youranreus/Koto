@@ -222,6 +222,20 @@ test("文件浏览与阅读：479/480px 目录边界、同名文件消歧、预�
   await button(page, "前进").click();
   await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toBeVisible();
 
+  // In-file go-to-line UI jumps straight into source mode at line 25
+  await button(page, "文件操作").click();
+  await page.getByRole("menuitem", { name: "转到行…" }).click();
+  await page.getByLabel("指定行号").fill("25");
+  await button(page, "定位").click();
+  await expect(page.locator("[data-source-line='25']")).toHaveClass(/isLocated/);
+
+  // Clicking an .html file in the file tree opens SOURCE only (never auto-executes!)
+  await page.locator("[data-tree-path='preview/tide-card.html']").click();
+  await expect(page.locator("[data-file-source='true']")).toBeVisible();
+  await expect(page.locator("[data-sandbox-iframe='true']")).toHaveCount(0);
+  await button(page, "后退").click();
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toBeVisible();
+
   // Select lines 15-17 and quote -> appends path + line range + code while preserving existing draft!
   await page.getByRole("button", { name: "选择第 15 行" }).click();
   await page.getByRole("button", { name: "选择第 17 行" }).click({ modifiers: ["Shift"] });
@@ -396,7 +410,7 @@ test("右侧双终端独立输入输出、重命名、断开重连、报错定�
   await button(page, "模拟断开").click();
   await expect(page.locator("[data-terminal-status='disconnected']")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("终端连接已断开");
-  await button(page, "重新连接").click();
+  await page.getByRole("alert").getByRole("button", { name: "重新连接" }).click();
   await expect(page.locator("[data-terminal-status='connected']")).toBeVisible();
   await expect(page.locator("[data-terminal-output='true']")).toContainText("原有输出缓冲已保留");
 
@@ -447,6 +461,7 @@ test("HTML 隔离预览：默认源码、编码右侧页签与助理浮层交互
       "true",
     );
   }
+  await expect(wbFrame.locator('[data-probe="外部网络"]')).toContainText("CSP connect-src");
   await page.screenshot({ path: resolve(evidence, "浅色-编码HTML隔离预览.png") });
 
   // Stop -> iframe completely unmounted so script/timers can NEVER update again!

@@ -13,6 +13,7 @@ import {
   openBlankFileTab,
   openDiffTab,
   openFileTab,
+  openHtmlTab,
   openTerminalTab,
   pinTab,
   reorderTabs,
@@ -30,6 +31,7 @@ export interface WorkbenchPanelProps {
   offline: boolean;
   theme: "light" | "dark";
   terminalFontSize: number;
+  terminalFontFamily: string;
   onChangeState: (updater: (prev: WorkbenchState) => WorkbenchState) => void;
   onCloseWorkbench: () => void;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
@@ -53,6 +55,7 @@ export function WorkbenchPanel({
   offline,
   theme,
   terminalFontSize,
+  terminalFontFamily,
   onChangeState,
   onCloseWorkbench,
   onQuoteToDraft,
@@ -438,18 +441,28 @@ export function WorkbenchPanel({
           </div>
         ) : activeTab.kind === "file" ? (
           <WorkbenchFiles
+            key={activeTab.id}
             tab={activeTab}
             fixtures={fixtures}
             workbenchWidth={panelWidth}
             treeOpen={state.fileTreeOpen}
             treeWidth={state.fileTreeWidth}
-            theme={theme}
+            expandedDirs={state.expandedDirs ?? {}}
             duplicateBasename={Boolean(labels[activeTab.id]?.secondary)}
             onToggleTree={() =>
               onChangeState((prev) => ({ ...prev, fileTreeOpen: !prev.fileTreeOpen }))
             }
             onResizeTree={(nextWidth) =>
               onChangeState((prev) => ({ ...prev, fileTreeWidth: nextWidth }))
+            }
+            onToggleDir={(dirPath) =>
+              onChangeState((prev) => ({
+                ...prev,
+                expandedDirs: {
+                  ...(prev.expandedDirs ?? {}),
+                  [dirPath]: !((prev.expandedDirs ?? {})[dirPath] ?? true),
+                },
+              }))
             }
             onOpenFile={(path, opts) =>
               onChangeState((prev) =>
@@ -459,6 +472,9 @@ export function WorkbenchPanel({
                   targetTabId: activeTab.path === null ? activeTab.id : undefined,
                 }),
               )
+            }
+            onOpenHtmlPreview={(title, html) =>
+              onChangeState((prev) => openHtmlTab(prev, title, html))
             }
             onNavigateHistory={(dir) =>
               onChangeState((prev) => navigateFileHistory(prev, activeTab.id, dir))
@@ -476,6 +492,7 @@ export function WorkbenchPanel({
           />
         ) : activeTab.kind === "diff" ? (
           <WorkbenchDiff
+            key={activeTab.id}
             tab={activeTab}
             diffs={state.diffs}
             workbenchWidth={panelWidth}
@@ -512,11 +529,13 @@ export function WorkbenchPanel({
           />
         ) : activeTab.kind === "terminal" ? (
           <WorkbenchTerminal
+            key={activeTab.id}
             tab={activeTab}
             directory={fixtures.directory}
             device={fixtures.device}
             offline={offline}
             fontSize={terminalFontSize}
+            fontFamily={terminalFontFamily}
             onUpdateTab={(nextTab) =>
               onChangeState((prev) => ({
                 ...prev,
@@ -532,6 +551,7 @@ export function WorkbenchPanel({
           />
         ) : (
           <SandboxedHtmlPreview
+            key={activeTab.id}
             title={activeTab.title}
             html={activeTab.html}
             theme={theme}

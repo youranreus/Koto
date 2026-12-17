@@ -174,7 +174,7 @@ export function WorkbenchDiff({
 
   useEffect(() => {
     if (!copiedPath) return;
-    const t = setTimeout(() => setCopiedPath(null), 1800);
+    const t = setTimeout(() => setCopiedPath(null), 2000);
     return () => clearTimeout(t);
   }, [copiedPath]);
 
@@ -454,7 +454,7 @@ export function WorkbenchDiff({
                       }
                     >
                       <Icon name={tab.filterUnreviewedOnly ? "check" : "circle"} size="sm" />
-                      仅看未审阅
+                      仅未审阅
                     </DropdownMenu.Item>
                     <DropdownMenu.Item onSelect={onRefresh}>
                       <Icon name="rotate-cw" size="sm" />
@@ -487,8 +487,8 @@ export function WorkbenchDiff({
           className="wbDiffStream koto-scroll-area"
           data-diff-stream="true"
           onScroll={(e) => {
-            const top = e.currentTarget.scrollTop;
-            if (Math.abs(top - tab.scrollTop) > 24) {
+            const top = Math.round(e.currentTarget.scrollTop);
+            if (Math.abs(top - tab.scrollTop) >= 8) {
               onUpdateTab({ scrollTop: top });
             }
           }}
@@ -798,19 +798,45 @@ export function WorkbenchDiff({
                             ) : (
                               <div className="wbDiffUnifiedTable" data-diff-mode="unified">
                                 {displayLines.map((line) => {
-                                  const side: "old" | "new" =
-                                    line.kind === "removed" ? "old" : "new";
-                                  const lineNo = side === "old" ? line.oldLine : line.newLine;
-                                  const selected = isLineSelected(file.path, hunk.id, side, lineNo);
+                                  const oldSelected = isLineSelected(
+                                    file.path,
+                                    hunk.id,
+                                    "old",
+                                    line.oldLine,
+                                  );
+                                  const newSelected = isLineSelected(
+                                    file.path,
+                                    hunk.id,
+                                    "new",
+                                    line.newLine,
+                                  );
+                                  const selected = oldSelected || newSelected;
+                                  const rowSide = oldSelected
+                                    ? "old"
+                                    : newSelected
+                                      ? "new"
+                                      : line.kind === "removed"
+                                        ? "old"
+                                        : "new";
                                   return (
                                     <div
                                       key={line.id}
                                       className={`wbDiffUnifiedRow is-${line.kind} ${selected ? "isSelected" : ""}`}
-                                      data-diff-side={side}
-                                      data-diff-line={lineNo}
+                                      data-diff-side={rowSide}
+                                      data-diff-line={
+                                        rowSide === "old" ? line.oldLine : line.newLine
+                                      }
                                       onPointerEnter={() => {
-                                        if (lineNo !== undefined) {
-                                          extendLineSelect(file.path, hunk.id, side, lineNo);
+                                        if (!selection) return;
+                                        const targetNo =
+                                          selection.side === "old" ? line.oldLine : line.newLine;
+                                        if (targetNo !== undefined) {
+                                          extendLineSelect(
+                                            file.path,
+                                            hunk.id,
+                                            selection.side,
+                                            targetNo,
+                                          );
                                         }
                                       }}
                                     >
@@ -977,8 +1003,21 @@ export function WorkbenchDiff({
                 />
               </div>
             )}
+            {(tab.searchQuery.trim() || tab.filterUnreviewedOnly) &&
+              !layout.showFilterAndRefresh && (
+                <div className="wbTreeSearchWrap">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onUpdateTab({ searchQuery: "", filterUnreviewedOnly: false })}
+                  >
+                    <Icon name="x" size="xs" />
+                    清除筛选
+                  </Button>
+                </div>
+              )}
             <ul className="wbTreeScroll koto-scroll-area wbResetList" aria-label="变更文件列表">
-              {scopedFiles.map((file) => (
+              {visibleFiles.map((file) => (
                 <li key={file.path}>
                   <button
                     type="button"

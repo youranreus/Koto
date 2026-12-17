@@ -1290,7 +1290,7 @@ function Desktop({ reset }: { reset: () => void }) {
       }
       if (current && e.shiftKey && e.code === "KeyG") {
         e.preventDefault();
-        updateWorkbench((prev) => openDiffTab(prev, current.branch));
+        updateWorkbench((prev) => openDiffTab(prev, "main"));
         return;
       }
       if (e.code === `Key${prefs.shortcut.slice(-1)}`) {
@@ -1565,9 +1565,7 @@ function Desktop({ reset }: { reset: () => void }) {
                       }
                       agentFontSize={p.agent}
                       callbacks={richCallbacks}
-                      onOpenReview={() =>
-                        updateWorkbench((prev) => openDiffTab(prev, current.branch))
-                      }
+                      onOpenReview={() => updateWorkbench((prev) => openDiffTab(prev, "main"))}
                       onRetry={retryLatestTurn}
                       isLatestTurn={idx === w.codingTurns.length - 1}
                     />
@@ -1686,6 +1684,7 @@ function Desktop({ reset }: { reset: () => void }) {
           )}
           {current && (
             <WorkbenchPanel
+              key={active}
               state={wb}
               fixtures={getWorkbenchFixtures(
                 current.directory,
@@ -1697,6 +1696,13 @@ function Desktop({ reset }: { reset: () => void }) {
               offline={offline}
               theme={prefs.theme === "深色" ? "dark" : "light"}
               terminalFontSize={p.terminal}
+              terminalFontFamily={
+                p.terminalFont === "SF Mono"
+                  ? '"SF Mono", ui-monospace, monospace'
+                  : p.terminalFont === "Menlo"
+                    ? "Menlo, ui-monospace, monospace"
+                    : "var(--koto-font-mono)"
+              }
               onChangeState={updateWorkbench}
               onCloseWorkbench={() => {
                 updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));

@@ -30,6 +30,7 @@ const defaults = {
   unifiedLineHeight: 24,
   codeSize: 12,
   terminal: 13,
+  terminalFont: "系统等宽",
   agent: 15,
   auto: true,
   font: "系统默认",
@@ -179,6 +180,12 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
       </div>
       <div className="formGroup">
         {size("codeSize", "代码字号")}
+        <Choice
+          label="终端字体"
+          items={["系统等宽", "SF Mono", "Menlo"]}
+          value={p.terminalFont}
+          change={(terminalFont) => edit({ terminalFont })}
+        />
         {size("terminal", "终端字号")}
         {size("agent", "工具消息字号")}
       </div>
@@ -190,7 +197,19 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
         <div className="message assistant">潮水正缓缓退去。</div>
         <div className="message">时间刻度已更新。</div>
         <code>const step = 6</code>
-        <div style={{ fontSize: p.terminal }}>❯ tide</div>
+        <div
+          style={{
+            fontSize: p.terminal,
+            fontFamily:
+              p.terminalFont === "SF Mono"
+                ? '"SF Mono", ui-monospace, monospace'
+                : p.terminalFont === "Menlo"
+                  ? "Menlo, ui-monospace, monospace"
+                  : "var(--koto-font-mono)",
+          }}
+        >
+          ❯ tide
+        </div>
         <small style={{ fontSize: p.agent }}>已读取文件</small>
       </div>
 

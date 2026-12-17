@@ -8,6 +8,7 @@ export interface WorkbenchTerminalProps {
   device: string;
   offline: boolean;
   fontSize: number;
+  fontFamily: string;
   onUpdateTab: (next: TerminalWorkbenchTab) => void;
   onOpenFileLine: (path: string, line: number) => void;
   onQuoteOutputToDraft: (text: string) => void;
@@ -19,6 +20,7 @@ export function WorkbenchTerminal({
   device,
   offline,
   fontSize,
+  fontFamily,
   onUpdateTab,
   onOpenFileLine,
   onQuoteOutputToDraft,
@@ -217,7 +219,7 @@ export function WorkbenchTerminal({
           ) : (
             <Button key="reconnect" variant="primary" size="sm" onClick={reconnectOrRestart}>
               <Icon name="rotate-cw" size="xs" />
-              <span>{tab.status === "exited" ? "重启" : "重连"}</span>
+              <span>{tab.status === "exited" ? "重启终端" : "重新连接"}</span>
             </Button>
           )}
         </div>
@@ -247,7 +249,7 @@ export function WorkbenchTerminal({
       <div
         ref={outputRef}
         className="wbTerminalBody koto-scroll-area"
-        style={{ fontSize: `${fontSize}px` }}
+        style={{ fontSize: `${fontSize}px`, fontFamily }}
         data-terminal-output="true"
       >
         {tab.lines.map((line) => {

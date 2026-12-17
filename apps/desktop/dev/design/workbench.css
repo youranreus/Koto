@@ -407,6 +407,7 @@ aside .divider {
   align-items: center;
   gap: 6px;
   font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-secondary);
   overflow: hidden;
   white-space: nowrap;
@@ -433,7 +434,7 @@ aside .divider {
 
 .wbTreeRow {
   width: 100%;
-  height: 24px;
+  height: var(--koto-workbench-tree-row-height, 28px);
   padding: 0 6px;
   border-radius: var(--koto-radius-md);
   display: flex;
@@ -657,6 +658,7 @@ aside .divider {
   gap: 8px;
   padding: 6px 12px;
   font-size: var(--koto-font-size-xxs);
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-tertiary);
   border-bottom: 1px solid var(--koto-border-quaternary);
 }
@@ -907,6 +909,7 @@ aside .divider {
   border-radius: 0;
   justify-content: flex-start;
   font-size: var(--koto-font-size-xxs);
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-tertiary);
   background: var(--koto-bg-workbench);
   border-bottom: 1px solid var(--koto-border-quaternary);
@@ -1259,6 +1262,7 @@ aside .divider {
   padding: 2px 8px;
   border-radius: var(--koto-radius-full);
   font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-secondary);
   background: var(--koto-fill-quaternary);
   overflow: hidden;

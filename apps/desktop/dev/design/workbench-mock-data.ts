@@ -184,16 +184,25 @@ export const ISOLATION_PROBE_HTML = `<!doctype html>
         var hostApiMissing = typeof window.koto === "undefined" && typeof window.electron === "undefined";
         addRow("宿主接口", hostApiMissing, hostApiMissing ? "不可见" : "存在暴露");
 
-        // 4. External network fetch (blocked by CSP connect-src 'none')
+        // 4. External network fetch (falsifiably verified via SecurityPolicyViolationEvent on connect-src!)
+        var cspConnectBlocked = false;
+        var onViolation = function (ev) {
+          if (ev && String(ev.violatedDirective || "").indexOf("connect-src") !== -1) {
+            cspConnectBlocked = true;
+          }
+        };
+        window.addEventListener("securitypolicyviolation", onViolation);
         var netBlocked = false;
         var netDetail = "";
         try {
-          await fetch("https://example.invalid/koto-probe");
+          await fetch("https://example.com/koto-csp-probe");
           netDetail = "请求成功";
         } catch (err) {
-          netBlocked = true;
-          netDetail = err && err.name ? err.name : "TypeError";
+          await new Promise(function (r) { setTimeout(r, 20); });
+          netBlocked = cspConnectBlocked;
+          netDetail = cspConnectBlocked ? "CSP connect-src" : (err && err.name ? err.name : "TypeError");
         }
+        window.removeEventListener("securitypolicyviolation", onViolation);
         addRow("外部网络", netBlocked, netDetail);
 
         // 5. Local file protocol fetch

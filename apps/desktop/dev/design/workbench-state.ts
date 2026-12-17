@@ -1,3 +1,4 @@
+import { KOTO_TOKENS_CSS } from "@koto/design-tokens/generated";
 import { getWorkbenchFixtures, type MockDiffFile } from "./workbench-mock-data.ts";
 
 export type DiffScope = "uncommitted" | "unstaged" | "staged" | "branch";
@@ -20,6 +21,7 @@ export interface FileWorkbenchTab {
   historyIndex: number;
   scrollTop: number;
   highlightLine: number | null;
+  locateNonce: number;
   findOpen: boolean;
   findQuery: string;
 }
@@ -88,6 +90,7 @@ export interface WorkbenchState {
   activeTabId: string | null;
   fileTreeOpen: boolean;
   fileTreeWidth: number;
+  expandedDirs: Record<string, boolean>;
   diffTreeOpen: boolean;
   diffTreeWidth: number;
   diffs: MockDiffFile[];
@@ -119,7 +122,7 @@ export function dirname(filePath: string): string {
 
 export function isPreviewablePath(filePath: string | null): boolean {
   if (!filePath) return false;
-  return /\.(md|markdown|html|htm)$/i.test(filePath);
+  return /\.(md|markdown)$/i.test(filePath);
 }
 
 export function createEmptyWorkbenchState(
@@ -139,6 +142,7 @@ export function createEmptyWorkbenchState(
     activeTabId: null,
     fileTreeOpen: true,
     fileTreeWidth: FILE_TREE_DEFAULT_WIDTH,
+    expandedDirs: {},
     diffTreeOpen: true,
     diffTreeWidth: FILE_TREE_DEFAULT_WIDTH,
     diffs: fixtures.diffs.map((d) => ({ ...d })),
@@ -165,6 +169,7 @@ export function openBlankFileTab(state: WorkbenchState): WorkbenchState {
     historyIndex: -1,
     scrollTop: 0,
     highlightLine: null,
+    locateNonce: 0,
     findOpen: false,
     findQuery: "",
   };
@@ -229,6 +234,7 @@ export function openFileTab(
               pinned: nextPinned,
               viewMode: wantSource ? "source" : t.viewMode,
               highlightLine: options.line ?? t.highlightLine,
+              locateNonce: options.line !== undefined ? t.locateNonce + 1 : t.locateNonce,
             }
           : t,
       ),
@@ -266,6 +272,7 @@ export function openFileTab(
               historyIndex: nextHist.historyIndex,
               scrollTop: 0,
               highlightLine: options.line ?? null,
+              locateNonce: options.line !== undefined ? t.locateNonce + 1 : t.locateNonce,
             }
           : t,
       ),
@@ -286,6 +293,7 @@ export function openFileTab(
     historyIndex: 0,
     scrollTop: 0,
     highlightLine: options.line ?? null,
+    locateNonce: options.line !== undefined ? 1 : 0,
     findOpen: false,
     findQuery: "",
   };
@@ -785,13 +793,15 @@ export const HTML_SANDBOX_CSP = [
 
 export function buildSandboxedHtmlDocument(rawHtml: string, theme: "light" | "dark"): string {
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_CSP}">`;
-  const themeStyle = `<style>:root{color-scheme:${theme};--koto-preview-bg:${theme === "dark" ? "#161616" : "#ffffff"};--koto-preview-fg:${theme === "dark" ? "#f5f5f5" : "#1c1c1c"};--koto-preview-card:${theme === "dark" ? "#1f1f1f" : "#f6f6f6"};--koto-preview-border:${theme === "dark" ? "rgba(245,245,245,0.14)" : "rgba(28,28,28,0.12)"};--koto-preview-btn:${theme === "dark" ? "#282828" : "#ffffff"};}</style>`;
+  const tokenStyle = `<style>${KOTO_TOKENS_CSS}\n:root{color-scheme:${theme};--koto-preview-bg:var(--koto-bg-pane);--koto-preview-fg:var(--koto-text-primary);--koto-preview-card:var(--koto-bg-elevated);--koto-preview-border:var(--koto-border-secondary);--koto-preview-btn:var(--koto-bg-workbench-hover);}</style>`;
   // Escape forwarding mirrors Grok Bot 1.11.0 chunk-visualization-document-DIOgWgL5.js
   const escBridge = `<script>(function(){window.addEventListener("keydown",function(e){if(e.key==="Escape"){try{window.parent.postMessage({type:"koto-html-escape"},"*")}catch(_){}}},true);})();</script>`;
-  const inject = `${cspMeta}\n${themeStyle}\n${escBridge}`;
+  const inject = `${cspMeta}\n${tokenStyle}\n${escBridge}`;
 
-  if (/<head[^>]*>/i.test(rawHtml)) {
-    return rawHtml.replace(/<head[^>]*>/i, (match) => `${match}\n${inject}`);
+  if (/<html[^>]*>/i.test(rawHtml) && /<head[^>]*>/i.test(rawHtml)) {
+    return rawHtml
+      .replace(/<html([^>]*)>/i, `<html$1 data-theme="${theme}">`)
+      .replace(/<head[^>]*>/i, (match) => `${match}\n${inject}`);
   }
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" />${inject}</head><body>${rawHtml}</body></html>`;
+  return `<!doctype html><html lang="zh-CN" data-theme="${theme}"><head><meta charset="utf-8" />${inject}</head><body>${rawHtml}</body></html>`;
 }

@@ -1,6 +1,5 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input } from "@koto/design";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
 import { RichMarkdown, SyntaxHighlightedLine } from "./rich-content.tsx";
 import type { MockFileNode, SessionWorkbenchFixtures } from "./workbench-mock-data.ts";
 import {
@@ -20,11 +19,13 @@ export interface WorkbenchFilesProps {
   workbenchWidth: number;
   treeOpen: boolean;
   treeWidth: number;
-  theme: "light" | "dark";
+  expandedDirs: Record<string, boolean>;
   duplicateBasename: boolean;
   onToggleTree: () => void;
   onResizeTree: (width: number) => void;
+  onToggleDir: (path: string) => void;
   onOpenFile: (path: string, opts: { preview: boolean; line?: number | undefined }) => void;
+  onOpenHtmlPreview: (title: string, html: string) => void;
   onNavigateHistory: (dir: "back" | "forward") => void;
   onUpdateTab: (patch: Partial<FileWorkbenchTab>) => void;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
@@ -143,26 +144,29 @@ export function WorkbenchFiles({
   workbenchWidth,
   treeOpen,
   treeWidth,
-  theme,
+  expandedDirs,
   duplicateBasename,
   onToggleTree,
   onResizeTree,
+  onToggleDir,
   onOpenFile,
+  onOpenHtmlPreview,
   onNavigateHistory,
   onUpdateTab,
   onQuoteToDraft,
   onCopyPath,
 }: WorkbenchFilesProps) {
-  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [selectedRange, setSelectedRange] = useState<{ start: number; end: number } | null>(null);
   const [draggingLine, setDraggingLine] = useState<number | null>(null);
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
-  const [htmlRunId, setHtmlRunId] = useState(1);
-  const [htmlStopped, setHtmlStopped] = useState(false);
+  const [goToLineOpen, setGoToLineOpen] = useState(false);
+  const [goToLineDraft, setGoToLineDraft] = useState("");
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
+  const goToLineInputRef = useRef<HTMLInputElement>(null);
   const sashOriginRef = useRef({ x: 0, width: treeWidth });
+  const handledLocateNonceRef = useRef(tab.locateNonce);
 
   const fileNode = tab.path ? fixtures.filesByPath[tab.path] : undefined;
   const content = fileNode?.content ?? "";
@@ -185,12 +189,16 @@ export function WorkbenchFiles({
     setActiveMatchIdx(0);
   }, [tab.path]);
 
-  // Restore scroll position & scroll to highlighted line
+  // Restore saved reading scroll position on mount / path switch, OR jump when an explicit locate arrives
   useEffect(() => {
     void [tab.id, tab.path];
     const scroller = bodyRef.current;
     if (!scroller) return;
-    if (tab.highlightLine && tab.viewMode === "source") {
+    const isFreshLocate =
+      tab.locateNonce > 0 &&
+      (handledLocateNonceRef.current !== tab.locateNonce || scrollTopRef.current === 0);
+    handledLocateNonceRef.current = tab.locateNonce;
+    if (isFreshLocate && tab.highlightLine && tab.viewMode === "source") {
       const row = scroller.querySelector<HTMLElement>(`[data-source-line="${tab.highlightLine}"]`);
       if (row) {
         row.scrollIntoView({ block: "center" });
@@ -198,13 +206,19 @@ export function WorkbenchFiles({
       }
     }
     scroller.scrollTop = scrollTopRef.current;
-  }, [tab.id, tab.path, tab.highlightLine, tab.viewMode]);
+  }, [tab.id, tab.path, tab.highlightLine, tab.locateNonce, tab.viewMode]);
 
   useEffect(() => {
     if (tab.findOpen) {
       requestAnimationFrame(() => findInputRef.current?.focus());
     }
   }, [tab.findOpen]);
+
+  useEffect(() => {
+    if (goToLineOpen) {
+      requestAnimationFrame(() => goToLineInputRef.current?.focus());
+    }
+  }, [goToLineOpen]);
 
   // Finish drag selection on window pointerup
   useEffect(() => {
@@ -234,8 +248,25 @@ export function WorkbenchFiles({
     setActiveMatchIdx(wrapped);
     const targetLine = matchLines[wrapped];
     if (targetLine !== undefined) {
-      onUpdateTab({ viewMode: "source", highlightLine: targetLine });
+      onUpdateTab({
+        viewMode: "source",
+        highlightLine: targetLine,
+        locateNonce: tab.locateNonce + 1,
+      });
     }
+  }
+
+  function submitGoToLine() {
+    const parsed = Number.parseInt(goToLineDraft.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const target = Math.min(Math.max(1, parsed), Math.max(1, lines.length));
+    onUpdateTab({
+      viewMode: "source",
+      highlightLine: target,
+      locateNonce: tab.locateNonce + 1,
+    });
+    setGoToLineOpen(false);
+    setGoToLineDraft("");
   }
 
   function quoteCurrentSelection(includeSnippet = true) {
@@ -267,7 +298,7 @@ export function WorkbenchFiles({
             depth={0}
             activePath={null}
             expandedDirs={expandedDirs}
-            onToggleDir={(p) => setExpandedDirs((prev) => ({ ...prev, [p]: !(prev[p] ?? true) }))}
+            onToggleDir={onToggleDir}
             onOpenFile={(p, preview) => onOpenFile(p, { preview })}
             onQuoteToDraft={(ref) => onQuoteToDraft(ref)}
             onCopyPath={onCopyPath}
@@ -328,6 +359,16 @@ export function WorkbenchFiles({
         <div className="wbToolbarSpacer" />
 
         <div className="wbToolbarGroup">
+          {fileNode.language === "html" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onOpenHtmlPreview(basename(tab.path ?? "HTML 预览"), content)}
+            >
+              <Icon name="layout-template" size="xs" />
+              预览 HTML
+            </Button>
+          )}
           {previewable && !narrowToolbar && (
             <fieldset className="wbModePill" aria-label="显示模式">
               <button
@@ -375,16 +416,33 @@ export function WorkbenchFiles({
                   <DropdownMenu.Separator />
                 </>
               )}
+              <DropdownMenu.Item
+                onSelect={() => {
+                  setGoToLineOpen(true);
+                  setGoToLineDraft(String(tab.highlightLine ?? 1));
+                }}
+              >
+                <Icon name="corner-down-right" size="sm" />
+                转到行…
+              </DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => quoteCurrentSelection(true)}>
                 <Icon name="text-quote" size="sm" />
                 引用当前行到对话
               </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => onQuoteToDraft(tab.path!)}>
+              <DropdownMenu.Item
+                onSelect={() => {
+                  if (tab.path) onQuoteToDraft(tab.path);
+                }}
+              >
                 <Icon name="file" size="sm" />
                 引用整个文件
               </DropdownMenu.Item>
               <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => onCopyPath(tab.path!)}>
+              <DropdownMenu.Item
+                onSelect={() => {
+                  if (tab.path) onCopyPath(tab.path);
+                }}
+              >
                 <Icon name="copy" size="sm" />
                 复制路径
               </DropdownMenu.Item>
@@ -487,6 +545,49 @@ export function WorkbenchFiles({
         </div>
       )}
 
+      {/* Inline Go-to-Line Bar */}
+      {goToLineOpen && (
+        <form
+          className="wbFindBar"
+          data-file-goto-bar="true"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitGoToLine();
+          }}
+        >
+          <Icon name="corner-down-right" size="xs" />
+          <Input
+            ref={goToLineInputRef}
+            className="wbFindInput"
+            type="number"
+            min={1}
+            max={Math.max(1, lines.length)}
+            aria-label="指定行号"
+            placeholder={`输入行号（1–${Math.max(1, lines.length)}）`}
+            value={goToLineDraft}
+            onChange={(e) => setGoToLineDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setGoToLineOpen(false);
+              }
+            }}
+          />
+          <Button size="sm" variant="primary" type="submit">
+            定位
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            shape="square"
+            aria-label="关闭行号定位"
+            onClick={() => setGoToLineOpen(false)}
+          >
+            <Icon name="x" size="xs" />
+          </Button>
+        </form>
+      )}
+
       {/* Body Left + Directory Tree Right */}
       <div className="wbSplitContainer">
         <div
@@ -494,8 +595,8 @@ export function WorkbenchFiles({
           className="wbFileBody koto-scroll-area"
           data-file-body="true"
           onScroll={(e) => {
-            const top = e.currentTarget.scrollTop;
-            if (Math.abs(top - tab.scrollTop) > 24) {
+            const top = Math.round(e.currentTarget.scrollTop);
+            if (Math.abs(top - tab.scrollTop) >= 8) {
               onUpdateTab({ scrollTop: top });
             }
           }}
@@ -543,23 +644,6 @@ export function WorkbenchFiles({
                 }}
               />
             </div>
-          ) : tab.viewMode === "preview" && fileNode.language === "html" ? (
-            <SandboxedHtmlPreview
-              title={basename(tab.path)}
-              html={content}
-              theme={theme}
-              showSource={false}
-              stopped={htmlStopped}
-              runId={htmlRunId}
-              surface="workbench-tab"
-              metaLabel={tab.path}
-              onRefresh={() => {
-                setHtmlStopped(false);
-                setHtmlRunId((n) => n + 1);
-              }}
-              onStop={() => setHtmlStopped(true)}
-              onToggleSource={() => onUpdateTab({ viewMode: "source" })}
-            />
           ) : (
             <div className="wbSourceViewer" data-file-source="true">
               <div className="wbSourceMetaStrip">
@@ -685,9 +769,7 @@ export function WorkbenchFiles({
                 depth={0}
                 activePath={tab.path}
                 expandedDirs={expandedDirs}
-                onToggleDir={(p) =>
-                  setExpandedDirs((prev) => ({ ...prev, [p]: !(prev[p] ?? true) }))
-                }
+                onToggleDir={onToggleDir}
                 onOpenFile={(p, preview) => {
                   onOpenFile(p, { preview });
                   if (treeLayout.mode === "overlay") onToggleTree();

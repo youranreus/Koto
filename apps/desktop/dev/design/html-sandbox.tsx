@@ -86,11 +86,7 @@ export function SandboxedHtmlPreview({
         <div className="wbHtmlStoppedStage" data-html-stopped-stage="true">
           <Icon name="circle-stop" size="xl" />
           <strong>已停止预览更新</strong>
-          <p>沙箱页面与脚本定时器已彻底卸载，点击「刷新」可重新运行。</p>
-          <Button size="sm" variant="secondary" onClick={onRefresh}>
-            <Icon name="rotate-cw" size="xs" />
-            重新加载预览
-          </Button>
+          <p>沙箱页面与脚本定时器已彻底卸载，点击上方「刷新」可重新运行。</p>
         </div>
       ) : (
         <div className="wbHtmlStage">
