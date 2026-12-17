@@ -1001,3 +1001,73 @@ test("computes assistant turn durationMs for the 0ms timestamp tooltip", () => {
     durationMs: 38_000,
   });
 });
+
+test("extracts structured toolData, preserves fileChange diffs, and marks cut-off tools aborted on cancel", () => {
+  const base = {
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+  } as const;
+  const rows = transcript({
+    events: [
+      {
+        ...base,
+        seq: 1,
+        timestamp: "2026-12-15T10:00:00.000Z",
+        event: "session.tool_call",
+        payload: {
+          turnId: "t1",
+          toolCall: {
+            toolCallId: "fc-1",
+            title: "Apply file changes",
+            kind: "edit",
+            status: "completed",
+            rawInput: {
+              changes: [
+                { path: "src/a.ts", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-old\n+new\n" },
+              ],
+            },
+          },
+        },
+      },
+      {
+        ...base,
+        seq: 2,
+        timestamp: "2026-12-15T10:00:01.000Z",
+        event: "session.tool_call",
+        payload: {
+          turnId: "t1",
+          toolCall: {
+            toolCallId: "cmd-1",
+            title: "pnpm test",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "pnpm test", cwd: "/repo" },
+            rawOutput: { output: "running..." },
+          },
+        },
+      },
+      {
+        ...base,
+        seq: 3,
+        timestamp: "2026-12-15T10:00:04.000Z",
+        event: "session.turn.cancelled",
+        payload: { turnId: "t1", status: "cancelled" },
+      },
+    ],
+    draft: undefined,
+    pending: undefined,
+  });
+
+  expect(rows[0]?.toolData?.changes?.[0]).toMatchObject({
+    path: "src/a.ts",
+    kind: "update",
+    diff: "@@ -1 +1 @@\n-old\n+new\n",
+  });
+  expect(rows[1]).toMatchObject({
+    toolCallId: "cmd-1",
+    toolStatus: "aborted",
+    toolData: { command: "pnpm test", cwd: "/repo", output: "running..." },
+  });
+  expect(rows[2]).toMatchObject({ eventKind: "turn_cancelled" });
+});

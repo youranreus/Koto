@@ -108,6 +108,18 @@ interface PendingTurnStart {
   readonly resolve: (turnId: string | null) => void;
 }
 
+interface ActiveToolItemState {
+  title: string;
+  kind?: string;
+  rawInput?: JsonValue;
+  output: string;
+  progress?: string;
+  flushTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const MAX_STREAMED_TOOL_OUTPUT_CHARS = 65_536;
+const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
+
 interface ActiveCodexProcess {
   readonly sessionId: string;
   harnessSessionId: string;
@@ -123,6 +135,7 @@ interface ActiveCodexProcess {
   pendingTurn: PendingTurnCompletion | null;
   earlyCompletedTurn: CodexTurn | null;
   activeCallbacks: HarnessPromptCallbacks | null;
+  readonly activeToolItems: Map<string, ActiveToolItemState>;
   sessionPermissionHandler?: HarnessPermissionHandler;
   onProcessExit?: (error: Error) => void;
 }
@@ -289,11 +302,19 @@ function normalizeThreadItemToToolCall(
     rawInput = {
       ...(cmd.length > 0 ? { command: cmd } : {}),
       ...(typeof item.cwd === "string" ? { cwd: item.cwd } : {}),
+      ...(Array.isArray(item.commandActions) && item.commandActions.length > 0
+        ? { commandActions: item.commandActions as JsonValue }
+        : {}),
     };
-    if (typeof item.aggregatedOutput === "string" || typeof item.exitCode === "number") {
+    if (
+      typeof item.aggregatedOutput === "string" ||
+      typeof item.exitCode === "number" ||
+      typeof item.durationMs === "number"
+    ) {
       rawOutput = {
         ...(typeof item.aggregatedOutput === "string" ? { output: item.aggregatedOutput } : {}),
         ...(typeof item.exitCode === "number" ? { exitCode: item.exitCode } : {}),
+        ...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
       };
     }
   } else if (itemType === "fileChange") {
@@ -307,15 +328,78 @@ function normalizeThreadItemToToolCall(
     const server = typeof item.server === "string" ? item.server : "mcp";
     const tool = typeof item.tool === "string" ? item.tool : "tool";
     title = `${server}/${tool}`;
-    if (item.arguments !== undefined) {
-      rawInput = item.arguments as JsonValue;
+    rawInput = {
+      server,
+      tool,
+      ...(item.arguments !== undefined ? { arguments: item.arguments as JsonValue } : {}),
+    };
+    const errorObj = asRecord(item.error);
+    const errorMessage =
+      typeof item.error === "string"
+        ? item.error
+        : typeof errorObj?.message === "string"
+          ? errorObj.message
+          : undefined;
+    if (
+      item.result !== undefined ||
+      errorMessage !== undefined ||
+      typeof item.durationMs === "number"
+    ) {
+      rawOutput = {
+        ...(item.result !== undefined ? { result: item.result as JsonValue } : {}),
+        ...(errorMessage !== undefined ? { error: errorMessage } : {}),
+        ...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
+      };
     }
-    if (item.result !== undefined) {
-      rawOutput = item.result as JsonValue;
+  } else if (itemType === "dynamicToolCall") {
+    kind = "mcp";
+    const namespace = typeof item.namespace === "string" ? item.namespace : undefined;
+    const tool = typeof item.tool === "string" ? item.tool : "tool";
+    title = namespace ? `${namespace}/${tool}` : tool;
+    rawInput = {
+      ...(namespace !== undefined ? { server: namespace } : {}),
+      tool,
+      ...(item.arguments !== undefined ? { arguments: item.arguments as JsonValue } : {}),
+    };
+    if (
+      item.contentItems !== undefined ||
+      typeof item.success === "boolean" ||
+      typeof item.durationMs === "number"
+    ) {
+      rawOutput = {
+        ...(item.contentItems !== undefined ? { result: item.contentItems as JsonValue } : {}),
+        ...(typeof item.success === "boolean" ? { success: item.success } : {}),
+        ...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
+      };
     }
   } else if (itemType === "webSearch") {
     kind = "search";
-    title = typeof item.query === "string" && item.query.length > 0 ? item.query : "Web search";
+    const query = typeof item.query === "string" ? item.query : "";
+    title = query.length > 0 ? query : "Web search";
+    rawInput = {
+      ...(query.length > 0 ? { query } : {}),
+      ...(item.action !== undefined ? { action: item.action as JsonValue } : {}),
+    };
+  } else if (itemType === "imageView") {
+    kind = "read";
+    const imgPath = typeof item.path === "string" ? item.path : "";
+    title = imgPath.length > 0 ? imgPath : "View image";
+    if (imgPath.length > 0) {
+      rawInput = { path: imgPath };
+    }
+  } else if (itemType === "collabAgentToolCall") {
+    kind = "task";
+    const tool = typeof item.tool === "string" ? item.tool : "agent";
+    const promptText = typeof item.prompt === "string" ? item.prompt : "";
+    title = promptText.length > 0 ? promptText : tool;
+    rawInput = {
+      tool,
+      ...(promptText.length > 0 ? { prompt: promptText } : {}),
+      ...(typeof item.model === "string" ? { model: item.model } : {}),
+    };
+    if (item.agentsStates !== undefined) {
+      rawOutput = { agentsStates: item.agentsStates as JsonValue };
+    }
   }
 
   return toolCallSummarySchema.parse({
@@ -941,6 +1025,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
       proc.activeTurnId = null;
       proc.earlyCompletedTurn = null;
+      this.clearActiveToolItems(proc);
       if (proc.activeCallbacks === callbacks) {
         proc.activeCallbacks = null;
       }
@@ -1015,6 +1100,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     proc.pendingTurn = null;
     proc.activeCallbacks = null;
     proc.activeTurnId = null;
+    this.clearActiveToolItems(proc);
     await proc.client.close();
   }
 
@@ -1115,6 +1201,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           );
           settlePendingTurnStart(current.pendingTurnStart, null);
           current.pendingTurnStart = null;
+          this.clearActiveToolItems(current);
           if (current.pendingTurn !== null && !current.pendingTurn.settled) {
             current.pendingTurn.settled = true;
             current.pendingTurn.reject(crashErr);
@@ -1141,6 +1228,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         pendingTurn: null,
         earlyCompletedTurn: null,
         activeCallbacks: null,
+        activeToolItems: new Map(),
         ...(input.onPermissionRequest !== undefined
           ? { sessionPermissionHandler: input.onPermissionRequest }
           : {}),
@@ -1153,6 +1241,76 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       await client.close();
       throw err;
     }
+  }
+
+  private trackActiveToolItem(proc: ActiveCodexProcess, summary: ToolCallSummary): void {
+    const existing = proc.activeToolItems.get(summary.toolCallId);
+    if (existing !== undefined) {
+      existing.title = summary.title;
+      if (summary.kind !== undefined) existing.kind = summary.kind;
+      if (summary.rawInput !== undefined) existing.rawInput = summary.rawInput;
+      return;
+    }
+    proc.activeToolItems.set(summary.toolCallId, {
+      title: summary.title,
+      ...(summary.kind !== undefined ? { kind: summary.kind } : {}),
+      ...(summary.rawInput !== undefined ? { rawInput: summary.rawInput } : {}),
+      output: "",
+      flushTimer: null,
+    });
+  }
+
+  private appendActiveToolOutput(proc: ActiveCodexProcess, itemId: string, delta: string): void {
+    let tracked = proc.activeToolItems.get(itemId);
+    if (tracked === undefined) {
+      tracked = {
+        title: "Run command",
+        kind: "execute",
+        output: "",
+        flushTimer: null,
+      };
+      proc.activeToolItems.set(itemId, tracked);
+    }
+    const combined = tracked.output + delta;
+    tracked.output =
+      combined.length > MAX_STREAMED_TOOL_OUTPUT_CHARS
+        ? combined.slice(combined.length - MAX_STREAMED_TOOL_OUTPUT_CHARS)
+        : combined;
+    this.scheduleActiveToolFlush(proc, itemId, tracked);
+  }
+
+  private scheduleActiveToolFlush(
+    proc: ActiveCodexProcess,
+    itemId: string,
+    tracked: ActiveToolItemState,
+  ): void {
+    if (tracked.flushTimer !== null) return;
+    tracked.flushTimer = setTimeout(() => {
+      tracked.flushTimer = null;
+      if (proc.activeToolItems.get(itemId) !== tracked) return;
+      const rawOutput: Record<string, JsonValue> = {};
+      if (tracked.output.length > 0) rawOutput.output = tracked.output;
+      if (tracked.progress !== undefined) rawOutput.progress = tracked.progress;
+      proc.activeCallbacks?.onToolCallUpdate({
+        toolCallId: itemId,
+        title: tracked.title,
+        ...(tracked.kind !== undefined ? { kind: tracked.kind } : {}),
+        status: "in_progress",
+        ...(tracked.rawInput !== undefined ? { rawInput: tracked.rawInput } : {}),
+        ...(Object.keys(rawOutput).length > 0 ? { rawOutput } : {}),
+      });
+    }, TOOL_OUTPUT_FLUSH_INTERVAL_MS);
+    tracked.flushTimer.unref();
+  }
+
+  private clearActiveToolItems(proc: ActiveCodexProcess): void {
+    for (const tracked of proc.activeToolItems.values()) {
+      if (tracked.flushTimer !== null) {
+        clearTimeout(tracked.flushTimer);
+        tracked.flushTimer = null;
+      }
+    }
+    proc.activeToolItems.clear();
   }
 
   private handleNotification(proc: ActiveCodexProcess, method: string, params: unknown): void {
@@ -1214,7 +1372,66 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         if (item !== null) {
           const summary = normalizeThreadItemToToolCall(item, "in_progress");
           if (summary !== null) {
+            this.trackActiveToolItem(proc, summary);
             proc.activeCallbacks?.onToolCall(summary);
+          }
+        }
+        return;
+      }
+
+      case "item/commandExecution/outputDelta":
+      case "item/fileChange/outputDelta": {
+        const itemId = typeof rec.itemId === "string" ? rec.itemId : "";
+        const delta = typeof rec.delta === "string" ? rec.delta : "";
+        if (itemId.length > 0 && delta.length > 0) {
+          this.appendActiveToolOutput(proc, itemId, delta);
+        }
+        return;
+      }
+
+      case "item/fileChange/patchUpdated": {
+        const itemId = typeof rec.itemId === "string" ? rec.itemId : "";
+        if (itemId.length > 0 && Array.isArray(rec.changes)) {
+          const tracked = proc.activeToolItems.get(itemId);
+          const rawInput: JsonValue = { changes: rec.changes as JsonValue };
+          if (tracked !== undefined) {
+            tracked.rawInput = rawInput;
+          } else {
+            proc.activeToolItems.set(itemId, {
+              title: "Apply file changes",
+              kind: "edit",
+              rawInput,
+              output: "",
+              flushTimer: null,
+            });
+          }
+          proc.activeCallbacks?.onToolCallUpdate({
+            toolCallId: itemId,
+            title: tracked?.title ?? "Apply file changes",
+            kind: tracked?.kind ?? "edit",
+            status: "in_progress",
+            rawInput,
+          });
+        }
+        return;
+      }
+
+      case "item/mcpToolCall/progress": {
+        const itemId = typeof rec.itemId === "string" ? rec.itemId : "";
+        const message = typeof rec.message === "string" ? rec.message : "";
+        if (itemId.length > 0 && message.length > 0) {
+          const tracked = proc.activeToolItems.get(itemId);
+          if (tracked !== undefined) {
+            tracked.progress = message;
+            this.scheduleActiveToolFlush(proc, itemId, tracked);
+          } else {
+            proc.activeCallbacks?.onToolCallUpdate({
+              toolCallId: itemId,
+              title: "MCP tool",
+              kind: "mcp",
+              status: "in_progress",
+              rawOutput: { progress: message },
+            });
           }
         }
         return;
@@ -1225,13 +1442,28 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         if (item !== null) {
           const summary = normalizeThreadItemToToolCall(item, "completed");
           if (summary !== null) {
+            const tracked = proc.activeToolItems.get(summary.toolCallId);
+            if (tracked !== undefined) {
+              if (tracked.flushTimer !== null) {
+                clearTimeout(tracked.flushTimer);
+                tracked.flushTimer = null;
+              }
+              proc.activeToolItems.delete(summary.toolCallId);
+            }
+            const mergedRawOutput =
+              summary.rawOutput !== undefined
+                ? summary.rawOutput
+                : tracked && tracked.output.length > 0
+                  ? { output: tracked.output }
+                  : undefined;
+            const mergedRawInput = summary.rawInput ?? tracked?.rawInput;
             proc.activeCallbacks?.onToolCallUpdate({
               toolCallId: summary.toolCallId,
               title: summary.title,
               ...(summary.kind !== undefined ? { kind: summary.kind } : {}),
               status: summary.status,
-              ...(summary.rawInput !== undefined ? { rawInput: summary.rawInput } : {}),
-              ...(summary.rawOutput !== undefined ? { rawOutput: summary.rawOutput } : {}),
+              ...(mergedRawInput !== undefined ? { rawInput: mergedRawInput } : {}),
+              ...(mergedRawOutput !== undefined ? { rawOutput: mergedRawOutput } : {}),
             });
           }
         }
@@ -1377,6 +1609,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         rawInput: {
           command: commandText,
           ...(typeof req.cwd === "string" ? { cwd: req.cwd } : {}),
+          ...(Array.isArray(req.commandActions) && req.commandActions.length > 0
+            ? { commandActions: req.commandActions as JsonValue }
+            : {}),
         },
       });
 
@@ -1399,13 +1634,20 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         return res;
       }
 
+      const itemId =
+        typeof req.itemId === "string" && req.itemId.length > 0 ? req.itemId : "file-approval";
+      const tracked = proc.activeToolItems.get(itemId);
+      const trackedChanges = asRecord(tracked?.rawInput)?.changes;
+      const rawInputObj: Record<string, JsonValue> = {
+        ...(typeof req.grantRoot === "string" ? { grantRoot: req.grantRoot } : {}),
+        ...(Array.isArray(trackedChanges) ? { changes: trackedChanges as JsonValue } : {}),
+      };
       const toolCall = toolCallSummarySchema.parse({
-        toolCallId:
-          typeof req.itemId === "string" && req.itemId.length > 0 ? req.itemId : "file-approval",
+        toolCallId: itemId,
         title: req.grantRoot ? `Modify files in ${req.grantRoot}` : "Apply file changes",
         kind: "edit",
         status: "pending",
-        ...(typeof req.grantRoot === "string" ? { rawInput: { grantRoot: req.grantRoot } } : {}),
+        ...(Object.keys(rawInputObj).length > 0 ? { rawInput: rawInputObj } : {}),
       });
 
       return this.requestCodexApproval(proc, handler, {

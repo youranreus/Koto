@@ -3,10 +3,11 @@ import "./desktop.css";
 import { Button, DropdownMenu, Icon, skillDisplayName } from "@koto/design";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../../src/access.ts";
-import { Failure, Request } from "../../src/onboarding.tsx";
+import { Failure } from "../../src/onboarding.tsx";
 import { runtimeNames } from "../../src/session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../../src/session-options.tsx";
 import { CascadingModelPicker, type ComposerPanelProps } from "../design/composer-panel.tsx";
+import type { FileChangeEntry } from "../design/conversation-engine.ts";
 import { DraftControls } from "../design/draft-controls.tsx";
 import { Desktop as DesignDesktop } from "../design/entry.tsx";
 import type { CodingTurn } from "../design/message-views.tsx";
@@ -14,7 +15,8 @@ import type { Project, Session, Workspace } from "../design/scenes.ts";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
 import type { DevRuntimeControl } from "../dev-ipc.ts";
-import { toolActivity } from "./tool-activity.ts";
+import { HoistedRequests } from "./approval-card.tsx";
+import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
 
 type Run = (...actions: Intent[]) => Promise<boolean>;
@@ -204,10 +206,22 @@ export interface ConnectedDesktop {
   add: () => void;
 }
 
-function turns(view: View, skillLabels: ReadonlyMap<string, string>) {
+function turns(
+  view: View,
+  skillLabels: ReadonlyMap<string, string>,
+  opts: {
+    watchedTurnIds: ReadonlySet<string>;
+    isStopping: boolean;
+  },
+) {
+  const pendingToolIds = new Set(
+    (view.requests ?? [])
+      .map((req) => req.toolCall?.toolCallId)
+      .filter((id): id is string => Boolean(id)),
+  );
   const result: CodingTurn[] = [];
   for (const row of view.rows) {
-    const time = row.timestamp ?? Date.now();
+    const time = row.startedAtMs ?? row.timestamp ?? Date.now();
     let turn = result.at(-1);
     if (row.kind === "user" || !turn) {
       turn = {
@@ -228,6 +242,7 @@ function turns(view: View, skillLabels: ReadonlyMap<string, string>) {
       if (prior.status === "running") prior.status = "done";
       if (row.timestamp) prior.completedAtMs = row.timestamp;
     }
+
     if (row.kind === "assistant") {
       turn.items.push({
         id: row.id,
@@ -235,29 +250,117 @@ function turns(view: View, skillLabels: ReadonlyMap<string, string>) {
         text: row.text,
         streaming: row.status === "running",
         startMs: time,
+        ...(row.completedAtMs ? { completedAtMs: row.completedAtMs } : {}),
       });
-      turn.completedAtMs = row.timestamp;
-    } else if (row.kind === "step") {
-      turn.items.push({
-        id: row.id,
-        ...toolActivity(row),
-        status:
-          row.status === "running" ||
-          (row.toolTitle && row.status === "pending" && !view.requests?.length)
-            ? "running"
-            : row.status === "failed"
-              ? "error"
-              : row.status === "pending"
-                ? "pending"
-                : "done",
-        startMs: time,
-      });
+      turn.completedAtMs = row.timestamp ?? turn.completedAtMs;
+      continue;
     }
+
+    if (row.kind !== "step") continue;
+
+    // Handle structured lifecycle events without creating fake "other" tool steps
+    if (row.eventKind === "turn_cancelled" || row.eventKind === "turn_interrupted") {
+      turn.stoppedByUser = true;
+      turn.completedAtMs = row.timestamp ?? turn.completedAtMs;
+      for (const item of turn.items) {
+        if (item.kind !== "markdown" && (item.status === "running" || item.status === "pending")) {
+          item.status = "aborted";
+          if (row.timestamp) item.completedAtMs = row.timestamp;
+        }
+      }
+      continue;
+    }
+
+    if (row.eventKind === "turn_failed") {
+      turn.errorKind = "technical";
+      turn.errorMessage = row.errorMessage ?? "执行未完成";
+      turn.completedAtMs = row.timestamp ?? turn.completedAtMs;
+      continue;
+    }
+
+    if (row.eventKind === "diff") {
+      if (row.diffFiles?.length) {
+        turn.diffFileChanges = row.diffFiles.map(
+          (f): FileChangeEntry => ({
+            path: f.path,
+            added: f.additions,
+            removed: f.deletions,
+            status:
+              f.status === "added" || f.status === "add"
+                ? "added"
+                : f.status === "deleted" || f.status === "delete"
+                  ? "deleted"
+                  : "modified",
+          }),
+        );
+      }
+      continue;
+    }
+
+    if (row.eventKind === "request_resolved") {
+      const res = row.requestResolution;
+      if (res?.toolCallId) {
+        const matched = turn.items.find(
+          (item) => item.kind !== "markdown" && item.toolCallId === res.toolCallId,
+        );
+        if (matched && matched.kind !== "markdown") {
+          matched.approvalDecision = res.status === "cancelled" ? "cancelled" : res.decision;
+          if (res.status === "cancelled") {
+            matched.status = "aborted";
+          } else if (res.decision === "decline") {
+            matched.status = "skipped";
+          }
+          continue;
+        }
+      }
+      if (res) {
+        turn.items.push({
+          id: row.id,
+          kind: res.kind === "elicitation" ? "askQuestion" : "approval",
+          label: res.title ?? row.text,
+          approvalTitle: res.title,
+          approvalDecision: res.status === "cancelled" ? "cancelled" : res.decision,
+          status:
+            res.status === "cancelled"
+              ? "aborted"
+              : res.decision === "decline"
+                ? "skipped"
+                : "done",
+          startMs: time,
+          completedAtMs: row.timestamp ?? time,
+        });
+      }
+      continue;
+    }
+
+    const isPendingForTool = Boolean(row.toolCallId && pendingToolIds.has(row.toolCallId));
+    const activity = toolActivity(row);
+    const status = resolveActivityStatus(row, isPendingForTool);
+    turn.items.push({
+      id: row.id,
+      ...activity,
+      status,
+      startMs: time,
+      ...(row.completedAtMs !== undefined
+        ? { completedAtMs: row.completedAtMs }
+        : row.durationMs !== undefined
+          ? { completedAtMs: time + row.durationMs }
+          : {}),
+    });
   }
+
   const latest = result.at(-1);
   if (latest) {
     latest.isGenerating = !!(view.turnActive || view.pending);
+    latest.isStopping = opts.isStopping && latest.isGenerating;
+    latest.isReconnecting = !view.connected && latest.isGenerating;
     latest.awaitingInput = !!view.requests?.length || !view.connected;
+    const activeRequest = view.requests?.[0];
+    if (activeRequest && activeRequest.kind === "permission") {
+      latest.pendingApprovalTitle = activeRequest.title;
+    } else if (activeRequest && activeRequest.kind === "elicitation") {
+      latest.pendingQuestionTitle = activeRequest.title;
+    }
     const tail = latest.items.at(-1);
     if (
       tail?.kind === "thinking" &&
@@ -265,6 +368,10 @@ function turns(view: View, skillLabels: ReadonlyMap<string, string>) {
       (latest.awaitingInput || !latest.isGenerating)
     ) {
       tail.status = "done";
+      if (!tail.completedAtMs) tail.completedAtMs = Date.now();
+    }
+    if (!latest.isGenerating && opts.watchedTurnIds.has(latest.id)) {
+      latest.unfoldOnComplete = true;
     }
   }
   return result;
@@ -497,8 +604,21 @@ function ConnectedWindow({
   }, [complete, hasSkills, view.connected, view.targetKey, projectId, sessionId]);
   const prompt = draft.prompt;
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
+  const [stoppingTurnId, setStoppingTurnId] = useState<string | null>(null);
+  const watchedTurnIdsRef = useRef(new Set<string>());
+  const latestUserRowId = [...view.rows].reverse().find((r) => r.kind === "user")?.id;
+  if ((view.turnActive || view.pending) && latestUserRowId) {
+    watchedTurnIdsRef.current.add(latestUserRowId);
+  }
+  useEffect(() => {
+    if (!view.turnActive && stoppingTurnId !== null) {
+      setStoppingTurnId(null);
+    }
+  }, [view.turnActive, stoppingTurnId]);
+
   const files = view.composer?.attachments ?? [];
   const selected = files.length ? { attachmentIds: files.map((file) => file.id) } : {};
+  const isStopping = Boolean(stoppingTurnId && view.stopTarget?.turnId === stoppingTurnId);
   const workspace: Workspace = {
     ...selection,
     draft: prompt,
@@ -519,7 +639,10 @@ function ConnectedWindow({
     model: model?.id ?? "",
     effort: draft.thinkingLevel ?? "",
     queue: [],
-    codingTurns: turns(view, skillLabels),
+    codingTurns: turns(view, skillLabels, {
+      watchedTurnIds: watchedTurnIdsRef.current,
+      isStopping,
+    }),
     assistantMessages: [],
     assistantWaiting: "none",
     usage: {
@@ -584,17 +707,13 @@ function ConnectedWindow({
           onSessionAction={run}
         />
       )}
-      {view.requests?.map((r) =>
-        r.kind === "unsupported" ? (
-          <p key={r.requestId}>暂不支持此操作</p>
-        ) : (
-          <Request
-            key={r.requestId}
-            request={r}
-            disabled={busy}
-            onAnswer={(answer) => run({ kind: "answer", ...answer })}
-          />
-        ),
+      {view.requests && view.requests.length > 0 && (
+        <HoistedRequests
+          requests={view.requests}
+          disabled={busy || !view.connected || view.detail !== "ready"}
+          offline={!view.connected}
+          onAnswer={(answer) => run({ kind: "answer", ...answer })}
+        />
       )}
     </>
   );
@@ -724,7 +843,12 @@ function ConnectedWindow({
           }));
         },
         stop: () => {
-          if (view.stopTarget) void run({ kind: "stop", ...view.stopTarget });
+          if (view.stopTarget) {
+            setStoppingTurnId(view.stopTarget.turnId);
+            void run({ kind: "stop", ...view.stopTarget }).then((ok) => {
+              if (!ok) setStoppingTurnId(null);
+            });
+          }
         },
         create: () => {
           const id = projectId || view.projects[0]?.id;

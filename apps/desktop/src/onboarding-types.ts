@@ -1,10 +1,57 @@
 import type { LocalDraft, RuntimeAnswer, RuntimeQuestion, TurnTarget } from "@koto/client-core";
 import type { ReactNode } from "react";
 
+export interface LocalToolAction {
+  type: string;
+  command?: string;
+  path?: string | null;
+  query?: string | null;
+  name?: string;
+}
+
+export interface LocalFileChange {
+  path: string;
+  kind: "add" | "delete" | "update";
+  movePath?: string;
+  diff?: string;
+}
+
+export interface LocalToolData {
+  command?: string;
+  cwd?: string;
+  path?: string;
+  query?: string;
+  grantRoot?: string;
+  server?: string;
+  tool?: string;
+  prompt?: string;
+  model?: string;
+  arguments?: unknown;
+  commandActions?: readonly LocalToolAction[];
+  changes?: readonly LocalFileChange[];
+  output?: string;
+  exitCode?: number;
+  error?: string;
+  progress?: string;
+  durationMs?: number;
+  declined?: boolean;
+  result?: unknown;
+  success?: boolean;
+}
+
 export type RequestCard = TurnTarget & {
   requestId: string;
   title: string;
   message?: string | undefined;
+  createdAt?: string | undefined;
+  toolCall?:
+    | {
+        toolCallId: string;
+        title: string;
+        kind?: string | undefined;
+        toolData?: LocalToolData | undefined;
+      }
+    | undefined;
 } & (
     | { kind: "unsupported" }
     | {
@@ -101,12 +148,28 @@ export interface LocalView {
     status?: "running" | "success" | "failed" | "pending";
     title?: string;
     timestamp?: number;
+    startedAtMs?: number;
+    completedAtMs?: number;
     durationMs?: number;
     steered?: boolean;
+    toolCallId?: string;
     toolTitle?: string;
     toolKind?: string;
+    toolStatus?: string;
     rawStatus?: string;
+    toolData?: LocalToolData;
+    eventKind?: "turn_cancelled" | "turn_interrupted" | "turn_failed" | "request_resolved" | "diff";
+    errorMessage?: string;
+    requestResolution?: {
+      requestId: string;
+      kind: "permission" | "elicitation";
+      status: "resolved" | "cancelled";
+      decision?: RuntimeAnswer["decision"];
+      title?: string;
+      toolCallId?: string;
+    };
     changes?: string[];
+    diffFiles?: readonly { path: string; status: string; additions: number; deletions: number }[];
     diffHash?: string;
   }[];
   detail: "idle" | "loading" | "ready" | "failed";

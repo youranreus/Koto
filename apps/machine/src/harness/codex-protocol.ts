@@ -264,6 +264,53 @@ export interface CodexCommandExecutionRequestApprovalParams {
   readonly reason?: string | null;
   readonly command?: string | null;
   readonly cwd?: string | null;
+  readonly commandActions?: readonly CodexCommandAction[] | null;
+}
+
+export type CodexCommandAction =
+  | {
+      readonly type: "read";
+      readonly command: string;
+      readonly name: string;
+      readonly path: string;
+    }
+  | { readonly type: "listFiles"; readonly command: string; readonly path: string | null }
+  | {
+      readonly type: "search";
+      readonly command: string;
+      readonly query: string | null;
+      readonly path: string | null;
+    }
+  | { readonly type: "unknown"; readonly command: string };
+
+export interface CodexFileUpdateChange {
+  readonly path: string;
+  readonly kind:
+    | { readonly type: "add" }
+    | { readonly type: "delete" }
+    | { readonly type: "update"; readonly move_path?: string | null };
+  readonly diff?: string;
+}
+
+export interface CodexCommandExecutionOutputDeltaNotification {
+  readonly threadId: string;
+  readonly turnId: string;
+  readonly itemId: string;
+  readonly delta: string;
+}
+
+export interface CodexFileChangePatchUpdatedNotification {
+  readonly threadId: string;
+  readonly turnId: string;
+  readonly itemId: string;
+  readonly changes: readonly CodexFileUpdateChange[];
+}
+
+export interface CodexMcpToolCallProgressNotification {
+  readonly threadId: string;
+  readonly turnId: string;
+  readonly itemId: string;
+  readonly message: string;
 }
 
 export interface CodexCommandExecutionRequestApprovalResponse {

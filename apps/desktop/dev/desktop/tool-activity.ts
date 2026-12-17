@@ -1,46 +1,295 @@
 import type { View } from "../../src/access.ts";
-import type { ActivityTurnItem } from "../design/conversation-engine.ts";
+import {
+  type ActivityStatus,
+  type ActivityTurnItem,
+  parseUnifiedDiffLines,
+  stripAnsi,
+  type ToolFileChange,
+} from "../design/conversation-engine.ts";
 
-// Command titles can contain a complete shell script or a document in a heredoc.
-// Keep the original available on demand, never put the payload in a summary.
+type ViewRow = View["rows"][number];
+
+function stripShellWrapper(raw: string): string {
+  const unwrapped = raw.replace(/^(?:\S*\/)?(?:ba|z|fi)?sh\s+-[a-z]*c\s+/u, "").trim();
+  if (
+    (unwrapped.startsWith("'") && unwrapped.endsWith("'")) ||
+    (unwrapped.startsWith('"') && unwrapped.endsWith('"'))
+  ) {
+    return unwrapped.slice(1, -1);
+  }
+  return unwrapped;
+}
+
+function formatJson(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+export function resolveActivityStatus(row: ViewRow, hasPendingApproval: boolean): ActivityStatus {
+  if (hasPendingApproval) return "pending";
+  const raw = row.toolStatus ?? row.rawStatus;
+  if (raw === "aborted" || raw === "cancelled" || raw === "canceled") return "aborted";
+  if (raw === "declined" || row.toolData?.declined === true) return "skipped";
+  if (raw === "in_progress" || row.status === "running") return "running";
+  if (raw === "pending" || row.status === "pending") return "pending";
+  if (
+    raw === "failed" ||
+    row.status === "failed" ||
+    (row.toolData?.exitCode !== undefined && row.toolData.exitCode !== 0)
+  ) {
+    return "error";
+  }
+  return "done";
+}
+
 export function toolActivity(
-  row: View["rows"][number],
-): Pick<ActivityTurnItem, "kind" | "label" | "path" | "detail"> {
-  if (!row.toolTitle)
+  row: ViewRow,
+): Omit<ActivityTurnItem, "id" | "status" | "startMs" | "completedAtMs"> {
+  if (!row.toolTitle) {
+    const isThinking = row.title === "思考过程";
     return {
-      kind: row.title === "思考过程" ? "thinking" : "other",
-      label: row.title ?? row.text,
+      kind: isThinking ? "thinking" : "other",
+      label: isThinking ? "思考" : (row.title ?? row.text),
       detail: row.title ? row.text : undefined,
+      ...(isThinking ? { parseHeaders: true } : {}),
     };
+  }
+
+  const data = row.toolData;
   const title = row.toolTitle;
-  const command = title.replace(/^(?:\S*\/)?(?:ba|z|fi)?sh\s+-[a-z]*c\s+['"]?/u, "").trim();
-  const first = (command.split(/<<|[\r\n]/u)[0] ?? "").trim().slice(0, 96);
-  const running = row.status === "running" || row.status === "pending";
-  const write = first.match(/(?:^|\s)>>?\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&]+))/u);
-  const target = write?.[1] ?? write?.[2] ?? write?.[3];
-  const detail = title;
   const kind = row.toolKind;
-  if (row.status === "failed") return { kind: "other", label: "执行失败", path: first, detail };
-  // A redirection target is only a display hint, not a verified workspace diff.
-  if (kind === "execute" && target && !target.startsWith("/dev/"))
-    return { kind: "command", label: running ? "正在编辑" : "已编辑", path: target, detail };
-  if (kind === "edit")
-    return { kind: "edit", label: running ? "正在编辑文件" : "已编辑文件", detail };
-  if (kind === "read" || (kind === "execute" && /^cat [^;&|><]+$/u.test(first)))
+  const output = data?.output !== undefined ? stripAnsi(data.output) : undefined;
+  const common = {
+    ...(row.toolCallId ? { toolCallId: row.toolCallId } : {}),
+    ...(data?.cwd ? { cwd: data.cwd } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(data?.exitCode !== undefined ? { exitCode: data.exitCode } : {}),
+    ...(data?.progress ? { progressMessage: data.progress } : {}),
+    ...(data?.error ? { errorMessage: data.error } : {}),
+  };
+
+  // 1. Codex / shell commandExecution
+  if (kind === "execute") {
+    const rawCmd = data?.command ?? title;
+    const cleanCmd = stripShellWrapper(rawCmd);
+    const firstLine = (cleanCmd.split(/<<|[\r\n]/u)[0] ?? "").trim().slice(0, 96);
+    const actions = data?.commandActions;
+
+    if (actions && actions.length === 1 && actions[0]) {
+      const action = actions[0];
+      if (action.type === "read" && action.path) {
+        return {
+          ...common,
+          kind: "read",
+          label: action.path,
+          path: action.path,
+          command: cleanCmd,
+          detail: output || cleanCmd,
+        };
+      }
+      if (action.type === "listFiles") {
+        const target = action.path || ".";
+        return {
+          ...common,
+          kind: "ls",
+          label: target,
+          path: target,
+          command: cleanCmd,
+          detail: output || cleanCmd,
+        };
+      }
+      if (action.type === "search") {
+        const query = action.query || firstLine;
+        return {
+          ...common,
+          kind: "search",
+          label: query,
+          subLabel: query,
+          ...(action.path ? { path: action.path } : {}),
+          command: cleanCmd,
+          detail: output || cleanCmd,
+        };
+      }
+    }
+
+    // Fallback heuristics when commandActions isn't present
+    if (/^cat\s+[^;&|><]+$/u.test(firstLine)) {
+      const readPath = firstLine.replace(/^cat\s+|['"]$/gu, "").trim();
+      return {
+        ...common,
+        kind: "read",
+        label: readPath,
+        path: readPath,
+        command: cleanCmd,
+        detail: output || title,
+      };
+    }
+    if (/^(?:rg|grep|find)\s/u.test(firstLine)) {
+      return {
+        ...common,
+        kind: "search",
+        label: firstLine,
+        subLabel: firstLine,
+        command: cleanCmd,
+        detail: output || title,
+      };
+    }
+    if (/^ls(?:\s|$)/u.test(firstLine)) {
+      const lsPath = firstLine.replace(/^ls\s*(?:-[^\s]+\s*)*/u, "").trim() || ".";
+      return {
+        ...common,
+        kind: "ls",
+        label: lsPath,
+        path: lsPath,
+        command: cleanCmd,
+        detail: output || title,
+      };
+    }
+
     return {
-      kind: "read",
-      label: running ? "正在读取" : "已读取",
-      path: first.replace(/^cat\s+|['"]$/gu, ""),
-      detail,
+      ...common,
+      kind: "command",
+      label: firstLine || title,
+      subLabel: firstLine || title,
+      command: cleanCmd,
+      detail: title,
     };
-  if (kind === "search" || (kind === "execute" && /^(?:rg|grep|find)\s/u.test(first)))
-    return { kind: "search", label: running ? "正在搜索" : "已搜索", path: first, detail };
-  if (kind === "execute")
-    return { kind: "command", label: running ? "正在运行" : "已运行", path: first, detail };
+  }
+
+  // 2. File change (edit / create / delete)
+  if (kind === "edit" || kind === "delete") {
+    const rawChanges = data?.changes;
+    if (rawChanges && rawChanges.length > 0) {
+      const parsedChanges: ToolFileChange[] = [];
+      let totalAdded = 0;
+      let totalRemoved = 0;
+      for (const change of rawChanges) {
+        const parsed = change.diff ? parseUnifiedDiffLines(change.diff) : undefined;
+        const added = parsed?.additions ?? 0;
+        const removed = parsed?.deletions ?? 0;
+        totalAdded += added;
+        totalRemoved += removed;
+        parsedChanges.push({
+          path: change.path,
+          kind: change.kind,
+          added,
+          removed,
+          ...(change.diff ? { diff: change.diff } : {}),
+        });
+      }
+      const single = parsedChanges.length === 1 ? parsedChanges[0] : undefined;
+      const singleDiff = single?.diff ? parseUnifiedDiffLines(single.diff) : undefined;
+      return {
+        ...common,
+        kind: kind === "delete" || single?.kind === "delete" ? "delete" : "edit",
+        label: single?.path ?? `${parsedChanges.length} 个文件`,
+        path: single?.path ?? parsedChanges[0]?.path,
+        added: totalAdded,
+        removed: totalRemoved,
+        created: single?.kind === "add",
+        deleted: single?.kind === "delete",
+        fileChanges: parsedChanges,
+        ...(single?.diff ? { diffText: single.diff } : {}),
+        ...(singleDiff && singleDiff.lines.length > 0 ? { diffLines: singleDiff.lines } : {}),
+        detail: title,
+      };
+    }
+    const targetPath = data?.path;
+    return {
+      ...common,
+      kind: kind === "delete" ? "delete" : "edit",
+      label: targetPath || title,
+      ...(targetPath ? { path: targetPath } : {}),
+      detail: title,
+    };
+  }
+
+  // 3. MCP tool call
+  if (kind === "mcp") {
+    const [fallbackServer, fallbackTool] = title.includes("/")
+      ? [title.slice(0, title.indexOf("/")), title.slice(title.indexOf("/") + 1)]
+      : [undefined, title];
+    const mcpServer = data?.server ?? fallbackServer;
+    const mcpTool = data?.tool ?? fallbackTool;
+    const rawInputText = formatJson(data?.arguments);
+    const rawOutputText = formatJson(data?.result) ?? output;
+    return {
+      ...common,
+      kind: "mcp",
+      label: mcpTool || title,
+      ...(mcpServer ? { mcpServer } : {}),
+      ...(mcpTool ? { mcpTool } : {}),
+      ...(rawInputText ? { rawInputText } : {}),
+      ...(rawOutputText ? { rawOutputText } : {}),
+      detail: title,
+    };
+  }
+
+  // 4. Read / Search / List / Fetch / Task / Other
+  if (kind === "read") {
+    const targetPath = data?.path ?? title;
+    return {
+      ...common,
+      kind: "read",
+      label: targetPath,
+      path: targetPath,
+      detail: output || title,
+    };
+  }
+  if (kind === "search") {
+    const query = data?.query ?? title;
+    return {
+      ...common,
+      kind: "search",
+      label: query,
+      subLabel: query,
+      ...(data?.path ? { path: data.path } : {}),
+      detail: output || title,
+    };
+  }
+  if (kind === "ls") {
+    const target = data?.path ?? title;
+    return {
+      ...common,
+      kind: "ls",
+      label: target,
+      path: target,
+      detail: output || title,
+    };
+  }
+  if (kind === "fetch") {
+    return {
+      ...common,
+      kind: "fetch",
+      label: title,
+      subLabel: data?.query ?? title,
+      detail: output || title,
+    };
+  }
+  if (kind === "task") {
+    const taskTitle = data?.prompt ?? title;
+    return {
+      ...common,
+      kind: "task",
+      label: taskTitle,
+      subLabel: taskTitle,
+      rawOutputText: formatJson(data?.result) ?? output,
+      detail: taskTitle,
+    };
+  }
+
   return {
-    kind: kind === "mcp" ? "mcp" : "other",
-    label: running ? "正在使用" : "已使用",
-    path: first,
-    detail,
+    ...common,
+    kind: "other",
+    label: title,
+    ...(data?.path ? { path: data.path } : {}),
+    ...(data?.arguments !== undefined ? { rawInputText: formatJson(data.arguments) } : {}),
+    ...(data?.result !== undefined ? { rawOutputText: formatJson(data.result) } : {}),
+    detail: output || title,
   };
 }

@@ -218,12 +218,15 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
       realpathSync(configA.workspaceDir),
     );
 
-    // Verify real file was written in isolated workspace A (and NOT in B).
+    // Verify real file was written EXACTLY ONCE in isolated workspace A (and NOT in B).
     const devNotePath = join(configA.workspaceDir, "src", "demo.ts");
-    expect(readFileSync(devNotePath, "utf8")).toContain("请审批后更新开发记录");
+    const devNoteA = readFileSync(devNotePath, "utf8");
+    expect(devNoteA.match(/请审批后更新开发记录/g)).toHaveLength(1);
     expect(readFileSync(join(configB.workspaceDir, "src", "demo.ts"), "utf8")).not.toContain(
       "请审批后更新开发记录",
     );
+    expect(pendingApproval.req.toolCall).toMatchObject({ kind: "edit" });
+    expect(completedTurn.strategy?.settled).toBe(false);
 
     // 4. Verify real file read through DesktopWorkspace.files().
     const fileRead = await wsA.files({
@@ -408,7 +411,7 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
       requestId: pendingDecline.req.requestId,
       decision: "decline",
     });
-    await waitFor("declined turn completed", () => {
+    const declinedView = await waitFor("declined turn completed", () => {
       const v = wsB.currentView();
       return !v.turnActive &&
         v.rows.some((r) => r.kind === "assistant" && r.text.includes("已收到拒绝决定"))
@@ -416,5 +419,32 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
         : false;
     });
     expect(readFileSync(join(configB.workspaceDir, "src", "demo.ts"), "utf8")).toBe(demoBeforeB);
+    expect(declinedView.strategy?.settled).toBe(false);
+
+    // 12. Verify stopping an active turn while awaiting approval cancels cleanly, keeps file untouched, and leaves session open for follow-up.
+    const sessionIdB = must(declinedView.sessionId, "sessionIdB");
+    const targetKeyB2 = must(declinedView.targetKey, "targetKeyB2");
+    await wsB.run({
+      kind: "prompt",
+      targetKey: targetKeyB2,
+      sessionId: sessionIdB,
+      prompt: "请审批后写入（本次将停止）",
+    });
+    const pendingStop = await waitFor("stoppable turn awaiting approval", () => {
+      const v = wsB.currentView();
+      return v.stopTarget && v.requests?.length ? v : false;
+    });
+    await wsB.run({
+      kind: "stop",
+      targetKey: must(pendingStop.targetKey, "pendingStop.targetKey"),
+      ...must(pendingStop.stopTarget, "pendingStop.stopTarget"),
+    });
+    const stoppedView = await waitFor("stopped turn settled cleanly", () => {
+      const v = wsB.currentView();
+      return !v.turnActive && !v.requests?.length ? v : false;
+    });
+    expect(readFileSync(join(configB.workspaceDir, "src", "demo.ts"), "utf8")).toBe(demoBeforeB);
+    expect(stoppedView.strategy?.settled).toBe(false);
+    expect(stoppedView.rows.some((r) => r.eventKind === "turn_cancelled")).toBe(true);
   }, 30_000);
 });

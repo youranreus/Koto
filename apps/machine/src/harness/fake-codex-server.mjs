@@ -206,6 +206,134 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       return;
     }
 
+    if (promptText.includes("STREAMING_TOOLS")) {
+      notify("item/started", {
+        threadId,
+        turnId,
+        item: {
+          type: "commandExecution",
+          id: "cmd-stream-1",
+          command: "pnpm test",
+          cwd: "/repo",
+          status: "inProgress",
+          commandActions: [{ type: "unknown", command: "pnpm test" }],
+          aggregatedOutput: null,
+          exitCode: null,
+          durationMs: null,
+        },
+      });
+      notify("item/commandExecution/outputDelta", {
+        threadId,
+        turnId,
+        itemId: "cmd-stream-1",
+        delta: "PASS step 1\n",
+      });
+      await sleep(300, controller.signal);
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          type: "commandExecution",
+          id: "cmd-stream-1",
+          command: "pnpm test",
+          cwd: "/repo",
+          status: "completed",
+          commandActions: [{ type: "unknown", command: "pnpm test" }],
+          aggregatedOutput: "PASS step 1\nPASS step 2\n",
+          exitCode: 0,
+          durationMs: 320,
+        },
+      });
+      notify("item/started", {
+        threadId,
+        turnId,
+        item: {
+          type: "fileChange",
+          id: "fc-stream-1",
+          status: "inProgress",
+          changes: [
+            {
+              path: "src/demo.ts",
+              kind: { type: "update", move_path: null },
+              diff: "@@ -1 +1,2 @@\n const a = 1;\n+const b = 2;\n",
+            },
+          ],
+        },
+      });
+      const resp = await requestClient("item/fileChange/requestApproval", {
+        threadId,
+        turnId,
+        itemId: "fc-stream-1",
+        startedAtMs: Date.now(),
+        reason: "Write src/demo.ts",
+        grantRoot: "/repo",
+      });
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          type: "fileChange",
+          id: "fc-stream-1",
+          status: resp?.decision === "decline" ? "declined" : "completed",
+          changes: [
+            {
+              path: "src/demo.ts",
+              kind: { type: "update", move_path: null },
+              diff: "@@ -1 +1,2 @@\n const a = 1;\n+const b = 2;\n",
+            },
+          ],
+        },
+      });
+      notify("item/started", {
+        threadId,
+        turnId,
+        item: {
+          type: "mcpToolCall",
+          id: "mcp-1",
+          server: "github",
+          tool: "list_issues",
+          status: "inProgress",
+          arguments: { state: "open" },
+          result: null,
+          error: null,
+          durationMs: null,
+        },
+      });
+      notify("item/mcpToolCall/progress", {
+        threadId,
+        turnId,
+        itemId: "mcp-1",
+        message: "Loading page 1",
+      });
+      await sleep(300, controller.signal);
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          type: "mcpToolCall",
+          id: "mcp-1",
+          server: "github",
+          tool: "list_issues",
+          status: "failed",
+          arguments: { state: "open" },
+          result: null,
+          error: { message: "Rate limit exceeded" },
+          durationMs: 310,
+        },
+      });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg-stream-tools",
+        delta: "Done.",
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
     if (promptText.includes("FILE_APPROVAL")) {
       const resp = await requestClient("item/fileChange/requestApproval", {
         threadId,

@@ -17,6 +17,9 @@ import {
   decisionLabels,
   type FirstMessage,
   isDecision,
+  type LocalFileChange,
+  type LocalToolAction,
+  type LocalToolData,
   type LocalView,
   type RequestCard,
 } from "./onboarding-types.ts";
@@ -81,9 +84,133 @@ function requestTitle(title: string) {
     .replace(/^Modify files in /, "修改以下目录中的文件：");
 }
 
+function asPlainObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+const MAX_TOOL_OUTPUT_CHARS = 65_536;
+const MAX_TOOL_DIFF_CHARS = 131_072;
+
+function clampTail(text: string, maxChars: number): string {
+  return text.length > maxChars ? text.slice(text.length - maxChars) : text;
+}
+
+function parseCommandActions(raw: unknown): LocalToolAction[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const actions: LocalToolAction[] = [];
+  for (const entry of raw) {
+    const rec = asPlainObject(entry);
+    if (!rec || typeof rec.type !== "string") continue;
+    actions.push({
+      type: rec.type,
+      ...(typeof rec.command === "string" ? { command: rec.command } : {}),
+      ...(typeof rec.path === "string" || rec.path === null ? { path: rec.path } : {}),
+      ...(typeof rec.query === "string" || rec.query === null ? { query: rec.query } : {}),
+      ...(typeof rec.name === "string" ? { name: rec.name } : {}),
+    });
+  }
+  return actions.length > 0 ? actions : undefined;
+}
+
+function parseFileChanges(raw: unknown): LocalFileChange[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const changes: LocalFileChange[] = [];
+  for (const entry of raw) {
+    const rec = asPlainObject(entry);
+    if (!rec || typeof rec.path !== "string" || !rec.path) continue;
+    const rawKind = rec.kind;
+    let kind: "add" | "delete" | "update" = "update";
+    let movePath: string | undefined;
+    if (typeof rawKind === "string") {
+      if (rawKind === "add" || rawKind === "create" || rawKind === "added") kind = "add";
+      else if (rawKind === "delete" || rawKind === "deleted") kind = "delete";
+    } else {
+      const kindObj = asPlainObject(rawKind);
+      if (kindObj?.type === "add") kind = "add";
+      else if (kindObj?.type === "delete") kind = "delete";
+      if (typeof kindObj?.move_path === "string" && kindObj.move_path) {
+        movePath = kindObj.move_path;
+      }
+    }
+    const diff =
+      typeof rec.diff === "string" && rec.diff.length > 0
+        ? rec.diff.slice(0, MAX_TOOL_DIFF_CHARS)
+        : undefined;
+    changes.push({
+      path: rec.path,
+      kind,
+      ...(movePath ? { movePath } : {}),
+      ...(diff ? { diff } : {}),
+    });
+  }
+  return changes.length > 0 ? changes : undefined;
+}
+
+function extractToolData(
+  rawInput: unknown,
+  rawOutput: unknown,
+  previous?: LocalToolData,
+): LocalToolData | undefined {
+  const input = asPlainObject(rawInput);
+  const output = asPlainObject(rawOutput);
+  const next: LocalToolData = { ...(previous ?? {}) };
+  if (input) {
+    if (typeof input.command === "string" && input.command) next.command = input.command;
+    if (typeof input.cwd === "string" && input.cwd) next.cwd = input.cwd;
+    if (typeof input.path === "string" && input.path) next.path = input.path;
+    else if (typeof input.file_path === "string" && input.file_path) next.path = input.file_path;
+    if (typeof input.query === "string" && input.query) next.query = input.query;
+    else if (typeof input.pattern === "string" && input.pattern) next.query = input.pattern;
+    if (typeof input.grantRoot === "string" && input.grantRoot) next.grantRoot = input.grantRoot;
+    if (typeof input.server === "string" && input.server) next.server = input.server;
+    if (typeof input.tool === "string" && input.tool) next.tool = input.tool;
+    if (typeof input.prompt === "string" && input.prompt) next.prompt = input.prompt;
+    if (typeof input.model === "string" && input.model) next.model = input.model;
+    if (input.arguments !== undefined) next.arguments = input.arguments;
+    const actions = parseCommandActions(input.commandActions);
+    if (actions) next.commandActions = actions;
+    const changes = parseFileChanges(input.changes);
+    if (changes) next.changes = changes;
+  }
+  if (output) {
+    if (typeof output.output === "string")
+      next.output = clampTail(output.output, MAX_TOOL_OUTPUT_CHARS);
+    if (typeof output.exitCode === "number") next.exitCode = output.exitCode;
+    if (typeof output.error === "string" && output.error) next.error = output.error;
+    if (typeof output.progress === "string" && output.progress) next.progress = output.progress;
+    if (typeof output.durationMs === "number" && output.durationMs >= 0)
+      next.durationMs = output.durationMs;
+    if (typeof output.declined === "boolean") next.declined = output.declined;
+    if (typeof output.path === "string" && output.path && !next.path) next.path = output.path;
+    if (output.result !== undefined) next.result = output.result;
+    if (typeof output.success === "boolean") next.success = output.success;
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 function card(request: RuntimeRequest): RequestCard {
-  const { sessionId, turnId, requestId, title, message, kind } = request;
-  const header = { sessionId, turnId, requestId, title: requestTitle(title), message };
+  const { sessionId, turnId, requestId, title, message, kind, createdAt, toolCall } = request;
+  const toolData = toolCall ? extractToolData(toolCall.rawInput, toolCall.rawOutput) : undefined;
+  const header = {
+    sessionId,
+    turnId,
+    requestId,
+    title: requestTitle(title),
+    message,
+    ...(createdAt ? { createdAt } : {}),
+    ...(toolCall
+      ? {
+          toolCall: {
+            toolCallId: toolCall.toolCallId,
+            title: toolCall.title,
+            ...(toolCall.kind ? { kind: toolCall.kind } : {}),
+            ...(toolData ? { toolData } : {}),
+          },
+        }
+      : {}),
+  };
   if (
     request.status !== "pending" ||
     (kind !== "permission" && kind !== "elicitation") ||
@@ -129,7 +256,9 @@ export function transcript({
 }): LocalView["rows"] {
   const rows = new Map<string, LocalView["rows"][number]>();
   const turnState = new Map<unknown, "success" | "failed">();
+  const turnEndKind = new Map<unknown, "completed" | "cancelled" | "interrupted" | "failed">();
   const turnStart = new Map<unknown, number>();
+  const turnEnd = new Map<unknown, number>();
   const turnDuration = new Map<unknown, number>();
   for (const frame of events) {
     const { event, payload } = frame;
@@ -138,14 +267,26 @@ export function transcript({
       turnStart.set(payload.turnId, ts);
     if (event === "session.turn.completed") {
       turnState.set(payload.turnId, "success");
+      turnEndKind.set(payload.turnId, "completed");
+      if (Number.isFinite(ts)) turnEnd.set(payload.turnId, ts);
       if (typeof payload.durationMs === "number" && payload.durationMs > 0)
         turnDuration.set(payload.turnId, payload.durationMs);
     }
     if (event === "session.assistant_message") turnState.set(payload.turnId, "success");
     if (
       ["session.turn.cancelled", "session.turn.interrupted", "session.turn.failed"].includes(event)
-    )
+    ) {
       turnState.set(payload.turnId, "failed");
+      turnEndKind.set(
+        payload.turnId,
+        event === "session.turn.cancelled"
+          ? "cancelled"
+          : event === "session.turn.interrupted"
+            ? "interrupted"
+            : "failed",
+      );
+      if (Number.isFinite(ts)) turnEnd.set(payload.turnId, ts);
+    }
   }
   let timestamp: number | undefined;
   function add(
@@ -156,6 +297,7 @@ export function transcript({
     status?: LocalView["rows"][number]["status"],
     title?: string,
     durationMs?: number,
+    extra?: Partial<LocalView["rows"][number]>,
   ) {
     if (typeof text === "string" && text)
       rows.set(id, {
@@ -165,21 +307,56 @@ export function transcript({
         ...(seq ? { seq } : {}),
         ...(status && { status }),
         ...(title && { title }),
-        ...(timestamp && { timestamp }),
+        ...(timestamp && Number.isFinite(timestamp) ? { timestamp } : {}),
         ...(durationMs && durationMs > 0 ? { durationMs } : {}),
+        ...extra,
       });
   }
   function step(turn: unknown, value: unknown) {
     if (!value || typeof value !== "object" || typeof turn !== "string") return;
-    const { toolCallId, title, status, kind } = value as Record<string, unknown>;
+    const { toolCallId, title, status, kind, rawInput, rawOutput } = value as Record<
+      string,
+      unknown
+    >;
     if (typeof toolCallId !== "string" || typeof title !== "string") return;
     const id = `${turn}:tool:${toolCallId}`;
+    const prev = rows.get(id);
     const label = typeof status === "string" ? toolStatuses.get(status) : undefined;
+    const validTs = timestamp !== undefined && Number.isFinite(timestamp) ? timestamp : undefined;
+    const startedAtMs = prev?.startedAtMs ?? prev?.timestamp ?? validTs;
+    const isTerminal = status === "completed" || status === "failed" || status === "cancelled";
+    const completedAtMs = isTerminal ? (validTs ?? prev?.completedAtMs) : undefined;
+    const toolData = extractToolData(rawInput, rawOutput, prev?.toolData);
+    const rawDuration =
+      toolData?.durationMs !== undefined
+        ? toolData.durationMs
+        : startedAtMs !== undefined && completedAtMs !== undefined && completedAtMs >= startedAtMs
+          ? completedAtMs - startedAtMs
+          : undefined;
+    const endKind = turnEndKind.get(turn);
+    const cutOffByStop =
+      (endKind === "cancelled" || endKind === "interrupted") &&
+      (status === "in_progress" || status === "pending");
+    const effectiveToolStatus = cutOffByStop
+      ? "aborted"
+      : toolData?.declined === true
+        ? "declined"
+        : typeof status === "string"
+          ? status
+          : undefined;
+    const fallbackEnd = cutOffByStop ? turnEnd.get(turn) : undefined;
+    const effectiveCompletedAtMs = completedAtMs ?? fallbackEnd;
     rows.set(id, {
       id,
       kind: "step",
+      toolCallId,
       toolTitle: title,
       ...(typeof kind === "string" ? { toolKind: kind } : {}),
+      ...(effectiveToolStatus ? { toolStatus: effectiveToolStatus } : {}),
+      ...(toolData ? { toolData } : {}),
+      ...(startedAtMs !== undefined ? { startedAtMs, timestamp: startedAtMs } : {}),
+      ...(effectiveCompletedAtMs !== undefined ? { completedAtMs: effectiveCompletedAtMs } : {}),
+      ...(rawDuration !== undefined && rawDuration > 0 ? { durationMs: rawDuration } : {}),
       text: `${label ?? "状态未知"} · ${title}`,
       status:
         status === "completed"
@@ -205,20 +382,31 @@ export function transcript({
           typeof totalDeletions !== "number"
         )
           break;
-        const changes = files.flatMap((f) =>
-          f && typeof f === "object" && !Array.isArray(f) && typeof f.path === "string"
-            ? [f.path]
-            : [],
-        );
+        const diffFiles = files.flatMap((f) => {
+          if (!f || typeof f !== "object" || Array.isArray(f) || typeof f.path !== "string")
+            return [];
+          return [
+            {
+              path: f.path,
+              status: typeof f.status === "string" ? f.status : "modified",
+              additions: typeof f.additions === "number" ? f.additions : 0,
+              deletions: typeof f.deletions === "number" ? f.deletions : 0,
+            },
+          ];
+        });
+        const changes = diffFiles.map((f) => f.path);
         const id = typeof turnId === "string" ? `${turnId}:diff` : "workspace:diff";
         rows.delete(id);
         if (changes.length)
           rows.set(id, {
             id,
             kind: "step",
+            eventKind: "diff",
             text: `${typeof turnId === "string" ? "本轮变更" : "工作区变更"} · ${changes.length} 个文件 · +${totalAdditions} −${totalDeletions}`,
             status: "success",
             changes,
+            diffFiles,
+            ...(Number.isFinite(timestamp) ? { timestamp } : {}),
             // Harness events hash the raw turn patch. Only Git events carry a
             // workspace summary version that can be reopened through the client.
             ...(typeof turnId !== "string" && { diffHash }),
@@ -266,7 +454,13 @@ export function transcript({
         );
         break;
       }
-      case "session.thinking":
+      case "session.thinking": {
+        const started = turnStart.get(turnId);
+        const validTs = Number.isFinite(timestamp) ? timestamp : undefined;
+        const computed =
+          started !== undefined && validTs !== undefined && validTs >= started
+            ? validTs - started
+            : undefined;
         add(
           `${turnId}:thinking`,
           "step",
@@ -274,8 +468,14 @@ export function transcript({
           undefined,
           turnState.get(turnId) ?? "running",
           "思考过程",
+          computed,
+          {
+            ...(started !== undefined ? { startedAtMs: started } : {}),
+            ...(validTs !== undefined ? { completedAtMs: validTs } : {}),
+          },
         );
         break;
+      }
       case "session.tool_call":
       case "session.tool_call.updated":
         step(turnId, toolCall);
@@ -283,30 +483,141 @@ export function transcript({
       case "session.runtime_request.resolved": {
         const request = frame.payload.request;
         if (!request || typeof request !== "object" || Array.isArray(request)) break;
-        const { kind, status, decision } = request;
+        const {
+          requestId,
+          kind,
+          status,
+          decision,
+          title: reqTitle,
+          toolCall: reqTool,
+        } = request as Record<string, unknown>;
+        const toolCallId =
+          reqTool &&
+          typeof reqTool === "object" &&
+          !Array.isArray(reqTool) &&
+          typeof (reqTool as Record<string, unknown>).toolCallId === "string"
+            ? ((reqTool as Record<string, unknown>).toolCallId as string)
+            : undefined;
+        const resolvedKind = kind === "permission" || kind === "elicitation" ? kind : undefined;
+        const resolvedStatus = status === "resolved" || status === "cancelled" ? status : undefined;
+        const resolution: LocalView["rows"][number]["requestResolution"] =
+          typeof requestId === "string" && resolvedKind && resolvedStatus
+            ? {
+                requestId,
+                kind: resolvedKind,
+                status: resolvedStatus,
+                ...(isDecision(decision) ? { decision } : {}),
+                ...(typeof reqTitle === "string" ? { title: requestTitle(reqTitle) } : {}),
+                ...(toolCallId ? { toolCallId } : {}),
+              }
+            : undefined;
         if (status === "cancelled") {
-          if (kind === "permission") add(String(frame.seq), "step", "权限请求已取消");
-          if (kind === "elicitation") add(String(frame.seq), "step", "补充提问已取消");
+          if (kind === "permission")
+            add(
+              String(frame.seq),
+              "step",
+              "权限请求已取消",
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              {
+                eventKind: "request_resolved",
+                ...(resolution ? { requestResolution: resolution } : {}),
+              },
+            );
+          if (kind === "elicitation")
+            add(
+              String(frame.seq),
+              "step",
+              "补充提问已取消",
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              {
+                eventKind: "request_resolved",
+                ...(resolution ? { requestResolution: resolution } : {}),
+              },
+            );
         } else if (status === "resolved" && isDecision(decision)) {
           if (kind === "permission")
-            add(String(frame.seq), "step", `权限请求 · ${decisionLabels[decision]}`);
+            add(
+              String(frame.seq),
+              "step",
+              `权限请求 · ${decisionLabels[decision]}`,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              {
+                eventKind: "request_resolved",
+                ...(resolution ? { requestResolution: resolution } : {}),
+              },
+            );
           if (kind === "elicitation")
             add(
               String(frame.seq),
               "step",
               decision === "decline" ? "补充提问已拒绝" : "补充提问已回答",
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              {
+                eventKind: "request_resolved",
+                ...(resolution ? { requestResolution: resolution } : {}),
+              },
             );
         }
         break;
       }
-      case "session.turn.failed":
-        add(String(frame.seq), "step", "本次执行失败");
+      case "session.turn.failed": {
+        const errPayload = frame.payload.error;
+        const errMsg =
+          typeof errPayload === "string"
+            ? errPayload
+            : errPayload &&
+                typeof errPayload === "object" &&
+                !Array.isArray(errPayload) &&
+                typeof (errPayload as Record<string, unknown>).message === "string"
+              ? ((errPayload as Record<string, unknown>).message as string)
+              : typeof frame.payload.message === "string"
+                ? frame.payload.message
+                : undefined;
+        add(String(frame.seq), "step", "本次执行失败", undefined, undefined, undefined, undefined, {
+          eventKind: "turn_failed",
+          ...(errMsg ? { errorMessage: errMsg } : {}),
+        });
         break;
+      }
       case "session.turn.interrupted":
-        add(String(frame.seq), "step", "本次执行已中断");
+        add(
+          String(frame.seq),
+          "step",
+          "本次执行已中断",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            eventKind: "turn_interrupted",
+          },
+        );
         break;
       case "session.turn.cancelled":
-        add(String(frame.seq), "step", "本次执行已停止");
+        add(
+          String(frame.seq),
+          "step",
+          "本次执行已停止",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            eventKind: "turn_cancelled",
+          },
+        );
         break;
     }
   }

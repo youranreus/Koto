@@ -338,9 +338,10 @@ test("多行输入自动增高，思考与增量正文交替，滚动不改变�
       },
       { text, done, step },
     );
+  const planning = page.getByText("正在规划下一步", { exact: true });
   const thinking = page.getByText("思考中", { exact: true });
   await update("");
-  await expect(thinking).toBeVisible();
+  await expect(planning).toBeVisible();
   await update("", false, {
     kind: "step",
     id: "t",
@@ -349,11 +350,14 @@ test("多行输入自动增高，思考与增量正文交替，滚动不改变�
     text: "分析",
   });
   await expect(thinking).toHaveCount(1);
+  await expect(planning).toHaveCount(0);
   await update("", false, { kind: "step", id: "r", status: "running", text: "读取文件" });
   await expect(thinking).toHaveCount(0);
+  await expect(planning).toHaveCount(0);
   await update("", false, { kind: "step", id: "r", status: "success", text: "已读取文件" });
-  await expect(thinking).toBeVisible();
+  await expect(planning).toBeVisible();
   await update("第一段");
+  await expect(planning).toHaveCount(0);
   await expect(thinking).toHaveCount(0);
   const first = page.locator(".streamDelta").first();
   await expect(first).toHaveCSS("animation-name", "koto-stream-in");
@@ -468,11 +472,11 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   });
   await page.goto(`${server.url}/app?desktop=koto`);
   const tool = page.locator(".stepRowTrigger");
-  await expect(tool).toContainText("正在编辑读后感.md");
-  await expect(page.getByRole("status", { name: "执行中" })).toBeVisible();
+  await expect(tool).toContainText('正在运行cat > "读后感.md"');
+  await expect(tool.locator(".shimmerText")).toBeVisible();
   await expect(page.getByText(/长篇正文/)).toHaveCount(0);
   await tool.click();
-  await expect(page.locator(".stepDetail")).toContainText("长篇正文");
+  await expect(page.locator("[data-step-detail='true']")).toContainText("长篇正文");
   await tool.click();
   await page.getByLabel("选择模型与思考深度").click();
   await page.getByRole("menuitem", { name: /模型/ }).hover();
@@ -894,4 +898,260 @@ test("生成中可切换会话和新建，后台回复继续写入原会话", as
   await running.click();
   await expect(page.locator(".richMarkdown")).toContainText("你可以继续追问");
   await expect(stop).toHaveCount(0);
+});
+
+test("M2 真实工具流、实时预览、审批与自由回答、停止中止与继续追问", async ({ page }) => {
+  const calls: Intent[] = [];
+  await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
+  await page.addInitScript(() => {
+    let publish: (v: View) => void;
+    let view: View = {
+      revision: 1,
+      targetKey: "local",
+      connected: true,
+      projectId: "p",
+      projects: [{ id: "p", name: "工作区", path: "/repo" }],
+      sessionId: "s1",
+      session: { title: "真实编码", cwd: "/repo" },
+      detail: "ready",
+      pending: false,
+      turnActive: true,
+      stopTarget: { sessionId: "s1", turnId: "t1" },
+      strategy: {
+        harnessId: "codex",
+        model: "m1",
+        levels: [],
+        runtimeMode: "approval-required",
+        settled: false,
+      },
+      harnesses: [{ id: "codex", name: "Codex", models: [{ id: "m1", name: "Codex" }] }],
+      rows: [
+        { id: "u1", kind: "user", text: "修改 demo.ts 并运行测试", timestamp: 1000 },
+        {
+          id: "t1:tool:r1",
+          kind: "step",
+          toolCallId: "r1",
+          toolKind: "execute",
+          toolTitle: "cat src/demo.ts",
+          toolStatus: "completed",
+          status: "success",
+          text: "已完成 · cat src/demo.ts",
+          startedAtMs: 1100,
+          completedAtMs: 1300,
+          toolData: {
+            command: "cat src/demo.ts",
+            commandActions: [
+              { type: "read", command: "cat src/demo.ts", name: "demo.ts", path: "src/demo.ts" },
+            ],
+            output: "export const a = 1;\n",
+            exitCode: 0,
+          },
+        },
+        {
+          id: "t1:tool:c1",
+          kind: "step",
+          toolCallId: "c1",
+          toolKind: "execute",
+          toolTitle: "pnpm test",
+          toolStatus: "in_progress",
+          status: "running",
+          text: "执行中 · pnpm test",
+          startedAtMs: 1400,
+          toolData: {
+            command: "pnpm test",
+            cwd: "/repo",
+            output: "\u001b[32mRunning 2 tests...\u001b[0m\n",
+          },
+        },
+      ],
+    };
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen(fn: typeof publish) {
+          publish = fn;
+          window.addEventListener("m2-update", (e) => {
+            const patch = (e as CustomEvent).detail as Partial<View>;
+            view = { ...view, ...patch, revision: ++view.revision };
+            publish(view);
+          });
+          return () => {};
+        },
+        async local(intent: Intent) {
+          await (
+            window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
+          ).recordIntent(intent);
+          return view;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Live preview (zL 144px) shows active steps while ActivityGroup is running, and clicking tail/preview pins open
+  const peek = page.locator("[data-step-peek='true']");
+  await expect(peek).toBeVisible();
+  await expect(peek).toContainText("已读取");
+  await expect(peek).toContainText("demo.ts");
+  await expect(peek).toContainText("正在运行");
+  await expect(peek).toContainText("pnpm test");
+
+  // Click nested running shell row inside live preview -> pins group open AND expands shell card with ANSI-stripped live output!
+  await peek.getByRole("button", { name: /正在运行.*pnpm test/ }).click();
+  await expect(page.locator("[data-activity-group='true']")).toHaveAttribute("data-open", "true");
+  await expect(page.locator(".stepShellOutput")).toContainText("Running 2 tests...");
+
+  // 2. Pending permission approval card with capability-backed scopes & file diff preview
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "req-edit-1",
+              kind: "permission",
+              title: "应用文件更改",
+              message: "需要允许修改工作区文件 src/demo.ts",
+              decisions: ["accept", "acceptForSession", "acceptAlways", "decline"],
+              toolCall: {
+                toolCallId: "e1",
+                title: "Apply file changes",
+                kind: "edit",
+                toolData: {
+                  changes: [
+                    {
+                      path: "src/demo.ts",
+                      kind: "update",
+                      diff: "@@ -1,1 +1,2 @@\n export const a = 1;\n+export const b = 2;\n",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  const approvalCard = page.locator("[data-pending-approval='current']");
+  await expect(approvalCard).toBeVisible();
+  await expect(approvalCard).toContainText("src/demo.ts");
+  await expect(approvalCard.locator("[data-inline-diff='true']")).toContainText(
+    "export const b = 2;",
+  );
+  await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
+  await expect(approvalCard.getByRole("button", { name: "本会话允许" })).toBeVisible();
+  await expect(approvalCard.getByRole("button", { name: "始终允许" })).toBeVisible();
+  await approvalCard.getByRole("button", { name: "允许修改" }).click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({
+      kind: "answer",
+      sessionId: "s1",
+      turnId: "t1",
+      requestId: "req-edit-1",
+      decision: "accept",
+    });
+
+  // 3. Elicitation with options + freeform text, and offline disables actions
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "req-ask-1",
+              kind: "elicitation",
+              title: "选择日志级别",
+              choices: [],
+              questions: [
+                {
+                  id: "q1",
+                  question: "选择日志级别",
+                  options: [
+                    { label: "info", description: "标准输出" },
+                    { label: "debug", description: "详细调试" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  const askCard = page.locator("[data-pending-question='current']");
+  await expect(askCard).toBeVisible();
+  await askCard.getByRole("button", { name: /debug/ }).click();
+  await askCard.getByLabel("回答").fill("同时写入文件");
+  await askCard.getByRole("button", { name: "提交回答" }).click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({
+      kind: "answer",
+      requestId: "req-ask-1",
+      decision: "accept",
+      selectedOptionId: "debug",
+      text: "同时写入文件",
+    });
+
+  // Offline disables pending actions cleanly
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("m2-update", { detail: { connected: false } }));
+  });
+  await expect(askCard).toContainText("连接已断开");
+
+  // 4. Stop running task -> marks running tool aborted, preserves partial output, session remains open for follow-up!
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          connected: true,
+          requests: [],
+          turnActive: false,
+          stopTarget: undefined,
+          rows: [
+            { id: "u1", kind: "user", text: "修改 demo.ts 并运行测试", timestamp: 1000 },
+            {
+              id: "t1:tool:c1",
+              kind: "step",
+              toolCallId: "c1",
+              toolKind: "execute",
+              toolTitle: "pnpm test",
+              toolStatus: "aborted",
+              status: "failed",
+              text: "已取消 · pnpm test",
+              startedAtMs: 1400,
+              completedAtMs: 2000,
+              toolData: { command: "pnpm test", output: "Running 2 tests...\n" },
+            },
+            {
+              id: "ev-stop",
+              kind: "step",
+              eventKind: "turn_cancelled",
+              text: "本次执行已停止",
+              timestamp: 2000,
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  await expect(page.getByText("已主动停止生成，保留已输出内容")).toBeVisible();
+  await expect(page.locator("[data-step-status='aborted']")).toContainText("已中止");
+  const input = page.getByRole("textbox", { name: "消息" });
+  await expect(input).toBeEditable();
+  await input.fill("继续排查刚才失败的用例");
+  await input.press("Enter");
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ kind: "prompt", sessionId: "s1", prompt: "继续排查刚才失败的用例" });
 });

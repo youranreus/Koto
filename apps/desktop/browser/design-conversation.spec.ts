@@ -252,7 +252,7 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   await expect(page.locator("[data-work-group='true'][data-has-error='true']")).toContainText(
     "执行含失败步骤：pnpm test src/cache.test.ts",
   );
-  await button(page, "pnpm test src/cache.test.ts").click();
+  await page.getByRole("button", { name: /运行失败.*pnpm test src\/cache\.test\.ts/ }).click();
   await expect(page.locator("[data-step-detail='true']")).toContainText("Expected 3600 to be 1800");
   await page.reload();
   await page.locator(".session").nth(2).click();
@@ -278,11 +278,12 @@ test("助理连续气泡、跨日分隔、三点等待态转换与编码 WorkGro
   await workGroup.locator(".workGroupHeader").click();
   await expect(workGroup).toHaveAttribute("data-open", "true");
   await expect(workGroup).toContainText("思考了");
-  await expect(workGroup).toContainText("读取 2 个文件");
+  await expect(workGroup).toContainText("已探索");
+  await expect(workGroup).toContainText("2 个文件");
   await expect(workGroup).toContainText("已确认原刻度步长为 6 小时");
 
   // Expand an edit step inside the already-opened WorkGroup to verify inline diff card!
-  await workGroup.getByRole("button", { name: /已编辑.*src\/chart\.ts/ }).click();
+  await workGroup.getByRole("button", { name: /已编辑.*chart\.ts/ }).click();
   await expect(workGroup.locator("[data-inline-diff='true']")).toBeVisible();
   await workGroup.screenshot({ path: resolve(evidence, "浅色-WorkGroup展开与Diff.png") });
 

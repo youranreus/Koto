@@ -1,5 +1,5 @@
 import { Button, FileIcon, Icon, skillDisplayName } from "@koto/design";
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
   type AssistantWaitingVariant,
@@ -12,13 +12,19 @@ import {
   type ActivityTurnItem,
   aggregateFileChanges,
   buildTurnRows,
+  computeActivityGroupSummary,
+  computeTailStatus,
   computeWorkDurationMs,
   estimateChangeSummaryHeight,
+  type FileChangeEntry,
+  formatThinkingDuration,
   formatWorkDuration,
   type GroupedRow,
+  getToolVerbAndTarget,
   type InlineDiffLine,
+  parseThinkingHeader,
+  parseUnifiedDiffLines,
   resolveFoldOpen,
-  summarizeActivities,
   type TurnItem,
 } from "./conversation-engine.ts";
 import {
@@ -44,7 +50,13 @@ export interface CodingTurn {
   userReferences?: readonly string[] | undefined;
   items: TurnItem[];
   isGenerating: boolean;
+  isStopping?: boolean | undefined;
+  isReconnecting?: boolean | undefined;
   awaitingInput?: boolean;
+  unfoldOnComplete?: boolean | undefined;
+  pendingApprovalTitle?: string | undefined;
+  pendingQuestionTitle?: string | undefined;
+  diffFileChanges?: readonly FileChangeEntry[] | undefined;
   stoppedByUser?: boolean | undefined;
   errorKind?: "business" | "technical" | undefined;
   errorMessage?: string | undefined;
@@ -94,7 +106,7 @@ function inferLangFromPath(path?: string): string {
   return "plain";
 }
 
-function InlineDiffView({
+export function InlineDiffView({
   lines,
   path,
 }: {
@@ -453,6 +465,22 @@ export function AssistantTranscriptView({
   );
 }
 
+function DotGridLoader() {
+  return (
+    <span className="dotGridLoader" aria-hidden="true">
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+      <span className="dotGridCell" />
+    </span>
+  );
+}
+
 function ThinkingStepView({
   item,
   stepFoldKey,
@@ -466,48 +494,228 @@ function ThinkingStepView({
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
 }) {
-  const hasBody = Boolean(item.detail);
-  const open = foldOverrides[stepFoldKey] ?? hasBody;
-  const durationLabel =
-    item.completedAtMs && item.completedAtMs - item.startMs >= 500
-      ? formatWorkDuration(item.completedAtMs - item.startMs)
-      : "片刻";
+  const isRunning = item.status === "running";
+  const parsed = parseThinkingHeader(item.detail ?? "");
+  const hasRawText = Boolean(item.detail && item.detail.trim().length > 0);
+  const headerOnly = parsed.title.length > 0 && !parsed.hasBodyContent;
+  const useHeader = headerOnly || (Boolean(item.parseHeaders) && parsed.title.length > 0);
+  const expandable = isRunning ? hasRawText : !headerOnly && hasRawText;
+  const bodyText = isRunning ? (item.detail ?? "") : parsed.body;
+
+  // Grok Build CL: separate open states for streaming (default OPEN) vs completed (default CLOSED -> auto-collapse!)
+  const streamingFoldKey = `${stepFoldKey}:streaming`;
+  const open = isRunning
+    ? expandable && (foldOverrides[streamingFoldKey] ?? true)
+    : expandable && (foldOverrides[stepFoldKey] ?? false);
+
+  const durationMs =
+    item.completedAtMs !== undefined && item.completedAtMs > item.startMs
+      ? item.completedAtMs - item.startMs
+      : undefined;
+  const durationLabel = formatThinkingDuration(durationMs, useHeader);
 
   return (
     <div
       className="thinkingRow"
       data-thinking-step="true"
       data-open={open ? "true" : "false"}
+      data-status={item.status}
       style={{ fontSize: `${agentFontSize}px` }}
     >
       <button
         type="button"
         className="stepRowTrigger thinkingTrigger"
-        aria-expanded={hasBody ? open : undefined}
-        disabled={!hasBody}
-        onClick={() => hasBody && onToggleFold(stepFoldKey, !open)}
+        aria-expanded={expandable ? open : undefined}
+        disabled={!expandable}
+        onClick={() =>
+          expandable && onToggleFold(isRunning ? streamingFoldKey : stepFoldKey, !open)
+        }
       >
-        {item.status === "running" ? (
+        {isRunning ? (
           <span className="stepVerb shimmerText" role="status">
             思考中
           </span>
         ) : (
           <>
-            <span className="stepVerb">思考了</span>
-            <span className="stepMutedTarget">{durationLabel}</span>
+            <span className="stepVerb">{useHeader ? parsed.title : "思考了"}</span>
+            {durationLabel && <span className="stepMutedTarget">{durationLabel}</span>}
           </>
         )}
-        {hasBody && (
+        {expandable && (
           <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
-            <Icon name="chevron-down" size="xs" />
+            <Icon name="chevron-right" size="xs" />
           </span>
         )}
       </button>
-      {open && hasBody && (
+      {open && bodyText && (
         <div className="thinkingBody" data-thinking-body="true">
-          {item.detail}
+          {bodyText}
         </div>
       )}
+    </div>
+  );
+}
+
+function ShellDetailPanel({
+  item,
+  callbacks,
+}: {
+  item: ActivityTurnItem;
+  callbacks: RichContentCallbacks;
+}) {
+  const outputRef = useRef<HTMLPreElement>(null);
+  const pinnedRef = useRef(true);
+  const commandText = item.command || item.detail || item.label;
+  const outputText = item.output || item.errorMessage || "";
+  const isRunning = item.status === "running";
+
+  useEffect(() => {
+    void outputText;
+    const el = outputRef.current;
+    if (!el || !isRunning || !pinnedRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [outputText, isRunning]);
+
+  return (
+    <div className="stepShellCard" data-step-detail="true">
+      <div className="stepShellHeader">
+        <div className="stepShellCommand">
+          <span className="stepShellPrompt" aria-hidden="true">
+            $
+          </span>
+          <code>{commandText}</code>
+        </div>
+        <div className="stepShellMeta">
+          {item.exitCode !== undefined && item.exitCode !== 0 && (
+            <span className="stepExitBadge">退出码 {item.exitCode}</span>
+          )}
+          <TimedCopyIconButton
+            label="复制命令"
+            className="richIconBtn"
+            onCopy={() =>
+              writeClipboardText(
+                outputText ? `$ ${commandText}\n${outputText}` : commandText,
+                "text",
+                callbacks.onCopyRecord,
+              )
+            }
+          />
+        </div>
+      </div>
+      {item.cwd && <div className="stepShellCwd">{item.cwd}</div>}
+      {outputText && (
+        <pre
+          ref={outputRef}
+          className="stepShellOutput koto-scroll-area"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+          }}
+        >
+          {outputText}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+function McpDetailPanel({
+  item,
+  callbacks,
+}: {
+  item: ActivityTurnItem;
+  callbacks: RichContentCallbacks;
+}) {
+  const hasOutput = Boolean(item.rawOutputText || item.errorMessage);
+  const [showInput, setShowInput] = useState(!hasOutput);
+
+  return (
+    <div className="stepMcpCard" data-step-detail="true">
+      <div className="stepMcpBar">
+        <span className="stepMcpMeta">
+          {item.mcpServer ? `${item.mcpServer} · ` : ""}
+          {item.mcpTool ?? item.label}
+        </span>
+        <div className="stepMcpActions">
+          {item.rawInputText && (
+            <button type="button" className="stepMcpToggle" onClick={() => setShowInput((v) => !v)}>
+              {showInput ? "隐藏参数" : "查看参数"}
+            </button>
+          )}
+          {item.rawOutputText && (
+            <TimedCopyIconButton
+              label="复制输出"
+              className="richIconBtn"
+              onCopy={() =>
+                writeClipboardText(item.rawOutputText ?? "", "text", callbacks.onCopyRecord)
+              }
+            />
+          )}
+        </div>
+      </div>
+      {showInput && item.rawInputText && (
+        <pre className="stepMcpPre koto-scroll-area">{item.rawInputText}</pre>
+      )}
+      {item.errorMessage && <div className="stepErrorNote">{item.errorMessage}</div>}
+      {item.rawOutputText && (
+        <pre className="stepMcpPre koto-scroll-area">{item.rawOutputText}</pre>
+      )}
+      {!item.rawInputText && !item.rawOutputText && !item.errorMessage && item.detail && (
+        <pre className="stepMcpPre koto-scroll-area">{item.detail}</pre>
+      )}
+    </div>
+  );
+}
+
+function EditDetailPanel({
+  item,
+  callbacks,
+}: {
+  item: ActivityTurnItem;
+  callbacks: RichContentCallbacks;
+}) {
+  if (item.fileChanges && item.fileChanges.length > 1) {
+    return (
+      <div className="stepMultiEdit" data-step-detail="true">
+        {item.fileChanges.map((fc) => {
+          const parsed = fc.diff ? parseUnifiedDiffLines(fc.diff) : undefined;
+          return (
+            <div key={fc.path} className="stepMultiEditItem">
+              <button
+                type="button"
+                className="stepMultiEditFile"
+                onClick={() => callbacks.onOpenFile?.({ path: fc.path, line: 1, label: fc.path })}
+              >
+                <FileIcon path={fc.path} />
+                <span className="stepMultiEditPath">{fc.path}</span>
+                {(fc.added > 0 || fc.removed > 0) && (
+                  <span className="stepDiffCounts">
+                    {fc.added > 0 && <span className="statAdd">+{fc.added}</span>}
+                    {fc.removed > 0 && <span className="statDel">-{fc.removed}</span>}
+                  </span>
+                )}
+              </button>
+              {parsed && parsed.lines.length > 0 && (
+                <InlineDiffView lines={parsed.lines} path={fc.path} />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  const diffLines =
+    item.diffLines && item.diffLines.length > 0
+      ? item.diffLines
+      : item.diffText
+        ? parseUnifiedDiffLines(item.diffText).lines
+        : undefined;
+  if (diffLines && diffLines.length > 0) {
+    return <InlineDiffView lines={diffLines} path={item.path} />;
+  }
+  return (
+    <div className="stepDetail koto-scroll-area" data-step-detail="true">
+      {item.errorMessage ?? item.detail ?? item.path}
     </div>
   );
 }
@@ -517,13 +725,17 @@ function ActivityStepRow({
   stepFoldKey,
   foldOverrides,
   onToggleFold,
+  onNestedExpand,
   agentFontSize,
+  callbacks,
 }: {
   item: ActivityTurnItem;
   stepFoldKey: string;
   foldOverrides: Record<string, boolean>;
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
+  onNestedExpand?: ((stepFoldKey: string) => void) | undefined;
   agentFontSize: number;
+  callbacks: RichContentCallbacks;
 }) {
   if (item.kind === "thinking") {
     return (
@@ -537,62 +749,50 @@ function ActivityStepRow({
     );
   }
 
-  const open = foldOverrides[stepFoldKey] ?? false;
   const isRunning = item.status === "running";
   const isError = item.status === "error";
   const isAborted = item.status === "aborted";
+  const isSkipped = item.status === "skipped";
   const isPendingApproval = item.kind === "approval" && item.status === "pending";
-  const hasDiff = Boolean(item.diffLines && item.diffLines.length > 0);
-  const hasDetail = Boolean(hasDiff || item.detail || item.approvalDetail);
+  const isTask = item.kind === "task" || item.kind === "agent";
 
-  // Concise Grok Build phrasing: "已读取 src/chart.ts", "已编辑 src/chart.ts +24 -8"
-  const renderLabelContent = () => {
-    if (isPendingApproval) {
-      return <span>待确认：{item.approvalTitle ?? item.label}</span>;
+  const hasDiff = Boolean(
+    (item.diffLines && item.diffLines.length > 0) ||
+      item.diffText ||
+      (item.fileChanges && item.fileChanges.length > 0),
+  );
+  const hasShell = item.kind === "command" && Boolean(item.command || item.output || item.detail);
+  const hasMcp =
+    item.kind === "mcp" &&
+    Boolean(item.rawInputText || item.rawOutputText || item.errorMessage || item.detail);
+  const hasDetail = Boolean(
+    hasDiff ||
+      hasShell ||
+      hasMcp ||
+      item.output ||
+      item.errorMessage ||
+      item.detail ||
+      item.approvalDetail,
+  );
+
+  // Preserve failed step detail when errored (user can still collapse)
+  const open = foldOverrides[stepFoldKey] ?? false;
+  const { verb, target, secondary } = getToolVerbAndTarget(item);
+
+  const handleToggle = () => {
+    if (!hasDetail) return;
+    if (onNestedExpand) {
+      onNestedExpand(stepFoldKey);
+      return;
     }
-    if (item.kind === "read" && item.path) {
-      return (
-        <>
-          <span className="stepVerb">{isRunning ? "正在读取" : "已读取"}</span>
-          <span className="stepMutedTarget">{item.path}</span>
-        </>
-      );
-    }
-    if ((item.kind === "edit" || item.kind === "delete") && item.path) {
-      const verb =
-        item.kind === "delete"
-          ? isRunning
-            ? "正在删除"
-            : "已删除"
-          : isRunning
-            ? "正在编辑"
-            : "已编辑";
-      return (
-        <>
-          <span className="stepVerb">{verb}</span>
-          <span className="stepMutedTarget">{item.path}</span>
-          {(item.added || item.removed) && (
-            <span className="stepDiffCounts">
-              {item.added ? <span className="statAdd">+{item.added}</span> : null}
-              {item.removed ? <span className="statDel">-{item.removed}</span> : null}
-            </span>
-          )}
-        </>
-      );
-    }
-    return (
-      <>
-        <span className="stepVerb">{item.label}</span>
-        {item.path && <span className="stepMutedTarget">{item.path}</span>}
-      </>
-    );
+    onToggleFold(stepFoldKey, !open);
   };
 
   return (
     <div
-      className={`stepRow ${isPendingApproval ? "dimmed" : ""} ${isError ? "error" : ""} ${
-        isAborted ? "aborted" : ""
-      }`}
+      className={`stepRow ${isPendingApproval || isSkipped ? "dimmed" : ""} ${
+        isError ? "error" : ""
+      } ${isAborted ? "aborted" : ""}`}
       data-step-status={item.status}
       data-step-kind={item.kind}
       style={{ fontSize: `${agentFontSize}px` }}
@@ -602,33 +802,62 @@ function ActivityStepRow({
         className="stepRowTrigger"
         aria-expanded={hasDetail ? open : undefined}
         disabled={!hasDetail}
-        onClick={() => hasDetail && onToggleFold(stepFoldKey, !open)}
+        onClick={handleToggle}
       >
+        {isTask && isRunning && <DotGridLoader />}
         {isError && <Icon name="circle-x" size="xs" />}
         {isAborted && <Icon name="circle-stop" size="xs" />}
         {isPendingApproval && <Icon name="shield-alert" size="xs" />}
-        {isRunning && <span role="status" aria-label="执行中" className="toolProgress" />}
         <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
-          {renderLabelContent()}
+          <span className="stepVerb">{verb}</span>
+          {target && (
+            <span className="stepMutedTarget" title={item.path || target}>
+              {target}
+            </span>
+          )}
+          {secondary && <span className="stepSecondaryTag">{secondary}</span>}
+          {isRunning && item.progressMessage && (
+            <span className="stepProgressNote">{item.progressMessage}</span>
+          )}
+          {!isRunning &&
+            (item.kind === "edit" || item.kind === "delete") &&
+            ((item.added ?? 0) > 0 || (item.removed ?? 0) > 0) && (
+              <span className="stepDiffCounts">
+                {item.added ? <span className="statAdd">+{item.added}</span> : null}
+                {item.removed ? <span className="statDel">-{item.removed}</span> : null}
+              </span>
+            )}
+          {!isRunning &&
+            item.kind === "command" &&
+            item.exitCode !== undefined &&
+            item.exitCode !== 0 && <span className="stepExitInline">退出码 {item.exitCode}</span>}
         </span>
         {hasDetail && (
           <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
-            <Icon name="chevron-down" size="xs" />
+            <Icon name="chevron-right" size="xs" />
           </span>
         )}
       </button>
+
       {open &&
         hasDetail &&
-        (hasDiff && item.diffLines ? (
-          <InlineDiffView lines={item.diffLines} path={item.path} />
+        (hasShell ? (
+          <ShellDetailPanel item={item} callbacks={callbacks} />
+        ) : item.kind === "edit" || item.kind === "delete" ? (
+          <EditDetailPanel item={item} callbacks={callbacks} />
+        ) : hasMcp ? (
+          <McpDetailPanel item={item} callbacks={callbacks} />
         ) : (
           <div className="stepDetail koto-scroll-area" data-step-detail="true">
-            {item.detail ?? item.approvalDetail ?? item.path}
+            {item.errorMessage && <div className="stepErrorNote">{item.errorMessage}</div>}
+            {item.output ?? item.detail ?? item.approvalDetail ?? item.path}
           </div>
         ))}
     </div>
   );
 }
+
+const STEP_PEEK_MAX_HEIGHT = 144;
 
 function ActivityGroupView({
   row,
@@ -638,6 +867,8 @@ function ActivityGroupView({
   foldOverrides,
   onToggleFold,
   agentFontSize,
+  callbacks,
+  trailingPlanningLabel,
 }: {
   row: Extract<GroupedRow, { type: "activityGroup" }>;
   sessionId: string;
@@ -646,9 +877,53 @@ function ActivityGroupView({
   foldOverrides: Record<string, boolean>;
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
+  callbacks: RichContentCallbacks;
+  trailingPlanningLabel?: string | undefined;
 }) {
+  const peekRef = useRef<HTMLElement>(null);
+  const [peekOverflow, setPeekOverflow] = useState(false);
+
+  const isSingleThinking =
+    row.channel === "thinking" && row.items.length === 1 && Boolean(row.items[0]);
+  const sourceIds = row.items.map((item) => item.id);
+  const sourceOverrides = sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
+  const summary = computeActivityGroupSummary(row.items);
+  const isRunning = row.items.some(
+    (item) => item.status === "running" || item.status === "pending",
+  );
+  const isOpen = resolveFoldOpen({
+    overrides: sourceOverrides,
+    groupOverride: foldOverrides[foldKey],
+    defaultOpen: summary.hasError,
+  });
+
+  // Grok Build zL: show 144px auto-scrolling live preview while loading & not user-pinned open
+  const showLoadingPreview = !isSingleThinking && isRunning && !isOpen;
+  const scrollTrigger = row.items.reduce(
+    (acc, it) => acc + 1 + (it.output?.length ?? 0) + (it.detail?.length ?? 0),
+    trailingPlanningLabel ? 1 : 0,
+  );
+
+  useEffect(() => {
+    void scrollTrigger;
+    const el = peekRef.current;
+    if (!el || !showLoadingPreview) {
+      setPeekOverflow(false);
+      return;
+    }
+    const sync = () => {
+      setPeekOverflow(el.scrollHeight > STEP_PEEK_MAX_HEIGHT);
+      el.scrollTop = el.scrollHeight;
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showLoadingPreview, scrollTrigger]);
+
   // Single thinking item renders directly in Grok Build's flush-left thinking style
-  if (row.channel === "thinking" && row.items.length === 1 && row.items[0]) {
+  if (isSingleThinking && row.items[0]) {
     return (
       <ThinkingStepView
         item={row.items[0]}
@@ -660,55 +935,88 @@ function ActivityGroupView({
     );
   }
 
-  const sourceIds = row.items.map((item) => item.id);
-  const sourceOverrides = sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
-  const hasError = row.items.some((item) => item.status === "error");
-  const isOpen = resolveFoldOpen({
-    overrides: sourceOverrides,
-    groupOverride: foldOverrides[foldKey],
-    defaultOpen: hasError,
-  });
-  const isRunning = row.items.some((item) => item.status === "running");
-  const summary = summarizeActivities(row.items);
+  const handleNestedExpand = (nestedStepKey: string) => {
+    onToggleFold(foldKey, true, sourceIds);
+    onToggleFold(nestedStepKey, true);
+  };
 
   return (
     <div
       className="activityGroup"
       data-activity-group="true"
       data-open={isOpen ? "true" : "false"}
+      data-loading={isRunning ? "true" : "false"}
       style={{ fontSize: `${agentFontSize}px` }}
     >
       <button
         type="button"
         className="activityGroupHeader"
-        aria-expanded={isOpen}
+        aria-expanded={summary.expandable || isRunning ? isOpen : undefined}
+        disabled={!summary.expandable && !isRunning}
         onClick={() => onToggleFold(foldKey, !isOpen, sourceIds)}
       >
-        {hasError && <Icon name="circle-alert" size="xs" />}
-        {isRunning && !isOpen && (
-          <span role="status" aria-label="执行中" className="toolProgress" />
+        {summary.hasError && !isRunning && <Icon name="circle-alert" size="xs" />}
+        <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
+          <span className="stepVerb">
+            {isRunning ? summary.loadingAction : summary.completedAction}
+          </span>
+          {!isRunning && summary.completedDetails && (
+            <span className="stepMutedTarget">{summary.completedDetails}</span>
+          )}
+          {!isRunning && summary.completedFileChangeStats && (
+            <span className="stepDiffCounts">
+              {summary.completedFileChangeStats.additions > 0 && (
+                <span className="statAdd">+{summary.completedFileChangeStats.additions}</span>
+              )}
+              {summary.completedFileChangeStats.deletions > 0 && (
+                <span className="statDel">-{summary.completedFileChangeStats.deletions}</span>
+              )}
+            </span>
+          )}
+        </span>
+        {(summary.expandable || isRunning) && (
+          <span className={`stepChevron ${isOpen ? "open" : ""}`} aria-hidden="true">
+            <Icon name="chevron-right" size="xs" />
+          </span>
         )}
-        <span className={isRunning ? "shimmerText" : ""}>
-          {isRunning ? `正在执行 · ${summary}` : summary}
-        </span>
-        <span className={`stepChevron ${isOpen ? "open" : ""}`} aria-hidden="true">
-          <Icon name="chevron-down" size="xs" />
-        </span>
       </button>
 
-      {row.activeTail && isRunning && !isOpen && (
-        <div className="stepPeek koto-scroll-area" data-step-peek="true">
-          {row.items
-            .filter((item) => item.status === "running")
-            .map((item) => (
-              <div key={item.id} className="stepPeekLine">
-                <span className={item.status === "running" ? "shimmerText" : ""}>
-                  {item.label}
-                  {item.path && ` ${item.path}`}
-                </span>
-              </div>
-            ))}
-        </div>
+      {showLoadingPreview && (
+        <section
+          ref={peekRef}
+          aria-label="执行中步骤实时预览"
+          className={`stepPeek koto-scroll-area ${peekOverflow ? "hasOverflow" : ""}`}
+          data-step-peek="true"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            onToggleFold(foldKey, true, sourceIds);
+          }}
+          onKeyDown={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onToggleFold(foldKey, true, sourceIds);
+            }
+          }}
+        >
+          {row.items.map((item) => (
+            <ActivityStepRow
+              key={item.id}
+              item={item}
+              stepFoldKey={`${sessionId}::${turnId}::step:${item.id}`}
+              foldOverrides={foldOverrides}
+              onToggleFold={onToggleFold}
+              onNestedExpand={handleNestedExpand}
+              agentFontSize={agentFontSize}
+              callbacks={callbacks}
+            />
+          ))}
+          {trailingPlanningLabel && (
+            <div className="tailStatusRow shimmerText" role="status" data-tail-status="in-group">
+              {trailingPlanningLabel}
+            </div>
+          )}
+        </section>
       )}
 
       {isOpen && (
@@ -721,8 +1029,14 @@ function ActivityGroupView({
               foldOverrides={foldOverrides}
               onToggleFold={onToggleFold}
               agentFontSize={agentFontSize}
+              callbacks={callbacks}
             />
           ))}
+          {trailingPlanningLabel && (
+            <div className="tailStatusRow shimmerText" role="status" data-tail-status="in-group">
+              {trailingPlanningLabel}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -737,6 +1051,7 @@ function renderGroupedRow(
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void,
   agentFontSize: number,
   callbacks: RichContentCallbacks,
+  planningInGroup?: { groupKey: string; label: string } | undefined,
 ) {
   if (row.type === "markdown") {
     return (
@@ -754,6 +1069,7 @@ function renderGroupedRow(
         foldOverrides={foldOverrides}
         onToggleFold={onToggleFold}
         agentFontSize={agentFontSize}
+        callbacks={callbacks}
       />
     );
   }
@@ -768,6 +1084,10 @@ function renderGroupedRow(
       foldOverrides={foldOverrides}
       onToggleFold={onToggleFold}
       agentFontSize={agentFontSize}
+      callbacks={callbacks}
+      trailingPlanningLabel={
+        planningInGroup?.groupKey === row.id ? planningInGroup.label : undefined
+      }
     />
   );
 }
@@ -797,21 +1117,41 @@ export function CodingTurnView({
 }) {
   const [showAllChanges, setShowAllChanges] = useState(false);
 
-  const tail = turn.items.at(-1);
-  const showThinking =
-    turn.isGenerating &&
-    !turn.awaitingInput &&
-    !turn.stoppedByUser &&
-    !turn.errorKind &&
-    !(tail?.kind === "markdown" && tail.streaming && tail.text) &&
-    !turn.items.some(
-      (item) =>
-        item.kind !== "markdown" && (item.status === "pending" || item.status === "running"),
-    );
   const rows = buildTurnRows(turn.items, {
     isGenerating: turn.isGenerating,
     showPublicProseAlways,
   });
+
+  // Compute which top-level ActivityGroups are currently expanded (for Grok Build Pit & IY rules)
+  const expandedGroupKeys = new Set<string>();
+  for (const row of rows) {
+    if (row.type === "activityGroup") {
+      const foldKey = `${sessionId}::${turn.id}::${row.id}`;
+      const sourceOverrides = row.items.map((item) => foldOverrides[`src:${item.id}`]);
+      const hasErr = row.items.some((item) => item.status === "error");
+      const open = resolveFoldOpen({
+        overrides: sourceOverrides,
+        groupOverride: foldOverrides[foldKey],
+        defaultOpen: hasErr,
+      });
+      if (open) expandedGroupKeys.add(row.id);
+    }
+  }
+
+  const tailStatus = computeTailStatus({
+    isGenerating: turn.isGenerating && !turn.stoppedByUser && !turn.errorKind,
+    isStopping: turn.isStopping,
+    isReconnecting: turn.isReconnecting,
+    rows,
+    pendingApprovalTitle: turn.pendingApprovalTitle,
+    pendingQuestionTitle: turn.pendingQuestionTitle,
+    expandedGroupKeys,
+  });
+
+  const planningInGroup =
+    tailStatus?.placement === "in-group" && tailStatus.targetGroupKey
+      ? { groupKey: tailStatus.targetGroupKey, label: tailStatus.label }
+      : undefined;
 
   // Collect trailing contiguous assistant markdown for the turn copy button (Appendix B §五)
   const finalProseChunks: string[] = [];
@@ -827,7 +1167,13 @@ export function CodingTurnView({
   const finalCopyText = finalProseChunks.join("\n\n");
   const workDurationMs = computeWorkDurationMs(turn.items);
   const workDurationLabel = formatWorkDuration(workDurationMs);
-  const fileChanges = !turn.isGenerating ? aggregateFileChanges(turn.items) : [];
+  const aggregatedChanges = !turn.isGenerating ? aggregateFileChanges(turn.items) : [];
+  const fileChanges =
+    aggregatedChanges.length > 0
+      ? aggregatedChanges
+      : !turn.isGenerating && turn.diffFileChanges
+        ? [...turn.diffFileChanges]
+        : [];
   const visibleChanges = showAllChanges ? fileChanges : fileChanges.slice(0, 5);
   const turnEndMs = turn.completedAtMs ?? turn.userTimestampMs;
 
@@ -853,10 +1199,12 @@ export function CodingTurnView({
           if (row.type === "workGroup") {
             const wgKey = `${sessionId}::${turn.id}::${row.id}`;
             const sourceOverrides = row.sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
+            // Grok Build #w unfoldLatestTurn: latest live-watched turn stays open on completion;
+            // historical/reloaded turns default closed (unless hasError).
             const wgOpen = resolveFoldOpen({
               overrides: sourceOverrides,
               groupOverride: foldOverrides[wgKey],
-              defaultOpen: Boolean(row.hasError),
+              defaultOpen: Boolean(row.hasError || turn.unfoldOnComplete),
             });
             const label = formatWorkDuration(row.durationMs);
             return (
@@ -881,7 +1229,7 @@ export function CodingTurnView({
                       : `已工作${label ? ` 用时 ${label}` : ""}`}
                   </span>
                   <span className={`stepChevron ${wgOpen ? "open" : ""}`} aria-hidden="true">
-                    <Icon name="chevron-down" size="xs" />
+                    <Icon name="chevron-right" size="xs" />
                   </span>
                 </button>
                 {wgOpen && (
@@ -910,18 +1258,41 @@ export function CodingTurnView({
             onToggleFold,
             agentFontSize,
             callbacks,
+            planningInGroup,
           );
         })}
 
-        {showThinking && (
-          <div
-            className="thinkingRow stepVerb shimmerText"
-            role="status"
-            style={{ fontSize: agentFontSize }}
-          >
-            思考中
-          </div>
-        )}
+        {tailStatus &&
+          tailStatus.placement === "tail" &&
+          (tailStatus.activatesGroupKey ? (
+            <button
+              type="button"
+              className="tailStatusRow tailStatusInteractive"
+              data-tail-status={tailStatus.priority}
+              style={{ fontSize: `${agentFontSize}px` }}
+              onClick={() => {
+                const targetId = tailStatus.activatesGroupKey;
+                const matched = rows.find((r) => r.type === "activityGroup" && r.id === targetId);
+                const sids =
+                  matched?.type === "activityGroup" ? matched.items.map((it) => it.id) : undefined;
+                if (targetId) onToggleFold(`${sessionId}::${turn.id}::${targetId}`, true, sids);
+              }}
+            >
+              <span role="status" className="shimmerText">
+                {tailStatus.label}
+              </span>
+            </button>
+          ) : (
+            <div
+              className="tailStatusRow"
+              data-tail-status={tailStatus.priority}
+              role="status"
+              style={{ fontSize: `${agentFontSize}px` }}
+            >
+              <span className="shimmerText">{tailStatus.label}</span>
+            </div>
+          ))}
+
         {turn.stoppedByUser && (
           <div className="turnStatusTag stopped" role="status">
             <Icon name="circle-stop" size="xs" />
