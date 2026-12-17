@@ -10,7 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ResizeSash } from "./resize-sash.tsx";
 import { SyntaxHighlightedLine } from "./rich-content.tsx";
-import type { DiffLineEntry, MockDiffFile } from "./workbench-mock-data.ts";
+import type { DiffLineEntry, MockCommit, MockDiffFile } from "./workbench-mock-data.ts";
 import {
   basename,
   computeDiffLayout,
@@ -32,6 +32,8 @@ export interface WorkbenchDiffProps {
   treeWidth: number;
   branch: string;
   baseBranch: string;
+  availableBaseBranches: readonly string[];
+  commits: readonly MockCommit[];
   onToggleTree: () => void;
   onResizeTree: (width: number) => void;
   onUpdateTab: (patch: Partial<DiffWorkbenchTab>) => void;
@@ -44,10 +46,12 @@ export interface WorkbenchDiffProps {
 }
 
 const SCOPE_LABELS: Record<DiffScope, string> = {
+  lastTurn: "智能体的上一轮",
   uncommitted: "未提交",
-  unstaged: "未暂存",
   staged: "已暂存",
-  branch: "分支比较",
+  unstaged: "未暂存",
+  all: "所有更改",
+  branch: "所有提交",
 };
 
 const LAYOUT_LABELS: Record<DiffLayoutMode, string> = {
@@ -158,6 +162,8 @@ export function WorkbenchDiff({
   treeWidth,
   branch,
   baseBranch,
+  availableBaseBranches,
+  commits,
   onToggleTree,
   onResizeTree,
   onUpdateTab,
@@ -179,8 +185,25 @@ export function WorkbenchDiff({
 
   const layout = computeDiffLayout(workbenchWidth, treeWidth, treeOpen, tab.layoutMode);
   const isReadOnly = tab.scope === "branch";
+  const selectedCommit = useMemo(
+    () => (tab.selectedCommitId ? commits.find((c) => c.id === tab.selectedCommitId) : undefined),
+    [commits, tab.selectedCommitId],
+  );
+  const activeBase = tab.branchBase || baseBranch;
 
-  const scopedFiles = useMemo(() => filterDiffsByScope(diffs, tab.scope), [diffs, tab.scope]);
+  const scopedFiles = useMemo(
+    () => filterDiffsByScope(diffs, tab.scope, selectedCommit?.files),
+    [diffs, tab.scope, selectedCommit?.files],
+  );
+  const allDiffsTotals = useMemo(() => {
+    const active = diffs.filter((f) => !f.discarded);
+    return {
+      added: active.reduce((s, f) => s + f.added, 0),
+      removed: active.reduce((s, f) => s + f.removed, 0),
+    };
+  }, [diffs]);
+  const triggerLabel =
+    tab.scope === "branch" && selectedCommit ? selectedCommit.title : SCOPE_LABELS[tab.scope];
   const visibleFiles = useMemo(() => {
     const q = tab.searchQuery.trim().toLowerCase();
     return scopedFiles.filter((file) => {
@@ -320,17 +343,27 @@ export function WorkbenchDiff({
       {/* 44px Grok Build Clean Diff Toolbar: [± 未提交 +15 -4 ⌄] [main ⌄]  ...  [...] [>|] */}
       <div className="wbToolbar wbDiffToolbar" role="toolbar" aria-label="变更审阅工具栏">
         <div className="wbToolbarGroup">
+          {/* Left Dropdown: Grok Build 对比来源 (智能体的上一轮 / 未提交 / 已暂存 / 未暂存 / 所有更改 / 提交 >) */}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
                 size="sm"
                 variant="ghost"
                 className="wbDiffScopeBtn"
-                aria-label="比较范围"
+                aria-label="对比来源"
                 data-diff-scope-trigger="true"
               >
-                <Icon name="diff" size="sm" />
-                <span>{SCOPE_LABELS[tab.scope]}</span>
+                <Icon
+                  name={
+                    tab.scope === "lastTurn"
+                      ? "history"
+                      : tab.scope === "branch"
+                        ? "git-branch"
+                        : "diff"
+                  }
+                  size="sm"
+                />
+                <span className="wbDiffScopeLabel">{triggerLabel}</span>
                 <span className="wbDiffToolbarStats">
                   <span className="isAdd">+{totalAdded}</span>
                   {totalRemoved > 0 && <span className="isDel">-{totalRemoved}</span>}
@@ -338,35 +371,134 @@ export function WorkbenchDiff({
                 <Icon name="chevron-down" size="xs" />
               </Button>
             </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="start">
-              {(["uncommitted", "unstaged", "staged", "branch"] as const).map((scope) => (
+            <DropdownMenu.Content align="start" className="wbDiffScopeMenu">
+              {(["lastTurn", "uncommitted", "staged", "unstaged", "all"] as const).map((scope) => (
                 <DropdownMenu.Item
                   key={scope}
+                  className="wbScopeMenuItem"
                   onSelect={() => {
                     setSelection(null);
-                    onUpdateTab({ scope });
+                    onUpdateTab({ scope, selectedCommitId: null });
                   }}
                 >
                   <Icon
                     name={
-                      tab.scope === scope ? "check" : scope === "branch" ? "git-branch" : "diff"
+                      scope === "lastTurn"
+                        ? "history"
+                        : scope === "staged"
+                          ? "circle-plus"
+                          : scope === "unstaged"
+                            ? "circle-minus"
+                            : "diff"
                     }
                     size="sm"
                   />
-                  <span>
-                    {SCOPE_LABELS[scope]}
-                    {scope === "branch" ? "（只读）" : ""}
-                  </span>
+                  <span>{SCOPE_LABELS[scope]}</span>
+                  {scope === "all" && (
+                    <span className="wbScopeMenuStats">
+                      <span className="isAdd">+{allDiffsTotals.added}</span>
+                      <span className="isDel">-{allDiffsTotals.removed}</span>
+                    </span>
+                  )}
+                  {tab.scope === scope && (
+                    <span className="wbScopeMenuCheck">
+                      <Icon name="check" size="xs" />
+                    </span>
+                  )}
                 </DropdownMenu.Item>
               ))}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Sub>
+                <DropdownMenu.SubTrigger
+                  className="wbScopeMenuItem"
+                  data-diff-commits-trigger="true"
+                >
+                  <Icon name="git-branch" size="sm" />
+                  <span>提交</span>
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.SubContent className="wbCommitSubMenu">
+                  <DropdownMenu.Item
+                    className="wbCommitRow"
+                    onSelect={() => {
+                      setSelection(null);
+                      onUpdateTab({ scope: "branch", selectedCommitId: null });
+                    }}
+                  >
+                    <span className="wbCommitTitle">所有提交</span>
+                    <span className="wbScopeMenuStats">
+                      <span className="isAdd">+{allDiffsTotals.added}</span>
+                      <span className="isDel">-{allDiffsTotals.removed}</span>
+                    </span>
+                    <span
+                      className={`wbCommitCheck ${tab.scope === "branch" && !tab.selectedCommitId ? "isChecked" : ""}`}
+                    >
+                      {tab.scope === "branch" && !tab.selectedCommitId && (
+                        <Icon name="check" size="xs" />
+                      )}
+                    </span>
+                  </DropdownMenu.Item>
+                  {commits.map((commit) => {
+                    const isPicked = tab.scope === "branch" && tab.selectedCommitId === commit.id;
+                    return (
+                      <DropdownMenu.Item
+                        key={commit.id}
+                        className="wbCommitRow"
+                        title={`${commit.title}\n${commit.sha}`}
+                        onSelect={() => {
+                          setSelection(null);
+                          onUpdateTab({ scope: "branch", selectedCommitId: commit.id });
+                        }}
+                      >
+                        <span className="wbCommitTitle">{commit.title}</span>
+                        <span className="wbScopeMenuStats">
+                          <span className="isAdd">+{commit.added}</span>
+                          {commit.removed > 0 && <span className="isDel">-{commit.removed}</span>}
+                        </span>
+                        <span className={`wbCommitCheck ${isPicked ? "isChecked" : ""}`}>
+                          {isPicked && <Icon name="check" size="xs" />}
+                        </span>
+                      </DropdownMenu.Item>
+                    );
+                  })}
+                </DropdownMenu.SubContent>
+              </DropdownMenu.Sub>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
 
+          {/* Right Dropdown: Grok Build 基准分支选择 (selectable!) */}
           {layout.showBaselineAndJump && (
-            <span className="wbDiffBranchLabel" data-diff-baseline="true">
-              <span>{tab.scope === "branch" ? `${baseBranch} → ${branch}` : baseBranch}</span>
-              <Icon name="chevron-down" size="xs" />
-            </span>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="wbDiffBranchBtn"
+                  aria-label="选择基准分支"
+                  data-diff-baseline="true"
+                >
+                  <span>{activeBase}</span>
+                  <Icon name="chevron-down" size="xs" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="start" className="wbDiffBranchMenu">
+                <DropdownMenu.Label>基准分支</DropdownMenu.Label>
+                {availableBaseBranches.map((candidate) => (
+                  <DropdownMenu.Item
+                    key={candidate}
+                    className="wbScopeMenuItem"
+                    onSelect={() => onUpdateTab({ branchBase: candidate })}
+                  >
+                    <span>{candidate}</span>
+                    {candidate === baseBranch && <span className="wbBranchDefaultTag">默认</span>}
+                    {activeBase === candidate && (
+                      <span className="wbScopeMenuCheck">
+                        <Icon name="check" size="xs" />
+                      </span>
+                    )}
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
           )}
         </div>
 
@@ -441,7 +573,9 @@ export function WorkbenchDiff({
             <div className="wbDiffReadOnlyBanner">
               <Icon name="git-branch" size="xs" />
               <span>
-                只读分支比较（{baseBranch} → {branch}）：仅支持阅读与引用追问
+                {selectedCommit
+                  ? `只读提交审阅（${selectedCommit.sha.slice(0, 7)} · ${selectedCommit.title}）：仅支持阅读与引用追问`
+                  : `只读提交比较（${activeBase} → ${branch}）：仅支持阅读与引用追问`}
               </span>
             </div>
           )}
@@ -496,14 +630,14 @@ export function WorkbenchDiff({
                       <header className="wbDiffFileHeader" data-diff-file-header="true">
                         <button
                           type="button"
-                          className="wbDiffHeaderToggle"
+                          className="wbDiffCollapseBtn"
+                          aria-label={`${collapsed ? "展开" : "折叠"} ${file.path}`}
                           aria-expanded={!collapsed}
                           onClick={() =>
                             onUpdateTab({
                               collapsedFiles: { ...tab.collapsedFiles, [file.path]: !collapsed },
                             })
                           }
-                          onDoubleClick={() => onOpenFile(file.path)}
                         >
                           <span className="wbDiffFileIconSlot">
                             <span className="wbDiffFileIcon">
@@ -513,6 +647,15 @@ export function WorkbenchDiff({
                               <Icon name={collapsed ? "chevron-right" : "chevron-down"} size="xs" />
                             </span>
                           </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="wbDiffFilePathBtn"
+                          title={`打开文件 ${file.path}`}
+                          data-diff-open-file={file.path}
+                          onClick={() => onOpenFile(file.path)}
+                        >
                           <span className="wbDiffFilePath">{file.path}</span>
                         </button>
 
@@ -608,8 +751,6 @@ export function WorkbenchDiff({
                                 <span>展开上方 {hunk.hiddenAboveCount} 行未改动代码</span>
                               </button>
                             )}
-
-                            <div className="wbDiffHunkHeader">{hunk.header}</div>
 
                             {layout.effectiveSplit ? (
                               <div className="wbDiffSplitTable" data-diff-mode="split">

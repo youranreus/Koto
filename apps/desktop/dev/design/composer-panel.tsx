@@ -232,15 +232,18 @@ function CascadingModelPicker({
   }, [open, submenu]);
 
   useLayoutEffect(() => {
+    void submenu;
     if (!open || !rootRef.current) return;
     const rect = rootRef.current.getBoundingClientRect();
-    // Flip submenu to left when there is less than 270px on the right
-    setFlipLeft(window.innerWidth - rect.right < 270);
-  }, [open]);
+    const chatRect = rootRef.current.closest(".chat")?.getBoundingClientRect();
+    const rightEdge = chatRect ? chatRect.right : window.innerWidth;
+    // Flip submenu to left when there is less than 280px inside the chat column on the right
+    setFlipLeft(rightEdge - rect.right < 280);
+  }, [open, submenu]);
 
   useEffect(() => {
     if (submenu === "model") {
-      requestAnimationFrame(() => searchRef.current?.focus());
+      requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
     }
   }, [submenu]);
 

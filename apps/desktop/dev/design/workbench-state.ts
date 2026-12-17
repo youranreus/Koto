@@ -1,7 +1,7 @@
 import { KOTO_TOKENS_CSS } from "@koto/design-tokens/generated";
 import { getWorkbenchFixtures, type MockDiffFile } from "./workbench-mock-data.ts";
 
-export type DiffScope = "uncommitted" | "unstaged" | "staged" | "branch";
+export type DiffScope = "lastTurn" | "uncommitted" | "staged" | "unstaged" | "all" | "branch";
 export type DiffLayoutMode = "auto" | "split" | "unified";
 
 export interface FileVisit {
@@ -33,6 +33,7 @@ export interface DiffWorkbenchTab {
   preview: false;
   pinned: boolean;
   scope: DiffScope;
+  selectedCommitId?: string | null | undefined;
   branchBase: string;
   layoutMode: DiffLayoutMode;
   filterUnreviewedOnly: boolean;
@@ -91,6 +92,7 @@ export interface WorkbenchState {
   fileTreeOpen: boolean;
   fileTreeWidth: number;
   expandedDirs: Record<string, boolean>;
+  recentFiles?: string[] | undefined;
   diffTreeOpen: boolean;
   diffTreeWidth: number;
   diffs: MockDiffFile[];
@@ -160,7 +162,7 @@ export function openBlankFileTab(state: WorkbenchState): WorkbenchState {
   const tab: FileWorkbenchTab = {
     id,
     kind: "file",
-    title: "浏览文件",
+    title: "文件",
     path: null,
     preview: false,
     pinned: true,
@@ -215,6 +217,9 @@ export function openFileTab(
   const defaultMode: "preview" | "source" =
     !wantSource && isPreviewablePath(filePath) ? "preview" : "source";
 
+  const prevRecent = state.recentFiles ?? [];
+  const nextRecent = [filePath, ...prevRecent.filter((p) => p !== filePath)].slice(0, 8);
+
   // 1. If an exact file tab already exists (and we aren't navigating inside a specific tab), activate it!
   const existingExact = options.targetTabId
     ? undefined
@@ -226,6 +231,7 @@ export function openFileTab(
       ...state,
       open: true,
       activeTabId: existingExact.id,
+      recentFiles: nextRecent,
       tabs: state.tabs.map((t) =>
         t.id === existingExact.id && t.kind === "file"
           ? {
@@ -259,6 +265,7 @@ export function openFileTab(
       ...state,
       open: true,
       activeTabId: reuseTarget.id,
+      recentFiles: nextRecent,
       tabs: state.tabs.map((t) =>
         t.id === reuseTarget.id && t.kind === "file"
           ? {
@@ -302,6 +309,7 @@ export function openFileTab(
     open: true,
     tabs: [...state.tabs, tab],
     activeTabId: id,
+    recentFiles: nextRecent,
     nextTabSeq: state.nextTabSeq + 1,
   };
 }
@@ -617,11 +625,21 @@ export function computeDiffLayout(
 export function filterDiffsByScope(
   diffs: readonly MockDiffFile[],
   scope: DiffScope,
+  selectedCommitFiles?: readonly string[] | undefined,
 ): MockDiffFile[] {
   return diffs.filter((file) => {
     if (file.discarded) return false;
-    if (scope === "branch") return true;
+    if (scope === "branch") {
+      if (selectedCommitFiles && selectedCommitFiles.length > 0) {
+        return selectedCommitFiles.includes(file.path);
+      }
+      return true;
+    }
+    if (scope === "all") return true;
     if (file.branchOnly) return false;
+    if (scope === "lastTurn") {
+      return file.lastTurn ?? (file.path === "src/chart.ts" || file.path === "src/scale.ts");
+    }
     if (scope === "uncommitted") return file.staged || file.unstaged;
     if (scope === "staged") return file.staged;
     if (scope === "unstaged") return file.unstaged;

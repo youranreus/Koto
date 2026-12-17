@@ -538,8 +538,157 @@ aside > .wbShell {
 }
 
 .wbMenuSwitchRow {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
+}
+
+button.wbMenuSwitch[role="switch"] {
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  flex: none;
+}
+
+button.wbMenuSwitch[role="switch"] > span {
+  width: 12px;
+  height: 12px;
+}
+
+/* --- Grok Build File Initial State & Initial Search Launcher --- */
+.wbFileLauncher {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 68px 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.wbLauncherSearchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--koto-radius-menu-row);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-pane);
+  color: var(--koto-icon-tertiary);
+  box-shadow: 0 1px 2px var(--koto-elevation-inline-key);
+  transition: border-color var(--koto-motion-fast);
+}
+
+.wbLauncherSearchBox:focus-within {
+  border-color: var(--koto-border-focus);
+}
+
+.wbLauncherSearchInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--koto-text-primary);
+  font: inherit;
+  font-size: var(--koto-font-size-base);
+  outline: none;
+  padding: 0;
+}
+
+.wbLauncherSearchInput::placeholder {
+  color: var(--koto-text-tertiary);
+}
+
+.wbLauncherClearBtn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--koto-radius-sm);
+  color: var(--koto-icon-tertiary);
+  flex: none;
+}
+
+.wbLauncherActionBtn {
+  align-self: flex-start;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--koto-radius-base);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--koto-font-size-sm);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+  background: transparent;
+}
+
+.wbLauncherActionBtn:hover {
+  background: var(--koto-bg-workbench-hover);
+}
+
+.wbLauncherSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wbLauncherSectionTitle {
+  padding: 0 10px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.wbLauncherList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wbLauncherResultRow {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--koto-radius-md);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+  text-align: left;
+  background: transparent;
+}
+
+.wbLauncherResultRow:hover {
+  background: var(--koto-bg-workbench-hover);
+}
+
+.wbLauncherResultName {
+  color: var(--koto-text-primary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.wbLauncherMatchMark {
+  color: var(--koto-accent-text);
+  font-weight: 500;
+}
+
+.wbLauncherResultDir {
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-font-size-xs);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbLauncherEmptyHint {
+  padding: 6px 10px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
 }
 
 .wbResetList {
@@ -727,17 +876,97 @@ aside > .wbShell {
   gap: 6px;
   padding: 0 6px;
   height: 28px;
+  max-width: 240px;
 }
 
-.wbDiffBranchLabel {
-  display: inline-flex;
-  align-items: center;
+.wbDiffScopeLabel {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbDiffBranchBtn {
   gap: 4px;
   padding: 0 6px;
   height: 28px;
   font-size: var(--koto-font-size-sm);
   color: var(--koto-text-secondary);
   white-space: nowrap;
+}
+
+.wbDiffScopeMenu {
+  min-width: 224px;
+}
+
+.wbDiffBranchMenu {
+  min-width: 200px;
+}
+
+div.wbScopeMenuItem[role="menuitem"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.wbScopeMenuStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  margin-left: 4px;
+}
+
+.wbScopeMenuCheck {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--koto-icon-primary);
+}
+
+.wbBranchDefaultTag {
+  margin-left: 6px;
+  font-size: var(--koto-font-size-xxs);
+  color: var(--koto-text-tertiary);
+}
+
+.wbCommitSubMenu {
+  min-width: 280px;
+  max-width: 340px;
+}
+
+div.wbCommitRow[role="menuitem"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.wbCommitTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbCommitCheck {
+  flex: none;
+  margin-left: auto;
+  width: 15px;
+  height: 15px;
+  border-radius: var(--koto-radius-sm);
+  border: 1px solid var(--koto-border-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-text-on-primary);
+}
+
+.wbCommitCheck.isChecked {
+  background: var(--koto-accent-fill);
+  border-color: var(--koto-accent-fill);
 }
 
 .wbDiffToolbarStats,
@@ -805,14 +1034,33 @@ aside > .wbShell {
   border-bottom: 1px solid var(--koto-border-tertiary);
 }
 
-.wbDiffHeaderToggle {
+.wbDiffCollapseBtn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--koto-radius-sm);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: var(--koto-radius-md);
+  justify-content: center;
+}
+
+.wbDiffFilePathBtn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+  border-radius: var(--koto-radius-sm);
   min-width: 0;
-  max-width: 65%;
+  max-width: 62%;
+  background: transparent;
+}
+
+.wbDiffFilePathBtn:hover {
+  background: transparent;
+}
+
+.wbDiffFilePathBtn:hover .wbDiffFilePath {
+  text-decoration: underline;
 }
 
 /* Grok Build 3.35.4 file-icon <-> chevron swap on hover in grid-area 1/1 */
@@ -903,14 +1151,6 @@ label.wbDiffCheck {
   font:
     var(--koto-workbench-code-font-size, 12px) / var(--koto-workbench-code-line-height, 20px)
     var(--koto-font-mono);
-}
-
-.wbDiffHunkHeader {
-  padding: 3px 12px;
-  font-size: var(--koto-font-size-xxs);
-  color: var(--koto-text-tertiary);
-  background: var(--koto-fill-quaternary);
-  border-bottom: 1px solid var(--koto-border-quaternary);
 }
 
 .wbDiffHiddenBar {

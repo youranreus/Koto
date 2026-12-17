@@ -40,7 +40,7 @@ export interface WorkbenchPanelProps {
 
 function TabLeadingIcon({ tab }: { tab: WorkbenchTab }) {
   if (tab.kind === "file") {
-    return tab.path ? <FileIcon path={tab.path} /> : <Icon name="folder-open" size="sm" />;
+    return tab.path ? <FileIcon path={tab.path} /> : <Icon name="file" size="sm" />;
   }
   if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
   if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
@@ -448,6 +448,7 @@ export function WorkbenchPanel({
             treeOpen={state.fileTreeOpen}
             treeWidth={state.fileTreeWidth}
             expandedDirs={state.expandedDirs ?? {}}
+            recentFiles={state.recentFiles ?? []}
             onToggleTree={() =>
               onChangeState((prev) => ({ ...prev, fileTreeOpen: !prev.fileTreeOpen }))
             }
@@ -472,6 +473,7 @@ export function WorkbenchPanel({
                 }),
               )
             }
+            onCreateNewFile={() => onNotify("已准备新建文件（演示模式不写入磁盘）")}
             onOpenHtmlPreview={(title, html) =>
               onChangeState((prev) => openHtmlTab(prev, title, html))
             }
@@ -505,6 +507,8 @@ export function WorkbenchPanel({
             treeWidth={state.diffTreeWidth}
             branch={fixtures.branch}
             baseBranch={fixtures.baseBranch}
+            availableBaseBranches={fixtures.availableBaseBranches}
+            commits={fixtures.commits}
             onToggleTree={() =>
               onChangeState((prev) => ({ ...prev, diffTreeOpen: !prev.diffTreeOpen }))
             }

@@ -69,9 +69,39 @@ test("空工作台、+菜单、快捷键、临时预览/固定/拖动/批量关�
   // 2. Exact tab bar geometry (40px height)
   await expect(page.locator("[data-workbench-tabbar='true']")).toHaveCSS("height", "40px");
 
-  // 3. Open file tool via empty state & verify single-click preview (italic) vs double-click pin
+  // 3. Open file tool via empty state -> verify Grok Build File Initial State & Initial Search State!
   await page.locator("[data-workbench-empty='true']").getByRole("button", { name: /文件/ }).click();
   await expect(page.locator("[data-workbench-files-empty='true']")).toBeVisible();
+  await expect(page.locator("[data-file-launcher='true']")).toBeVisible();
+  await expect(page.getByLabel("搜索文件或文件夹")).toBeVisible();
+  await expect(page.getByRole("button", { name: "新建文件" })).toBeVisible();
+  await expect(page.locator(".wbLauncherSectionTitle", { hasText: "最近" })).toBeVisible();
+  await page.screenshot({ path: resolve(evidence, "浅色-文件初始态.png") });
+
+  // Type in launcher search -> shows "结果" with highlighted match & parent dir
+  await page.getByLabel("搜索文件或文件夹").fill("html");
+  await expect(page.locator("[data-file-launcher-results='true']")).toBeVisible();
+  await expect(page.locator("[data-launcher-result='preview/tide-card.html']")).toBeVisible();
+  await expect(page.locator(".wbLauncherMatchMark").first()).toHaveText("html");
+  await page.screenshot({ path: resolve(evidence, "浅色-文件初始搜索态.png") });
+  await page.getByLabel("清空文件搜索").click();
+
+  // Verify left nav rail has a single 1px border (zero double border)
+  await expect(page.locator(".rail")).toHaveCSS("border-right-width", "0px");
+  await expect(page.locator(".rail nav")).toHaveCSS("border-right-width", "1px");
+
+  // Verify model picker submenu while workbench is open NEVER pushes/scrolls center chat content!
+  await page.locator("[data-model-picker-trigger='true']").click();
+  await page.getByRole("menuitem", { name: /模型/ }).click();
+  await expect(page.getByLabel("搜索模型")).toBeVisible();
+  await page.waitForTimeout(200);
+  const chatScrollLeft = await page.locator(".chat").evaluate((el) => el.scrollLeft);
+  expect(chatScrollLeft).toBe(0);
+  const subBox = await page.locator("[data-cascade-submenu='model']").boundingBox();
+  expect(subBox?.width ?? 0).toBeGreaterThan(200);
+  await page.screenshot({ path: resolve(evidence, "浅色-模型浮窗不推开正文.png") });
+  await esc(page);
+  await esc(page);
 
   // Single click chart.ts -> preview tab (italic, 26px height, font-weight 400)
   await page.locator("[data-tree-path='src/chart.ts']").click();
@@ -202,12 +232,17 @@ test("文件浏览与阅读：479/480px 目录边界、同名文件消歧、预�
   );
   await expect(page.getByLabel("文件目录宽度")).toHaveCount(1);
 
-  // Open duplicate filenames src/chart/index.ts & src/cache/index.ts -> disambiguated tabs!
+  // Open duplicate filenames src/chart/index.ts & src/cache/index.ts -> disambiguated tabs + horizontal breadcrumb!
   await page.locator("[data-tree-path='src/chart/index.ts']").dblclick();
   await page.locator("[data-tree-path='src/cache/index.ts']").dblclick();
   await expect(page.locator("[role='tab']", { hasText: "index.ts" })).toHaveCount(2);
   await expect(page.locator(".wbTabLabelSecondary", { hasText: "src/chart" })).toBeVisible();
   await expect(page.locator(".wbTabLabelSecondary", { hasText: "src/cache" })).toBeVisible();
+  const breadcrumbBox = await page.locator(".wbBreadcrumb").boundingBox();
+  expect((breadcrumbBox?.height ?? 999) < 30).toBe(true);
+  await expect(page.locator(".wbBreadcrumb")).toContainText("src");
+  await expect(page.locator(".wbBreadcrumb")).toContainText("cache");
+  await expect(page.locator(".wbBreadcrumb")).toContainText("index.ts");
 
   // Open Markdown doc -> starts in preview -> switch to source -> find -> history back/forward
   await page.locator("[data-tree-path='docs/tide-chart.md']").click();
@@ -244,6 +279,8 @@ test("文件浏览与阅读：479/480px 目录边界、同名文件消歧、预�
   await expect(page.getByRole("menuitem", { name: "在 Finder 中显示" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /行号/ })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /自动换行/ })).toBeVisible();
+  await expect(page.locator(".wbMenuSwitch").first()).toHaveCSS("width", "28px");
+  await expect(page.locator(".wbMenuSwitch").first()).toHaveCSS("height", "16px");
   await page.screenshot({ path: resolve(evidence, "浅色-文件操作菜单.png") });
 
   // Toggle Line Numbers off then back on, toggle Word Wrap on
@@ -355,13 +392,41 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
     "false",
   );
 
-  // Reset to 760px for crisp dual-column screenshot
+  // Reset to 760px for crisp dual-column screenshot & verify NO raw @@ hunk headers
   await setWorkbenchWidth(page, 760);
   await expect(page.locator("[data-workbench-diff='true']")).toHaveAttribute(
     "data-diff-split",
     "true",
   );
+  await expect(page.locator(".wbDiffHunkHeader")).toHaveCount(0);
+  await expect(page.locator("[data-diff-stream='true']")).not.toContainText("@@ -14,9");
   await page.screenshot({ path: resolve(evidence, "浅色-变更审阅双栏.png") });
+
+  // Verify selectable base branch dropdown (main -> develop -> main)
+  await page.locator("[data-diff-baseline='true']").click();
+  await page.getByRole("menuitem", { name: "develop" }).click();
+  await expect(page.locator("[data-diff-baseline='true']")).toContainText("develop");
+  await page.locator("[data-diff-baseline='true']").click();
+  await page.getByRole("menuitem", { name: /main/ }).first().click();
+  await expect(page.locator("[data-diff-baseline='true']")).toContainText("main");
+
+  // Verify Grok Build diff scope dropdown (智能体的上一轮 / 未提交 / 已暂存 / 未暂存 / 所有更改 / 提交 >)
+  await page.locator("[data-diff-scope-trigger='true']").click();
+  await expect(page.getByRole("menuitem", { name: "智能体的上一轮" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /所有更改/ })).toBeVisible();
+  await page.locator("[data-diff-commits-trigger='true']").click();
+  await expect(page.getByRole("menuitem", { name: /所有提交/ })).toBeVisible();
+  await page.waitForTimeout(180);
+  await page.screenshot({ path: resolve(evidence, "浅色-更改对比来源菜单.png") });
+  await esc(page);
+  await esc(page);
+
+  // Clicking file path in diff header jumps directly to open that file in file viewer!
+  await page.locator("[data-diff-open-file='src/chart.ts']").click();
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toBeVisible();
+  // Return to diff tab for remaining diff assertions
+  await page.locator("[role='tab'][data-wb-tab-kind='diff']").click();
+  await expect(page.locator("[data-workbench-diff='true']")).toBeVisible();
 
   // Select old-side line 15 in src/chart.ts -> quote includes (old) & preserves draft
   await page
@@ -414,10 +479,11 @@ test("变更审阅：479/480/619/620/719/720 与 560 正文边界、范围切换
     "true",
   );
 
-  // Branch comparison scope is strictly read-only
+  // Commits scope ("提交 -> 所有提交") is strictly read-only
   await page.locator("[data-diff-scope-trigger='true']").click();
-  await page.getByRole("menuitem", { name: /分支比较/ }).click();
-  await expect(page.getByText(/只读分支比较/)).toBeVisible();
+  await page.locator("[data-diff-commits-trigger='true']").click();
+  await page.getByRole("menuitem", { name: /所有提交/ }).click();
+  await expect(page.getByText(/只读提交比较/)).toBeVisible();
   await expect(page.locator("[data-diff-file='src/theme.css']")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /^暂存 / })).toHaveCount(0);
 });

@@ -6,6 +6,7 @@ import type { MockFileNode, SessionWorkbenchFixtures } from "./workbench-mock-da
 import {
   basename,
   computeFileTreeLayout,
+  dirname,
   FILE_BODY_MIN_WIDTH,
   FILE_TREE_MIN_WIDTH,
   type FileWorkbenchTab,
@@ -20,10 +21,12 @@ export interface WorkbenchFilesProps {
   treeOpen: boolean;
   treeWidth: number;
   expandedDirs: Record<string, boolean>;
+  recentFiles: readonly string[];
   onToggleTree: () => void;
   onResizeTree: (width: number) => void;
   onToggleDir: (path: string) => void;
   onOpenFile: (path: string, opts: { preview: boolean; line?: number | undefined }) => void;
+  onCreateNewFile: () => void;
   onOpenHtmlPreview: (title: string, html: string) => void;
   onNavigateHistory: (dir: "back" | "forward") => void;
   onUpdateTab: (patch: Partial<FileWorkbenchTab>) => void;
@@ -31,6 +34,20 @@ export interface WorkbenchFilesProps {
   onCopyFullPath: (path: string) => void;
   onCopyRelativePath: (path: string) => void;
   onRevealInFinder: (path: string) => void;
+}
+
+function HighlightedName({ name, query }: { name: string; query: string }) {
+  const q = query.trim();
+  if (!q) return <>{name}</>;
+  const idx = name.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return <>{name}</>;
+  return (
+    <>
+      {name.slice(0, idx)}
+      <span className="wbLauncherMatchMark">{name.slice(idx, idx + q.length)}</span>
+      {name.slice(idx + q.length)}
+    </>
+  );
 }
 
 function FileTreeBranch({
@@ -146,10 +163,12 @@ export function WorkbenchFiles({
   treeOpen,
   treeWidth,
   expandedDirs,
+  recentFiles,
   onToggleTree,
   onResizeTree,
   onToggleDir,
   onOpenFile,
+  onCreateNewFile,
   onOpenHtmlPreview,
   onNavigateHistory,
   onUpdateTab,
@@ -165,10 +184,12 @@ export function WorkbenchFiles({
   const [goToLineDraft, setGoToLineDraft] = useState("");
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [wordWrap, setWordWrap] = useState(false);
+  const [launcherQuery, setLauncherQuery] = useState("");
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const goToLineInputRef = useRef<HTMLInputElement>(null);
+  const launcherInputRef = useRef<HTMLInputElement>(null);
   const handledLocateNonceRef = useRef(tab.locateNonce);
 
   const fileNode = tab.path ? fixtures.filesByPath[tab.path] : undefined;
@@ -279,29 +300,22 @@ export function WorkbenchFiles({
     onQuoteToDraft(reference, includeSnippet ? snippet : undefined);
   }
 
-  // Empty file tab -> clean full directory tree (no extra header clutter)
-  if (!tab.path || !fileNode) {
-    return (
-      <div className="wbFilesEmpty" data-workbench-files-empty="true">
-        <div className="wbTreeScroll koto-scroll-area" role="tree" aria-label="项目目录">
-          <div className="wbTreeRootCaption">{fixtures.rootLabel}</div>
-          <FileTreeBranch
-            nodes={fixtures.tree}
-            depth={0}
-            activePath={null}
-            expandedDirs={expandedDirs}
-            onToggleDir={onToggleDir}
-            onOpenFile={(p, preview) => onOpenFile(p, { preview })}
-            onQuoteToDraft={(ref) => onQuoteToDraft(ref)}
-            onCopyFullPath={onCopyFullPath}
-            onCopyRelativePath={onCopyRelativePath}
-          />
-        </div>
-      </div>
+  const allFiles = useMemo(() => Object.values(fixtures.filesByPath), [fixtures.filesByPath]);
+  const launcherResults = useMemo(() => {
+    const q = launcherQuery.trim().toLowerCase();
+    if (!q) return [];
+    return allFiles.filter(
+      (f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q),
     );
-  }
+  }, [allFiles, launcherQuery]);
 
-  const segments = tab.path.split("/").filter(Boolean);
+  const validRecentFiles = useMemo(
+    () => recentFiles.filter((p) => Boolean(fixtures.filesByPath[p])),
+    [recentFiles, fixtures.filesByPath],
+  );
+
+  const isBlank = !tab.path || !fileNode;
+  const segments = tab.path ? tab.path.split("/").filter(Boolean) : [];
   const digits = Math.max(2, String(lines.length).length);
   const selLo = selectedRange ? Math.min(selectedRange.start, selectedRange.end) : null;
   const selHi = selectedRange ? Math.max(selectedRange.start, selectedRange.end) : null;
@@ -309,8 +323,9 @@ export function WorkbenchFiles({
   return (
     <div
       className="wbFilesRoot"
-      data-workbench-file-path={tab.path}
-      data-workbench-file-mode={tab.viewMode}
+      data-workbench-files-empty={isBlank ? "true" : undefined}
+      data-workbench-file-path={tab.path ?? undefined}
+      data-workbench-file-mode={isBlank ? undefined : tab.viewMode}
       data-workbench-device={fixtures.device}
       data-tree-mode={treeLayout.mode}
       data-tree-open={treeOpen ? "true" : "false"}
@@ -344,26 +359,30 @@ export function WorkbenchFiles({
           </Button>
         </div>
 
-        <div className="wbBreadcrumb" title={`${fixtures.directory}/${tab.path}`}>
-          {segments.map((seg, idx) => {
-            const isLast = idx === segments.length - 1;
-            return (
-              <Fragment key={`${segments.slice(0, idx + 1).join("/")}`}>
-                {idx > 0 && (
-                  <span className="wbBreadcrumbSep" aria-hidden="true">
-                    <Icon name="chevron-right" size="xs" />
+        {!isBlank && tab.path && (
+          <div className="wbBreadcrumb" title={`${fixtures.directory}/${tab.path}`}>
+            {segments.map((seg, idx) => {
+              const isLast = idx === segments.length - 1;
+              return (
+                <Fragment key={`${segments.slice(0, idx + 1).join("/")}`}>
+                  {idx > 0 && (
+                    <span className="wbBreadcrumbSep" aria-hidden="true">
+                      <Icon name="chevron-right" size="xs" />
+                    </span>
+                  )}
+                  <span className={isLast ? "wbBreadcrumbCurrent" : "wbBreadcrumbParent"}>
+                    {seg}
                   </span>
-                )}
-                <span className={isLast ? "wbBreadcrumbCurrent" : "wbBreadcrumbParent"}>{seg}</span>
-              </Fragment>
-            );
-          })}
-        </div>
+                </Fragment>
+              );
+            })}
+          </div>
+        )}
 
         <div className="wbToolbarSpacer" />
 
         <div className="wbToolbarGroup">
-          {fileNode.language === "html" && (
+          {!isBlank && fileNode?.language === "html" && (
             <Button
               size="sm"
               variant="secondary"
@@ -373,7 +392,7 @@ export function WorkbenchFiles({
               预览 HTML
             </Button>
           )}
-          {previewable && !narrowToolbar && (
+          {!isBlank && previewable && !narrowToolbar && (
             <fieldset className="wbModePill" aria-label="显示模式">
               <button
                 type="button"
@@ -394,7 +413,7 @@ export function WorkbenchFiles({
             </fieldset>
           )}
 
-          {/* Grok Build File Options Menu (Image 6 exact items!) */}
+          {/* Grok Build File Options Menu (Image 6 exact items + compact aligned switches!) */}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
@@ -403,6 +422,7 @@ export function WorkbenchFiles({
                 shape="square"
                 aria-label="文件操作"
                 title="文件选项"
+                disabled={isBlank}
               >
                 <Icon name="more-horizontal" size="base" />
               </Button>
@@ -460,6 +480,7 @@ export function WorkbenchFiles({
               >
                 <span>行号</span>
                 <Switch
+                  className="wbMenuSwitch"
                   aria-label="行号"
                   checked={showLineNumbers}
                   onCheckedChange={setShowLineNumbers}
@@ -475,6 +496,7 @@ export function WorkbenchFiles({
               >
                 <span>自动换行</span>
                 <Switch
+                  className="wbMenuSwitch"
                   aria-label="自动换行"
                   checked={wordWrap}
                   onCheckedChange={setWordWrap}
@@ -498,9 +520,13 @@ export function WorkbenchFiles({
             size="sm"
             shape="square"
             aria-label="查找"
-            title="在文件中查找"
-            aria-pressed={tab.findOpen}
+            title={isBlank ? "搜索文件与文件夹" : "在文件中查找"}
+            aria-pressed={!isBlank && tab.findOpen}
             onClick={() => {
+              if (isBlank) {
+                launcherInputRef.current?.focus();
+                return;
+              }
               const nextOpen = !tab.findOpen;
               onUpdateTab({
                 findOpen: nextOpen,
@@ -527,7 +553,7 @@ export function WorkbenchFiles({
       </div>
 
       {/* Inline Find Bar */}
-      {tab.findOpen && (
+      {!isBlank && tab.findOpen && (
         <div className="wbFindBar" data-file-find-bar="true">
           <Icon name="search" size="xs" />
           <Input
@@ -591,7 +617,7 @@ export function WorkbenchFiles({
       )}
 
       {/* Inline Go-to-Line Bar */}
-      {goToLineOpen && (
+      {!isBlank && goToLineOpen && (
         <form
           className="wbFindBar"
           data-file-goto-bar="true"
@@ -640,104 +666,212 @@ export function WorkbenchFiles({
           className="wbFileBody koto-scroll-area"
           data-file-body="true"
           onScroll={(e) => {
+            if (isBlank) return;
             const top = Math.round(e.currentTarget.scrollTop);
             if (Math.abs(top - tab.scrollTop) >= 8) {
               onUpdateTab({ scrollTop: top });
             }
           }}
         >
-          {tab.viewMode === "source" && (selectedRange || tab.highlightLine) && (
-            <div className="wbQuoteBar" data-source-quote-bar="true">
-              <span className="wbQuoteBarMeta">
-                {selectedRange
-                  ? selLo === selHi
-                    ? `已选第 ${selLo} 行`
-                    : `已选第 ${selLo}–${selHi} 行`
-                  : `已定位 ${tab.path}:${tab.highlightLine}`}
-              </span>
-              <div className="wbQuoteBarActions">
-                <Button size="sm" variant="primary" onClick={() => quoteCurrentSelection(true)}>
-                  <Icon name="text-quote" size="xs" />
-                  引用追问
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => quoteCurrentSelection(false)}>
-                  引用到对话
-                </Button>
-                {selectedRange && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label="清除选区"
-                    onClick={() => setSelectedRange(null)}
+          {isBlank ? (
+            /* Grok Build File Initial State & Initial Search State (Images 1 & 2) */
+            <div className="wbFileLauncher" data-file-launcher="true">
+              <div className="wbLauncherSearchBox">
+                <Icon name="search" size="sm" />
+                <input
+                  ref={launcherInputRef}
+                  className="wbLauncherSearchInput"
+                  aria-label="搜索文件或文件夹"
+                  placeholder="文件、文件夹..."
+                  value={launcherQuery}
+                  onChange={(e) => setLauncherQuery(e.target.value)}
+                />
+                {launcherQuery && (
+                  <button
+                    type="button"
+                    className="wbLauncherClearBtn"
+                    aria-label="清空文件搜索"
+                    onClick={() => {
+                      setLauncherQuery("");
+                      launcherInputRef.current?.focus();
+                    }}
                   >
                     <Icon name="x" size="xs" />
-                  </Button>
+                  </button>
                 )}
               </div>
-            </div>
-          )}
 
-          {tab.viewMode === "preview" && fileNode.language === "md" ? (
-            <div className="wbMarkdownPreview" data-file-preview="markdown">
-              <RichMarkdown
-                text={content}
-                callbacks={{
-                  sessionKind: "coding",
-                  onOpenFile: (payload) =>
-                    onOpenFile(payload.path, { preview: true, line: payload.line }),
-                }}
-              />
+              {launcherQuery.trim().length > 0 ? (
+                <div className="wbLauncherSection" data-file-launcher-results="true">
+                  <div className="wbLauncherSectionTitle">结果</div>
+                  {launcherResults.length === 0 ? (
+                    <div className="wbLauncherEmptyHint">未找到匹配的文件</div>
+                  ) : (
+                    <ul className="wbResetList wbLauncherList">
+                      {launcherResults.map((item) => {
+                        const parent = dirname(item.path);
+                        return (
+                          <li key={item.path}>
+                            <button
+                              type="button"
+                              className="wbLauncherResultRow"
+                              data-launcher-result={item.path}
+                              onClick={() => onOpenFile(item.path, { preview: true })}
+                            >
+                              <span className="wbTreeIcon">
+                                <FileIcon path={item.path} />
+                              </span>
+                              <span className="wbLauncherResultName">
+                                <HighlightedName name={item.name} query={launcherQuery} />
+                              </span>
+                              {parent && <span className="wbLauncherResultDir">{parent}</span>}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <button type="button" className="wbLauncherActionBtn" onClick={onCreateNewFile}>
+                    <Icon name="file" size="sm" />
+                    <span>新建文件</span>
+                  </button>
+
+                  <div className="wbLauncherSection">
+                    <div className="wbLauncherSectionTitle">最近</div>
+                    {validRecentFiles.length > 0 && (
+                      <ul className="wbResetList wbLauncherList">
+                        {validRecentFiles.map((filePath) => {
+                          const parent = dirname(filePath);
+                          return (
+                            <li key={filePath}>
+                              <button
+                                type="button"
+                                className="wbLauncherResultRow"
+                                data-launcher-recent={filePath}
+                                onClick={() => onOpenFile(filePath, { preview: true })}
+                              >
+                                <span className="wbTreeIcon">
+                                  <FileIcon path={filePath} />
+                                </span>
+                                <span className="wbLauncherResultName">{basename(filePath)}</span>
+                                {parent && <span className="wbLauncherResultDir">{parent}</span>}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           ) : (
-            <div
-              className={`wbSourceViewer ${wordWrap ? "isWrapped" : ""}`}
-              data-file-source="true"
-            >
-              <div className="wbSourceLines" style={{ ["--wb-line-digits" as string]: digits }}>
-                {lines.map((lineText, idx) => {
-                  const lineNo = idx + 1;
-                  const isHighlighted = tab.highlightLine === lineNo || currentMatchLine === lineNo;
-                  const isSelected =
-                    selLo !== null && selHi !== null && lineNo >= selLo && lineNo <= selHi;
-                  const isMatch = matchLines.includes(lineNo);
-                  return (
-                    <div
-                      key={lineNo}
-                      className={`wbSourceRow ${isHighlighted ? "isLocated" : ""} ${isSelected ? "isSelected" : ""} ${isMatch ? "isMatch" : ""}`}
-                      data-source-line={lineNo}
-                      data-selected={isSelected ? "true" : undefined}
-                      onPointerEnter={() => {
-                        if (draggingLine !== null) {
-                          setSelectedRange({ start: draggingLine, end: lineNo });
-                        }
-                      }}
+            <>
+              {tab.viewMode === "source" && (selectedRange || tab.highlightLine) && (
+                <div className="wbQuoteBar" data-source-quote-bar="true">
+                  <span className="wbQuoteBarMeta">
+                    {selectedRange
+                      ? selLo === selHi
+                        ? `已选第 ${selLo} 行`
+                        : `已选第 ${selLo}–${selHi} 行`
+                      : `已定位 ${tab.path}:${tab.highlightLine}`}
+                  </span>
+                  <div className="wbQuoteBarActions">
+                    <Button size="sm" variant="primary" onClick={() => quoteCurrentSelection(true)}>
+                      <Icon name="text-quote" size="xs" />
+                      引用追问
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => quoteCurrentSelection(false)}
                     >
-                      {showLineNumbers && (
-                        <button
-                          type="button"
-                          className="wbSourceGutter"
-                          aria-label={`选择第 ${lineNo} 行`}
-                          onPointerDown={(e) => {
-                            e.preventDefault();
-                            if (e.shiftKey && selectedRange) {
-                              setSelectedRange({ start: selectedRange.start, end: lineNo });
-                            } else {
-                              setDraggingLine(lineNo);
-                              setSelectedRange({ start: lineNo, end: lineNo });
+                      引用到对话
+                    </Button>
+                    {selectedRange && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="清除选区"
+                        onClick={() => setSelectedRange(null)}
+                      >
+                        <Icon name="x" size="xs" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {tab.viewMode === "preview" && fileNode?.language === "md" ? (
+                <div className="wbMarkdownPreview" data-file-preview="markdown">
+                  <RichMarkdown
+                    text={content}
+                    callbacks={{
+                      sessionKind: "coding",
+                      onOpenFile: (payload) =>
+                        onOpenFile(payload.path, { preview: true, line: payload.line }),
+                    }}
+                  />
+                </div>
+              ) : (
+                <div
+                  className={`wbSourceViewer ${wordWrap ? "isWrapped" : ""}`}
+                  data-file-source="true"
+                >
+                  <div className="wbSourceLines" style={{ ["--wb-line-digits" as string]: digits }}>
+                    {lines.map((lineText, idx) => {
+                      const lineNo = idx + 1;
+                      const isHighlighted =
+                        tab.highlightLine === lineNo || currentMatchLine === lineNo;
+                      const isSelected =
+                        selLo !== null && selHi !== null && lineNo >= selLo && lineNo <= selHi;
+                      const isMatch = matchLines.includes(lineNo);
+                      return (
+                        <div
+                          key={lineNo}
+                          className={`wbSourceRow ${isHighlighted ? "isLocated" : ""} ${isSelected ? "isSelected" : ""} ${isMatch ? "isMatch" : ""}`}
+                          data-source-line={lineNo}
+                          data-selected={isSelected ? "true" : undefined}
+                          onPointerEnter={() => {
+                            if (draggingLine !== null) {
+                              setSelectedRange({ start: draggingLine, end: lineNo });
                             }
                           }}
                         >
-                          {String(lineNo).padStart(digits, " ")}
-                        </button>
-                      )}
-                      <span className="wbSourceCode">
-                        <SyntaxHighlightedLine text={lineText} lang={fileNode.language ?? "ts"} />
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+                          {showLineNumbers && (
+                            <button
+                              type="button"
+                              className="wbSourceGutter"
+                              aria-label={`选择第 ${lineNo} 行`}
+                              onPointerDown={(e) => {
+                                e.preventDefault();
+                                if (e.shiftKey && selectedRange) {
+                                  setSelectedRange({ start: selectedRange.start, end: lineNo });
+                                } else {
+                                  setDraggingLine(lineNo);
+                                  setSelectedRange({ start: lineNo, end: lineNo });
+                                }
+                              }}
+                            >
+                              {String(lineNo).padStart(digits, " ")}
+                            </button>
+                          )}
+                          <span className="wbSourceCode">
+                            <SyntaxHighlightedLine
+                              text={lineText}
+                              lang={fileNode?.language ?? "ts"}
+                            />
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 

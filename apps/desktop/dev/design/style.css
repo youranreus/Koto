@@ -95,9 +95,6 @@ aside {
   position: relative;
   flex: none;
 }
-.rail {
-  border-right: 1px solid var(--koto-border-tertiary);
-}
 
 nav,
 .chat {
@@ -251,7 +248,7 @@ footer .row > button:first-child span {
 .chat {
   position: relative;
   flex: 1;
-  overflow: hidden;
+  overflow: clip;
 }
 header {
   justify-content: space-between;

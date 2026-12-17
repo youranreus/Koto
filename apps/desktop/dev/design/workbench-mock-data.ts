@@ -27,6 +27,15 @@ export interface DiffHunk {
   hiddenBelowLines?: DiffLineEntry[] | undefined;
 }
 
+export interface MockCommit {
+  id: string;
+  sha: string;
+  title: string;
+  added: number;
+  removed: number;
+  files: string[];
+}
+
 export interface MockDiffFile {
   path: string;
   status: "modified" | "added" | "deleted";
@@ -37,6 +46,7 @@ export interface MockDiffFile {
   reviewed: boolean;
   discarded: boolean;
   branchOnly?: boolean | undefined;
+  lastTurn?: boolean | undefined;
   hunks: DiffHunk[];
 }
 
@@ -46,6 +56,8 @@ export interface SessionWorkbenchFixtures {
   device: string;
   branch: string;
   baseBranch: string;
+  availableBaseBranches: string[];
+  commits: MockCommit[];
   tree: MockFileNode[];
   filesByPath: Record<string, MockFileNode>;
   diffs: MockDiffFile[];
@@ -828,6 +840,44 @@ function buildStudioTideDiffs(): MockDiffFile[] {
   ];
 }
 
+const LIN_COMMITS: MockCommit[] = [
+  {
+    id: "commit-1",
+    sha: "a4f92c1e8b304d1f7a2c5098e6b1d4a3f28c9102",
+    title: "feat(chart): 统一 24 小时跨午夜刻度与密度策略",
+    added: 7,
+    removed: 3,
+    files: ["src/chart.ts", "src/scale.ts"],
+  },
+  {
+    id: "commit-2",
+    sha: "7d3e109b4a8c2e5f1b6d9023c4e7a18f3b2d5601",
+    title: "feat(stations): 补充东澳湾与桂山岛潮位预设",
+    added: 6,
+    removed: 0,
+    files: ["src/stations.ts"],
+  },
+  {
+    id: "commit-3",
+    sha: "2959c3d9839dfed3662fc20e1a4e1699e003754d",
+    title: "style(theme): 对齐深色主题网格线令牌并补全文档",
+    added: 4,
+    removed: 2,
+    files: ["src/theme.css", "docs/tide-chart.md"],
+  },
+];
+
+const STUDIO_COMMITS: MockCommit[] = [
+  {
+    id: "studio-commit-1",
+    sha: "8b12f4c09e2a7d31c5f0a8e4b6d2193c7e5a0418",
+    title: "feat(sync): 按站点拉取工作室潮位快照",
+    added: 2,
+    removed: 1,
+    files: ["src/sync.ts"],
+  },
+];
+
 export function getWorkbenchFixtures(
   directory: string,
   device = "林间的 MacBook",
@@ -841,6 +891,8 @@ export function getWorkbenchFixtures(
       device,
       branch,
       baseBranch: "main",
+      availableBaseBranches: ["main", "develop", "origin/main", "release/1.4"],
+      commits: STUDIO_COMMITS,
       tree,
       filesByPath: indexFiles(tree),
       diffs: buildStudioTideDiffs(),
@@ -853,6 +905,8 @@ export function getWorkbenchFixtures(
     device,
     branch,
     baseBranch: "main",
+    availableBaseBranches: ["main", "develop", "origin/main", "release/1.4"],
+    commits: LIN_COMMITS,
     tree,
     filesByPath: indexFiles(tree),
     diffs: buildLinTideDiffs(),
