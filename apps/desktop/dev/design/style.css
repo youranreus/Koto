@@ -32,7 +32,7 @@ body {
 :where(button[aria-current="true"], button:active, button[aria-pressed="true"]) {
   background: var(--koto-fill-active);
 }
-:where(button:focus-visible, .composer:focus-within) {
+:where(button:focus-visible) {
   outline: 2px solid var(--koto-border-primary);
 }
 :where(button:disabled) {
@@ -816,28 +816,30 @@ body {
   margin-top: 6px;
 }
 
-/* Scroll-to-bottom floating button (Appendix C: > 80px) */
+/* Scroll-to-bottom button docked in Composer Header Tray (Grok Build PromptInputHeaderTray) */
+.composerHeaderTray {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+  min-height: 32px;
+}
 .scrollToBottomBtn {
-  position: absolute;
-  left: 50%;
-  bottom: 138px;
-  transform: translateX(-50%);
-  z-index: 4;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   justify-content: center;
   border-radius: var(--koto-radius-full);
   background: var(--koto-bg-elevated);
   border: 1px solid var(--koto-border-secondary);
-  box-shadow: 0 4px 14px var(--koto-elevation-popover-ambient);
+  box-shadow: 0 1px 4px var(--koto-elevation-inline-key);
   color: var(--koto-icon-primary);
 }
 .scrollToBottomBtn:hover {
   background: var(--koto-bg-elevated-hover);
 }
 
-/* ---------- User Message Bubble (Shared Build Typography) ---------- */
+/* ---------- User Message Bubble (Grok Build 3.35.4 Calibrated) ---------- */
 .userMessageWrap {
   display: flex;
   flex-direction: column;
@@ -849,14 +851,17 @@ body {
   position: relative;
   max-width: min(560px, 100%);
   width: fit-content;
-  padding: 8px 14px;
-  border-radius: var(--koto-radius-bubble);
+  padding: 9px 14px;
+  border-radius: var(--koto-radius-pill);
   background: var(--koto-fill-hover);
   color: var(--koto-text-primary);
   font-size: var(--koto-msg-font-size);
   line-height: var(--koto-coding-line-height);
   white-space: break-spaces;
   overflow-wrap: anywhere;
+}
+.userBubble.isLong {
+  padding: 12px 16px 10px;
 }
 .userBubble.contPrev {
   border-start-end-radius: var(--koto-radius-md);
@@ -865,13 +870,12 @@ body {
   border-end-end-radius: var(--koto-radius-md);
 }
 
-.userMetaChips {
+.userAttachRow {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 6px;
 }
-.userRefChip,
 .userAttachChip {
   display: inline-flex;
   align-items: center;
@@ -885,6 +889,30 @@ body {
   color: var(--koto-text-secondary);
 }
 
+/* Inline file & skill mention tags (Grok Build: blue icon + blue inline text, zero border/box) */
+.inlineMentionTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 3px;
+  margin: 0 1px;
+  border: 0;
+  border-radius: var(--koto-radius-sm);
+  background: transparent;
+  color: var(--koto-accent-text);
+  font: inherit;
+  line-height: inherit;
+  vertical-align: -2px;
+  white-space: nowrap;
+}
+.inlineMentionTag:hover {
+  background: var(--koto-accent-link-hover);
+}
+.inlineMentionTag svg {
+  color: var(--koto-accent-text);
+  flex: none;
+}
+
 .userBubbleBody {
   white-space: break-spaces;
   overflow-wrap: anywhere;
@@ -893,20 +921,28 @@ body {
   overflow: hidden;
   -webkit-mask-image: linear-gradient(
     to bottom,
-    var(--koto-fill-primary) calc(100% - var(--fade-height, 37px)),
+    var(--koto-fill-primary) calc(100% - 44px),
+    color-mix(in srgb, var(--koto-fill-primary) 60%, transparent) calc(100% - 20px),
+    color-mix(in srgb, var(--koto-fill-primary) 20%, transparent) calc(100% - 8px),
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    var(--koto-fill-primary) calc(100% - var(--fade-height, 37px)),
+    var(--koto-fill-primary) calc(100% - 44px),
+    color-mix(in srgb, var(--koto-fill-primary) 60%, transparent) calc(100% - 20px),
+    color-mix(in srgb, var(--koto-fill-primary) 20%, transparent) calc(100% - 8px),
     transparent 100%
   );
 }
 
 .showMoreBtn {
-  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  margin-left: -4px;
   padding: 2px 6px;
-  font-size: max(12px, 0.86em);
+  font-size: max(13px, 0.92em);
   color: var(--koto-text-secondary);
   border-radius: var(--koto-radius-sm);
 }
@@ -1215,10 +1251,11 @@ body {
 }
 
 .workGroup,
-.activityGroup {
+.activityGroup,
+.thinkingRow {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .workGroupHeader,
@@ -1227,7 +1264,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 6px;
+  padding: 2px 6px;
   margin-left: -6px;
   width: fit-content;
   max-width: 100%;
@@ -1241,19 +1278,59 @@ body {
   color: var(--koto-text-primary);
   background: var(--koto-fill-hover);
 }
+.stepRowTrigger:disabled {
+  opacity: 1;
+  cursor: default;
+}
 
-.workGroupBody,
+/* Grok Build 3.35.4: flush-left stack, ZERO vertical guide lines or nested tree borders */
+.workGroupBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+}
 .activityGroupBody {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-left: 14px;
-  border-left: 1px solid var(--koto-border-tertiary);
+  gap: 6px;
+}
+
+.thinkingBody {
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-msg-font-size);
+  line-height: var(--koto-coding-line-height);
+  white-space: pre-wrap;
+  margin: 0 0 2px;
+}
+
+.stepLabelInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.stepVerb {
+  color: var(--koto-text-secondary);
+  flex: none;
+}
+.stepMutedTarget {
+  color: var(--koto-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stepDiffCounts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
 .stepChevron {
   display: inline-flex;
-  opacity: 0;
+  opacity: 0.7;
   transition:
     transform var(--koto-motion-panel) ease-out,
     opacity var(--koto-motion-fast) ease-out;
@@ -1265,7 +1342,7 @@ body {
   opacity: 1;
 }
 .stepChevron.open {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
 }
 
 .stepRow.dimmed {
@@ -1277,27 +1354,89 @@ body {
 .stepRow.aborted .stepRowTrigger {
   color: var(--koto-status-attention-text);
 }
-.stepPath {
-  color: var(--koto-text-tertiary);
-  font-family: var(--koto-font-mono);
-  font-size: 0.92em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .stepDetail {
-  margin: 2px 0 4px 10px;
-  padding: 8px 10px;
+  margin: 4px 0;
+  padding: 8px 12px;
   max-height: var(--koto-ade-step-detail-max-height, 260px);
-  border-radius: var(--koto-radius-base);
+  border-radius: var(--koto-radius-menu-row);
   background: var(--koto-bg-pane);
-  border: 1px solid var(--koto-border-tertiary);
+  border: 1px solid var(--koto-border-secondary);
   font-family: var(--koto-font-mono);
   font-size: var(--koto-code-font-size);
   line-height: var(--koto-code-line-height);
   color: var(--koto-text-secondary);
   white-space: pre-wrap;
+}
+
+/* Inline Diff Card (Grok Build 3.35.4: clean card with red/green line & word highlights) */
+.inlineDiffCard {
+  margin: 4px 0 6px;
+  padding: 6px 0;
+  border-radius: var(--koto-radius-menu-row);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-pane);
+  overflow-x: auto;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-code-font-size);
+  line-height: var(--koto-code-line-height);
+}
+.inlineDiffLines {
+  display: flex;
+  flex-direction: column;
+  min-width: max-content;
+}
+.inlineDiffRow {
+  display: flex;
+  align-items: baseline;
+  padding: 0 12px 0 10px;
+  white-space: pre;
+}
+.inlineDiffRow.removed {
+  background: var(--koto-status-deletion-line);
+  box-shadow: inset 3px 0 0 var(--koto-status-deletion);
+}
+.inlineDiffRow.added {
+  background: var(--koto-status-addition-line);
+  box-shadow: inset 3px 0 0 var(--koto-status-addition);
+}
+.inlineDiffNo {
+  width: 28px;
+  text-align: right;
+  padding-right: 10px;
+  color: var(--koto-text-quaternary);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.inlineDiffMarker {
+  width: 14px;
+  text-align: center;
+  user-select: none;
+  flex: none;
+  margin-right: 6px;
+}
+.inlineDiffRow.removed .inlineDiffMarker {
+  color: var(--koto-status-deletion);
+  font-weight: 600;
+}
+.inlineDiffRow.added .inlineDiffMarker {
+  color: var(--koto-status-addition);
+  font-weight: 600;
+}
+.inlineDiffCode {
+  color: var(--koto-text-primary);
+}
+.inlineDiffHighlight {
+  border-radius: var(--koto-radius-xs);
+  color: inherit;
+  padding: 0 1px;
+}
+.inlineDiffHighlight.removed {
+  background: var(--koto-status-deletion-inline);
+}
+.inlineDiffHighlight.added {
+  background: var(--koto-status-addition-inline);
 }
 
 .stepPeek {
@@ -1369,51 +1508,64 @@ body {
   color: var(--koto-status-danger-text);
 }
 
+/* Changed-Files Summary Card (Grok Build 3.35.4: clean card, ZERO internal horizontal dividers) */
 .changeSummaryCard {
   border-radius: var(--koto-radius-lg);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-pane);
-  overflow: hidden;
+  padding: 6px 0;
 }
 .changeSummaryHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 40px;
-  padding: 0 12px;
-  font-weight: 500;
-  border-bottom: 1px solid var(--koto-border-tertiary);
+  min-height: 32px;
+  padding: 4px 14px 4px;
+  font-weight: 400;
+  color: var(--koto-text-primary);
 }
 .changeReviewLink {
-  padding: 4px 8px;
-  font-size: max(12px, 0.92em);
-  color: var(--koto-accent-text);
+  padding: 3px 6px;
+  margin-right: -6px;
+  border-radius: var(--koto-radius-sm);
+  font-size: max(13px, 0.92em);
+  color: var(--koto-text-secondary);
+}
+.changeReviewLink:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
 }
 .changeFileList {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 2px 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 .changeFileRow {
   width: 100%;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-base);
   justify-content: flex-start;
-  font-size: max(12px, 0.92em);
+  font-size: max(13px, 0.94em);
 }
 .changeFilePath {
   flex: 1;
   text-align: left;
-  font-family: var(--koto-font-mono);
+  color: var(--koto-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.changeFileRow:hover .changeFilePath {
+  color: var(--koto-text-primary);
+}
 .changeStats {
   display: inline-flex;
   gap: 6px;
-  font-family: var(--koto-font-mono);
+  font-size: max(12.5px, 0.9em);
   font-variant-numeric: tabular-nums;
 }
 .statAdd {
@@ -1423,13 +1575,17 @@ body {
   color: var(--koto-status-deletion);
 }
 .changeMoreBtn {
-  width: 100%;
-  justify-content: center;
-  padding: 6px 12px;
-  border-top: 1px solid var(--koto-border-tertiary);
-  border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 8px 2px;
+  padding: 4px 8px;
+  border-radius: var(--koto-radius-sm);
   color: var(--koto-text-secondary);
-  font-size: max(12px, 0.9em);
+  font-size: max(12.5px, 0.9em);
+}
+.changeMoreBtn:hover {
+  color: var(--koto-text-primary);
 }
 
 .turnFooter {
@@ -1535,23 +1691,21 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
-  border-radius: var(--koto-radius-sm);
-  vertical-align: baseline;
-  font-size: 0.94em;
-}
-.fileLinkInline {
-  background: var(--koto-mention-file-tint);
-  border: 1px solid var(--koto-mention-file-border);
-  color: var(--koto-mention-file-text);
-  font-family: var(--koto-font-mono);
-}
-.inlineLink {
-  color: var(--koto-accent-text);
   padding: 0 3px;
+  border: 0;
+  border-radius: var(--koto-radius-sm);
+  background: transparent;
+  vertical-align: -2px;
+  color: var(--koto-accent-text);
+  font: inherit;
+  line-height: inherit;
 }
+.fileLinkInline:hover,
 .inlineLink:hover {
   background: var(--koto-accent-link-hover);
+}
+.fileLinkInline svg {
+  flex: none;
 }
 
 /* Assistant standalone link card */
@@ -1601,53 +1755,119 @@ body {
   color: var(--koto-text-tertiary);
 }
 
-/* Code blocks (Appendix B §3: radius 8px, >=2 digit line numbers, inner horizontal scroll) */
+/* Code blocks (Grok Build 3.35.4: clean white card, floating top-right 3-icon pill, settings popover, syntax highlight) */
 .codeBlock {
   position: relative;
-  border-radius: var(--koto-radius-base);
+  border-radius: var(--koto-radius-lg);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-pane);
-  overflow: hidden;
   max-width: 100%;
 }
-.codeFloatingActions {
+.codeFloatingPill {
   position: absolute;
   top: 6px;
-  right: 6px;
-  z-index: 2;
-  padding: 2px 4px;
-  border-radius: var(--koto-radius-md);
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--koto-radius-menu-row);
   background: var(--koto-bg-elevated);
-  border: 1px solid var(--koto-border-tertiary);
+  border: 1px solid var(--koto-border-secondary);
+  box-shadow: 0 2px 8px var(--koto-elevation-control-shadow);
   opacity: 0;
   transition: opacity var(--koto-motion-fast) ease-out;
 }
-.codeBlock:hover .codeFloatingActions,
-.codeBlock:focus-within .codeFloatingActions {
+.codeBlock:hover .codeFloatingPill,
+.codeBlock:focus-within .codeFloatingPill,
+.codeBlock.settingsOpen .codeFloatingPill,
+.codeBlock[data-lang="html"] .codeFloatingPill {
   opacity: 1;
 }
+.codePillIconBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--koto-radius-base);
+  color: var(--koto-icon-secondary);
+}
+.codePillIconBtn:hover {
+  color: var(--koto-icon-primary);
+  background: var(--koto-fill-hover);
+}
+.codePillPreviewBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-base);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--koto-accent-text);
+  background: var(--koto-accent-tint);
+}
+.codePillPreviewBtn:hover {
+  background: var(--koto-accent-link-hover);
+}
+
+.codeSettingsPopover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 172px;
+  padding: 2px 0;
+}
+.codeSettingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  gap: 20px;
+  padding: 2px 2px;
+  font-size: 13.5px;
+  color: var(--koto-text-primary);
+}
+.codeSettingRow label {
+  min-height: 0;
+  padding: 0;
+  cursor: pointer;
+  flex: 1;
+}
+
 .codeBlockHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--koto-border-tertiary);
-  background: var(--koto-fill-quaternary);
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--koto-border-quaternary);
+  background: transparent;
 }
 .codeBlockMeta {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--koto-text-secondary);
   min-width: 0;
 }
-.codeFileTag {
+.codeFileLink {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-family: var(--koto-font-mono);
+  gap: 6px;
+  padding: 0 2px;
+  border-radius: var(--koto-radius-sm);
+  color: var(--koto-text-primary);
+  font-weight: 450;
+}
+.codeFileLink:hover {
+  background: var(--koto-fill-hover);
+}
+.codeLineRange {
+  color: var(--koto-text-tertiary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 .codeStreamTag {
   padding: 1px 6px;
@@ -1656,35 +1876,15 @@ body {
   color: var(--koto-accent-text);
   font-size: 11px;
 }
-.codeBlockActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.codeActionBtn {
-  padding: 3px 8px;
-  font-size: 12px;
-  line-height: 16px;
-  border-radius: var(--koto-radius-sm);
-  color: var(--koto-text-secondary);
-}
-.codeActionBtn.primary {
-  background: var(--koto-accent-tint);
-  color: var(--koto-accent-text);
-  font-weight: 500;
-}
-.codeActionBtn.primary:hover {
-  background: var(--koto-accent-link-hover);
-}
 
 .codeScroll {
   overflow-x: auto;
   max-width: 100%;
+  border-radius: inherit;
 }
 .codePre {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px 14px;
 }
 .codeLines {
   display: flex;
@@ -1701,7 +1901,7 @@ body {
 }
 .codeLine {
   display: flex;
-  gap: 12px;
+  gap: 14px;
 }
 .codeLineNo {
   flex: none;
@@ -1713,6 +1913,35 @@ body {
 }
 .codeLineText {
   flex: 1;
+  color: var(--koto-text-primary);
+}
+/* Token-driven syntax highlighting (zero bare hex colors) */
+.tok-comment {
+  color: var(--koto-text-tertiary);
+}
+.tok-keyword {
+  color: var(--koto-hue-purple-text);
+}
+.tok-string {
+  color: var(--koto-hue-purple-text);
+}
+.tok-number {
+  color: var(--koto-hue-red-text);
+}
+.tok-tag {
+  color: var(--koto-hue-green-text);
+}
+.tok-attr {
+  color: var(--koto-hue-purple-text);
+}
+.tok-property {
+  color: var(--koto-hue-blue-text);
+}
+.tok-function {
+  color: var(--koto-hue-blue-text);
+}
+.tok-type {
+  color: var(--koto-hue-cyan-text);
 }
 .streamCursor {
   display: inline-block;
@@ -1724,13 +1953,18 @@ body {
   animation: koto-shimmer 0.9s step-end infinite;
 }
 .codeCollapseToggle {
-  width: 100%;
-  justify-content: center;
-  padding: 6px 10px;
-  border-top: 1px solid var(--koto-border-tertiary);
-  border-radius: 0;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 14px 10px;
+  border-top: 0;
+  border-radius: var(--koto-radius-sm);
+  font-size: 12.5px;
   color: var(--koto-text-secondary);
+}
+.codeCollapseToggle:hover {
+  color: var(--koto-text-primary);
+  background: transparent;
 }
 
 /* Wide Tables (Appendix B §5: inner scroll, 14/20px, max(100%, 662px), hover copy+zoom) */
@@ -2091,9 +2325,10 @@ body {
 
 .approvalCard {
   padding: 12px 14px;
-  border-radius: var(--koto-radius-xxl);
-  border: 1px solid var(--koto-status-attention);
+  border-radius: var(--koto-radius-xl);
+  border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-elevated);
+  box-shadow: 0 2px 10px var(--koto-elevation-inline-key);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2209,14 +2444,21 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px;
+  padding: 12px 12px 10px;
   background: var(--koto-bg-elevated);
-  border: 1px solid var(--koto-border-secondary);
-  box-shadow: 0 2px 10px var(--koto-elevation-control-shadow);
+  border: 1px solid var(--koto-border-tertiary);
+  box-shadow: 0 2px 10px var(--koto-elevation-inline-key);
+  transition: border-color var(--koto-motion-fast) ease-out;
+}
+.composerRegion .composer:hover,
+.composerRegion .composer:focus-within {
+  border-color: var(--koto-border-secondary);
+  outline: none;
 }
 .composerRegion .composer.isCompact {
   gap: 4px;
-  padding: 8px;
+  padding: 6px 8px;
+  border-radius: var(--koto-radius-full);
 }
 
 .composerMeasureMirror {
@@ -2229,13 +2471,13 @@ body {
   padding: 0 4px;
 }
 
-.composerChips {
+.composerAttachments {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 2px 4px 0;
+  padding: 0 4px 2px;
 }
-.composerChip {
+.composerAttachPill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2247,10 +2489,54 @@ body {
   border: 1px solid var(--koto-border-tertiary);
 }
 
+.composerMentionMenu {
+  position: absolute;
+  left: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  min-width: 260px;
+  max-width: min(360px, 100%);
+  padding: 5px;
+  border-radius: var(--koto-radius-xl);
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
+  box-shadow:
+    0 8px 24px var(--koto-elevation-popover-ambient),
+    0 2px 6px var(--koto-elevation-popover-key);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.composerMentionOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--koto-radius-base);
+  font-size: 13px;
+  text-align: left;
+}
+.mentionInlineIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--koto-accent-text);
+  flex: none;
+}
+.composerMentionLabel {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+.composerMentionDetail {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+}
+
 .composerCompactRow {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-height: 34px;
 }
 .composerInlineTools {
@@ -2259,7 +2545,7 @@ body {
 .composerCompactRow .composerToolbarLeft {
   order: -1;
 }
-.composerCompactRow .composerInput {
+.composerCompactRow .composerEditorLine {
   order: 0;
 }
 .composerCompactRow .composerToolbarRight {
@@ -2268,14 +2554,49 @@ body {
 .composerExpandedStack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.composerEditorLine {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.composerExpandedStack .composerEditorLine {
+  align-items: flex-start;
+  padding: 0 4px;
+}
+.composerInlineMentions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 2px;
+}
+.composerMentionTag {
+  font-size: var(--koto-msg-font-size);
+  line-height: var(--koto-coding-line-height);
+  padding: 0 4px;
+}
+.composerMentionTag .mentionRemoveIcon {
+  display: inline-flex;
+  opacity: 0;
+  transition: opacity var(--koto-motion-fast) ease-out;
+}
+.composerMentionTag:hover .mentionRemoveIcon,
+.composerMentionTag:focus-visible .mentionRemoveIcon {
+  opacity: 0.75;
 }
 
 .composerInput {
   flex: 1;
+  min-width: 120px;
   width: 100%;
   border: 0;
-  padding: 4px 6px;
+  padding: 4px 4px;
   min-height: 24px;
   max-height: 180px;
   overflow-y: auto;
@@ -2284,8 +2605,12 @@ body {
   background: transparent;
   resize: none;
 }
+.composerInput::placeholder {
+  color: var(--koto-text-tertiary);
+}
 .composerInput.expanded {
-  min-height: 48px;
+  min-height: 52px;
+  padding: 2px 4px;
 }
 
 .composerToolbar {
@@ -2297,40 +2622,190 @@ body {
 }
 .composerToolbarLeft,
 .composerToolbarRight,
-.composerModelGroup,
 .composerActionBtns {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
+/* Circular soft-gray + button matching Grok Build */
+.composerPlusBtn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex: none;
+  justify-content: center;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-hover);
+  color: var(--koto-icon-primary);
+}
+.composerPlusBtn:hover {
+  background: var(--koto-fill-active);
+}
+.composerRegion .composer button[data-variant="primary"].composerSendBtn,
+.composerRegion .composer button[data-variant="primary"].composerStopBtn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--koto-radius-full);
+}
+
+/* Combined Model & Effort Trigger + Grok Build Cascading Menu */
+.modelPickerAnchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.composerModelTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--koto-radius-full);
+  font-size: max(13px, 0.94em);
+  color: var(--koto-text-secondary);
+  white-space: nowrap;
+}
+.composerModelTrigger:hover,
+.composerModelTrigger[aria-expanded="true"] {
+  background: var(--koto-fill-hover);
+}
 .composerToolBadge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--koto-radius-sm);
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
-.composerSelectBtn {
+.modelTriggerPrimary {
+  color: var(--koto-text-primary);
+  font-weight: 450;
+}
+.modelTriggerMeta {
+  color: var(--koto-text-tertiary);
+  font-weight: 400;
+}
+
+.cascadePickerWrap {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.cascadePickerWrap.flipLeft {
+  flex-direction: row-reverse;
+}
+.cascadePanel {
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-xl);
+  box-shadow:
+    0 10px 30px var(--koto-elevation-popover-ambient),
+    0 2px 8px var(--koto-elevation-popover-key);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cascadePanel.rootPanel {
+  min-width: 224px;
+}
+.cascadePanel.effortSubPanel {
+  min-width: 132px;
+}
+.cascadePanel.modelSubPanel {
+  width: 268px;
+  padding: 0;
+  overflow: hidden;
+}
+.cascadeSearchWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  color: var(--koto-text-tertiary);
+}
+.cascadeSearchInput {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--koto-text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  flex: 1;
+  min-width: 0;
+}
+.cascadeSearchInput::placeholder {
+  color: var(--koto-text-tertiary);
+}
+.cascadeModelList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  max-height: 300px;
+}
+.cascadeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--koto-radius-menu-row);
+  font-size: 13.5px;
+  color: var(--koto-text-primary);
+  text-align: left;
+}
+.cascadeRow.active,
+.cascadeRow:hover {
+  background: var(--koto-fill-hover);
+}
+.cascadeRowLabel {
+  color: var(--koto-text-primary);
+}
+.cascadeRowValue {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
-  border-radius: var(--koto-radius-md);
-  font-size: max(12px, 0.92em);
-  color: var(--koto-text-secondary);
-  white-space: nowrap;
+  color: var(--koto-text-tertiary);
+  font-size: 13px;
 }
-.composerSelectBtn:hover {
-  color: var(--koto-text-primary);
-  background: var(--koto-fill-hover);
+.cascadeModelName {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
 }
-.composerIconBtn {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  flex: none;
+.cascadeModelTier {
+  color: var(--koto-text-tertiary);
+  font-size: 13px;
+}
+.cascadeDivider {
+  border: 0;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--koto-border-tertiary);
+}
+.cascadeGroupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.cascadeEmpty {
+  margin: 8px 10px;
+  font-size: 12.5px;
+  color: var(--koto-text-tertiary);
 }
 
 .composerFooter {
@@ -2338,32 +2813,32 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 10px;
-  font-size: 12px;
-  color: var(--koto-text-tertiary);
+  padding: 0 12px;
+  font-size: 12.5px;
+  color: var(--koto-text-secondary);
 }
 .composerEnvMeta,
 .composerUsageArea {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 .envTag {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
 }
 .usageRingTrigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 6px;
-  border-radius: var(--koto-radius-sm);
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--koto-radius-full);
   color: var(--koto-text-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .usageRingTrack {
   fill: none;

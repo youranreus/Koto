@@ -710,7 +710,8 @@ function Desktop({ reset }: { reset: () => void }) {
   );
 
   function send() {
-    if ((!w.draft.trim() && w.attachments.length === 0) || w.pending) return;
+    if ((!w.draft.trim() && w.attachments.length === 0 && w.references.length === 0) || w.pending)
+      return;
     if (fault !== "正常") {
       setSendError(`发送失败（${fault}），已为你保留当前草稿与选区。`);
       return;
@@ -1207,6 +1208,10 @@ function Desktop({ reset }: { reset: () => void }) {
     onOpenFile: openFileRequest,
     onOpenHtml: openHtmlRequest,
     onOpenLink: (url, title) => setLinkToast(`已模拟打开链接：${title}（${url}）`),
+    onQuoteReference: (refStr) => {
+      change({ references: Array.from(new Set([...w.references, refStr])) });
+      requestAnimationFrame(() => draftRef.current?.focus());
+    },
     onZoom: (payload) => setZoomPayload(payload),
     onCopyRecord: (record) => setLastCopy(record),
   };
@@ -1438,24 +1443,6 @@ function Desktop({ reset }: { reset: () => void }) {
             </div>
           </div>
 
-          {showScrollButton && (
-            <button
-              type="button"
-              className="scrollToBottomBtn"
-              aria-label="回到底部"
-              title="回到底部"
-              onClick={() => {
-                const el = scrollRef.current;
-                if (!el) return;
-                programmaticFollowUntilRef.current = Date.now() + 350;
-                el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-                setScrollState({ distanceFromBottom: 0, caughtUp: true });
-              }}
-            >
-              <Icon name="arrow-down" size="sm" />
-            </button>
-          )}
-
           <ComposerPanel
             sessionId={active}
             sessionKind={current ? "coding" : "assistant"}
@@ -1479,6 +1466,14 @@ function Desktop({ reset }: { reset: () => void }) {
             queue={w.queue}
             pendingApproval={current ? approvalState.current : null}
             queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
+            showScrollToBottom={showScrollButton}
+            onScrollToBottom={() => {
+              const el = scrollRef.current;
+              if (!el) return;
+              programmaticFollowUntilRef.current = Date.now() + 350;
+              el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+              setScrollState({ distanceFromBottom: 0, caughtUp: true });
+            }}
             draftRef={draftRef}
             onChangeDraft={(text, selectionStart, selectionEnd) => {
               setSendError("");

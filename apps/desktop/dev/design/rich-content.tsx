@@ -1,5 +1,5 @@
-import { Button, ContextMenu, FileIcon, Icon } from "@koto/design";
-import { Fragment, useEffect, useState } from "react";
+import { Button, ContextMenu, FileIcon, Icon, Popover, Switch } from "@koto/design";
+import { Fragment, useEffect, useId, useState } from "react";
 import {
   computeOrderedListExtraCh,
   getLineNumberDigits,
@@ -8,6 +8,7 @@ import {
   serializeTableToTsv,
   splitStreamingCode,
   type TableData,
+  tokenizeCodeLine,
 } from "./rich-content-utils.ts";
 import { Modal } from "./shared.tsx";
 
@@ -40,6 +41,7 @@ export interface RichContentCallbacks {
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;
   onOpenLink?: ((url: string, title: string) => void) | undefined;
+  onQuoteReference?: ((refStr: string) => void) | undefined;
   onZoom?: ((payload: ZoomPayload) => void) | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }
@@ -386,6 +388,30 @@ function FlowchartBlock({ title }: { title: string }) {
   );
 }
 
+export function SyntaxHighlightedLine({ text, lang }: { text: string; lang: string }) {
+  if (!text) return <> </>;
+  const tokens = tokenizeCodeLine(text, lang);
+  let offset = 0;
+  const keyed = tokens.map((tok) => {
+    const start = offset;
+    offset += tok.text.length;
+    return { ...tok, key: `${start}:${tok.kind}` };
+  });
+  return (
+    <>
+      {keyed.map((tok) =>
+        tok.kind === "plain" ? (
+          <Fragment key={tok.key}>{tok.text}</Fragment>
+        ) : (
+          <span key={tok.key} className={`tok-${tok.kind}`}>
+            {tok.text}
+          </span>
+        ),
+      )}
+    </>
+  );
+}
+
 export function CodeBlockView({
   code,
   lang,
@@ -413,6 +439,9 @@ export function CodeBlockView({
   const [collapsed, setCollapsed] = useState(shouldAutoCollapse);
   const [wrap, setWrap] = useState(false);
   const [showLines, setShowLines] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const wrapSwitchId = useId();
+  const linesSwitchId = useId();
 
   useEffect(() => {
     setCollapsed(shouldAutoCollapse);
@@ -432,82 +461,125 @@ export function CodeBlockView({
   }
 
   const visibleLines = collapsed ? allDisplayLines.slice(0, 10) : allDisplayLines;
+  const endLine = startLine + Math.max(1, visibleLines.length) - 1;
   const copySource = fullCode ?? code;
   const showCopy = chunkPosition !== "middle" && chunkPosition !== "end";
   const isHtml = lang === "html";
-  const hasTopBar = Boolean(fileHeader) || isHtml || streaming;
-
-  const actionControls = (
-    <div className="codeBlockActions">
-      {isHtml && !streaming && callbacks.onOpenHtml && (
-        <button
-          type="button"
-          className="codeActionBtn primary"
-          onClick={() =>
-            callbacks.onOpenHtml?.({
-              title: "潮汐预报",
-              html: copySource,
-            })
-          }
-        >
-          <Icon name="layout-template" size="xs" />
-          <span>预览 HTML</span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="codeActionBtn"
-        aria-pressed={wrap}
-        title={wrap ? "取消自动换行" : "自动换行"}
-        onClick={() => setWrap((v) => !v)}
-      >
-        换行
-      </button>
-      <button
-        type="button"
-        className="codeActionBtn"
-        aria-pressed={showLines}
-        title={showLines ? "隐藏行号" : "显示行号"}
-        onClick={() => setShowLines((v) => !v)}
-      >
-        行号
-      </button>
-      {showCopy && (
-        <TimedCopyIconButton
-          label="复制代码"
-          onCopy={() => writeClipboardText(copySource, "code", callbacks.onCopyRecord)}
-        />
-      )}
-    </div>
-  );
+  const hasHeader = Boolean(fileHeader) || streaming;
+  const quoteLabel = fileHeader ? `${fileHeader}:${startLine}-${endLine}` : undefined;
 
   return (
     <div
-      className="codeBlock"
+      className={`codeBlock ${settingsOpen ? "settingsOpen" : ""}`}
       data-lang={lang || "text"}
       data-streaming={streaming ? "true" : "false"}
       data-wrap={wrap ? "true" : "false"}
+      data-line-numbers={showLines ? "true" : "false"}
       data-collapsed={collapsed ? "true" : "false"}
       data-chunk-position={chunkPosition ?? "single"}
     >
-      {hasTopBar ? (
+      {/* Floating top-right elevated action pill (Grok Build 3.35.4: [preview?] [quote] [copy] [settings]) */}
+      <div className="codeFloatingPill" role="toolbar" aria-label="代码块操作">
+        {isHtml && !streaming && callbacks.onOpenHtml && (
+          <button
+            type="button"
+            className="codePillPreviewBtn"
+            onClick={() =>
+              callbacks.onOpenHtml?.({
+                title: "潮汐预报",
+                html: copySource,
+              })
+            }
+          >
+            <Icon name="layout-template" size="xs" />
+            <span>预览 HTML</span>
+          </button>
+        )}
+        {callbacks.onQuoteReference && quoteLabel && (
+          <button
+            type="button"
+            className="richIconBtn codePillIconBtn"
+            aria-label="引用此代码块"
+            title="引用到对话"
+            onClick={() => callbacks.onQuoteReference?.(quoteLabel)}
+          >
+            <Icon name="undo-2" size="sm" />
+          </button>
+        )}
+        {showCopy && (
+          <TimedCopyIconButton
+            label="复制代码"
+            className="codePillIconBtn"
+            onCopy={() => writeClipboardText(copySource, "code", callbacks.onCopyRecord)}
+          />
+        )}
+        <Popover.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              className="richIconBtn codePillIconBtn"
+              aria-label="代码块设置"
+              title="代码块设置"
+              aria-expanded={settingsOpen}
+              data-code-settings-trigger="true"
+            >
+              <Icon name="sliders" size="sm" />
+            </button>
+          </Popover.Trigger>
+          <Popover.Content align="end" side="bottom" sideOffset={6}>
+            <div className="codeSettingsPopover" data-code-settings-popover="true">
+              <div className="codeSettingRow">
+                <label htmlFor={wrapSwitchId}>自动换行</label>
+                <Switch
+                  id={wrapSwitchId}
+                  aria-label="自动换行"
+                  checked={wrap}
+                  onCheckedChange={setWrap}
+                />
+              </div>
+              <div className="codeSettingRow">
+                <label htmlFor={linesSwitchId}>显示行号</label>
+                <Switch
+                  id={linesSwitchId}
+                  aria-label="显示行号"
+                  checked={showLines}
+                  onCheckedChange={setShowLines}
+                />
+              </div>
+            </div>
+          </Popover.Content>
+        </Popover.Root>
+      </div>
+
+      {hasHeader && (
         <div className="codeBlockHeader">
           <div className="codeBlockMeta">
-            {fileHeader ? (
-              <span className="codeFileTag">
-                <FileIcon path={fileHeader} />
-                <span>{fileHeader}</span>
-              </span>
-            ) : (
-              <span className="codeLangTag">{lang || "代码"}</span>
+            {fileHeader && (
+              <>
+                <button
+                  type="button"
+                  className="codeFileLink"
+                  onClick={() =>
+                    callbacks.onOpenFile?.({
+                      path: fileHeader,
+                      line: startLine,
+                      label: fileHeader,
+                    })
+                  }
+                >
+                  <FileIcon path={fileHeader} />
+                  <span>{fileHeader}</span>
+                </button>
+                <span className="codeLineRange">
+                  第 {startLine}–{endLine} 行
+                </span>
+              </>
             )}
             {streaming && <span className="codeStreamTag">生成中</span>}
           </div>
-          {actionControls}
         </div>
-      ) : (
-        <div className="codeFloatingActions">{actionControls}</div>
       )}
+
       <div className="codeScroll koto-scroll-area" data-code-scroll="true">
         <pre className="codePre">
           <code className="codeLines" style={{ ["--line-digits" as string]: digits }}>
@@ -523,7 +595,7 @@ export function CodeBlockView({
                   </span>
                 )}
                 <span className="codeLineText">
-                  {line.text || " "}
+                  <SyntaxHighlightedLine text={line.text} lang={lang} />
                   {line.isTail && <span className="streamCursor" aria-hidden="true" />}
                 </span>
               </span>
@@ -538,8 +610,8 @@ export function CodeBlockView({
           aria-expanded={!collapsed}
           onClick={() => setCollapsed((v) => !v)}
         >
-          <Icon name={collapsed ? "chevron-down" : "chevron-up"} size="xs" />
           <span>{collapsed ? `展开其余 ${split.lines - 10} 行代码` : "收起长代码"}</span>
+          <Icon name={collapsed ? "chevron-down" : "chevron-up"} size="xs" />
         </button>
       )}
     </div>

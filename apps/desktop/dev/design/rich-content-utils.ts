@@ -108,3 +108,232 @@ export function computeOrderedListExtraCh(start: number, count: number): number 
   const digits = String(end).length;
   return Math.max(0, digits - 2);
 }
+
+export type InlineMentionSegment =
+  | { kind: "text"; text: string }
+  | { kind: "file"; path: string; line?: number | undefined; label: string }
+  | { kind: "skill"; name: string; label: string };
+
+/**
+ * Parses inline file & skill mentions inside user messages:
+ * - `[file:src/chart.ts:18-24]` or `@src/chart.ts:18-24`
+ * - `[skill:Ask Matt]` or `$潮汐核对`
+ */
+export function parseInlineMentions(
+  text: string,
+  leadingReferences?: readonly string[] | undefined,
+): InlineMentionSegment[] {
+  const segments: InlineMentionSegment[] = [];
+
+  if (leadingReferences && leadingReferences.length > 0) {
+    for (const refStr of leadingReferences) {
+      if (refStr.startsWith("skill:")) {
+        const name = refStr.slice(6).trim();
+        if (name) {
+          segments.push({ kind: "skill", name, label: name });
+          segments.push({ kind: "text", text: " " });
+        }
+        continue;
+      }
+      const m = /^([\w./-]+?)(?::(\d+)(?:-\d+)?)?$/.exec(refStr);
+      const path = m?.[1] ?? refStr;
+      const line = m?.[2] ? Number(m[2]) : undefined;
+      segments.push({ kind: "file", path, line, label: refStr });
+      segments.push({ kind: "text", text: " " });
+    }
+  }
+
+  const pattern =
+    /(\[skill:[^\]]+\]|\[file:[^\]]+\]|@[\w./-]+\.[a-z0-9]+(?::\d+(?:-\d+)?)?|\$[A-Za-z\u4e00-\u9fa5][\w\u4e00-\u9fa5-]*)/gi;
+  let lastIndex = 0;
+  for (const match of text.matchAll(pattern)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      segments.push({ kind: "text", text: text.slice(lastIndex, idx) });
+    }
+    const raw = match[0] ?? "";
+    if (raw.startsWith("[skill:") && raw.endsWith("]")) {
+      const name = raw.slice(7, -1).trim();
+      segments.push({ kind: "skill", name, label: name });
+    } else if (raw.startsWith("[file:") && raw.endsWith("]")) {
+      const inner = raw.slice(6, -1).trim();
+      const fm = /^([\w./-]+?)(?::(\d+)(?:-\d+)?)?$/.exec(inner);
+      segments.push({
+        kind: "file",
+        path: fm?.[1] ?? inner,
+        line: fm?.[2] ? Number(fm[2]) : undefined,
+        label: inner,
+      });
+    } else if (raw.startsWith("@")) {
+      const inner = raw.slice(1);
+      const fm = /^([\w./-]+?)(?::(\d+)(?:-\d+)?)?$/.exec(inner);
+      segments.push({
+        kind: "file",
+        path: fm?.[1] ?? inner,
+        line: fm?.[2] ? Number(fm[2]) : undefined,
+        label: inner,
+      });
+    } else if (raw.startsWith("$")) {
+      const name = raw.slice(1);
+      segments.push({ kind: "skill", name, label: name });
+    }
+    lastIndex = idx + raw.length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ kind: "text", text: text.slice(lastIndex) });
+  }
+  return segments;
+}
+
+export type SyntaxTokenKind =
+  | "plain"
+  | "comment"
+  | "keyword"
+  | "string"
+  | "number"
+  | "type"
+  | "function"
+  | "tag"
+  | "attr"
+  | "property";
+
+export interface SyntaxToken {
+  kind: SyntaxTokenKind;
+  text: string;
+}
+
+const TS_KEYWORDS = new Set([
+  "export",
+  "import",
+  "from",
+  "const",
+  "let",
+  "var",
+  "function",
+  "return",
+  "interface",
+  "type",
+  "readonly",
+  "if",
+  "else",
+  "for",
+  "while",
+  "new",
+  "true",
+  "false",
+  "null",
+  "undefined",
+  "async",
+  "await",
+  "class",
+  "extends",
+]);
+
+/**
+ * Lightweight, zero-dependency syntax tokenizer for preview code & inline diff lines.
+ * Styled exclusively via `--koto-*` semantic CSS tokens.
+ */
+export function tokenizeCodeLine(line: string, lang: string): SyntaxToken[] {
+  if (!line) return [{ kind: "plain", text: "" }];
+  const norm = lang.toLowerCase();
+
+  if (norm === "html" || norm === "xml") {
+    return tokenizeHtmlLine(line);
+  }
+  if (norm === "css") {
+    return tokenizeCssLine(line);
+  }
+  if (norm === "ts" || norm === "tsx" || norm === "js" || norm === "jsx" || norm === "typescript") {
+    return tokenizeTsLine(line);
+  }
+  return [{ kind: "plain", text: line }];
+}
+
+function tokenizeHtmlLine(line: string): SyntaxToken[] {
+  const tokens: SyntaxToken[] = [];
+  // Detect CSS declaration lines inside <style> blocks
+  if (/^\s*[\w-]+\s*:[^<]+;?$/.test(line) && !line.includes("<")) {
+    return tokenizeCssLine(line);
+  }
+  if (/^\s*\.[a-zA-Z_-][\w-]*\s*\{/.test(line) && !line.includes("<")) {
+    return tokenizeCssLine(line);
+  }
+  const re = /(<!--.*?-->|<!doctype\s+html>|<\/?[\w-]+|\s[\w-]+(?==)|"[^"]*"|'[^']*'|\/?>)/gi;
+  let last = 0;
+  for (const m of line.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) tokens.push({ kind: "plain", text: line.slice(last, idx) });
+    const raw = m[0] ?? "";
+    if (raw.startsWith("<!--")) {
+      tokens.push({ kind: "comment", text: raw });
+    } else if (
+      raw.toLowerCase().startsWith("<!doctype") ||
+      raw.startsWith("<") ||
+      raw === ">" ||
+      raw === "/>"
+    ) {
+      tokens.push({ kind: "tag", text: raw });
+    } else if (raw.startsWith('"') || raw.startsWith("'")) {
+      tokens.push({ kind: "string", text: raw });
+    } else if (/^\s[\w-]+$/.test(raw)) {
+      const lead = raw.slice(0, raw.length - raw.trimStart().length);
+      if (lead) tokens.push({ kind: "plain", text: lead });
+      tokens.push({ kind: "attr", text: raw.trimStart() });
+    } else {
+      tokens.push({ kind: "plain", text: raw });
+    }
+    last = idx + raw.length;
+  }
+  if (last < line.length) tokens.push({ kind: "plain", text: line.slice(last) });
+  return tokens;
+}
+
+function tokenizeCssLine(line: string): SyntaxToken[] {
+  const tokens: SyntaxToken[] = [];
+  const re =
+    /(\/\*.*?\*\/|\.[a-zA-Z_-][\w-]*|[\w-]+(?=\s*:)|"[^"]*"|'[^']*'|\b\d+(?:\.\d+)?(?:px|rem|em|%|vh|vw)?\b)/g;
+  let last = 0;
+  for (const m of line.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) tokens.push({ kind: "plain", text: line.slice(last, idx) });
+    const raw = m[0] ?? "";
+    if (raw.startsWith("/*")) tokens.push({ kind: "comment", text: raw });
+    else if (raw.startsWith(".")) tokens.push({ kind: "function", text: raw });
+    else if (raw.startsWith('"') || raw.startsWith("'")) tokens.push({ kind: "string", text: raw });
+    else if (/^\d/.test(raw)) tokens.push({ kind: "number", text: raw });
+    else tokens.push({ kind: "property", text: raw });
+    last = idx + raw.length;
+  }
+  if (last < line.length) tokens.push({ kind: "plain", text: line.slice(last) });
+  return tokens;
+}
+
+function tokenizeTsLine(line: string): SyntaxToken[] {
+  const tokens: SyntaxToken[] = [];
+  const re =
+    /(\/\/.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:_\d+)*(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[a-z_]\w*\b)/g;
+  let last = 0;
+  for (const m of line.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) tokens.push({ kind: "plain", text: line.slice(last, idx) });
+    const raw = m[0] ?? "";
+    if (raw.startsWith("//")) {
+      tokens.push({ kind: "comment", text: raw });
+    } else if (raw.startsWith('"') || raw.startsWith("'") || raw.startsWith("`")) {
+      tokens.push({ kind: "string", text: raw });
+    } else if (/^\d/.test(raw)) {
+      tokens.push({ kind: "number", text: raw });
+    } else if (TS_KEYWORDS.has(raw)) {
+      tokens.push({ kind: "keyword", text: raw });
+    } else if (/^[A-Z]/.test(raw)) {
+      tokens.push({ kind: "type", text: raw });
+    } else if (line[idx + raw.length] === "(") {
+      tokens.push({ kind: "function", text: raw });
+    } else {
+      tokens.push({ kind: "plain", text: raw });
+    }
+    last = idx + raw.length;
+  }
+  if (last < line.length) tokens.push({ kind: "plain", text: line.slice(last) });
+  return tokens;
+}

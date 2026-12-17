@@ -225,6 +225,16 @@ function buildCodingSeed(sample: Session): CodingTurn[] {
         completedAtMs: tBase + 18_200,
         items: [
           {
+            id: "t1",
+            kind: "thinking",
+            label: "思考了 片刻",
+            detail:
+              "先核对潮位图当前的主刻度步长与跨午夜格式逻辑，确认 src/chart.ts 和 src/scale.ts 的依赖边界后再统一调整。",
+            status: "done",
+            startMs: tBase + 200,
+            completedAtMs: tBase + 500,
+          },
+          {
             id: "r1",
             kind: "read",
             label: "读取刻度配置",
@@ -269,6 +279,28 @@ function buildCodingSeed(sample: Session): CodingTurn[] {
             added: 24,
             removed: 8,
             detail: "将主刻度间隔改为自适应，并统一使用两位等宽小时分钟格式。",
+            diffLines: [
+              { lineNumber: 16, kind: "context", text: "export function formatTick(date: Date) {" },
+              {
+                lineNumber: 17,
+                kind: "removed",
+                text: "  const hh = String(date.getHours() % 12);",
+                highlight: [13, 39],
+              },
+              {
+                lineNumber: 17,
+                kind: "added",
+                text: '  const hh = String(date.getHours()).padStart(2, "0");',
+                highlight: [13, 53],
+              },
+              {
+                lineNumber: 18,
+                kind: "context",
+                text: '  const mm = String(date.getMinutes()).padStart(2, "0");',
+              },
+              { lineNumber: 19, kind: "context", text: "  return `${hh}:${mm}`;" },
+              { lineNumber: 20, kind: "context", text: "}" },
+            ],
             status: "done",
             startMs: tBase + 6_600,
             completedAtMs: tBase + 9_000,
@@ -280,6 +312,21 @@ function buildCodingSeed(sample: Session): CodingTurn[] {
             path: "src/scale.ts",
             added: 18,
             removed: 4,
+            diffLines: [
+              {
+                lineNumber: 22,
+                kind: "context",
+                text: "export function pickStepHours(widthPx: number) {",
+              },
+              { lineNumber: 23, kind: "removed", text: "  return 6;", highlight: [9, 10] },
+              {
+                lineNumber: 23,
+                kind: "added",
+                text: "  return widthPx < 520 ? 6 : 3;",
+                highlight: [9, 30],
+              },
+              { lineNumber: 24, kind: "context", text: "}" },
+            ],
             status: "done",
             startMs: tBase + 9_100,
             completedAtMs: tBase + 10_400,
@@ -394,7 +441,7 @@ function buildCodingSeed(sample: Session): CodingTurn[] {
       },
       {
         id: "turn-seed-approval",
-        userText: "顺便把图表配色也同步更新到深浅主题。",
+        userText: "[skill:潮汐核对] 顺便把图表配色也同步更新到深浅主题。",
         userTimestampMs: now - 45_000,
         isGenerating: false,
         items: [

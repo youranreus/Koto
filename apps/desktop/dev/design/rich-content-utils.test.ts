@@ -4,10 +4,12 @@ import {
   computeOrderedListExtraCh,
   getLineNumberDigits,
   getLongMessageMetrics,
+  parseInlineMentions,
   serializeTableToHtml,
   serializeTableToMarkdown,
   serializeTableToTsv,
   splitStreamingCode,
+  tokenizeCodeLine,
 } from "./rich-content-utils.ts";
 
 describe("rich-content-utils: streaming code, tables, long messages & bubble widths (Appendices B & C)", () => {
@@ -65,5 +67,25 @@ describe("rich-content-utils: streaming code, tables, long messages & bubble wid
       clampedHeightPx: 300,
       fadeHeightPx: 37,
     });
+  });
+
+  test("parses inline file & skill mentions and highlights syntax tokens cleanly", () => {
+    const segs = parseInlineMentions("[skill:潮汐核对] 请检查 @src/chart.ts:18", [
+      "src/scale.ts:4",
+    ]);
+    expect(segs.filter((s) => s.kind !== "text")).toEqual([
+      { kind: "file", path: "src/scale.ts", line: 4, label: "src/scale.ts:4" },
+      { kind: "skill", name: "潮汐核对", label: "潮汐核对" },
+      { kind: "file", path: "src/chart.ts", line: 18, label: "src/chart.ts:18" },
+    ]);
+
+    const htmlTokens = tokenizeCodeLine('<html lang="zh-CN">', "html");
+    expect(htmlTokens.some((t) => t.kind === "tag" && t.text === "<html")).toBe(true);
+    expect(htmlTokens.some((t) => t.kind === "attr" && t.text === "lang")).toBe(true);
+    expect(htmlTokens.some((t) => t.kind === "string" && t.text === '"zh-CN"')).toBe(true);
+
+    const tsTokens = tokenizeCodeLine("export function buildTide(x: number) {", "ts");
+    expect(tsTokens.some((t) => t.kind === "keyword" && t.text === "export")).toBe(true);
+    expect(tsTokens.some((t) => t.kind === "function" && t.text === "buildTide")).toBe(true);
   });
 });

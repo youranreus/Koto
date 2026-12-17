@@ -133,17 +133,26 @@ test("输入框：中文选词不误发、499/500/501 宽度阈值、附件增�
 test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充、带草稿停止与待确认不折叠", async ({
   page,
 }) => {
-  // 1. Model, effort & reliable usage ring on session 1 vs unavailable ring on session 2
+  // 1. Combined cascading model & effort picker + ring-only reliable usage on session 1
+  const modelTrigger = page.locator("[data-model-picker-trigger='true']");
   await expect(page.locator(".composerToolBadge img")).toHaveAttribute("alt", "Codex");
-  await button(page, "选择模型").click();
-  await page.getByRole("menuitem", { name: "Claude Opus 4.6" }).click();
-  await expect(button(page, "选择模型")).toContainText("Claude Opus 4.6");
+  await modelTrigger.click();
+  await expect(page.locator("[data-cascade-model-picker='true']")).toBeVisible();
+  await page.getByRole("menuitem", { name: /^模型/ }).click();
+  await page.getByLabel("搜索模型").fill("Opus");
+  await page.getByRole("menuitemradio", { name: /Claude Opus 4\.6/ }).click();
+  await expect(modelTrigger).toContainText("Claude Opus 4.6");
 
-  await button(page, "思考深度").click();
-  await page.getByRole("menuitem", { name: "高" }).click();
-  await expect(button(page, "思考深度")).toContainText("高");
+  await modelTrigger.click();
+  await page.getByRole("menuitem", { name: /^思考深度/ }).click();
+  await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
+  await expect(modelTrigger).toContainText("高");
 
-  await expect(page.locator("[data-usage-ring='true']")).toContainText("23%");
+  // Clean ring-only indicator (no inline percentage clutter), full breakdown on click
+  await expect(page.locator("[data-usage-ring='true']")).toHaveAttribute(
+    "aria-label",
+    "上下文用量 23%",
+  );
   await page.locator("[data-usage-ring='true']").click();
   await expect(page.getByText("上下文占用（只读）")).toBeVisible();
   await expect(page.getByText("142,800")).toBeVisible();
@@ -230,13 +239,19 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
 test("助理连续气泡、跨日分隔、三点等待态转换与编码 WorkGroup 刷新后保留展开选择", async ({
   page,
 }) => {
-  // 1. Coding WorkGroup collapsed by default -> expand -> reload preserves manual expand!
+  // 1. Coding WorkGroup collapsed by default -> expand -> verify flush-left thinking, tool calls & inline diff!
   const workGroup = page.locator("[data-work-group='true']").first();
   await expect(workGroup).toHaveAttribute("data-open", "false");
   await workGroup.locator(".workGroupHeader").click();
   await expect(workGroup).toHaveAttribute("data-open", "true");
+  await expect(workGroup).toContainText("思考了");
   await expect(workGroup).toContainText("读取 2 个文件");
   await expect(workGroup).toContainText("已确认原刻度步长为 6 小时");
+
+  // Expand an edit step inside the already-opened WorkGroup to verify inline diff card!
+  await workGroup.getByRole("button", { name: /已编辑.*src\/chart\.ts/ }).click();
+  await expect(workGroup.locator("[data-inline-diff='true']")).toBeVisible();
+  await workGroup.screenshot({ path: resolve(evidence, "浅色-WorkGroup展开与Diff.png") });
 
   // Reload page -> manual expansion choice persists!
   await page.reload();
@@ -350,25 +365,63 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
 }) => {
   const desktop = page.locator(".desktop");
 
-  // 1. Long user message starts collapsed; copying copies FULL text (including line 14)
+  // 1. Long user message starts collapsed; inline file mention rendered cleanly inside body; copying copies FULL text
   const longUser = page.locator(".userBubble").first();
   await expect(longUser).toHaveAttribute("data-collapsed", "true");
+  await expect(longUser.locator(".inlineMentionTag[data-mention-kind='file']")).toBeVisible();
+  await longUser.screenshot({ path: resolve(evidence, "浅色-长消息折叠与行内引用.png") });
   await longUser.hover();
   await longUser.getByRole("button", { name: "复制用户消息" }).click();
   const copiedLong = await desktop.getAttribute("data-last-copy-text");
   expect(copiedLong).toContain("14. 以上全部项在深色与浅色主题下都要清晰可读。");
-  await longUser.getByRole("button", { name: "展开全文" }).click();
+  await longUser.getByRole("button", { name: "展开" }).click();
   await expect(longUser).toHaveAttribute("data-collapsed", "false");
 
-  // 2. Long code block collapsed by default, radius 8px, >=2-digit line numbers, copy feedback, cross-chunk copy
+  // Verify inline skill mention on turn 2 user message
+  await expect(
+    page.locator(".userBubble .inlineMentionTag[data-mention-kind='skill']"),
+  ).toContainText("潮汐核对");
+
+  // 2. Long code block collapsed by default, radius 12px, floating pill + settings popover (wrap & line numbers), copy & cross-chunk copy
   const tsBlock = page.locator(".codeBlock[data-lang='ts']").first();
-  await expect(tsBlock).toHaveCSS("border-radius", "8px");
+  await expect(tsBlock).toHaveCSS("border-radius", "12px");
   await expect(tsBlock).toHaveAttribute("data-collapsed", "true");
   await tsBlock.getByRole("button", { name: /展开其余/ }).click();
   await expect(tsBlock).toHaveAttribute("data-collapsed", "false");
+  await tsBlock.hover();
+  await tsBlock.locator("[data-code-settings-trigger='true']").click();
+  await expect(page.locator("[data-code-settings-popover='true']")).toBeVisible();
+  await tsBlock.screenshot({ path: resolve(evidence, "浅色-代码块设置浮层.png") });
+  await page.getByRole("switch", { name: "自动换行" }).click();
+  await expect(tsBlock).toHaveAttribute("data-wrap", "true");
+  await page.getByRole("switch", { name: "显示行号" }).click();
+  await expect(tsBlock).toHaveAttribute("data-line-numbers", "false");
+  await page.getByRole("switch", { name: "显示行号" }).click();
+  await expect(tsBlock).toHaveAttribute("data-line-numbers", "true");
+  await esc(page);
+
   const copyCodeBtn = tsBlock.getByRole("button", { name: "复制代码" });
   await copyCodeBtn.click();
   await expect(tsBlock.locator("[data-copied='true']")).toBeVisible();
+
+  // Changed-files card screenshot (zero internal horizontal dividers)
+  await page
+    .locator(".changeSummaryCard")
+    .first()
+    .screenshot({
+      path: resolve(evidence, "浅色-变更文件卡片.png"),
+    });
+
+  // Composer single-line, cascading model picker, and multi-line expanded screenshots
+  const composerRegion = page.locator(".composerRegion");
+  await composerRegion.screenshot({ path: resolve(evidence, "浅色-底部单行输入框.png") });
+  await page.locator("[data-model-picker-trigger='true']").click();
+  await page.getByRole("menuitem", { name: /^模型/ }).click();
+  await page.screenshot({ path: resolve(evidence, "浅色-级联模型选择器.png") });
+  await esc(page);
+  await page.getByLabel("消息", { exact: true }).fill("第一行内容\n第二行多行展开样式");
+  await composerRegion.screenshot({ path: resolve(evidence, "浅色-底部多行输入框.png") });
+  await page.getByLabel("消息", { exact: true }).fill("");
 
   // Cross-chunk code copy: first chunk copies full code, end chunk hides copy button
   const firstChunk = page.locator(".codeBlock[data-chunk-position='first']").first();

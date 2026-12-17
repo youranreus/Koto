@@ -1,5 +1,5 @@
 import { Button, FileIcon, Icon } from "@koto/design";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
   type AssistantWaitingVariant,
@@ -16,6 +16,7 @@ import {
   estimateChangeSummaryHeight,
   formatWorkDuration,
   type GroupedRow,
+  type InlineDiffLine,
   resolveFoldOpen,
   summarizeActivities,
   type TurnItem,
@@ -26,11 +27,12 @@ import {
   type RichContentCallbacks,
   RichImageView,
   RichMarkdown,
+  SyntaxHighlightedLine,
   TIDE_COAST_IMAGE,
   TimedCopyIconButton,
   writeClipboardText,
 } from "./rich-content.tsx";
-import { getLongMessageMetrics } from "./rich-content-utils.ts";
+import { getLongMessageMetrics, parseInlineMentions } from "./rich-content-utils.ts";
 
 export interface CodingTurn {
   id: string;
@@ -51,6 +53,66 @@ function formatAbsoluteTime(timestampMs: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
     d.getDate(),
   ).padStart(2, "0")} ${formatTimeHm(timestampMs)}`;
+}
+
+function inferLangFromPath(path?: string): string {
+  if (!path) return "ts";
+  if (path.endsWith(".html") || path.endsWith(".xml")) return "html";
+  if (path.endsWith(".css")) return "css";
+  if (
+    path.endsWith(".ts") ||
+    path.endsWith(".tsx") ||
+    path.endsWith(".js") ||
+    path.endsWith(".jsx")
+  )
+    return "ts";
+  return "plain";
+}
+
+function InlineDiffView({
+  lines,
+  path,
+}: {
+  lines: readonly InlineDiffLine[];
+  path?: string | undefined;
+}) {
+  const lang = inferLangFromPath(path);
+  return (
+    <div className="inlineDiffCard koto-scroll-area" data-inline-diff="true">
+      <div className="inlineDiffLines">
+        {lines.map((line) => {
+          const marker = line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " ";
+          const hl = line.highlight;
+          return (
+            <div
+              key={`${line.lineNumber}-${line.kind}-${line.text.slice(0, 16)}`}
+              className={`inlineDiffRow ${line.kind}`}
+            >
+              <span className="inlineDiffNo" aria-hidden="true">
+                {line.lineNumber}
+              </span>
+              <span className="inlineDiffMarker" aria-hidden="true">
+                {marker}
+              </span>
+              <span className="inlineDiffCode">
+                {hl && hl[1] > hl[0] ? (
+                  <>
+                    <SyntaxHighlightedLine text={line.text.slice(0, hl[0])} lang={lang} />
+                    <mark className={`inlineDiffHighlight ${line.kind}`}>
+                      <SyntaxHighlightedLine text={line.text.slice(hl[0], hl[1])} lang={lang} />
+                    </mark>
+                    <SyntaxHighlightedLine text={line.text.slice(hl[1])} lang={lang} />
+                  </>
+                ) : (
+                  <SyntaxHighlightedLine text={line.text} lang={lang} />
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export function ThreeDotsIndicator({
@@ -100,7 +162,7 @@ export function UserMessageBubble({
   const bodyRef = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [metrics, setMetrics] = useState(() => getLongMessageMetrics(24));
+  const [clampedPx, setClampedPx] = useState(288);
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -110,8 +172,9 @@ export function UserMessageBubble({
       const style = getComputedStyle(el);
       const lh = Number.parseFloat(style.lineHeight) || 24;
       const m = getLongMessageMetrics(lh);
-      setMetrics(m);
-      // Probe overflow against 12.5 * lineHeight + 28 (Appendix A composer.md)
+      // Align clamped height to a whole integer multiple of line-height so no line is sliced mid-glyph
+      const wholeLines = Math.max(4, Math.floor(m.clampedHeightPx / lh));
+      setClampedPx(Math.round(wholeLines * lh));
       setOverflows(el.scrollHeight > m.probeHeightPx);
     };
     measure();
@@ -125,6 +188,15 @@ export function UserMessageBubble({
   const cornerClasses = compactCorners
     ? `${compactCorners.prev ? "contPrev" : ""} ${compactCorners.next ? "contNext" : ""}`
     : "";
+  const segments = (() => {
+    let offset = 0;
+    return parseInlineMentions(text, references).map((seg) => {
+      const len = seg.kind === "text" ? seg.text.length : seg.label.length;
+      const key = `${offset}:${seg.kind}:${seg.kind === "text" ? seg.text.slice(0, 10) : seg.label}`;
+      offset += len;
+      return { seg, key };
+    });
+  })();
 
   return (
     <div
@@ -133,31 +205,11 @@ export function UserMessageBubble({
       data-user-message="true"
     >
       <div
-        className={`userBubble message ${cornerClasses}`}
+        className={`userBubble message ${cornerClasses} ${overflows ? "isLong" : ""}`}
         data-collapsed={isCollapsed ? "true" : "false"}
       >
-        {references && references.length > 0 && (
-          <div className="userMetaChips">
-            {references.map((refStr) => {
-              const m = /^([\w./-]+?)(?::(\d+)(?:-\d+)?)?$/.exec(refStr);
-              const path = m?.[1] ?? refStr;
-              const line = m?.[2] ? Number(m[2]) : undefined;
-              return (
-                <button
-                  key={refStr}
-                  type="button"
-                  className="userRefChip"
-                  onClick={() => onOpenFile?.({ path, line, label: refStr })}
-                >
-                  <FileIcon path={path} />
-                  <span>{refStr}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
         {attachments && attachments.length > 0 && (
-          <div className="userMetaChips">
+          <div className="userAttachRow">
             {attachments.map((att) => (
               <span key={att.id} className="userAttachChip">
                 {att.kind === "image" ? (
@@ -173,16 +225,33 @@ export function UserMessageBubble({
         <div
           ref={bodyRef}
           className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
-          style={
-            isCollapsed
-              ? {
-                  maxHeight: `${metrics.clampedHeightPx}px`,
-                  ["--fade-height" as string]: `${metrics.fadeHeightPx}px`,
-                }
-              : undefined
-          }
+          style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
         >
-          {text}
+          {segments.map(({ seg, key }) => {
+            if (seg.kind === "file") {
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="inlineMentionTag"
+                  data-mention-kind="file"
+                  onClick={() => onOpenFile?.({ path: seg.path, line: seg.line, label: seg.label })}
+                >
+                  <FileIcon path={seg.path} />
+                  <span>{seg.label}</span>
+                </button>
+              );
+            }
+            if (seg.kind === "skill") {
+              return (
+                <span key={key} className="inlineMentionTag" data-mention-kind="skill">
+                  <Icon name="zap" size="sm" />
+                  <span>{seg.label}</span>
+                </span>
+              );
+            }
+            return <Fragment key={key}>{seg.text}</Fragment>;
+          })}
         </div>
         {overflows && (
           <button
@@ -194,7 +263,8 @@ export function UserMessageBubble({
               setExpanded((v) => !v);
             }}
           >
-            {expanded ? "收起" : "展开全文"}
+            <span>{expanded ? "收起" : "展开"}</span>
+            <Icon name={expanded ? "chevron-up" : "chevron-down"} size="xs" />
           </button>
         )}
         <div className="userBubbleHoverAction">
@@ -355,6 +425,57 @@ export function AssistantTranscriptView({
   );
 }
 
+function ThinkingStepView({
+  item,
+  stepFoldKey,
+  foldOverrides,
+  onToggleFold,
+  agentFontSize,
+}: {
+  item: ActivityTurnItem;
+  stepFoldKey: string;
+  foldOverrides: Record<string, boolean>;
+  onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
+  agentFontSize: number;
+}) {
+  const hasBody = Boolean(item.detail);
+  const open = foldOverrides[stepFoldKey] ?? hasBody;
+  const durationLabel =
+    item.completedAtMs && item.completedAtMs - item.startMs >= 1000
+      ? formatWorkDuration(item.completedAtMs - item.startMs)
+      : "片刻";
+
+  return (
+    <div
+      className="thinkingRow"
+      data-thinking-step="true"
+      data-open={open ? "true" : "false"}
+      style={{ fontSize: `${agentFontSize}px` }}
+    >
+      <button
+        type="button"
+        className="stepRowTrigger thinkingTrigger"
+        aria-expanded={hasBody ? open : undefined}
+        disabled={!hasBody}
+        onClick={() => hasBody && onToggleFold(stepFoldKey, !open)}
+      >
+        <span className="stepVerb">思考了</span>
+        <span className="stepMutedTarget">{durationLabel}</span>
+        {hasBody && (
+          <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
+            <Icon name="chevron-down" size="xs" />
+          </span>
+        )}
+      </button>
+      {open && hasBody && (
+        <div className="thinkingBody" data-thinking-body="true">
+          {item.detail}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ActivityStepRow({
   item,
   stepFoldKey,
@@ -368,12 +489,68 @@ function ActivityStepRow({
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
 }) {
+  if (item.kind === "thinking") {
+    return (
+      <ThinkingStepView
+        item={item}
+        stepFoldKey={stepFoldKey}
+        foldOverrides={foldOverrides}
+        onToggleFold={onToggleFold}
+        agentFontSize={agentFontSize}
+      />
+    );
+  }
+
   const open = foldOverrides[stepFoldKey] ?? false;
   const isRunning = item.status === "running";
   const isError = item.status === "error";
   const isAborted = item.status === "aborted";
   const isPendingApproval = item.kind === "approval" && item.status === "pending";
-  const hasDetail = Boolean(item.detail || item.path || item.approvalDetail);
+  const hasDiff = Boolean(item.diffLines && item.diffLines.length > 0);
+  const hasDetail = Boolean(hasDiff || item.detail || item.approvalDetail);
+
+  // Concise Grok Build phrasing: "已读取 src/chart.ts", "已编辑 src/chart.ts +24 -8"
+  const renderLabelContent = () => {
+    if (isPendingApproval) {
+      return <span>待确认：{item.approvalTitle ?? item.label}</span>;
+    }
+    if (item.kind === "read" && item.path) {
+      return (
+        <>
+          <span className="stepVerb">{isRunning ? "正在读取" : "已读取"}</span>
+          <span className="stepMutedTarget">{item.path}</span>
+        </>
+      );
+    }
+    if ((item.kind === "edit" || item.kind === "delete") && item.path) {
+      const verb =
+        item.kind === "delete"
+          ? isRunning
+            ? "正在删除"
+            : "已删除"
+          : isRunning
+            ? "正在编辑"
+            : "已编辑";
+      return (
+        <>
+          <span className="stepVerb">{verb}</span>
+          <span className="stepMutedTarget">{item.path}</span>
+          {(item.added || item.removed) && (
+            <span className="stepDiffCounts">
+              {item.added ? <span className="statAdd">+{item.added}</span> : null}
+              {item.removed ? <span className="statDel">-{item.removed}</span> : null}
+            </span>
+          )}
+        </>
+      );
+    }
+    return (
+      <>
+        <span className={isRunning ? "shimmerText" : ""}>{item.label}</span>
+        {item.path && <span className="stepMutedTarget">{item.path}</span>}
+      </>
+    );
+  };
 
   return (
     <div
@@ -381,6 +558,7 @@ function ActivityStepRow({
         isAborted ? "aborted" : ""
       }`}
       data-step-status={item.status}
+      data-step-kind={item.kind}
       style={{ fontSize: `${agentFontSize}px` }}
     >
       <button
@@ -393,21 +571,24 @@ function ActivityStepRow({
         {isError && <Icon name="circle-x" size="xs" />}
         {isAborted && <Icon name="circle-stop" size="xs" />}
         {isPendingApproval && <Icon name="shield-alert" size="xs" />}
-        <span className={isRunning ? "shimmerText" : ""}>
-          {isPendingApproval ? `待确认：${item.approvalTitle ?? item.label}` : item.label}
+        <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
+          {renderLabelContent()}
         </span>
-        {item.path && <span className="stepPath">{item.path}</span>}
         {hasDetail && (
           <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
-            <Icon name="chevron-right" size="xs" />
+            <Icon name="chevron-down" size="xs" />
           </span>
         )}
       </button>
-      {open && hasDetail && (
-        <div className="stepDetail koto-scroll-area" data-step-detail="true">
-          {item.detail ?? item.approvalDetail ?? item.path}
-        </div>
-      )}
+      {open &&
+        hasDetail &&
+        (hasDiff && item.diffLines ? (
+          <InlineDiffView lines={item.diffLines} path={item.path} />
+        ) : (
+          <div className="stepDetail koto-scroll-area" data-step-detail="true">
+            {item.detail ?? item.approvalDetail ?? item.path}
+          </div>
+        ))}
     </div>
   );
 }
@@ -429,6 +610,19 @@ function ActivityGroupView({
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
 }) {
+  // Single thinking item renders directly in Grok Build's flush-left thinking style
+  if (row.channel === "thinking" && row.items.length === 1 && row.items[0]) {
+    return (
+      <ThinkingStepView
+        item={row.items[0]}
+        stepFoldKey={`${sessionId}::${turnId}::step:${row.items[0].id}`}
+        foldOverrides={foldOverrides}
+        onToggleFold={onToggleFold}
+        agentFontSize={agentFontSize}
+      />
+    );
+  }
+
   const sourceIds = row.items.map((item) => item.id);
   const sourceOverrides = sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
   const hasError = row.items.some((item) => item.status === "error");
@@ -456,7 +650,7 @@ function ActivityGroupView({
         {hasError && <Icon name="circle-alert" size="xs" />}
         <span className={isRunning ? "shimmerText" : ""}>{summary}</span>
         <span className={`stepChevron ${isOpen ? "open" : ""}`} aria-hidden="true">
-          <Icon name="chevron-right" size="xs" />
+          <Icon name="chevron-down" size="xs" />
         </span>
       </button>
 
@@ -464,8 +658,9 @@ function ActivityGroupView({
         <div className="stepPeek koto-scroll-area" data-step-peek="true">
           {row.items.map((item) => (
             <div key={item.id} className="stepPeekLine">
-              <span className={item.status === "running" ? "shimmerText" : ""}>{item.label}</span>
-              {item.path && <span className="stepPath">{item.path}</span>}
+              <span className={item.status === "running" ? "shimmerText" : ""}>
+                {item.kind === "read" && item.path ? `读取 ${item.path}` : item.label}
+              </span>
             </div>
           ))}
         </div>
@@ -628,7 +823,7 @@ export function CodingTurnView({
                       : `已工作${label ? ` 用时 ${label}` : ""}`}
                   </span>
                   <span className={`stepChevron ${wgOpen ? "open" : ""}`} aria-hidden="true">
-                    <Icon name="chevron-right" size="xs" />
+                    <Icon name="chevron-down" size="xs" />
                   </span>
                 </button>
                 {wgOpen && (
@@ -691,7 +886,7 @@ export function CodingTurnView({
             data-estimated-height={estimateChangeSummaryHeight(fileChanges.length)}
           >
             <div className="changeSummaryHeader">
-              <span>已变更 {fileChanges.length} 个文件</span>
+              <span>{fileChanges.length} 个文件已更改</span>
               {onOpenReview && (
                 <button type="button" className="changeReviewLink" onClick={onOpenReview}>
                   变更审阅
@@ -724,7 +919,10 @@ export function CodingTurnView({
                 className="changeMoreBtn"
                 onClick={() => setShowAllChanges((v) => !v)}
               >
-                {showAllChanges ? "收起文件列表" : `查看其余 ${fileChanges.length - 5} 个文件`}
+                <span>
+                  {showAllChanges ? "收起文件列表" : `查看其余 ${fileChanges.length - 5} 个文件`}
+                </span>
+                <Icon name={showAllChanges ? "chevron-up" : "chevron-down"} size="xs" />
               </button>
             )}
           </div>

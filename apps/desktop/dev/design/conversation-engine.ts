@@ -19,12 +19,21 @@ export type ActivityKind =
 
 export type ActivityStatus = "running" | "done" | "error" | "aborted" | "skipped" | "pending";
 
+export interface InlineDiffLine {
+  lineNumber: number;
+  kind: "context" | "removed" | "added";
+  text: string;
+  /** Optional inline changed substring range [start, end) for Grok Build-style word highlight */
+  highlight?: readonly [number, number] | undefined;
+}
+
 export interface ActivityTurnItem {
   id: string;
   kind: ActivityKind;
   label: string;
   path?: string | undefined;
   detail?: string | undefined;
+  diffLines?: readonly InlineDiffLine[] | undefined;
   status: ActivityStatus;
   startMs: number;
   completedAtMs?: number | undefined;
