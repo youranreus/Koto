@@ -2,7 +2,7 @@ import { Button, Icon, Input, Switch } from "@koto/design";
 import { useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import { type Project, projects, type Tool } from "./scenes.ts";
-import { buildCrossPreviewHref, nextSettingsNavIndex } from "./settings-nav.ts";
+import { nextSettingsNavIndex } from "./settings-nav.ts";
 import { Choice, Modal } from "./shared.tsx";
 
 const sections = [
@@ -362,6 +362,7 @@ export function Settings({
 }) {
   const [page, go] = useState(start);
   const detail = useRef<HTMLElement>(null);
+  const navRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const { local, shared } = prefs;
   const p = local ?? shared;
   const allPages = sections.flat();
@@ -372,37 +373,38 @@ export function Settings({
           className="koto-scroll-area"
           aria-label="设置分类"
           onKeyDown={(e) => {
-            const target = e.target as HTMLElement | null;
-            const currentId = target?.id ?? "";
-            if (!currentId.startsWith("settings-")) return;
-            const currentName = currentId.slice("settings-".length);
-            const idx = allPages.indexOf(currentName as (typeof allPages)[number]);
+            const idx = navRefs.current.indexOf(e.target as HTMLButtonElement);
             if (idx < 0) return;
             const nextIdx = nextSettingsNavIndex(idx, allPages.length, e.key);
             if (nextIdx === null) return;
             e.preventDefault();
-            const nextName = allPages[nextIdx];
-            if (nextName) document.getElementById(`settings-${nextName}`)?.focus();
+            navRefs.current[nextIdx]?.focus();
           }}
         >
           {sections.map((group) => (
             <div key={group.join()}>
-              {group.map((name) => (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  id={`settings-${name}`}
-                  key={name}
-                  aria-current={(page || "常规") === name}
-                  onClick={() => {
-                    go(name);
-                    requestAnimationFrame(() => detail.current?.focus());
-                  }}
-                >
-                  <Icon name={icons[name]} />
-                  {name}
-                </Button>
-              ))}
+              {group.map((name) => {
+                const navIndex = allPages.indexOf(name);
+                return (
+                  <Button
+                    ref={(el) => {
+                      navRefs.current[navIndex] = el;
+                    }}
+                    type="button"
+                    variant="ghost"
+                    id={`settings-${name}`}
+                    key={name}
+                    aria-current={(page || "常规") === name}
+                    onClick={() => {
+                      go(name);
+                      requestAnimationFrame(() => detail.current?.focus());
+                    }}
+                  >
+                    <Icon name={icons[name]} />
+                    {name}
+                  </Button>
+                );
+              })}
             </div>
           ))}
         </nav>
@@ -585,25 +587,6 @@ export function Settings({
                   </p>
                   <p>
                     演示控制<small className="deviceStatus">⌘ ⇧ D</small>
-                  </p>
-                  <p>
-                    设计系统预览
-                    <a
-                      className="deviceStatus"
-                      data-testid="settings-open-design-system"
-                      href={buildCrossPreviewHref(
-                        "design-system",
-                        typeof window !== "undefined" ? window.location.protocol : "http:",
-                        {
-                          theme: prefs.theme === "深色" ? "dark" : "light",
-                          uiSize: p.uiSize,
-                          msgSize: p.messageSize,
-                          codeSize: p.codeSize,
-                        },
-                      )}
-                    >
-                      打开 Koto Design System ↗
-                    </a>
                   </p>
                 </>
               )}

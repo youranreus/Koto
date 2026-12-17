@@ -70,7 +70,8 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
     await page.getByRole("option", { name: "18 px" }).click();
     await page.getByRole("combobox", { name: "代码字号" }).click();
     await page.getByRole("option", { name: "14 px" }).click();
-    await page.waitForTimeout(220);
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(page.getByTestId("measured-code-type")).toHaveText("14px / 23px");
 
     await page.screenshot({ path: resolve(EVIDENCE_DIR, "design-system-dark-16-18.png") });
 
@@ -129,10 +130,12 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
 
     // 2. Scroll file viewer and quote lines into draft, then add extra draft + selection [2, 7]
     const fileScroller = page.locator(".wbFileBody").first();
-    await fileScroller.evaluate((el) => {
+    const targetFileTop = await fileScroller.evaluate((el) => {
       el.scrollTop = 140;
       el.dispatchEvent(new Event("scroll"));
+      return Math.round(el.scrollTop);
     });
+    expect(targetFileTop).toBeGreaterThan(0);
     await page.getByRole("button", { name: "选择第 15 行" }).click();
     await page.getByRole("button", { name: "选择第 17 行" }).click({ modifiers: ["Shift"] });
     await page.getByRole("button", { name: "引用追问" }).click();
@@ -197,6 +200,14 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
       )
       .toBeLessThanOrEqual(8);
     await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+    await expect
+      .poll(() =>
+        fileScroller.evaluate(
+          (el, expected) => Math.abs(Math.round(el.scrollTop) - expected),
+          targetFileTop,
+        ),
+      )
+      .toBeLessThanOrEqual(8);
 
     // 7. Regression check: newly created session on 工作室 Mac mini with Claude uses /Users/studio/tide & Claude model
     await page.getByRole("button", { name: "新建会话" }).click();
@@ -263,22 +274,49 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
     await expect(composer).toHaveValue("带草稿停止保留内容");
     await expect(page.locator(".codingTranscript")).toContainText("已主动停止生成");
 
-    // Streaming -> disconnect -> reconnect -> completes without duplicate items
+    // Streaming -> disconnect -> reconnect -> completes cleanly without duplicate items
     await page.keyboard.press("Control+Shift+D");
-    await page
-      .getByRole("dialog", { name: "演示控制" })
-      .getByRole("button", { name: "开始编码流式回放" })
-      .click();
+    const demoFast = page.getByRole("dialog", { name: "演示控制" });
+    await demoFast.getByRole("combobox", { name: "回放速度" }).click();
+    await page.getByRole("option", { name: "4×" }).click();
+    await demoFast.getByRole("button", { name: "开始编码流式回放" }).click();
     await page.keyboard.press("Control+Shift+D");
     const demo2 = page.getByRole("dialog", { name: "演示控制" });
     await demo2.getByRole("combobox", { name: "异常" }).click();
     await page.getByRole("option", { name: "连接中断" }).click();
     await page.keyboard.press("Escape");
-    await expect(page.locator(".warning")).toContainText("连接中断");
-    await page.locator(".warning button", { hasText: "重新连接" }).click();
-    await expect(page.locator(".warning")).toHaveCount(0);
+    const alertBanner = page.getByRole("alert");
+    await expect(alertBanner).toContainText("连接中断");
+    await alertBanner.getByRole("button", { name: "重新连接" }).click();
+    await expect(alertBanner).toHaveCount(0);
+    await expect(page.getByText("已收到，我会继续整理。").last()).toBeVisible();
 
-    // Reset clears everything cleanly and repeat play succeeds
+    // Pending approval decision ("仅允许这次") resolves card without escalating Settings permissions
+    await page.getByRole("button", { name: "仅允许这次" }).click();
+    await expect(page.getByText("正在更新图表样式。")).toBeVisible();
+    await page.keyboard.press("Control+,");
+    await page.getByRole("button", { name: "执行权限" }).click();
+    await expect(page.getByRole("dialog", { name: "设置" })).toContainText(
+      "已保存 · 需审批 / 需审批 / 需审批",
+    );
+    await page.keyboard.press("Escape");
+
+    // Business failure & technical failure both surface distinctly
+    await page.keyboard.press("Control+Shift+D");
+    await page
+      .getByRole("dialog", { name: "演示控制" })
+      .getByRole("button", { name: "模拟业务失败" })
+      .click();
+    await expect(page.getByText("断言失败：满潮刻度偏差超过 5 分钟")).toBeVisible();
+
+    await page.keyboard.press("Control+Shift+D");
+    await page
+      .getByRole("dialog", { name: "演示控制" })
+      .getByRole("button", { name: "模拟技术异常" })
+      .click();
+    await expect(page.getByText("模型流式通道中断（网络抖动）")).toBeVisible();
+
+    // Reset clears everything cleanly and repeat playback succeeds without residual state
     await page.keyboard.press("Control+Shift+D");
     await page
       .getByRole("dialog", { name: "演示控制" })
@@ -286,6 +324,14 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
       .click();
     await expect(composer).toHaveValue("");
     await expect(page.locator("[data-queue-item]")).toHaveCount(0);
+    await expect(page.getByText("断言失败：满潮刻度偏差超过 5 分钟")).toHaveCount(0);
+
+    await page.keyboard.press("Control+Shift+D");
+    const demoReplay = page.getByRole("dialog", { name: "演示控制" });
+    await demoReplay.getByRole("combobox", { name: "回放速度" }).click();
+    await page.getByRole("option", { name: "4×" }).click();
+    await demoReplay.getByRole("button", { name: "开始编码流式回放" }).click();
+    await expect(page.getByText("已收到，我会继续整理。")).toBeVisible();
 
     // 3. Dual right-side terminals isolated across switch & reconnect
     await page.keyboard.press("Control+j");
@@ -352,24 +398,24 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
 
       for (const vp of VIEWPORT_MATRIX) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
-        await page.waitForTimeout(80);
-
-        const metrics = await page.evaluate(() => ({
-          scrollWidth: document.documentElement.scrollWidth,
-          innerWidth: window.innerWidth,
-          composerRect:
-            document.querySelector("textarea.composerInput")?.getBoundingClientRect() ?? null,
-          headerRect: document.querySelector(".chatBar")?.getBoundingClientRect() ?? null,
-        }));
-
-        expect(
-          metrics.scrollWidth,
-          `Koto Design ${combo.tag} @ ${vp.name} horizontal overflow`,
-        ).toBeLessThanOrEqual(metrics.innerWidth + 1);
-        expect(metrics.composerRect).not.toBeNull();
-        expect(metrics.composerRect?.width).toBeGreaterThan(120);
-        expect(metrics.headerRect).not.toBeNull();
-        expect(metrics.headerRect?.height).toBeGreaterThan(28);
+        await expect
+          .poll(async () => {
+            const m = await page.evaluate(() => ({
+              scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth,
+              composerWidth:
+                document.querySelector("textarea.composerInput")?.getBoundingClientRect().width ??
+                0,
+              headerHeight: document.querySelector(".chatBar")?.getBoundingClientRect().height ?? 0,
+            }));
+            return (
+              m.innerWidth === vp.width &&
+              m.scrollWidth <= m.innerWidth + 1 &&
+              m.composerWidth > 120 &&
+              m.headerHeight > 28
+            );
+          })
+          .toBe(true);
 
         // Capture representative screenshots across key matrix slots for visual review
         if (
@@ -413,7 +459,7 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
     await page.goto(`${server.url}/design-system?theme=dark&uiSize=16&msgSize=18`);
     for (const vp of VIEWPORT_MATRIX) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.waitForTimeout(60);
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(vp.width);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );

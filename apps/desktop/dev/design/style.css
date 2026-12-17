@@ -3065,6 +3065,7 @@ body {
 .demoCrossLink {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
   padding: var(--koto-spacing-xs) var(--koto-spacing-md);
   border-radius: var(--koto-radius-base);
@@ -3080,11 +3081,4 @@ body {
 }
 .demoCrossLink:hover {
   background: var(--koto-fill-secondary-hover);
-}
-.settings a.deviceStatus {
-  color: var(--koto-accent-text);
-  text-decoration: none;
-}
-.settings a.deviceStatus:hover {
-  text-decoration: underline;
 }

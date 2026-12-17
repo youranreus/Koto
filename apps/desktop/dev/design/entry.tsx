@@ -3,6 +3,7 @@ import { Button, DesignProvider, Icon, Input } from "@koto/design";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import { buildCrossPreviewHref } from "../preview-links.ts";
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
 import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
@@ -40,7 +41,6 @@ import {
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
 import { initial, motions, Settings, scrollbars } from "./settings.tsx";
-import { buildCrossPreviewHref } from "./settings-nav.ts";
 import { Choice, Modal } from "./shared.tsx";
 import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
 import { WorkbenchPanel } from "./workbench-panel.tsx";
@@ -236,12 +236,14 @@ function PlaybackDriver({
         });
       });
 
-      // Stage 3: streaming prose replaces waiting bubble
+      // Stage 3: streaming prose replaces waiting bubble (idempotent across reconnects)
       schedule(stepMs * 2, () => {
         store((prev) => {
           const target = prev[id];
           if (!target?.pending) return prev;
-          const msgId = `mind-stream-${Date.now()}`;
+          const lastUser = [...target.assistantMessages].reverse().find((m) => m.role === "user");
+          const msgId = `mind-stream-${lastUser?.id ?? "turn"}`;
+          if (target.assistantMessages.some((m) => m.id === msgId)) return prev;
           const nextMsg: AssistantMessage = {
             id: msgId,
             role: "assistant",
@@ -279,13 +281,18 @@ function PlaybackDriver({
         });
       });
 
-      // Stage 5: second consecutive assistant bubble completes
+      // Stage 5: second consecutive assistant bubble completes (idempotent across reconnects)
       schedule(stepMs * 4, () => {
         store((prev) => {
           const target = prev[id];
           if (!target?.pending) return prev;
+          const lastUser = [...target.assistantMessages].reverse().find((m) => m.role === "user");
+          const finalId = `mind-final-${lastUser?.id ?? "turn"}`;
+          if (target.assistantMessages.some((m) => m.id === finalId)) {
+            return { ...prev, [id]: { ...target, pending: false, assistantWaiting: "none" } };
+          }
           const finalMsg: AssistantMessage = {
-            id: `mind-final-${Date.now()}`,
+            id: finalId,
             role: "assistant",
             text: "已收到，我会继续整理。",
             timestampMs: Date.now(),
@@ -462,6 +469,18 @@ function readInitialPrefs(): typeof initial {
   }
 }
 
+function captureScrollSnapshot(el: HTMLElement) {
+  const distanceFromBottom = Math.max(
+    0,
+    Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
+  );
+  return {
+    scrollTop: Math.round(el.scrollTop),
+    caughtUp: isNearBottom(distanceFromBottom),
+    distanceFromBottom,
+  };
+}
+
 function Desktop({ reset }: { reset: () => void }) {
   const initialPersisted = useMemo(() => loadPersisted(), []);
   const [prefs, update] = useState(readInitialPrefs);
@@ -610,15 +629,7 @@ function Desktop({ reset }: { reset: () => void }) {
   function select(id: string) {
     const scroller = scrollRef.current;
     if (scroller) {
-      const dist = Math.max(
-        0,
-        Math.round(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight),
-      );
-      scrollPositionsRef.current[active] = {
-        scrollTop: Math.round(scroller.scrollTop),
-        caughtUp: isNearBottom(dist),
-        distanceFromBottom: dist,
-      };
+      scrollPositionsRef.current[active] = captureScrollSnapshot(scroller);
     }
     activate(id);
     setSendError("");
@@ -1235,6 +1246,28 @@ function Desktop({ reset }: { reset: () => void }) {
     }
   }
 
+  // Track scrollbar drag (pointerdown) and keyboard scroll keys so scroll restoration yields to user input
+  useEffect(() => {
+    void active;
+    const el = scrollRef.current;
+    if (!el) return;
+    const markUserScroll = () => {
+      lastUserScrollInputRef.current = Date.now();
+      programmaticFollowUntilRef.current = 0;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(e.key)) {
+        markUserScroll();
+      }
+    };
+    el.addEventListener("pointerdown", markUserScroll, { passive: true });
+    el.addEventListener("keydown", onKey);
+    return () => {
+      el.removeEventListener("pointerdown", markUserScroll);
+      el.removeEventListener("keydown", onKey);
+    };
+  }, [active]);
+
   // Restore saved conversation reading scroll position when switching back to a session
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -1246,8 +1279,8 @@ function Desktop({ reset }: { reset: () => void }) {
       if (lastUserScrollInputRef.current >= switchStartedAt) return;
       programmaticFollowUntilRef.current = Date.now() + 80;
       el.scrollTop = saved.scrollTop;
-      const dist = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
-      setScrollState({ distanceFromBottom: dist, caughtUp: isNearBottom(dist) });
+      const snap = captureScrollSnapshot(el);
+      setScrollState({ distanceFromBottom: snap.distanceFromBottom, caughtUp: snap.caughtUp });
     };
     applySaved();
     const raf = requestAnimationFrame(applySaved);
@@ -1549,28 +1582,21 @@ function Desktop({ reset }: { reset: () => void }) {
             }}
             onScroll={(e) => {
               const el = e.currentTarget;
-              const dist = Math.max(
-                0,
-                Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
-              );
+              const snap = captureScrollSnapshot(el);
               const now = Date.now();
               const isUserWindow = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
               const isProgrammatic = !isUserWindow && now < programmaticFollowUntilRef.current;
               if (isProgrammatic) {
-                if (isNearBottom(dist)) {
+                if (snap.caughtUp) {
                   setScrollState({ distanceFromBottom: 0, caughtUp: true });
                 }
                 return;
               }
               setScrollState({
-                distanceFromBottom: dist,
-                caughtUp: isNearBottom(dist),
+                distanceFromBottom: snap.distanceFromBottom,
+                caughtUp: snap.caughtUp,
               });
-              scrollPositionsRef.current[active] = {
-                scrollTop: Math.round(el.scrollTop),
-                caughtUp: isNearBottom(dist),
-                distanceFromBottom: dist,
-              };
+              scrollPositionsRef.current[active] = snap;
             }}
           >
             <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
@@ -1921,18 +1947,15 @@ function Desktop({ reset }: { reset: () => void }) {
                 <a
                   className="demoCrossLink"
                   data-testid="demo-open-design-system"
-                  href={buildCrossPreviewHref(
-                    "design-system",
-                    typeof window !== "undefined" ? window.location.protocol : "http:",
-                    {
-                      theme: prefs.theme === "深色" ? "dark" : "light",
-                      uiSize: p.uiSize,
-                      msgSize: p.messageSize,
-                      codeSize: p.codeSize,
-                    },
-                  )}
+                  href={buildCrossPreviewHref("design-system", {
+                    theme: prefs.theme === "深色" ? "dark" : "light",
+                    uiSize: p.uiSize,
+                    msgSize: p.messageSize,
+                    codeSize: p.codeSize,
+                  })}
                 >
-                  打开设计系统预览 ↗
+                  <span>打开设计系统预览</span>
+                  <Icon name="arrow-up-right" size="xs" />
                 </a>
               </div>
             </>

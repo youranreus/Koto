@@ -407,9 +407,9 @@ export function FoundationsSection({
             </pre>
           </div>
           <p className={styles.cardMeta}>
-            调节范围注记：代码字号 10–22px（对照 Build 3.35.4 `codeFontSizeCssPx`）；界面字号
+            调节范围注记：代码字号 10–22px（对照 Build 3.35.4 设置项范围）；界面字号
             12–16px、消息字号 12–22px 已在双预览中统一校准{" "}
-            <span className={`${styles.badge} ${styles.badgeAligned}`}>已校准</span>。
+            <span className={`${styles.badge} ${styles.badgeOk}`}>已校准</span>。
           </p>
         </div>
       </div>

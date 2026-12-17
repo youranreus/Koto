@@ -13,13 +13,13 @@ import {
 } from "@koto/design";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { buildCrossPreviewHref } from "./design/settings-nav.ts";
 import { ControlsSection } from "./design-system/controls-section.tsx";
 import styles from "./design-system/design-system.module.css";
 import { FoundationsSection } from "./design-system/foundations-section.tsx";
 import { MotionFeedbackSection } from "./design-system/motion-feedback-section.tsx";
 import { OverlaysSection } from "./design-system/overlays-section.tsx";
 import type { ShowcaseToastAction } from "./design-system/types.ts";
+import { buildCrossPreviewHref } from "./preview-links.ts";
 
 function readQueryTheme(): "light" | "dark" {
   try {
@@ -39,20 +39,30 @@ function readQueryNumber(key: string, fallback: number, allowed: readonly number
   }
 }
 
+function readQueryIntInRange(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = Number(new URLSearchParams(window.location.search).get(key));
+    return Number.isInteger(raw) && raw >= min && raw <= max ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const MESSAGE_SIZE_PRESETS = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] as const;
+const CODE_SIZE_PRESETS = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] as const;
+
 function DesignSystemApp() {
   const [theme, setTheme] = useState<"light" | "dark">(readQueryTheme);
-  const [uiSize, setUiSize] = useState<number>(() =>
-    readQueryNumber("uiSize", 13, [12, 13, 14, 15, 16]),
-  );
+  const [uiSize, setUiSize] = useState<number>(() => readQueryIntInRange("uiSize", 13, 12, 16));
   const [messageSize, setMessageSize] = useState<number>(() =>
-    readQueryNumber("msgSize", 15, [12, 13, 15, 16, 18, 22]),
+    readQueryIntInRange("msgSize", 15, 12, 22),
   );
   const [lineHeightMode, setLineHeightMode] = useState<"auto" | "unified">("auto");
   const [unifiedLineHeight, setUnifiedLineHeight] = useState<number>(() =>
     readQueryNumber("unifiedLineHeight", 28, [20, 22, 24, 26, 28, 30, 32, 34, 36]),
   );
   const [codeSize, setCodeSize] = useState<number>(() =>
-    readQueryNumber("codeSize", 12, [10, 12, 14, 16, 18, 20, 22]),
+    readQueryIntInRange("codeSize", 12, 10, 22),
   );
   const [reducedMotion, setReducedMotion] = useState<ReducedMotionPreference>("user");
   const [scrollbarMode, setScrollbarMode] = useState<ScrollbarMode>("system");
@@ -163,12 +173,11 @@ function DesignSystemApp() {
                     <Select.Icon />
                   </Select.Trigger>
                   <Select.Content>
-                    <Select.Item value="12">12 px</Select.Item>
-                    <Select.Item value="13">13 px</Select.Item>
-                    <Select.Item value="15">15 px（默认）</Select.Item>
-                    <Select.Item value="16">16 px</Select.Item>
-                    <Select.Item value="18">18 px</Select.Item>
-                    <Select.Item value="22">22 px</Select.Item>
+                    {MESSAGE_SIZE_PRESETS.map((size) => (
+                      <Select.Item key={size} value={String(size)}>
+                        {size === 15 ? "15 px（默认）" : `${size} px`}
+                      </Select.Item>
+                    ))}
                   </Select.Content>
                 </Select.Root>
               </div>
@@ -181,13 +190,11 @@ function DesignSystemApp() {
                     <Select.Icon />
                   </Select.Trigger>
                   <Select.Content>
-                    <Select.Item value="10">10 px</Select.Item>
-                    <Select.Item value="12">12 px（默认）</Select.Item>
-                    <Select.Item value="14">14 px</Select.Item>
-                    <Select.Item value="16">16 px</Select.Item>
-                    <Select.Item value="18">18 px</Select.Item>
-                    <Select.Item value="20">20 px</Select.Item>
-                    <Select.Item value="22">22 px</Select.Item>
+                    {CODE_SIZE_PRESETS.map((size) => (
+                      <Select.Item key={size} value={String(size)}>
+                        {size === 12 ? "12 px（默认）" : `${size} px`}
+                      </Select.Item>
+                    ))}
                   </Select.Content>
                 </Select.Root>
               </div>
@@ -257,13 +264,15 @@ function DesignSystemApp() {
               <a
                 className={styles.navLink}
                 data-testid="open-app-preview-link"
-                href={buildCrossPreviewHref(
-                  "design",
-                  typeof window !== "undefined" ? window.location.protocol : "http:",
-                  { theme, uiSize, msgSize: messageSize, codeSize },
-                )}
+                href={buildCrossPreviewHref("design", {
+                  theme,
+                  uiSize,
+                  msgSize: messageSize,
+                  codeSize,
+                })}
               >
-                打开应用预览 ↗
+                <span>打开应用预览</span>
+                <Icon name="arrow-up-right" size="xs" />
               </a>
             </div>
           </div>
