@@ -176,11 +176,129 @@ nav {
   flex: 1;
   min-height: 0;
 }
+.historyContainer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.history {
+  overflow-x: hidden;
+}
+.history[data-lock-overflow="true"],
+.historyDockList[data-lock-overflow="true"] {
+  overflow: hidden;
+}
+.history section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.history section + section {
+  margin-top: 10px;
+}
+.historyGroupHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px 2px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+}
+.historyGroupList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.historyGroupCount {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+.historyDock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+.historyDockGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.historyDockGroup + .historyDockGroup {
+  margin-top: 2px;
+}
+.historyDockToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--koto-text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    color var(--koto-motion-fast) ease-out,
+    background var(--koto-motion-fast) ease-out;
+}
+.historyDockToggle:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
+}
+.historyDockTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.historyDockMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--koto-text-tertiary);
+}
+.historyDockList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 36vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 2px;
+}
+.historyDockListSettled {
+  max-height: 42vh;
+}
+.sessionRowMotion {
+  width: 100%;
+}
+
+.sessionRow {
+  position: relative;
+}
+.sessionRowPending {
+  opacity: 0.55;
+}
 .session {
   display: block;
   text-align: left;
   width: 100%;
   padding: 9px 12px;
+}
+.sessionRowCompact .session {
+  padding: 7px 12px;
 }
 .session > span,
 .session > small {
@@ -192,6 +310,123 @@ nav {
 .session > span {
   font-weight: 500;
   margin-bottom: 2px;
+}
+.sessionTime {
+  transition: opacity var(--koto-motion-fast) ease-out;
+  font-variant-numeric: tabular-nums;
+}
+.sessionCompletedUnread {
+  color: var(--koto-status-online-text);
+  font-weight: 500;
+}
+.sessionWorkingTime {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--koto-accent-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sessionWorkingSpinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="reduce"]) .sessionWorkingSpinner {
+    animation: tool-spin 2.4s linear infinite;
+  }
+}
+.sessionStatusAction {
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--koto-radius-full);
+  background: transparent;
+  color: var(--koto-icon-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition:
+    opacity var(--koto-motion-fast) ease-out,
+    background var(--koto-motion-fast) ease-out,
+    color var(--koto-motion-fast) ease-out;
+}
+.sessionRowCompact .sessionStatusAction {
+  top: 5px;
+}
+.sessionStatusAction:disabled {
+  opacity: 0;
+  cursor: default;
+}
+.sessionStatusAction:hover:not(:disabled) {
+  background: var(--koto-fill-active);
+  color: var(--koto-text-primary);
+}
+.historyContainer:not([data-suppress-hover="true"])
+  .sessionRow:has(.sessionStatusAction:not(:disabled)):hover
+  .sessionTime,
+.historyContainer:not([data-suppress-hover="true"])
+  .sessionRow:has(.sessionStatusAction:not(:disabled)):focus-within
+  .sessionTime {
+  opacity: 0;
+}
+.historyContainer:not([data-suppress-hover="true"])
+  .sessionRow:hover
+  .sessionStatusAction:not(:disabled),
+.historyContainer:not([data-suppress-hover="true"])
+  .sessionRow:focus-within
+  .sessionStatusAction:not(:disabled) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.historyContainer[data-suppress-hover="true"] .session:not([aria-current="true"]):hover {
+  background: transparent;
+}
+.historyContainer[data-suppress-hover="true"] .historyDockToggle:hover {
+  background: transparent;
+  color: var(--koto-text-secondary);
+}
+.sessionIndicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.sessionAttentionDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--koto-radius-full);
+  flex: none;
+  background: var(--koto-status-attention);
+}
+.settledSessionBanner {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+.settledSessionBannerText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .session small,
 .session img,
@@ -958,9 +1193,11 @@ body {
 
 .userBubbleHoverAction {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: 8px;
+  bottom: 9px;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--koto-motion-fast) ease-out;
@@ -970,6 +1207,12 @@ body {
 .userBubble:focus-within .userBubbleHoverAction {
   opacity: 1;
   pointer-events: auto;
+}
+.userBubble:has(.userBubbleBody[data-single-line="true"]):not(:has(.userAttachRow, .showMoreBtn))
+  .userBubbleHoverAction {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
 }
 
 .userTimestamp {
@@ -1265,13 +1508,13 @@ body {
 .codingTurn {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .codingReplyLane {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--koto-ade-step-row-gap, 6px);
 }
 
 .codingProseBlock {
@@ -1279,13 +1522,19 @@ body {
   font-size: var(--koto-msg-font-size);
   line-height: var(--koto-coding-line-height);
 }
+.codingProseBlock:not(:first-child) {
+  margin-top: 6px;
+}
+.codingProseBlock:not(:last-child) {
+  margin-bottom: 4px;
+}
 
 .workGroup,
 .activityGroup,
 .thinkingRow {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--koto-ade-step-row-gap, 6px);
 }
 
 .workGroupHeader,
@@ -1294,36 +1543,56 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px;
-  margin-left: -6px;
+  padding: 2px 0;
+  margin-left: 0;
   width: fit-content;
   max-width: 100%;
-  border-radius: var(--koto-radius-md);
+  min-width: 0;
+  text-align: left;
+  background: transparent;
   color: var(--koto-text-secondary);
   font-variant-numeric: tabular-nums;
+  transition: color var(--koto-motion-fast) ease-out;
+}
+.workGroupTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.stepRowTrigger:disabled {
+  opacity: 1;
+  cursor: default;
 }
 .workGroupHeader:hover,
 .activityGroupHeader:hover,
 .stepRowTrigger:not(:disabled):hover {
   color: var(--koto-text-primary);
-  background: var(--koto-fill-hover);
+  background: transparent;
 }
-.stepRowTrigger:disabled {
-  opacity: 1;
-  cursor: default;
+.workGroupHeader:hover .stepVerb,
+.activityGroupHeader:hover .stepVerb,
+.stepRowTrigger:not(:disabled):hover .stepVerb {
+  color: var(--koto-text-primary);
+}
+.workGroupHeader:hover .stepMutedTarget,
+.activityGroupHeader:hover .stepMutedTarget,
+.stepRowTrigger:not(:disabled):hover .stepMutedTarget {
+  color: var(--koto-text-secondary);
 }
 
 /* Grok Build 3.35.4: flush-left stack, ZERO vertical guide lines or nested tree borders */
 .workGroupBody {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--koto-ade-step-row-gap, 6px);
   padding-top: 2px;
 }
 .activityGroupBody {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--koto-ade-step-row-gap, 6px);
 }
 
 .thinkingBody {
@@ -1404,116 +1673,122 @@ body {
 .stepRow.dimmed {
   opacity: 0.58;
 }
-.stepRow.error .stepRowTrigger {
-  color: var(--koto-status-danger-text);
-}
-.stepRow.aborted .stepRowTrigger {
-  color: var(--koto-status-attention-text);
-}
 
-/* Grok Build Shell Tool Card */
-.stepShellCard,
-.stepMcpCard {
-  margin: 4px 0 6px;
-  border-radius: var(--koto-radius-menu-row);
+/* Grok Build 3.35.4 Compact Shell & MCP Accordion Body (`accordionBody` / `Sn`) */
+.stepAccordionBody {
+  position: relative;
+  margin: 2px 0;
+  border-radius: var(--koto-radius-base);
   background: var(--koto-bg-pane);
-  border: 1px solid var(--koto-border-secondary);
+  border: 1px solid var(--koto-border-tertiary);
   overflow: hidden;
 }
-.stepShellHeader,
-.stepMcpBar {
+.stepAccordionFloating {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--koto-motion-fast) ease-out;
+}
+.stepAccordionBody:hover .stepAccordionFloating,
+.stepAccordionBody:focus-within .stepAccordionFloating {
+  opacity: 1;
+}
+.stepFloatingBtn,
+.stepFloatingTextBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  border-radius: var(--koto-radius-md);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background var(--koto-motion-fast) ease-out,
+    color var(--koto-motion-fast) ease-out;
+}
+.stepFloatingBtn {
+  width: 22px;
+  padding: 0;
+}
+.stepFloatingTextBtn {
+  padding: 0 7px;
+}
+.stepFloatingBtn:hover,
+.stepFloatingTextBtn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+.stepAccordionScroll {
+  max-height: var(--koto-ade-step-detail-max-height, 200px);
+  overflow: auto;
+  padding: 8px 10px;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px 8px 12px;
-  border-bottom: 1px solid var(--koto-border-tertiary);
+  flex-direction: column;
+  gap: 6px;
 }
 .stepShellCommand {
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  flex: 1;
   font-family: var(--koto-font-mono);
-  font-size: var(--koto-code-font-size);
-  line-height: var(--koto-code-line-height);
+  font-size: var(--koto-code-font-size, var(--koto-font-size-base));
+  line-height: var(--koto-code-line-height, 20px);
   color: var(--koto-text-primary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 .stepShellPrompt {
-  color: var(--koto-text-quaternary);
+  color: var(--koto-text-tertiary);
   user-select: none;
   flex: none;
 }
-.stepShellMeta,
-.stepMcpActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
+.stepShellCode {
+  font-family: inherit;
+  min-width: 0;
+  flex: 1;
 }
-.stepShellCwd {
-  padding: 4px 12px;
-  font-family: var(--koto-font-mono);
-  font-size: max(11px, 0.85em);
-  color: var(--koto-text-tertiary);
-  border-bottom: 1px solid var(--koto-border-quaternary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.shellTokCmd {
+  color: var(--koto-hue-orange-text);
+}
+.shellTokFlag {
+  color: var(--koto-hue-red-text);
+}
+.shellTokStr {
+  color: var(--koto-hue-magenta-text);
+}
+.shellTokVar {
+  color: var(--koto-hue-green-text);
+}
+.shellTokOp {
+  color: var(--koto-text-secondary);
+}
+.shellTokArg {
+  color: var(--koto-text-primary);
 }
 .stepShellOutput {
   margin: 0;
-  padding: 8px 12px;
-  max-height: var(--koto-ade-step-detail-max-height, 260px);
-  overflow: auto;
   font-family: var(--koto-font-mono);
-  font-size: var(--koto-code-font-size);
-  line-height: var(--koto-code-line-height);
+  font-size: var(--koto-code-font-size, 12px);
+  line-height: var(--koto-code-line-height, 20px);
   color: var(--koto-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.stepMcpMeta {
-  font-family: var(--koto-font-mono);
-  font-size: max(12px, 0.88em);
-  color: var(--koto-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.stepMcpToggle {
-  padding: 2px 6px;
-  border-radius: var(--koto-radius-sm);
-  font-size: max(12px, 0.85em);
-  color: var(--koto-text-secondary);
-}
-.stepMcpToggle:hover {
-  color: var(--koto-text-primary);
-  background: var(--koto-fill-hover);
-}
-.stepMcpPre {
-  margin: 0;
-  padding: 8px 12px;
-  max-height: var(--koto-ade-step-detail-max-height, 260px);
-  overflow: auto;
-  font-family: var(--koto-font-mono);
-  font-size: var(--koto-code-font-size);
-  line-height: var(--koto-code-line-height);
-  color: var(--koto-text-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.stepMcpPre + .stepMcpPre {
-  border-top: 1px solid var(--koto-border-tertiary);
 }
 .stepErrorNote {
-  padding: 6px 12px;
+  padding: 6px 8px;
+  border-radius: var(--koto-radius-sm);
   background: var(--koto-status-danger-tint);
   color: var(--koto-status-danger-text);
-  font-size: max(12px, 0.9em);
+  font-size: var(--koto-font-size-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1600,186 +1875,367 @@ body {
   align-items: center;
   gap: 6px;
   color: var(--koto-text-secondary);
-  padding: 2px 6px;
-  margin-left: -6px;
+  padding: 2px 0;
+  margin-left: 0;
   width: fit-content;
-  border-radius: var(--koto-radius-md);
+  text-align: left;
+  background: transparent;
 }
 .tailStatusInteractive {
   cursor: pointer;
+  transition: color var(--koto-motion-fast) ease-out;
 }
 .tailStatusInteractive:hover {
   color: var(--koto-text-primary);
-  background: var(--koto-fill-hover);
+  background: transparent;
 }
 
-/* Grok Build Hoisted Approval & Elicitation Cards (Li.ApprovalRow / VL / AskQuestion) */
-.approvalCard {
-  margin-top: 12px;
-  border-radius: var(--koto-radius-lg);
-  border: 1px solid var(--koto-border-secondary);
-  background: var(--koto-bg-elevated);
-  overflow: hidden;
+/* Grok Build 3.35.4 Unified TranscriptCard Approval & Elicitation System (`lI` / `Li` / `VL`) */
+.tCard {
+  position: relative;
+  margin-top: 8px;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  overflow: clip;
   display: flex;
   flex-direction: column;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-lg);
 }
-.approvalCardHeader {
+.tCardPending {
+  border-color: var(--koto-border-primary);
+}
+.tCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  background: transparent;
+}
+.tCardHeaderDivider {
+  border-bottom: 1px solid var(--koto-border-secondary);
+}
+.tCardHeaderFlat {
+  padding: 9px 12px 0;
+  justify-content: space-between;
+}
+.tCardHeaderIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--koto-icon-tertiary);
+}
+.tCardHeaderTitleRow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tCardHeaderDesc {
+  color: var(--koto-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tCardHeaderKeyword {
+  color: var(--koto-text-tertiary);
+  flex: none;
+  white-space: nowrap;
+}
+.tCardHeaderSource {
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-tertiary);
+}
+.tCardQueuedHint {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.tCardContent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+.tCardContentSubject {
+  padding: 6px 12px 8px;
+}
+.tCardSummaryRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--koto-text-secondary);
+}
+.tCardSummaryVerb {
+  color: var(--koto-text-secondary);
+  flex: none;
+}
+.tCardSummaryStrong {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tCardSummaryMuted {
+  color: var(--koto-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tCardChangesList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tCardChangeEntry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tCardJsonPre {
+  margin: 0;
+  padding: 6px 10px 6px 18px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-fill-quaternary);
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-code-font-size, 12px);
+  line-height: var(--koto-code-line-height, 19px);
+  color: var(--koto-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tCardReasonInline {
+  margin: 0;
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-tertiary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tCardFooter {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
-  background: var(--koto-status-attention-tint);
-  border-bottom: 1px solid var(--koto-border-tertiary);
+  padding: 4px 10px 8px;
+  min-width: 0;
 }
-.elicitationCard .approvalCardHeader {
-  background: var(--koto-fill-quaternary);
+.tCardFooterEnd {
+  justify-content: flex-end;
+  padding: 4px 10px 10px;
 }
-.approvalCardTitle {
+.tCardFooterLeft {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: max(13px, 0.92em);
-  font-weight: 600;
-  color: var(--koto-status-attention-text);
+  min-width: 0;
 }
-.elicitationCard .approvalCardTitle {
+.tCardFooterRight {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.tCardModeHint,
+.tCardStatusNote {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+.tCardBtnSkip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--koto-motion-fast) ease-out;
+}
+.tCardBtnSkip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tCardBtnSkip:hover:not(:disabled) {
   color: var(--koto-text-primary);
 }
-.approvalQueuedBadge {
-  padding: 2px 8px;
-  border-radius: var(--koto-radius-full);
-  background: var(--koto-fill-hover);
-  color: var(--koto-text-secondary);
-  font-size: max(12px, 0.85em);
-  font-variant-numeric: tabular-nums;
+.tCardBtnSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--koto-motion-fast) ease-out;
 }
-.approvalCardBody {
-  padding: 12px 14px;
+.tCardBtnSecondary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tCardBtnSecondary:hover:not(:disabled) {
+  background: var(--koto-fill-secondary-hover);
+}
+.tCardBtnPrimary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-accent-fill);
+  color: var(--koto-text-on-primary);
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--koto-motion-fast) ease-out;
+}
+.tCardBtnPrimary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tCardBtnPrimary:hover:not(:disabled) {
+  background: var(--koto-accent-hover);
+}
+.tCardBtnKbd {
+  font-size: 11px;
+  opacity: 0.72;
+  letter-spacing: -0.02em;
+}
+.tCardQuestions {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.approvalSubject {
-  font-size: var(--koto-msg-font-size);
-  line-height: 1.45;
-  font-weight: 500;
-  color: var(--koto-text-primary);
-  overflow-wrap: anywhere;
-}
-.approvalCommandBox {
-  border-radius: var(--koto-radius-menu-row);
-  background: var(--koto-bg-pane);
-  border: 1px solid var(--koto-border-secondary);
-  padding: 8px 12px;
+.tCardQuestionBlock {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
-.approvalChangesList {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.approvalChangeEntry {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.approvalChangePath,
-.approvalTargetPath {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
-  font-family: var(--koto-font-mono);
-  font-size: var(--koto-code-font-size);
-  color: var(--koto-text-secondary);
-  overflow-wrap: anywhere;
 }
-.approvalReason {
-  margin: 0;
-  font-size: max(13px, 0.92em);
-  line-height: 1.5;
-  color: var(--koto-text-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.approvalCardFooter {
-  padding: 10px 14px;
-  border-top: 1px solid var(--koto-border-tertiary);
-  background: var(--koto-bg-pane);
-}
-.approvalActions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.approvalActionsLeft,
-.approvalActionsRight {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.approvalStatusNote {
-  font-size: max(13px, 0.92em);
-  color: var(--koto-text-secondary);
-}
-.elicitationQuestions {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.elicitationQuestionBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.elicitationQuestionText {
-  font-size: max(14px, 0.95em);
+.tCardQuestionText {
+  font-size: var(--koto-font-size-sm);
   color: var(--koto-text-primary);
 }
-.elicitationOptionList {
+.tCardOptionList {
   border: 0;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
-.elicitationOptionBtn {
+.tCardOptionRow {
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 8px;
   width: 100%;
-  padding: 8px 12px;
-  border-radius: var(--koto-radius-menu-row);
-  border: 1px solid var(--koto-border-secondary);
-  background: var(--koto-bg-pane);
+  padding: 6px 8px;
+  border-radius: var(--koto-radius-md);
+  border: 1px solid transparent;
+  background: transparent;
   text-align: left;
+  cursor: pointer;
   transition:
     background var(--koto-motion-fast) ease-out,
     border-color var(--koto-motion-fast) ease-out;
 }
-.elicitationOptionBtn:hover:not(:disabled) {
+.tCardOptionRow:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tCardOptionRow:hover:not(:disabled) {
   background: var(--koto-fill-hover);
-  border-color: var(--koto-border-primary);
 }
-.elicitationOptionBtn.selected {
+.tCardOptionRow.selected {
   border-color: var(--koto-accent-fill);
-  background: var(--koto-accent-link-hover);
+  background: var(--koto-accent-tint);
 }
-.elicitationOptionLabel {
-  font-size: max(14px, 0.95em);
-  font-weight: 500;
+.tCardRadioDot {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: var(--koto-radius-full);
+  border: 1.5px solid var(--koto-border-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.tCardRadioDot.selected {
+  border-color: var(--koto-accent-fill);
+  background: var(--koto-accent-fill);
+}
+.tCardRadioInner {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-text-on-primary);
+}
+.tCardOptionCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.tCardOptionLabel {
+  font-size: var(--koto-font-size-sm);
   color: var(--koto-text-primary);
 }
-.elicitationOptionDesc {
-  font-size: max(12.5px, 0.88em);
-  color: var(--koto-text-secondary);
+.tCardOptionDesc {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+.tCardFreeformInput {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: var(--koto-radius-md);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+  line-height: 18px;
+  resize: vertical;
+}
+.tCardFreeformInput:focus {
+  outline: none;
+  border-color: var(--koto-border-focus);
 }
 
 .stepDetail {
@@ -2281,6 +2737,7 @@ body {
   flex: 1;
 }
 .codeSettingRow button.codeSettingSwitch {
+  --koto-switch-travel: 12px;
   width: 28px;
   height: 16px;
   padding: 2px;
@@ -2288,6 +2745,9 @@ body {
 .codeSettingRow button.codeSettingSwitch span {
   width: 12px;
   height: 12px;
+}
+.codeSettingRow button.codeSettingSwitch[data-state="checked"] span {
+  transform: translateX(12px);
 }
 
 .codeBlockHeader {
@@ -2806,6 +3266,7 @@ body {
   pointer-events: none;
 }
 
+.composerRegion .tCard,
 .composerRegion .approvalCard,
 .composerRegion .queueTray,
 .composerRegion .scrollToBottomBtn,

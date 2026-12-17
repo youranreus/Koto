@@ -40,15 +40,31 @@
 - **桌面浏览器 Playwright（模拟桥接）**：
   - `apps/desktop/browser/koto.spec.ts` + `apps/desktop/browser/design-conversation.spec.ts` 共 16 项全部通过，覆盖 144px 实时预览窗、点击预览固定展开、ANSI 清理与 Shell 输出卡、文件审批 Diff 预览、自由回答与选项提交、离线禁用、停止中止与继续追问。
 
-## 待用户亲验项（真实 Codex，尚未消耗真实模型额度）
+## 2026-12-17/18 亲验反馈与收尾验收通过
 
-请启动 `pnpm dev:koto` 后按 #138 第 3–4 项完成亲验：
+用户启动 `pnpm dev:koto` 使用真实 Codex 模式完成实机亲验并持续反馈细节，逐项对齐后确认验收通过：
 
-1. 将权限模式切至「需要审批」，让 Codex 修改隔离项目中的某个文件，核对审批卡中的目标路径/Diff 预览后点击「允许本次」，核对磁盘文件内容仅被写入一次且 Diff 吻合。
-2. 发起另一项写入或命令操作并点击「拒绝」，核对目标文件未被该操作修改，且会话未结束、可继续追问。
-3. 发起一个较长任务并在执行中点击「停止生成」，核对已发生的副作用与中止状态展示，并确认仍可在同一会话中继续追问。
+1. **审批卡片与工具展示彻底对齐 Grok Build**：
+   - 在 `/design-system#tool-approval-prototype` 建立 5 类审批卡片原型（Shell 命令、MCP 工具 JSON 参数、文件编辑/删除 Diff、只读主体与补充提问）并落地至真实窗口 `HoistedRequests`：统一单层 `.tCard` 外壳、Kubai 图标与对齐操作标签（`跳过` / `本会话允许` / `始终运行 <cmd>` / `运行` / `允许` / `提交`），并消除与输入框 `.approvalCard` 的样式冲突。
+   - 重构 Shell/MCP 折叠卡片与语法高亮（`dev/design/shell-highlight.tsx`）：去除多余外框与 `cwd` 栏、精简空白与空正文行、去掉工具条状态图标 / 退出码徽标 / 悬停色块；`WorkGroup` 标题严格遵循 Grok Build `rY` 文案规则，统一展示 `已工作 用时 <duration>`。
+2. **外观、控件与桌面品牌细节**：
+   - 修正小号 Switch 滑块位移溢出与单行用户气泡复制按钮垂直居中。
+   - 接入 macOS 系统浅色/深色外观自动跟随（`data-theme-mode="system"`，实时桌面默认「跟随系统」）。
+   - 替换 Electron 开发窗口名称为「Koto」并生成 macOS 圆角矩形 Dock 图标（`apps/desktop/scripts/app-icon.ts`）。
+3. **侧边栏会话状态流转、实时状态与 Motion 过渡**：
+   - 支持原地完成/恢复非当前会话（`LocalClient.toggleListedSession` + `runQuiet`），重复点击当前会话无刷新；侧栏采用 T3 Code 布局（顶部 `需要关注`/`进行中`，底部 `工作中` 与默认收起向上展开的 `已完成`，去除底部分割线并补充行间与组间呼吸间隙）。
+   - 修正 `LocalClient` 收到 `session.turn.*` / `session.runtime_request.*` 实时事件后即时同步 `this.sessions`，并为后台运行会话补充轻量静默同步，解决跑完后侧栏状态不自动刷新的问题；统一按 `lastActivityAt` 降序 + `sessionId` 确定性排序，杜绝恢复后切换会话时列表顺序互换。
+   - 工作中会话移除蓝点，改为旋转 Kubai `circle-dashed` 图标与实时耗时（`工作中 X 秒/分钟/小时`）；收起的「工作中」与「已完成」分组在选中其中会话时仍将当前会话露在外面；后台/失焦窗口中生成完成回到上方列表时显示绿色未读状态字「已生成」，点击即标为已读并持久化。
+   - 使用 `motion/react`（`LayoutGroup` + `layout="position"` + `layoutId` + `AnimatePresence mode="popLayout"`）实现纯位移跨组滑行与目标收起时的定向淡出，滑行期间锁定未溢出容器的临时滚动条防止宽度缩窄跳动，悬停切换会话不闪烁时间。
+
+### 末轮验证记录
+
+- `pnpm icons:sync` 同步 133 枚 Kubai Line 图标；`swift test --package-path apple/Packages/KotoDesign` `131/131` 通过。
+- `pnpm typecheck`、`pnpm lint`（零错误）与 `pnpm --filter @koto/desktop build` 均通过。
+- Vitest（`packages/client-core/src/`、`apps/desktop/src/local.test.ts`、`workspace.test.ts`、`session-search.test.ts`、`dev/desktop/tool-activity.test.ts`、`dev/dev-machine.test.ts`）：`176/176` 通过。
+- Playwright（`koto.spec.ts`、`design-app.spec.ts`、`design-conversation.spec.ts`、`session-picker.spec.ts`）：全部 `34/34` 通过（含审批、工具流、跟随系统深浅外观、原地完成/恢复、稳定排序、实时状态同步、耗时与收起露出、绿色「已生成」未读与滑行期间零宽度抖动回归；模拟桥接用于逐帧与状态机回归，真实 Codex 实机流程已由用户亲验通过）。
 
 ## 遗留问题
 
 - 工作区实时文件面板、右侧 Diff 审阅抽屉与草稿跨窗口重启恢复留待 M3/后续里程碑。
-- 真实 Codex 实机亲验反馈待用户亲测后补充。
+- 按 #136 阶段交付约定，本次收尾提交推送至 `feat/koto-desktop-integration`，暂不合入 `master`。

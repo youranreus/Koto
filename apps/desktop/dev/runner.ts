@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ThemeMode } from "@koto/design";
 import { type BuildContext, context as esbuildContext } from "esbuild";
+import { writeDockIconPng } from "../scripts/app-icon.ts";
 import { type DevHarnessMode, isDevHarnessMode, resolveDevInstanceConfig } from "./dev-instance.ts";
 import { buildScenarioUrl, isScenarioId, type MockScenarioId } from "./mock-scenarios.ts";
 import { isThemeMode } from "./theme.ts";
@@ -360,8 +361,7 @@ export async function runDev(options: RunnerOptions) {
         childEnv.KOTO_DEV_ELECTRON_HEADLESS = "1";
       }
 
-      const mainEntry = isConnectedDev ? "dev-main.cjs" : "main.cjs";
-      const electronArgs = [resolve(devDistDir, mainEntry)];
+      const electronArgs = [devDistDir];
       if (options.cdpPort !== undefined) {
         electronArgs.unshift(`--remote-debugging-port=${options.cdpPort}`);
       }
@@ -392,6 +392,14 @@ export async function runDev(options: RunnerOptions) {
 
   if (options.mode === "both" || options.mode === "electron" || isConnectedDev) {
     await mkdir(devDistDir, { recursive: true });
+    const mainEntry = isConnectedDev ? "dev-main.cjs" : "main.cjs";
+    await Promise.all([
+      writeFile(
+        resolve(devDistDir, "package.json"),
+        JSON.stringify({ name: "Koto", productName: "Koto", main: mainEntry }),
+      ),
+      writeDockIconPng(resolve(devDistDir, "app-icon.png")).catch(() => {}),
+    ]);
 
     let initialBuildDone: (() => void) | undefined;
     const ready = new Promise<void>((resolveReady) => {

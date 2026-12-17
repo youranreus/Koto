@@ -9,6 +9,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeImage,
   protocol,
   safeStorage,
   screen,
@@ -63,8 +64,11 @@ let rejectedByMain = false;
 // The old Swift app and Electron must never share profile directories.
 const sandboxRoot = sandboxCheck ? mkdtempSync(join(tmpdir(), "koto-sandbox-")) : undefined;
 if (sandboxRoot) process.once("exit", () => rmSync(sandboxRoot, { recursive: true, force: true }));
+app.setName("Koto");
+app.setAboutPanelOptions({ applicationName: "Koto" });
 app.setPath("userData", sandboxRoot ?? join(app.getPath("appData"), "Koto Desktop"));
 app.enableSandbox();
+const appIcon = nativeImage.createFromPath(join(__dirname, "app-icon.png"));
 protocol.registerSchemesAsPrivileged([
   { scheme: "koto-app", privileges: { standard: true, secure: true } },
   {
@@ -191,6 +195,8 @@ function present() {
       screen.getPrimaryDisplay().workArea,
       ...screen.getAllDisplays().map((d) => d.workArea),
     ]),
+    title: "Koto",
+    ...(!appIcon.isEmpty() ? { icon: appIcon } : {}),
     titleBarStyle: "hiddenInset",
     minWidth: 440,
     minHeight: 400,
@@ -509,6 +515,9 @@ function start() {
       throw error;
     }
   });
+  if (!sandboxCheck && !appIcon.isEmpty()) {
+    app.dock?.setIcon(appIcon);
+  }
   menu.init();
   app.on("activate", present);
   // Keep the Mac application and its connections available after closing the last window.

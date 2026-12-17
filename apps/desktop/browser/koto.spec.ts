@@ -665,8 +665,8 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
   const box = await bubble.boundingBox();
   const action = await copy.boundingBox();
   if (!box || !action) throw Error("未显示消息或复制按钮");
-  expect(box.x + box.width - action.x - action.width).toBeCloseTo(6);
-  expect(box.y + box.height - action.y - action.height).toBeCloseTo(6);
+  expect(box.x + box.width - action.x - action.width).toBeCloseTo(8);
+  expect(action.y + action.height / 2).toBeCloseTo(box.y + box.height / 2, 1);
   await expect(bubble.locator(".userBubbleHoverAction")).toHaveCSS("opacity", "1");
   // Include the entire height above and below the copy icon. Completely hiding
   // the file must not change any pixels in this strip.
@@ -882,6 +882,10 @@ test("生成中可切换会话和新建，后台回复继续写入原会话", as
   const stop = page.getByRole("button", { name: "停止生成" });
   await expect(stop).toBeVisible();
   const running = page.locator("nav .session", { hasText: "后台生成测试" });
+  const settledToggle = page.locator("section[data-session-group='已完成'] .historyDockToggle");
+  if ((await settledToggle.getAttribute("aria-expanded")) === "false") {
+    await settledToggle.click();
+  }
   const other = page.locator("nav .session", { hasText: "核对按钮与浮层间距" });
   await expect(other).toBeEnabled({ timeout: 1000 });
   await other.click();
@@ -1039,14 +1043,15 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
 
   const approvalCard = page.locator("[data-pending-approval='current']");
   await expect(approvalCard).toBeVisible();
+  await expect(approvalCard).toHaveAttribute("data-approval-kind", "fileChange");
   await expect(approvalCard).toContainText("src/demo.ts");
   await expect(approvalCard.locator("[data-inline-diff='true']")).toContainText(
     "export const b = 2;",
   );
-  await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
+  await expect(approvalCard.getByRole("button", { name: "跳过" })).toBeVisible();
   await expect(approvalCard.getByRole("button", { name: "本会话允许" })).toBeVisible();
   await expect(approvalCard.getByRole("button", { name: "始终允许" })).toBeVisible();
-  await approvalCard.getByRole("button", { name: "允许本次" }).click();
+  await approvalCard.getByRole("button", { name: "允许", exact: true }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
@@ -1054,6 +1059,49 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
       sessionId: "s1",
       turnId: "t1",
       requestId: "req-edit-1",
+      decision: "accept",
+    });
+
+  // 2b. Shell approval strips `/bin/zsh -lc` wrapper and uses Grok Build shell actions
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "req-cmd-1",
+              kind: "permission",
+              title: "运行命令：/bin/zsh -lc 'pnpm add hono'",
+              decisions: ["accept", "acceptAlways", "decline"],
+              toolCall: {
+                toolCallId: "tc-cmd-approve",
+                title: "pnpm add hono",
+                kind: "execute",
+                toolData: {
+                  command: "/bin/zsh -lc 'pnpm add hono'",
+                  cwd: "/tmp/demo",
+                },
+              },
+            },
+          ],
+        },
+      }),
+    );
+  });
+
+  await expect(approvalCard).toHaveAttribute("data-approval-kind", "shell");
+  await expect(approvalCard).toContainText("pnpm add hono");
+  await expect(approvalCard).not.toContainText("/bin/zsh -lc");
+  await expect(approvalCard.getByRole("button", { name: "跳过" })).toBeVisible();
+  await expect(approvalCard.getByRole("button", { name: /始终运行 pnpm/ })).toBeVisible();
+  await approvalCard.getByRole("button", { name: /^运行/ }).click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({
+      kind: "answer",
+      requestId: "req-cmd-1",
       decision: "accept",
     });
 
@@ -1091,7 +1139,7 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await expect(askCard).toBeVisible();
   await askCard.getByRole("button", { name: /debug/ }).click();
   await askCard.getByLabel("回答").fill("同时写入文件");
-  await askCard.getByRole("button", { name: "提交回答" }).click();
+  await askCard.getByRole("button", { name: /^提交/ }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
@@ -1154,4 +1202,563 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({ kind: "prompt", sessionId: "s1", prompt: "继续排查刚才失败的用例" });
+});
+
+test("实时桌面默认跟随系统深浅外观切换", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen: () => () => {},
+        local: async () => ({
+          revision: 1,
+          targetKey: "local",
+          connected: true,
+          projectId: "p",
+          projects: [{ id: "p", name: "工作区", path: "/example" }],
+          rows: [],
+          detail: "ready",
+          pending: false,
+          harnesses: [],
+        }),
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator("html")).toHaveAttribute("data-theme-mode", "system");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+test("侧边栏工作中独立分组、已完成底部默认收起向上展开、原地完成不切页不闪烁且重复点击当前会话无刷新", async ({
+  page,
+}) => {
+  const calls: Record<string, unknown>[] = [];
+  await page.exposeFunction("recordSessionFlow", (intent: Record<string, unknown>) => {
+    calls.push(intent);
+  });
+
+  await page.addInitScript(() => {
+    let listener: ((v: unknown) => void) | undefined;
+    const settledMap: Record<string, boolean> = { s1: false, s2: false, s3: false };
+    let revision = 0;
+    const buildView = () => ({
+      revision: ++revision,
+      targetKey: "local",
+      connected: true,
+      machineId: "m1",
+      projectId: "p1",
+      sessionId: "s1",
+      projects: [{ id: "p1", name: "Koto", path: "/tmp/koto" }],
+      session: { title: "当前会话", cwd: "/tmp/koto", branch: "main" },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5.4",
+        runtimeMode: "approval",
+        levels: [],
+        settled: Boolean(settledMap.s1),
+      },
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "Koto", path: "/tmp/koto" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/tmp/koto",
+            sessionId: "s1",
+            title: "当前会话",
+            tool: "Codex",
+            path: "/tmp/koto",
+            branch: "main",
+            attention: false,
+            running: false,
+            settled: Boolean(settledMap.s1),
+            updatedAt: Date.now(),
+          },
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/tmp/koto",
+            sessionId: "s2",
+            title: "次要会话",
+            tool: "Codex",
+            path: "/tmp/koto",
+            branch: "main",
+            attention: false,
+            running: false,
+            settled: Boolean(settledMap.s2),
+            updatedAt: Date.now() - 60_000,
+          },
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/tmp/koto",
+            sessionId: "s3",
+            title: "后台运行中会话",
+            tool: "Codex",
+            path: "/tmp/koto",
+            branch: "main",
+            attention: false,
+            running: true,
+            settled: false,
+            updatedAt: Date.now() - 10_000,
+          },
+        ],
+      },
+      rows: [],
+      detail: "ready",
+      pending: false,
+      harnesses: [{ id: "codex", models: [{ id: "gpt-5.4", name: "GPT-5.4", levels: [] }] }],
+    });
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen: (fn: (v: unknown) => void) => {
+          listener = fn;
+          return () => {};
+        },
+        local: async (intent: Record<string, unknown>) => {
+          (window as unknown as { recordSessionFlow: (v: unknown) => void }).recordSessionFlow(
+            intent,
+          );
+          if (intent.kind === "settleSession" && typeof intent.sessionId === "string") {
+            settledMap[intent.sessionId] = true;
+          }
+          if (intent.kind === "reopenSession" && typeof intent.sessionId === "string") {
+            settledMap[intent.sessionId] = false;
+          }
+          const next = buildView();
+          listener?.(next);
+          return next;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Running session sits in its own "工作中" group inside the bottom dock
+  const workingGroup = page.locator("section[data-session-group='工作中']");
+  await expect(workingGroup.locator(".sessionRow[data-session-id='s3']")).toBeVisible();
+
+  // 2. Clicking the already-selected active session (s1) is a strict no-op (no openProject!)
+  const activeGroup = page.locator("section[data-session-group='进行中']");
+  const s1Btn = activeGroup.locator(".sessionRow[data-session-id='s1'] .session");
+  await expect(s1Btn).toHaveAttribute("aria-current", "true");
+  const countBeforeReclick = calls.length;
+  await s1Btn.click();
+  await page.waitForTimeout(150);
+  expect(calls.length).toBe(countBeforeReclick);
+
+  // 3. Settling inactive session s2 while viewing s1 sends ONLY settleSession (no openProject!)
+  //    and suppresses hover until the pointer actually moves
+  const s2Row = activeGroup.locator(".sessionRow[data-session-id='s2']");
+  await s2Row.hover();
+  const settleBtn = s2Row.getByRole("button", { name: "标记为已完成 次要会话" });
+  await expect(settleBtn).toBeVisible();
+  await settleBtn.click();
+
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ kind: "settleSession", projectId: "p1", sessionId: "s2" });
+  expect(calls.some((c) => c.kind === "openProject")).toBe(false);
+  await expect(page.locator(".historyContainer")).toHaveAttribute("data-suppress-hover", "true");
+
+  // 4. "已完成" group defaults collapsed at the bottom; clicking expands upward and supports reopen
+  const settledGroup = page.locator("section[data-session-group='已完成']");
+  const settledToggle = settledGroup.locator(".historyDockToggle");
+  await expect(settledToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(settledGroup.locator(".sessionRow[data-session-id='s2']")).toHaveCount(0);
+
+  await settledToggle.click();
+  await expect(settledToggle).toHaveAttribute("aria-expanded", "true");
+  const settledS2Row = settledGroup.locator(".sessionRow[data-session-id='s2']");
+  await expect(settledS2Row).toBeVisible();
+
+  // Moving pointer clears hover suppression so reopen icon reveals cleanly on hover
+  await page.mouse.move(10, 10);
+  await settledS2Row.hover();
+  const reopenBtn = settledS2Row.getByRole("button", { name: "重新打开 次要会话" });
+  await expect(reopenBtn).toBeVisible();
+  await reopenBtn.click();
+
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ kind: "reopenSession", projectId: "p1", sessionId: "s2" });
+  await expect(activeGroup.locator(".sessionRow[data-session-id='s2']")).toBeVisible();
+});
+
+test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自动离开工作中分组", async ({ page }) => {
+  await page.addInitScript(() => {
+    let listener: ((v: unknown) => void) | undefined;
+    let rev = 1;
+    let activeId = "s1";
+    let turnActive = true;
+    const settledMap: Record<string, boolean> = { s1: false, s2: false, s3: false };
+    // Intentionally return unsorted items (older s2 before newer s1) to verify deterministic sort
+    const buildView = () => ({
+      revision: rev++,
+      targetKey: "local",
+      connected: true,
+      machineId: "m1",
+      projectId: "p1",
+      projects: [{ id: "p1", name: "workspace", path: "/repo" }],
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "workspace", path: "/repo" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo",
+            path: "/repo",
+            sessionId: "s2",
+            title: "旧会话",
+            tool: "Codex",
+            running: false,
+            settled: Boolean(settledMap.s2),
+            attention: false,
+            updatedAt: "2026-12-17T09:00:00Z",
+          },
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo",
+            path: "/repo",
+            sessionId: "s3",
+            title: "新会话",
+            tool: "Codex",
+            running: false,
+            settled: false,
+            attention: false,
+            updatedAt: "2026-12-17T11:00:00Z",
+          },
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo",
+            path: "/repo",
+            sessionId: "s1",
+            title: "生成中会话",
+            tool: "Codex",
+            // Intentionally keep stale row.running=true to ensure live view.turnActive=false wins
+            running: true,
+            settled: false,
+            attention: false,
+            updatedAt: "2026-12-17T12:00:00Z",
+          },
+        ],
+      },
+      sessionId: activeId,
+      session: { title: activeId === "s1" ? "生成中会话" : "旧会话", cwd: "/repo" },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5.4",
+        levels: [],
+        runtimeMode: "approval-required",
+        settled: Boolean(settledMap[activeId]),
+      },
+      rows: [],
+      detail: "ready",
+      pending: false,
+      turnActive,
+      harnesses: [{ id: "codex", models: [{ id: "gpt-5.4", name: "GPT-5.4", levels: [] }] }],
+    });
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      finishActiveTurn: () => {
+        turnActive = false;
+        listener?.(buildView());
+      },
+      koto: {
+        listen: (fn: (v: unknown) => void) => {
+          listener = fn;
+          return () => {};
+        },
+        local: async (intent: Record<string, unknown>) => {
+          if (intent.kind === "openProject" && typeof intent.sessionId === "string") {
+            await new Promise((r) => setTimeout(r, 120));
+            activeId = intent.sessionId;
+          }
+          if (intent.kind === "settleSession" && typeof intent.sessionId === "string") {
+            settledMap[intent.sessionId] = true;
+          }
+          const next = buildView();
+          listener?.(next);
+          return next;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Active running session starts in "工作中" with elapsed timer (no blue dot)
+  const workingGroup = page.locator("section[data-session-group='工作中']");
+  const activeGroup = page.locator("section[data-session-group='进行中']");
+  const s1WorkingRow = workingGroup.locator(".sessionRow[data-session-id='s1']");
+  await expect(s1WorkingRow).toBeVisible();
+  await expect(s1WorkingRow.locator(".sessionWorkingTime")).toContainText("工作中");
+  await expect(s1WorkingRow.locator(".sessionRunningDot")).toHaveCount(0);
+  // Collapsing "工作中" still keeps the active selected working session exposed outside
+  const workingToggle = workingGroup.locator(".historyDockToggle");
+  await workingToggle.click();
+  await expect(workingToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(s1WorkingRow).toBeVisible();
+
+  // 2. Active group is deterministically sorted by updatedAt desc (s3 before s2 despite unsorted input)
+  await expect(activeGroup.locator(".sessionRow")).toHaveCount(2);
+  await expect(activeGroup.locator(".sessionRow").nth(0)).toHaveAttribute("data-session-id", "s3");
+  await expect(activeGroup.locator(".sessionRow").nth(1)).toHaveAttribute("data-session-id", "s2");
+  // 3. No horizontal divider line above .historyDock
+  const dockBorderTop = await page
+    .locator(".historyDock")
+    .evaluate((el) => getComputedStyle(el).borderTopWidth);
+  expect(dockBorderTop).toBe("0px");
+
+  // 4. When active turn finishes, s1 immediately leaves "工作中" into "进行中" without clicking anything
+  await page.evaluate(() =>
+    (window as unknown as { finishActiveTurn: () => void }).finishActiveTurn(),
+  );
+  await expect(workingGroup).toHaveCount(0);
+  await expect(activeGroup.locator(".sessionRow").nth(0)).toHaveAttribute("data-session-id", "s1");
+
+  // 5. Hovering s2 and clicking it to switch must NOT flash .sessionTime visible during openProject busy window
+  const s2Row = activeGroup.locator(".sessionRow[data-session-id='s2']");
+  await s2Row.hover();
+  const s2Action = s2Row.locator(".sessionStatusAction");
+  const s2Time = s2Row.locator(".sessionTime");
+  await expect(s2Action).toHaveCSS("opacity", "1");
+  await expect(s2Time).toHaveCSS("opacity", "0");
+
+  const sampled = page.evaluate(async () => {
+    const timeEl = document.querySelector(".sessionRow[data-session-id='s2'] .sessionTime");
+    const samples: number[] = [];
+    const start = performance.now();
+    while (performance.now() - start < 240) {
+      await new Promise(requestAnimationFrame);
+      if (timeEl) samples.push(Number(getComputedStyle(timeEl).opacity));
+    }
+    return samples;
+  });
+  await s2Row.locator(".session").click();
+  const opacities = await sampled;
+  expect(opacities.length).toBeGreaterThan(2);
+  expect(Math.max(...opacities)).toBeLessThan(0.1);
+
+  // 6. Settling the currently active session (s2) exposes it beneath collapsed "已完成"
+  await s2Action.click();
+  const settledGroup = page.locator("section[data-session-group='已完成']");
+  await expect(settledGroup.locator(".historyDockToggle")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(settledGroup.locator(".sessionRow[data-session-id='s2']")).toBeVisible();
+});
+
+test("后台运行完成显示绿色已生成并在点击后已读，重新打开滑行期间侧栏不闪滚动条不缩窄", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    let listener: ((v: unknown) => void) | undefined;
+    let rev = 1;
+    let activeId = "s1";
+    let bgRunning = true;
+    const settledMap: Record<string, boolean> = { s1: false, s2: true, s3: false };
+    const buildView = () => ({
+      revision: rev++,
+      targetKey: "local",
+      connected: true,
+      machineId: "m1",
+      projectId: "p1",
+      projects: [{ id: "p1", name: "workspace", path: "/repo" }],
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "workspace", path: "/repo" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo",
+            path: "/repo",
+            sessionId: "s1",
+            title: "当前会话",
+            tool: "Codex",
+            running: false,
+            settled: Boolean(settledMap.s1),
+            attention: false,
+            updatedAt: "2026-12-17T12:00:00Z",
+          },
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo",
+            path: "/repo",
+            sessionId: "s3",
+            title: "后台生成会话",
+            tool: "Codex",
+            running: bgRunning,
+            settled: Boolean(settledMap.s3),
+            attention: false,
+            updatedAt: "2026-12-17T11:30:00Z",
+          },
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo",
+            path: "/repo",
+            sessionId: "s2",
+            title: "历史已完成",
+            tool: "Codex",
+            running: false,
+            settled: Boolean(settledMap.s2),
+            attention: false,
+            updatedAt: "2026-12-17T09:00:00Z",
+          },
+        ],
+      },
+      sessionId: activeId,
+      session: { title: activeId === "s3" ? "后台生成会话" : "当前会话", cwd: "/repo" },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5.4",
+        levels: [],
+        runtimeMode: "approval-required",
+        settled: Boolean(settledMap[activeId]),
+      },
+      rows: [],
+      detail: "ready",
+      pending: false,
+      turnActive: false,
+      harnesses: [{ id: "codex", models: [{ id: "gpt-5.4", name: "GPT-5.4", levels: [] }] }],
+    });
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      finishBackgroundTurn: () => {
+        bgRunning = false;
+        listener?.(buildView());
+      },
+      koto: {
+        listen: (fn: (v: unknown) => void) => {
+          listener = fn;
+          return () => {};
+        },
+        local: async (intent: Record<string, unknown>) => {
+          if (intent.kind === "openProject" && typeof intent.sessionId === "string") {
+            activeId = intent.sessionId;
+          }
+          if (intent.kind === "reopenSession" && typeof intent.sessionId === "string") {
+            settledMap[intent.sessionId] = false;
+          }
+          const next = buildView();
+          listener?.(next);
+          return next;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  const workingGroup = page.locator("section[data-session-group='工作中']");
+  const activeGroup = page.locator("section[data-session-group='进行中']");
+  await expect(workingGroup.locator(".sessionRow[data-session-id='s3']")).toBeVisible();
+
+  // 1. Background session finishes -> returns to "进行中" with green unread "已生成"
+  await page.evaluate(() =>
+    (window as unknown as { finishBackgroundTurn: () => void }).finishBackgroundTurn(),
+  );
+  const s3Row = activeGroup.locator(".sessionRow[data-session-id='s3']");
+  await expect(s3Row).toBeVisible();
+  await expect(s3Row).toHaveAttribute("data-unread-completed", "true");
+  await expect(s3Row.locator(".sessionCompletedUnread")).toHaveText("已生成");
+
+  // 2. Clicking the unread completed session marks it read and restores its timestamp
+  await s3Row.locator(".session").click();
+  await expect(s3Row).not.toHaveAttribute("data-unread-completed", "true");
+  await expect(s3Row.locator(".sessionCompletedUnread")).toHaveCount(0);
+  await expect(s3Row.locator(".sessionTime")).not.toHaveText("已生成");
+
+  // 3. Reopening a settled session must NOT transiently spawn a scrollbar or narrow .history width
+  const settledGroup = page.locator("section[data-session-group='已完成']");
+  await settledGroup.locator(".historyDockToggle").click();
+  const s2SettledRow = settledGroup.locator(".sessionRow[data-session-id='s2']");
+  await expect(s2SettledRow).toBeVisible();
+
+  const initialHistoryWidth = await page.locator("nav .history").evaluate((el) => el.clientWidth);
+  await s2SettledRow.hover();
+  const reopenBtn = s2SettledRow.getByRole("button", { name: "重新打开 历史已完成" });
+  const widthSamples = page.evaluate(async () => {
+    const history = document.querySelector("nav .history");
+    const widths: number[] = [];
+    const start = performance.now();
+    while (performance.now() - start < 320) {
+      await new Promise(requestAnimationFrame);
+      if (history) widths.push(history.clientWidth);
+    }
+    return widths;
+  });
+  await reopenBtn.click();
+  const widths = await widthSamples;
+  expect(widths.length).toBeGreaterThan(3);
+  expect(Math.min(...widths)).toBe(initialHistoryWidth);
+  expect(Math.max(...widths)).toBe(initialHistoryWidth);
+  await expect(activeGroup.locator(".sessionRow[data-session-id='s2']")).toBeVisible();
 });

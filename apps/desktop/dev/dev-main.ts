@@ -9,6 +9,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeImage,
   nativeTheme,
   protocol,
   safeStorage,
@@ -85,9 +86,12 @@ prepareDevInstanceDirectories(devConfig, {
   writeConfigFile: Boolean(process.env.KOTO_DEV_HARNESS),
 });
 
+app.setName("Koto");
+app.setAboutPanelOptions({ applicationName: "Koto" });
 app.setPath("userData", devConfig.desktopUserDataDir);
 app.setPath("sessionData", devConfig.desktopUserDataDir);
 app.enableSandbox();
+const appIcon = nativeImage.createFromPath(join(__dirname, "app-icon.png"));
 if (headless) {
   app.commandLine.appendSwitch("use-mock-keychain");
   app.dock?.hide();
@@ -506,6 +510,8 @@ function present() {
       screen.getPrimaryDisplay().workArea,
       ...screen.getAllDisplays().map((d) => d.workArea),
     ]),
+    title: "Koto",
+    ...(!appIcon.isEmpty() ? { icon: appIcon } : {}),
     titleBarStyle: integrated ? "hidden" : "hiddenInset",
     ...(integrated && process.platform === "darwin"
       ? { trafficLightPosition: { x: 16, y: 23 } }
@@ -530,7 +536,7 @@ function present() {
     if (
       integrated &&
       isTrustedDevRequest(mainWindow?.webContents, event, devOrigin) &&
-      (theme === "light" || theme === "dark") &&
+      (theme === "system" || theme === "light" || theme === "dark") &&
       nativeTheme.themeSource !== theme
     ) {
       nativeTheme.themeSource = theme;
@@ -780,6 +786,9 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 void app.whenReady().then(() => {
+  if (!headless && !appIcon.isEmpty()) {
+    app.dock?.setIcon(appIcon);
+  }
   const desktopSession = session.defaultSession;
   desktopSession.setPermissionRequestHandler((_content, _permission, respond) => respond(false));
   desktopSession.setPermissionCheckHandler(() => false);

@@ -247,10 +247,10 @@ test("模型/推理强度/可靠用量、排队编辑排序删除、立即补充
   await expect(page.getByText("已主动停止生成，保留已输出内容")).toBeVisible();
   await expect(input).toHaveValue("保留的草稿内容");
 
-  // Failed session preserves failure summary & step detail automatically (and across reload)
+  // Failed session preserves workGroup & step detail automatically (and across reload)
   await page.locator(".session").nth(2).click();
   await expect(page.locator("[data-work-group='true'][data-has-error='true']")).toContainText(
-    "执行含失败步骤：pnpm test src/cache.test.ts",
+    "已工作",
   );
   await expect(page.locator("[data-step-detail='true']")).toContainText("Expected 3600 to be 1800");
   await page.reload();

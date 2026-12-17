@@ -14,10 +14,14 @@ if (
   window.addEventListener("DOMContentLoaded", () => {
     const root = document.documentElement;
     const sync = () => {
-      const theme = root.dataset.theme;
-      if (theme === "light" || theme === "dark") ipcRenderer.send(devChannels.theme, theme);
+      const mode = root.dataset.themeMode ?? root.dataset.theme;
+      if (mode === "system" || mode === "light" || mode === "dark") {
+        ipcRenderer.send(devChannels.theme, mode);
+      }
     };
-    new MutationObserver(sync).observe(root, { attributeFilter: ["data-theme"] });
+    new MutationObserver(sync).observe(root, {
+      attributeFilter: ["data-theme-mode", "data-theme"],
+    });
     sync();
   });
 }

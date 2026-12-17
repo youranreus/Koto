@@ -30,6 +30,7 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case circleArrowUp = "circle-arrow-up"
     case circleCheck = "circle-check"
     case circleChevronDown = "circle-chevron-down"
+    case circleDashed = "circle-dashed"
     case circleMinus = "circle-minus"
     case circlePause = "circle-pause"
     case circlePlus = "circle-plus"

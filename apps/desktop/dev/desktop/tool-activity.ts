@@ -6,19 +6,9 @@ import {
   stripAnsi,
   type ToolFileChange,
 } from "../design/conversation-engine.ts";
+import { stripShellWrapper } from "../design/shell-highlight.tsx";
 
 type ViewRow = View["rows"][number];
-
-function stripShellWrapper(raw: string): string {
-  const unwrapped = raw.replace(/^(?:\S*\/)?(?:ba|z|fi)?sh\s+-[a-z]*c\s+/u, "").trim();
-  if (
-    (unwrapped.startsWith("'") && unwrapped.endsWith("'")) ||
-    (unwrapped.startsWith('"') && unwrapped.endsWith('"'))
-  ) {
-    return unwrapped.slice(1, -1);
-  }
-  return unwrapped;
-}
 
 function formatJson(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;

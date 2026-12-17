@@ -1,6 +1,6 @@
 import type { LocalSnapshot } from "@koto/client-core";
 import type { Device } from "./access.ts";
-import type { SessionItem } from "./session-search.ts";
+import { type SessionItem, sessionKey } from "./session-search.ts";
 
 const toolNames = { codex: "Codex", claude: "Claude", antigravity: "Antigravity", acp: "ACP" };
 export type SessionLocation = {
@@ -58,5 +58,11 @@ export function sessionDirectory(
       });
     }
   }
+  items.sort(
+    (a, b) =>
+      (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
+      a.sessionId.localeCompare(b.sessionId) ||
+      sessionKey(a).localeCompare(sessionKey(b)),
+  );
   return { locations, items };
 }

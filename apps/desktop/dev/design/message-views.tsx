@@ -39,6 +39,7 @@ import {
   writeClipboardText,
 } from "./rich-content.tsx";
 import { getLongMessageMetrics, parseInlineMentions } from "./rich-content-utils.ts";
+import { isSimpleLsCommand, ShellCommandLine } from "./shell-highlight.tsx";
 
 export interface CodingTurn {
   id: string;
@@ -563,7 +564,7 @@ function ShellDetailPanel({
   item: ActivityTurnItem;
   callbacks: RichContentCallbacks;
 }) {
-  const outputRef = useRef<HTMLPreElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const commandText = item.command || item.detail || item.label;
   const outputText = item.output || item.errorMessage || "";
@@ -571,50 +572,37 @@ function ShellDetailPanel({
 
   useEffect(() => {
     void outputText;
-    const el = outputRef.current;
+    const el = scrollRef.current;
     if (!el || !isRunning || !pinnedRef.current) return;
     el.scrollTop = el.scrollHeight;
   }, [outputText, isRunning]);
 
   return (
-    <div className="stepShellCard" data-step-detail="true">
-      <div className="stepShellHeader">
-        <div className="stepShellCommand">
-          <span className="stepShellPrompt" aria-hidden="true">
-            $
-          </span>
-          <code>{commandText}</code>
-        </div>
-        <div className="stepShellMeta">
-          {item.exitCode !== undefined && item.exitCode !== 0 && (
-            <span className="stepExitBadge">退出码 {item.exitCode}</span>
-          )}
-          <TimedCopyIconButton
-            label="复制命令"
-            className="richIconBtn"
-            onCopy={() =>
-              writeClipboardText(
-                outputText ? `$ ${commandText}\n${outputText}` : commandText,
-                "text",
-                callbacks.onCopyRecord,
-              )
-            }
-          />
-        </div>
+    <div className="stepAccordionBody" data-step-detail="true">
+      <div className="stepAccordionFloating">
+        <TimedCopyIconButton
+          label="复制命令"
+          className="stepFloatingBtn"
+          onCopy={() =>
+            writeClipboardText(
+              outputText ? `$ ${commandText}\n${outputText}` : commandText,
+              "text",
+              callbacks.onCopyRecord,
+            )
+          }
+        />
       </div>
-      {item.cwd && <div className="stepShellCwd">{item.cwd}</div>}
-      {outputText && (
-        <pre
-          ref={outputRef}
-          className="stepShellOutput koto-scroll-area"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
-          }}
-        >
-          {outputText}
-        </pre>
-      )}
+      <div
+        ref={scrollRef}
+        className="stepAccordionScroll koto-scroll-area"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+        }}
+      >
+        <ShellCommandLine command={commandText} />
+        {outputText && <pre className="stepShellOutput">{outputText}</pre>}
+      </div>
     </div>
   );
 }
@@ -626,43 +614,42 @@ function McpDetailPanel({
   item: ActivityTurnItem;
   callbacks: RichContentCallbacks;
 }) {
-  const hasOutput = Boolean(item.rawOutputText || item.errorMessage);
-  const [showInput, setShowInput] = useState(!hasOutput);
+  const hasArgs = Boolean(item.rawInputText);
+  const hasOutput = Boolean(item.rawOutputText);
+  const [showArgs, setShowArgs] = useState(true);
+
+  const combinedText = (() => {
+    if (!hasOutput) return item.rawInputText ?? item.detail ?? "";
+    if (showArgs && hasArgs) return `${item.rawInputText}\n\n${item.rawOutputText}`;
+    return item.rawOutputText ?? "";
+  })();
 
   return (
-    <div className="stepMcpCard" data-step-detail="true">
-      <div className="stepMcpBar">
-        <span className="stepMcpMeta">
-          {item.mcpServer ? `${item.mcpServer} · ` : ""}
-          {item.mcpTool ?? item.label}
-        </span>
-        <div className="stepMcpActions">
-          {item.rawInputText && (
-            <button type="button" className="stepMcpToggle" onClick={() => setShowInput((v) => !v)}>
-              {showInput ? "隐藏参数" : "查看参数"}
+    <div className="stepAccordionBody" data-step-detail="true">
+      {(hasArgs || hasOutput) && (
+        <div className="stepAccordionFloating">
+          {hasArgs && hasOutput && (
+            <button
+              type="button"
+              className="stepFloatingTextBtn"
+              onClick={() => setShowArgs((v) => !v)}
+            >
+              {showArgs ? "仅结果" : "含参数"}
             </button>
           )}
-          {item.rawOutputText && (
+          {combinedText && (
             <TimedCopyIconButton
               label="复制输出"
-              className="richIconBtn"
-              onCopy={() =>
-                writeClipboardText(item.rawOutputText ?? "", "text", callbacks.onCopyRecord)
-              }
+              className="stepFloatingBtn"
+              onCopy={() => writeClipboardText(combinedText, "text", callbacks.onCopyRecord)}
             />
           )}
         </div>
+      )}
+      <div className="stepAccordionScroll koto-scroll-area">
+        {item.errorMessage && <div className="stepErrorNote">{item.errorMessage}</div>}
+        {combinedText && <pre className="stepShellOutput">{combinedText}</pre>}
       </div>
-      {showInput && item.rawInputText && (
-        <pre className="stepMcpPre koto-scroll-area">{item.rawInputText}</pre>
-      )}
-      {item.errorMessage && <div className="stepErrorNote">{item.errorMessage}</div>}
-      {item.rawOutputText && (
-        <pre className="stepMcpPre koto-scroll-area">{item.rawOutputText}</pre>
-      )}
-      {!item.rawInputText && !item.rawOutputText && !item.errorMessage && item.detail && (
-        <pre className="stepMcpPre koto-scroll-area">{item.detail}</pre>
-      )}
     </div>
   );
 }
@@ -756,6 +743,9 @@ function ActivityStepRow({
   const isPendingApproval = item.kind === "approval" && item.status === "pending";
   const isTask = item.kind === "task" || item.kind === "agent";
 
+  const isInlineOnly =
+    (item.kind === "ls" && isSimpleLsCommand(item.command)) ||
+    (item.kind === "command" && isSkipped);
   const hasDiff = Boolean(
     (item.diffLines && item.diffLines.length > 0) ||
       item.diffText ||
@@ -765,15 +755,17 @@ function ActivityStepRow({
   const hasMcp =
     item.kind === "mcp" &&
     Boolean(item.rawInputText || item.rawOutputText || item.errorMessage || item.detail);
-  const hasDetail = Boolean(
-    hasDiff ||
-      hasShell ||
-      hasMcp ||
-      item.output ||
-      item.errorMessage ||
-      item.detail ||
-      item.approvalDetail,
-  );
+  const hasDetail =
+    !isInlineOnly &&
+    Boolean(
+      hasDiff ||
+        hasShell ||
+        hasMcp ||
+        item.output ||
+        item.errorMessage ||
+        item.detail ||
+        item.approvalDetail,
+    );
 
   // Preserve failed step detail when errored so failure diagnostics stay immediately visible (user can still collapse)
   const open = foldOverrides[stepFoldKey] ?? isError;
@@ -805,9 +797,6 @@ function ActivityStepRow({
         onClick={handleToggle}
       >
         {isTask && isRunning && <DotGridLoader />}
-        {isError && <Icon name="circle-x" size="xs" />}
-        {isAborted && <Icon name="circle-stop" size="xs" />}
-        {isPendingApproval && <Icon name="shield-alert" size="xs" />}
         <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
           <span className="stepVerb">{verb}</span>
           {target && (
@@ -827,10 +816,6 @@ function ActivityStepRow({
                 {item.removed ? <span className="statDel">-{item.removed}</span> : null}
               </span>
             )}
-          {!isRunning &&
-            item.kind === "command" &&
-            item.exitCode !== undefined &&
-            item.exitCode !== 0 && <span className="stepExitInline">退出码 {item.exitCode}</span>}
         </span>
         {hasDetail && (
           <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
@@ -955,7 +940,6 @@ function ActivityGroupView({
         disabled={!summary.expandable && !isRunning}
         onClick={() => onToggleFold(foldKey, !isOpen, sourceIds)}
       >
-        {summary.hasError && !isRunning && <Icon name="circle-alert" size="xs" />}
         <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
           <span className="stepVerb">
             {isRunning ? summary.loadingAction : summary.completedAction}
@@ -1054,6 +1038,7 @@ function renderGroupedRow(
   planningInGroup?: { groupKey: string; label: string } | undefined,
 ) {
   if (row.type === "markdown") {
+    if (!row.item.text.trim()) return null;
     return (
       <div key={row.id} className="codingProseBlock message">
         <RichMarkdown text={row.item.text} streaming={row.item.streaming} callbacks={callbacks} />
@@ -1223,12 +1208,7 @@ export function CodingTurnView({
                   aria-expanded={wgOpen}
                   onClick={() => onToggleFold(wgKey, !wgOpen, row.sourceIds)}
                 >
-                  {row.hasError && <Icon name="circle-alert" size="xs" />}
-                  <span>
-                    {row.hasError
-                      ? `执行含失败步骤：${row.errorSummary ?? "查看详情"}`
-                      : `已工作${label ? ` 用时 ${label}` : ""}`}
-                  </span>
+                  <span className="workGroupTitle">{`已工作${label ? ` 用时 ${label}` : ""}`}</span>
                   <span className={`stepChevron ${wgOpen ? "open" : ""}`} aria-hidden="true">
                     <Icon name="chevron-right" size="xs" />
                   </span>

@@ -1052,9 +1052,20 @@ export class LocalDesktop {
             throw Error("wrong_draft");
           this.client.editFailed(intent.failedId);
           break;
-        case "renameSession":
         case "settleSession":
-        case "reopenSession":
+        case "reopenSession": {
+          const state = this.client.snapshot();
+          const matchesActive =
+            state.session?.projectId === intent.projectId &&
+            state.session?.sessionId === intent.sessionId;
+          const matchesListed = state.sessions.some(
+            (s) => s.projectId === intent.projectId && s.sessionId === intent.sessionId,
+          );
+          if (!matchesActive && !matchesListed) throw Error("wrong_session");
+          await this.client[intent.kind](intent.sessionId);
+          break;
+        }
+        case "renameSession":
         case "strategy":
         case "deleteSession": {
           const state = this.client.snapshot();
@@ -1075,7 +1086,7 @@ export class LocalDesktop {
             });
             if (intent.confirmedWorktreeId && !result.worktreeRemoved)
               return { ...this.view(), notice: "会话已删除，Worktree 已保留。" };
-          } else if (intent.kind === "strategy") {
+          } else {
             const tool = tools(this.catalog).find((t) => t.id === state.session?.harnessId);
             const model = tool?.models.find(
               (m) => m.id === (intent.model ?? state.session?.model ?? tool.defaultModel),
@@ -1093,7 +1104,7 @@ export class LocalDesktop {
             const { kind: _, projectId: __, ...patch } = intent;
             strategyTitle = state.session.title;
             await this.client.updateStrategy(patch);
-          } else await this.client[intent.kind](intent.sessionId);
+          }
           break;
         }
         case "returnToDraft":

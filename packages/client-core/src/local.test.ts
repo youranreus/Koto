@@ -2242,3 +2242,61 @@ test("waiting is cancellable and only explicit confirmation can interrupt active
   expect(await requestLocalStop(local)).toBe("accepted");
   expect(calls.at(-1)).toEqual({ action: "commit", lease: expect.any(String) });
 });
+
+test("live turn events immediately sync active session status into the directory list", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let deliver: Parameters<LocalConnection["subscribe"]>[1] | undefined;
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.list") return { ...directory, sessions: [session] };
+        throw Error(method);
+      },
+      subscribe: async (_id, onFrame, receive) => {
+        deliver = onFrame;
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  await client.requestSessions();
+  await client.selectSession(session.sessionId);
+  expect(client.snapshot().sessions[0]?.status).toBe("running");
+
+  deliver?.({
+    type: "event",
+    channel: `session:${session.sessionId}`,
+    seq: 3,
+    event: "session.turn.completed",
+    timestamp: "2026-12-17T00:01:00.000Z",
+    epochId: "epoch",
+    payload: {
+      sessionId: session.sessionId,
+      turnId: "t",
+      status: "completed",
+      completedAt: "2026-12-17T00:01:00.000Z",
+    },
+  });
+  expect(client.snapshot().sessions[0]?.status).toBe("idle");
+  expect(client.snapshot().sessions[0]?.activeTurnId).toBeUndefined();
+  expect(client.snapshot().sessions[0]?.lastActivityAt).toBe("2026-12-17T00:01:00.000Z");
+  expect(client.sessionDirectory().sessions[0]?.status).toBe("idle");
+
+  deliver?.({
+    type: "event",
+    channel: `session:${session.sessionId}`,
+    seq: 4,
+    event: "session.turn.started",
+    timestamp: "2026-12-17T00:02:00.000Z",
+    epochId: "epoch",
+    payload: {
+      sessionId: session.sessionId,
+      turnId: "t2",
+      startedAt: "2026-12-17T00:02:00.000Z",
+    },
+  });
+  expect(client.snapshot().sessions[0]?.status).toBe("running");
+  expect(client.snapshot().sessions[0]?.activeTurnId).toBe("t2");
+  expect(client.sessionDirectory().sessions[0]?.status).toBe("running");
+});

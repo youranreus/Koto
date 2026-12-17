@@ -136,14 +136,19 @@ export function DesignProvider({
     if (!ownsTheme) return;
     const root = document.documentElement;
     const previous = root.getAttribute("data-theme");
+    const previousMode = root.getAttribute("data-theme-mode");
+    root.dataset.themeMode = resolvedTheme;
+    const restore = () => {
+      if (previous === null) root.removeAttribute("data-theme");
+      else root.dataset.theme = previous;
+      if (previousMode === null) root.removeAttribute("data-theme-mode");
+      else root.dataset.themeMode = previousMode;
+    };
     if (resolvedTheme === "light" || resolvedTheme === "dark") {
       root.dataset.theme = resolvedTheme;
-      return () => {
-        if (previous === null) root.removeAttribute("data-theme");
-        else root.dataset.theme = previous;
-      };
+      return restore;
     }
-    if (typeof window.matchMedia !== "function") return;
+    if (typeof window.matchMedia !== "function") return restore;
     const preference = window.matchMedia("(prefers-color-scheme: dark)");
     const sync = () => {
       root.dataset.theme = preference.matches ? "dark" : "light";
@@ -152,8 +157,7 @@ export function DesignProvider({
     preference.addEventListener("change", sync);
     return () => {
       preference.removeEventListener("change", sync);
-      if (previous === null) root.removeAttribute("data-theme");
-      else root.dataset.theme = previous;
+      restore();
     };
   }, [ownsTheme, resolvedTheme]);
 

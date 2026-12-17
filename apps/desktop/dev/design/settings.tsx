@@ -36,6 +36,8 @@ const defaults = {
   auto: true,
   font: "系统默认",
 };
+export const themes = { 跟随系统: "system", 浅色: "light", 深色: "dark" } as const;
+export type ThemeChoice = keyof typeof themes;
 export const motions = { 跟随系统: "user", 始终减少: "always", 从不减少: "never" } as const;
 export const scrollbars = {
   跟随系统: "system",
@@ -47,7 +49,7 @@ export const initial = {
   scrollbar: "跟随系统" as keyof typeof scrollbars,
   shared: defaults,
   local: null as typeof defaults | null,
-  theme: "浅色" as "浅色" | "深色",
+  theme: "浅色" as ThemeChoice,
   tool: "Codex" as Tool,
   name: "",
   shortcut: "Mod+N",
@@ -138,7 +140,7 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
       <div className="formGroup">
         <Choice
           label="主题"
-          items={["浅色", "深色"] as const}
+          items={["跟随系统", "浅色", "深色"] as const}
           value={prefs.theme}
           change={(theme) => patch({ theme })}
         />
@@ -451,7 +453,7 @@ export function Settings({
                 <>
                   <Choice
                     label="主题"
-                    items={["浅色", "深色"] as const}
+                    items={["跟随系统", "浅色", "深色"] as const}
                     value={prefs.theme}
                     change={(theme) => patch({ theme })}
                   />

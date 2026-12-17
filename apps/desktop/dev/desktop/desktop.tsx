@@ -43,6 +43,7 @@ export default function Desktop({
   const [view, setView] = useState<View>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingStatusIds, setPendingStatusIds] = useState<ReadonlySet<string>>(() => new Set());
   const [mode, setMode] = useState(control ? "正在连接" : "模拟");
   const lock = useRef(false);
   // Selecting a session publishes an empty feed before its detail arrives.
@@ -91,6 +92,61 @@ export default function Desktop({
         if (latest) receive(latest);
         lock.current = false;
         setBusy(false);
+      }
+    },
+    [bridge, receive, targetKey],
+  );
+  const hasBackgroundRunning = Boolean(
+    view?.connected &&
+      view.directory?.items.some(
+        (row) => row.online !== false && row.running && row.sessionId !== view.sessionId,
+      ),
+  );
+  useEffect(() => {
+    if (!hasBackgroundRunning || !control) return;
+    let cancelled = false;
+    const poll = () => {
+      if (cancelled || lock.current) return;
+      void bridge
+        .local({
+          kind: "loadSessions",
+          ...(targetKey ? { targetKey } : {}),
+        })
+        .then((next) => {
+          if (!cancelled) receive(next);
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(poll, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [bridge, control, hasBackgroundRunning, receive, targetKey]);
+  const runQuiet = useCallback(
+    async (sessionIdToMark: string, intent: Intent) => {
+      setPendingStatusIds((prev) => new Set(prev).add(sessionIdToMark));
+      setError("");
+      try {
+        const next = await bridge.local({
+          ...intent,
+          ...(targetKey ? { targetKey } : {}),
+        });
+        receive(next);
+        if (next.error) {
+          setError(next.error);
+          return false;
+        }
+        return true;
+      } catch {
+        setError("操作未确认，请刷新会话后再试。");
+        return false;
+      } finally {
+        setPendingStatusIds((prev) => {
+          const copy = new Set(prev);
+          copy.delete(sessionIdToMark);
+          return copy;
+        });
       }
     },
     [bridge, receive, targetKey],
@@ -169,7 +225,7 @@ export default function Desktop({
   if (!view) return notice;
   return (
     <ConnectedWindow
-      {...{ view, run, notice, mode, blocked, busy }}
+      {...{ view, run, runQuiet, pendingStatusIds, notice, mode, blocked, busy }}
       complete={bridge.complete}
       path={path ?? ""}
       projectId={project?.id ?? ""}
@@ -213,6 +269,8 @@ export interface ConnectedDesktop {
   create: () => void;
   draftControls: ReactNode;
   select: (id: string) => void;
+  toggleSessionStatus?: ((id: string, action: "settle" | "reopen") => void) | undefined;
+  pendingStatusIds?: ReadonlySet<string> | undefined;
   send: () => void;
   stop: () => void;
   add: () => void;
@@ -256,6 +314,7 @@ function turns(
     }
 
     if (row.kind === "assistant") {
+      if (!row.text.trim()) continue;
       turn.items.push({
         id: row.id,
         kind: "markdown",
@@ -393,6 +452,8 @@ function ConnectedWindow({
   complete,
   view,
   run,
+  runQuiet,
+  pendingStatusIds,
   path,
   projectId,
   disabled,
@@ -405,6 +466,8 @@ function ConnectedWindow({
 }: {
   view: View;
   run: Run;
+  runQuiet: (sessionId: string, intent: Intent) => Promise<boolean>;
+  pendingStatusIds: ReadonlySet<string>;
   complete: DesktopBridge["complete"];
   path: string;
   projectId: string;
@@ -434,30 +497,78 @@ function ConnectedWindow({
     device: mode,
     root: path,
   };
+  const activeTurnStartedAtMs = (() => {
+    if (!view.turnActive) return undefined;
+    for (let i = view.rows.length - 1; i >= 0; i--) {
+      const row = view.rows[i];
+      if (row?.kind === "user") {
+        if (typeof row.timestamp === "number" && Number.isFinite(row.timestamp))
+          return row.timestamp;
+        for (let j = i + 1; j < view.rows.length; j++) {
+          const ts = view.rows[j]?.startedAtMs ?? view.rows[j]?.timestamp;
+          if (typeof ts === "number" && Number.isFinite(ts)) return ts;
+        }
+        break;
+      }
+    }
+    return undefined;
+  })();
   const sessions: Session[] = (view.directory?.items ?? [])
     .filter((row) => row.tool === "Codex")
-    .map((row) => ({
-      id: row.sessionId,
-      project: { name: row.project, root: row.projectPath ?? row.path, device: row.machine },
-      title: row.title,
-      tool: "Codex",
-      group: row.attention ? "需要关注" : row.settled ? "已完成" : "进行中",
-      time: new Date(row.updatedAt).toLocaleTimeString("zh-CN", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      directory: row.path,
-      branch: row.branch ?? "",
-    }));
+    .slice()
+    .sort((a, b) => {
+      const delta = (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
+      return delta !== 0 ? delta : a.sessionId.localeCompare(b.sessionId);
+    })
+    .map((row) => {
+      const isActiveLive = row.sessionId === sessionId && view.detail === "ready";
+      const running = isActiveLive ? Boolean(view.turnActive) : Boolean(row.running);
+      const attention = isActiveLive
+        ? Boolean(view.requests?.length || (row.attention && !view.turnActive))
+        : Boolean(row.attention);
+      const settled =
+        isActiveLive && view.strategy !== undefined
+          ? Boolean(view.strategy.settled)
+          : Boolean(row.settled);
+      const parsedUpdatedAt = Date.parse(row.updatedAt);
+      const runningSinceMs = running
+        ? isActiveLive && activeTurnStartedAtMs !== undefined
+          ? activeTurnStartedAtMs
+          : Number.isFinite(parsedUpdatedAt)
+            ? parsedUpdatedAt
+            : undefined
+        : undefined;
+      return {
+        id: row.sessionId,
+        project: { name: row.project, root: row.projectPath ?? row.path, device: row.machine },
+        title: isActiveLive ? (view.session?.title ?? row.title) : row.title,
+        tool: "Codex",
+        group: attention ? "需要关注" : settled ? "已完成" : "进行中",
+        time: new Date(row.updatedAt).toLocaleTimeString("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        directory: row.path,
+        branch: row.branch ?? "",
+        running,
+        runningSinceMs,
+        attention,
+        online: row.online !== false,
+      };
+    });
   const current: Session = {
     id: sessionId ?? JSON.stringify([location.machineId, projectId]),
     project,
     title: view.session?.title ?? "新会话",
     tool: "Codex",
-    group: view.requests?.length ? "需要关注" : "进行中",
+    group: view.requests?.length ? "需要关注" : view.strategy?.settled ? "已完成" : "进行中",
     time: "",
     directory: path,
     branch: view.session?.branch ?? "",
+    running: Boolean(view.turnActive),
+    runningSinceMs: view.turnActive ? activeTurnStartedAtMs : undefined,
+    attention: Boolean(view.requests?.length),
+    online: view.connected,
   };
   if (sessionId && !sessions.some((s) => s.id === sessionId)) sessions.unshift(current);
   const tool = view.harnesses.find((h) => h.id === "codex");
@@ -732,6 +843,25 @@ function ConnectedWindow({
           onAnswer={(answer) => run({ kind: "answer", ...answer })}
         />
       )}
+      {view.strategy?.settled && sessionId && (
+        <div className="settledSessionBanner" role="status" data-settled-banner="true">
+          <span className="settledSessionBannerText">
+            <Icon name="circle-check" size="xs" />
+            <span>此会话已标记为完成</span>
+          </span>
+          <button
+            type="button"
+            className="tCardBtnSecondary"
+            disabled={busy || pendingStatusIds.has(sessionId) || !view.connected}
+            onClick={() =>
+              void runQuiet(sessionId, { kind: "reopenSession", projectId, sessionId })
+            }
+          >
+            <Icon name="undo-2" size="xs" />
+            <span>重新打开</span>
+          </button>
+        </div>
+      )}
     </>
   );
   return (
@@ -904,13 +1034,45 @@ function ConnectedWindow({
           ) : null,
         select: (id) => {
           const row = view.directory?.items.find((item) => item.sessionId === id);
-          if (row)
-            void run({
+          if (!row) return;
+          if (
+            id === sessionId &&
+            row.projectId === projectId &&
+            row.machineId === location.machineId &&
+            view.detail === "ready"
+          ) {
+            return;
+          }
+          void run({
+            kind: "openProject",
+            projectId: row.projectId,
+            machineId: row.machineId,
+            sessionId: id,
+          });
+        },
+        pendingStatusIds,
+        toggleSessionStatus: (id, action) => {
+          const kind = action === "settle" ? "settleSession" : "reopenSession";
+          const row = view.directory?.items.find((item) => item.sessionId === id);
+          const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
+          if (!targetProjectId) return;
+
+          const sameMachine = !row?.machineId || row.machineId === location.machineId;
+          if (sameMachine) {
+            void runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
+            return;
+          }
+
+          void (async () => {
+            const opened = await run({
               kind: "openProject",
-              projectId: row.projectId,
+              projectId: targetProjectId,
               machineId: row.machineId,
               sessionId: id,
             });
+            if (!opened) return;
+            await runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
+          })();
         },
         add: () => {
           if (canAdd) void run({ kind: "pick" });

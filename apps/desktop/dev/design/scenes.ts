@@ -85,7 +85,12 @@ export const samples = [
     "feat/dark-theme",
   ),
 ];
-export type Session = ReturnType<typeof session>;
+export type Session = ReturnType<typeof session> & {
+  running?: boolean | undefined;
+  runningSinceMs?: number | undefined;
+  attention?: boolean | undefined;
+  online?: boolean | undefined;
+};
 
 export function openingMessage(id: string) {
   if (id === "mind") return "你好，今天想一起做点什么？";

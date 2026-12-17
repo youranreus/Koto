@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import http, { type ClientRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, ipcMain, nativeImage, session } from "electron";
 import type { CompletionQuery, Intent } from "../src/access.ts";
 import type { DiffRequest } from "../src/diff-access.ts";
 import type { FileRequest } from "../src/file-access.ts";
@@ -39,9 +39,12 @@ const initialScenario = parseScenarioId(new URL(appUrl).searchParams.get("scenar
 
 // Never touch the daily Koto Desktop profile or daily Machine.
 const isolatedProfile = mkdtempSync(join(tmpdir(), "koto-dev-mock-"));
+app.setName("Koto");
+app.setAboutPanelOptions({ applicationName: "Koto" });
 app.setPath("userData", isolatedProfile);
 app.setPath("sessionData", isolatedProfile);
 app.enableSandbox();
+const appIcon = nativeImage.createFromPath(join(__dirname, "app-icon.png"));
 if (headless) {
   app.dock?.hide();
 }
@@ -330,6 +333,8 @@ function registerDevIpc() {
 
 function createDevWindow() {
   const win = new BrowserWindow({
+    title: "Koto",
+    ...(!appIcon.isEmpty() ? { icon: appIcon } : {}),
     width: 1280,
     height: 820,
     minWidth: 440,
@@ -392,6 +397,9 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 void app.whenReady().then(() => {
+  if (!headless && !appIcon.isEmpty()) {
+    app.dock?.setIcon(appIcon);
+  }
   const desktopSession = session.defaultSession;
   desktopSession.setPermissionRequestHandler((_content, _permission, respond) => respond(false));
   desktopSession.setPermissionCheckHandler(() => false);

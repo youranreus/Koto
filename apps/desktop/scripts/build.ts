@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { build } from "esbuild";
 import manifest from "../package.json" with { type: "json" };
+import { writeDockIconPng } from "./app-icon.ts";
 
 const out = "dist/app";
 await rm(out, { recursive: true, force: true });
@@ -11,10 +12,12 @@ await writeFile(
   `${out}/package.json`,
   JSON.stringify({
     name: "koto-desktop",
+    productName: "Koto",
     version: manifest.version,
     main: "main.cjs",
   }),
 );
+await writeDockIconPng(`${out}/app-icon.png`);
 // Rasterize shared Kubai Line paths only at build time. Tray needs native PNGs.
 const tokens = resolve("../../packages/design-tokens");
 const { Resvg } = createRequire(resolve(tokens, "package.json"))("@resvg/resvg-js");

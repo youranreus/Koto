@@ -486,6 +486,7 @@ export class LocalClient {
       });
     this.projects = projects;
     this.sessions = sessions;
+    this.syncListedSession(this.feed?.session);
     this.syncedDirectory = true;
     const record = this.record;
     if (record?.session && (!this.sessionListed(record.session) || !this.listed(record))) {
@@ -1025,14 +1026,92 @@ export class LocalClient {
     if (index < 0) this.sessions.push({ ...session });
     else this.sessions[index] = { ...session };
   }
+  private syncListedSession(session: CodingSession | undefined) {
+    if (!session) return;
+    const index = this.sessions.findIndex(
+      (s) => s.sessionId === session.sessionId && s.machineId === session.machineId,
+    );
+    if (index < 0) return;
+    const existing = this.sessions[index];
+    if (!existing || session.sessionSeq < existing.sessionSeq) return;
+    const updated: CodingSession = {
+      ...existing,
+      status: session.status,
+      pendingRuntimeRequestCount: session.pendingRuntimeRequestCount,
+      title: session.title,
+      lastActivityAt: session.lastActivityAt,
+      sessionSeq: session.sessionSeq,
+      ...(session.activeTurnId !== undefined ? { activeTurnId: session.activeTurnId } : {}),
+      ...(session.branch !== undefined ? { branch: session.branch } : {}),
+    };
+    if (session.activeTurnId === undefined) delete updated.activeTurnId;
+    if (session.branch === undefined) delete updated.branch;
+    this.sessions[index] = updated;
+  }
   renameSession(sessionId: string, title: string) {
     return this.changeSession("session.rename", sessionId, { title: title.trim() });
   }
   settleSession(sessionId: string) {
-    return this.changeSession("session.settle", sessionId);
+    return this.toggleListedSession("session.settle", sessionId);
   }
   reopenSession(sessionId: string) {
-    return this.changeSession("session.reopen", sessionId);
+    return this.toggleListedSession("session.reopen", sessionId);
+  }
+  private async toggleListedSession(
+    method: "session.settle" | "session.reopen",
+    sessionId: string,
+  ) {
+    if (
+      this.record?.session?.sessionId === sessionId &&
+      this.feed?.session.sessionId === sessionId
+    ) {
+      return this.changeSession(method, sessionId);
+    }
+    const connection = this.online();
+    const target = this.sessions.find(
+      (s) => s.sessionId === sessionId && s.machineId === connection.machineId,
+    );
+    if (!target || this.managing.has(sessionId)) throw Error("wrong_session");
+    this.managing.add(sessionId);
+    try {
+      const result = sessionStrategyUpdateResultSchema.parse(
+        await connection.request(method, { sessionId }, this.newId()),
+      );
+      const next = result.session;
+      if (
+        this.online() !== connection ||
+        result.epochId !== connection.epochId ||
+        next.sessionId !== sessionId ||
+        next.machineId !== connection.machineId ||
+        next.projectId !== target.projectId ||
+        result.sessionSeq !== next.sessionSeq
+      )
+        throw Error("wrong_session");
+      const known = this.sessions.find((s) => s.sessionId === sessionId);
+      if (next.sessionSeq >= (known?.sessionSeq ?? target.sessionSeq)) {
+        this.remember(next);
+        if (this.record) {
+          const hasInactive = this.record.inactive?.some(
+            (entry) => entry.session?.sessionId === sessionId,
+          );
+          this.save({
+            ...this.record,
+            ...(hasInactive
+              ? {
+                  inactive: this.record.inactive?.map((entry) =>
+                    entry.session?.sessionId === sessionId ? { ...entry, session: next } : entry,
+                  ),
+                }
+              : {}),
+          });
+        } else {
+          this.publish();
+        }
+      }
+      return next;
+    } finally {
+      this.managing.delete(sessionId);
+    }
   }
   private readonly strategies = new SessionStrategies();
   async checkoutBranch(sessionId: string, branch: string) {
@@ -1771,7 +1850,10 @@ export class LocalClient {
               prefix.push(frame);
               return;
             }
-            if (this.feed?.receive(frame)) this.publish();
+            if (this.feed?.receive(frame)) {
+              this.syncListedSession(this.feed.session);
+              this.publish();
+            }
           } catch {
             failed(
               this.detail === "ready" ? "replay" : afterSeq !== undefined ? "snapshot" : undefined,
@@ -1841,6 +1923,7 @@ export class LocalClient {
           } else {
             this.feed = next;
           }
+          this.syncListedSession(this.feed?.session);
           if (this.detail === "ready") this.publish();
         },
         afterSeq,

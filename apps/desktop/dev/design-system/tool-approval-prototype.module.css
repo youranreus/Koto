@@ -1,0 +1,948 @@
+/* Grok Build (Cursor 3.35.4) Tool Call & Approval Card Prototype Styles
+ * Pure semantic --koto-* tokens only; zero raw hex values.
+ */
+
+.prototypeStack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.toolbarRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.prototypeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.demoBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--koto-radius-lg);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-canvas);
+}
+
+.demoBlockHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.demoBlockTitle {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  font-weight: 600;
+  color: var(--koto-text-primary);
+}
+
+.demoBlockMeta {
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.demoBlockNote {
+  margin: 0;
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-secondary);
+}
+
+/* ---------- Unified TranscriptCard (Grok Build lI.Root) ---------- */
+.transcriptCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-tertiary);
+  border-radius: var(--koto-radius-base);
+  overflow: clip;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-lg);
+}
+
+.transcriptCardPending {
+  border-color: var(--koto-border-primary);
+}
+
+/* Header (Grok Build TranscriptCard.Header: padding 8px, gap 6px) */
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.cardHeaderDivider {
+  border-bottom: 1px solid var(--koto-border-secondary);
+}
+
+.cardHeaderClickable {
+  cursor: pointer;
+  transition: background var(--koto-motion-fast) ease-out;
+}
+
+.cardHeaderClickable:hover {
+  background: var(--koto-fill-hover);
+}
+
+.cardHeaderFlat {
+  padding: 10px 12px 0;
+}
+
+.shellIconSwap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--koto-icon-tertiary);
+}
+
+.shellIconDefault {
+  display: inline-flex;
+}
+
+.shellIconHover {
+  display: none;
+}
+
+.cardHeaderClickable:hover .shellIconDefault {
+  display: none;
+}
+
+.cardHeaderClickable:hover .shellIconHover {
+  display: inline-flex;
+  color: var(--koto-icon-primary);
+}
+
+.cardHeaderTitleRow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.cardHeaderDesc {
+  color: var(--koto-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardHeaderKeyword {
+  color: var(--koto-text-tertiary);
+  flex: none;
+  white-space: nowrap;
+}
+
+.cardHeaderSource {
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.cardHeaderTrailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* Content (Grok Build TranscriptCard.Content: padding 8px 10px, gap 6px) */
+.cardContent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.cardContentSubject {
+  padding: 6px 12px 8px;
+}
+
+.subjectTitle {
+  margin: 0;
+  font-size: var(--koto-font-size-lg);
+  line-height: var(--koto-line-height-lg);
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+/* Shell Command Line with Grok Build Syntax Highlighting */
+.shellCommandLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 2px;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-code-font-size, var(--koto-font-size-base));
+  line-height: var(--koto-code-line-height, 20px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.shellPrompt {
+  color: var(--koto-text-tertiary);
+  user-select: none;
+  flex: none;
+}
+
+.shellCode {
+  font-family: inherit;
+  min-width: 0;
+  flex: 1;
+}
+
+.tokCommand {
+  color: var(--koto-hue-orange-text);
+}
+
+.tokFlag {
+  color: var(--koto-hue-red-text);
+}
+
+.tokString {
+  color: var(--koto-hue-magenta-text);
+}
+
+.tokVar {
+  color: var(--koto-hue-green-text);
+}
+
+.tokOp {
+  color: var(--koto-text-secondary);
+}
+
+.tokArg {
+  color: var(--koto-text-primary);
+}
+
+/* Subtle optional approval reason (ZERO heavy amber banner) */
+.approvalReasonInline {
+  margin: 0;
+  padding: 0 2px;
+  font-size: var(--koto-font-size-xs);
+  line-height: var(--koto-line-height-xs);
+  color: var(--koto-text-tertiary);
+}
+
+/* Seamless Footer (Grok Build Oi ApprovalRow & lI.Footer: ZERO top border, ZERO grey bar) */
+.approvalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px 8px;
+  min-width: 0;
+}
+
+.approvalFooterEnd {
+  justify-content: flex-end;
+  padding: 4px 10px 10px;
+}
+
+.approvalFooterLeft {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.approvalFooterRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* Compact Grok Build Footer Buttons */
+.modeTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--koto-motion-fast) ease-out,
+    color var(--koto-motion-fast) ease-out;
+}
+
+.modeTrigger:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.modeMenu {
+  position: absolute;
+  left: -6px;
+  bottom: calc(100% + 4px);
+  z-index: 20;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 6px 20px var(--koto-elevation-popover-ambient);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.modeMenuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.modeMenuItem:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.modeMenuItemActive {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.queuedHint {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.btnSkip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--koto-motion-fast) ease-out;
+}
+
+.btnSkip:hover {
+  color: var(--koto-text-primary);
+}
+
+.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-primary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--koto-motion-fast) ease-out;
+}
+
+.btnSecondary:hover {
+  background: var(--koto-fill-secondary-hover);
+}
+
+.btnPrimary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-accent-fill);
+  color: var(--koto-text-on-primary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--koto-motion-fast) ease-out;
+}
+
+.btnPrimary:hover {
+  background: var(--koto-accent-hover);
+}
+
+.btnKbd {
+  font-size: 11px;
+  opacity: 0.72;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- MCP / File / Generic Approval Inner Rows ---------- */
+.toolSummaryLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  color: var(--koto-text-secondary);
+}
+
+.toolStrong {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.toolMuted {
+  color: var(--koto-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcpArgsPre {
+  margin: 0;
+  padding: 6px 10px 6px 20px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-fill-quaternary);
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-code-font-size, 12px);
+  line-height: var(--koto-code-line-height, 19px);
+  color: var(--koto-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diffStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.statAdd {
+  color: var(--koto-status-addition);
+}
+
+.statDel {
+  color: var(--koto-status-deletion);
+}
+
+.miniDiff {
+  border-radius: var(--koto-radius-md);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-canvas);
+  padding: 4px 0;
+  overflow-x: auto;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-code-font-size, 12px);
+  line-height: 19px;
+}
+
+.miniDiffLine {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px;
+  white-space: pre;
+}
+
+.miniDiffDel {
+  background: var(--koto-status-deletion-line);
+  color: var(--koto-text-primary);
+}
+
+.miniDiffAdd {
+  background: var(--koto-status-addition-line);
+  color: var(--koto-text-primary);
+}
+
+.miniDiffCtx {
+  color: var(--koto-text-secondary);
+}
+
+.miniDiffSign {
+  width: 10px;
+  user-select: none;
+  flex: none;
+}
+
+/* ---------- AskQuestion / Elicitation Card ---------- */
+.questionPrompt {
+  margin: 0;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.questionOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.questionOptionRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--koto-motion-fast) ease-out,
+    border-color var(--koto-motion-fast) ease-out;
+}
+
+.questionOptionRow:hover {
+  background: var(--koto-fill-hover);
+}
+
+.questionOptionRowSelected {
+  background: var(--koto-accent-tint);
+  border-color: var(--koto-accent-fill);
+}
+
+.questionRadioDot {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: var(--koto-radius-full);
+  border: 1.5px solid var(--koto-border-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.questionRadioDotSelected {
+  border-color: var(--koto-accent-fill);
+  background: var(--koto-accent-fill);
+}
+
+.questionRadioInner {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-text-on-primary);
+}
+
+.questionOptionCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.questionOptionLabel {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+}
+
+.questionOptionDesc {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.questionFreeform {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--koto-radius-md);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-xs);
+}
+
+.questionFreeform:focus {
+  outline: none;
+  border-color: var(--koto-border-focus);
+}
+
+.settledQaRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 2px;
+}
+
+.settledQaQ {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+}
+
+.settledQaA {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+}
+
+/* ---------- Shell Tool Call Compact & CardChrome States ---------- */
+.transcriptColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inlineToolRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inlineToolTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-family: inherit;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background var(--koto-motion-fast) ease-out,
+    color var(--koto-motion-fast) ease-out;
+}
+
+.inlineToolTrigger:disabled {
+  cursor: default;
+}
+
+.inlineToolTrigger:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.inlineToolDimmed {
+  color: var(--koto-text-tertiary);
+  opacity: 0.72;
+}
+
+.inlineChevron {
+  display: inline-flex;
+  color: var(--koto-icon-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--koto-motion-fast) ease-out,
+    transform var(--koto-motion-fast) ease-out;
+}
+
+.inlineToolTrigger:hover .inlineChevron,
+.inlineChevronOpen {
+  opacity: 1;
+}
+
+.inlineChevronOpen {
+  transform: rotate(90deg);
+}
+
+.exitTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 18px;
+  border-radius: var(--koto-radius-sm);
+  background: var(--koto-status-danger-tint);
+  color: var(--koto-status-danger-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* Grok Build compact accordionBody: borderless command + output, floating actions top-right */
+.accordionBody {
+  position: relative;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  overflow: hidden;
+}
+
+.accordionFloatingActions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--koto-motion-fast) ease-out;
+}
+
+.accordionBody:hover .accordionFloatingActions,
+.accordionBody:focus-within .accordionFloatingActions,
+.accordionFloatingVisible {
+  opacity: 1;
+}
+
+.floatingIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--koto-border-tertiary);
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.floatingIconBtn:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
+}
+
+.glassStopBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--koto-radius-full);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-status-danger-text);
+  cursor: pointer;
+}
+
+.glassStopBtn:hover {
+  background: var(--koto-status-danger-tint);
+}
+
+.accordionScroll {
+  max-height: 200px;
+  overflow: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shellOutputPre {
+  margin: 0;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-code-font-size, 12px);
+  line-height: 20px;
+  color: var(--koto-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Detailed cardChrome: 5-line bottom-aligned preview + 16px top fade mask */
+.outputPreviewButton {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  width: 100%;
+  max-height: 106px; /* 5 * 20px + 6px */
+  overflow: hidden;
+  padding: 4px 10px 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.outputPreviewButton::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 20px;
+  background: linear-gradient(to bottom, var(--koto-bg-pane), transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.outputFullScroll {
+  max-height: 280px;
+  overflow: auto;
+  padding: 4px 10px 8px;
+}
+
+.outputExpandHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 8px;
+  font-size: 11px;
+  color: var(--koto-text-tertiary);
+}
+
+/* ---------- Live Generating Turn & Collapse Rules Demo ---------- */
+.turnStream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--koto-radius-lg);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-canvas);
+}
+
+.stepPeekBox {
+  position: relative;
+  max-height: 144px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--koto-fill-primary) 32px);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--koto-fill-primary) 32px);
+}
+
+.thinkingText {
+  margin: 0;
+  padding: 2px 0;
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-font-size-sm);
+  line-height: 20px;
+  white-space: pre-wrap;
+}
+
+.proseReply {
+  margin: 4px 0 0;
+  font-size: var(--koto-msg-font-size, 14px);
+  line-height: 22px;
+  color: var(--koto-text-primary);
+}
+
+@keyframes protoShimmer {
+  0%,
+  100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.shimmer {
+  animation: protoShimmer 1.6s ease-in-out infinite;
+}
+
+:root[data-reduced-motion="reduce"] .shimmer {
+  animation: none;
+}
+
+.decisionBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--koto-radius-base);
+  border: 1px dashed var(--koto-border-secondary);
+  background: var(--koto-fill-quaternary);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+
+.ruleTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--koto-font-size-xs);
+}
+
+.ruleTable th,
+.ruleTable td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ruleTable th {
+  color: var(--koto-text-tertiary);
+  font-weight: 500;
+}
+
+.ruleTable td {
+  color: var(--koto-text-secondary);
+}
+
+.ruleTable strong {
+  color: var(--koto-text-primary);
+}

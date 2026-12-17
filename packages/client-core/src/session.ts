@@ -179,6 +179,7 @@ export class SessionFeed {
       throw error;
     }
     this.session.sessionSeq = frame.seq;
+    if (frame.timestamp) this.session.lastActivityAt = frame.timestamp;
     this.events.push(frame);
     return true;
   }

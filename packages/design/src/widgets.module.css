@@ -125,7 +125,7 @@
   background: var(--koto-accent-fill);
 }
 .switchTrack[data-state="checked"] .thumb {
-  transform: translateX(16px);
+  transform: translateX(var(--koto-switch-travel, 16px));
 }
 .switchTrack[data-state="checked"]:where(:enabled):hover {
   background: var(--koto-accent-hover);

@@ -18,6 +18,7 @@ import styles from "./design-system/design-system.module.css";
 import { FoundationsSection } from "./design-system/foundations-section.tsx";
 import { MotionFeedbackSection } from "./design-system/motion-feedback-section.tsx";
 import { OverlaysSection } from "./design-system/overlays-section.tsx";
+import { ToolApprovalPrototypeSection } from "./design-system/tool-approval-prototype.tsx";
 import type { ShowcaseToastAction } from "./design-system/types.ts";
 import { buildCrossPreviewHref } from "./preview-links.ts";
 
@@ -292,6 +293,9 @@ function DesignSystemApp() {
             <a className={styles.navLink} href="#motion-feedback">
               四、提示、反馈与动效
             </a>
+            <a className={styles.navLink} href="#tool-approval-prototype">
+              五、工具调用与审批原型
+            </a>
           </div>
           <span className={styles.viewportBadge} data-testid="viewport-badge">
             视口 {viewport}
@@ -321,6 +325,8 @@ function DesignSystemApp() {
             scrollbarMode={scrollbarMode}
             onToast={pushToast}
           />
+
+          <ToolApprovalPrototypeSection onToast={pushToast} />
         </div>
 
         <ToastStack items={toasts} floating onDismiss={dismissToast} />

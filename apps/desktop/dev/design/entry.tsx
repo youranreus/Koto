@@ -42,7 +42,7 @@ import {
   shouldUseSmoothFollow,
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
-import { initial, motions, Settings, scrollbars } from "./settings.tsx";
+import { initial, motions, Settings, scrollbars, type ThemeChoice, themes } from "./settings.tsx";
 import { Choice, Modal } from "./shared.tsx";
 import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
 import { WorkbenchPanel } from "./workbench-panel.tsx";
@@ -391,7 +391,30 @@ function PlaybackDriver({
   return null;
 }
 
-function readInitialPrefs(): typeof initial {
+const DESKTOP_THEME_KEY = "koto.desktop.theme";
+
+function isThemeChoice(value: string | null): value is ThemeChoice {
+  return value === "跟随系统" || value === "浅色" || value === "深色";
+}
+
+function useSystemDark(): boolean {
+  const [dark, setDark] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setDark(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return dark;
+}
+
+function readInitialPrefs(live: boolean): typeof initial {
   try {
     const q = new URLSearchParams(window.location.search);
     const themeParam = q.get("theme");
@@ -408,14 +431,24 @@ function readInitialPrefs(): typeof initial {
         ? { codeSize: codeParam }
         : {}),
     };
+    let resolvedInitialTheme: ThemeChoice = initial.theme;
+    if (themeParam === "dark") {
+      resolvedInitialTheme = "深色";
+    } else if (themeParam === "light") {
+      resolvedInitialTheme = "浅色";
+    } else if (themeParam === "system") {
+      resolvedInitialTheme = "跟随系统";
+    } else if (live) {
+      const saved = window.localStorage.getItem(DESKTOP_THEME_KEY);
+      resolvedInitialTheme = isThemeChoice(saved) ? saved : "跟随系统";
+    }
     return {
       ...initial,
-      ...(themeParam === "dark" ? { theme: "深色" as const } : {}),
-      ...(themeParam === "light" ? { theme: "浅色" as const } : {}),
+      theme: resolvedInitialTheme,
       shared: nextShared,
     };
   } catch {
-    return initial;
+    return live ? { ...initial, theme: "跟随系统" } : initial;
   }
 }
 
@@ -443,7 +476,11 @@ export function Desktop({
     () => (live ? { drafts: {}, foldOverrides: {}, workbenches: {} } : loadPersisted()),
     [live],
   );
-  const [prefs, update] = useState(readInitialPrefs);
+  const [prefs, update] = useState(() => readInitialPrefs(live));
+  const systemDark = useSystemDark();
+  const themeMode = themes[prefs.theme];
+  const resolvedTheme: "light" | "dark" =
+    themeMode === "system" ? (systemDark ? "dark" : "light") : themeMode;
   const reduced = useReducedMotion();
   const fade =
     live && (motions[prefs.motion] === "never" || (motions[prefs.motion] === "user" && !reduced));
@@ -563,6 +600,13 @@ export function Desktop({
   );
 
   function patch(next: Partial<typeof prefs>) {
+    if (live && next.theme) {
+      try {
+        window.localStorage.setItem(DESKTOP_THEME_KEY, next.theme);
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+    }
     update((prev) => ({ ...prev, ...next }));
   }
 
@@ -1493,10 +1537,24 @@ export function Desktop({
         onCopyRecord: (record) => setLastCopy(record),
       };
 
+  const togglePreviewStatus = (id: string, action: "settle" | "reopen") => {
+    if (connected?.toggleSessionStatus) {
+      connected.toggleSessionStatus(id, action);
+      return;
+    }
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, group: action === "settle" ? "已完成" : "进行中" } : s,
+      ),
+    );
+  };
+
   const navigation = (
     <Navigation
       {...{ sessions, active, name, select, offline, settings }}
       {...(connected ? { connected } : {})}
+      onToggleStatus={togglePreviewStatus}
+      pendingStatusIds={connected?.pendingStatusIds}
       create={create}
       add={connected ? connected.add : () => show("添加项目文件夹")}
       openSearch={() => show("搜索会话")}
@@ -1519,7 +1577,7 @@ export function Desktop({
     <DesignProvider
       reducedMotion={motions[prefs.motion]}
       scrollbarMode={scrollbars[prefs.scrollbar]}
-      theme={prefs.theme === "深色" ? "dark" : "light"}
+      theme={themeMode}
       typography={{ ...p, lineHeightMode: p.auto ? "auto" : "unified" }}
     >
       <div
@@ -1873,7 +1931,7 @@ export function Desktop({
               panelWidth={panel}
               overlay={overlay}
               offline={offline}
-              theme={prefs.theme === "深色" ? "dark" : "light"}
+              theme={resolvedTheme}
               terminalFontSize={p.terminal}
               terminalFontFamily={
                 p.terminalFont === "SF Mono"
@@ -1924,7 +1982,7 @@ export function Desktop({
           html={assistantHtml.html}
           sessionName={name}
           device="林间的 MacBook"
-          theme={prefs.theme === "深色" ? "dark" : "light"}
+          theme={resolvedTheme}
           close={() => setAssistantHtml(null)}
         />
       )}
@@ -1976,7 +2034,7 @@ export function Desktop({
               />
               <Choice
                 label="主题"
-                items={["浅色", "深色"] as const}
+                items={["跟随系统", "浅色", "深色"] as const}
                 value={prefs.theme}
                 change={(theme) => patch({ theme })}
               />
@@ -2055,7 +2113,7 @@ export function Desktop({
                   className="demoCrossLink"
                   data-testid="demo-open-design-system"
                   href={buildCrossPreviewHref("design-system", {
-                    theme: prefs.theme === "深色" ? "dark" : "light",
+                    theme: resolvedTheme,
                     uiSize: p.uiSize,
                     msgSize: p.messageSize,
                     codeSize: p.codeSize,
