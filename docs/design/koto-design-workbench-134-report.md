@@ -5,8 +5,9 @@
 - **Grok Build 3.35.4**（`/Applications/Grok Build.app/Contents/Resources/app/molten/dist/renderer`）：REA Evidence `ev_694eddd1474932a7068fe42d5854f367ae3b511ddd3e91e44de8969de417ca94` 与 `ev_42e465d3b0cb6e17c1a19b69a3aba8cb43f4b69e93dbcb5b1b316a6ee449152e`，核对 `strip-tab-items-mtSw4lOw.js`、`TabEmptyState-wEJLTu9p.js`、`dock-sash-B-ni46UQ.js`、`file-pane-B0MxhIl4.js`、`files-shell-BpdUpSdN.js`、`file-tree-entry-view-G-aOFKfK.js`、`diff-options-menu-Ot8zr4mN.js`、`diff-body-CFVVi264.js`、`diff-view-CD9LQm_E.js`、`render-Dxf-gk7u.js`、`render-CXkXDxf4.css`：
   - 页签栏高度 `40px`（`--cursor-spacing-10`），`+` 紧随页签右侧（空状态居最左，无底分割线），右侧仅保留最大化/还原与收起工作台两个按钮；页签高度 `26px`、圆角 `6px`、常规字重 `400`、临时预览斜体、悬停关闭按钮右置淡入、双击终端页签行内重命名、批量关闭菜单。
   - 空工作台采用居中 `5:4` 圆角卡片网格（`文件`、`更改`、`终端`，`12px` 圆角、`1px` 细边框）；工作台左侧采用通顶连续 `1px` 分割线，全部纵向分割线均使用共享 `ResizeSash`，悬停/拖动呈现 2px 蓝色高亮条与淡蓝光晕。
-  - 文件阅读顶栏仅保留后退/前进 + 路径面包屑（`src > chart.ts`）与右侧 `...` / 查找 / 目录开关，去除多余路径元信息条；`...` 菜单还原 `添加到对话`、`复制路径`、`复制相对路径`、`在 Finder 中显示`、`行号` 开关、`自动换行` 开关与 `转到行…`；右侧文件树顶置纯文字目录名（无多余边框头）。
-  - 变更审阅顶栏极简化为 `[± 未提交 +15 -4 ⌄] [main ⌄]` 与右侧 `[...] [>|]`；吸顶文件头 `36px` 右侧仅保留 `已创建`（新增文件）、撤销/放弃更改图标与 `16×16` 暂存复选框（右键菜单保留打开文件、复制路径与审阅标记）；右侧变更列表顶部为圆角 `搜索文件` 输入框 + 筛选图标、总复选框与 `{N} 个文件已更改`、按目录分组树与框线 Git 状态徽标（`+` / `M` / `-`）。
+  - 文件初始态保留 44px 顶部工具栏与右侧文件树，左侧为居中文件搜索启动器（`文件、文件夹...`、`新建文件`、`最近`，输入后切换为蓝字高亮匹配子串的 `结果` 列表）；打开文件后顶栏仅保留后退/前进 + 单行路径面包屑（`src > chart.ts`）与右侧 `...` / 查找 / 目录开关，去除多余路径元信息条与文件树顶部冗余项目名；`...` 菜单还原 `添加到对话`、`复制路径`、`复制相对路径`、`在 Finder 中显示`、`行号`（28×16 紧凑开关）、`自动换行`（28×16 紧凑开关）与 `转到行…`。
+  - 变更审阅顶栏极简化为左侧对比来源下拉（`智能体的上一轮`、`未提交`、`已暂存`、`未暂存`、`所有更改`、`提交 >` 二级菜单含 `所有提交` 与单条提交）与可切换基准分支下拉（`main` 默认、`develop`、`origin/main`、`release/1.4`），右侧仅保留 `[...] [>|]`；吸顶文件头 `36px` 拆分左侧折叠图标与右侧单击跳转文件的路径链接，右侧仅保留 `已创建`（新增文件）、撤销/放弃更改图标与 `16×16` 暂存复选框，去除原始 `@@` hunk 头；右侧变更列表为圆角 `搜索文件` 输入框、总复选框与 `{N} 个文件已更改`、按目录分组树与框线 Git 状态徽标（`+` / `M` / `-`）。
+  - 同步收口组件库交互细节：移除全部组件点击缩放（scale）特效与默认蓝色 `focus-visible` 外框，模型选择浮窗按 `.chat` 容器边界自适应翻转并禁止横向滚动推开正文，左侧导航分割线保持单像素。
 - **Grok Bot 1.11.0**（`/Applications/Grok Bot.app/Contents/Resources/app.asar`，因原生 `.node` 解包成员校验差异按 `--integrity-policy record-and-continue` 记录并继续）：REA Evidence `ev_a71082478da7bfa5ff01335b0c770c30bc0fb12fb273d01931a8eb784b05d714`，核对 `chunk-html-preview-url-wYert2TE.js` 与 `chunk-visualization-document-DIOgWgL5.js`：
   - HTML 隔离预览采用 `<iframe sandbox="allow-scripts">`（不授予 `allow-same-origin`）叠加严格 CSP（`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; worker-src 'none'; child-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`），并在捕获阶段转发 `Escape` 按键至宿主关闭浮层。
 
@@ -39,4 +40,4 @@
 1. **变更审阅快捷键映射为 `⇧⌘G`（保留 `⌘⇧D` 给演示控制）**：旧验收稿曾以 `⇧⌘D` 标识变更审阅，但本预览环境已在 #132/#133 将 `⌘⇧D`（`Control+Shift+D`）锁定为隐藏「演示控制」面板入口，故工作台内变更审阅采用 `⇧⌘G`（文件 `⇧⌘E`、终端 `⌘J`），避免快捷键冲突。
 2. **页签最大宽度沿用 Koto 规格 `160px`**：Grok Build 3.35.4 实测 `--tab-editor-panel-max-width` 为 `140px`，按 #130 §6 正文优先原则采用 Koto 规定的 `160px`，同时为同名文件保留副目录路径展示空间。
 3. **无底部终端与停靠偏好**：严格按 #130 §6 与 #134 验收要求，所有终端实例仅在右侧工作台页签中承载，不提供底部抽屉、移到底部菜单或停靠位置偏好。
-4. **人工复核待确认项**：自动化浏览器场景已验证功能、边界与隔离策略，双主题下的视觉密度、滚动手感、拖动流畅度仍需人工打开 `pnpm preview:design` 复核确认。
+4. **验收状态**：已通过人工实机验收并重新构建离线单文件 `apps/desktop/dist/preview/koto-design.html` 与 `apps/desktop/dist/preview/koto-design-system.html`。
