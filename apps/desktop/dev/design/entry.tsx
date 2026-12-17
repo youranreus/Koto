@@ -1,5 +1,6 @@
 import "./style.css";
 import { Button, DesignProvider, Icon } from "@koto/design";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import type { ConnectedDesktop } from "../desktop/desktop.tsx";
@@ -443,6 +444,9 @@ export function Desktop({
     [live],
   );
   const [prefs, update] = useState(readInitialPrefs);
+  const reduced = useReducedMotion();
+  const fade =
+    live && (motions[prefs.motion] === "never" || (motions[prefs.motion] === "user" && !reduced));
   const [scene, setScene] = useState<Scene>("多机协作");
   const [fault, fail] = useState<Fault>("正常");
   const [speed, pace] = useState("1×");
@@ -471,6 +475,14 @@ export function Desktop({
 
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The outgoing scroller unmounts after the new one is already attached.
+  const bindScroll = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    scrollRef.current = node;
+    return () => {
+      if (scrollRef.current === node) scrollRef.current = null;
+    };
+  }, []);
   const focusAfterSelection = useRef(false);
   const serial = useRef(0);
   const queueSerial = useRef(0);
@@ -1305,7 +1317,10 @@ export function Desktop({
     const el = scrollRef.current;
     if (!el) return;
     const saved = scrollPositionsRef.current[active];
-    if (!saved) return;
+    if (!saved) {
+      if (live) setScrollState({ distanceFromBottom: 0, caughtUp: true });
+      return;
+    }
     const switchStartedAt = Date.now();
     const applySaved = () => {
       if (lastUserScrollInputRef.current >= switchStartedAt) return;
@@ -1321,7 +1336,7 @@ export function Desktop({
       cancelAnimationFrame(raf);
       clearTimeout(afterTransition);
     };
-  }, [active]);
+  }, [active, live]);
 
   // Smooth auto-follow ONLY when caughtUp === true (never pulls user back when reading scrolled up!)
   const contentFingerprint = `${connected?.revision}:${active}:${w.codingTurns.length}:${w.codingTurns
@@ -1356,7 +1371,7 @@ export function Desktop({
 
   // Sync exact scrollbar gutter width on .scroll into parent .chat so floating composer aligns 0.0px with .lane
   useLayoutEffect(() => {
-    void [active, prefs.scrollbar, opened, width];
+    void [active, prefs.scrollbar, opened, width, starting];
     const el = scrollRef.current;
     if (!el) return;
     const syncGutter = () => {
@@ -1370,7 +1385,7 @@ export function Desktop({
     const ro = new ResizeObserver(syncGutter);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [active, prefs.scrollbar, opened, width]);
+  }, [active, prefs.scrollbar, opened, width, starting]);
 
   useEffect(() => {
     function resize() {
@@ -1511,6 +1526,7 @@ export function Desktop({
         className="desktop"
         data-session={connected?.sessionId}
         data-connected={live || undefined}
+        data-request-pending={connected?.requestPending || undefined}
         data-last-copy-kind={lastCopy?.kind ?? ""}
         data-last-copy-text={lastCopy?.text ?? ""}
         data-last-copy-html={lastCopy?.html ?? ""}
@@ -1630,105 +1646,117 @@ export function Desktop({
             </div>
           )}
 
-          <div
-            hidden={starting}
-            ref={scrollRef}
-            className="scroll koto-scroll-area"
-            data-distance-from-bottom={scrollState.distanceFromBottom}
-            data-caught-up={scrollState.caughtUp ? "true" : "false"}
-            key={active}
-            onWheel={() => {
-              lastUserScrollInputRef.current = Date.now();
-              programmaticFollowUntilRef.current = 0;
-            }}
-            onTouchMove={() => {
-              lastUserScrollInputRef.current = Date.now();
-              programmaticFollowUntilRef.current = 0;
-            }}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              const snap = captureScrollSnapshot(el);
-              const now = Date.now();
-              const isUserWindow = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
-              const isProgrammatic = !isUserWindow && now < programmaticFollowUntilRef.current;
-              if (isProgrammatic) {
-                if (snap.caughtUp) {
-                  setScrollState({ distanceFromBottom: 0, caughtUp: true });
-                }
-                return;
-              }
-              setScrollState({
-                distanceFromBottom: snap.distanceFromBottom,
-                caughtUp: snap.caughtUp,
-              });
-              scrollPositionsRef.current[active] = snap;
-            }}
-          >
-            <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
-              {connected?.loading ??
-                (!available.length ? (
-                  <>
-                    <div className="empty">
-                      <Icon name="folder-plus" size="hero" />
-                      <h2>还没有项目</h2>
-                      <p>先添加一个项目文件夹，即可创建编码会话</p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      onClick={connected ? connected.add : () => show("添加项目文件夹")}
-                    >
-                      添加项目文件夹
-                    </Button>
-                  </>
-                ) : current && w.codingTurns.length === 0 ? (
-                  <div className="empty">
-                    <Icon name="message-square-plus" size="hero" />
-                    输入消息，开始新会话
-                  </div>
-                ) : current ? (
-                  <div className="codingTranscript" data-transcript-kind="coding">
-                    {w.codingTurns.map((turn, idx) => (
-                      <CodingTurnView
-                        key={turn.id}
-                        sessionId={active}
-                        turn={turn}
-                        showPublicProseAlways={prefs.showPublicProseAlways}
-                        foldOverrides={foldOverrides}
-                        onToggleFold={(key, next, sourceIds) =>
-                          setFoldOverrides((prev) => {
-                            const updated = { ...prev, [key]: next };
-                            if (sourceIds) {
-                              for (const sid of sourceIds) {
-                                updated[`src:${sid}`] = next;
+          <div className="transcriptViewport">
+            <AnimatePresence initial={false} key={fade ? "fade" : active}>
+              {!starting && (
+                <motion.div
+                  initial={fade ? { opacity: 0 } : false}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, pointerEvents: "none" }}
+                  transition={{ duration: fade ? 0.16 : 0, ease: "easeOut" }}
+                  ref={bindScroll}
+                  className="scroll koto-scroll-area"
+                  data-distance-from-bottom={scrollState.distanceFromBottom}
+                  data-caught-up={scrollState.caughtUp ? "true" : "false"}
+                  key={active}
+                  onWheel={() => {
+                    lastUserScrollInputRef.current = Date.now();
+                    programmaticFollowUntilRef.current = 0;
+                  }}
+                  onTouchMove={() => {
+                    lastUserScrollInputRef.current = Date.now();
+                    programmaticFollowUntilRef.current = 0;
+                  }}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    if (el !== scrollRef.current) return;
+                    const snap = captureScrollSnapshot(el);
+                    const now = Date.now();
+                    const isUserWindow =
+                      now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
+                    const isProgrammatic =
+                      !isUserWindow && now < programmaticFollowUntilRef.current;
+                    if (isProgrammatic) {
+                      if (snap.caughtUp) {
+                        setScrollState({ distanceFromBottom: 0, caughtUp: true });
+                      }
+                      return;
+                    }
+                    setScrollState({
+                      distanceFromBottom: snap.distanceFromBottom,
+                      caughtUp: snap.caughtUp,
+                    });
+                    scrollPositionsRef.current[active] = snap;
+                  }}
+                >
+                  <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
+                    {connected?.loading ??
+                      (!available.length ? (
+                        <>
+                          <div className="empty">
+                            <Icon name="folder-plus" size="hero" />
+                            <h2>还没有项目</h2>
+                            <p>先添加一个项目文件夹，即可创建编码会话</p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            onClick={connected ? connected.add : () => show("添加项目文件夹")}
+                          >
+                            添加项目文件夹
+                          </Button>
+                        </>
+                      ) : current && w.codingTurns.length === 0 ? (
+                        <div className="empty">
+                          <Icon name="message-square-plus" size="hero" />
+                          输入消息，开始新会话
+                        </div>
+                      ) : current ? (
+                        <div className="codingTranscript" data-transcript-kind="coding">
+                          {w.codingTurns.map((turn, idx) => (
+                            <CodingTurnView
+                              key={turn.id}
+                              sessionId={active}
+                              turn={turn}
+                              showPublicProseAlways={prefs.showPublicProseAlways}
+                              foldOverrides={foldOverrides}
+                              onToggleFold={(key, next, sourceIds) =>
+                                setFoldOverrides((prev) => {
+                                  const updated = { ...prev, [key]: next };
+                                  if (sourceIds) {
+                                    for (const sid of sourceIds) {
+                                      updated[`src:${sid}`] = next;
+                                    }
+                                  }
+                                  return updated;
+                                })
                               }
-                            }
-                            return updated;
-                          })
-                        }
-                        agentFontSize={p.agent}
-                        callbacks={richCallbacks}
-                        onOpenReview={
-                          live
-                            ? undefined
-                            : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
-                        }
-                        onRetry={live ? undefined : retryLatestTurn}
-                        isLatestTurn={idx === w.codingTurns.length - 1}
-                      />
-                    ))}
+                              agentFontSize={p.agent}
+                              callbacks={richCallbacks}
+                              onOpenReview={
+                                live
+                                  ? undefined
+                                  : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
+                              }
+                              onRetry={live ? undefined : retryLatestTurn}
+                              isLatestTurn={idx === w.codingTurns.length - 1}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <AssistantTranscriptView
+                          messages={w.assistantMessages}
+                          waitingVariant={w.assistantWaiting}
+                          assistantName={name}
+                          callbacks={richCallbacks}
+                          onRetry={live ? undefined : retryLatestTurn}
+                        />
+                      ))}
+                    {connected?.requests}
                   </div>
-                ) : (
-                  <AssistantTranscriptView
-                    messages={w.assistantMessages}
-                    waitingVariant={w.assistantWaiting}
-                    assistantName={name}
-                    callbacks={richCallbacks}
-                    onRetry={live ? undefined : retryLatestTurn}
-                  />
-                ))}
-              {connected?.requests}
-            </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <ComposerPanel

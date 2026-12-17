@@ -7,6 +7,7 @@ import {
   Icon,
   Popover,
 } from "@koto/design";
+import { motion } from "motion/react";
 import {
   type ReactNode,
   type RefObject,
@@ -491,6 +492,8 @@ export function CascadingModelPicker({
   );
 }
 
+const composerTransition = { layout: { duration: 0.32, ease: [0.22, 1, 0.36, 1] as const } };
+
 export function ComposerPanel(props: ComposerPanelProps) {
   const {
     sessionId,
@@ -643,10 +646,17 @@ export function ComposerPanel(props: ComposerPanelProps) {
   }, [draft, boxWidth, expanded, draftRef]);
 
   const starting = Boolean(props.draftControls);
+  // Only the surface resizes. Position-only children counteract its scale.
+  const positionMotion = {
+    layout: "position" as const,
+    layoutDependency: starting,
+    transition: composerTransition,
+  };
   useEffect(() => {
     if (!starting || disabled) return;
     const editor = boxRef.current?.querySelector<HTMLElement>("[role=textbox], textarea");
-    if (document.activeElement === document.body) editor?.focus();
+    if (document.activeElement === document.body || document.activeElement?.closest(".navTools"))
+      editor?.focus();
   }, [starting, disabled]);
   const isCompact =
     !starting &&
@@ -1042,7 +1052,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
           )}
         </AnimatedTray>
 
-        <div className="composerAnchor">
+        <motion.div className="composerAnchor" {...positionMotion}>
           {props.draftControls}
           {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
           <AnimatedTray
@@ -1063,7 +1073,10 @@ export function ComposerPanel(props: ComposerPanelProps) {
           </AnimatedTray>
 
           {/* 3. Main Composer Capsule / Expanded Card */}
-          <div
+          <motion.div
+            layout
+            layoutDependency={starting}
+            transition={composerTransition}
             ref={boxRef}
             className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
             data-composer-box="true"
@@ -1130,7 +1143,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
             {/* Single persistent textarea node across compact & expanded layouts (preserves IME, focus & selection) */}
             <div className={isCompact ? "composerCompactRow" : "composerExpandedStack"}>
-              <div className="composerEditorLine">
+              <motion.div {...positionMotion} className="composerEditorLine">
                 {references.length > 0 && (
                   <span className="composerInlineMentions" data-composer-mentions="true">
                     {references.map((refStr) => {
@@ -1188,17 +1201,19 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     }}
                   />
                 )}
-              </div>
+              </motion.div>
               <div className={isCompact ? "composerInlineTools" : "composerToolbar"}>
-                <div className="composerToolbarLeft">{plusMenu}</div>
-                <div className="composerToolbarRight">
+                <motion.div {...positionMotion} className="composerToolbarLeft">
+                  {plusMenu}
+                </motion.div>
+                <motion.div {...positionMotion} className="composerToolbarRight">
                   {modelControls}
                   {primaryActions}
-                </div>
+                </motion.div>
               </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
         {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
         <div className="composerFooter" data-composer-footer="true">
           <div className="composerEnvMeta">

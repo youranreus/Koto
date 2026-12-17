@@ -150,6 +150,14 @@
   padding: 8px 0 2px;
   scrollbar-gutter: stable;
 }
+/* Extend the scrollport through the card and editor padding, keeping text inset. */
+:global(.isExpanded) [data-inline-editor] .input {
+  margin-inline-end: calc(-1 * var(--composer-editor-inset, 0px));
+  padding-inline-end: var(--composer-editor-inset, 0px);
+}
+:global(.isExpanded) [data-inline-editor] .input::-webkit-scrollbar-track {
+  margin-block-start: 16px;
+}
 [data-inline-editor] .menu {
   max-height: min(320px, 40vh);
   border-radius: 14px;

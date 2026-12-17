@@ -1,4 +1,5 @@
 import { DropdownMenu, Icon } from "@koto/design";
+import type { ReactNode } from "react";
 import type { SessionLocation } from "../../src/session-directory.ts";
 
 type Root = SessionLocation["projects"][number];
@@ -16,13 +17,24 @@ export function DraftControls({
   locations: SessionLocation[];
   location: SessionLocation;
   projectId: string;
-  branch?: string | undefined;
+  branch?: ReactNode;
   disabled?: boolean;
   choose: (machine: SessionLocation, root: Root) => void;
   add?: (() => void) | undefined;
   tool?: { value: "Codex" | "Claude"; change: (value: "Codex" | "Claude") => void };
 }) {
   const project = location.projects.find((p) => p.id === projectId);
+  function projectItem(machine: SessionLocation, root: Root) {
+    return (
+      <DropdownMenu.Item key={root.id} title={root.path} onSelect={() => choose(machine, root)}>
+        <Icon name="folder" size="sm" />
+        <span className="draftLabel">{root.name}</span>
+        {machine.machineId === location.machineId && root.id === projectId && (
+          <Icon name="check" size="xs" />
+        )}
+      </DropdownMenu.Item>
+    );
+  }
   return (
     <div className="draftControls">
       <DropdownMenu.Root>
@@ -38,30 +50,39 @@ export function DraftControls({
             <Icon name="chevron-down" size="xs" />
           </button>
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="start" side="bottom">
-          {location.projects.map((p) => (
-            <DropdownMenu.Item key={p.id} onSelect={() => choose(location, p)}>
-              <span className="draftRoot">
-                <span>{p.name}</span>
-                <small className="draftPath">{p.path}</small>
-              </span>
-              {p.id === projectId && <Icon name="check" size="xs" />}
-            </DropdownMenu.Item>
+        <DropdownMenu.Content align="start" side="bottom" className="draftProjectMenu">
+          <DropdownMenu.Label className="draftSection">项目</DropdownMenu.Label>
+          {location.projects.map((root) => projectItem(location, root))}
+          <DropdownMenu.Separator />
+          <DropdownMenu.Label className="draftSection">工作区</DropdownMenu.Label>
+          {locations.map((machine) => (
+            <DropdownMenu.Sub key={machine.machineId}>
+              <DropdownMenu.SubTrigger disabled={!machine.online || !machine.projects.length}>
+                <Icon name="laptop" size="sm" />
+                <span className="draftLabel">{machine.machine}</span>
+              </DropdownMenu.SubTrigger>
+              <DropdownMenu.SubContent className="draftProjectMenu">
+                {machine.projects.map((root) => projectItem(machine, root))}
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Sub>
           ))}
           {add && (
-            <DropdownMenu.Item onSelect={add}>
-              <Icon name="folder-plus" size="sm" />
-              添加项目文件夹
-            </DropdownMenu.Item>
+            <DropdownMenu.Sub>
+              <DropdownMenu.SubTrigger>
+                <Icon name="folder-open" size="sm" />
+                使用现有项目…
+              </DropdownMenu.SubTrigger>
+              <DropdownMenu.SubContent className="draftProjectMenu">
+                <DropdownMenu.Item onSelect={add}>
+                  <Icon name="folder-plus" size="sm" />
+                  添加现有文件夹
+                </DropdownMenu.Item>
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Sub>
           )}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
-      {branch && (
-        <span className="envTag" title={branch}>
-          <Icon name="git-branch" size="xs" />
-          <span className="draftLabel">{branch}</span>
-        </span>
-      )}
+      {branch}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <button className="envTag" type="button" disabled={disabled} aria-label="选择机器">

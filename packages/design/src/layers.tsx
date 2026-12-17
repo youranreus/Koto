@@ -32,6 +32,7 @@ export type ScrollbarMode = "system" | "overlay" | "always";
 export function detectSystemScrollbarMode(): "overlay" | "always" {
   if (typeof document === "undefined" || !document.body) return "overlay";
   const probe = document.createElement("div");
+  probe.dataset.nativeScrollbar = "";
   probe.style.position = "fixed";
   probe.style.top = "-9999px";
   probe.style.left = "-9999px";

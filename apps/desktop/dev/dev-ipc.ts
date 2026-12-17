@@ -17,6 +17,7 @@ export const devChannels = {
   scenarioReset: "koto-dev:scenario-reset",
   scenarioReplay: "koto-dev:scenario-replay",
   scenarioState: "koto-dev:scenario-state",
+  theme: "koto-dev:theme",
   runtimeInfo: "koto-dev:runtime-info",
 } as const;
 

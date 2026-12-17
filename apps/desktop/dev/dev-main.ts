@@ -9,6 +9,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  nativeTheme,
   protocol,
   safeStorage,
   screen,
@@ -505,7 +506,10 @@ function present() {
       screen.getPrimaryDisplay().workArea,
       ...screen.getAllDisplays().map((d) => d.workArea),
     ]),
-    titleBarStyle: "hiddenInset",
+    titleBarStyle: integrated ? "hidden" : "hiddenInset",
+    ...(integrated && process.platform === "darwin"
+      ? { trafficLightPosition: { x: 16, y: 23 } }
+      : {}),
     minWidth: 440,
     minHeight: 400,
     show: false,
@@ -522,6 +526,17 @@ function present() {
 
   mainWindow = win;
   const windowIpc = win.webContents.ipc;
+  const syncTheme = (event: Electron.IpcMainEvent, theme: unknown) => {
+    if (
+      integrated &&
+      isTrustedDevRequest(mainWindow?.webContents, event, devOrigin) &&
+      (theme === "light" || theme === "dark") &&
+      nativeTheme.themeSource !== theme
+    ) {
+      nativeTheme.themeSource = theme;
+    }
+  };
+  windowIpc.on(devChannels.theme, syncTheme);
   const receiveTerminalReceipt = (event: Electron.IpcMainEvent, token: unknown) => {
     if (isTrustedDevRequest(mainWindow?.webContents, event, devOrigin)) {
       terminalOutput.consumed(token);
@@ -552,6 +567,7 @@ function present() {
   });
 
   win.once("closed", () => {
+    windowIpc.off(devChannels.theme, syncTheme);
     windowIpc.off(terminalConsumed, receiveTerminalReceipt);
     terminalOutput.reset();
     mainWindow = undefined;

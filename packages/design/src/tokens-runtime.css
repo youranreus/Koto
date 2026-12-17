@@ -43,11 +43,9 @@
 
   /* Scrollbar sizing tokens (calibrated against Grok Build 3.35.4: --cursor-scrollbar-vertical-size: 8px) */
   --koto-scrollbar-size-overlay: 8px;
-  --koto-scrollbar-size-always: 12px;
   --koto-scrollbar-thumb-idle: transparent;
   --koto-scrollbar-thumb-hover: var(--koto-border-secondary);
   --koto-scrollbar-thumb-active: var(--koto-border-primary);
-  --koto-scrollbar-track-always: var(--koto-fill-quaternary);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -70,94 +68,56 @@
   --koto-layer-offset: 0px;
 }
 
-/* Shared Koto Scrollbar System: Overlay (6px idle -> 8px hover thickening, Build 3.35.4) vs Always-Show (12px) */
+/* Include editors and portalled menus without changing their overflow policy. */
 .koto-scroll-area {
   overflow: auto;
 }
 
-:root[data-scrollbar="always"] .koto-scroll-area,
-.koto-scroll-area[data-scrollbar="always"] {
+[data-scrollbar="always"] {
+  --koto-scrollbar-thumb-idle: var(--koto-border-secondary);
+}
+
+:where([data-scrollbar="always"]) .koto-scroll-area,
+.koto-scroll-area:where([data-scrollbar="always"]) {
   scrollbar-gutter: stable;
 }
 
 @supports selector(::-webkit-scrollbar) {
-  .koto-scroll-area::-webkit-scrollbar {
+  :where(:not([data-native-scrollbar]))::-webkit-scrollbar {
     width: var(--koto-scrollbar-size-overlay);
     height: var(--koto-scrollbar-size-overlay);
   }
 
-  .koto-scroll-area::-webkit-scrollbar-track {
+  :where(:not([data-native-scrollbar]))::-webkit-scrollbar-track,
+  :where(:not([data-native-scrollbar]))::-webkit-scrollbar-corner {
     background: transparent;
   }
 
-  .koto-scroll-area::-webkit-scrollbar-corner {
-    background: transparent;
-  }
-
-  .koto-scroll-area::-webkit-scrollbar-thumb {
+  :where(:not([data-native-scrollbar]))::-webkit-scrollbar-thumb {
     background-color: var(--koto-scrollbar-thumb-idle);
-    background-clip: content-box;
+    background-clip: padding-box;
     border: 1px solid transparent;
     border-radius: var(--koto-radius-full);
-    transition:
-      background-color var(--koto-motion-fast) ease-out,
-      border-width var(--koto-motion-fast) ease-out;
   }
 
-  .koto-scroll-area:hover::-webkit-scrollbar-thumb,
-  .koto-scroll-area:focus-within::-webkit-scrollbar-thumb,
-  .koto-scroll-area[data-scrolling="true"]::-webkit-scrollbar-thumb {
+  :is(:hover, :focus-within, [data-scrolling="true"])::-webkit-scrollbar-thumb {
     background-color: var(--koto-scrollbar-thumb-hover);
-    border: 1px solid transparent;
   }
 
-  .koto-scroll-area::-webkit-scrollbar-thumb:hover {
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
     background-color: var(--koto-scrollbar-thumb-active);
-    border: 0 solid transparent;
-  }
-
-  :root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar,
-  .koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar {
-    width: var(--koto-scrollbar-size-always);
-    height: var(--koto-scrollbar-size-always);
-  }
-
-  :root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar-track,
-  .koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar-track {
-    background: var(--koto-scrollbar-track-always);
-    border-left: 1px solid var(--koto-border-quaternary);
-  }
-
-  :root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar-thumb,
-  .koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar-thumb {
-    background-color: var(--koto-border-primary);
-    background-clip: content-box;
-    border: 2px solid transparent;
-    border-radius: var(--koto-radius-full);
-  }
-
-  :root[data-scrollbar="always"] .koto-scroll-area::-webkit-scrollbar-thumb:hover,
-  .koto-scroll-area[data-scrollbar="always"]::-webkit-scrollbar-thumb:hover {
-    background-color: var(--koto-text-tertiary);
-    border: 1px solid transparent;
+    border-width: 0;
   }
 }
 
 @supports not selector(::-webkit-scrollbar) {
-  .koto-scroll-area {
+  :where(:not([data-native-scrollbar])) {
     scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
+    scrollbar-color: var(--koto-scrollbar-thumb-idle) transparent;
   }
 
-  .koto-scroll-area:hover,
-  .koto-scroll-area:focus-within,
-  .koto-scroll-area[data-scrolling="true"] {
-    scrollbar-color: var(--koto-border-secondary) transparent;
-  }
-
-  :root[data-scrollbar="always"] .koto-scroll-area,
-  .koto-scroll-area[data-scrollbar="always"] {
-    scrollbar-width: auto;
-    scrollbar-color: var(--koto-border-primary) var(--koto-scrollbar-track-always);
+  :where(:hover, :focus-within, [data-scrolling="true"]) {
+    scrollbar-color: var(--koto-scrollbar-thumb-hover) transparent;
   }
 }

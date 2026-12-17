@@ -40,6 +40,15 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
       projects: [{ id: "p", name: "示例", path: "/test/example" }],
       projectId: "p",
       composerTarget: { projectId: "p" },
+      workspaceOptions: {
+        git: true,
+        projectId: "p",
+        path: "/test/example",
+        currentBranch: "main",
+        localBranches: ["main", "feature"],
+        branches: ["main", "feature"],
+        worktrees: [],
+      },
       rows: [],
       detail: "idle",
       pending: false,
@@ -143,7 +152,9 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await page.getByRole("menuitem", { name: "工作室" }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/studio/example");
   await page.getByLabel("选择项目").click();
-  await page.getByRole("menuitem", { name: /笔记/ }).click();
+  await expect(page.getByRole("menu")).not.toContainText("/studio/");
+  await page.getByRole("menuitem", { name: "工作室" }).hover();
+  await page.getByRole("menu").last().getByRole("menuitem", { name: /笔记/ }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/studio/notes");
   await expect(input).toHaveText("保留草稿");
   expect(calls.filter((i) => i.kind === "startSession").at(-1)).toMatchObject({
@@ -156,7 +167,15 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/test/example");
   expect(calls.some((i) => i.kind === "send")).toBe(false);
   await expect(page.locator(".composer").getByText("完全访问")).toHaveCount(0);
-  await expect(page.locator(".branchPicker")).toHaveCount(0);
+  await page.getByLabel("选择项目").click();
+  await page.getByRole("menuitem", { name: "使用现有项目…" }).hover();
+  await expect(page.getByRole("menuitem", { name: "添加现有文件夹" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.locator(".branchPicker").click();
+  await page.getByRole("menuitem", { name: "feature" }).click();
+  await expect(page.locator(".branchPicker")).toHaveText("feature");
+  expect(calls.some((i) => i.kind === "checkoutBranch")).toBe(false);
   await page.getByLabel("设置", { exact: true }).click();
   await expect(page.getByLabel("新会话默认权限")).toContainText("完全访问");
   await page.keyboard.press("Escape");
@@ -178,14 +197,20 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.getByRole("alert")).toContainText("发送失败");
   await expect(input).toHaveText("口令");
   await input.press("Enter");
+  await expect(page.locator(".composerFooter")).toBeVisible();
+  const footerHeight = await page.locator(".composerFooter").evaluate((el) => el.clientHeight);
   await page.getByRole("button", { name: "重新加载" }).click();
   await expect(page.locator(".richMarkdown strong")).toContainText("收到");
   await expect(page.locator(".richMarkdown")).toContainText("let a = 1");
   expect(calls.find((i) => i.kind === "draft")).toMatchObject({
     runtimeMode: "full-access",
     thinkingLevel: "high",
+    createWorktree: { branch: "feature", createBranch: false },
   });
   await expect(page.getByLabel("上下文用量 18%")).toBeVisible();
+  expect(await page.locator(".composerFooter").evaluate((el) => el.clientHeight)).toBe(
+    footerHeight,
+  );
   await expect(page.locator(".composerFooter")).not.toContainText("/test/example");
   await page.locator(".branchPicker").click();
   await page.getByRole("menuitem", { name: "feature" }).click();
@@ -293,6 +318,17 @@ test("多行输入自动增高，思考与增量正文交替，滚动不改变�
   const input = page.getByRole("textbox", { name: "消息" });
   await input.fill("一行\n".repeat(15));
   await expect.poll(() => input.evaluate((el) => el.clientHeight)).toBe(200);
+  const inset = await input.evaluate((el) => {
+    const box = el.closest(".composer");
+    if (!box) throw Error();
+    return box.getBoundingClientRect().right - el.getBoundingClientRect().right;
+  });
+  expect(inset).toBeLessThanOrEqual(1);
+  for (const area of [input, page.locator(".history"), page.locator(".scroll")]) {
+    expect(await area.evaluate((el) => getComputedStyle(el, "::-webkit-scrollbar").width)).toBe(
+      "8px",
+    );
+  }
   await input.fill("");
   await expect(page.locator(".composerCompactRow")).toBeVisible();
   const update = (text: string, done = false, step?: View["rows"][number]) =>
@@ -640,4 +676,222 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
     el.style.opacity = "0";
   });
   expect(actual.equals(await shot())).toBe(true);
+});
+
+test("新建和首发时输入框高度平滑变化，图标和文字保持原始尺寸", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`${server.url}/app?desktop=mock`);
+  const button = page.locator(".composerPlusBtn");
+  await expect(button).toBeVisible();
+  for (const step of ["new", "send"]) {
+    if (step === "send") await page.getByRole("textbox", { name: "消息" }).fill("测试");
+    const samples = page.evaluate(async () => {
+      const frames = [];
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const el = document.querySelector<HTMLElement>(".composerPlusBtn");
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const surface = el.closest(".composer");
+        const label = surface?.querySelector(".modelTriggerPrimary");
+        if (!surface || !label) continue;
+        frames.push({
+          y: Math.round(rect.y),
+          width: rect.width,
+          height: rect.height,
+          surfaceHeight: Math.round(surface.getBoundingClientRect().height),
+          labelHeight: label.getBoundingClientRect().height,
+        });
+      } while (performance.now() - start < 800);
+      return frames;
+    });
+    if (step === "new") await page.locator(".navTools [aria-label=新建会话]").click();
+    else await page.keyboard.press("Enter");
+    const frames = await samples;
+    expect(new Set(frames.map((f) => f.y)).size).toBeGreaterThan(2);
+    expect(new Set(frames.map((f) => f.surfaceHeight)).size).toBeGreaterThan(2);
+    for (const frame of frames) {
+      expect(frame.labelHeight).toBeCloseTo(frames[0]?.labelHeight ?? 0, 1);
+      expect(frame.width).toBeCloseTo(32, 1);
+      expect(frame.height).toBeCloseTo(32, 1);
+    }
+  }
+});
+
+test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空态", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    const items = ["a", "b"].map((id) => ({
+      machineId: "local",
+      projectId: "p",
+      sessionId: id,
+      title: id,
+      machine: "本机",
+      project: "示例",
+      path: "/test",
+      tool: "Codex",
+      settled: false,
+      online: true,
+      updatedAt: "2026-12-17T12:00:00Z",
+    }));
+    let view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      projectId: "p",
+      projects: [{ id: "p", name: "示例", path: "/test" }],
+      directory: { items, locations: [] },
+      sessionId: "a",
+      session: { title: "a", cwd: "/test" },
+      detail: "ready",
+      pending: false,
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          models: [
+            { id: "m", name: "测试模型" },
+            { id: "b", name: "另一模型" },
+          ],
+        },
+      ],
+      rows: [{ kind: "user", id: "a", text: "原会话内容" }],
+    };
+    let publish: (next: View) => void;
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen(fn: typeof publish) {
+          publish = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          if (intent.kind === "openProject" || intent.kind === "newSession") {
+            publish({
+              ...view,
+              revision: ++view.revision,
+              sessionId: undefined,
+              rows: [],
+              detail: "idle",
+            });
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            view =
+              intent.kind === "openProject"
+                ? {
+                    ...view,
+                    revision: view.revision + 1,
+                    sessionId: "b",
+                    strategy: {
+                      harnessId: "codex",
+                      model: "b",
+                      levels: [],
+                      runtimeMode: "full-access",
+                      settled: false,
+                    },
+                    session: { title: "b", cwd: "/test" },
+                    rows: [{ kind: "user", id: "b", text: "目标会话内容" }],
+                  }
+                : {
+                    ...view,
+                    revision: view.revision + 1,
+                    sessionId: undefined,
+                    session: undefined,
+                    rows: [],
+                    detail: "idle",
+                  };
+          }
+          return view;
+        },
+      },
+    });
+  });
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.getByText("原会话内容")).toBeVisible();
+  const controls = await page
+    .locator(
+      "nav .history, .navTools [aria-label=新建会话], .composer, .composerModelTrigger, .composerPlusBtn, .composer [role=textbox]",
+    )
+    .elementHandles();
+  expect(controls).toHaveLength(6);
+  const sample = () =>
+    page.evaluate(async () => {
+      const frames = [];
+      const start = performance.now();
+      while (performance.now() - start < 800) {
+        await new Promise(requestAnimationFrame);
+        const list = document.querySelector("nav .session");
+        const visible = Array.from(
+          document.querySelectorAll(".scroll:has(.codingTranscript)"),
+          (el) => Number(getComputedStyle(el).opacity),
+        );
+        const controls = Array.from(
+          document.querySelectorAll(
+            ".navTools [aria-label=新建会话], .composerModelTrigger, .composerPlusBtn",
+          ),
+          (el) => {
+            let opacity = 1;
+            for (let node: Element | null = el; node; node = node.parentElement)
+              opacity *= Number(getComputedStyle(node).opacity);
+            return opacity;
+          },
+        );
+        frames.push({ opacity: list && getComputedStyle(list).opacity, visible, controls });
+      }
+      return frames;
+    });
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("上一个会话的草稿");
+  await input.fill("");
+  const samples = sample();
+  await page.locator("nav .session").last().click();
+  await expect(page.getByText("目标会话内容")).toBeVisible();
+  const frames = await samples;
+  expect(frames.every((f) => f.opacity === "1" && f.visible.some((v) => v > 0))).toBe(true);
+  expect(frames.some((f) => f.visible.length === 2 && f.visible.every((v) => v > 0 && v < 1))).toBe(
+    true,
+  );
+  await expect(page.locator(".modelTriggerPrimary")).toHaveText("另一模型");
+  await input.press("ControlOrMeta+z");
+  await expect(input).toBeEmpty();
+  const creation = sample();
+  await page.locator(".navTools [aria-label=新建会话]").click();
+  await expect(page.getByLabel("选择项目")).toBeVisible();
+  await expect(page.locator(".scroll")).toHaveCount(0);
+  await expect(page.locator(".modelTriggerPrimary")).toHaveText("测试模型");
+  const all = [...frames, ...(await creation)];
+  expect.soft([...new Set(all.map((f) => f.controls.join(",")))]).toEqual(["1,1,1"]);
+  expect(
+    await Promise.all(controls.map((handle) => handle.evaluate((el) => el.isConnected))),
+  ).toEqual(Array(6).fill(true));
+});
+
+test("生成中可切换会话和新建，后台回复继续写入原会话", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-17T12:00:00Z") });
+  await page.goto(`${server.url}/app?desktop=mock`);
+  const create = page.locator(".navTools [aria-label=新建会话]");
+  await create.click();
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("后台生成测试");
+  await page.clock.pauseAt(new Date("2026-12-17T12:01:00Z"));
+  await input.press("Enter");
+  const stop = page.getByRole("button", { name: "停止生成" });
+  await expect(stop).toBeVisible();
+  const running = page.locator("nav .session", { hasText: "后台生成测试" });
+  const other = page.locator("nav .session", { hasText: "核对按钮与浮层间距" });
+  await expect(other).toBeEnabled({ timeout: 1000 });
+  await other.click();
+  await expect(page.locator(".desktop")).toHaveAttribute("data-session", "mock-session-2");
+  await expect(stop).toHaveCount(0);
+  await running.click();
+  await expect(stop).toBeVisible();
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(page.getByLabel("选择项目")).toBeVisible();
+  await expect(input).toBeEmpty();
+  await page.clock.runFor(1000);
+  await expect(page.getByLabel("选择项目")).toBeVisible();
+  await running.click();
+  await expect(page.locator(".richMarkdown")).toContainText("你可以继续追问");
+  await expect(stop).toHaveCount(0);
 });

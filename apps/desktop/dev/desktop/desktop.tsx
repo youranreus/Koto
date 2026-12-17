@@ -31,15 +31,28 @@ export default function Desktop({
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState(control ? "正在连接" : "模拟");
   const lock = useRef(false);
-  const receive = useCallback(
-    (next: View) => setView((last) => (last && last.revision > next.revision ? last : next)),
-    [],
-  );
+  // Selecting a session publishes an empty feed before its detail arrives.
+  // Keep the current window visible until the navigation RPC settles.
+  const navigation = useRef<{ latest?: View } | null>(null);
+  const receive = useCallback((next: View) => {
+    const pending = navigation.current;
+    if (pending) {
+      if (!pending.latest || pending.latest.revision <= next.revision) pending.latest = next;
+      return;
+    }
+    setView((last) => (last && last.revision > next.revision ? last : next));
+  }, []);
   const targetKey = view?.targetKey;
   const run: Run = useCallback(
     async (...actions: Intent[]) => {
       if (lock.current) return false;
       lock.current = true;
+      if (
+        actions.some(
+          ({ kind }) => kind === "openProject" || kind === "newSession" || kind === "startSession",
+        )
+      )
+        navigation.current = {};
       setBusy(true);
       setError("");
       try {
@@ -59,6 +72,9 @@ export default function Desktop({
         setError("操作未确认，请刷新会话后再试。");
         return false;
       } finally {
+        const latest = navigation.current?.latest;
+        navigation.current = null;
+        if (latest) receive(latest);
         lock.current = false;
         setBusy(false);
       }
@@ -139,11 +155,6 @@ export default function Desktop({
   if (!view) return notice;
   return (
     <ConnectedWindow
-      key={
-        !view.sessionId && !view.failed
-          ? "draft"
-          : JSON.stringify([view.targetKey, view.projectId, view.sessionId, view.failed?.id])
-      }
       {...{ view, run, notice, mode, blocked, busy }}
       complete={bridge.complete}
       path={path ?? ""}
@@ -171,6 +182,7 @@ export interface ConnectedDesktop {
   current: Session;
   workspace: Workspace;
   revision: number;
+  requestPending: boolean;
   sessionId: string | undefined;
   busy: boolean;
   disabled: boolean;
@@ -330,10 +342,16 @@ function ConnectedWindow({
   };
   if (sessionId && !sessions.some((s) => s.id === sessionId)) sessions.unshift(current);
   const tool = view.harnesses.find((h) => h.id === "codex");
-  const [draft, update] = useState<Draft>(() => ({
+  const composerKey =
+    !sessionId && !view.failed
+      ? "draft"
+      : JSON.stringify([view.targetKey, projectId, sessionId, view.failed?.id]);
+  const [previousComposer, setPreviousComposer] = useState(composerKey);
+  const initialDraft = (): Draft => ({
     prompt: view.failed?.prompt ?? (view.pending ? "" : (view.composer?.prompt ?? "")),
     harnessId: "codex",
-  }));
+  });
+  const [draft, update] = useState<Draft>(initialDraft);
   const [selection, setSelection] = useState({
     selectionStart: draft.prompt.length,
     selectionEnd: draft.prompt.length,
@@ -371,13 +389,23 @@ function ConnectedWindow({
   useEffect(() => {
     if (projectId && view.connected && !options) void run({ kind: "workspaceOptions", projectId });
   }, [projectId, view.connected, options, run]);
+  // A draft has no session to check out against. Resolve the selected branch
+  // at send time, without moving the user's main working directory.
+  const [choice, setChoice] = useState<{ target: string; name: string }>();
+  const draftTarget = JSON.stringify([view.targetKey, location.machineId, projectId, path]);
+  const selectedBranch = choice?.target === draftTarget ? choice.name : undefined;
+  const alternate =
+    !sessionId && selectedBranch && selectedBranch !== options?.currentBranch
+      ? selectedBranch
+      : undefined;
+  const tree = alternate ? options?.worktrees.find((w) => w.branch === alternate) : undefined;
   const branch = sessionId
     ? view.session?.worktreeId
       ? view.session.branch
       : (options?.currentBranch ?? view.session?.branch)
-    : undefined;
+    : (selectedBranch ?? options?.currentBranch);
   const branchControl =
-    options?.git && branch && sessionId ? (
+    options?.git && options.projectId === projectId && branch ? (
       <DropdownMenu.Root
         onOpenChange={(open) => {
           if (open) void run({ kind: "workspaceOptions", projectId });
@@ -388,20 +416,28 @@ function ConnectedWindow({
             type="button"
             className="envTag branchPicker"
             aria-label={`切换分支，当前为${branch}`}
-            disabled={!!view.turnActive || !!view.pending || !!strategy?.settled}
+            disabled={
+              blocked || !!strategy?.settled || (!sessionId && !!view.composer?.attachments?.length)
+            }
           >
             <Icon name="git-branch" size="xs" />
             <span>{branch}</span>
+            {!sessionId && <Icon name="chevron-down" size="xs" />}
           </button>
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="start" side="top">
+        <DropdownMenu.Content align="start" side={sessionId ? "top" : "bottom"}>
           {Array.from(new Set([branch, ...(options.localBranches ?? [])])).map((name) => (
             <DropdownMenu.Item
               key={name}
               disabled={busy || name === branch}
-              onSelect={() =>
-                void run({ kind: "checkoutBranch", projectId, sessionId, branch: name })
-              }
+              onSelect={() => {
+                if (sessionId)
+                  void run({ kind: "checkoutBranch", projectId, sessionId, branch: name });
+                else
+                  setChoice(
+                    name === options.currentBranch ? undefined : { target: draftTarget, name },
+                  );
+              }}
             >
               {name}
               {name === branch && <Icon name="check" size="xs" />}
@@ -411,6 +447,21 @@ function ConnectedWindow({
       </DropdownMenu.Root>
     ) : null;
   const [skillLabels, setSkillLabels] = useState(new Map<string, string>());
+  // Reset only session-local state before rendering a new target. The shell,
+  // navigation history and preferences must survive the switch.
+  if (previousComposer !== composerKey) {
+    const next = initialDraft();
+    setPreviousComposer(composerKey);
+    update(next);
+    setSelection({
+      selectionStart: next.prompt.length,
+      selectionEnd: next.prompt.length,
+      expanded: false,
+    });
+    setNextStrategy(undefined);
+    setChoice(undefined);
+    setSkillLabels(new Map());
+  }
   const hasSkills =
     !!view.composer?.prompt?.includes("$") ||
     !!view.failed?.prompt?.includes("$") ||
@@ -496,6 +547,11 @@ function ConnectedWindow({
             kind: "draft",
             ...first,
             runtimeMode: permission,
+            ...(tree
+              ? { worktreeId: tree.id }
+              : alternate
+                ? { createWorktree: { branch: alternate, createBranch: false } }
+                : {}),
             ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
           },
           { kind: "send", ...first, ...selected },
@@ -551,11 +607,14 @@ function ConnectedWindow({
         workspace,
         openLink,
         revision: view.revision,
+        requestPending: busy,
         sessionId,
-        busy: blocked || !view.connected,
+        // An active turn belongs to its session. Navigation only waits for
+        // in-flight requests and unconfirmed sends.
+        busy: busy || !!view.pending || !view.connected,
         offline: !view.connected,
         label: mode,
-        canAdd,
+        canAdd: canAdd && !view.turnActive,
         disabled,
         notice,
         requests,
@@ -605,6 +664,7 @@ function ConnectedWindow({
               projectId,
               ...(sessionId ? { sessionId } : {}),
               targetKey: view.targetKey,
+              ...(view.composer?.worktreeId ? { worktreeId: view.composer.worktreeId } : {}),
               harnessId: "codex",
               kind,
               query,
@@ -623,7 +683,7 @@ function ConnectedWindow({
             return [...shortcuts, ...items];
           },
           path,
-          branchControl,
+          branchControl: sessionId ? branchControl : null,
           controls: (
             <CascadingModelPicker
               sessionKind="coding"
@@ -681,10 +741,8 @@ function ConnectedWindow({
               location={location}
               projectId={projectId}
               disabled={blocked || files.length > 0}
-              branch={
-                options?.git && options.projectId === projectId ? options.currentBranch : undefined
-              }
-              add={canAdd ? () => void run({ kind: "pick" }) : undefined}
+              branch={branchControl}
+              add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
               choose={(machine, root) => {
                 if (machine.machineId === location.machineId && root.id === projectId) return;
                 void run(

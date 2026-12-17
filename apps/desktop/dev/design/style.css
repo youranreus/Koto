@@ -651,8 +651,19 @@ body {
   pointer-events: none;
   background: linear-gradient(var(--koto-bg-canvas), transparent);
 }
-.chatBar + .scroll {
+.transcriptViewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.transcriptViewport > .scroll {
+  position: absolute;
+  inset: 0;
+}
+.chatBar + .transcriptViewport {
   margin-top: -60px;
+}
+.chatBar + .transcriptViewport > .scroll {
   padding-top: 60px;
   scroll-padding-top: 60px;
 }
@@ -2576,7 +2587,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 7px 7px;
+  --composer-padding: 7px;
+  padding: 0 var(--composer-padding) var(--composer-padding);
   background: var(--koto-bg-elevated);
   border: 1px solid var(--koto-border-tertiary);
   box-shadow: 0 2px 10px var(--koto-elevation-inline-key);
@@ -2698,8 +2710,10 @@ body {
   gap: 4px;
 }
 .composerExpandedStack .composerEditorLine {
+  --editor-padding: 4px;
+  --composer-editor-inset: calc(var(--composer-padding) + var(--editor-padding));
   align-items: flex-start;
-  padding: 0 4px;
+  padding: 0 var(--editor-padding);
 }
 .composerInlineMentions {
   display: inline-flex;
@@ -2969,6 +2983,7 @@ body {
 }
 
 .composerFooter {
+  min-height: 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3152,7 +3167,6 @@ body {
 }
 .chat[data-new-session] .composerDock::before,
 .chat[data-new-session] .composerFooter,
-.chat[data-new-session] .scroll,
 .chat[data-new-session] .scrollToBottomBtn {
   display: none;
 }
@@ -3174,8 +3188,7 @@ body {
   padding: 5px 7px;
   border-radius: 8px;
 }
-.draftLabel,
-.draftRoot > * {
+.draftLabel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3184,12 +3197,36 @@ body {
   background: var(--koto-fill-hover);
   color: var(--koto-text-primary);
 }
-.draftRoot {
-  display: grid;
-  max-width: min(360px, 65vw);
+.draftProjectMenu[role="menu"] {
+  min-width: min(300px, 100vw - 16px);
+  max-width: min(420px, 100vw - 16px);
+  max-height: min(480px, var(--radix-dropdown-menu-content-available-height, 80vh));
+  overflow-y: auto;
+  font-size: 14px;
 }
-.draftPath {
+.draftProjectMenu[role="menu"] [role="menuitem"] {
+  min-height: 32px;
+  justify-content: flex-start;
+}
+.draftProjectMenu [role="menuitem"] > span:first-child,
+.draftProjectMenu [role="menuitem"] > .draftLabel {
+  flex: 1;
+}
+.draftSection {
+  padding: 8px 9px 4px;
   color: var(--koto-text-secondary);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="reduce"]) .draftControls {
+    animation: draft-enter 180ms 100ms backwards;
+  }
+}
+@keyframes draft-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 .chat[data-new-session] [data-inline-editor] :is([role="listbox"], [role="status"]) {
   inset: calc(100% + 8px) 0 auto;

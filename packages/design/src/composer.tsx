@@ -174,6 +174,7 @@ function Editor({
   const composing = useRef(false);
 
   const current = useRef(value);
+  const previousContext = useRef(context);
   const [trigger, setTrigger] = useState<Active>();
   const [results, setResults] = useState<{
     target: Active;
@@ -191,7 +192,13 @@ function Editor({
   });
   useLayoutEffect(() => editor.setEditable(!disabled), [editor, disabled]);
   useLayoutEffect(() => {
-    if (current.current === value) return;
+    // Identical drafts in two sessions must not share undo history or completions.
+    if (current.current === value && previousContext.current === context) return;
+    if (previousContext.current !== context) {
+      previousContext.current = context;
+      composing.current = false;
+      setResults(undefined);
+    }
     current.current = value;
     setTrigger(undefined);
     editor.update(() => $load(value, skillNames, inlineSkills), {
@@ -199,7 +206,7 @@ function Editor({
       discrete: true,
     });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-  }, [editor, value, skillNames, inlineSkills]);
+  }, [editor, context, value, skillNames, inlineSkills]);
   // Only transform pasted text during its own history entry. Normal typing
   // must leave an unfinished skill name editable until the user confirms it.
   useLayoutEffect(

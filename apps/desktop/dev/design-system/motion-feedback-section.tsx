@@ -339,8 +339,8 @@ export function MotionFeedbackSection({
               <span className={`${styles.badge} ${styles.badgeOk}`}>已对照 Build 3.35.4 校准</span>
             </h3>
             <p className={styles.cardMeta}>
-              浮现模式静息隐藏、悬停显现并加粗（6px→8px，对齐 Build 3.35.4 8px
-              滚动槽）；始终显示保留 12px 轨道槽位；默认跟随系统偏好自动探测。
+              滚动条默认跟随系统。两种模式都使用 8px 宽的透明轨道，指针移到滑块上时，滑块从 6px
+              加宽到 8px。
             </p>
           </div>
           <span className={styles.mono} data-testid="scrollbar-mode-badge">

@@ -15,7 +15,7 @@ export function Navigation({
   openSearch,
   connected,
 }: {
-  connected?: { label: string; busy: boolean; canAdd: boolean };
+  connected?: { label: string; busy: boolean; requestPending: boolean; canAdd: boolean };
   sessions: Session[];
   active: string;
   name: string;
@@ -32,7 +32,13 @@ export function Navigation({
         <Button shape="circle" disabled={!!connected} aria-label="搜索会话" onClick={openSearch}>
           <Icon name="search" />
         </Button>
-        <Button shape="circle" disabled={connected?.busy} aria-label="新建会话" onClick={create}>
+        <Button
+          shape="circle"
+          disabled={connected?.busy && !connected.requestPending}
+          aria-disabled={connected?.busy}
+          aria-label="新建会话"
+          onClick={connected?.busy ? undefined : create}
+        >
           <Icon name="plus" />
         </Button>
       </div>

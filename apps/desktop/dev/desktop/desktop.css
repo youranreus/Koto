@@ -39,3 +39,10 @@
 .branchPicker:hover {
   color: var(--koto-accent-text);
 }
+
+/* A short IPC lock must not dim the entire session list. */
+.desktop[data-connected] nav .session:disabled,
+.desktop[data-request-pending] .composer :is(.composerModelTrigger, .composerPlusBtn):disabled,
+.desktop[data-request-pending] .envTag:disabled {
+  opacity: 1;
+}
