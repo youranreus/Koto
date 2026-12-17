@@ -1,0 +1,1329 @@
+/* ============================================================================
+ * Right-Side Session Workbench (Issue 134)
+ * Calibrated from Grok Build 3.35.4 (REA ev_694eddd1...) + Grok Bot 1.11.0 (REA ev_a7108247...)
+ * Zero bare hex colors: 100% Koto semantic tokens.
+ * ============================================================================ */
+
+aside {
+  background: var(--koto-bg-workbench);
+  transition: width var(--koto-motion-panel) var(--koto-ease-out);
+  box-shadow: inset 1px 0 0 var(--koto-border-tertiary);
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+}
+
+aside.isMaximized {
+  flex: 1 1 auto;
+}
+
+aside > .wbShell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+aside .divider {
+  right: auto;
+  left: -3px;
+  width: 7px;
+  z-index: 12;
+}
+
+.desktop:has(.divider:active) aside {
+  transition: none;
+}
+
+/* --- 40px Tab Bar --- */
+.wbTabBar {
+  flex: none;
+  height: var(--koto-workbench-tab-bar-height, 40px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 8px;
+  background: var(--koto-bg-workbench);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  user-select: none;
+}
+
+.wbTabStrip {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.wbTabStrip::-webkit-scrollbar {
+  display: none;
+}
+
+.wbTab {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 64px;
+  max-width: var(--koto-workbench-tab-max-width, 160px);
+  height: var(--koto-workbench-tab-height, 26px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-md, 6px);
+  font-size: var(--koto-font-size-sm, 13px);
+  line-height: 1;
+  font-weight: 400;
+  color: var(--koto-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--koto-motion-fast),
+    color var(--koto-motion-fast);
+}
+
+.wbTab:hover {
+  background: var(--koto-bg-workbench-hover);
+  color: var(--koto-text-primary);
+}
+
+.wbTab.isActive {
+  background: var(--koto-bg-workbench-selected);
+  color: var(--koto-text-primary);
+  font-weight: 400;
+}
+
+.wbTab.isPreview .wbTabLabelPrimary {
+  font-style: italic;
+}
+
+.wbTab.isDragging {
+  opacity: 0.45;
+}
+
+.wbTab.isDropTarget::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-text-primary);
+}
+
+.wbTabIcon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-icon-secondary);
+}
+
+.wbTab.isActive .wbTabIcon {
+  color: var(--koto-icon-primary);
+}
+
+.wbTabLabelWrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  padding-right: 4px;
+}
+
+.wbTab:hover .wbTabLabelWrap,
+.wbTab:focus-within .wbTabLabelWrap {
+  padding-right: 18px;
+}
+
+.wbTabLabelPrimary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbTabLabelSecondary {
+  flex: none;
+  font-size: var(--koto-font-size-xxs, 11px);
+  color: var(--koto-text-tertiary);
+  max-width: 56px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbTabRenameInput {
+  width: 100%;
+  min-width: 48px;
+  padding: 0 2px;
+  border: 0;
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-primary);
+  border-radius: var(--koto-radius-sm);
+  font: inherit;
+  outline: none;
+}
+
+.wbTabCloseBtn {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--koto-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-icon-tertiary);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--koto-motion-fast),
+    background-color var(--koto-motion-fast),
+    color var(--koto-motion-fast);
+}
+
+.wbTab:hover .wbTabCloseBtn,
+.wbTab:focus-within .wbTabCloseBtn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wbTabCloseBtn:hover {
+  background: var(--koto-fill-active);
+  color: var(--koto-icon-primary);
+}
+
+.wbTabChrome {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 4px;
+}
+
+.wbMenuShortcut {
+  margin-left: auto;
+  padding-left: 16px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Main Workbench Content --- */
+.wbContent {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --- Empty State (Icon + Name + Shortcut vertical list) --- */
+.wbEmptyState {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+  gap: 16px;
+}
+
+.wbEmptyHeader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.wbEmptyTitle {
+  font-size: var(--koto-font-size-base);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.wbEmptyList {
+  width: min(280px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wbEmptyItem {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--koto-radius-base);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--koto-text-primary);
+  background: transparent;
+  transition: background-color var(--koto-motion-fast);
+}
+
+.wbEmptyItem:hover {
+  background: var(--koto-bg-workbench-hover);
+}
+
+.wbEmptyItemLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--koto-icon-primary);
+}
+
+/* --- Shared 44px Toolbar --- */
+.wbToolbar {
+  flex: none;
+  height: var(--koto-workbench-toolbar-height, 44px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-workbench);
+}
+
+.wbToolbarGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wbToolbarSpacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.wbToolbarMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wbToolbarActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* --- Shared Split Container (Body Left + Tree Right) --- */
+.wbSplitContainer {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* --- Right Tree Sidebar (Docked >= 480px / Overlay < 480px) --- */
+.wbRightTree {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--koto-bg-workbench);
+  border-left: 1px solid var(--koto-border-tertiary);
+  position: relative;
+}
+
+.wbRightTree.isOverlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  box-shadow: -8px 0 24px var(--koto-elevation-popover-ambient);
+}
+
+.wbOverlayScrim {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  border-radius: 0;
+  padding: 0;
+  background: var(--koto-bg-scrim);
+  opacity: 0.32;
+}
+
+.wbOverlayScrim:hover {
+  background: var(--koto-bg-scrim);
+}
+
+.wbTreeSash {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 6px;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+}
+
+.wbTreeSash::-webkit-slider-thumb {
+  appearance: none;
+}
+
+.wbTreeSash:hover {
+  background: var(--koto-border-secondary);
+}
+
+.wbTreeHeader {
+  flex: none;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid var(--koto-border-quaternary);
+}
+
+.wbTreeRootTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbTreeSearchWrap {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--koto-border-quaternary);
+}
+
+.wbTreeSearchWrap input {
+  width: 100%;
+  height: 26px;
+  font-size: var(--koto-font-size-xs);
+}
+
+.wbTreeScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 4px;
+}
+
+.wbTreeRow {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--koto-radius-md);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--koto-font-size-sm);
+  line-height: 1.5;
+  color: var(--koto-text-primary);
+  text-align: left;
+  background: transparent;
+}
+
+.wbTreeRow:hover {
+  background: var(--koto-bg-workbench-hover);
+}
+
+.wbTreeRow.isActive {
+  background: var(--koto-bg-workbench-selected);
+}
+
+.wbTreeChevron,
+.wbTreeChevronSpacer {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-icon-tertiary);
+}
+
+.wbTreeIcon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-icon-secondary);
+}
+
+.wbTreeLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbTreeLabel.isStatus-added {
+  color: var(--koto-status-addition);
+}
+
+.wbTreeLabel.isStatus-modified {
+  color: var(--koto-status-attention-text);
+}
+
+.wbTreeLabel.isStatus-deleted {
+  color: var(--koto-status-deletion);
+  text-decoration: line-through;
+}
+
+/* --- File Browser & Reader --- */
+.wbFilesRoot,
+.wbFilesEmpty {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wbFilesEmptyHeader {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.wbTreeRootLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.wbFilesHint {
+  color: var(--koto-text-tertiary);
+}
+
+.wbFileTitleWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wbFileTitleName {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wbFileTitleDir {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wbResetList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wbModePill {
+  border: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-fill-secondary);
+}
+
+.wbModePill button {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-md);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+
+.wbModePill button.isSelected {
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  box-shadow: 0 1px 2px var(--koto-elevation-inline-key);
+}
+
+.wbFindBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+}
+
+.wbFindInput {
+  flex: 1 1 auto;
+  height: 26px;
+  font-size: var(--koto-font-size-xs);
+}
+
+.wbFindCount {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wbFileBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--koto-bg-pane);
+}
+
+.wbQuoteBar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--koto-bg-elevated);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.wbQuoteBarMeta {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbQuoteBarActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.wbMarkdownPreview {
+  padding: 20px 24px 36px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.wbSourceViewer {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.wbSourceMetaStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: var(--koto-font-size-xxs);
+  color: var(--koto-text-tertiary);
+  border-bottom: 1px solid var(--koto-border-quaternary);
+}
+
+.wbSourceMetaStrip > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wbSourceMetaStrip > span:last-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+.wbSourceLines {
+  padding: 8px 0 24px;
+  overflow-x: auto;
+  font:
+    var(--koto-workbench-code-font-size, 12px) / var(--koto-workbench-code-line-height, 20px)
+    var(--koto-font-mono);
+}
+
+.wbSourceRow {
+  display: flex;
+  align-items: stretch;
+  min-width: max-content;
+  padding-right: 12px;
+}
+
+.wbSourceRow.isLocated {
+  background: var(--koto-accent-tint);
+}
+
+.wbSourceRow.isMatch {
+  background: var(--koto-status-attention-tint);
+}
+
+.wbSourceRow.isSelected {
+  background: var(--koto-accent-link-hover);
+}
+
+.wbSourceGutter {
+  flex: none;
+  width: calc(var(--wb-line-digits, 2) * 1ch + 20px);
+  padding: 0 10px 0 8px;
+  border-radius: 0;
+  justify-content: flex-end;
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.wbSourceGutter:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
+}
+
+.wbSourceCode {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre;
+  overflow-x: visible;
+  padding-left: 8px;
+}
+
+/* --- Continuous Diff Review --- */
+.wbDiffRoot {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wbDiffToolbarStats,
+.wbDiffFileStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.isAdd {
+  color: var(--koto-status-addition);
+}
+
+.isDel {
+  color: var(--koto-status-deletion);
+}
+
+.wbDiffBaselinePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--koto-radius-md);
+  background: var(--koto-fill-quaternary);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  white-space: nowrap;
+}
+
+.wbDiffStream {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--koto-bg-pane);
+  padding-bottom: 40px;
+}
+
+.wbDiffReadOnlyBanner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  background: var(--koto-fill-quaternary);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.wbDiffEmpty {
+  padding: 48px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--koto-text-secondary);
+  text-align: center;
+}
+
+.wbDiffFileCard {
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.wbDiffFileHeader {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: var(--koto-workbench-diff-header-height, 36px);
+  min-height: var(--koto-workbench-diff-header-height, 36px);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--koto-bg-workbench);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.wbDiffHeaderToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--koto-radius-md);
+  min-width: 0;
+  max-width: 55%;
+}
+
+/* Grok Build 3.35.4 file-icon <-> chevron swap on hover in grid-area 1/1 */
+.wbDiffFileIconSlot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.wbDiffFileIcon,
+.wbDiffChevronIcon {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wbDiffChevronIcon {
+  visibility: hidden;
+  color: var(--koto-icon-secondary);
+}
+
+.wbDiffFileHeader:hover .wbDiffFileIcon {
+  visibility: hidden;
+}
+
+.wbDiffFileHeader:hover .wbDiffChevronIcon {
+  visibility: visible;
+}
+
+.wbDiffFilePath {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbDiffCopyPathBtn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--koto-radius-sm);
+  color: var(--koto-icon-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--koto-motion-fast),
+    background-color var(--koto-motion-fast);
+}
+
+.wbDiffFileHeader:hover .wbDiffCopyPathBtn,
+.wbDiffCopyPathBtn:focus-visible {
+  opacity: 1;
+}
+
+.wbDiffHeaderSpacer {
+  flex: 1 1 auto;
+}
+
+.wbDiffFileActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.wbDiffFileBody {
+  font:
+    var(--koto-workbench-code-font-size, 12px) / var(--koto-workbench-code-line-height, 20px)
+    var(--koto-font-mono);
+}
+
+.wbDiffHunkHeader {
+  padding: 3px 12px;
+  font-size: var(--koto-font-size-xxs);
+  color: var(--koto-text-tertiary);
+  background: var(--koto-fill-quaternary);
+  border-bottom: 1px solid var(--koto-border-quaternary);
+}
+
+.wbDiffHiddenBar {
+  width: 100%;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 0;
+  justify-content: flex-start;
+  font-size: var(--koto-font-size-xxs);
+  color: var(--koto-text-tertiary);
+  background: var(--koto-bg-workbench);
+  border-bottom: 1px solid var(--koto-border-quaternary);
+}
+
+.wbDiffHiddenBar:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-bg-workbench-hover);
+}
+
+.wbDiffUnifiedTable,
+.wbDiffSplitTable {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.wbDiffUnifiedRow {
+  display: flex;
+  align-items: stretch;
+  min-width: max-content;
+}
+
+.wbDiffSplitRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.wbDiffSplitCell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wbDiffSplitCell::-webkit-scrollbar {
+  display: none;
+}
+
+.wbDiffSplitCell.is-right {
+  border-left: 1px solid var(--koto-border-tertiary);
+}
+
+.wbDiffSplitCell.is-empty {
+  background: var(--koto-fill-quaternary);
+}
+
+.wbDiffUnifiedRow.is-added,
+.wbDiffSplitCell.is-added {
+  background: var(--koto-status-addition-line);
+}
+
+.wbDiffUnifiedRow.is-removed,
+.wbDiffSplitCell.is-removed {
+  background: var(--koto-status-deletion-line);
+}
+
+.wbDiffUnifiedRow.isSelected,
+.wbDiffSplitCell.isSelected {
+  box-shadow: inset 3px 0 0 var(--koto-accent-fill);
+}
+
+.wbDiffGutter {
+  flex: none;
+  width: 36px;
+  padding: 0 6px;
+  border-radius: 0;
+  justify-content: flex-end;
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.wbDiffUnifiedRow.is-added .wbDiffGutter.is-new,
+.wbDiffSplitCell.is-added .wbDiffGutter {
+  color: var(--koto-status-addition);
+}
+
+.wbDiffUnifiedRow.is-removed .wbDiffGutter.is-old,
+.wbDiffSplitCell.is-removed .wbDiffGutter {
+  color: var(--koto-status-deletion);
+}
+
+.wbDiffSign {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  user-select: none;
+  color: var(--koto-text-tertiary);
+}
+
+.wbDiffUnifiedRow.is-added .wbDiffSign,
+.wbDiffSplitCell.is-added .wbDiffSign {
+  color: var(--koto-status-addition);
+}
+
+.wbDiffUnifiedRow.is-removed .wbDiffSign,
+.wbDiffSplitCell.is-removed .wbDiffSign {
+  color: var(--koto-status-deletion);
+}
+
+.wbDiffCode {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre;
+  padding-right: 12px;
+}
+
+.wbDiffInlineMark {
+  background: transparent;
+  color: inherit;
+  border-radius: var(--koto-radius-xs);
+}
+
+.wbDiffInlineMark.is-added {
+  background: var(--koto-status-addition-inline);
+}
+
+.wbDiffInlineMark.is-removed {
+  background: var(--koto-status-deletion-inline);
+}
+
+.wbDiffTreeRow.isReviewed {
+  opacity: 0.72;
+}
+
+.wbDiffTreeMeta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--koto-font-size-xxs);
+  font-variant-numeric: tabular-nums;
+  color: var(--koto-status-online-text);
+}
+
+.wbDiscardDialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wbDiscardActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* --- Right-Side Terminal --- */
+.wbTerminalRoot {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--koto-bg-pane);
+}
+
+.wbTerminalStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-full);
+  font-size: var(--koto-font-size-xs);
+  background: var(--koto-fill-quaternary);
+  color: var(--koto-text-secondary);
+}
+
+.wbTerminalDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--koto-status-online);
+}
+
+.wbTerminalStatusPill[data-status="disconnected"] .wbTerminalDot {
+  background: var(--koto-status-danger);
+}
+
+.wbTerminalStatusPill[data-status="exited"] .wbTerminalDot {
+  background: var(--koto-status-attention);
+}
+
+.wbTerminalTitleLabel {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbTerminalRenameForm {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wbTerminalRenameInput {
+  height: 26px;
+  width: 140px;
+  font-size: var(--koto-font-size-xs);
+}
+
+.wbTerminalHint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: var(--koto-font-size-xs);
+  background: var(--koto-accent-tint);
+  color: var(--koto-accent-text);
+}
+
+.wbTerminalAlert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: var(--koto-font-size-xs);
+  background: var(--koto-status-attention-tint);
+  color: var(--koto-status-attention-text);
+  border-bottom: 1px solid var(--koto-border-tertiary);
+}
+
+.wbTerminalAlert button {
+  margin-left: auto;
+}
+
+.wbTerminalBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  font-family: var(--koto-font-mono);
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wbTerminalLine {
+  padding: 2px 6px;
+  border-radius: var(--koto-radius-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wbTerminalLine:hover {
+  background: var(--koto-fill-hover);
+}
+
+.wbTerminalLine.isSelected {
+  background: var(--koto-accent-tint);
+}
+
+.wbTerminalLine.is-system {
+  color: var(--koto-text-tertiary);
+}
+
+.wbTerminalLine.is-prompt {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.wbTerminalLine.is-error {
+  color: var(--koto-status-danger-text);
+}
+
+.wbTerminalLineBtn {
+  flex: 1 1 auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+  font: inherit;
+  color: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wbTerminalLineBtn:hover {
+  background: transparent;
+}
+
+.wbTerminalFileLink {
+  padding: 1px 6px;
+  border-radius: var(--koto-radius-sm);
+  font-size: 0.92em;
+  color: var(--koto-accent-text);
+  background: var(--koto-accent-tint);
+}
+
+.wbTerminalPromptForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 4px 6px;
+}
+
+.wbTerminalPromptPrefix {
+  flex: none;
+  color: var(--koto-accent-text);
+  user-select: none;
+}
+
+.wbTerminalInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--koto-text-primary);
+  font: inherit;
+  outline: none;
+}
+
+.wbTerminalUnavailable {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px;
+  color: var(--koto-text-secondary);
+  text-align: center;
+}
+
+/* --- Sandboxed HTML Preview (Workbench Tab + Assistant Overlay) --- */
+.wbHtmlRoot {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--koto-bg-pane);
+}
+
+.wbHtmlStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-full);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+  background: var(--koto-fill-quaternary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wbHtmlStatusPill[data-running="true"] {
+  color: var(--koto-status-online-text);
+  background: var(--koto-status-online-tint);
+}
+
+.wbHtmlStage {
+  flex: 1 1 auto;
+  min-height: 280px;
+  display: flex;
+  background: var(--koto-bg-pane);
+}
+
+.wbHtmlFrame {
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  border: 0;
+  background: var(--koto-bg-pane);
+}
+
+.wbHtmlSource {
+  flex: 1 1 auto;
+  min-height: 280px;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  background: var(--koto-bg-pane);
+  font:
+    var(--koto-workbench-code-font-size, 12px) / var(--koto-workbench-code-line-height, 20px)
+    var(--koto-font-mono);
+}
+
+.wbHtmlStoppedStage {
+  flex: 1 1 auto;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  color: var(--koto-text-secondary);
+  text-align: center;
+}
+
+.htmlOverlay {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 440px;
+}
+
+.htmlOverlay .wbHtmlToolbar {
+  height: 52px;
+  padding: 0 56px 0 16px;
+}
+
+.htmlOverlay .wbHtmlStage,
+.htmlOverlay .wbHtmlFrame {
+  min-height: 400px;
+}

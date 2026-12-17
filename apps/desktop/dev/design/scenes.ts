@@ -5,6 +5,8 @@ import type {
   SessionUsageTelemetry,
 } from "./composer-panel.tsx";
 import type { CodingTurn } from "./message-views.tsx";
+import { ISOLATION_PROBE_HTML } from "./workbench-mock-data.ts";
+import { createEmptyWorkbenchState, type WorkbenchState } from "./workbench-state.ts";
 
 export const groups = ["需要关注", "进行中", "已完成"] as const;
 export const projects = [
@@ -140,26 +142,10 @@ export type Workspace = {
   htmlShowSource?: boolean | undefined;
   htmlReloadCount?: number | undefined;
   lastReceiverRequest?: ReceiverRequest | undefined;
+  workbench: WorkbenchState;
 };
 
-export const SAMPLE_HTML_SNIPPET = `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <title>潮位卡片</title>
-  <style>
-    .card { padding: 16px; border-radius: 12px; font-family: sans-serif; }
-    .peak { font-size: 20px; font-weight: 600; }
-  </style>
-</head>
-<body>
-  <section class="card">
-    <h2>东澳湾潮位卡片</h2>
-    <p class="peak">下一次涨潮 · 16:30（2.42 m）</p>
-    <button onclick="document.querySelector('.peak').textContent='桂山岛高潮 · 16:48'">切换站点</button>
-  </section>
-</body>
-</html>`;
+export const SAMPLE_HTML_SNIPPET = ISOLATION_PROBE_HTML;
 
 export const SAMPLE_LONG_TS_CODE = `export interface TideTick {
   readonly timestampMs: number;
@@ -658,6 +644,12 @@ export function workspace(sessionId = "", sample?: Session): Workspace {
     htmlStopped: false,
     htmlShowSource: false,
     htmlReloadCount: 1,
+    workbench: createEmptyWorkbenchState(
+      sessionId || "session",
+      matched?.directory ?? "/Users/lin/tide",
+      matched?.project.device,
+      matched?.branch,
+    ),
   };
 }
 

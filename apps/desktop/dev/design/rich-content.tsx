@@ -1,5 +1,6 @@
 import { Button, ContextMenu, FileIcon, Icon, Popover, Switch } from "@koto/design";
 import { Fragment, useEffect, useId, useState } from "react";
+import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
 import {
   computeOrderedListExtraCh,
   getLineNumberDigits,
@@ -1245,91 +1246,41 @@ export function AssistantHtmlOverlay({
   html,
   sessionName,
   device,
+  theme = "light",
   close,
 }: {
   title: string;
   html: string;
   sessionName: string;
   device: string;
+  theme?: "light" | "dark" | undefined;
   close: () => void;
 }) {
-  const [mode, setMode] = useState<"preview" | "source">("preview");
+  const [showSource, setShowSource] = useState(false);
   const [stopped, setStopped] = useState(false);
-  const [runCount, setRunCount] = useState(1);
-  const [selectedPort, setSelectedPort] = useState<"东澳湾" | "桂山岛">("东澳湾");
+  const [runId, setRunId] = useState(1);
 
   return (
     <Modal title={`HTML 预览 · ${title}`} close={close} wide>
       <div className="htmlOverlay" data-html-overlay="assistant">
-        <div className="htmlOverlayToolbar">
-          <span className="htmlMetaPill">
-            独立浮层 · {sessionName} · {device} · 第 {runCount} 次加载
-            {stopped ? " · 已停止" : " · 运行中"}
-          </span>
-          <div className="htmlToolbarActions">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setStopped(false);
-                setMode("preview");
-                setRunCount((n) => n + 1);
-              }}
-            >
-              <Icon name="rotate-cw" size="xs" />
-              刷新
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={stopped}
-              onClick={() => setStopped(true)}
-            >
-              <Icon name="stop" size="xs" />
-              停止
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setMode((m) => (m === "preview" ? "source" : "preview"))}
-            >
-              <Icon name="code" size="xs" />
-              {mode === "preview" ? "查看源码" : "返回预览"}
-            </Button>
-          </div>
-        </div>
-        {mode === "source" ? (
-          <pre className="htmlSourceView koto-scroll-area">
-            <code>{html}</code>
-          </pre>
-        ) : (
-          <div className="htmlStage">
-            <div className="htmlDemoWidget">
-              <h4>潮汐预报（独立浮层示例）</h4>
-              <p>
-                {selectedPort === "东澳湾"
-                  ? "下一次满潮 · 16:30 · 潮高 2.42 m"
-                  : "下一次满潮 · 16:48 · 潮高 2.15 m"}
-              </p>
-              <div className="row">
-                {(["东澳湾", "桂山岛"] as const).map((port) => (
-                  <Button
-                    key={port}
-                    size="sm"
-                    variant={selectedPort === port ? "primary" : "secondary"}
-                    disabled={stopped}
-                    onClick={() => setSelectedPort(port)}
-                  >
-                    切换至 {port}
-                  </Button>
-                ))}
-              </div>
-              {stopped && (
-                <small className="htmlStoppedNote">预览已停止，交互与定时更新已冻结。</small>
-              )}
-            </div>
-          </div>
-        )}
+        <SandboxedHtmlPreview
+          title={title}
+          html={html}
+          theme={theme}
+          showSource={showSource}
+          stopped={stopped}
+          runId={runId}
+          surface="assistant-overlay"
+          metaLabel={`独立浮层 · ${sessionName} · ${device}`}
+          onRefresh={() => {
+            setStopped(false);
+            setShowSource(false);
+            setRunId((n) => n + 1);
+          }}
+          onStop={() => setStopped(true)}
+          onToggleSource={() => setShowSource((v) => !v)}
+          onEscapeFromFrame={close}
+        />
       </div>
     </Modal>
   );

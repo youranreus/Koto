@@ -547,14 +547,14 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   await expect(page.locator(".chartBlock")).toHaveCount(2);
   await expect(page.locator(".inlineLink", { hasText: "潮汐刻度接口说明" })).toBeVisible();
 
-  // Click coding file link -> verify mock receiver records target session, device & line
+  // Click coding file link -> verify workbench opens src/chart.ts at line 18 for 林间的 MacBook
   await button(page, "src/chart.ts:18").click();
-  await expect(page.locator("[data-receiver-panel='true']")).toContainText("编码工作台文件定位");
-  await expect(page.locator("[data-receiver-panel='true']")).toContainText("林间的 MacBook");
-  await expect(page.locator("[data-receiver-panel='true']")).toContainText("src/chart.ts:18");
-  await button(page, "返回对话").click();
+  await expect(page.locator("[data-workbench-file-path='src/chart.ts']")).toBeVisible();
+  await expect(page.locator(".wbSourceMetaStrip")).toContainText("林间的 MacBook");
+  await expect(page.locator("[data-source-line='18']")).toHaveClass(/isLocated/);
+  await button(page, "收起工作台").click();
 
-  // 5. HTML default source-only -> Coding click opens workbench tab & mock receiver verifies target
+  // 5. HTML default source-only -> Coding click opens isolated workbench tab
   await expect(page.locator("[data-html-workbench-tab='true']")).toHaveCount(0);
   await page
     .locator(".codeBlock[data-lang='html']")
@@ -562,8 +562,7 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
     .getByRole("button", { name: "预览 HTML" })
     .click();
   await expect(page.locator("[data-html-workbench-tab='true']")).toBeVisible();
-  await expect(page.locator("[data-receiver-panel='true']")).toContainText("编码工作台独立页签");
-  await expect(page.locator("[data-receiver-panel='true']")).toContainText("林间的 MacBook");
+  await expect(page.locator(".wbHtmlStatusPill")).toContainText("林间的 MacBook");
   await button(page, "查看源码").click();
   await expect(page.locator("aside .htmlSourceView")).toBeVisible();
   await button(page, "返回预览").click();
@@ -608,7 +607,7 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
   });
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Assistant HTML opens independent floating overlay (NOT workbench!)
+  // Assistant HTML opens independent floating overlay (NOT workbench!) with real sandboxed iframe
   await page
     .locator(".codeBlock[data-lang='html']")
     .first()
@@ -616,11 +615,14 @@ test("富内容：长文完整复制、代码块折叠与行号、宽表横滚�
     .click();
   await expect(page.locator("[data-html-overlay='assistant']")).toBeVisible();
   await expect(page.getByRole("complementary")).toHaveCount(0);
-  await button(page, "切换至 桂山岛").click();
-  await expect(page.locator("[data-html-overlay='assistant']")).toContainText("16:48");
+  const asstFrame = page.frameLocator(
+    "[data-html-overlay='assistant'] iframe[data-sandbox-iframe='true']",
+  );
+  await asstFrame.locator("#switch-port").click();
+  await expect(asstFrame.locator("#peak")).toContainText("16:48");
   await page.screenshot({ path: resolve(evidence, "浅色-助理HTML独立浮层.png") });
   await button(page, "停止").click();
-  await expect(button(page, "切换至 东澳湾")).toBeDisabled();
+  await expect(page.locator("[data-html-overlay='assistant'] iframe")).toHaveCount(0);
   await button(page, "查看源码").click();
   await expect(page.locator(".htmlOverlay .htmlSourceView")).toBeVisible();
   await esc(page);

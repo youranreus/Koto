@@ -21,16 +21,13 @@ import {
 import {
   type Fault,
   faults,
-  file,
   type Project,
   projects,
   type ReceiverRequest,
-  SAMPLE_HTML_SNIPPET,
   type Session,
   samples,
   session,
   type Tool,
-  views,
   type Workspace,
   workspace,
 } from "./scenes.ts";
@@ -43,6 +40,16 @@ import {
 } from "./scroll-follow.ts";
 import { initial, motions, Settings, scrollbars } from "./settings.tsx";
 import { Choice, Modal } from "./shared.tsx";
+import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
+import { WorkbenchPanel } from "./workbench-panel.tsx";
+import {
+  openBlankFileTab,
+  openDiffTab,
+  openFileTab,
+  openHtmlTab,
+  openTerminalTab,
+  type WorkbenchState,
+} from "./workbench-state.ts";
 
 const STORAGE_KEY = "koto.design.preview.v3";
 
@@ -58,12 +65,13 @@ interface PersistedDraft {
 interface PersistedState {
   drafts: Record<string, PersistedDraft>;
   foldOverrides: Record<string, boolean>;
+  workbenches: Record<string, WorkbenchState>;
 }
 
 function loadPersisted(): PersistedState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { drafts: {}, foldOverrides: {} };
+    if (!raw) return { drafts: {}, foldOverrides: {}, workbenches: {} };
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     return {
       drafts: parsed.drafts && typeof parsed.drafts === "object" ? parsed.drafts : {},
@@ -71,9 +79,11 @@ function loadPersisted(): PersistedState {
         parsed.foldOverrides && typeof parsed.foldOverrides === "object"
           ? parsed.foldOverrides
           : {},
+      workbenches:
+        parsed.workbenches && typeof parsed.workbenches === "object" ? parsed.workbenches : {},
     };
   } catch {
-    return { drafts: {}, foldOverrides: {} };
+    return { drafts: {}, foldOverrides: {}, workbenches: {} };
   }
 }
 
@@ -190,24 +200,39 @@ type Scene = (typeof scenes)[number];
 function createInitialSpaces(
   sessionList: readonly Session[],
   persistedDrafts: Record<string, PersistedDraft>,
+  persistedWorkbenches: Record<string, WorkbenchState> = {},
 ): Record<string, Workspace> {
   const map: Record<string, Workspace> = {};
-  const applyDraft = (id: string, base: Workspace): Workspace => {
+  const applyPersisted = (id: string, base: Workspace): Workspace => {
     const saved = persistedDrafts[id];
-    if (!saved) return base;
+    const savedWb = persistedWorkbenches[id];
     return {
       ...base,
-      draft: saved.draft,
-      selectionStart: saved.selectionStart,
-      selectionEnd: saved.selectionEnd,
-      attachments: saved.attachments,
-      references: saved.references,
-      expanded: saved.expanded,
+      ...(saved
+        ? {
+            draft: saved.draft,
+            selectionStart: saved.selectionStart,
+            selectionEnd: saved.selectionEnd,
+            attachments: saved.attachments,
+            references: saved.references,
+            expanded: saved.expanded,
+          }
+        : {}),
+      ...(savedWb
+        ? {
+            open: savedWb.open,
+            width: savedWb.width,
+            workbench: {
+              ...base.workbench,
+              ...savedWb,
+            },
+          }
+        : {}),
     };
   };
-  map.mind = applyDraft("mind", workspace("mind"));
+  map.mind = applyPersisted("mind", workspace("mind"));
   for (const s of sessionList) {
-    map[s.id] = applyDraft(s.id, workspace(s.id, s));
+    map[s.id] = applyPersisted(s.id, workspace(s.id, s));
   }
   return map;
 }
@@ -461,7 +486,7 @@ function Desktop({ reset }: { reset: () => void }) {
   const [sessions, setSessions] = useState(samples);
   const [active, activate] = useState(samples[0]?.id ?? "mind");
   const [spaces, store] = useState<Record<string, Workspace>>(() =>
-    createInitialSpaces(samples, initialPersisted.drafts),
+    createInitialSpaces(samples, initialPersisted.drafts, initialPersisted.workbenches),
   );
   const [foldOverrides, setFoldOverrides] = useState<Record<string, boolean>>(
     initialPersisted.foldOverrides,
@@ -491,15 +516,22 @@ function Desktop({ reset }: { reset: () => void }) {
   const name = prefs.name.trim() || "助理";
   const p = prefs.local ?? prefs.shared;
   const offline = fault === "离线" || fault === "连接中断";
-  const opened = !!current && w.open;
+  const wb = w.workbench;
+  const opened = !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
-  const panel = overlay ? width : Math.min(w.width, width - nav - 360);
+  const maximized = opened && !overlay && wb.maximized;
+  const panel = overlay
+    ? width
+    : maximized
+      ? Math.max(340, width - nav)
+      : Math.min(wb.width, width - nav - 360);
 
-  // Persist drafts & manual fold overrides to localStorage across browser reloads
+  // Persist drafts, manual fold overrides, and per-session workbench state to localStorage across reloads
   useEffect(() => {
     const drafts: Record<string, PersistedDraft> = {};
+    const workbenches: Record<string, WorkbenchState> = {};
     for (const [id, space] of Object.entries(spaces)) {
       if (
         space.draft ||
@@ -516,8 +548,11 @@ function Desktop({ reset }: { reset: () => void }) {
           expanded: space.expanded,
         };
       }
+      if (id !== "mind") {
+        workbenches[id] = space.workbench;
+      }
     }
-    savePersisted({ drafts, foldOverrides });
+    savePersisted({ drafts, foldOverrides, workbenches });
   }, [spaces, foldOverrides]);
 
   const identity = current ? (
@@ -547,6 +582,26 @@ function Desktop({ reset }: { reset: () => void }) {
     [active, sessions],
   );
 
+  const updateWorkbench = useCallback(
+    (updater: (prev: WorkbenchState) => WorkbenchState, id = active) => {
+      store((prev) => {
+        const matched = sessions.find((s) => s.id === id);
+        const cur = prev[id] ?? workspace(id, matched);
+        const nextWb = updater(cur.workbench);
+        return {
+          ...prev,
+          [id]: {
+            ...cur,
+            open: nextWb.open,
+            width: nextWb.width,
+            workbench: nextWb,
+          },
+        };
+      });
+    },
+    [active, sessions],
+  );
+
   function close() {
     show("");
   }
@@ -560,7 +615,7 @@ function Desktop({ reset }: { reset: () => void }) {
     activate(id);
     setSendError("");
     setScrollState({ distanceFromBottom: 0, caughtUp: true });
-    if (modal === "搜索会话" && overlay) change({ open: false }, id);
+    if (modal === "搜索会话" && overlay) updateWorkbench((prev) => ({ ...prev, open: false }), id);
     if (modal) {
       focusAfterSelection.current = true;
       close();
@@ -945,13 +1000,25 @@ function Desktop({ reset }: { reset: () => void }) {
       line: payload.line ?? 18,
       timestampMs: Date.now(),
     };
-    change({
-      open: true,
-      view: "文件",
-      located: true,
-      locatedPath: payload.path,
-      locatedLine: payload.line ?? 18,
-      lastReceiverRequest: req,
+    store((prev) => {
+      const target = prev[active] ?? workspace(active, current);
+      const nextWb = openFileTab(target.workbench, payload.path, {
+        preview: true,
+        line: payload.line ?? 18,
+        forceSource: true,
+      });
+      return {
+        ...prev,
+        [active]: {
+          ...target,
+          open: true,
+          located: true,
+          locatedPath: payload.path,
+          locatedLine: payload.line ?? 18,
+          lastReceiverRequest: req,
+          workbench: nextWb,
+        },
+      };
     });
   }
 
@@ -969,15 +1036,18 @@ function Desktop({ reset }: { reset: () => void }) {
         html: payload.html,
         timestampMs: Date.now(),
       };
-      change({
-        open: true,
-        view: "HTML 预览",
-        htmlPreviewTitle: payload.title,
-        htmlPreviewCode: payload.html,
-        htmlStopped: false,
-        htmlShowSource: false,
-        htmlReloadCount: (w.htmlReloadCount ?? 0) + 1,
-        lastReceiverRequest: req,
+      store((prev) => {
+        const target = prev[active] ?? workspace(active, current);
+        const nextWb = openHtmlTab(target.workbench, payload.title, payload.html);
+        return {
+          ...prev,
+          [active]: {
+            ...target,
+            open: true,
+            lastReceiverRequest: req,
+            workbench: nextWb,
+          },
+        };
       });
     } else {
       const req: ReceiverRequest = {
@@ -997,11 +1067,32 @@ function Desktop({ reset }: { reset: () => void }) {
     }
   }
 
-  function referenceFromWorkbench() {
-    const refStr = w.located ? `${w.locatedPath}:${w.locatedLine}` : file;
-    change({
-      references: Array.from(new Set([...w.references, refStr])),
-      open: !overlay && w.open,
+  function quoteFromWorkbench(reference: string, snippet?: string) {
+    store((prev) => {
+      const target = prev[active] ?? workspace(active, current);
+      const nextRefs = Array.from(new Set([...target.references, reference]));
+      let nextDraft = target.draft;
+      if (snippet) {
+        nextDraft = target.draft ? `${target.draft}\n\n${snippet}` : snippet;
+      }
+      const nextWb: WorkbenchState = {
+        ...target.workbench,
+        maximized: false,
+        open: overlay ? false : target.workbench.open,
+      };
+      return {
+        ...prev,
+        [active]: {
+          ...target,
+          draft: nextDraft,
+          selectionStart: nextDraft.length,
+          selectionEnd: nextDraft.length,
+          expanded: nextDraft.includes("\n") || target.expanded,
+          references: nextRefs,
+          open: nextWb.open,
+          workbench: nextWb,
+        },
+      };
     });
     requestAnimationFrame(() => draftRef.current?.focus());
   }
@@ -1188,13 +1279,34 @@ function Desktop({ reset }: { reset: () => void }) {
       }
       if (modal || zoomPayload || assistantHtml) return;
       if (e.key === "Escape" && opened) {
-        change({ open: false });
+        updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
         requestAnimationFrame(() => draftRef.current?.focus());
       }
       if (!e.metaKey && !e.ctrlKey) return;
+      if (current && e.shiftKey && e.code === "KeyE") {
+        e.preventDefault();
+        updateWorkbench((prev) => openBlankFileTab(prev));
+        return;
+      }
+      if (current && e.shiftKey && e.code === "KeyG") {
+        e.preventDefault();
+        updateWorkbench((prev) => openDiffTab(prev, current.branch));
+        return;
+      }
       if (e.code === `Key${prefs.shortcut.slice(-1)}`) {
         e.preventDefault();
         show(available.length ? "新建会话" : "添加项目文件夹");
+        return;
+      }
+      if (current && !e.shiftKey && e.code === "KeyJ") {
+        e.preventDefault();
+        updateWorkbench((prev) => {
+          const existingTerm = prev.tabs.find((t) => t.kind === "terminal");
+          return existingTerm
+            ? { ...prev, open: true, activeTabId: existingTerm.id }
+            : openTerminalTab(prev);
+        });
+        return;
       }
       if (e.key === ",") {
         e.preventDefault();
@@ -1295,7 +1407,11 @@ function Desktop({ reset }: { reset: () => void }) {
             />
           </div>
         )}
-        <div className="chat" inert={overlay && opened}>
+        <div
+          className="chat"
+          inert={(overlay && opened) || maximized}
+          style={maximized ? { display: "none" } : undefined}
+        >
           <header className={current ? "chatBar" : "chatBar assistantBar"}>
             {floating ? (
               <button
@@ -1325,7 +1441,13 @@ function Desktop({ reset }: { reset: () => void }) {
                   shape="circle"
                   aria-label="工作台"
                   aria-pressed={opened}
-                  onClick={() => change({ open: !opened })}
+                  onClick={() =>
+                    updateWorkbench((prev) => ({
+                      ...prev,
+                      open: !prev.open,
+                      maximized: prev.open ? false : prev.maximized,
+                    }))
+                  }
                 >
                   <Icon name="panel-right" />
                 </Button>
@@ -1443,7 +1565,9 @@ function Desktop({ reset }: { reset: () => void }) {
                       }
                       agentFontSize={p.agent}
                       callbacks={richCallbacks}
-                      onOpenReview={() => change({ open: true, view: "变更" })}
+                      onOpenReview={() =>
+                        updateWorkbench((prev) => openDiffTab(prev, current.branch))
+                      }
                       onRetry={retryLatestTurn}
                       isLatestTurn={idx === w.codingTurns.length - 1}
                     />
@@ -1547,141 +1671,40 @@ function Desktop({ reset }: { reset: () => void }) {
           aria-label="工作台"
           aria-hidden={!opened}
           inert={!opened}
+          className={maximized ? "isMaximized" : undefined}
           style={{ width: opened ? panel : 0 }}
         >
-          {opened && !overlay && (
+          {opened && !overlay && !maximized && (
             <Divider
               label="工作台宽度"
               reverse
               min={340}
-              max={width - nav - 360}
+              max={Math.max(340, width - nav - 360)}
               value={panel}
-              resize={(nextWidth) => change({ width: nextWidth })}
+              resize={(nextWidth) => updateWorkbench((prev) => ({ ...prev, width: nextWidth }))}
             />
           )}
           {current && (
-            <div style={{ width: panel }}>
-              <header>
-                <strong>工作台</strong>
-                <button
-                  type="button"
-                  onClick={() => {
-                    change({ open: false });
-                    requestAnimationFrame(() => draftRef.current?.focus());
-                  }}
-                >
-                  返回对话
-                </button>
-              </header>
-              <div className="row">
-                {views.map((view) => (
-                  <button
-                    type="button"
-                    key={view}
-                    aria-pressed={view === w.view}
-                    onClick={() => change({ view })}
-                  >
-                    {view}
-                  </button>
-                ))}
-              </div>
-              <article>
-                <small>
-                  {current.project.device} · {current.directory}
-                </small>
-                <h3>{current.title}</h3>
-                {w.lastReceiverRequest && (
-                  <div className="receiverMeta" data-receiver-panel="true">
-                    <small>
-                      模拟接收端 ·{" "}
-                      {w.lastReceiverRequest.targetSurface === "workbench-html"
-                        ? "编码工作台独立页签"
-                        : "编码工作台文件定位"}
-                    </small>
-                    <small>
-                      目标会话：{w.lastReceiverRequest.sessionTitle} · 设备：
-                      {w.lastReceiverRequest.device}
-                    </small>
-                    {w.lastReceiverRequest.path && (
-                      <small>
-                        定位：{w.lastReceiverRequest.path}:{w.lastReceiverRequest.line ?? 1}
-                      </small>
-                    )}
-                  </div>
-                )}
-                {w.view === "文件" &&
-                  (w.located ? (
-                    <>
-                      <code>
-                        {w.locatedPath}:{w.locatedLine}
-                        <br />
-                        const step = 6
-                      </code>
-                      <button type="button" onClick={referenceFromWorkbench}>
-                        引用到对话
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openFileRequest({ path: "src/chart.ts", line: 18, label: file })
-                      }
-                    >
-                      打开 {file}
-                    </button>
-                  ))}
-                {w.view === "HTML 预览" && (
-                  <div className="workbenchHtmlPanel" data-html-workbench-tab="true">
-                    <div className="row wrap">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          change({
-                            htmlStopped: false,
-                            htmlShowSource: false,
-                            htmlReloadCount: (w.htmlReloadCount ?? 1) + 1,
-                          })
-                        }
-                      >
-                        刷新
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={Boolean(w.htmlStopped)}
-                        onClick={() => change({ htmlStopped: true })}
-                      >
-                        停止
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => change({ htmlShowSource: !w.htmlShowSource })}
-                      >
-                        {w.htmlShowSource ? "返回预览" : "查看源码"}
-                      </Button>
-                    </div>
-                    {w.htmlShowSource ? (
-                      <pre className="htmlSourceView koto-scroll-area">
-                        <code>{w.htmlPreviewCode ?? SAMPLE_HTML_SNIPPET}</code>
-                      </pre>
-                    ) : (
-                      <div className="sample">
-                        <h2>{w.htmlPreviewTitle ?? "潮汐预报"}</h2>
-                        <p>下一次涨潮 · 16:30（第 {w.htmlReloadCount ?? 1} 次加载）</p>
-                        {w.htmlStopped && <small>已停止预览更新</small>}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {w.view === "终端" && (
-                  <code style={{ fontSize: p.terminal }}>{current.directory} ❯</code>
-                )}
-                {w.view === "变更" && "已汇总本轮 6 个文件的变更，可在阶段 04 工作台逐行审阅。"}
-              </article>
-            </div>
+            <WorkbenchPanel
+              state={wb}
+              fixtures={getWorkbenchFixtures(
+                current.directory,
+                current.project.device,
+                current.branch,
+              )}
+              panelWidth={panel}
+              overlay={overlay}
+              offline={offline}
+              theme={prefs.theme === "深色" ? "dark" : "light"}
+              terminalFontSize={p.terminal}
+              onChangeState={updateWorkbench}
+              onCloseWorkbench={() => {
+                updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
+                requestAnimationFrame(() => draftRef.current?.focus());
+              }}
+              onQuoteToDraft={quoteFromWorkbench}
+              onNotify={setLinkToast}
+            />
           )}
         </aside>
       </div>
@@ -1715,6 +1738,7 @@ function Desktop({ reset }: { reset: () => void }) {
           html={assistantHtml.html}
           sessionName={name}
           device="林间的 MacBook"
+          theme={prefs.theme === "深色" ? "dark" : "light"}
           close={() => setAssistantHtml(null)}
         />
       )}
