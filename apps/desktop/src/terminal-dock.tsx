@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import type { DesktopBridge, View } from "./access.ts";
-import { fileLocation } from "./file-access.ts";
+import { type FileLocation, fileLocation } from "./file-access.ts";
 import styles from "./terminal.module.css";
 import {
   type RunAction,
@@ -22,7 +22,6 @@ import {
   validAction,
 } from "./terminal-access.ts";
 import { emulator } from "./terminal-emulator.ts";
-import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
 export const TERMINAL_DEFAULT_HEIGHT = 260;
 export const TERMINAL_MIN_HEIGHT = 180;
@@ -40,10 +39,15 @@ export function terminalIdFromTabId(id: string) {
   return id.startsWith("terminal:") ? id.slice("terminal:".length) : undefined;
 }
 
+export type TerminalCommands = {
+  report: (message: string) => void;
+  openPage: (id: string, location?: FileLocation, pin?: boolean) => void;
+};
+
 type Props = {
   bridge: DesktopBridge;
   view: View;
-  commands: ReturnType<typeof useWorkspaceCommands>;
+  commands: TerminalCommands;
 };
 
 function createTerminalApi({ view, bridge, commands }: Props) {
@@ -550,7 +554,7 @@ function formatRunCommand(action: RunAction) {
   return `cd '${escaped}' && ${action.command.trim()}`;
 }
 
-export function TerminalTools(props: Props) {
+export function TerminalRunActionsPopover(props: Props) {
   const runtime = useTerminalRuntime();
   const [open, setOpen] = useState(false);
   const [scripts, setScripts] = useState<Script[]>();
@@ -565,102 +569,112 @@ export function TerminalTools(props: Props) {
       ? { ...api.target, kind: "select", id: stageTargetId }
       : { ...api.target, kind: "open" },
   );
-  const toggle = panel.collapsed ? "打开终端" : "收起终端";
   const finish = () => setOpen(false);
   return (
-    <>
-      <Popover.Root
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (next) {
-            setScripts(undefined);
-            void send({ kind: "scripts" }).then((result) => setScripts(result ?? []));
-          }
-        }}
-      >
-        <Popover.Trigger asChild>
-          <Button size="sm" variant="quiet" title="运行操作" aria-label="运行操作">
-            <Icon name="zap" size="sm" />
-          </Button>
-        </Popover.Trigger>
-        <Popover.Content align="end" className={styles.run} aria-label="运行操作">
-          <strong>运行操作</strong>
-          {!scripts ? (
-            "正在查找项目脚本…"
-          ) : !scripts.length ? (
-            "未找到项目脚本，可填写自定义命令"
-          ) : (
-            <div className={styles.list}>
-              {scripts.map((item) => (
-                <div className={styles.row} key={item.id}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setScripts(undefined);
+          void send({ kind: "scripts" }).then((result) => setScripts(result ?? []));
+        }
+      }}
+    >
+      <Popover.Trigger asChild>
+        <Button size="sm" variant="quiet" title="运行操作" aria-label="运行操作">
+          <Icon name="zap" size="sm" />
+        </Button>
+      </Popover.Trigger>
+      <Popover.Content align="end" className={styles.run} aria-label="运行操作">
+        <strong>运行操作</strong>
+        {!scripts ? (
+          "正在查找项目脚本…"
+        ) : !scripts.length ? (
+          "未找到项目脚本，可填写自定义命令"
+        ) : (
+          <div className={styles.list}>
+            {scripts.map((item) => (
+              <div className={styles.row} key={item.id}>
+                <Button
+                  variant="quiet"
+                  title={item.command}
+                  data-terminal-action={stageGesture}
+                  onClick={() => {
+                    runtime?.stageCommand(formatRunCommand(item), stageTargetId ?? "new");
+                    finish();
+                  }}
+                >
+                  运行 {item.name}
+                </Button>
+                {item.custom && (
                   <Button
                     variant="quiet"
-                    title={item.command}
-                    data-terminal-action={stageGesture}
-                    onClick={() => {
-                      runtime?.stageCommand(formatRunCommand(item), stageTargetId ?? "new");
-                      finish();
-                    }}
+                    aria-label="移除运行操作"
+                    {...control({ kind: "remove", id: item.id }, setScripts)}
                   >
-                    运行 {item.name}
+                    <Icon name="x" size="sm" />
                   </Button>
-                  {item.custom && (
-                    <Button
-                      variant="quiet"
-                      aria-label="移除运行操作"
-                      {...control({ kind: "remove", id: item.id }, setScripts)}
-                    >
-                      <Icon name="x" size="sm" />
-                    </Button>
-                  )}
-                  <code>{item.command}</code>
-                  {item.directory && <small>{item.directory}</small>}
-                </div>
-              ))}
-            </div>
-          )}
-          <strong>自定义命令</strong>
-          <Input
-            aria-label="名称"
-            placeholder="名称"
-            value={action.name}
-            onChange={(e) => edit({ ...action, name: e.target.value })}
-          />
-          <TextArea
-            aria-label="命令"
-            placeholder="命令"
-            maxLength={32768}
-            value={action.command}
-            onChange={(e) => edit({ ...action, command: e.target.value })}
-          />
-          <Input
-            aria-label="相对工作目录"
-            placeholder="相对工作目录（默认使用会话目录）"
-            value={action.directory}
-            onChange={(e) => edit({ ...action, directory: e.target.value })}
-          />
-          <div className={styles.row}>
-            <Button
-              disabled={!validAction(action)}
-              {...control({ kind: "save", action }, setScripts)}
-            >
-              保存操作
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!validAction(action)}
-              data-terminal-action={stageGesture}
-              onClick={() => {
-                runtime?.stageCommand(formatRunCommand(action), stageTargetId ?? "new");
-                finish();
-              }}
-            >
-              填入终端
-            </Button>
+                )}
+                <code>{item.command}</code>
+                {item.directory && <small>{item.directory}</small>}
+              </div>
+            ))}
           </div>
-        </Popover.Content>
-      </Popover.Root>
+        )}
+        <strong>自定义命令</strong>
+        <Input
+          aria-label="名称"
+          placeholder="名称"
+          value={action.name}
+          onChange={(e) => edit({ ...action, name: e.target.value })}
+        />
+        <TextArea
+          aria-label="命令"
+          placeholder="命令"
+          maxLength={32768}
+          value={action.command}
+          onChange={(e) => edit({ ...action, command: e.target.value })}
+        />
+        <Input
+          aria-label="相对工作目录"
+          placeholder="相对工作目录（默认使用会话目录）"
+          value={action.directory}
+          onChange={(e) => edit({ ...action, directory: e.target.value })}
+        />
+        <div className={styles.row}>
+          <Button
+            disabled={!validAction(action)}
+            {...control({ kind: "save", action }, setScripts)}
+          >
+            保存操作
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!validAction(action)}
+            data-terminal-action={stageGesture}
+            onClick={() => {
+              runtime?.stageCommand(formatRunCommand(action), stageTargetId ?? "new");
+              finish();
+            }}
+          >
+            填入终端
+          </Button>
+        </div>
+      </Popover.Content>
+    </Popover.Root>
+  );
+}
+
+export function TerminalTools(props: Props) {
+  const runtime = useTerminalRuntime();
+  const api = runtime?.api ?? createTerminalApi(props);
+  if (!api || !props.view.connected) return null;
+  const { send, panel } = api;
+  const toggle = panel.collapsed ? "打开终端" : "收起终端";
+  return (
+    <>
+      <TerminalRunActionsPopover {...props} />
       <Button
         size="sm"
         variant="quiet"
@@ -807,10 +821,14 @@ export function TerminalPane({
   item,
   mode,
   visible,
+  cwd,
+  runActions,
 }: {
   item: TerminalItem;
   mode: "bottom" | "right";
   visible: boolean;
+  cwd?: string;
+  runActions?: ReactNode;
 }) {
   const runtime = useTerminalRuntime();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -834,6 +852,11 @@ export function TerminalPane({
   return (
     <div className={styles.pane} data-terminal-pane={mode} data-terminal-id={item.id}>
       <div className={styles.toolbar} data-terminal-toolbar="">
+        {cwd && (
+          <span className="wbTerminalCwd" title={cwd} data-terminal-cwd={cwd}>
+            {cwd}
+          </span>
+        )}
         {isAbnormal && item.status !== "connecting" && (
           <button
             type="button"
@@ -844,6 +867,7 @@ export function TerminalPane({
             <span>{restartLabel}</span>
           </button>
         )}
+        {runActions}
         <Button
           size="sm"
           variant="quiet"

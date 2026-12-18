@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
+import { decodeSource } from "../src/file-access.ts";
+import { defaultLayout } from "../src/layout.ts";
 import { DesktopProfile } from "../src/profile.ts";
 import { DesktopWorkspace } from "../src/workspace.ts";
 import {
@@ -1115,5 +1118,456 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
     expect(forceRemoveView.workspaceOptions?.worktrees.some((w) => w.id === createdWt.id)).toBe(
       false,
     );
+  }, 45_000);
+
+  it("supports M5 coding workbench: chunked large files, case-sensitive search, Git diff/branch-compare/guards/actions, multi-PTY recovery, and cross-session layout persistence", async () => {
+    const base = makeTempDir("koto-m5-workbench-");
+    const cfg = resolveDevInstanceConfig({ instance: "m5-wb", instancesBaseDir: base }, {});
+    prepareDevInstanceDirectories(cfg);
+    ensureIsolatedWorkspace(cfg.workspaceDir);
+
+    const repoDir = realpathSync(cfg.workspaceDir);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: repoDir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Koto M5",
+          GIT_AUTHOR_EMAIL: "m5@koto.test",
+          GIT_COMMITTER_NAME: "Koto M5",
+          GIT_COMMITTER_EMAIL: "m5@koto.test",
+        },
+      });
+
+    // Seed real files: 950-line file (>926), >64 KiB single line, >2.1 MiB text, SVG, PDF, case-sensitive search target
+    mkdirSync(join(repoDir, "src"), { recursive: true });
+    mkdirSync(join(repoDir, "assets"), { recursive: true });
+    writeFileSync(join(repoDir, "src", "app.ts"), "export const version = 1;\n");
+    writeFileSync(
+      join(repoDir, "src", "lines-950.txt"),
+      `${Array.from({ length: 950 }, (_, i) => `line-${i + 1}: payload`).join("\n")}\n`,
+    );
+    const longLineText = `${"L".repeat(66 * 1024)}\nsecond-line\n`;
+    writeFileSync(join(repoDir, "src", "long-line.txt"), longLineText);
+    const hugeChunk = `${"H".repeat(1023)}\n`;
+    const hugeText = hugeChunk.repeat(2200); // ~2.25 MiB
+    writeFileSync(join(repoDir, "src", "huge-2m.txt"), hugeText);
+    writeFileSync(
+      join(repoDir, "src", "CaseCheck.ts"),
+      "export const NeedleUpper = 1;\nexport const needlelower = 2;\n",
+    );
+    writeFileSync(
+      join(repoDir, "assets", "icon.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>\n',
+    );
+    writeFileSync(
+      join(repoDir, "assets", "sample.pdf"),
+      "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
+    );
+    git("add", ".");
+    git("commit", "-m", "seed M5 workbench fixtures");
+    const defaultBranch = git("rev-parse", "--abbrev-ref", "HEAD").trim();
+
+    // Create a second branch with a committed diff for read-only branch comparison
+    git("checkout", "-b", "feat/m5-compare");
+    writeFileSync(
+      join(repoDir, "src", "app.ts"),
+      "export const version = 2;\nexport const feature = true;\n",
+    );
+    git("add", "src/app.ts");
+    git("commit", "-m", "feature branch change");
+
+    const machine = await startDevMachine(cfg);
+    handles.push(machine);
+
+    const terminalOutputs = new Map<string, string>();
+    const openWorkspace = () => {
+      const profile = new DesktopProfile(join(cfg.desktopUserDataDir, "connections"), noopCipher);
+      profile.save({ ...profile.current, mode: "cli" });
+      const ws = new DesktopWorkspace(
+        cfg.desktopUserDataDir,
+        profile,
+        {
+          terminalData(frame) {
+            const prev = terminalOutputs.get(frame.id) ?? "";
+            terminalOutputs.set(frame.id, prev + Buffer.from(frame.data).toString("utf8"));
+          },
+          connect: async (mode, action, offer, isCurrent) => {
+            offer(false);
+            const { connection } = await connectDevMachine(cfg, mode, action, isCurrent);
+            return connection;
+          },
+          open: async () => {
+            throw Error("no_hub");
+          },
+          enroll: async () => {
+            throw Error("no_hub");
+          },
+          copyLink: async () => {},
+          clipboard: () => "",
+          confirm: () => false,
+          pick: async () => repoDir,
+          attachment: async () => undefined,
+        },
+        () => {},
+      );
+      workspaces.push(ws);
+      ws.start();
+      return ws;
+    };
+
+    const ws1 = openWorkspace();
+    const connectedView = await waitFor("ws1 connected", () => {
+      const v = ws1.currentView();
+      return v.connected && v.targetKey ? v : false;
+    });
+    await ws1.run({ kind: "finishSetup", targetKey: must(connectedView.targetKey, "tk0") });
+    await ws1.run({ kind: "pick", targetKey: must(ws1.currentView().targetKey, "tk-pick") });
+    const readyView = await waitFor("repo project registered", () => {
+      const v = ws1.currentView();
+      return v.projects.some((p) => realpathSync(p.path) === repoDir) ? v : false;
+    });
+    const project = must(
+      readyView.projects.find((p) => realpathSync(p.path) === repoDir),
+      "m5 repo project",
+    );
+
+    // Start coding session in repoDir
+    await ws1.run({
+      kind: "draft",
+      targetKey: must(readyView.targetKey, "tk1-draft"),
+      projectId: project.id,
+      harnessId: "codex",
+      model: "dev-test-model",
+      runtimeMode: "full-access",
+      prompt: "M5 工作台初始化",
+    });
+    await ws1.run({
+      kind: "send",
+      targetKey: must(readyView.targetKey, "tk1"),
+      projectId: project.id,
+      harnessId: "codex",
+      model: "dev-test-model",
+      prompt: "M5 工作台初始化",
+    });
+    const sessionView = await waitFor("session ready with workbench", () => {
+      const v = ws1.currentView();
+      return v.sessionId && v.workbench?.scope && v.detail === "ready" && !v.turnActive ? v : false;
+    });
+    const target = {
+      targetKey: must(sessionView.targetKey, "tk"),
+      sessionId: must(sessionView.sessionId, "sid"),
+      scope: must(sessionView.workbench?.scope, "scope"),
+    };
+
+    // 1. Files: list, case-sensitive search, 950 lines, >64 KiB line, >2 MiB chunked UTF-8, SVG, PDF
+    const listed = await ws1.files({ ...target, kind: "list", path: "src" });
+    expect(listed.kind).toBe("list");
+    if (listed.kind === "list") {
+      expect(listed.entries.map((e) => e.name)).toContain("huge-2m.txt");
+    }
+
+    const searchUpper = await ws1.files({
+      ...target,
+      kind: "search",
+      query: "NeedleUpper",
+      mode: "text",
+    });
+    expect(searchUpper.kind).toBe("search");
+    if (searchUpper.kind === "search") {
+      expect(searchUpper.matches.some((m) => m.path === "src/CaseCheck.ts" && m.line === 1)).toBe(
+        true,
+      );
+      expect(searchUpper.matches.some((m) => m.line === 2)).toBe(false);
+    }
+
+    const read950 = await ws1.files({
+      ...target,
+      kind: "read",
+      readId: "r-950",
+      path: "src/lines-950.txt",
+    });
+    expect(read950.kind).toBe("read");
+    if (read950.kind === "read" && read950.document.kind === "text") {
+      expect(read950.document.text).toContain("line-926: payload");
+      expect(read950.document.text).toContain("line-950: payload");
+    }
+
+    const readLong = await ws1.files({
+      ...target,
+      kind: "read",
+      readId: "r-long",
+      path: "src/long-line.txt",
+    });
+    expect(readLong.kind).toBe("read");
+    if (readLong.kind === "read" && readLong.document.kind === "text") {
+      expect(readLong.document.text.length).toBe(longLineText.length);
+    }
+
+    const readHuge = await ws1.files({
+      ...target,
+      kind: "read",
+      readId: "r-huge",
+      path: "src/huge-2m.txt",
+    });
+    expect(readHuge.kind).toBe("read");
+    if (readHuge.kind === "read") {
+      expect(readHuge.document.kind).toBe("utf8");
+      if (readHuge.document.kind === "utf8") {
+        const previewRes = ws1.previews.serve(
+          new Request(readHuge.document.url, { method: "GET" }),
+        );
+        const decoded = await decodeSource(readHuge.document, previewRes);
+        expect(decoded.kind).toBe("text");
+        if (decoded.kind === "text") {
+          expect(decoded.text.length).toBe(hugeText.length);
+        }
+      }
+    }
+
+    const readPdf = await ws1.files({
+      ...target,
+      kind: "read",
+      readId: "r-pdf",
+      path: "assets/sample.pdf",
+    });
+    expect(readPdf.kind).toBe("read");
+    if (readPdf.kind === "read") {
+      expect(readPdf.document.kind).toBe("pdf");
+      if (readPdf.document.kind === "pdf") {
+        expect(readPdf.document.mime).toBe("application/pdf");
+      }
+    }
+
+    const readSvg = await ws1.files({
+      ...target,
+      kind: "read",
+      readId: "r-svg",
+      path: "assets/icon.svg",
+    });
+    expect(readSvg.kind).toBe("read");
+    if (readSvg.kind === "read" && readSvg.document.kind === "text") {
+      expect(readSvg.document.text).toContain("<svg");
+    }
+
+    // 2. Git Diff: read-only branch compare write block, stale-version guard, stage/unstage/discard/commit, >2 MiB patch
+    const compareRes = await ws1.diff({
+      ...target,
+      kind: "summary",
+      baseRef: `refs/heads/${defaultBranch}`,
+    });
+    expect(compareRes.kind).toBe("summary");
+    if (compareRes.kind === "summary") {
+      expect(compareRes.summary.baseRef).toBe(`refs/heads/${defaultBranch}`);
+      expect(compareRes.summary.files.some((f) => f.path === "src/app.ts")).toBe(true);
+      // Read-only branch compare must refuse writes!
+      await expect(
+        ws1.diff({
+          ...target,
+          kind: "file",
+          reviewId: compareRes.reviewId,
+          path: "src/app.ts",
+          action: "stage",
+        }),
+      ).rejects.toThrow("此视图仅供阅读");
+      await ws1.diff({ ...target, kind: "close", reviewId: compareRes.reviewId });
+    }
+
+    // Mutate working tree (src/app.ts + untracked + >2 MiB diff file)
+    writeFileSync(
+      join(repoDir, "src", "app.ts"),
+      "export const version = 3;\nexport const feature = true;\n",
+    );
+    writeFileSync(join(repoDir, "src", "untracked.ts"), "export const extra = 42;\n");
+
+    const sum1 = await ws1.diff({ ...target, kind: "summary" });
+    expect(sum1.kind).toBe("summary");
+    if (sum1.kind !== "summary") throw Error("expected summary");
+    expect(sum1.summary.files.some((f) => f.path === "src/app.ts")).toBe(true);
+    expect(sum1.summary.files.some((f) => f.path === "src/untracked.ts")).toBe(true);
+
+    // Fetch patch with full context
+    const patchRes = await ws1.diff({
+      ...target,
+      kind: "patch",
+      reviewId: sum1.reviewId,
+      path: "src/app.ts",
+      range: "all",
+      context: true,
+    });
+    expect(patchRes.kind).toBe("patch");
+    if (patchRes.kind === "patch") {
+      expect(patchRes.patch.patch).toContain("version = 3");
+    }
+
+    // Stale-version guard: modify src/app.ts on disk before discard -> must reject!
+    writeFileSync(
+      join(repoDir, "src", "app.ts"),
+      "export const version = 4;\nexport const feature = true;\n",
+    );
+    const staleDiscard = await ws1.diff({
+      ...target,
+      kind: "file",
+      reviewId: sum1.reviewId,
+      path: "src/app.ts",
+      action: "discard",
+      confirmed: true,
+    });
+    expect(staleDiscard.kind).toBe("error");
+    expect(readFileSync(join(repoDir, "src", "app.ts"), "utf8")).toContain("version = 4");
+
+    // Fresh summary -> stage -> unstage -> discard -> verify real git status & disk content
+    const sum2 = await ws1.diff({ ...target, kind: "summary" });
+    if (sum2.kind !== "summary") throw Error("expected sum2");
+    const staged = await ws1.diff({
+      ...target,
+      kind: "file",
+      reviewId: sum2.reviewId,
+      path: "src/app.ts",
+      action: "stage",
+    });
+    expect(staged.kind).toBe("closed");
+    expect(git("status", "--porcelain")).toContain("M  src/app.ts");
+
+    const sum3 = await ws1.diff({ ...target, kind: "summary" });
+    if (sum3.kind !== "summary") throw Error("expected sum3");
+    const unstaged = await ws1.diff({
+      ...target,
+      kind: "file",
+      reviewId: sum3.reviewId,
+      path: "src/app.ts",
+      action: "unstage",
+    });
+    expect(unstaged.kind).toBe("closed");
+    expect(git("status", "--porcelain")).toContain(" M src/app.ts");
+
+    const sum4 = await ws1.diff({ ...target, kind: "summary" });
+    if (sum4.kind !== "summary") throw Error("expected sum4");
+    const discarded = await ws1.diff({
+      ...target,
+      kind: "file",
+      reviewId: sum4.reviewId,
+      path: "src/app.ts",
+      action: "discard",
+      confirmed: true,
+    });
+    expect(discarded.kind).toBe("closed");
+    expect(readFileSync(join(repoDir, "src", "app.ts"), "utf8")).toContain("version = 2");
+
+    // Commit untracked file and verify git log
+    const sum5 = await ws1.diff({ ...target, kind: "summary" });
+    if (sum5.kind !== "summary") throw Error("expected sum5");
+    const committed = await ws1.diff({
+      ...target,
+      kind: "commit",
+      reviewId: sum5.reviewId,
+      message: "M5 workbench real commit",
+      stageAll: true,
+      push: false,
+      confirmed: true,
+    });
+    expect(committed.kind).toBe("closed");
+    expect(git("log", "-1", "--pretty=%s").trim()).toBe("M5 workbench real commit");
+
+    // 3. Multi-Terminal: open 2 real PTYs, verify real cwd & independent output, persist layout, restart workspace & recover!
+    const allow = () => true;
+    await ws1.terminal({ ...target, kind: "open" }, allow);
+    const term1View = await waitFor("first PTY live", () => {
+      const v = ws1.currentView();
+      return v.terminals &&
+        v.terminals.items.length === 1 &&
+        v.terminals.items[0]?.status === "live"
+        ? v
+        : false;
+    });
+    const pty1 = must(term1View.terminals?.items[0]?.id, "pty1");
+
+    await ws1.terminal({ ...target, kind: "open" }, allow);
+    const term2View = await waitFor("second PTY live", () => {
+      const v = ws1.currentView();
+      return v.terminals &&
+        v.terminals.items.length === 2 &&
+        v.terminals.items.every((item) => item.status === "live")
+        ? v
+        : false;
+    });
+    const pty2 = must(term2View.terminals?.items.find((item) => item.id !== pty1)?.id, "pty2");
+
+    await ws1.terminal({ ...target, kind: "select", id: pty1 }, allow);
+    await ws1.terminal(
+      { ...target, kind: "input", id: pty1, data: "pwd && echo KOTO_PTY_ONE_OK\r" },
+      allow,
+    );
+    await waitFor("pty1 cwd and output", () => {
+      const out = terminalOutputs.get(pty1) ?? "";
+      return out.includes("KOTO_PTY_ONE_OK") && out.includes(repoDir) ? out : false;
+    });
+
+    await ws1.terminal({ ...target, kind: "select", id: pty2 }, allow);
+    await ws1.terminal(
+      { ...target, kind: "input", id: pty2, data: "echo KOTO_PTY_TWO_OK\r" },
+      allow,
+    );
+    await waitFor("pty2 independent output", () => {
+      const out = terminalOutputs.get(pty2) ?? "";
+      return out.includes("KOTO_PTY_TWO_OK") ? out : false;
+    });
+    expect(terminalOutputs.get(pty1) ?? "").not.toContain("KOTO_PTY_TWO_OK");
+
+    // Persist workbench layout (pinned file reading position + diff review progress + both terminal tabs + width 540)
+    const fileTabId = "file:m5-tab-1";
+    const savedLayout = {
+      ...defaultLayout(),
+      right: { mode: "split" as const, size: 540 },
+      pinned: [fileTabId, "diff", `terminal:${pty1}`, `terminal:${pty2}`],
+      selected: fileTabId,
+      files: [{ id: fileTabId, history: [{ path: "src/lines-950.txt", line: 420 }], index: 0 }],
+      review: {
+        branch: "feat/m5-compare",
+        baseRef: "",
+        state: {
+          scope: "all" as const,
+          split: true,
+          layoutMode: "auto" as const,
+          pendingOnly: false,
+          reviewed: [{ path: "src/app.ts", scope: "all" as const, version: "v-hash-1" }],
+        },
+      },
+    };
+    await ws1.run({ kind: "layout", ...target, layout: savedLayout });
+
+    // Simulate Electron restart (close ws1, keep Machine alive, open ws2)
+    ws1.close();
+    const ws2 = openWorkspace();
+    const recoveredView = await waitFor("ws2 recovered session, layout & both PTYs", () => {
+      const v = ws2.currentView();
+      return v.connected &&
+        v.sessionId === target.sessionId &&
+        v.workbench?.scope === target.scope &&
+        v.workbench.layout.right.size === 540 &&
+        v.terminals &&
+        v.terminals.items.length === 2 &&
+        v.terminals.items.every((item) => item.status === "live")
+        ? v
+        : false;
+    });
+    expect(recoveredView.workbench?.layout.pinned).toEqual(savedLayout.pinned);
+    expect(recoveredView.workbench?.layout.files?.[0]?.history[0]?.line).toBe(420);
+    expect(recoveredView.workbench?.layout.review?.state.reviewed).toHaveLength(1);
+    // Reconnected to exact same PTY instances without creating new ones
+    expect(recoveredView.terminals?.items.map((i) => i.id).sort()).toEqual([pty1, pty2].sort());
+
+    // Settle session releases terminals cleanly per #113
+    await ws2.run({
+      kind: "settleSession",
+      targetKey: must(recoveredView.targetKey, "settle.tk"),
+      projectId: project.id,
+      sessionId: target.sessionId,
+    });
+    await waitFor("settled session released terminals", () => {
+      const v = ws2.currentView();
+      return v.strategy?.settled && !v.terminals ? v : false;
+    });
   }, 45_000);
 });

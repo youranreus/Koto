@@ -522,12 +522,15 @@ export function CodeBlockView({
           <button
             type="button"
             className="codePillPreviewBtn"
-            onClick={() =>
+            onClick={() => {
+              const titleMatch = /<title>([^<]+)<\/title>/i.exec(copySource)?.[1]?.trim();
               callbacks.onOpenHtml?.({
-                title: "潮汐预报",
+                title: callbacks.onCopyRecord
+                  ? "潮汐预报"
+                  : fileHeader || titleMatch || "HTML 预览",
                 html: copySource,
-              })
-            }
+              });
+            }}
           >
             <Icon name="layout-template" size="xs" />
             <span>预览 HTML</span>

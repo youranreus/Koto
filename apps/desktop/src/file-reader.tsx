@@ -47,6 +47,9 @@ export type FileReaderProps = {
   findOpen?: boolean | undefined;
   onFindOpenChange?: (open: boolean) => void;
   embedded?: boolean | undefined;
+  showLineNumbers?: boolean | undefined;
+  wordWrap?: boolean | undefined;
+  jumpRequest?: { line: number; token: number } | undefined;
   previewTop?: number | undefined;
   previewOffset?: number | undefined;
   onPreview?: (top: number | undefined, offset?: number) => void;
@@ -87,6 +90,9 @@ function Source({
   findOpen: controlledFindOpen,
   onFindOpenChange,
   embedded = false,
+  showLineNumbers = true,
+  wordWrap = false,
+  jumpRequest,
   previewTop,
   previewOffset,
   onPreview,
@@ -98,7 +104,7 @@ function Source({
   const reader = useRef<ReturnType<typeof createSourceView> | null>(null);
   const [selected, setSelected] = useState(false);
   const [position, setPosition] = useState(String(line));
-  const initial = useRef({ line, lineByteOffset });
+  const initial = useRef({ line, lineByteOffset, showLineNumbers, wordWrap });
   const search = useRef<HTMLInputElement>(null);
   const [missing, setMissing] = useState(false);
   const [localMode, setLocalMode] = useState<FileViewMode>(() =>
@@ -193,7 +199,10 @@ function Source({
 
   useLayoutEffect(() => {
     if (!host.current) return;
-    const source = createSourceView(host.current, path, text, setSelected);
+    const source = createSourceView(host.current, path, text, setSelected, {
+      showLineNumbers: initial.current.showLineNumbers,
+      wordWrap: initial.current.wordWrap,
+    });
     reader.current = source;
     const { view } = source;
     setCount(view.state.doc.lines);
@@ -230,6 +239,26 @@ function Source({
       view.destroy();
     };
   }, [path, text]);
+
+  useEffect(() => {
+    reader.current?.setLineNumbers(showLineNumbers);
+  }, [showLineNumbers]);
+
+  useEffect(() => {
+    reader.current?.setWordWrap(wordWrap);
+  }, [wordWrap]);
+
+  const applyJump = useEffectEvent((targetLine: number) => {
+    if (!reader.current) return;
+    if (preview) setMode("source");
+    jump(reader.current.view, targetLine);
+    setPosition(String(targetLine));
+  });
+
+  useEffect(() => {
+    if (!jumpRequest) return;
+    applyJump(jumpRequest.line);
+  }, [jumpRequest]);
 
   const showFindBar = !embedded ? !preview : findOpen && !preview;
   const showStandaloneTools = !embedded;

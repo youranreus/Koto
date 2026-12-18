@@ -36,6 +36,8 @@ import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
+import { type FileLocation, fileLocation } from "../file-access.ts";
+import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
 import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
 import { runtimeNames } from "../session-actions.ts";
@@ -43,6 +45,8 @@ import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-opt
 import type { SessionItem } from "../session-search.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
 import { SystemSettings } from "../system-settings.tsx";
+import type { DesktopCommand } from "../system-types.ts";
+import { type TerminalCommands, TerminalProvider } from "../terminal-dock.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
 import {
   allowedRuntimeModes,
@@ -55,10 +59,32 @@ import {
   workspaceChoiceFromDraft,
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
+import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
 import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
+import {
+  closeLiveBatchTabs,
+  closeLiveTab,
+  createEmptyTransient,
+  type LiveWorkbenchTransient,
+  openBlankFiles,
+  openDiffReview,
+  openFileLocation,
+  openHtmlPreviewTab,
+  pinLiveTab,
+  reorderLiveTabs,
+  selectLiveTab,
+  setWorkbenchMaximized,
+  setWorkbenchOpen,
+  setWorkbenchWidth,
+  syncTerminalsIntoLayout,
+  terminalTabId,
+  togglePinLiveTab,
+  updateFileTabLocation,
+  type WorkbenchTransition,
+} from "./workbench-controller.ts";
 
 type Run = (...actions: Intent[]) => Promise<boolean>;
 
@@ -575,6 +601,29 @@ export interface ConnectedDesktop {
   activeScope?: string | undefined;
   onSystem?: DesktopBridge["onSystem"];
   onOpenSearch?: (() => void) | undefined;
+  onRefresh?: (() => void) | undefined;
+  onModalChange?: ((open: boolean) => void) | undefined;
+  workbench?: {
+    available: boolean;
+    open: boolean;
+    maximized: boolean;
+    width: number;
+    toggleOpen: () => void;
+    close: () => void;
+    resize: (width: number) => void;
+    openFiles: () => void;
+    openFile: (location: { path: string; line?: number }) => void;
+    openDiff: () => void;
+    openTerminal: () => void;
+    openHtml: (payload: { title: string; html: string }) => void;
+    render: (ctx: {
+      panelWidth: number;
+      overlay: boolean;
+      theme: "light" | "dark";
+      onNotify: (msg: string) => void;
+      onQuoteToDraft: (ref: string, snippet?: string) => void;
+    }) => ReactNode;
+  };
   projects: Project[];
   sessions: Session[];
   current: Session;
@@ -1907,6 +1956,260 @@ function ConnectedWindow({
     });
   };
 
+  // --- Live Coding Workbench (M5 / #141): per-scope layout persistence, files, diff, multi-terminal ---
+  const [designModalOpen, setDesignModalOpen] = useState(false);
+  const workbenchScope = view.workbench?.scope;
+  const workbenchTarget = useMemo(
+    () =>
+      view.targetKey && sessionId && workbenchScope
+        ? { targetKey: view.targetKey, sessionId, scope: workbenchScope }
+        : undefined,
+    [view.targetKey, sessionId, workbenchScope],
+  );
+  const [layoutOverride, setLayoutOverride] = useState<{
+    scope: string;
+    layout: WorkspaceLayout;
+  } | null>(null);
+  const [transientByScope, setTransientByScope] = useState<Record<string, LiveWorkbenchTransient>>(
+    {},
+  );
+  const layoutTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingLayoutRef = useRef<{
+    targetKey: string;
+    scope: string;
+    layout: WorkspaceLayout;
+  } | null>(null);
+  const prevTerminalIdsRef = useRef<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
+
+  const flushPendingLayout = useCallback(() => {
+    if (layoutTimerRef.current !== undefined) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = undefined;
+    }
+    const pending = pendingLayoutRef.current;
+    pendingLayoutRef.current = null;
+    if (!pending) return;
+    void bridge
+      .local({
+        kind: "layout",
+        targetKey: pending.targetKey,
+        scope: pending.scope,
+        layout: pending.layout,
+      })
+      .catch(() => {});
+  }, [bridge]);
+
+  useEffect(() => {
+    return () => flushPendingLayout();
+  }, [flushPendingLayout]);
+
+  // Clear local optimistic override when scope changes (flushing prior scope layout first)
+  useEffect(() => {
+    flushPendingLayout();
+    setLayoutOverride((prev) => (prev && prev.scope === workbenchScope ? prev : null));
+  }, [workbenchScope, flushPendingLayout]);
+
+  // Drop optimistic override once authoritative view.workbench.layout updates for same scope
+  useEffect(() => {
+    if (!workbenchScope || !view.workbench?.layout) return;
+    setLayoutOverride((prev) => (prev && prev.scope === workbenchScope ? null : prev));
+  }, [workbenchScope, view.workbench?.layout]);
+
+  const rawLayout: WorkspaceLayout =
+    workbenchScope && layoutOverride?.scope === workbenchScope
+      ? layoutOverride.layout
+      : (view.workbench?.layout ?? defaultLayout());
+  const effectiveLayout = useMemo(
+    () => syncTerminalsIntoLayout(rawLayout, view.terminals),
+    [rawLayout, view.terminals],
+  );
+  const currentTransient: LiveWorkbenchTransient = workbenchScope
+    ? (transientByScope[workbenchScope] ?? createEmptyTransient())
+    : createEmptyTransient();
+
+  const persistLayout = useCallback(
+    (next: WorkspaceLayout, throttle = false) => {
+      if (!workbenchTarget) return;
+      setLayoutOverride({ scope: workbenchTarget.scope, layout: next });
+      if (throttle) {
+        pendingLayoutRef.current = {
+          targetKey: workbenchTarget.targetKey,
+          scope: workbenchTarget.scope,
+          layout: next,
+        };
+        if (layoutTimerRef.current === undefined) {
+          layoutTimerRef.current = setTimeout(flushPendingLayout, 150);
+        }
+        return;
+      }
+      pendingLayoutRef.current = null;
+      if (layoutTimerRef.current !== undefined) {
+        clearTimeout(layoutTimerRef.current);
+        layoutTimerRef.current = undefined;
+      }
+      void bridge
+        .local({
+          kind: "layout",
+          targetKey: workbenchTarget.targetKey,
+          scope: workbenchTarget.scope,
+          layout: next,
+        })
+        .catch(() => {});
+    },
+    [workbenchTarget, bridge, flushPendingLayout],
+  );
+
+  const updateCurrentTransient = useCallback(
+    (updater: (prev: LiveWorkbenchTransient) => LiveWorkbenchTransient) => {
+      if (!workbenchScope) return;
+      setTransientByScope((prev) => ({
+        ...prev,
+        [workbenchScope]: updater(prev[workbenchScope] ?? createEmptyTransient()),
+      }));
+    },
+    [workbenchScope],
+  );
+
+  const applyTransition = useCallback(
+    (transition: WorkbenchTransition, throttle = false) => {
+      if (!workbenchScope) return;
+      if (transition.layoutChanged) persistLayout(transition.layout, throttle);
+      setTransientByScope((prev) => ({ ...prev, [workbenchScope]: transition.transient }));
+      if (transition.closeTerminalId && workbenchTarget && bridge.terminal) {
+        void bridge
+          .terminal({ ...workbenchTarget, kind: "close", id: transition.closeTerminalId })
+          .catch(() => {});
+      }
+      if (transition.selectTerminalId && workbenchTarget && bridge.terminal) {
+        void bridge
+          .terminal({ ...workbenchTarget, kind: "select", id: transition.selectTerminalId })
+          .catch(() => {});
+      }
+    },
+    [workbenchScope, workbenchTarget, bridge, persistLayout],
+  );
+
+  // Auto-open workbench and focus a brand-new PTY tab when created in the current session
+  useEffect(() => {
+    if (!workbenchScope) return;
+    const ids = (view.terminals?.items ?? []).map((item) => item.id);
+    const prev = prevTerminalIdsRef.current;
+    prevTerminalIdsRef.current = { scope: workbenchScope, ids };
+    if (prev.scope !== workbenchScope) return;
+    const added = ids.find((id) => !prev.ids.includes(id));
+    if (!added) return;
+    const nextId = terminalTabId(added);
+    const opened = setWorkbenchOpen(syncTerminalsIntoLayout(effectiveLayout, view.terminals), true);
+    const pinned = opened.pinned.includes(nextId) ? opened.pinned : [...opened.pinned, nextId];
+    persistLayout({ ...opened, pinned, selected: nextId }, false);
+    updateCurrentTransient((t) => ({ ...t, ephemeralSelectedId: null }));
+  }, [workbenchScope, view.terminals, effectiveLayout, persistLayout, updateCurrentTransient]);
+
+  const openLiveFile = useCallback(
+    (loc: FileLocation, opts?: { pin?: boolean }) => {
+      if (!workbenchTarget) return;
+      applyTransition(openFileLocation(effectiveLayout, currentTransient, loc, opts));
+    },
+    [workbenchTarget, effectiveLayout, currentTransient, applyTransition],
+  );
+
+  const openLiveBlankFiles = useCallback(() => {
+    if (!workbenchTarget) return;
+    applyTransition(openBlankFiles(effectiveLayout, currentTransient));
+  }, [workbenchTarget, effectiveLayout, currentTransient, applyTransition]);
+
+  const openLiveDiff = useCallback(() => {
+    if (!workbenchTarget) return;
+    applyTransition(openDiffReview(effectiveLayout, currentTransient));
+  }, [workbenchTarget, effectiveLayout, currentTransient, applyTransition]);
+
+  const openLiveHtml = useCallback(
+    (payload: { title: string; html: string }) => {
+      if (!workbenchTarget) return;
+      applyTransition(openHtmlPreviewTab(effectiveLayout, currentTransient, payload));
+    },
+    [workbenchTarget, effectiveLayout, currentTransient, applyTransition],
+  );
+
+  const openLiveTerminal = useCallback(
+    (fromMenuOrShortcut = false) => {
+      if (!workbenchTarget || !bridge.terminal || !view.terminals || !view.connected) return;
+      const items = view.terminals.items;
+      if (fromMenuOrShortcut && items.length > 0) {
+        const targetTermId =
+          items.find((item) => item.id === view.terminals?.activeId)?.id ?? items[0]!.id;
+        const tabId = terminalTabId(targetTermId);
+        const opened = setWorkbenchOpen(effectiveLayout, true);
+        const pinned = opened.pinned.includes(tabId) ? opened.pinned : [...opened.pinned, tabId];
+        persistLayout({ ...opened, pinned, selected: tabId }, false);
+        updateCurrentTransient((t) => ({ ...t, ephemeralSelectedId: null }));
+        if (view.terminals.collapsed) {
+          void bridge.terminal({ ...workbenchTarget, kind: "toggle" }).catch(() => {});
+        }
+        return;
+      }
+      // If triggered by menu/shortcut when no terminals exist, `toggle` uses receiveTerminalMenu
+      // in Electron preload; direct button clicks use `open` with `data-terminal-action`.
+      const actionKind = fromMenuOrShortcut ? "toggle" : "open";
+      void bridge.terminal({ ...workbenchTarget, kind: actionKind }).catch(() => {
+        pushToast({
+          message: "终端操作失败，请检查设备连接、工作目录和终端权限。",
+          tone: "danger",
+        });
+      });
+    },
+    [
+      workbenchTarget,
+      bridge,
+      view.terminals,
+      view.connected,
+      effectiveLayout,
+      persistLayout,
+      updateCurrentTransient,
+      pushToast,
+    ],
+  );
+
+  const terminalCommands = useMemo<TerminalCommands>(
+    () => ({
+      report: (message: string) => pushToast({ message }),
+      openPage: (id: string, loc?: FileLocation, pin = false) => {
+        if (id === "files" && loc) openLiveFile(loc, { pin });
+        else if (id === "files") openLiveBlankFiles();
+        else if (id === "diff") openLiveDiff();
+      },
+    }),
+    [pushToast, openLiveFile, openLiveBlankFiles, openLiveDiff],
+  );
+
+  // Sync native macOS application menu accelerators (⇧⌘E files, ⇧⌘D diff, ⌘J terminal, ⌘R refresh, etc.)
+  const anyModalOpen = designModalOpen || Boolean(removingWorktree || handoffModal);
+  useEffect(() => {
+    if (!bridge.system) return;
+    const enabled: DesktopCommand[] = [];
+    if (!busy && !anyModalOpen) {
+      enabled.push("settings");
+      if (view.connected) {
+        enabled.push("refresh");
+        if (view.targetKey) {
+          enabled.push("newSession", "search");
+        }
+      }
+      if (workbenchTarget) {
+        enabled.push("info", "files", "diff");
+        if (view.terminals && view.connected) enabled.push("terminal");
+      }
+    }
+    void bridge
+      .system({
+        kind: "menu",
+        activeSession: Boolean(workbenchTarget),
+        modal: anyModalOpen,
+        enabled,
+      })
+      .catch(() => {});
+  }, [bridge, busy, anyModalOpen, view.connected, view.targetKey, view.terminals, workbenchTarget]);
+
   const downstreamHandoffs = useMemo(() => {
     if (!sessionId) return [];
     return (view.directory?.items ?? [])
@@ -2185,7 +2488,25 @@ function ConnectedWindow({
   );
 
   return (
-    <>
+    <TerminalProvider
+      view={view}
+      bridge={bridge}
+      commands={terminalCommands}
+      appendReference={(text) => handleQuoteReference(text)}
+      unmaximizeWorkbench={() => {
+        if (effectiveLayout.right.mode === "maximized") {
+          persistLayout(setWorkbenchMaximized(effectiveLayout, false));
+        }
+      }}
+      openRightTerminal={(id) => {
+        if (!workbenchTarget) return;
+        const tabId = terminalTabId(id);
+        const opened = setWorkbenchOpen(effectiveLayout, true);
+        const pinned = opened.pinned.includes(tabId) ? opened.pinned : [...opened.pinned, tabId];
+        persistLayout({ ...opened, pinned, selected: tabId }, false);
+        updateCurrentTransient((t) => ({ ...t, ephemeralSelectedId: null }));
+      }}
+    >
       <DesignDesktop
         connected={{
           targetKey: view.targetKey,
@@ -2195,6 +2516,103 @@ function ConnectedWindow({
           searchItems: view.directory?.items ?? [],
           activeScope: JSON.stringify([location.machineId, projectId, sessionId ?? "new"]),
           onSystem: bridge.onSystem,
+          onModalChange: setDesignModalOpen,
+          onRefresh: () => {
+            if (view.connected && !busy) {
+              void run({ kind: "refreshWorkspace" });
+            }
+          },
+          workbench: {
+            available: Boolean(workbenchTarget),
+            open: effectiveLayout.right.mode !== "collapsed",
+            maximized: effectiveLayout.right.mode === "maximized",
+            width: effectiveLayout.right.size,
+            toggleOpen: () => {
+              if (!workbenchTarget) return;
+              const isOpen = effectiveLayout.right.mode !== "collapsed";
+              persistLayout(
+                isOpen
+                  ? setWorkbenchOpen(effectiveLayout, false)
+                  : setWorkbenchOpen(effectiveLayout, true),
+              );
+            },
+            close: () => {
+              if (!workbenchTarget) return;
+              persistLayout(setWorkbenchOpen(effectiveLayout, false));
+            },
+            resize: (nextWidth) => {
+              if (!workbenchTarget) return;
+              persistLayout(setWorkbenchWidth(effectiveLayout, nextWidth), true);
+            },
+            openFiles: openLiveBlankFiles,
+            openFile: ({ path: rawPath, line }) => {
+              const targetHref = line ? `${rawPath}:${line}` : rawPath;
+              const parsed = fileLocation(targetHref, path);
+              if (parsed) {
+                openLiveFile(parsed, { pin: false });
+              } else {
+                void openLink(targetHref).then((msg) => pushToast({ message: msg }));
+              }
+            },
+            openDiff: openLiveDiff,
+            openTerminal: () => openLiveTerminal(true),
+            openHtml: openLiveHtml,
+            render: ({ panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
+              workbenchTarget ? (
+                <LiveWorkbenchPanel
+                  key={workbenchTarget.scope}
+                  bridge={bridge}
+                  view={view}
+                  target={workbenchTarget}
+                  directory={path}
+                  editor={view.editor ?? "system"}
+                  layout={effectiveLayout}
+                  transient={currentTransient}
+                  panelWidth={panelWidth}
+                  overlay={overlay}
+                  theme={theme}
+                  terminalCommands={terminalCommands}
+                  onChangeLayout={persistLayout}
+                  onChangeTransient={updateCurrentTransient}
+                  onOpenBlankFiles={openLiveBlankFiles}
+                  onOpenFile={(loc, opts) => openLiveFile(loc, opts)}
+                  onUpdateFileTab={(tab: FileTab, throttle) =>
+                    applyTransition(
+                      updateFileTabLocation(effectiveLayout, currentTransient, tab),
+                      throttle,
+                    )
+                  }
+                  onOpenDiff={openLiveDiff}
+                  onOpenHtmlPreview={openLiveHtml}
+                  onOpenTerminal={() => openLiveTerminal(false)}
+                  onSelectTab={(tabId) =>
+                    applyTransition(selectLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onPinTab={(tabId) =>
+                    applyTransition(pinLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onTogglePinTab={(tabId) =>
+                    applyTransition(togglePinLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onReorderTabs={(fromId, toId) =>
+                    applyTransition(
+                      reorderLiveTabs(effectiveLayout, currentTransient, fromId, toId),
+                    )
+                  }
+                  onCloseTab={(tabId) =>
+                    applyTransition(closeLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onCloseBatchTabs={(mode, pivotId) =>
+                    applyTransition(
+                      closeLiveBatchTabs(effectiveLayout, currentTransient, mode, pivotId),
+                    )
+                  }
+                  onCloseWorkbench={() => persistLayout(setWorkbenchOpen(effectiveLayout, false))}
+                  onQuoteToDraft={onQuoteToDraft}
+                  onNotify={onNotify}
+                />
+              ) : null,
+          },
           onOpenSearch: () => {
             if (view.connected && !busy) {
               void run({ kind: "loadSessions" });
@@ -2754,6 +3172,6 @@ function ConnectedWindow({
           }}
         />
       )}
-    </>
+    </TerminalProvider>
   );
 }

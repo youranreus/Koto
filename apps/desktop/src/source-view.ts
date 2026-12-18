@@ -1,5 +1,5 @@
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, type Extension, type SelectionRange } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, type SelectionRange } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
@@ -92,12 +92,34 @@ export function createSourceView(
   path: string,
   text: string,
   select: (selected: boolean) => void,
+  options?: { showLineNumbers?: boolean; wordWrap?: boolean },
 ) {
   const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   const offsets = [0];
   for (const entry of text.matchAll(/\r\n?|\n/g)) offsets.push(entry.index + entry[0].length);
   const selection = (state: EditorState) => sourceRange(state, text, offsets, state.selection.main);
   let anchorLine: number | null = null;
+  const gutterCompartment = new Compartment();
+  const wrapCompartment = new Compartment();
+  const gutterExt = lineNumbers({
+    domEventHandlers: {
+      mousedown(reader, line, event) {
+        if (!(event instanceof MouseEvent) || event.button !== 0) return false;
+        event.preventDefault();
+        const clicked = reader.state.doc.lineAt(line.from);
+        if (event.shiftKey && anchorLine !== null) {
+          const start = reader.state.doc.line(Math.min(anchorLine, clicked.number));
+          const end = reader.state.doc.line(Math.max(anchorLine, clicked.number));
+          reader.dispatch({ selection: { anchor: start.from, head: end.to } });
+        } else {
+          anchorLine = clicked.number;
+          reader.dispatch({ selection: { anchor: clicked.from, head: clicked.to } });
+        }
+        reader.focus();
+        return true;
+      },
+    },
+  });
   const view = new EditorView({
     root,
     parent: root,
@@ -110,25 +132,8 @@ export function createSourceView(
         tabindex: "0",
         "aria-readonly": "true",
       }),
-      lineNumbers({
-        domEventHandlers: {
-          mousedown(reader, line, event) {
-            if (!(event instanceof MouseEvent) || event.button !== 0) return false;
-            event.preventDefault();
-            const clicked = reader.state.doc.lineAt(line.from);
-            if (event.shiftKey && anchorLine !== null) {
-              const start = reader.state.doc.line(Math.min(anchorLine, clicked.number));
-              const end = reader.state.doc.line(Math.max(anchorLine, clicked.number));
-              reader.dispatch({ selection: { anchor: start.from, head: end.to } });
-            } else {
-              anchorLine = clicked.number;
-              reader.dispatch({ selection: { anchor: clicked.from, head: clicked.to } });
-            }
-            reader.focus();
-            return true;
-          },
-        },
-      }),
+      gutterCompartment.of(options?.showLineNumbers === false ? [] : gutterExt),
+      wrapCompartment.of(options?.wordWrap ? EditorView.lineWrapping : []),
       appearance,
       syntaxHighlighting(syntax),
       EditorView.updateListener.of((update) => {
@@ -149,5 +154,13 @@ export function createSourceView(
     normalized: text.includes("\r") ? view.state.doc.toString() : text,
     selection: () => selection(view.state),
     language: language(path),
+    setLineNumbers(show: boolean) {
+      view.dispatch({ effects: gutterCompartment.reconfigure(show ? gutterExt : []) });
+    },
+    setWordWrap(wrap: boolean) {
+      view.dispatch({
+        effects: wrapCompartment.reconfigure(wrap ? EditorView.lineWrapping : []),
+      });
+    },
   };
 }

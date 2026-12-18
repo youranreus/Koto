@@ -600,16 +600,20 @@ export function Desktop({
   const p = prefs.local ?? prefs.shared;
   const offline = connected?.offline ?? (fault === "离线" || fault === "连接中断");
   const wb = w.workbench;
-  const opened = !!current && wb.open;
+  const liveWb = live ? connected?.workbench : undefined;
+  const opened = live ? Boolean(current && liveWb?.available && liveWb.open) : !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
-  const maximized = opened && !overlay && wb.maximized;
+  const maximized = live
+    ? Boolean(opened && !overlay && liveWb?.maximized)
+    : opened && !overlay && wb.maximized;
+  const wbWidth = live ? (liveWb?.width ?? 480) : wb.width;
   const panel = overlay
     ? width
     : maximized
       ? Math.max(340, width - nav)
-      : Math.min(wb.width, width - nav - 360);
+      : Math.min(wbWidth, width - nav - 360);
 
   // Persist drafts, manual fold overrides, and per-session workbench state to localStorage across reloads
   useEffect(() => {
@@ -1702,12 +1706,41 @@ export function Desktop({
           show("搜索会话");
           return;
         }
+        if (modal || zoomPayload || assistantHtml) return;
+        if (e.key === "Escape" && opened) {
+          const activeEl = document.activeElement;
+          const inTerminal =
+            activeEl instanceof Element &&
+            Boolean(activeEl.closest("[data-terminal-viewport], .xterm"));
+          if (!inTerminal) {
+            e.preventDefault();
+            connected.workbench?.close();
+            requestAnimationFrame(focusComposer);
+          }
+          return;
+        }
+        if (!e.metaKey && !e.ctrlKey) return;
+        if (current && connected.workbench?.available && e.shiftKey && e.code === "KeyE") {
+          e.preventDefault();
+          connected.workbench.openFiles();
+          return;
+        }
         if (
-          !modal &&
-          !connected.busy &&
-          (e.metaKey || e.ctrlKey) &&
-          e.code === `Key${prefs.shortcut.slice(-1)}`
+          current &&
+          connected.workbench?.available &&
+          e.shiftKey &&
+          (e.code === "KeyD" || e.code === "KeyG")
         ) {
+          e.preventDefault();
+          connected.workbench.openDiff();
+          return;
+        }
+        if (current && connected.workbench?.available && !e.shiftKey && e.code === "KeyJ") {
+          e.preventDefault();
+          connected.workbench.openTerminal();
+          return;
+        }
+        if (!connected.busy && e.code === `Key${prefs.shortcut.slice(-1)}`) {
           e.preventDefault();
           create();
         }
@@ -1761,11 +1794,16 @@ export function Desktop({
     const unsubscribe = connected?.onSystem?.((event) => {
       if (event.kind !== "command" || modal || connected.busy) return;
       if (event.command === "newSession") create();
+      if (event.command === "settings") settings();
       if (event.command === "info") show("会话信息");
       if (event.command === "search") {
         connected.onOpenSearch?.();
         show("搜索会话");
       }
+      if (event.command === "files") connected.workbench?.openFiles();
+      if (event.command === "diff") connected.workbench?.openDiff();
+      if (event.command === "terminal") connected.workbench?.openTerminal();
+      if (event.command === "refresh") connected.onRefresh?.();
     });
     window.addEventListener("resize", resize);
     window.addEventListener("keydown", key);
@@ -1782,14 +1820,26 @@ export function Desktop({
     return () => clearTimeout(timer);
   }, [linkToast]);
 
+  useEffect(() => {
+    connected?.onModalChange?.(Boolean(modal || zoomPayload || assistantHtml));
+  }, [connected?.onModalChange, modal, zoomPayload, assistantHtml]);
+
   const richCallbacks: RichContentCallbacks = connected
     ? {
         sessionKind: "coding",
         collapseLongCode: prefs.collapseLongCode,
         onZoom: setZoomPayload,
         onOpenLink: (href) => void connected.openLink(href).then(setLinkToast),
-        onOpenFile: ({ path, line }) =>
-          void connected.openLink(line ? `${path}:${line}` : path).then(setLinkToast),
+        onOpenFile: ({ path, line }) => {
+          if (connected.workbench?.available) {
+            connected.workbench.openFile({ path, ...(line ? { line } : {}) });
+          } else {
+            void connected.openLink(line ? `${path}:${line}` : path).then(setLinkToast);
+          }
+        },
+        onOpenHtml: connected.workbench?.available
+          ? (payload) => connected.workbench?.openHtml(payload)
+          : undefined,
         onQuoteReference: connected.quoteReference
           ? (refStr, snippet) => {
               connected.quoteReference?.(refStr, snippet);
@@ -1941,16 +1991,20 @@ export function Desktop({
                 <Button
                   variant="ghost"
                   shape="circle"
-                  disabled={live}
+                  disabled={live && !liveWb?.available}
                   aria-label="工作台"
                   aria-pressed={opened}
-                  onClick={() =>
-                    updateWorkbench((prev) => ({
-                      ...prev,
-                      open: !prev.open,
-                      maximized: prev.open ? false : prev.maximized,
-                    }))
-                  }
+                  onClick={() => {
+                    if (live) {
+                      liveWb?.toggleOpen();
+                    } else {
+                      updateWorkbench((prev) => ({
+                        ...prev,
+                        open: !prev.open,
+                        maximized: prev.open ? false : prev.maximized,
+                      }));
+                    }
+                  }}
                 >
                   <Icon name="panel-right" />
                 </Button>
@@ -2095,7 +2149,9 @@ export function Desktop({
                               callbacks={richCallbacks}
                               onOpenReview={
                                 live
-                                  ? undefined
+                                  ? liveWb?.available
+                                    ? () => liveWb.openDiff()
+                                    : undefined
                                   : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
                               }
                               onRetry={live ? undefined : retryLatestTurn}
@@ -2242,39 +2298,54 @@ export function Desktop({
               min={340}
               max={Math.max(340, width - nav - 360)}
               value={panel}
-              onResize={(nextWidth) => updateWorkbench((prev) => ({ ...prev, width: nextWidth }))}
-            />
-          )}
-          {!live && current && (
-            <WorkbenchPanel
-              key={active}
-              state={wb}
-              fixtures={getWorkbenchFixtures(
-                current.directory,
-                current.project.device,
-                current.branch,
-              )}
-              panelWidth={panel}
-              overlay={overlay}
-              offline={offline}
-              theme={resolvedTheme}
-              terminalFontSize={p.terminal}
-              terminalFontFamily={
-                p.terminalFont === "SF Mono"
-                  ? '"SF Mono", ui-monospace, monospace'
-                  : p.terminalFont === "Menlo"
-                    ? "Menlo, ui-monospace, monospace"
-                    : "var(--koto-font-mono)"
-              }
-              onChangeState={updateWorkbench}
-              onCloseWorkbench={() => {
-                updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
-                requestAnimationFrame(() => draftRef.current?.focus());
+              onResize={(nextWidth) => {
+                if (live) liveWb?.resize(nextWidth);
+                else updateWorkbench((prev) => ({ ...prev, width: nextWidth }));
               }}
-              onQuoteToDraft={quoteFromWorkbench}
-              onNotify={setLinkToast}
             />
           )}
+          {live
+            ? liveWb?.available &&
+              liveWb.render({
+                panelWidth: panel,
+                overlay,
+                theme: resolvedTheme,
+                onNotify: setLinkToast,
+                onQuoteToDraft: (refStr, snippet) => {
+                  connected?.quoteReference?.(refStr, snippet);
+                  requestAnimationFrame(focusComposer);
+                },
+              })
+            : current && (
+                <WorkbenchPanel
+                  key={active}
+                  state={wb}
+                  fixtures={getWorkbenchFixtures(
+                    current.directory,
+                    current.project.device,
+                    current.branch,
+                  )}
+                  panelWidth={panel}
+                  overlay={overlay}
+                  offline={offline}
+                  theme={resolvedTheme}
+                  terminalFontSize={p.terminal}
+                  terminalFontFamily={
+                    p.terminalFont === "SF Mono"
+                      ? '"SF Mono", ui-monospace, monospace'
+                      : p.terminalFont === "Menlo"
+                        ? "Menlo, ui-monospace, monospace"
+                        : "var(--koto-font-mono)"
+                  }
+                  onChangeState={updateWorkbench}
+                  onCloseWorkbench={() => {
+                    updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
+                    requestAnimationFrame(() => draftRef.current?.focus());
+                  }}
+                  onQuoteToDraft={quoteFromWorkbench}
+                  onNotify={setLinkToast}
+                />
+              )}
         </aside>
       </div>
 
@@ -2307,7 +2378,7 @@ export function Desktop({
           title={assistantHtml.title}
           html={assistantHtml.html}
           sessionName={name}
-          device="林间的 MacBook"
+          device={current?.project.device ?? "本机"}
           theme={resolvedTheme}
           close={() => setAssistantHtml(null)}
         />

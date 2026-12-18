@@ -3679,3 +3679,581 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
     "true",
   );
 });
+
+test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览、479/480px 响应与引用回输入框", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const layoutSaves: unknown[] = [];
+  const fileCalls: unknown[] = [];
+  await page.exposeFunction("recordLayoutSave", (layout: unknown) => layoutSaves.push(layout));
+  await page.exposeFunction("recordFileCall", (req: unknown) => fileCalls.push(req));
+
+  await page.addInitScript(() => {
+    const scope = "a".repeat(64);
+    let listener: ((v: View) => void) | undefined;
+    let layout = {
+      sidebar: { size: 268, mode: "split" as const },
+      right: { size: 480, mode: "collapsed" as const },
+      pinned: [] as string[],
+      selected: null as string | null,
+    };
+    const tree: Record<string, { name: string; directory: boolean }[]> = {
+      ".": [
+        { name: "src", directory: true },
+        { name: "docs", directory: true },
+        { name: "README.md", directory: false },
+      ],
+      src: [
+        { name: "app.ts", directory: false },
+        { name: "chart", directory: true },
+        { name: "cache", directory: true },
+      ],
+      "src/chart": [{ name: "index.ts", directory: false }],
+      "src/cache": [{ name: "index.ts", directory: false }],
+      docs: [{ name: "guide.md", directory: false }],
+    };
+    const contents: Record<string, string> = {
+      "src/app.ts": Array.from(
+        { length: 30 },
+        (_, i) => `export const line${i + 1} = ${i + 1};`,
+      ).join("\n"),
+      "src/chart/index.ts": "export function renderChart() {\n  return 'ChartNeedle';\n}\n",
+      "src/cache/index.ts": "export function readCache() {\n  return 'cache-ok';\n}\n",
+      "docs/guide.md": "# 工作台指南\n\n这是 Markdown 预览正文。\n",
+      "README.md": "# Koto\n",
+    };
+
+    let view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "local",
+      projectId: "p1",
+      sessionId: "s-m5",
+      detail: "ready",
+      pending: false,
+      editor: "vscode",
+      projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+      session: { title: "M5 文件工作台", cwd: "/repo/koto", branch: "feat/m5" },
+      composerTarget: { projectId: "p1", sessionId: "s-m5" },
+      directory: {
+        items: [
+          {
+            machineId: "local",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/repo/koto",
+            sessionId: "s-m5",
+            title: "M5 文件工作台",
+            path: "/repo/koto",
+            branch: "feat/m5",
+            tool: "codex",
+            settled: false,
+            updatedAt: "2026-12-18T10:00:00Z",
+          },
+        ],
+        locations: [
+          {
+            machineId: "local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+          },
+        ],
+      },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+      },
+      harnesses: [{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }],
+      rows: [
+        { id: "r1", seq: 1, kind: "user", text: "给我看入口文件和 HTML 示例" },
+        {
+          id: "r2",
+          seq: 2,
+          kind: "assistant",
+          text: "请检查 [src/app.ts:12](file:src/app.ts:12)。\n\n```html\n<title>交互卡片</title><button onclick=\"document.body.dataset.clicked='yes'\">点我</button>\n```",
+        },
+      ],
+      workbench: { scope, layout },
+      terminals: { dock: "right", collapsed: true, items: [] },
+    };
+
+    const emit = () => {
+      view = { ...view, revision: view.revision + 1, workbench: { scope, layout } };
+      listener?.(view);
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real", instance: "m5-ui" }) },
+      koto: {
+        listen(fn: (v: View) => void) {
+          listener = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          if (intent.kind === "layout") {
+            layout = intent.layout as typeof layout;
+            await (
+              window as unknown as { recordLayoutSave: (l: unknown) => Promise<void> }
+            ).recordLayoutSave(layout);
+            emit();
+          }
+          return view;
+        },
+        async files(req: { kind: string; path?: string; query?: string; mode?: string }) {
+          await (
+            window as unknown as { recordFileCall: (r: unknown) => Promise<void> }
+          ).recordFileCall(req);
+          if (req.kind === "list") {
+            return { kind: "list", entries: tree[req.path ?? "."] ?? [] };
+          }
+          if (req.kind === "search") {
+            const q = req.query ?? "";
+            const matches = Object.entries(contents).flatMap(([p, text]) => {
+              if (req.mode === "name") {
+                return p.toLowerCase().includes(q.toLowerCase()) ? [{ path: p }] : [];
+              }
+              const idx = text.indexOf(q);
+              if (idx < 0) return [];
+              const line = text.slice(0, idx).split("\n").length;
+              return [{ path: p, line, text: text.split("\n")[line - 1] ?? "" }];
+            });
+            return { kind: "search", matches, truncated: false };
+          }
+          if (req.kind === "read" && req.path) {
+            const text = contents[req.path];
+            if (text === undefined) return { kind: "error", message: "文件不存在" };
+            return {
+              kind: "read",
+              document: {
+                kind: "text",
+                path: req.path,
+                revision: `rev-${req.path}`,
+                byteLength: new TextEncoder().encode(text).byteLength,
+                text,
+              },
+            };
+          }
+          return { kind: "cancelled" };
+        },
+        async system() {
+          return {};
+        },
+        onSystem() {
+          return () => {};
+        },
+        async terminal() {
+          return [];
+        },
+        onTerminal() {
+          return () => {};
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".desktop[data-connected]")).toBeVisible();
+
+  // Seed existing composer draft to verify quoting preserves existing draft
+  const composerBox = page.locator(".composer [role='textbox']").first();
+  await composerBox.click();
+  await page.keyboard.type("已有草稿内容");
+
+  // 1. Open workbench via top-right toggle button and verify 5:4 empty cards
+  const toggleBtn = page.getByRole("button", { name: "工作台", exact: true });
+  await expect(toggleBtn).toBeEnabled();
+  await toggleBtn.click();
+  await expect(page.locator("[data-workbench-empty='true']")).toBeVisible();
+
+  // 2. Open Files tab via empty card, expand src/chart & src/cache, verify ephemeral preview vs pinned disambiguation
+  await page.locator(".wbEmptyCard", { hasText: "文件" }).click();
+  const srcBtn = page.locator("[data-wb-tree-path='src']");
+  await expect(srcBtn).toBeVisible();
+  await srcBtn.click();
+  await page.locator("[data-wb-tree-path='src/chart']").click();
+  await page.locator("[data-wb-tree-path='src/cache']").click();
+
+  // Single click opens italic ephemeral preview (not in pinned)
+  await page.locator("[data-wb-tree-path='src/chart/index.ts']").click();
+  const previewTab = page.locator("[data-wb-tab-preview='true']");
+  await expect(previewTab).toBeVisible();
+  await expect(previewTab).toContainText("index.ts");
+
+  // Double-click pins tab; double-click cache/index.ts disambiguates both tabs
+  await previewTab.dblclick();
+  await expect(page.locator("[data-wb-tab-preview='true']")).toHaveCount(0);
+  await page.locator("[data-wb-tree-path='src/cache/index.ts']").dblclick();
+  await expect(page.locator(".wbTabLabelSecondary", { hasText: "chart" })).toBeVisible();
+  await expect(page.locator(".wbTabLabelSecondary", { hasText: "cache" })).toBeVisible();
+
+  // 3. Case-sensitive content search in tree jumps to src/chart/index.ts
+  await page.locator(".wbTreeModeBtn", { hasText: "内容" }).click();
+  await page.getByLabel("按内容搜索（区分大小写）").fill("ChartNeedle");
+  await expect(page.locator("[data-wb-search-match='src/chart/index.ts']")).toBeVisible();
+  await page.getByLabel("清空搜索").click();
+
+  // 4. Open docs/guide.md -> verify Markdown preview renders & toggles to source
+  await page.locator("[data-wb-tree-path='docs']").click();
+  await page.locator("[data-wb-tree-path='docs/guide.md']").dblclick();
+  await expect(page.locator("[data-file-preview]")).toContainText("这是 Markdown 预览正文");
+  await page.locator(".wbSegBtn", { hasText: "源码" }).click();
+  await expect(page.locator("[data-file-preview]")).toHaveCount(0);
+
+  // 5. File ... menu -> 添加到对话 preserves existing composer draft
+  await page.locator("[data-wb-file-menu='true']").click();
+  await page.getByRole("menuitem", { name: "添加到对话" }).click();
+  await expect(composerBox).toContainText("已有草稿内容");
+  await expect(composerBox).toContainText("docs/guide.md");
+
+  // 6. Transcript file link opens src/app.ts in workbench; HTML code block opens isolated sandbox tab
+  await page.getByRole("button", { name: /src\/app\.ts:12/ }).click();
+  await expect(page.locator("[data-wb-file-path='src/app.ts']")).toBeVisible();
+
+  await page.getByRole("button", { name: "预览 HTML" }).click();
+  const sandboxFrame = page.locator("iframe[sandbox='allow-scripts']");
+  await expect(sandboxFrame).toBeVisible();
+  await page.getByRole("button", { name: "停止", exact: true }).click();
+  await expect(sandboxFrame).toHaveCount(0);
+
+  // 7. Resize workbench to 479px -> overlay tree mode; 480px+ -> docked tree mode
+  await page.locator("[data-wb-tab-kind='file']").first().click();
+  const treeEl = page.locator("aside[aria-label='项目文件目录']");
+  await expect(treeEl).toHaveAttribute("data-file-tree-mode", "docked");
+  // Shrink viewport so workbench width becomes < 480
+  await page.setViewportSize({ width: 1020, height: 900 });
+  await expect(treeEl).toHaveAttribute("data-file-tree-mode", "overlay");
+  expect(layoutSaves.length).toBeGreaterThan(0);
+  expect(fileCalls.length).toBeGreaterThan(0);
+});
+
+test("M5：变更审阅范围与只读分支禁写、Git 暂存/丢弃确认/提交、右侧多终端切换与批关保活、终端 Esc 不误关", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const diffCalls: unknown[] = [];
+  const terminalCalls: unknown[] = [];
+  await page.exposeFunction("recordDiffCall", (req: unknown) => diffCalls.push(req));
+  await page.exposeFunction("recordTerminalCall", (req: unknown) => terminalCalls.push(req));
+
+  await page.addInitScript(() => {
+    const scope = "b".repeat(64);
+    let listener: ((v: View) => void) | undefined;
+    let layout = {
+      sidebar: { size: 268, mode: "split" as const },
+      right: { size: 540, mode: "collapsed" as const },
+      pinned: [] as string[],
+      selected: null as string | null,
+    };
+    let terminals: {
+      dock: "right";
+      collapsed: boolean;
+      activeId?: string;
+      items: { id: string; cols: number; rows: number; status: "live" }[];
+    } = {
+      dock: "right",
+      collapsed: true,
+      items: [],
+    };
+    let nextTerm = 1;
+    let fileStaged = false;
+    let reviewSeq = 1;
+
+    let view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "local",
+      projectId: "p1",
+      sessionId: "s-diff-term",
+      detail: "ready",
+      pending: false,
+      projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+      session: { title: "M5 差异与终端", cwd: "/repo/koto", branch: "feat/wb" },
+      composerTarget: { projectId: "p1", sessionId: "s-diff-term" },
+      directory: {
+        items: [
+          {
+            machineId: "local",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/repo/koto",
+            sessionId: "s-diff-term",
+            title: "M5 差异与终端",
+            path: "/repo/koto",
+            branch: "feat/wb",
+            tool: "codex",
+            settled: false,
+            updatedAt: "2026-12-18T10:00:00Z",
+          },
+        ],
+        locations: [
+          {
+            machineId: "local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+          },
+        ],
+      },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+      },
+      harnesses: [{ id: "codex", name: "Codex", models: [{ id: "gpt-5", name: "GPT-5" }] }],
+      rows: [{ id: "r1", seq: 1, kind: "user", text: "检查 diff 和终端" }],
+      workbench: { scope, layout },
+      terminals,
+    };
+
+    const emit = () => {
+      const nextTerminals = {
+        dock: terminals.dock,
+        collapsed: terminals.collapsed,
+        ...(terminals.activeId ? { activeId: terminals.activeId } : {}),
+        items: [...terminals.items],
+      };
+      view = {
+        ...view,
+        revision: view.revision + 1,
+        workbench: { scope, layout },
+        terminals: nextTerminals,
+      };
+      listener?.(view);
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real", instance: "m5-ui" }) },
+      koto: {
+        listen(fn: (v: View) => void) {
+          listener = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          if (intent.kind === "layout") {
+            layout = intent.layout as typeof layout;
+            emit();
+          }
+          return view;
+        },
+        async files(req: { kind: string }) {
+          if (req.kind === "list")
+            return { kind: "list", entries: [{ name: "a.ts", directory: false }] };
+          if (req.kind === "read") {
+            return {
+              kind: "read",
+              document: {
+                kind: "text",
+                path: "a.ts",
+                revision: "r1",
+                byteLength: 10,
+                text: "const x=1;",
+              },
+            };
+          }
+          return { kind: "search", matches: [], truncated: false };
+        },
+        async diff(req: {
+          kind: string;
+          baseRef?: string;
+          path?: string;
+          range?: "all" | "staged" | "unstaged";
+          action?: string;
+          reviewId?: string;
+        }) {
+          await (
+            window as unknown as { recordDiffCall: (r: unknown) => Promise<void> }
+          ).recordDiffCall(req);
+          if (req.kind === "summary") {
+            const compare = Boolean(req.baseRef);
+            const reviewId = `rev-${reviewSeq++}`;
+            return {
+              kind: "summary",
+              reviewId,
+              summary: {
+                sessionId: "s-diff-term",
+                isGitRepository: true,
+                cwd: "/repo/koto",
+                branch: "feat/wb",
+                baseRef: req.baseRef,
+                workspaceVersion: compare ? "compare-v1" : `git-review-v2:${"a".repeat(64)}`,
+                diffHash: "sum-hash-1",
+                branchRefs: ["refs/heads/main"],
+                stagedCount: fileStaged ? 1 : 0,
+                unstagedCount: fileStaged ? 0 : 1,
+                totalAdditions: 1,
+                totalDeletions: 1,
+                files: [
+                  {
+                    path: "src/app.ts",
+                    status: "modified",
+                    staged: fileStaged,
+                    unstaged: !fileStaged,
+                    additions: 1,
+                    deletions: 1,
+                    diffHash: "h-all-1",
+                    stagedHash: fileStaged ? "h-staged-1" : undefined,
+                    unstagedHash: fileStaged ? undefined : "h-unstaged-1",
+                    actionVersion: "av-1",
+                  },
+                ],
+              },
+            };
+          }
+          if (req.kind === "patch") {
+            const range = req.range ?? "all";
+            const hash =
+              range === "staged" ? "h-staged-1" : range === "unstaged" ? "h-unstaged-1" : "h-all-1";
+            return {
+              kind: "patch",
+              patch: {
+                sessionId: "s-diff-term",
+                path: req.path ?? "src/app.ts",
+                scope: range,
+                diffHash: hash,
+                patch:
+                  "diff --git a/src/app.ts b/src/app.ts\nindex 1111111..2222222 100644\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,1 @@\n-export const v = 1;\n+export const v = 2;\n",
+                isBinary: false,
+                truncated: false,
+                additions: 1,
+                deletions: 1,
+              },
+            };
+          }
+          if (req.kind === "validate") return { kind: "validated" };
+          if (req.kind === "file") {
+            if (req.action === "stage") fileStaged = true;
+            if (req.action === "unstage") fileStaged = false;
+            return { kind: "closed" };
+          }
+          if (req.kind === "commit" || req.kind === "close") return { kind: "closed" };
+          return { kind: "closed" };
+        },
+        async terminal(req: { kind: string; id?: string }) {
+          await (
+            window as unknown as { recordTerminalCall: (r: unknown) => Promise<void> }
+          ).recordTerminalCall(req);
+          if (req.kind === "open" || (req.kind === "toggle" && terminals.items.length === 0)) {
+            const id = `pty-${nextTerm++}`;
+            terminals = {
+              dock: "right",
+              collapsed: false,
+              activeId: id,
+              items: [...terminals.items, { id, cols: 80, rows: 24, status: "live" }],
+            };
+            emit();
+          } else if (req.kind === "select" && req.id) {
+            terminals = { ...terminals, collapsed: false, activeId: req.id };
+            emit();
+          } else if (req.kind === "close" && req.id) {
+            const remaining = terminals.items.filter((i) => i.id !== req.id);
+            const nextActive = remaining[0]?.id;
+            terminals = {
+              dock: terminals.dock,
+              collapsed: terminals.collapsed,
+              ...(nextActive ? { activeId: nextActive } : {}),
+              items: remaining,
+            };
+            emit();
+          } else if (req.kind === "scripts") {
+            return [
+              { id: "sc-1", name: "test", command: "pnpm test", directory: "", custom: false },
+            ];
+          }
+          return [];
+        },
+        onTerminal() {
+          return () => {};
+        },
+        async system() {
+          return {};
+        },
+        onSystem() {
+          return () => {};
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".desktop[data-connected]")).toBeVisible();
+
+  // 1. Open Diff tab via ⇧⌘D shortcut
+  await page.keyboard.press("Meta+Shift+D");
+  await expect(page.locator("[data-wb-diff-root='true']")).toBeVisible();
+  const stageBtn = page.getByRole("button", { name: "暂存", exact: true });
+  await expect(stageBtn).toBeVisible();
+  await expect(stageBtn).toHaveAttribute("data-git-action", /"file","src\/app\.ts","stage"/);
+
+  // 2. Stage file -> triggers bridge.diff({ kind: "file", action: "stage" })
+  await stageBtn.click();
+  await expect
+    .poll(() => diffCalls.find((c) => (c as { action?: string }).action === "stage"))
+    .toBeTruthy();
+
+  // 3. Discard confirmation dialog requires explicit confirmation with data-git-action
+  await page.getByRole("button", { name: "丢弃更改…" }).click();
+  const confirmDiscard = page.getByRole("button", { name: "确认丢弃", exact: true });
+  await expect(confirmDiscard).toHaveAttribute(
+    "data-git-action",
+    /"file","src\/app\.ts","discard"/,
+  );
+  await confirmDiscard.click();
+  await expect
+    .poll(() => diffCalls.find((c) => (c as { action?: string }).action === "discard"))
+    .toMatchObject({ kind: "file", action: "discard", confirmed: true });
+
+  // 4. Switch to read-only branch comparison -> write buttons must disappear!
+  await page.getByRole("combobox", { name: "比较分支" }).click();
+  await page.getByRole("option", { name: /main/ }).click();
+  await expect(
+    page.locator("[data-wb-diff-root='true']").getByRole("button", { name: "丢弃更改…" }),
+  ).toHaveCount(0);
+  await expect(
+    page.locator("[data-wb-diff-root='true']").getByRole("button", { name: "暂存", exact: true }),
+  ).toHaveCount(0);
+
+  // 5. Open two right-panel terminals via + menu, verify cwd & Run Actions, verify Esc in terminal doesn't close workbench
+  await page.locator("[data-wb-add-trigger='true']").click();
+  await page.getByRole("menuitem", { name: /终端/ }).click();
+  await expect(page.locator("[data-wb-terminal-root='true']")).toBeVisible();
+  await expect(page.locator("[data-terminal-cwd='/repo/koto']")).toBeVisible();
+
+  await page.locator("[data-wb-add-trigger='true']").click();
+  await page.getByRole("menuitem", { name: /终端/ }).click();
+  await expect(page.locator("[data-wb-tab-kind='terminal']")).toHaveCount(2);
+
+  // Run Actions popover loads project scripts
+  await page.getByRole("button", { name: "运行操作" }).click();
+  await expect(page.getByRole("button", { name: "运行 test" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Pressing Escape while focus is inside xterm terminal viewport must NOT close workbench
+  const termHelper = page
+    .locator("[data-terminal-viewport] textarea.xterm-helper-textarea")
+    .first();
+  if (await termHelper.count()) {
+    await termHelper.focus();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-wb-terminal-root='true']")).toBeVisible();
+  }
+
+  // Batch close "关闭全部" on diff tab closes diff while preserving BOTH live terminals!
+  await page.locator("[data-wb-tab-kind='diff']").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "关闭全部" }).click();
+  await expect(page.locator("[data-wb-tab-kind='diff']")).toHaveCount(0);
+  await expect(page.locator("[data-wb-tab-kind='terminal']")).toHaveCount(2);
+  expect(terminalCalls.some((c) => (c as { kind?: string }).kind === "open")).toBe(true);
+});

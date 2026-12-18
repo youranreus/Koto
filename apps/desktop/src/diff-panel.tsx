@@ -18,6 +18,7 @@ export function DiffPanel({
   saved,
   save,
   append,
+  onQuoteReference,
   open,
 }: {
   target: FileTarget;
@@ -25,6 +26,7 @@ export function DiffPanel({
   saved: Saved[];
   save: (review: Saved, scrolling?: boolean) => void;
   append: (text: string) => void;
+  onQuoteReference?: (reference: string, snippet?: string) => void;
   open: (path: string) => void;
 }) {
   const [current, setCurrent] = useState<Snapshot>();
@@ -170,9 +172,15 @@ export function DiffPanel({
               state={state}
               notice={notice}
               onState={(next, scrolling) => save({ baseRef, branch, state: next }, scrolling)}
-              onQuote={(path, first, last, text, side) =>
-                append(codeQuote(path, first, last, text, side))
-              }
+              onQuote={(path, first, last, text, side) => {
+                if (onQuoteReference) {
+                  const range = first === last ? `${first}` : `${first}-${last}`;
+                  const sideTag = side === "deletions" ? " (old)" : "";
+                  onQuoteReference(`${path}:${range}${sideTag}`, text);
+                } else {
+                  append(codeQuote(path, first, last, text, side));
+                }
+              }}
               onOpen={open}
               onSelectBaseRef={(ref) => void refresh(ref)}
               onRefresh={() => void refresh(baseRef)}

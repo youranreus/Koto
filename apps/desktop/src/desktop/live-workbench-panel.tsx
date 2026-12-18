@@ -1,0 +1,610 @@
+import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
+import { useEffect, useRef, useState } from "react";
+import type { DesktopBridge, View } from "../access.ts";
+import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
+import { DiffPanel } from "../diff-panel.tsx";
+import type { FileLocation, FileTarget } from "../file-access.ts";
+import { expandDirectory, type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
+import type { Editor } from "../settings-access.ts";
+import { terminalGesture } from "../terminal-access.ts";
+import {
+  type TerminalCommands,
+  TerminalPane,
+  TerminalRunActionsPopover,
+  TerminalUnavailable,
+  useTerminalRuntime,
+} from "../terminal-dock.tsx";
+import { LiveWorkbenchFiles } from "./live-workbench-files.tsx";
+import {
+  type LiveWorkbenchTransient,
+  type ResolvedLiveTab,
+  resolveLiveWorkbenchTabs,
+  savedReviewsList,
+  saveReviewState,
+  setFileTreeState,
+  setWorkbenchMaximized,
+  updateHtmlTab,
+} from "./workbench-controller.ts";
+
+export interface LiveWorkbenchPanelProps {
+  bridge: DesktopBridge;
+  view: View;
+  target: FileTarget;
+  directory: string;
+  editor: Editor;
+  layout: WorkspaceLayout;
+  transient: LiveWorkbenchTransient;
+  panelWidth: number;
+  overlay: boolean;
+  theme: "light" | "dark";
+  terminalCommands: TerminalCommands;
+  onChangeLayout: (next: WorkspaceLayout, throttle?: boolean) => void;
+  onChangeTransient: (updater: (prev: LiveWorkbenchTransient) => LiveWorkbenchTransient) => void;
+  onOpenBlankFiles: () => void;
+  onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
+  onUpdateFileTab: (tab: FileTab, throttle?: boolean) => void;
+  onOpenDiff: () => void;
+  onOpenHtmlPreview: (payload: { title: string; html: string }) => void;
+  onOpenTerminal: () => void;
+  onSelectTab: (tabId: string) => void;
+  onPinTab: (tabId: string) => void;
+  onTogglePinTab: (tabId: string) => void;
+  onReorderTabs: (fromId: string, toId: string) => void;
+  onCloseTab: (tabId: string) => void;
+  onCloseBatchTabs: (mode: "others" | "right" | "all", pivotId?: string) => void;
+  onCloseWorkbench: () => void;
+  onQuoteToDraft: (reference: string, snippet?: string) => void;
+  onNotify: (message: string) => void;
+}
+
+function LiveTabIcon({ tab }: { tab: ResolvedLiveTab }) {
+  if (tab.kind === "file" && tab.path) return <FileIcon path={tab.path} />;
+  if (tab.kind === "files" || tab.kind === "file") return <Icon name="file" size="sm" />;
+  if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
+  if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
+  return <Icon name="layout-template" size="sm" />;
+}
+
+export function LiveWorkbenchPanel({
+  bridge,
+  view,
+  target,
+  directory,
+  editor,
+  layout,
+  transient,
+  panelWidth,
+  overlay,
+  theme,
+  terminalCommands,
+  onChangeLayout,
+  onChangeTransient,
+  onOpenBlankFiles,
+  onOpenFile,
+  onUpdateFileTab,
+  onOpenDiff,
+  onOpenHtmlPreview,
+  onOpenTerminal,
+  onSelectTab,
+  onPinTab,
+  onTogglePinTab,
+  onReorderTabs,
+  onCloseTab,
+  onCloseBatchTabs,
+  onCloseWorkbench,
+  onQuoteToDraft,
+  onNotify,
+}: LiveWorkbenchPanelProps) {
+  const terminalRuntime = useTerminalRuntime();
+  const [dragTabId, setDragTabId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (renamingTabId) {
+      requestAnimationFrame(() => renameInputRef.current?.focus());
+    }
+  }, [renamingTabId]);
+
+  const { tabs, activeTabId, labels } = resolveLiveWorkbenchTabs(layout, view.terminals, transient);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
+  const hasTabs = tabs.length > 0;
+  const maximized = layout.right.mode === "maximized";
+  const terminalEnabled = Boolean(view.terminals && view.connected && bridge.terminal);
+  const openTerminalGesture = terminalEnabled
+    ? terminalGesture({ ...target, kind: "open" })
+    : undefined;
+
+  const fileTree = layout.fileTree ?? {
+    pane: { mode: "split" as const, size: treePaneSizes.initial },
+    expanded: [],
+  };
+  const fileTreeOpen = fileTree.pane.mode !== "collapsed";
+
+  function copyText(value: string, notice: string) {
+    try {
+      void navigator.clipboard?.writeText(value);
+    } catch {
+      // Ignore in headless environments
+    }
+    onNotify(notice);
+  }
+
+  function quoteAndUnmaximize(reference: string, snippet?: string) {
+    if (maximized) {
+      onChangeLayout(setWorkbenchMaximized(layout, false));
+    }
+    onQuoteToDraft(reference, snippet);
+  }
+
+  function commitTerminalRename(tab: ResolvedLiveTab) {
+    const trimmed = renameValue.trim();
+    if (trimmed && tab.terminal) {
+      const termId = tab.terminal.id;
+      terminalRuntime?.renameTerminal(termId, trimmed);
+      onChangeTransient((prev) => ({
+        ...prev,
+        terminalNames: { ...prev.terminalNames, [termId]: trimmed },
+      }));
+    }
+    setRenamingTabId(null);
+  }
+
+  return (
+    <div
+      className="wbShell"
+      data-workbench-shell="true"
+      data-workbench-live="true"
+      data-workbench-width={Math.round(panelWidth)}
+      data-workbench-maximized={maximized ? "true" : "false"}
+      data-session-directory={directory}
+      data-workbench-scope={target.scope}
+    >
+      {/* 40px Koto Design Tab Strip */}
+      <div className={`wbTabBar ${hasTabs ? "hasTabs" : "isEmpty"}`} data-workbench-tabbar="true">
+        <div className="wbTabStripArea">
+          {hasTabs && (
+            <div className="wbTabStrip koto-scroll-area" role="tablist" aria-label="工作台页签">
+              {tabs.map((tab) => {
+                const isActive = activeTab?.id === tab.id;
+                const isPreview = tab.kind === "file" && tab.preview;
+                const termId = tab.terminal?.id;
+                const labelInfo =
+                  termId && terminalRuntime
+                    ? {
+                        primary:
+                          transient.terminalNames[termId] ||
+                          terminalRuntime.getName(
+                            tab.terminal!,
+                            Math.max(
+                              0,
+                              (view.terminals?.items ?? []).findIndex((i) => i.id === termId),
+                            ),
+                          ),
+                      }
+                    : (labels[tab.id] ?? { primary: tab.title });
+                const isDragging = dragTabId === tab.id;
+                const isDropTarget = dropTargetId === tab.id && dragTabId !== tab.id;
+                const canCloseTerminal =
+                  tab.terminal &&
+                  (tab.terminal.status === "live" || tab.terminal.status === "expired");
+                const selectTermGesture = termId
+                  ? terminalGesture({ ...target, kind: "select", id: termId })
+                  : undefined;
+                const closeTermGesture =
+                  termId && canCloseTerminal
+                    ? terminalGesture({ ...target, kind: "close", id: termId })
+                    : undefined;
+
+                return (
+                  <ContextMenu.Root key={tab.id}>
+                    <ContextMenu.Trigger asChild>
+                      <div
+                        role="tab"
+                        tabIndex={isActive ? 0 : -1}
+                        aria-selected={isActive}
+                        draggable={tab.kind !== "html"}
+                        data-wb-tab-id={tab.id}
+                        data-wb-tab-kind={tab.kind}
+                        data-wb-tab-preview={isPreview ? "true" : "false"}
+                        data-wb-tab-pinned={tab.pinned ? "true" : "false"}
+                        data-terminal-tab={termId}
+                        data-terminal-action={selectTermGesture}
+                        data-terminal-aux-action={closeTermGesture}
+                        className={`wbTab ${isActive ? "isActive" : ""} ${isPreview ? "isPreview" : ""} ${isDragging ? "isDragging" : ""} ${isDropTarget ? "isDropTarget" : ""}`}
+                        title={
+                          tab.kind === "file" && tab.path
+                            ? `${directory}/${tab.path}`
+                            : labelInfo.primary
+                        }
+                        onClick={() => onSelectTab(tab.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectTab(tab.id);
+                          } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                            const idx = tabs.findIndex((t) => t.id === tab.id);
+                            if (idx < 0) return;
+                            const delta = e.key === "ArrowRight" ? 1 : -1;
+                            const next = tabs[(idx + delta + tabs.length) % tabs.length];
+                            if (next) {
+                              e.preventDefault();
+                              onSelectTab(next.id);
+                            }
+                          }
+                        }}
+                        onDoubleClick={() => {
+                          if (tab.kind === "file" && tab.preview) {
+                            onPinTab(tab.id);
+                          } else if (tab.kind === "terminal") {
+                            setRenamingTabId(tab.id);
+                            setRenameValue(labelInfo.primary);
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            if (!termId || canCloseTerminal) onCloseTab(tab.id);
+                          }
+                        }}
+                        onDragStart={(e) => {
+                          if (tab.kind === "html") return;
+                          setDragTabId(tab.id);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", tab.id);
+                        }}
+                        onDragOver={(e) => {
+                          if (tab.kind === "html") return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          setDropTargetId(tab.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetId === tab.id) setDropTargetId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceId = dragTabId || e.dataTransfer.getData("text/plain");
+                          if (sourceId && sourceId !== tab.id) {
+                            onReorderTabs(sourceId, tab.id);
+                          }
+                          setDragTabId(null);
+                          setDropTargetId(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragTabId(null);
+                          setDropTargetId(null);
+                        }}
+                      >
+                        <span className="wbTabIcon">
+                          <LiveTabIcon tab={tab} />
+                        </span>
+                        {renamingTabId === tab.id ? (
+                          <input
+                            ref={renameInputRef}
+                            className="wbTabRenameInput"
+                            aria-label="重命名页签"
+                            value={renameValue}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameValue(e.target.value)}
+                            onBlur={() => commitTerminalRename(tab)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitTerminalRename(tab);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setRenamingTabId(null);
+                              }
+                            }}
+                          />
+                        ) : (
+                          <span className="wbTabLabelWrap">
+                            <span className="wbTabLabelPrimary">{labelInfo.primary}</span>
+                            {labelInfo.secondary && (
+                              <span className="wbTabLabelSecondary">{labelInfo.secondary}</span>
+                            )}
+                          </span>
+                        )}
+                        {(!termId || canCloseTerminal) && (
+                          <button
+                            type="button"
+                            className="wbTabCloseBtn"
+                            aria-label={`关闭页签 ${labelInfo.primary}`}
+                            title="关闭"
+                            data-terminal-action={closeTermGesture}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onCloseTab(tab.id);
+                            }}
+                          >
+                            <Icon name="x" size="xs" />
+                          </button>
+                        )}
+                      </div>
+                    </ContextMenu.Trigger>
+                    <ContextMenu.Content>
+                      {tab.kind === "file" && (
+                        <ContextMenu.Item onSelect={() => onTogglePinTab(tab.id)}>
+                          <Icon name="pin" size="sm" />
+                          {tab.pinned ? "取消固定" : "固定页签"}
+                        </ContextMenu.Item>
+                      )}
+                      {tab.kind === "file" && tab.path && (
+                        <ContextMenu.Item
+                          onSelect={() => {
+                            const abs = `${directory.replace(/\/+$/, "")}/${tab.path}`;
+                            copyText(abs, `已复制路径：${abs}`);
+                          }}
+                        >
+                          <Icon name="copy" size="sm" />
+                          复制路径
+                        </ContextMenu.Item>
+                      )}
+                      {tab.kind === "terminal" && termId && (
+                        <>
+                          <ContextMenu.Item
+                            onSelect={() => {
+                              setRenamingTabId(tab.id);
+                              setRenameValue(labelInfo.primary);
+                            }}
+                          >
+                            <Icon name="pencil" size="sm" />
+                            重命名终端
+                          </ContextMenu.Item>
+                          <ContextMenu.Item onSelect={() => terminalRuntime?.clearTerminal(termId)}>
+                            <Icon name="eraser" size="sm" />
+                            清屏
+                          </ContextMenu.Item>
+                        </>
+                      )}
+                      <ContextMenu.Separator />
+                      {(!termId || canCloseTerminal) && (
+                        <ContextMenu.Item
+                          data-terminal-action={closeTermGesture}
+                          onSelect={() => onCloseTab(tab.id)}
+                        >
+                          <Icon name="x" size="sm" />
+                          关闭页签
+                        </ContextMenu.Item>
+                      )}
+                      <ContextMenu.Item onSelect={() => onCloseBatchTabs("others", tab.id)}>
+                        关闭其他
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={() => onCloseBatchTabs("right", tab.id)}>
+                        关闭右侧
+                      </ContextMenu.Item>
+                      <ContextMenu.Item onSelect={() => onCloseBatchTabs("all")}>
+                        关闭全部
+                      </ContextMenu.Item>
+                    </ContextMenu.Content>
+                  </ContextMenu.Root>
+                );
+              })}
+            </div>
+          )}
+
+          {/* `+` menu sits immediately after tabs */}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                shape="square"
+                aria-label="打开工具"
+                title="新建页签"
+                data-wb-add-trigger="true"
+              >
+                <Icon name="plus" size="base" />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="start">
+              <DropdownMenu.Item onSelect={onOpenBlankFiles}>
+                <Icon name="file" size="sm" />
+                <span>文件</span>
+                <span className="wbMenuShortcut">⇧⌘E</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={onOpenDiff}>
+                <Icon name="diff" size="sm" />
+                <span>更改</span>
+                <span className="wbMenuShortcut">⇧⌘D</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                disabled={!terminalEnabled}
+                data-terminal-action={openTerminalGesture}
+                onSelect={onOpenTerminal}
+              >
+                <Icon name="terminal" size="sm" />
+                <span>终端</span>
+                <span className="wbMenuShortcut">⌘J</span>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+        </div>
+
+        {/* Fixed Right Chrome: Maximize/Restore + Collapse */}
+        <div className="wbTabChrome">
+          {!overlay && (
+            <Button
+              variant="ghost"
+              size="sm"
+              shape="square"
+              aria-label={maximized ? "还原工作台" : "最大化工作台"}
+              title={maximized ? "还原工作台" : "最大化工作台"}
+              aria-pressed={maximized}
+              onClick={() => onChangeLayout(setWorkbenchMaximized(layout, !maximized))}
+            >
+              <Icon name={maximized ? "minimize" : "maximize"} size="sm" />
+            </Button>
+          )}
+
+          {overlay ? (
+            <Button size="sm" variant="ghost" onClick={onCloseWorkbench}>
+              返回对话
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              shape="square"
+              aria-label="收起工作台"
+              title="收起工作台"
+              onClick={onCloseWorkbench}
+            >
+              <Icon name="panel-right" size="base" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Active Tab Body OR Empty State */}
+      <div className="wbContent">
+        {!activeTab ? (
+          <div className="wbEmptyState" data-workbench-empty="true">
+            <section className="wbEmptyGrid" aria-label="可用工作台工具">
+              <button type="button" className="wbEmptyCard" onClick={onOpenBlankFiles}>
+                <span className="wbEmptyCardIcon">
+                  <Icon name="file" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">文件</span>
+              </button>
+              <button type="button" className="wbEmptyCard" onClick={onOpenDiff}>
+                <span className="wbEmptyCardIcon">
+                  <Icon name="diff" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">更改</span>
+              </button>
+              <button
+                type="button"
+                className="wbEmptyCard"
+                disabled={!terminalEnabled}
+                data-terminal-action={openTerminalGesture}
+                onClick={onOpenTerminal}
+              >
+                <span className="wbEmptyCardIcon">
+                  <Icon name="terminal" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">终端</span>
+              </button>
+            </section>
+          </div>
+        ) : activeTab.kind === "files" || activeTab.kind === "file" ? (
+          <LiveWorkbenchFiles
+            key={`${target.scope}:${activeTab.id}`}
+            bridge={bridge}
+            target={target}
+            directory={directory}
+            remote={Boolean(view.remote)}
+            editor={editor}
+            tab={activeTab.fileTab}
+            workbenchWidth={panelWidth}
+            treeOpen={fileTreeOpen}
+            treeWidth={fileTree.pane.size}
+            expandedDirs={fileTree.expanded}
+            recentFiles={transient.recentFiles}
+            onToggleTree={() =>
+              onChangeLayout(setFileTreeState(layout, { open: !fileTreeOpen }), false)
+            }
+            onResizeTree={(nextWidth) =>
+              onChangeLayout(setFileTreeState(layout, { width: nextWidth }), true)
+            }
+            onToggleDir={(dirPath) => {
+              const nextExpanded = fileTree.expanded.includes(dirPath)
+                ? fileTree.expanded.filter((item) => item !== dirPath)
+                : expandDirectory(fileTree.expanded, dirPath);
+              onChangeLayout(setFileTreeState(layout, { expanded: nextExpanded }), false);
+            }}
+            onExpandDir={(dirPath) => {
+              const nextExpanded = expandDirectory(fileTree.expanded, dirPath);
+              onChangeLayout(setFileTreeState(layout, { expanded: nextExpanded }), false);
+            }}
+            onOpenFile={onOpenFile}
+            onUpdateTab={onUpdateFileTab}
+            onOpenHtmlPreview={onOpenHtmlPreview}
+            onQuoteToDraft={quoteAndUnmaximize}
+            onNotify={onNotify}
+          />
+        ) : activeTab.kind === "diff" ? (
+          bridge.diff ? (
+            <div className="wbLiveDiffHost" data-wb-diff-root="true">
+              <DiffPanel
+                key={target.scope}
+                target={target}
+                bridge={bridge.diff}
+                saved={savedReviewsList(layout)}
+                save={(review, scrolling) =>
+                  onChangeLayout(saveReviewState(layout, review), scrolling)
+                }
+                append={(text) => quoteAndUnmaximize(text)}
+                onQuoteReference={quoteAndUnmaximize}
+                open={(path) => onOpenFile({ path, line: 1 }, { pin: false })}
+              />
+            </div>
+          ) : (
+            <div className="wbLiveStatus" role="status">
+              当前环境暂不支持变更审阅。
+            </div>
+          )
+        ) : activeTab.kind === "terminal" ? (
+          activeTab.terminal ? (
+            <div className="wbLiveTerminalHost" data-wb-terminal-root="true">
+              <TerminalPane
+                key={activeTab.terminal.id}
+                item={activeTab.terminal}
+                mode="right"
+                visible
+                cwd={directory}
+                runActions={
+                  <TerminalRunActionsPopover
+                    bridge={bridge}
+                    view={view}
+                    commands={terminalCommands}
+                  />
+                }
+              />
+            </div>
+          ) : (
+            <TerminalUnavailable />
+          )
+        ) : activeTab.htmlTab ? (
+          <SandboxedHtmlPreview
+            key={activeTab.htmlTab.id}
+            title={activeTab.htmlTab.title}
+            html={activeTab.htmlTab.html}
+            theme={theme}
+            showSource={activeTab.htmlTab.showSource}
+            stopped={activeTab.htmlTab.stopped}
+            runId={activeTab.htmlTab.runId}
+            surface="workbench-tab"
+            metaLabel={directory}
+            onRefresh={() =>
+              onChangeTransient((prev) =>
+                updateHtmlTab(prev, activeTab.id, (tab) => ({
+                  ...tab,
+                  stopped: false,
+                  showSource: false,
+                  runId: tab.runId + 1,
+                })),
+              )
+            }
+            onStop={() =>
+              onChangeTransient((prev) =>
+                updateHtmlTab(prev, activeTab.id, (tab) => ({ ...tab, stopped: true })),
+              )
+            }
+            onToggleSource={() =>
+              onChangeTransient((prev) =>
+                updateHtmlTab(prev, activeTab.id, (tab) => ({
+                  ...tab,
+                  showSource: !tab.showSource,
+                })),
+              )
+            }
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
