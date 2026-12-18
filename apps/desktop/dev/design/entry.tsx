@@ -393,9 +393,44 @@ function PlaybackDriver({
 }
 
 const DESKTOP_THEME_KEY = "koto.desktop.theme";
+const DESKTOP_PREFS_KEY = "koto.desktop.prefs.v1";
 
 function isThemeChoice(value: string | null): value is ThemeChoice {
   return value === "跟随系统" || value === "浅色" || value === "深色";
+}
+
+function readStoredDesktopPrefs(): Partial<typeof initial> {
+  try {
+    const raw = window.localStorage.getItem(DESKTOP_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<typeof initial>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Partial<typeof initial> = {};
+    if (parsed.theme && isThemeChoice(parsed.theme)) out.theme = parsed.theme;
+    if (parsed.scrollbar && parsed.scrollbar in scrollbars) out.scrollbar = parsed.scrollbar;
+    if (parsed.motion && parsed.motion in motions) out.motion = parsed.motion;
+    if (typeof parsed.wide === "boolean") out.wide = parsed.wide;
+    if (parsed.sendShortcut === "Enter 发送" || parsed.sendShortcut === "⌘/Ctrl+Enter 发送") {
+      out.sendShortcut = parsed.sendShortcut;
+    }
+    if (typeof parsed.showPublicProseAlways === "boolean") {
+      out.showPublicProseAlways = parsed.showPublicProseAlways;
+    }
+    if (typeof parsed.collapseLongCode === "boolean") {
+      out.collapseLongCode = parsed.collapseLongCode;
+    }
+    if (parsed.shared && typeof parsed.shared === "object") {
+      out.shared = { ...initial.shared, ...parsed.shared };
+    }
+    if (parsed.local === null) {
+      out.local = null;
+    } else if (parsed.local && typeof parsed.local === "object") {
+      out.local = { ...initial.shared, ...parsed.local };
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 function useSystemDark(): boolean {
@@ -417,13 +452,15 @@ function useSystemDark(): boolean {
 
 function readInitialPrefs(live: boolean): typeof initial {
   try {
+    const stored = live ? readStoredDesktopPrefs() : {};
     const q = new URLSearchParams(window.location.search);
     const themeParam = q.get("theme");
     const uiParam = Number(q.get("uiSize"));
     const msgParam = Number(q.get("msgSize"));
     const codeParam = Number(q.get("codeSize"));
+    const baseShared = stored.shared ?? initial.shared;
     const nextShared = {
-      ...initial.shared,
+      ...baseShared,
       ...(Number.isFinite(uiParam) && uiParam >= 12 && uiParam <= 16 ? { uiSize: uiParam } : {}),
       ...(Number.isFinite(msgParam) && msgParam >= 12 && msgParam <= 22
         ? { messageSize: msgParam }
@@ -432,19 +469,20 @@ function readInitialPrefs(live: boolean): typeof initial {
         ? { codeSize: codeParam }
         : {}),
     };
-    let resolvedInitialTheme: ThemeChoice = initial.theme;
+    let resolvedInitialTheme: ThemeChoice = stored.theme ?? initial.theme;
     if (themeParam === "dark") {
       resolvedInitialTheme = "深色";
     } else if (themeParam === "light") {
       resolvedInitialTheme = "浅色";
     } else if (themeParam === "system") {
       resolvedInitialTheme = "跟随系统";
-    } else if (live) {
+    } else if (live && !stored.theme) {
       const saved = window.localStorage.getItem(DESKTOP_THEME_KEY);
       resolvedInitialTheme = isThemeChoice(saved) ? saved : "跟随系统";
     }
     return {
       ...initial,
+      ...stored,
       theme: resolvedInitialTheme,
       shared: nextShared,
     };
@@ -617,14 +655,33 @@ export function Desktop({
   );
 
   function patch(next: Partial<typeof prefs>) {
-    if (live && next.theme) {
-      try {
-        window.localStorage.setItem(DESKTOP_THEME_KEY, next.theme);
-      } catch {
-        // Ignore storage errors in restricted contexts.
+    update((prev) => {
+      const merged = { ...prev, ...next };
+      if (live) {
+        try {
+          if (next.theme) {
+            window.localStorage.setItem(DESKTOP_THEME_KEY, next.theme);
+          }
+          window.localStorage.setItem(
+            DESKTOP_PREFS_KEY,
+            JSON.stringify({
+              theme: merged.theme,
+              scrollbar: merged.scrollbar,
+              motion: merged.motion,
+              wide: merged.wide,
+              sendShortcut: merged.sendShortcut,
+              showPublicProseAlways: merged.showPublicProseAlways,
+              collapseLongCode: merged.collapseLongCode,
+              shared: merged.shared,
+              local: merged.local,
+            }),
+          );
+        } catch {
+          // Ignore storage errors in restricted contexts.
+        }
       }
-    }
-    update((prev) => ({ ...prev, ...next }));
+      return merged;
+    });
   }
 
   const change = useCallback(
@@ -2486,7 +2543,10 @@ export function Desktop({
               {...{ prefs, patch, available, offline }}
               connectedPermissions={connected?.permissions}
               connectedHarnesses={connected?.harnesses}
-              start={connected ? "执行权限" : section}
+              connectedGeneral={connected?.generalSettings}
+              connectedProjects={connected?.projectsSettings}
+              connectedAbout={connected?.aboutSettings}
+              start={connected ? "常规" : section}
               narrow={width < 700}
               recover={(reason) => {
                 if (reason === "权限不足" ? fault === reason : offline) recover();

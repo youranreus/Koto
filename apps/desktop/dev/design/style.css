@@ -113,12 +113,29 @@ nav {
   justify-content: flex-end;
   min-height: 60px;
   padding: 0 8px;
-  gap: 10px;
+  gap: 8px;
 }
 .navTools button[data-shape="circle"] {
   width: 36px;
   height: 36px;
   flex: none;
+  background: var(--koto-bg-elevated);
+  color: var(--koto-icon-primary);
+  border: 1px solid var(--koto-border-tertiary);
+  box-shadow:
+    0 1px 2px var(--koto-elevation-inline-key),
+    0 0 0 0.5px var(--koto-elevation-ring);
+  transition:
+    background-color var(--koto-motion-fast),
+    box-shadow var(--koto-motion-fast),
+    transform var(--koto-motion-fast);
+}
+.navTools button[data-shape="circle"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--koto-bg-elevated) 92%, var(--koto-text-primary));
+  border-color: var(--koto-border-secondary);
+}
+.navTools button[data-shape="circle"]:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .mind {
   align-self: center;
@@ -682,11 +699,17 @@ textarea:focus-visible,
   text-align: right;
 }
 .sheet.wide[role="dialog"] {
-  width: min(1160px, calc(100vw - 48px));
-  height: min(850px, calc(100dvh - 40px));
+  width: min(900px, calc(100vw - 48px));
+  height: min(700px, calc(100dvh - 56px));
   padding: 0;
   overflow: hidden;
+  border-radius: var(--koto-radius-modal);
+  background: var(--koto-bg-canvas);
   border: 1px solid var(--koto-border-secondary);
+  box-shadow:
+    0 0 0 0.5px var(--koto-elevation-ring),
+    0 20px 32px -5px var(--koto-elevation-modal-ambient),
+    0 8px 12px -6px var(--koto-elevation-modal-key);
 }
 .sheet.wide > header {
   position: absolute;
@@ -694,7 +717,19 @@ textarea:focus-visible,
   top: 12px;
   min-height: 0;
   margin: 0;
-  z-index: 1;
+  z-index: 2;
+}
+.sheet.wide > header button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-tertiary);
+  color: var(--koto-icon-secondary);
+}
+.sheet.wide > header button:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-icon-primary);
 }
 .sheet.wide > header h2 {
   position: absolute;
@@ -706,44 +741,126 @@ textarea:focus-visible,
 .settings {
   display: flex;
   height: 100%;
+  background: var(--koto-bg-canvas);
 }
 .settings nav {
-  flex: 0 0 clamp(190px, 20vw, 232px);
+  flex: 0 0 216px;
+  background: var(--koto-bg-sidebar);
+  border-right: 1px solid var(--koto-border-tertiary);
   gap: 12px;
-  padding: 16px 8px;
+  padding: 12px 10px 16px;
   overflow: auto;
+}
+.settingsSearchBox {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
+  color: var(--koto-icon-secondary);
+  flex: none;
+  margin-bottom: 2px;
+}
+.settingsSearchBox:focus-within {
+  border-color: var(--koto-border-focus);
+}
+.settingsSearchBox input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-sm);
+  line-height: 18px;
+}
+.settingsSearchBox input::placeholder {
+  color: var(--koto-text-tertiary);
+}
+.settingsSearchBox input::-webkit-search-cancel-button {
+  display: none;
+}
+.settingsSearchClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--koto-icon-tertiary);
+  cursor: pointer;
+}
+.settingsSearchClear:hover {
+  color: var(--koto-icon-primary);
+}
+.settingsNavGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .settings nav button[data-variant] {
   justify-content: flex-start;
   width: 100%;
-  gap: 10px;
-  padding: 6px 10px;
+  min-height: 32px;
+  height: 32px;
+  gap: 9px;
+  padding: 0 10px;
+  border-radius: var(--koto-radius-base);
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  font-weight: 400;
   color: var(--koto-text-secondary);
-  font-weight: 500;
-  transition: color var(--koto-motion-fast);
+  transition:
+    color var(--koto-motion-fast),
+    background-color var(--koto-motion-fast);
+}
+.settings nav button[data-variant] svg {
+  color: var(--koto-icon-secondary);
+  flex: none;
+}
+.settings nav button[data-variant]:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
 }
 .settings nav button[aria-current="true"] {
   color: var(--koto-text-primary);
   background: var(--koto-fill-active);
+  font-weight: 500;
+}
+.settings nav button[aria-current="true"] svg {
+  color: var(--koto-icon-primary);
+}
+.settingsNavEmpty {
+  margin: 12px 10px;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-tertiary);
 }
 .settings section {
-  padding: 44px clamp(24px, 5vw, 80px) 56px;
+  padding: 28px 40px 44px;
+  background: var(--koto-bg-canvas);
   overscroll-behavior: contain;
-  scroll-padding: 48px;
+  scroll-padding: 36px;
 }
 .settingsContent {
-  max-width: 656px;
-  margin: auto;
+  max-width: 560px;
+  margin: 0 auto;
 }
 .settings h3 {
-  margin: 4px 8px 20px;
-  font-size: 1.23em;
-  line-height: 1.5;
+  margin: 2px 0 20px;
+  font-size: var(--koto-font-size-xl);
+  line-height: 24px;
   font-weight: 600;
+  color: var(--koto-text-primary);
 }
 .settings h4 {
-  margin: 28px 8px 10px;
-  font-weight: 500;
+  margin: 22px 0 8px 2px;
+  font-size: var(--koto-font-size-sm);
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--koto-text-secondary);
 }
 .settings h3 + h4,
 .appearance > h4:first-child {
@@ -753,31 +870,35 @@ textarea:focus-visible,
 .settings .sample {
   background: var(--koto-bg-elevated);
   border: 1px solid var(--koto-border-tertiary);
-  border-radius: var(--koto-radius-xxl);
-  padding: 0 12px;
+  border-radius: var(--koto-radius-lg);
+  padding: 0 16px;
   overflow-wrap: anywhere;
 }
 .formGroup + .formGroup {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 .formGroup > :is(.row, .field, label, p) {
-  min-height: 52px;
+  min-height: 48px;
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 0;
+  gap: 16px;
+  padding: 11px 0;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  font-weight: 400;
   color: var(--koto-text-primary);
 }
 .formGroup > :is(.row, .field, label, p) + :is(.row, .field, label, p) {
-  border-top: 1px solid var(--koto-border-tertiary);
+  border-top: 1px solid var(--koto-border-quaternary);
 }
 .formGroup small {
   display: block;
-  font-size: 1em;
+  font-size: var(--koto-font-size-xs);
+  line-height: 17px;
   font-weight: 400;
   color: var(--koto-text-secondary);
-  margin-top: 3px;
+  margin-top: 2px;
 }
 .formGroup > small {
   padding-bottom: 12px;

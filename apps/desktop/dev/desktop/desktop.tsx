@@ -29,7 +29,7 @@ import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../../src/past
 import { runtimeNames } from "../../src/session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../../src/session-options.tsx";
 import type { SessionItem } from "../../src/session-search.ts";
-import { settingsGesture } from "../../src/settings-access.ts";
+import { type Editor, editors, settingsGesture } from "../../src/settings-access.ts";
 import {
   CascadingModelPicker,
   type ComposerPanelProps,
@@ -49,7 +49,7 @@ import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
-import type { DevRuntimeControl } from "../dev-ipc.ts";
+import type { DevRuntimeControl, DevRuntimeMeta } from "../dev-ipc.ts";
 import { HoistedRequests } from "./approval-card.tsx";
 import {
   allowedRuntimeModes,
@@ -57,12 +57,12 @@ import {
   type DraftWorkspaceChoice,
   HandoffLineageBanner,
   HarnessSwitchHandoffModal,
-  PermissionPicker,
   RemoveWorktreeModal,
   WorkspaceTargetPicker,
   workspaceChoiceFromDraft,
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
+import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
 
@@ -169,6 +169,7 @@ export default function Desktop({
   const [busy, setBusy] = useState(false);
   const [pendingStatusIds, setPendingStatusIds] = useState<ReadonlySet<string>>(() => new Set());
   const [mode, setMode] = useState(control ? "正在连接" : "模拟");
+  const [devRuntime, setDevRuntime] = useState<DevRuntimeMeta | undefined>(undefined);
   const lock = useRef(false);
   // Selecting a session publishes an empty feed before its detail arrives.
   // Keep the current window visible until the navigation RPC settles.
@@ -320,7 +321,10 @@ export default function Desktop({
     const off = bridge.listen(receive);
     void bridge.local({ kind: "read" }).then(receive, () => setError("无法读取会话，请重试。"));
     void control?.getInfo().then(
-      (info) => setMode(info.harnessMode === "test" ? "测试智能体" : "本机"),
+      (info) => {
+        setDevRuntime(info);
+        setMode(info.harnessMode === "test" ? "测试智能体" : "本机");
+      },
       () => setMode("连接异常"),
     );
     return off;
@@ -539,6 +543,8 @@ export default function Desktop({
           mode,
           blocked,
           busy,
+          bridge,
+          devRuntime,
         }}
         complete={bridge.complete}
         path={path ?? ""}
@@ -584,6 +590,9 @@ export interface ConnectedDesktop {
   canAdd: boolean;
   permissions: ReactNode;
   harnesses?: ReactNode;
+  generalSettings?: ReactNode;
+  projectsSettings?: ReactNode;
+  aboutSettings?: ReactNode;
   handoffBanner?: ReactNode;
   sessionInfoExtra?: ReactNode;
   historyNotice?: ReactNode;
@@ -899,6 +908,8 @@ function ConnectedWindow({
   mode,
   busy,
   blocked,
+  bridge,
+  devRuntime,
   openLink,
   canAdd,
 }: {
@@ -921,6 +932,8 @@ function ConnectedWindow({
   mode: string;
   busy: boolean;
   blocked: boolean;
+  bridge: DesktopBridge;
+  devRuntime?: DevRuntimeMeta | undefined;
   openLink: (href: string) => Promise<string>;
   canAdd: boolean;
 }) {
@@ -1834,25 +1847,89 @@ function ConnectedWindow({
     />
   );
 
-  const renderPermissionControl = (side: "top" | "bottom") => (
-    <PermissionPicker
-      value={
-        sessionId ? (strategy?.runtimeMode ?? effectiveDraftPermission) : effectiveDraftPermission
-      }
-      ceiling={view.maxRuntimeMode}
-      disabled={blocked || !!strategy?.settled}
-      side={side}
-      onChange={(nextMode) => {
-        if (sessionId) {
-          void run({ kind: "strategy", projectId, sessionId, runtimeMode: nextMode });
-        } else {
-          localStorage.setItem(permissionKey, nextMode);
-          setPermission(nextMode);
-        }
+  const [optimisticEditor, setOptimisticEditor] = useState<Editor | undefined>(undefined);
+  const activeEditor: Editor = optimisticEditor ?? view.editor ?? "system";
+  const generalSettings =
+    bridge.settings && view.targetKey ? (
+      <>
+        <h4>外部工具</h4>
+        <div className="formGroup">
+          <div className="projectDetailCol settingsGeneralEditor">
+            <span className="projectDetailLabel">
+              默认编辑器
+              <small>点击文件路径或打开项目目录时优先唤起的本地编辑器</small>
+            </span>
+            <div className="settingsPillGroup" data-editor-picker="true">
+              {(Object.keys(editors) as Editor[]).map((editorKey) => {
+                const gesture = settingsGesture({
+                  kind: "editor",
+                  targetKey: view.targetKey ?? "",
+                  editor: editorKey,
+                });
+                const isSelected = activeEditor === editorKey;
+                return (
+                  <button
+                    key={editorKey}
+                    type="button"
+                    className={`settingsPillBtn ${isSelected ? "active" : ""}`}
+                    aria-pressed={isSelected}
+                    disabled={busy}
+                    data-settings-action={gesture}
+                    onClick={() => {
+                      if (isSelected || !view.targetKey || !bridge.settings) return;
+                      const prev = activeEditor;
+                      setOptimisticEditor(editorKey);
+                      void bridge
+                        .settings({ kind: "editor", targetKey: view.targetKey, editor: editorKey })
+                        .then(
+                          () => {
+                            pushToast({ message: `已切换默认编辑器为 ${editors[editorKey]}` });
+                          },
+                          () => {
+                            setOptimisticEditor(prev);
+                            pushToast({ message: "保存默认编辑器失败，请重试", tone: "danger" });
+                          },
+                        );
+                    }}
+                  >
+                    {editors[editorKey]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </>
+    ) : null;
+
+  const projectsSettings = (
+    <ProjectsSettingsPanel
+      bridge={bridge}
+      view={view}
+      busy={busy}
+      canAdd={canAdd}
+      onAddProject={() => void run({ kind: "pick" })}
+      onStartSession={(machineId, nextProjectId, projectPath) => {
+        dirtyDraftRef.current = null;
+        void run(
+          machineId
+            ? {
+                kind: "startSession",
+                machineId,
+                projectId: nextProjectId,
+                projectPath,
+              }
+            : { kind: "newSession", projectId: nextProjectId },
+        );
       }}
+      onRequestRemoveWorktree={(wt) => setRemovingWorktree(wt)}
+      onToast={pushToast}
     />
   );
-  const permissionControl = sessionId ? renderPermissionControl("top") : undefined;
+
+  const aboutSettings = (
+    <AboutSettingsPanel view={view} devRuntime={devRuntime} onToast={pushToast} />
+  );
 
   return (
     <>
@@ -1940,6 +2017,9 @@ function ConnectedWindow({
             setHandoffModal({ sessionId: targetId });
           },
           harnesses: harnessesPanel,
+          generalSettings,
+          projectsSettings,
+          aboutSettings,
           permissions: (
             <>
               <Choice
@@ -2059,7 +2139,6 @@ function ConnectedWindow({
             path: effectivePath,
             isWorktree: effectiveIsWorktree,
             branchControl: sessionId ? activeSessionBranchControl : null,
-            permissionControl,
             controls: (
               <CascadingModelPicker
                 sessionKind="coding"
@@ -2156,7 +2235,6 @@ function ConnectedWindow({
                 projectId={projectId}
                 disabled={blocked || files.length > 0}
                 branch={draftWorkspaceControl}
-                extra={renderPermissionControl("bottom")}
                 add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
                 choose={(machine, root) => {
                   if (machine.machineId === location.machineId && root.id === projectId) return;

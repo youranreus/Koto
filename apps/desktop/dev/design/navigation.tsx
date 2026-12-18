@@ -609,21 +609,25 @@ export function Navigation({
       <div className="navTools">
         <Button
           shape="circle"
+          variant="secondary"
+          className="navCircleBtn"
           disabled={connected?.busy && !connected.requestPending}
           aria-label="搜索会话"
           title="搜索会话（⌘K）"
           onClick={openSearch}
         >
-          <Icon name="search" />
+          <Icon name="search" size="base" />
         </Button>
         <Button
           shape="circle"
+          variant="secondary"
+          className="navCircleBtn"
           disabled={connected?.busy && !connected.requestPending}
           aria-disabled={connected?.busy}
           aria-label="新建会话"
           onClick={connected?.busy ? undefined : create}
         >
-          <Icon name="plus" />
+          <Icon name="plus" size="base" />
         </Button>
       </div>
       <button

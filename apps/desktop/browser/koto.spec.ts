@@ -166,7 +166,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await page.getByRole("menuitem", { name: "本机" }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/test/example");
   expect(calls.some((i) => i.kind === "send")).toBe(false);
-  await expect(page.locator("[data-permission-picker='true']")).toContainText("完全访问");
+  await expect(page.locator(".composer").getByText("完全访问")).toHaveCount(0);
   await page.getByLabel("选择项目").click();
   await page.getByRole("menuitem", { name: "使用现有项目…" }).hover();
   await expect(page.getByRole("menuitem", { name: "添加现有文件夹" })).toBeVisible();
@@ -180,6 +180,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.locator("[data-workspace-target-trigger='true']")).toContainText("feature");
   expect(calls.some((i) => i.kind === "checkoutBranch")).toBe(false);
   await page.getByLabel("设置", { exact: true }).click();
+  await page.locator("#settings-执行权限").click();
   await expect(page.getByLabel("新会话默认权限")).toContainText("完全访问");
   await page.keyboard.press("Escape");
   await page.getByLabel("选择模型与思考深度").click();
@@ -214,10 +215,8 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   expect(await page.locator(".composerFooter").evaluate((el) => el.clientHeight)).toBe(
     footerHeight,
   );
-  await expect(page.locator(".composerFooter [data-workspace-path]")).toHaveAttribute(
-    "data-workspace-path",
-    "/test/example",
-  );
+  await expect(page.locator(".composerFooter")).not.toContainText("/test/example");
+  await expect(page.locator(".composerFooter")).not.toContainText("完全访问");
   await page.locator(".branchPicker").click();
   await page.getByRole("menuitem", { name: "feature" }).click();
   await expect
@@ -3295,14 +3294,11 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
 
   await page.goto(`${server.url}/app?desktop=koto`);
 
-  // 1. Permission ceiling disables 完全访问
-  const permBtn = page.locator("[data-permission-picker='true']");
-  await expect(permBtn).toContainText("需审批");
-  await permBtn.click();
-  await expect(page.getByRole("menuitem", { name: /完全访问/ })).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
+  // 1. Permission ceiling disables 完全访问 in Settings -> 执行权限
+  await page.getByLabel("设置", { exact: true }).click();
+  await page.locator("#settings-执行权限").click();
+  await expect(page.getByLabel("新会话默认权限")).toContainText("需审批");
+  await expect(page.getByRole("dialog")).toContainText("当前设备或项目权限上限为「需审批」");
   await page.keyboard.press("Escape");
 
   // 2. Standalone Worktree deletion confirmation
@@ -3363,4 +3359,216 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
   await expect
     .poll(() => calls.find((i) => i.kind === "openProject" && i.sessionId === "s-codex"))
     .toMatchObject({ kind: "openProject", sessionId: "s-codex" });
+});
+
+test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设置弹窗（常规/外观/对话/项目/关于）", async ({
+  page,
+}) => {
+  const settingsCalls: unknown[] = [];
+  const projectCalls: unknown[] = [];
+  await page.exposeFunction("recordSettingsCall", (call: unknown) => settingsCalls.push(call));
+  await page.exposeFunction("recordProjectCall", (call: unknown) => projectCalls.push(call));
+  await page.addInitScript(() => {
+    const view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "m1",
+      editor: "system",
+      maxRuntimeMode: "approval-required",
+      projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+      projectId: "p1",
+      sessionId: "s1",
+      session: { title: "设置验收", cwd: "/repo/koto", branch: "main" },
+      workspaceOptions: {
+        git: true,
+        projectId: "p1",
+        path: "/repo/koto",
+        currentBranch: "main",
+        localBranches: ["main"],
+        branches: ["main"],
+        worktrees: [{ id: "wt-1", branch: "feat/ui", path: "/repo/koto/.wt/ui" }],
+      },
+      machines: [{ machineId: "m1", name: "本机", local: true, connected: true }],
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+          },
+        ],
+        items: [],
+      },
+      rows: [{ id: "u1", seq: 1, kind: "user", text: "你好" }],
+      detail: "ready",
+      pending: false,
+      harnesses: [
+        { id: "codex", name: "Codex", models: [{ id: "m1", name: "Codex 模型" }] },
+        { id: "antigravity", name: "Antigravity", models: [{ id: "ag1", name: "AG 模型" }] },
+      ],
+      strategy: {
+        harnessId: "codex",
+        model: "m1",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+      },
+    };
+    let projectData = {
+      machine: {
+        machineId: "m1",
+        epochId: "ep-1",
+        name: "本机",
+        localCeiling: "approve-required" as const,
+        maxRuntimeMode: "approval-required" as const,
+        mindMaxRuntimeMode: "approval-required" as const,
+        allowRemoteTerminal: false,
+      },
+      projects: [
+        {
+          projectId: "p1",
+          name: "Koto",
+          rootPath: "/repo/koto",
+          updatedAt: "2026-12-18T06:00:00.000Z",
+          worktreeSetupCommand: "pnpm install",
+          allowMainWorkspaceDispatch: false,
+          maxRuntimeMode: "approval-required" as const,
+          authorizationLevel: "approve-required" as const,
+          mindMaxRuntimeMode: "approval-required" as const,
+        },
+      ],
+    };
+    Object.assign(window, {
+      kotoDevRuntime: {
+        getInfo: async () => ({
+          mode: "desktop:dev",
+          instance: "m4-ui",
+          harnessMode: "real",
+          workspaceDir: "/repo/koto",
+          discoveryHome: "/tmp/koto",
+          desktopDataDir: "/tmp/koto-desktop",
+          homeUrl: "http://127.0.0.1:4173",
+        }),
+      },
+      koto: {
+        listen: () => () => {},
+        local: async () => view,
+        settings: async (req: unknown) => {
+          await (
+            window as Window &
+              typeof globalThis & { recordSettingsCall: (c: unknown) => Promise<void> }
+          ).recordSettingsCall(req);
+          return { editor: "cursor" };
+        },
+        projects: async (req: { kind: string; worktreeSetupCommand?: string }) => {
+          await (
+            window as Window &
+              typeof globalThis & { recordProjectCall: (c: unknown) => Promise<void> }
+          ).recordProjectCall(req);
+          if (req.kind === "edit" && req.worktreeSetupCommand !== undefined) {
+            projectData = {
+              ...projectData,
+              projects: projectData.projects.map((p) => ({
+                ...p,
+                worktreeSetupCommand: req.worktreeSetupCommand ?? "",
+              })),
+            };
+          }
+          return projectData;
+        },
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Composer footer has no permission picker or raw path string
+  await expect(page.locator(".composerFooter")).toContainText("main");
+  await expect(page.locator(".composerFooter")).toContainText("本机");
+  await expect(page.locator(".composerFooter")).not.toContainText("/repo/koto");
+  await expect(page.locator(".composerFooter [data-permission-picker]")).toHaveCount(0);
+
+  // 2. Grok Bot elevated circle buttons in sidebar header
+  const searchBtn = page.locator(".navTools button[aria-label='搜索会话']");
+  await expect(searchBtn).toHaveCSS("width", "36px");
+  await expect(searchBtn).toHaveCSS("height", "36px");
+  await expect(searchBtn).toHaveCSS("border-radius", "9999px");
+
+  // 3. Settings modal matches Grok Build dimensions (900x700), 216px nav, 14px tab font & 400/500 weights
+  await page.getByLabel("设置", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box?.width).toBeCloseTo(900, 0);
+  expect(box?.height).toBeCloseTo(700, 0);
+  const navBox = await dialog.locator("nav[aria-label='设置分类']").boundingBox();
+  expect(navBox?.width).toBeCloseTo(216, 0);
+
+  const generalTab = dialog.locator("#settings-常规");
+  const appearanceTab = dialog.locator("#settings-外观");
+  await expect(generalTab).toHaveAttribute("aria-current", "true");
+  await expect(generalTab).toHaveCSS("font-size", "14px");
+  await expect(generalTab).toHaveCSS("font-weight", "500");
+  await expect(appearanceTab).toHaveCSS("font-size", "14px");
+  await expect(appearanceTab).toHaveCSS("font-weight", "400");
+
+  // 4. 常规 tab: external editor pill updates via bridge.settings with data-settings-action
+  const cursorBtn = dialog
+    .locator("[data-editor-picker='true']")
+    .getByRole("button", { name: "Cursor" });
+  await expect(cursorBtn).toHaveAttribute("data-settings-action", '["local","editor"]');
+  await cursorBtn.click();
+  await expect
+    .poll(() => settingsCalls.find((c) => (c as { kind?: string }).kind === "editor"))
+    .toMatchObject({ kind: "editor", targetKey: "local", editor: "cursor" });
+
+  // 5. 外观 tab: adjust typography and preview
+  await appearanceTab.click();
+  await expect(dialog.getByText("实时预览")).toBeVisible();
+  const msgSizeInput = dialog.getByLabel("消息字号", { exact: true });
+  await msgSizeInput.fill("17");
+  await msgSizeInput.blur();
+
+  // 6. 对话 tab: toggle 宽对话 & switch 发送快捷键
+  await dialog.locator("#settings-对话").click();
+  await expect(dialog.getByText("宽对话")).toBeVisible();
+  await dialog.locator("#wide-chat").click();
+  await expect(dialog.locator("#wide-chat")).toHaveAttribute("aria-checked", "true");
+
+  // 7. 项目 tab: lists projects, manages Worktree setup script with data-projects-action, shows Worktrees
+  await dialog.locator("#settings-项目").click();
+  const projectsPane = dialog.locator("[data-settings-projects='true']");
+  await expect(projectsPane).toContainText("Koto");
+  await expect(projectsPane).toContainText("/repo/koto");
+  await expect(projectsPane).toContainText("feat/ui");
+  await projectsPane.getByRole("button", { name: "管理项目 Koto" }).click();
+  const setupInput = projectsPane.getByLabel("Koto Worktree 初始化脚本");
+  await expect(setupInput).toHaveValue("pnpm install");
+  await setupInput.fill("pnpm install --frozen-lockfile");
+  const saveSetupBtn = projectsPane.getByRole("button", { name: "保存", exact: true });
+  await expect(saveSetupBtn).toHaveAttribute("data-projects-action", /"kind":"edit"/);
+  await saveSetupBtn.click();
+  await expect
+    .poll(() => projectCalls.find((c) => (c as { kind?: string }).kind === "edit"))
+    .toMatchObject({
+      kind: "edit",
+      projectId: "p1",
+      worktreeSetupCommand: "pnpm install --frozen-lockfile",
+    });
+
+  // 8. 关于 tab: shows Koto Desktop, runtime mode, instance, devices, and harnesses
+  await dialog.locator("#settings-关于").click();
+  const aboutPane = dialog.locator("[data-settings-about='true']");
+  await expect(aboutPane).toContainText("Koto Desktop");
+  await expect(aboutPane).toContainText("隔离开发模式（实例：m4-ui · 真实智能体）");
+  await expect(aboutPane).toContainText("2 个（Codex、Antigravity）");
+
+  // 9. Settings search filters tabs live
+  const searchInput = dialog.getByLabel("搜索设置");
+  await searchInput.fill("Worktree");
+  await expect(dialog.locator("#settings-项目")).toBeVisible();
+  await expect(dialog.locator("#settings-关于")).toHaveCount(0);
 });

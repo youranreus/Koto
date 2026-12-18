@@ -458,16 +458,200 @@
   color: var(--koto-accent-text);
 }
 
-.composerRealPath {
-  max-width: 240px;
+.settingsPageHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
 }
 
-.composerRealPath span {
+.settingsPageHead h3 {
+  margin: 0;
+}
+
+.settingsEmptyRow {
+  padding: 16px 0;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+}
+
+.projectSettingsItem {
+  padding: 12px 0;
+}
+
+.projectSettingsItem + .projectSettingsItem {
+  border-top: 1px solid var(--koto-border-quaternary);
+}
+
+.projectSettingsHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.projectSettingsHeader > svg {
+  color: var(--koto-icon-secondary);
+  flex: none;
+}
+
+.projectSettingsMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.projectSettingsMeta strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.projectSettingsMeta small {
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.projectMachineTag {
+  padding: 1px 6px;
+  border-radius: var(--koto-radius-sm);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xxs);
+  font-weight: 400;
+}
+
+.projectSettingsActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.projectSettingsDetail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--koto-border-quaternary);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.projectDetailCol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settingsGeneralEditor {
+  padding: 12px 0;
+}
+
+.projectDetailLabel {
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  color: var(--koto-text-primary);
+}
+
+.projectSetupRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.projectSetupRow input {
+  flex: 1;
+}
+
+.settingsPillGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settingsPillBtn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-secondary);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+  line-height: 18px;
+  font-weight: 400;
+  cursor: pointer;
+  transition:
+    background-color var(--koto-motion-fast),
+    border-color var(--koto-motion-fast),
+    color var(--koto-motion-fast);
+}
+
+.settingsPillBtn:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.settingsPillBtn.active {
+  background: var(--koto-fill-active);
+  border-color: var(--koto-border-primary);
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.settingsPillBtn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.projectDetailFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.projectRemoveConfirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aboutKvRow {
+  justify-content: space-between;
+}
+
+.aboutValue {
+  margin: 0 0 0 auto;
+  color: var(--koto-text-secondary);
+  text-align: right;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aboutNumeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.aboutMono {
   font-family: var(--koto-font-mono);
-  font-size: 11px;
+}
+
+.projectsSettings h4 {
+  font-variant-numeric: tabular-nums;
 }
 
 .searchResults h4 {

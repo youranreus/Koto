@@ -11,6 +11,32 @@ const sections = [
   ["设备", "项目", "服务连接"],
   ["快捷键", "关于"],
 ] as const;
+const connectedSectionsFull = [
+  ["常规", "外观", "对话"],
+  ["编码工具", "执行权限"],
+  ["项目"],
+  ["关于"],
+] as const;
+const connectedSectionsNoHarness = [
+  ["常规", "外观", "对话"],
+  ["执行权限"],
+  ["项目"],
+  ["关于"],
+] as const;
+const searchKeywords: Record<string, string> = {
+  常规: "常规 主题 浅色 深色 跟随系统 滚动条 减少动态效果 编辑器 外部编辑器",
+  外观: "外观 主题 字体 字号 行高 代码字号 终端字体 排版 预览",
+  对话: "对话 宽对话 发送快捷键 Enter 公开中间说明 折叠长代码块 阅读 输入",
+  工作台: "工作台 文件显示 代码字号",
+  编码工具: "编码工具 智能体 Codex Claude Antigravity 模型 环境变量 CLI Home",
+  助理: "助理 显示名称",
+  执行权限: "执行权限 权限 需审批 自动改文件 自动执行 完全访问 权限上限",
+  设备: "设备 连接状态 机器",
+  项目: "项目 文件夹 Worktree 分支 初始化脚本 权限上限 移除项目",
+  服务连接: "服务连接 服务器 地址",
+  快捷键: "快捷键 新建会话",
+  关于: "关于 版本 诊断 后台服务 状态",
+};
 const icons = {
   常规: "settings",
   外观: "sliders",
@@ -348,6 +374,9 @@ function VerifiedField({
 export function Settings({
   connectedPermissions,
   connectedHarnesses,
+  connectedGeneral,
+  connectedProjects,
+  connectedAbout,
   prefs,
   patch,
   available,
@@ -363,20 +392,36 @@ export function Settings({
   recover: (reason: "权限不足" | "离线") => void;
   connectedPermissions?: ReactNode;
   connectedHarnesses?: ReactNode;
+  connectedGeneral?: ReactNode;
+  connectedProjects?: ReactNode;
+  connectedAbout?: ReactNode;
   start: string;
   narrow: boolean;
 }) {
   const [page, go] = useState(start);
+  const [searchQuery, setSearchQuery] = useState("");
   const detail = useRef<HTMLElement>(null);
   const navRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const { local, shared } = prefs;
   const p = local ?? shared;
-  const groups = connectedPermissions
-    ? ([
-        connectedHarnesses ? (["执行权限", "编码工具"] as const) : (["执行权限"] as const),
-      ] as const)
+  const rawGroups = connectedPermissions
+    ? connectedHarnesses
+      ? connectedSectionsFull
+      : connectedSectionsNoHarness
     : sections;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const groups = normalizedQuery
+    ? rawGroups
+        .map((group) =>
+          group.filter((name) => {
+            const haystack = `${name} ${searchKeywords[name] ?? ""}`.toLowerCase();
+            return haystack.includes(normalizedQuery);
+          }),
+        )
+        .filter((group) => group.length > 0)
+    : rawGroups;
   const allPages = groups.flat();
+  const activePage = page || "常规";
   return (
     <div className="settings">
       {(!narrow || !page) && (
@@ -392,32 +437,72 @@ export function Settings({
             navRefs.current[nextIdx]?.focus();
           }}
         >
-          {groups.map((group) => (
-            <div key={group.join()}>
-              {group.map((name) => {
-                const navIndex = allPages.indexOf(name);
-                return (
-                  <Button
-                    ref={(el) => {
-                      navRefs.current[navIndex] = el;
-                    }}
-                    type="button"
-                    variant="ghost"
-                    id={`settings-${name}`}
-                    key={name}
-                    aria-current={(page || "常规") === name}
-                    onClick={() => {
-                      go(name);
-                      requestAnimationFrame(() => detail.current?.focus());
-                    }}
-                  >
-                    <Icon name={icons[name]} />
-                    {name}
-                  </Button>
-                );
-              })}
-            </div>
-          ))}
+          <div className="settingsSearchBox">
+            <Icon name="search" size="xs" />
+            <input
+              type="search"
+              aria-label="搜索设置"
+              placeholder="搜索设置"
+              value={searchQuery}
+              onChange={(e) => {
+                const nextQ = e.target.value;
+                setSearchQuery(nextQ);
+                const trimmed = nextQ.trim().toLowerCase();
+                if (trimmed) {
+                  const firstMatch = rawGroups
+                    .flat()
+                    .find((name) =>
+                      `${name} ${searchKeywords[name] ?? ""}`.toLowerCase().includes(trimmed),
+                    );
+                  if (firstMatch && firstMatch !== activePage) {
+                    go(firstMatch);
+                  }
+                }
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="settingsSearchClear"
+                aria-label="清除设置搜索"
+                onClick={() => setSearchQuery("")}
+              >
+                <Icon name="x" size="xs" />
+              </button>
+            )}
+          </div>
+          {groups.length === 0 ? (
+            <p className="settingsNavEmpty" role="status">
+              无匹配设置项
+            </p>
+          ) : (
+            groups.map((group) => (
+              <div key={group.join()} className="settingsNavGroup">
+                {group.map((name) => {
+                  const navIndex = allPages.indexOf(name);
+                  return (
+                    <Button
+                      ref={(el) => {
+                        navRefs.current[navIndex] = el;
+                      }}
+                      type="button"
+                      variant="ghost"
+                      id={`settings-${name}`}
+                      key={name}
+                      aria-current={activePage === name}
+                      onClick={() => {
+                        go(name);
+                        requestAnimationFrame(() => detail.current?.focus());
+                      }}
+                    >
+                      <Icon name={icons[name]} size="sm" />
+                      {name}
+                    </Button>
+                  );
+                })}
+              </div>
+            ))
+          )}
         </nav>
       )}
       {(!narrow || page) && (
@@ -434,17 +519,21 @@ export function Settings({
             </Button>
           )}
           <div className="settingsContent">
-            {page === "编码工具" && connectedHarnesses ? (
+            {activePage === "编码工具" && connectedHarnesses ? (
               connectedHarnesses
+            ) : activePage === "项目" && connectedProjects ? (
+              connectedProjects
+            ) : activePage === "关于" && connectedAbout ? (
+              connectedAbout
             ) : (
               <>
-                <h3>{page || "常规"}</h3>
-                {page !== "外观" && (
+                <h3>{activePage}</h3>
+                {activePage !== "外观" && (
                   <h4>
                     {
                       {
                         常规: "应用",
-                        对话: "阅读",
+                        对话: "阅读与输入",
                         工作台: "文件显示",
                         编码工具: "新建会话",
                         助理: "显示",
@@ -454,12 +543,12 @@ export function Settings({
                         服务连接: "服务器",
                         快捷键: "会话操作",
                         关于: "应用信息",
-                      }[page || "常规"]
+                      }[activePage]
                     }
                   </h4>
                 )}
-                <div className={page === "外观" ? "appearance" : "formGroup"}>
-                  {(!page || page === "常规") && (
+                <div className={activePage === "外观" ? "appearance" : "formGroup"}>
+                  {activePage === "常规" && (
                     <>
                       <Choice
                         label="主题"
@@ -611,6 +700,7 @@ export function Settings({
                     </>
                   )}
                 </div>
+                {activePage === "常规" && connectedGeneral}
               </>
             )}
           </div>

@@ -112,7 +112,6 @@ export interface ComposerPanelProps {
         skillLabels: ReadonlyMap<string, string>;
         complete: Complete;
         controls: ReactNode;
-        permissionControl?: ReactNode;
         branchControl: ReactNode;
         path: string;
         isWorktree?: boolean | undefined;
@@ -1315,7 +1314,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
             </div>
           </motion.div>
         </motion.div>
-        {/* Footer status bar below composer: branch, permission, real path, device, minimal ring-only usage */}
+        {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
         <div className="composerFooter" data-composer-footer="true">
           <div className="composerEnvMeta">
             {connected
@@ -1327,17 +1326,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     <span>{branch}</span>
                   </span>
                 )}
-            {connected?.permissionControl}
-            {connected?.path && (
-              <span
-                className="envTag composerRealPath"
-                data-workspace-path={connected.path}
-                title={connected.path}
-              >
-                <Icon name={connected.isWorktree ? "git-fork" : "folder"} size="xs" />
-                <span>{connected.path}</span>
-              </span>
-            )}
             <span className="envTag" title={connected?.path}>
               <Icon name="laptop" size="xs" />
               <span>{device}</span>
