@@ -4031,7 +4031,8 @@ body {
   background: var(--koto-fill-active);
 }
 .composerRegion .composer button[data-variant="primary"].composerSendBtn,
-.composerRegion .composer button[data-variant="primary"].composerStopBtn {
+.composerRegion .composer button[data-variant="primary"].composerStopBtn,
+.composerRegion .composer button[data-variant="secondary"].composerStopBtn {
   width: 32px;
   height: 32px;
   padding: 0;

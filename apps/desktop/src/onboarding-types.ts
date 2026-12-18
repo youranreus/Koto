@@ -200,6 +200,8 @@ export interface LocalView {
     id: string;
     kind: "user" | "step" | "assistant";
     text: string;
+    body?: string | undefined;
+    attachments?: readonly { id: string; filename: string; expired?: boolean }[] | undefined;
     seq?: number;
     status?: "running" | "success" | "failed" | "pending";
     title?: string;

@@ -120,14 +120,15 @@ function $projectMentions(
     const isQuoteRef = isLinkToken && /^#msg-\d+$/.test(linkHref);
     const isAttachmentRef =
       isLinkToken && (/^#att-[^)\r\n]+$/.test(linkHref) || /^#paste-\d+$/.test(linkHref));
-    const label = isLinkToken
+    const rawLabel = isLinkToken
       ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]")
       : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
     const isDir =
       isLinkToken &&
       !isQuoteRef &&
       !isAttachmentRef &&
-      (label.endsWith("/") || linkHref.endsWith("/"));
+      (rawLabel.endsWith("/") || linkHref.endsWith("/"));
+    const label = isDir && rawLabel.length > 1 ? rawLabel.replace(/\/+$/, "") : rawLabel;
     part.replace(
       new MentionNode({
         kind: isQuoteRef ? "quote" : isLinkToken ? (isDir ? "directory" : "file") : "skill",
@@ -315,7 +316,9 @@ function Editor({
               ? (option.displayName ?? skillDisplayName(option.label))
               : option.kind === "command" && !option.label.startsWith("/")
                 ? `/${option.label}`
-                : option.label;
+                : option.kind === "directory" && option.label.length > 1
+                  ? option.label.replace(/\/+$/, "")
+                  : option.label;
           const node = new MentionNode({ kind: option.kind, label, token: `${option.token} ` });
           selection.insertNodes([node]);
           node.selectNext(0, 0);
@@ -484,7 +487,9 @@ function Editor({
               ) : item.kind === "directory" ? (
                 <>
                   <Icon name="folder" size="sm" />
-                  <span className={styles.name}>{item.label}</span>
+                  <span className={styles.name}>
+                    {item.label.length > 1 ? item.label.replace(/\/+$/, "") : item.label}
+                  </span>
                   {(item.directory || (item.detail && item.detail !== item.label)) && (
                     <span className={styles.dir}>{item.directory ?? item.detail}</span>
                   )}

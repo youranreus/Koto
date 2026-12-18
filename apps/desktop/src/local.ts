@@ -51,14 +51,14 @@ function formatLocalPathToken(
     const rel = relative(projectRoot, filePath);
     if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
       const normRel = rel.split(sep).join("/").replace(/\/+$/, "");
-      const display = isDirectory ? `${normRel}/` : basename(filePath) || normRel;
+      const display = basename(filePath) || normRel;
       const escapedLabel = display.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
       return `[${escapedLabel}](${normRel}${suffix})`;
     }
   }
   const normAbs = filePath.split(sep).join("/").replace(/\/+$/, "");
   const name = basename(filePath) || normAbs;
-  const escapedLabel = `${name}${suffix}`.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+  const escapedLabel = name.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
   return `[${escapedLabel}](${normAbs}${suffix})`;
 }
 
@@ -537,16 +537,28 @@ export function transcript({
           break;
         }
         const files = frame.payload.attachments;
-        const labels = Array.isArray(files)
-          ? files.map((file) => {
-              if (!file || typeof file !== "object" || Array.isArray(file)) return "附件";
+        const rowAttachments = Array.isArray(files)
+          ? files.map((file, index) => {
+              if (!file || typeof file !== "object" || Array.isArray(file)) {
+                return { id: `${frame.seq}:att:${index}`, filename: "附件" };
+              }
               const name =
                 typeof file.filename === "string" && !/[/\\\r\n]/.test(file.filename)
                   ? file.filename
                   : "附件";
-              return file.status === "expired" ? `${name}（已过期）` : name;
+              const expired = file.status === "expired";
+              const id =
+                typeof file.attachmentId === "string" && file.attachmentId
+                  ? file.attachmentId
+                  : `${frame.seq}:att:${index}`;
+              return {
+                id,
+                filename: expired ? `${name}（已过期）` : name,
+                ...(expired ? { expired: true } : {}),
+              };
             })
           : [];
+        const labels = rowAttachments.map((file) => file.filename);
         const editedPrompt = turnId !== undefined ? updatedQueuedPrompts.get(turnId) : undefined;
         const rawBody = editedPrompt ?? (typeof text === "string" ? text : "");
         add(
@@ -554,6 +566,13 @@ export function transcript({
           "user",
           [rawBody, ...labels].filter(Boolean).join("\n"),
           rawBody.trim() ? frame.seq : undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            body: rawBody,
+            ...(rowAttachments.length ? { attachments: rowAttachments } : {}),
+          },
         );
         const message = rows.get(String(frame.seq));
         if (message && frame.payload.steered === true) message.steered = true;
@@ -762,13 +781,29 @@ export function transcript({
     for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
   if (pending) {
+    const pendingAttachments: { id: string; filename: string }[] = [
+      ...(pending.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
+      ...(pending.pastedTexts?.map((_, index) => ({
+        id: `pending-paste-${index + 1}`,
+        filename: `粘贴的文本-${index + 1}.txt`,
+      })) ?? []),
+    ];
     const labels = pending.attachments?.map((file) => file.filename) ?? [];
     if (pending.pastedTexts?.length) labels.push("粘贴的文本.txt");
     const quotes = pending.references?.map((r) => r.text.replace(/^/gm, "> ")) ?? [];
+    const pendingBody = [...quotes, pending.input.prompt].filter(Boolean).join("\n");
     add(
       "pending",
       "user",
       [...quotes, pending.input.prompt, ...labels].filter(Boolean).join("\n") || "附件",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        body: pendingBody,
+        ...(pendingAttachments.length ? { attachments: pendingAttachments } : {}),
+      },
     );
   }
   // Only rearrange slots in the active draft. A formal reply follows the

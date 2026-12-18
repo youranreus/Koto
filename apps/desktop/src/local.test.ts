@@ -488,6 +488,10 @@ test("only durable message text can be quoted, and expired attachments are visib
   expect(rows.map((row) => row.seq)).toEqual([undefined, 2, 3, undefined]);
   expect(rows[0]?.text).toContain("log.txt");
   expect(rows[0]?.text).toContain("过期");
+  expect(rows[0]?.body).toBe("");
+  expect(rows[0]?.attachments).toEqual([
+    { id: "1:att:0", filename: "log.txt（已过期）", expired: true },
+  ]);
   expect(rows[3]?.text).toBe("权限请求已取消");
 });
 

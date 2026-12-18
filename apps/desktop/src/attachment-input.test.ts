@@ -261,11 +261,12 @@ test("dropping a directory (inside or outside workspace) inserts an inline folde
 
   const first = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, insideDir);
   expect(first.error).toBeUndefined();
-  expect(first.composer?.prompt).toContain("[packages/ui/](packages/ui/)");
+  expect(first.composer?.prompt).toContain("[ui](packages/ui/)");
 
   const second = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideDir);
   expect(second.error).toBeUndefined();
   expect(second.composer?.prompt).toContain(`(${outsideDir}/)`);
+  expect(second.composer?.prompt).not.toContain("/](");
 
   // External non-image file: uses real local path token directly without #att or vault copy
   const third = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideText);

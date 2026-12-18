@@ -900,15 +900,10 @@ export function ComposerPanel(props: ComposerPanelProps) {
           立即补充
         </Button>
       )}
-      {isRunning && hasContent && (
-        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={onQueue}>
-          加入队列
-        </Button>
-      )}
-      {isRunning ? (
+      {isRunning && (
         <Button
           type="button"
-          variant="primary"
+          variant={hasContent ? "secondary" : "primary"}
           shape="circle"
           disabled={connected && !connected.canStop}
           className="composerStopBtn"
@@ -918,20 +913,29 @@ export function ComposerPanel(props: ComposerPanelProps) {
         >
           <Icon name="stop" size="sm" />
         </Button>
-      ) : (
+      )}
+      {(!isRunning || hasContent) && (
         <Button
           type="button"
           variant="primary"
           shape="circle"
           className="composerSendBtn"
-          aria-label="发送"
-          title={sendShortcut === "enter" ? "发送（Enter）" : "发送（⌘/Ctrl+Enter）"}
+          aria-label={isRunning ? "加入队列" : "发送"}
+          title={
+            isRunning
+              ? "加入队列"
+              : sendShortcut === "enter"
+                ? "发送（Enter）"
+                : "发送（⌘/Ctrl+Enter）"
+          }
           disabled={!hasContent || disabled}
           onClick={() => {
-            if (!composingRef.current) onSend();
+            if (composingRef.current) return;
+            if (isRunning) onQueue();
+            else onSend();
           }}
         >
-          <Icon name="arrow-up" size="sm" />
+          <Icon name={isRunning ? "undo-2" : "arrow-up"} size="sm" />
         </Button>
       )}
     </div>

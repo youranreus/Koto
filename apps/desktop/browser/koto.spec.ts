@@ -609,8 +609,25 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
                 prompt: "",
                 attachments: [{ id: "attachment", filename: "说明.md", sizeBytes: 12 }],
               };
-          } else if (intent.kind === "removeAttachment" || intent.kind === "prompt")
+          } else if (intent.kind === "removeAttachment") {
             view.composer = undefined;
+          } else if (intent.kind === "prompt") {
+            view.composer = undefined;
+            view.rows = [
+              ...view.rows,
+              {
+                id: `u-${view.revision + 1}`,
+                kind: "user",
+                text: [intent.prompt, ...(intent.attachmentIds?.length ? ["说明.md"] : [])]
+                  .filter(Boolean)
+                  .join("\n"),
+                body: intent.prompt,
+                ...(intent.attachmentIds?.length
+                  ? { attachments: [{ id: "attachment", filename: "说明.md" }] }
+                  : {}),
+              },
+            ];
+          }
           return { ...view, revision: ++view.revision };
         },
       },
@@ -638,7 +655,24 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
     .poll(() => calls.find((i) => i.kind === "removeAttachment"))
     .toMatchObject({ kind: "removeAttachment", attachmentId: "attachment" });
   await expect(inlineChip).toHaveCount(0);
-  await input.fill("");
+  await input.fill("附带说明");
+  await add.click();
+  await expect(inlineChip).toBeVisible();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({
+      kind: "prompt",
+      sessionId: "s",
+      prompt: "附带说明",
+      attachmentIds: ["attachment"],
+    });
+  await expect(inlineChip).toHaveCount(0);
+  await expect(input).toHaveText("");
+  const lastBubble = page.locator(".userBubble").last();
+  await expect(lastBubble.locator(".inlineMentionTag", { hasText: "说明.md" })).toBeVisible();
+  await expect(lastBubble).toContainText("附带说明");
+  // Standalone attachment send (empty text)
   await add.click();
   await expect(inlineChip).toBeVisible();
   await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -2948,8 +2982,8 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
   // 1. @ directory completion, $ skill completion, / command completion
   await input.click();
   await page.keyboard.insertText("@");
-  await page.getByRole("option", { name: /src\// }).click();
-  await expect(input.locator('[data-chip="src/"]')).toHaveAttribute(
+  await page.getByRole("option", { name: "src", exact: true }).click();
+  await expect(input.locator('[data-chip="src"]')).toHaveAttribute(
     "data-mention-kind",
     "directory",
   );
@@ -3007,7 +3041,9 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
     });
 
   await input.fill("明确排队消息");
-  await page.getByRole("button", { name: "加入队列", exact: true }).click();
+  const queueBtn = page.locator(".composerSendBtn");
+  await expect(queueBtn).toHaveAttribute("aria-label", "加入队列");
+  await queueBtn.click();
   await expect
     .poll(() => calls.find((i) => i.kind === "prompt" && i.deliveryMode === "queue"))
     .toMatchObject({

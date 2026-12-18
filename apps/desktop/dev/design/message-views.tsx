@@ -288,17 +288,20 @@ export function UserMessageBubble({
         >
           {separateAttachments &&
             separateAttachments.length > 0 &&
-            separateAttachments.map((att) => (
+            separateAttachments.map((att, idx) => (
               <Fragment key={att.id}>
                 <span className="inlineMentionTag" data-mention-kind="file">
-                  <FileIcon path={att.name} />
+                  <FileIcon path={att.name.replace(/（已过期）$/, "")} />
                   <span>{att.name}</span>
-                </span>{" "}
+                </span>
+                {idx < separateAttachments.length - 1 || segments.length > 0 ? " " : null}
               </Fragment>
             ))}
           {segments.map(({ seg, key }) => {
             if (seg.kind === "file") {
               const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");
+              const displayLabel =
+                isDir && seg.label.length > 1 ? seg.label.replace(/\/+$/, "") : seg.label;
               return (
                 <button
                   key={key}
@@ -308,7 +311,7 @@ export function UserMessageBubble({
                   onClick={() => onOpenFile?.({ path: seg.path, line: seg.line, label: seg.label })}
                 >
                   {isDir ? <Icon name="folder" size="sm" /> : <FileIcon path={seg.path} />}
-                  <span>{seg.label}</span>
+                  <span>{displayLabel}</span>
                 </button>
               );
             }

@@ -710,10 +710,21 @@ function turns(
     const time = row.startedAtMs ?? row.timestamp ?? Date.now();
     let turn = result.at(-1);
     if (row.kind === "user" || !turn) {
+      const userAttachments =
+        row.kind === "user" && row.attachments?.length
+          ? row.attachments.map((att) => ({
+              id: att.id,
+              name: att.filename,
+              kind: (/\.(?:png|jpe?g|webp|gif)(?:（已过期）)?$/i.test(att.filename)
+                ? "image"
+                : "file") as "image" | "file",
+            }))
+          : undefined;
       turn = {
         id: row.id,
         userSeq: row.kind === "user" ? row.seq : undefined,
-        userText: row.kind === "user" ? row.text : "",
+        userText: row.kind === "user" ? (row.body ?? row.text) : "",
+        ...(userAttachments ? { userAttachments } : {}),
         skillLabels,
         steered: !!row.steered,
         userTimestampMs: time,
@@ -1821,7 +1832,9 @@ function ConnectedWindow({
         );
     if (ok) {
       update((curr) =>
-        curr.prompt === prompt ? { ...curr, prompt: "", pastedTexts: undefined } : curr,
+        curr.prompt === prompt || stripInternalComposerTokens(curr.prompt) === outboundPrompt
+          ? { ...curr, prompt: "", pastedTexts: undefined }
+          : curr,
       );
       setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
     }
@@ -2229,7 +2242,12 @@ function ConnectedWindow({
           quoteMessage: (seq) => {
             if (!sessionId) return;
             const row = view.rows.find((item) => item.seq === seq);
-            const rawText = row && "text" in row && typeof row.text === "string" ? row.text : "";
+            const rawText =
+              row && "body" in row && typeof row.body === "string"
+                ? row.body
+                : row && "text" in row && typeof row.text === "string"
+                  ? row.text
+                  : "";
             const token = formatInlineQuoteToken(seq, rawText, skillLabels);
             if (!prompt.includes(`(#msg-${seq})`)) {
               const sep = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
