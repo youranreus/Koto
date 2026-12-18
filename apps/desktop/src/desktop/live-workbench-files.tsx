@@ -1,8 +1,14 @@
-import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Switch } from "@koto/design";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge } from "../access.ts";
 import { ResizeSash } from "../design/resize-sash.tsx";
-import { computeFileTreeLayout } from "../design/workbench-state.ts";
+import {
+  basename,
+  computeFileTreeLayout,
+  dirname,
+  FILE_BODY_MIN_WIDTH,
+  FILE_TREE_MIN_WIDTH,
+} from "../design/workbench-state.ts";
 import {
   decodeSource,
   type FileAction,
@@ -48,16 +54,16 @@ type DirEntry = Extract<FileResult, { kind: "list" }>["entries"][number];
 
 const READ_FAILURE = "无法读取，请检查设备连接和工作目录。";
 
-function highlightMatch(text: string, query: string) {
+function HighlightedName({ name, query }: { name: string; query: string }) {
   const q = query.trim();
-  if (!q) return text;
-  const idx = text.toLowerCase().indexOf(q.toLowerCase());
-  if (idx < 0) return text;
+  if (!q) return <>{name}</>;
+  const idx = name.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return <>{name}</>;
   return (
     <>
-      {text.slice(0, idx)}
-      <span className="wbLauncherHighlight">{text.slice(idx, idx + q.length)}</span>
-      {text.slice(idx + q.length)}
+      {name.slice(0, idx)}
+      <span className="wbLauncherMatchMark">{name.slice(idx, idx + q.length)}</span>
+      {name.slice(idx + q.length)}
     </>
   );
 }
@@ -65,35 +71,6 @@ function highlightMatch(text: string, query: string) {
 function fullPath(directory: string, relativePath: string): string {
   const base = directory.replace(/\/+$/, "");
   return base ? `${base}/${relativePath}` : relativePath;
-}
-
-function SearchModeToggle({
-  mode,
-  onChange,
-  className,
-}: {
-  mode: "name" | "text";
-  onChange: (mode: "name" | "text") => void;
-  className: string;
-}) {
-  return (
-    <div className={className}>
-      <button
-        type="button"
-        className={`wbTreeModeBtn ${mode === "name" ? "isActive" : ""}`}
-        onClick={() => onChange("name")}
-      >
-        文件名
-      </button>
-      <button
-        type="button"
-        className={`wbTreeModeBtn ${mode === "text" ? "isActive" : ""}`}
-        onClick={() => onChange("text")}
-      >
-        内容
-      </button>
-    </div>
-  );
 }
 
 function LiveDirectoryBranch({
@@ -133,21 +110,21 @@ function LiveDirectoryBranch({
 
   if (!result) {
     return (
-      <div className="wbTreeEmpty" style={{ paddingLeft: 10 + depth * 14 }}>
+      <div className="wbTreeRootCaption" style={{ paddingLeft: 10 + depth * 14 }}>
         正在读取目录…
       </div>
     );
   }
   if (result.kind !== "list") {
     return (
-      <div className="wbTreeEmpty" role="alert" style={{ paddingLeft: 10 + depth * 14 }}>
+      <div className="wbTreeRootCaption" role="alert" style={{ paddingLeft: 10 + depth * 14 }}>
         {result.kind === "error" ? result.message : READ_FAILURE}
       </div>
     );
   }
   if (!result.entries.length) {
     return (
-      <div className="wbTreeEmpty" style={{ paddingLeft: 10 + depth * 14 }}>
+      <div className="wbTreeRootCaption" style={{ paddingLeft: 10 + depth * 14 }}>
         空目录
       </div>
     );
@@ -160,7 +137,7 @@ function LiveDirectoryBranch({
         const isExpanded = entry.directory && expandedDirs.includes(childPath);
         const isActive = !entry.directory && selectedPath === childPath;
         return (
-          <div key={childPath}>
+          <div key={childPath} className="wbTreeNode">
             <ContextMenu.Root>
               <ContextMenu.Trigger asChild>
                 <button
@@ -169,6 +146,8 @@ function LiveDirectoryBranch({
                   style={{ paddingLeft: 10 + depth * 14 }}
                   data-wb-tree-path={childPath}
                   data-wb-tree-kind={entry.directory ? "dir" : "file"}
+                  aria-current={isActive ? "true" : undefined}
+                  aria-expanded={entry.directory ? isExpanded : undefined}
                   onClick={() => {
                     if (entry.directory) onToggleDir(childPath);
                     else onOpenFile({ path: childPath, line: 1 }, { pin: false });
@@ -179,23 +158,13 @@ function LiveDirectoryBranch({
                     }
                   }}
                 >
-                  {entry.directory ? (
-                    <>
-                      <span className={`wbTreeChevron ${isExpanded ? "isOpen" : ""}`}>
-                        <Icon name="chevron-right" size="xs" />
-                      </span>
-                      <span className="wbTreeIcon">
-                        <Icon name={isExpanded ? "folder-open" : "folder"} size="sm" />
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="wbTreeChevronSpacer" />
-                      <span className="wbTreeIcon">
-                        <FileIcon path={childPath} />
-                      </span>
-                    </>
-                  )}
+                  <span className="wbTreeIcon">
+                    {entry.directory ? (
+                      <Icon name={isExpanded ? "folder-open" : "folder"} size="sm" />
+                    ) : (
+                      <FileIcon path={childPath} />
+                    )}
+                  </span>
                   <span className="wbTreeLabel">{entry.name}</span>
                 </button>
               </ContextMenu.Trigger>
@@ -205,19 +174,16 @@ function LiveDirectoryBranch({
                     onSelect={() => onOpenFile({ path: childPath, line: 1 }, { pin: true })}
                   >
                     <Icon name="pin" size="sm" />
-                    固定打开
+                    固定打开文件
                   </ContextMenu.Item>
                 )}
-                <ContextMenu.Item onSelect={() => onQuotePath(childPath)}>
-                  <Icon name="at-sign" size="sm" />
+                <ContextMenu.Item
+                  onSelect={() => onQuotePath(entry.directory ? `${childPath}/` : childPath)}
+                >
+                  <Icon name="text-quote" size="sm" />
                   添加到对话
                 </ContextMenu.Item>
-                <ContextMenu.Item
-                  onSelect={() => onCopy(childPath, `已复制相对路径：${childPath}`)}
-                >
-                  <Icon name="copy" size="sm" />
-                  复制相对路径
-                </ContextMenu.Item>
+                <ContextMenu.Separator />
                 <ContextMenu.Item
                   onSelect={() => {
                     const abs = fullPath(directory, childPath);
@@ -226,6 +192,12 @@ function LiveDirectoryBranch({
                 >
                   <Icon name="copy" size="sm" />
                   复制路径
+                </ContextMenu.Item>
+                <ContextMenu.Item
+                  onSelect={() => onCopy(childPath, `已复制相对路径：${childPath}`)}
+                >
+                  <Icon name="copy" size="sm" />
+                  复制相对路径
                 </ContextMenu.Item>
               </ContextMenu.Content>
             </ContextMenu.Root>
@@ -294,8 +266,8 @@ export function LiveWorkbenchFiles({
   const dirCacheRef = useRef<Map<string, FileResult>>(new Map());
   const readGenRef = useRef(0);
   const gotoInputRef = useRef<HTMLInputElement>(null);
+  const launcherInputRef = useRef<HTMLInputElement>(null);
 
-  // Directory cache is keyed by `${target.scope}:${dirPath}`, so cross-session entries never collide.
   const requestFiles = useCallback(
     (action: FileAction): Promise<FileResult> => {
       if (!bridge.files) {
@@ -321,7 +293,6 @@ export function LiveWorkbenchFiles({
     [requestFiles, target.scope],
   );
 
-  // Debounced search (name or case-sensitive text)
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
@@ -369,12 +340,10 @@ export function LiveWorkbenchFiles({
 
   const readFileAction = useEffectEvent((action: FileAction) => requestFiles(action));
   const readInitialRevision = useEffectEvent(() => currentLoc?.revision);
-
   const readKey = currentPath
     ? `${target.scope}:${currentPath}:${currentVisit}:${reloadToken}`
     : "";
 
-  // Read full file content (including >256 KiB chunked koto-preview:// SourceHandle decoding)
   useEffect(() => {
     if (!readKey || !currentPath) {
       setLoadedDoc(null);
@@ -471,8 +440,9 @@ export function LiveWorkbenchFiles({
   );
 
   const treeLayout = computeFileTreeLayout(workbenchWidth, treeWidth, treeOpen);
-  const maxDockedTreeWidth = Math.max(128, workbenchWidth - 300);
-  const effectiveTreeOpen = treeOpen;
+  const maxDockedTreeWidth = Math.max(FILE_TREE_MIN_WIDTH, workbenchWidth - FILE_BODY_MIN_WIDTH);
+  const isBlank = !tab || !currentPath;
+  const narrowToolbar = workbenchWidth < 440;
   const canBack = Boolean(tab && tab.index > 0);
   const canForward = Boolean(tab && tab.index < tab.history.length - 1);
   const isHtmlText = Boolean(
@@ -539,279 +509,18 @@ export function LiveWorkbenchFiles({
     updateCurrentLocation({ line: parsed, mode: "source" }, false);
   }
 
-  const breadcrumbs = currentPath ? currentPath.split("/") : [];
-
-  const treeAside = effectiveTreeOpen && (
-    <>
-      {treeLayout.mode === "overlay" && (
-        <button
-          type="button"
-          className="wbOverlayScrim"
-          aria-label="关闭目录浮层"
-          onClick={onToggleTree}
-        />
-      )}
-      <aside
-        className={`wbRightTree ${treeLayout.mode === "overlay" ? "isOverlay" : "isDocked"}`}
-        aria-label="项目文件目录"
-        data-file-tree-mode={treeLayout.mode}
-        style={{ width: treeLayout.width }}
-      >
-        {treeLayout.mode === "docked" && (
-          <ResizeSash
-            label="调整目录宽度"
-            side="left"
-            reverse
-            min={128}
-            max={maxDockedTreeWidth}
-            value={treeLayout.width}
-            onResize={onResizeTree}
-          />
-        )}
-        <div className="wbTreeSearchHeader">
-          <div className="wbTreeSearchBox">
-            <Icon name="search" size="xs" />
-            <input
-              type="search"
-              className="wbTreeSearchInput"
-              aria-label={searchMode === "name" ? "按文件名搜索" : "按内容搜索（区分大小写）"}
-              placeholder={searchMode === "name" ? "搜索文件…" : "搜索内容（区分大小写）…"}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="wbTreeSearchClear"
-                aria-label="清空搜索"
-                onClick={() => setSearchQuery("")}
-              >
-                <Icon name="x" size="xs" />
-              </button>
-            )}
-          </div>
-          <SearchModeToggle
-            mode={searchMode}
-            onChange={setSearchMode}
-            className="wbTreeSearchModes"
-          />
-        </div>
-        <div className="wbTreeScroll koto-scroll-area">
-          {searchQuery.trim() ? (
-            searchBusy ? (
-              <div className="wbTreeEmpty">正在搜索…</div>
-            ) : searchError ? (
-              <div className="wbTreeEmpty" role="alert">
-                {searchError}
-              </div>
-            ) : searchResults.length === 0 ? (
-              <div className="wbTreeEmpty">未找到匹配结果</div>
-            ) : (
-              <>
-                {searchResults.map((match) => (
-                  <button
-                    type="button"
-                    key={`${match.path}:${match.line ?? 0}:${match.lineByteOffset ?? 0}:${match.text ?? ""}`}
-                    className="wbTreeRow wbTreeSearchResultRow"
-                    data-wb-search-match={match.path}
-                    onClick={() =>
-                      onOpenFile(
-                        {
-                          path: match.path,
-                          line: match.line ?? 1,
-                          ...(match.lineByteOffset !== undefined
-                            ? { lineByteOffset: match.lineByteOffset }
-                            : {}),
-                        },
-                        { pin: false },
-                      )
-                    }
-                    onDoubleClick={() =>
-                      onOpenFile(
-                        {
-                          path: match.path,
-                          line: match.line ?? 1,
-                          ...(match.lineByteOffset !== undefined
-                            ? { lineByteOffset: match.lineByteOffset }
-                            : {}),
-                        },
-                        { pin: true },
-                      )
-                    }
-                  >
-                    <span className="wbTreeIcon">
-                      <FileIcon path={match.path} />
-                    </span>
-                    <span className="wbTreeMatchBody">
-                      <span className="wbTreeLabel">
-                        {highlightMatch(match.path, searchQuery)}
-                        {match.line ? `:${match.line}` : ""}
-                      </span>
-                      {match.text && <span className="wbTreeMatchSnippet">{match.text}</span>}
-                    </span>
-                  </button>
-                ))}
-                {searchTruncated && <div className="wbTreeEmpty">仅展示前部分匹配项</div>}
-              </>
-            )
-          ) : (
-            <LiveDirectoryBranch
-              path="."
-              depth={0}
-              selectedPath={currentPath}
-              directory={directory}
-              expandedDirs={expandedDirs}
-              loadDir={loadDir}
-              onToggleDir={onToggleDir}
-              onOpenFile={onOpenFile}
-              onQuotePath={(p) => onQuoteToDraft(p)}
-              onCopy={copyText}
-            />
-          )}
-        </div>
-      </aside>
-    </>
-  );
-
-  // Blank file launcher (when on "files" tab without an open file)
-  if (!tab || !currentPath) {
-    return (
-      <div className="wbFilesRoot" data-wb-files-launcher="true">
-        <div className="wbToolbar">
-          <div className="wbToolbarGroup">
-            <span className="wbBreadcrumbCurrent">文件</span>
-          </div>
-          <div className="wbToolbarSpacer" />
-          <div className="wbToolbarActions">
-            <Button
-              variant="ghost"
-              size="sm"
-              shape="square"
-              className="wbSidebarToggleBtn"
-              aria-label={effectiveTreeOpen ? "隐藏目录" : "显示目录"}
-              title={effectiveTreeOpen ? "隐藏目录" : "显示目录"}
-              aria-pressed={effectiveTreeOpen}
-              onClick={onToggleTree}
-            >
-              <Icon name="panel-right" size="sm" />
-            </Button>
-          </div>
-        </div>
-        <div className="wbSplitContainer">
-          <div className="wbFileMain koto-scroll-area">
-            <div className="wbFileLauncher">
-              <div className="wbLauncherSearchBox">
-                <Icon name="search" size="sm" />
-                <input
-                  type="search"
-                  className="wbLauncherSearchInput"
-                  aria-label="查找文件或内容"
-                  placeholder={
-                    searchMode === "name" ? "文件、文件夹…" : "按内容检索（区分大小写）…"
-                  }
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                <SearchModeToggle
-                  mode={searchMode}
-                  onChange={setSearchMode}
-                  className="wbLauncherModeToggle"
-                />
-              </div>
-
-              {searchQuery.trim() ? (
-                <div className="wbLauncherSection">
-                  <div className="wbLauncherSectionTitle">结果</div>
-                  {searchBusy ? (
-                    <div className="wbLauncherEmpty">正在检索…</div>
-                  ) : searchError ? (
-                    <div className="wbLauncherEmpty" role="alert">
-                      {searchError}
-                    </div>
-                  ) : searchResults.length === 0 ? (
-                    <div className="wbLauncherEmpty">没有找到匹配的文件</div>
-                  ) : (
-                    <div className="wbLauncherList">
-                      {searchResults.map((match) => (
-                        <button
-                          type="button"
-                          key={`${match.path}:${match.line ?? 0}:${match.lineByteOffset ?? 0}:${match.text ?? ""}`}
-                          className="wbLauncherItem"
-                          onClick={() =>
-                            onOpenFile(
-                              {
-                                path: match.path,
-                                line: match.line ?? 1,
-                                ...(match.lineByteOffset !== undefined
-                                  ? { lineByteOffset: match.lineByteOffset }
-                                  : {}),
-                              },
-                              { pin: false },
-                            )
-                          }
-                          onDoubleClick={() =>
-                            onOpenFile(
-                              {
-                                path: match.path,
-                                line: match.line ?? 1,
-                                ...(match.lineByteOffset !== undefined
-                                  ? { lineByteOffset: match.lineByteOffset }
-                                  : {}),
-                              },
-                              { pin: true },
-                            )
-                          }
-                        >
-                          <FileIcon path={match.path} />
-                          <span className="wbLauncherItemPath">
-                            {highlightMatch(match.path, searchQuery)}
-                            {match.line ? `:${match.line}` : ""}
-                          </span>
-                          {match.text && (
-                            <span className="wbLauncherItemSnippet">{match.text}</span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="wbLauncherSection">
-                  <div className="wbLauncherSectionTitle">最近</div>
-                  {recentFiles.length === 0 ? (
-                    <div className="wbLauncherEmpty">输入文件名或从右侧目录选择文件开始阅读</div>
-                  ) : (
-                    <div className="wbLauncherList">
-                      {recentFiles.map((filePath) => (
-                        <button
-                          type="button"
-                          key={filePath}
-                          className="wbLauncherItem"
-                          onClick={() => onOpenFile({ path: filePath, line: 1 }, { pin: false })}
-                          onDoubleClick={() =>
-                            onOpenFile({ path: filePath, line: 1 }, { pin: true })
-                          }
-                        >
-                          <FileIcon path={filePath} />
-                          <span className="wbLauncherItemPath">{filePath}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          {treeAside}
-        </div>
-      </div>
-    );
-  }
+  const segments = currentPath ? currentPath.split("/").filter(Boolean) : [];
 
   return (
-    <div className="wbFilesRoot" data-wb-file-path={currentPath}>
-      {/* 44px Minimal Breadcrumb Toolbar */}
-      <div className="wbToolbar">
+    <div
+      className="wbFilesRoot"
+      data-wb-files-launcher={isBlank ? "true" : undefined}
+      data-wb-file-path={currentPath ?? undefined}
+      data-tree-mode={treeLayout.mode}
+      data-tree-open={treeOpen ? "true" : "false"}
+    >
+      {/* 44px Grok Build Clean File Toolbar: [←] [→] [src > app.ts]  ...  [...] [🔍] [sidebar] */}
+      <div className="wbToolbar wbFileToolbar" role="toolbar" aria-label="文件工具栏">
         <div className="wbToolbarGroup">
           <Button
             variant="ghost"
@@ -822,7 +531,7 @@ export function LiveWorkbenchFiles({
             title="后退"
             onClick={() => navigateHistory(-1)}
           >
-            <Icon name="chevron-left" size="xs" />
+            <Icon name="chevron-left" size="base" />
           </Button>
           <Button
             variant="ghost"
@@ -833,76 +542,80 @@ export function LiveWorkbenchFiles({
             title="前进"
             onClick={() => navigateHistory(1)}
           >
-            <Icon name="chevron-right" size="xs" />
+            <Icon name="chevron-right" size="base" />
           </Button>
-          <div className="wbBreadcrumb" aria-label="文件路径">
-            {breadcrumbs.map((segment, index) => {
-              const isLast = index === breadcrumbs.length - 1;
-              const segPath = breadcrumbs.slice(0, index + 1).join("/");
+        </div>
+
+        {!isBlank && currentPath && (
+          <div className="wbBreadcrumb" title={fullPath(directory, currentPath)}>
+            {segments.map((seg, idx) => {
+              const isLast = idx === segments.length - 1;
+              const segPath = segments.slice(0, idx + 1).join("/");
               return (
-                <span key={segPath} className="wbBreadcrumbSegment">
-                  {index > 0 && (
+                <Fragment key={segPath}>
+                  {idx > 0 && (
                     <span className="wbBreadcrumbSep" aria-hidden="true">
                       <Icon name="chevron-right" size="xs" />
                     </span>
                   )}
                   {isLast ? (
-                    <span className="wbBreadcrumbCurrent" title={currentPath}>
-                      {segment}
-                    </span>
+                    <span className="wbBreadcrumbCurrent">{seg}</span>
                   ) : (
                     <button
                       type="button"
                       className="wbBreadcrumbParent wbBreadcrumbLink"
                       onClick={() => {
                         onExpandDir(segPath);
-                        if (!effectiveTreeOpen) onToggleTree();
+                        if (!treeOpen) onToggleTree();
                       }}
                     >
-                      {segment}
+                      {seg}
                     </button>
                   )}
-                </span>
+                </Fragment>
               );
             })}
           </div>
-        </div>
+        )}
 
         <div className="wbToolbarSpacer" />
 
-        <div className="wbToolbarActions">
-          {isHtmlText && loadedDoc?.kind === "text" && (
+        <div className="wbToolbarGroup">
+          {!isBlank && isHtmlText && loadedDoc?.kind === "text" && (
             <Button
-              variant="ghost"
               size="sm"
+              variant="secondary"
               onClick={() =>
                 onOpenHtmlPreview({
-                  title: breadcrumbs[breadcrumbs.length - 1] ?? "HTML 预览",
+                  title: basename(currentPath ?? "HTML 预览"),
                   html: loadedDoc.text,
                 })
               }
             >
               <Icon name="layout-template" size="xs" />
-              <span>预览 HTML</span>
+              预览 HTML
             </Button>
           )}
-          {previewable && (
-            <div className="wbSegToggle">
+
+          {!isBlank && previewable && !narrowToolbar && (
+            <fieldset className="wbModePill" aria-label="显示模式">
               <button
                 type="button"
-                className={`wbSegBtn ${activeMode === "preview" ? "isActive" : ""}`}
+                className={activeMode === "preview" ? "isSelected" : ""}
+                aria-pressed={activeMode === "preview"}
                 onClick={() => updateCurrentLocation({ mode: "preview" }, false)}
               >
                 预览
               </button>
               <button
                 type="button"
-                className={`wbSegBtn ${activeMode === "source" ? "isActive" : ""}`}
+                className={activeMode === "source" ? "isSelected" : ""}
+                aria-pressed={activeMode === "source"}
                 onClick={() => updateCurrentLocation({ mode: "source", previewTop: null }, false)}
               >
                 源码
               </button>
-            </div>
+            </fieldset>
           )}
 
           <DropdownMenu.Root>
@@ -913,122 +626,168 @@ export function LiveWorkbenchFiles({
                 shape="square"
                 aria-label="文件选项"
                 title="文件选项"
+                disabled={isBlank}
                 data-wb-file-menu="true"
               >
-                <Icon name="more-horizontal" size="sm" />
+                <Icon name="more-horizontal" size="base" />
               </Button>
             </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.Item onSelect={() => onQuoteToDraft(currentPath)}>
-                <Icon name="at-sign" size="sm" />
-                添加到对话
+            <DropdownMenu.Content align="end" className="wbFileOptionsMenu">
+              {previewable && narrowToolbar && (
+                <>
+                  <DropdownMenu.Item
+                    onSelect={() =>
+                      updateCurrentLocation(
+                        activeMode === "preview"
+                          ? { mode: "source", previewTop: null }
+                          : { mode: "preview" },
+                        false,
+                      )
+                    }
+                  >
+                    <span>{activeMode === "preview" ? "切换至源码" : "切换至预览"}</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator />
+                </>
+              )}
+              <DropdownMenu.Item
+                onSelect={() => {
+                  if (currentPath) onQuoteToDraft(currentPath);
+                }}
+              >
+                <span>添加到对话</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item
+                onSelect={() => {
+                  if (currentPath) {
+                    const abs = fullPath(directory, currentPath);
+                    copyText(abs, `已复制路径：${abs}`);
+                  }
+                }}
+              >
+                <span>复制路径</span>
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 onSelect={() => {
-                  const abs = fullPath(directory, currentPath);
-                  copyText(abs, `已复制路径：${abs}`);
+                  if (currentPath) copyText(currentPath, `已复制相对路径：${currentPath}`);
                 }}
               >
-                <Icon name="copy" size="sm" />
-                复制路径
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                onSelect={() => copyText(currentPath, `已复制相对路径：${currentPath}`)}
-              >
-                <Icon name="copy" size="sm" />
-                复制相对路径
+                <span>复制相对路径</span>
               </DropdownMenu.Item>
               {!remote && loadedDoc && (
                 <>
+                  <DropdownMenu.Separator />
                   <DropdownMenu.Item onSelect={() => void openExternal("finder")}>
-                    <Icon name="folder-open" size="sm" />在 Finder 中显示
+                    <span>在 Finder 中显示</span>
                   </DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => void openExternal(editor)}>
-                    <Icon name="arrow-up-right" size="sm" />用 {editors[editor]} 打开
-                  </DropdownMenu.Item>
+                  {editor !== "system" && (
+                    <DropdownMenu.Item onSelect={() => void openExternal(editor)}>
+                      <span>用 {editors[editor]} 打开</span>
+                    </DropdownMenu.Item>
+                  )}
                 </>
               )}
               <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => setShowLineNumbers((prev) => !prev)}>
-                <span className="wbMenuSwitchRow">
-                  <span>行号</span>
-                  <Switch
-                    className="wbMenuSwitch"
-                    aria-label="显示行号"
-                    checked={showLineNumbers}
-                    onCheckedChange={setShowLineNumbers}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                </span>
+              <DropdownMenu.Item
+                className="wbMenuSwitchRow"
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setShowLineNumbers((v) => !v);
+                }}
+              >
+                <span>行号</span>
+                <Switch
+                  className="wbMenuSwitch"
+                  aria-label="行号"
+                  checked={showLineNumbers}
+                  onCheckedChange={setShowLineNumbers}
+                  onClick={(e) => e.stopPropagation()}
+                />
               </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => setWordWrap((prev) => !prev)}>
-                <span className="wbMenuSwitchRow">
-                  <span>自动换行</span>
-                  <Switch
-                    className="wbMenuSwitch"
-                    aria-label="自动换行"
-                    checked={wordWrap}
-                    onCheckedChange={setWordWrap}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                </span>
+              <DropdownMenu.Item
+                className="wbMenuSwitchRow"
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setWordWrap((v) => !v);
+                }}
+              >
+                <span>自动换行</span>
+                <Switch
+                  className="wbMenuSwitch"
+                  aria-label="自动换行"
+                  checked={wordWrap}
+                  onCheckedChange={setWordWrap}
+                  onClick={(e) => e.stopPropagation()}
+                />
               </DropdownMenu.Item>
               {loadedDoc?.kind === "text" && (
-                <DropdownMenu.Item
-                  onSelect={() => {
-                    setGotoOpen(true);
-                    setGotoValue(String(currentLoc?.line ?? 1));
-                    requestAnimationFrame(() => gotoInputRef.current?.select());
-                  }}
-                >
-                  <span>转到行…</span>
-                </DropdownMenu.Item>
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item
+                    onSelect={() => {
+                      setGotoOpen(true);
+                      setGotoValue(String(currentLoc?.line ?? 1));
+                      requestAnimationFrame(() => gotoInputRef.current?.select());
+                    }}
+                  >
+                    <span>转到行…</span>
+                  </DropdownMenu.Item>
+                </>
               )}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
-
-          {loadedDoc?.kind === "text" && (
-            <Button
-              variant="ghost"
-              size="sm"
-              shape="square"
-              aria-label="在文件中查找"
-              title="查找（⌘F）"
-              aria-pressed={findOpen}
-              onClick={() => setFindOpen((prev) => !prev)}
-            >
-              <Icon name="search" size="sm" />
-            </Button>
-          )}
 
           <Button
             variant="ghost"
             size="sm"
             shape="square"
-            aria-label={effectiveTreeOpen ? "隐藏目录" : "显示目录"}
-            title={effectiveTreeOpen ? "隐藏目录" : "显示目录"}
-            aria-pressed={effectiveTreeOpen}
+            aria-label="查找"
+            title={isBlank ? "搜索文件与内容" : "在文件中查找（⌘F）"}
+            aria-pressed={!isBlank && findOpen}
+            onClick={() => {
+              if (isBlank) {
+                launcherInputRef.current?.focus();
+                return;
+              }
+              setFindOpen((prev) => !prev);
+            }}
+          >
+            <Icon name="search" size="base" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            shape="square"
+            className="wbSidebarToggleBtn"
+            aria-label="切换目录"
+            title="显示或隐藏目录"
+            aria-pressed={treeOpen}
             onClick={onToggleTree}
           >
-            <Icon name="panel-right" size="sm" />
+            <Icon name="sidebar" size="base" />
           </Button>
         </div>
       </div>
 
-      {gotoOpen && (
+      {/* Inline Go-to-Line Bar (matches workbench-files.tsx .wbFindBar) */}
+      {!isBlank && gotoOpen && (
         <form
-          className="wbInlineGotoBar"
+          className="wbFindBar"
+          data-file-goto-bar="true"
           onSubmit={(e) => {
             e.preventDefault();
             submitGotoLine();
           }}
         >
-          <input
+          <Icon name="corner-down-right" size="xs" />
+          <Input
             ref={gotoInputRef}
+            className="wbFindInput"
             type="number"
             min={1}
-            className="wbInlineGotoInput"
-            aria-label="输入目标行号"
+            aria-label="指定行号"
             placeholder="输入行号并回车…"
             value={gotoValue}
             onChange={(e) => setGotoValue(e.target.value)}
@@ -1039,18 +798,186 @@ export function LiveWorkbenchFiles({
               }
             }}
           />
-          <Button size="sm" type="submit">
-            跳转
+          <Button size="sm" variant="primary" type="submit">
+            定位
           </Button>
-          <Button size="sm" variant="ghost" type="button" onClick={() => setGotoOpen(false)}>
-            取消
+          <Button
+            variant="ghost"
+            size="sm"
+            shape="square"
+            aria-label="关闭行号定位"
+            onClick={() => setGotoOpen(false)}
+          >
+            <Icon name="x" size="xs" />
           </Button>
         </form>
       )}
 
+      {/* Clean Split Container (Left: File Launcher or Full Reader; Right: Clean File Tree with NO extra header!) */}
       <div className="wbSplitContainer">
         <div className="wbFileMain">
-          {loading ? (
+          {isBlank ? (
+            <div className="wbFileBody koto-scroll-area">
+              <div className="wbFileLauncher" data-file-launcher="true">
+                <div className="wbLauncherSearchBox">
+                  <Icon name="search" size="sm" />
+                  <input
+                    ref={launcherInputRef}
+                    className="wbLauncherSearchInput"
+                    aria-label={
+                      searchMode === "name" ? "搜索文件或文件夹" : "按内容搜索（区分大小写）"
+                    }
+                    placeholder={
+                      searchMode === "name" ? "文件、文件夹..." : "搜索文件内容（区分大小写）..."
+                    }
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      className="wbLauncherClearBtn"
+                      aria-label="清空搜索"
+                      onClick={() => {
+                        setSearchQuery("");
+                        launcherInputRef.current?.focus();
+                      }}
+                    >
+                      <Icon name="x" size="xs" />
+                    </button>
+                  )}
+                  <fieldset className="wbModePill" aria-label="检索方式">
+                    <button
+                      type="button"
+                      className={searchMode === "name" ? "isSelected" : ""}
+                      onClick={() => setSearchMode("name")}
+                    >
+                      文件名
+                    </button>
+                    <button
+                      type="button"
+                      className={searchMode === "text" ? "isSelected" : ""}
+                      onClick={() => setSearchMode("text")}
+                    >
+                      内容
+                    </button>
+                  </fieldset>
+                </div>
+
+                {searchQuery.trim().length > 0 ? (
+                  <div className="wbLauncherSection" data-file-launcher-results="true">
+                    <div className="wbLauncherSectionTitle">结果</div>
+                    {searchBusy ? (
+                      <div className="wbLauncherEmptyHint">正在检索…</div>
+                    ) : searchError ? (
+                      <div className="wbLauncherEmptyHint" role="alert">
+                        {searchError}
+                      </div>
+                    ) : searchResults.length === 0 ? (
+                      <div className="wbLauncherEmptyHint">未找到匹配结果</div>
+                    ) : (
+                      <ul className="wbResetList wbLauncherList">
+                        {searchResults.map((match) => {
+                          const parent = dirname(match.path);
+                          return (
+                            <li
+                              key={`${match.path}:${match.line ?? 0}:${match.lineByteOffset ?? 0}:${match.text ?? ""}`}
+                            >
+                              <button
+                                type="button"
+                                className="wbLauncherResultRow"
+                                data-wb-search-match={match.path}
+                                onClick={() =>
+                                  onOpenFile(
+                                    {
+                                      path: match.path,
+                                      line: match.line ?? 1,
+                                      ...(match.lineByteOffset !== undefined
+                                        ? { lineByteOffset: match.lineByteOffset }
+                                        : {}),
+                                    },
+                                    { pin: false },
+                                  )
+                                }
+                                onDoubleClick={() =>
+                                  onOpenFile(
+                                    {
+                                      path: match.path,
+                                      line: match.line ?? 1,
+                                      ...(match.lineByteOffset !== undefined
+                                        ? { lineByteOffset: match.lineByteOffset }
+                                        : {}),
+                                    },
+                                    { pin: true },
+                                  )
+                                }
+                              >
+                                <span className="wbTreeIcon">
+                                  <FileIcon path={match.path} />
+                                </span>
+                                <span className="wbLauncherResultName">
+                                  <HighlightedName
+                                    name={
+                                      match.line
+                                        ? `${basename(match.path)}:${match.line}`
+                                        : basename(match.path)
+                                    }
+                                    query={searchQuery}
+                                  />
+                                </span>
+                                <span className="wbLauncherResultDir">
+                                  {match.text ? match.text.trim() : parent}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                        {searchTruncated && (
+                          <li className="wbLauncherEmptyHint">仅展示前部分匹配结果</li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                ) : (
+                  <div className="wbLauncherSection">
+                    <div className="wbLauncherSectionTitle">最近</div>
+                    {recentFiles.length === 0 ? (
+                      <div className="wbLauncherEmptyHint">
+                        输入文件名或从右侧目录选择文件开始阅读
+                      </div>
+                    ) : (
+                      <ul className="wbResetList wbLauncherList">
+                        {recentFiles.map((filePath) => {
+                          const parent = dirname(filePath);
+                          return (
+                            <li key={filePath}>
+                              <button
+                                type="button"
+                                className="wbLauncherResultRow"
+                                data-launcher-recent={filePath}
+                                onClick={() =>
+                                  onOpenFile({ path: filePath, line: 1 }, { pin: false })
+                                }
+                                onDoubleClick={() =>
+                                  onOpenFile({ path: filePath, line: 1 }, { pin: true })
+                                }
+                              >
+                                <span className="wbTreeIcon">
+                                  <FileIcon path={filePath} />
+                                </span>
+                                <span className="wbLauncherResultName">{basename(filePath)}</span>
+                                {parent && <span className="wbLauncherResultDir">{parent}</span>}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : loading ? (
             <div className="wbLiveStatus" role="status">
               正在读取文件…
             </div>
@@ -1114,7 +1041,72 @@ export function LiveWorkbenchFiles({
             />
           ) : null}
         </div>
-        {treeAside}
+
+        {/* Clean Grok Build Right File Tree (NO bordered header bar, NO extra chevrons!) */}
+        {treeOpen && treeLayout.mode === "overlay" && (
+          <button
+            type="button"
+            className="wbOverlayScrim"
+            aria-label="关闭目录浮层"
+            onClick={onToggleTree}
+          />
+        )}
+
+        {treeOpen && (
+          <aside
+            className={`wbRightTree ${treeLayout.mode === "overlay" ? "isOverlay" : "isDocked"}`}
+            aria-label="项目文件目录"
+            data-file-tree-panel="true"
+            data-file-tree-mode={treeLayout.mode}
+            style={{
+              width: treeLayout.width,
+              maxWidth:
+                treeLayout.mode === "overlay" ? `${treeLayout.maxOverlayWidth}px` : undefined,
+            }}
+          >
+            {treeLayout.draggable && (
+              <ResizeSash
+                label="文件目录宽度"
+                side="left"
+                reverse
+                min={FILE_TREE_MIN_WIDTH}
+                max={maxDockedTreeWidth}
+                value={treeLayout.width}
+                onResize={onResizeTree}
+              />
+            )}
+            <div className="wbTreeScroll koto-scroll-area" role="tree" aria-label="文件目录">
+              {treeLayout.mode === "overlay" && (
+                <div className="wbTreeRootCaption">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    shape="square"
+                    aria-label="收起目录"
+                    onClick={onToggleTree}
+                  >
+                    <Icon name="x" size="xs" />
+                  </Button>
+                </div>
+              )}
+              <LiveDirectoryBranch
+                path="."
+                depth={0}
+                selectedPath={currentPath}
+                directory={directory}
+                expandedDirs={expandedDirs}
+                loadDir={loadDir}
+                onToggleDir={onToggleDir}
+                onOpenFile={(loc, opts) => {
+                  onOpenFile(loc, opts);
+                  if (treeLayout.mode === "overlay") onToggleTree();
+                }}
+                onQuotePath={(p) => onQuoteToDraft(p)}
+                onCopy={copyText}
+              />
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );

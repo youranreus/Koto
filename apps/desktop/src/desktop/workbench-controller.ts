@@ -263,7 +263,7 @@ export function resolveLiveWorkbenchTabs(
       tabs.push({ id, kind: "files", title: "文件", pinned: true, preview: false });
     } else if (id === "diff") {
       seen.add(id);
-      tabs.push({ id, kind: "diff", title: "变更审阅", pinned: true, preview: false });
+      tabs.push({ id, kind: "diff", title: "更改", pinned: true, preview: false });
     } else if (id.startsWith("file:")) {
       const fileTab = fileById.get(id);
       const loc = fileTab?.history[fileTab.index];

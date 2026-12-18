@@ -2,19 +2,19 @@ import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design"
 import { useEffect, useRef, useState } from "react";
 import type { DesktopBridge, View } from "../access.ts";
 import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
-import { DiffPanel } from "../diff-panel.tsx";
+import { basename } from "../design/workbench-state.ts";
 import type { FileLocation, FileTarget } from "../file-access.ts";
 import { expandDirectory, type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
 import type { Editor } from "../settings-access.ts";
 import { terminalGesture } from "../terminal-access.ts";
 import {
   type TerminalCommands,
-  TerminalPane,
-  TerminalRunActionsPopover,
   TerminalUnavailable,
   useTerminalRuntime,
 } from "../terminal-dock.tsx";
+import { LiveWorkbenchDiff } from "./live-workbench-diff.tsx";
 import { LiveWorkbenchFiles } from "./live-workbench-files.tsx";
+import { LiveWorkbenchTerminal } from "./live-workbench-terminal.tsx";
 import {
   type LiveWorkbenchTransient,
   type ResolvedLiveTab,
@@ -172,10 +172,10 @@ export function LiveWorkbenchPanel({
                 const isPreview = tab.kind === "file" && tab.preview;
                 const termId = tab.terminal?.id;
                 const labelInfo =
-                  termId && terminalRuntime
+                  tab.terminal && terminalRuntime
                     ? {
                         primary: terminalRuntime.getName(
-                          tab.terminal!,
+                          tab.terminal,
                           Math.max(
                             0,
                             (view.terminals?.items ?? []).findIndex((i) => i.id === termId),
@@ -526,20 +526,20 @@ export function LiveWorkbenchPanel({
           />
         ) : activeTab.kind === "diff" ? (
           bridge.diff ? (
-            <div className="wbLiveDiffHost" data-wb-diff-root="true">
-              <DiffPanel
-                key={target.scope}
-                target={target}
-                bridge={bridge.diff}
-                saved={savedReviewsList(layout)}
-                save={(review, scrolling) =>
-                  onChangeLayout(saveReviewState(layout, review), scrolling)
-                }
-                append={(text) => quoteAndUnmaximize(text)}
-                onQuoteReference={quoteAndUnmaximize}
-                open={(path) => onOpenFile({ path, line: 1 }, { pin: false })}
-              />
-            </div>
+            <LiveWorkbenchDiff
+              key={target.scope}
+              target={target}
+              bridge={bridge.diff}
+              workbenchWidth={panelWidth}
+              theme={theme}
+              saved={savedReviewsList(layout)}
+              onSaveReview={(review, scrolling) =>
+                onChangeLayout(saveReviewState(layout, review), scrolling)
+              }
+              onOpenFile={(path) => onOpenFile({ path, line: 1 }, { pin: false })}
+              onQuoteToDraft={quoteAndUnmaximize}
+              onNotify={onNotify}
+            />
           ) : (
             <div className="wbLiveStatus" role="status">
               当前环境暂不支持变更审阅。
@@ -547,22 +547,18 @@ export function LiveWorkbenchPanel({
           )
         ) : activeTab.kind === "terminal" ? (
           activeTab.terminal ? (
-            <div className="wbLiveTerminalHost" data-wb-terminal-root="true">
-              <TerminalPane
-                key={activeTab.terminal.id}
-                item={activeTab.terminal}
-                mode="right"
-                visible
-                cwd={directory}
-                runActions={
-                  <TerminalRunActionsPopover
-                    bridge={bridge}
-                    view={view}
-                    commands={terminalCommands}
-                  />
-                }
-              />
-            </div>
+            <LiveWorkbenchTerminal
+              key={activeTab.terminal.id}
+              bridge={bridge}
+              view={view}
+              item={activeTab.terminal}
+              index={Math.max(
+                0,
+                (view.terminals?.items ?? []).findIndex((i) => i.id === activeTab.terminal?.id),
+              )}
+              directory={directory}
+              commands={terminalCommands}
+            />
           ) : (
             <TerminalUnavailable />
           )
@@ -576,7 +572,7 @@ export function LiveWorkbenchPanel({
             stopped={activeTab.htmlTab.stopped}
             runId={activeTab.htmlTab.runId}
             surface="workbench-tab"
-            metaLabel={directory}
+            metaLabel={basename(directory) || directory}
             onRefresh={() =>
               onChangeTransient((prev) =>
                 updateHtmlTab(prev, activeTab.id, (tab) => ({

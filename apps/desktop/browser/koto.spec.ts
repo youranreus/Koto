@@ -3894,8 +3894,13 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
   await expect(page.locator(".wbTabLabelSecondary", { hasText: "chart" })).toBeVisible();
   await expect(page.locator(".wbTabLabelSecondary", { hasText: "cache" })).toBeVisible();
 
-  // 3. Case-sensitive content search in tree jumps to src/chart/index.ts
-  await page.locator(".wbTreeModeBtn", { hasText: "内容" }).click();
+  // 3. Case-sensitive content search in file launcher jumps to src/chart/index.ts (right tree stays clean without a search header)
+  await expect(
+    page.locator("aside[aria-label='项目文件目录'] input:not([type='range'])"),
+  ).toHaveCount(0);
+  await page.locator("[data-wb-add-trigger='true']").click();
+  await page.getByRole("menuitem", { name: /文件/ }).click();
+  await page.locator("[data-file-launcher='true'] .wbModePill button", { hasText: "内容" }).click();
   await page.getByLabel("按内容搜索（区分大小写）").fill("ChartNeedle");
   await expect(page.locator("[data-wb-search-match='src/chart/index.ts']")).toBeVisible();
   await page.getByLabel("清空搜索").click();
@@ -3904,7 +3909,7 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
   await page.locator("[data-wb-tree-path='docs']").click();
   await page.locator("[data-wb-tree-path='docs/guide.md']").dblclick();
   await expect(page.locator("[data-file-preview]")).toContainText("这是 Markdown 预览正文");
-  await page.locator(".wbSegBtn", { hasText: "源码" }).click();
+  await page.locator(".wbFileToolbar .wbModePill button", { hasText: "源码" }).click();
   await expect(page.locator("[data-file-preview]")).toHaveCount(0);
 
   // 5. File ... menu -> 添加到对话 preserves existing composer draft
@@ -4193,12 +4198,14 @@ test("M5：变更审阅范围与只读分支禁写、Git 暂存/丢弃确认/提
   // 1. Open Diff tab via ⇧⌘D shortcut
   await page.keyboard.press("Meta+Shift+D");
   await expect(page.locator("[data-wb-diff-root='true']")).toBeVisible();
-  const stageBtn = page.getByRole("button", { name: "暂存", exact: true });
-  await expect(stageBtn).toBeVisible();
-  await expect(stageBtn).toHaveAttribute("data-git-action", /"file","src\/app\.ts","stage"/);
+  const stageCheckbox = page
+    .locator("[data-diff-file-header='true']")
+    .getByRole("button", { name: "暂存", exact: true });
+  await expect(stageCheckbox).toBeVisible();
+  await expect(stageCheckbox).toHaveAttribute("data-git-action", /"file","src\/app\.ts","stage"/);
 
   // 2. Stage file -> triggers bridge.diff({ kind: "file", action: "stage" })
-  await stageBtn.click();
+  await stageCheckbox.click();
   await expect
     .poll(() => diffCalls.find((c) => (c as { action?: string }).action === "stage"))
     .toBeTruthy();
@@ -4216,13 +4223,13 @@ test("M5：变更审阅范围与只读分支禁写、Git 暂存/丢弃确认/提
     .toMatchObject({ kind: "file", action: "discard", confirmed: true });
 
   // 4. Switch to read-only branch comparison -> write buttons must disappear!
-  await page.getByRole("combobox", { name: "比较分支" }).click();
-  await page.getByRole("option", { name: /main/ }).click();
+  await page.getByRole("button", { name: "比较分支" }).click();
+  await page.getByRole("menuitem", { name: /main/ }).click();
   await expect(
     page.locator("[data-wb-diff-root='true']").getByRole("button", { name: "丢弃更改…" }),
   ).toHaveCount(0);
   await expect(
-    page.locator("[data-wb-diff-root='true']").getByRole("button", { name: "暂存", exact: true }),
+    page.locator("[data-wb-diff-root='true']").getByRole("button", { name: /暂存/ }),
   ).toHaveCount(0);
 
   // 5. Open two right-panel terminals via + menu, verify cwd & Run Actions, verify Esc in terminal doesn't close workbench

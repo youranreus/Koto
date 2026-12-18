@@ -15,13 +15,13 @@
    - 接入 `bridge.files`：`list` 懒加载目录树、`search` 支持文件名与区分大小写内容检索、`read` 自动经 `koto-preview://` + `decodeSource` 解码超 256 KiB 分块全文并支持切换/卸载时 `cancelRead` 取消。
    - 复用并增强 `FileReaderPane`（CodeMirror 6 Shadow DOM 只读源码视图，新增 `Compartment` 实时切换 `行号` 与 `自动换行`、`转到行…`、`⌘F` 全文查找、保留原换行符的选区引用）、`MarkdownWindow`（16 KiB 分段预览与滚动位置恢复）、`StaticVector`（被动 SVG 白名单净化）与 `BinaryReader`（图片与沙箱 PDF 画布）。
    - 保留 479/480px 浮层/停靠目录边界与 `...` 选项菜单（`添加到对话`、`复制路径`、`复制相对路径`、本地已加载文件的 `在 Finder 中显示` / `用外部编辑器打开`、`行号`、`自动换行`、`转到行…`）；选区引用与路径引用均保留原输入框草稿。
-3. **连续差异审阅与安全 Git 操作（`apps/desktop/src/desktop/live-workbench-panel.tsx`、`diff-panel.tsx`）**：
-   - 接入 `bridge.diff`（`summary` / `patch` / `validate` / `file` / `commit` / `close`）与 `@pierre/diffs` 连续虚拟化审阅引擎，支持工作区三范围（全部未提交 / 未暂存 / 已暂存）、只读分支比较（`baseRef`）、单双栏与响应式布局、吸顶文件头、右侧变更树与未审阅跳转、全量上下文展开及超 2 MiB 分块补丁。
-   - 全部写入操作（暂存、取消暂存、确认丢弃、提交与推送）严格携带 `data-git-action={gitGesture(...)}` 信任点击手势校验；只读分支比较、无有效 `git-review-v2` 版本、确认期间文件改版与子模块丢弃均禁止写入；审阅进度按 `{ path, scope, version }` 持久化并在版本变化时自动失效。
+3. **连续差异审阅与安全 Git 操作（`apps/desktop/src/desktop/live-workbench-diff.tsx`、`live-workbench-panel.tsx`）**：
+   - 以 1:1 对齐 `#134` 已验收视觉规格的方式重建真实差异审阅组件（44px 极简工具栏：`[± 未提交 +N -M ⌄]` + `[分支 ⌄]` + `[...]` + `[sidebar]`；36px 吸顶文件头仅保留悬停折叠/路径/统计/复制/已创建/丢弃/暂存复选；右侧变更文件树仅保留搜索框、统计、目录分组、暂存复选与状态徽章，去除历史原型多余次级工具栏与图标按钮），底层完整接入 `bridge.diff`（`summary` / `patch` / `validate` / `file` / `commit` / `close`）与 `@pierre/diffs` 连续虚拟化审阅引擎。
+   - 全部写入操作（暂存、取消暂存、确认丢弃、提交与推送）严格以真实 `<button>` 携带 `data-git-action={gitGesture(...)}` 通过 `preload.ts` 信任点击手势校验；只读分支比较、无有效 `git-review-v2` 版本、确认期间文件改版与子模块丢弃均禁止写入；审阅进度按 `{ path, scope, version }` 持久化并在版本变化时自动失效。
    - 选区引用统一回写至输入框并保留原草稿，旧侧行引用附带 `(old)` 标记。
-4. **右侧多终端、Run Actions 与会话恢复（`apps/desktop/src/desktop/live-workbench-panel.tsx`、`terminal-dock.tsx`、`desktop.tsx`）**：
-   - 在 `ConnectedWindow` 外层挂载 `TerminalProvider`，以右侧工作台多页签承载真实 PTY（严格遵循 `#134` 无底部抽屉设计），复用 `TerminalEmulator`（xterm.js v6 + 后台常驻宿主池 + 流控回执 `desktop:terminal-consumed`）。
-   - 全部终端控制与输入严格携带 `data-terminal-action` / `data-terminal-aux-action` / `data-terminal-input` 手势鉴权属性；工具栏展示真实会话工作目录（`data-terminal-cwd`）、集成 `TerminalRunActionsPopover`（项目脚本与自定义运行操作）、支持行内重命名、清屏、报错路径跳转文件页签、选中输出请求修复、断线重连/进程退出手动重启（不自动重跑旧命令）。
+4. **右侧多终端、Run Actions 与会话恢复（`apps/desktop/src/desktop/live-workbench-terminal.tsx`、`live-workbench-panel.tsx`、`terminal-dock.tsx`、`desktop.tsx`）**：
+   - 在 `ConnectedWindow` 外层挂载 `TerminalProvider`，以右侧工作台多页签承载真实 PTY（严格遵循 `#134` 无底部抽屉设计与 44px 极简终端工具栏：`[● 状态] 终端名 ... [修复输出] [重命名] [清屏] [运行操作]`，工作目录以 `data-terminal-cwd` 与提示承载不挤占顶栏），复用 `TerminalEmulator`（xterm.js v6 + 后台常驻宿主池 + 流控回执 `desktop:terminal-consumed`）。
+   - 全部终端控制与输入严格携带 `data-terminal-action` / `data-terminal-aux-action` / `data-terminal-input` 手势鉴权属性；集成 `TerminalRunActionsPopover`（项目脚本与自定义运行操作）、支持行内重命名、清屏、报错路径跳转文件页签、选中输出请求修复、断线重连/进程退出手动重启（不自动重跑旧命令）。
    - 文件页签批量关闭始终保留存活终端；重启恢复原终端实例；会话标记完成后按 `#113` 规则释放终端资源。
 
 ## 规格边界与明确决策
