@@ -881,6 +881,37 @@ function turns(
   return result;
 }
 
+function formatInlineQuoteToken(
+  seq: number,
+  rawText: string,
+  skillLabels: ReadonlyMap<string, string>,
+): string {
+  const cleaned = rawText
+    .replaceAll(/\[((?:\\.|[^\]\\\r\n])+)\]\([^)\r\n]+\)/gu, (_, label: string) =>
+      label.replaceAll("\\]", "]"),
+    )
+    .replaceAll(
+      /(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9._:-]*)/g,
+      (_, prefix: string, name: string) =>
+        `${prefix}${skillLabels.get(name) ?? skillDisplayName(name)}`,
+    )
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  const base = cleaned || `消息 #${seq}`;
+  const preview = base.length > 32 ? `${base.slice(0, 32)}…` : base;
+  const escaped = preview.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+  return `[${escaped}](#msg-${seq})`;
+}
+
+function extractInlineQuoteSeqs(prompt: string): number[] {
+  const seen = new Set<number>();
+  for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(#msg-(\d+)\)/gu)) {
+    const seq = Number(match[1]);
+    if (Number.isInteger(seq) && seq > 0) seen.add(seq);
+  }
+  return Array.from(seen);
+}
+
 function ConnectedWindow({
   complete,
   view,
@@ -1475,6 +1506,11 @@ function ConnectedWindow({
   const files = view.composer?.attachments ?? [];
   const pastedTexts = draft.pastedTexts ?? [];
   const messageReferences = view.composer?.references ?? [];
+  const inlineReferenceSeqs = useMemo(() => extractInlineQuoteSeqs(prompt), [prompt]);
+  const allReferenceSeqs = useMemo(
+    () => Array.from(new Set([...inlineReferenceSeqs, ...messageReferences.map((r) => r.seq)])),
+    [inlineReferenceSeqs, messageReferences],
+  );
   const attachmentCount = files.length + pastedTexts.length;
   const selected = {
     ...(files.length ? { attachmentIds: files.map((file) => file.id) } : {}),
@@ -1482,9 +1518,7 @@ function ConnectedWindow({
   };
   const selectedFollowup = {
     ...selected,
-    ...(sessionId && messageReferences.length
-      ? { referenceSeqs: messageReferences.map((r) => r.seq) }
-      : {}),
+    ...(sessionId && allReferenceSeqs.length ? { referenceSeqs: allReferenceSeqs } : {}),
   };
   const isStopping = Boolean(stoppingTurnId && view.stopTarget?.turnId === stoppingTurnId);
   const canSteer = Boolean(
@@ -2027,7 +2061,36 @@ function ConnectedWindow({
           },
           quoteMessage: (seq) => {
             if (!sessionId) return;
-            void run({ kind: "quoteMessage", projectId, sessionId, seq });
+            const row = view.rows.find((item) => item.seq === seq);
+            const rawText = row && "text" in row && typeof row.text === "string" ? row.text : "";
+            const token = formatInlineQuoteToken(seq, rawText, skillLabels);
+            if (!prompt.includes(`(#msg-${seq})`)) {
+              const sep = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
+              const nextPrompt = `${prompt}${sep}${token} `;
+              const nextDraft: Draft = { ...draft, prompt: nextPrompt };
+              update(nextDraft);
+              scheduleDraftPersist(nextDraft);
+              setSelection({
+                selectionStart: nextPrompt.length,
+                selectionEnd: nextPrompt.length,
+                expanded: false,
+              });
+            }
+            requestAnimationFrame(() => {
+              const editorEl = document.querySelector<HTMLElement>(
+                "[data-composer] [data-lexical-editor]",
+              );
+              if (!editorEl) return;
+              editorEl.focus();
+              const sel = window.getSelection();
+              if (sel) {
+                const range = document.createRange();
+                range.selectNodeContents(editorEl);
+                range.collapse(false);
+                sel.removeAllRanges();
+                sel.addRange(range);
+              }
+            });
           },
           quoteReference: handleQuoteReference,
           openHandoff: (targetId) => {

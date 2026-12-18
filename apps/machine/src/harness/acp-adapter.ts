@@ -6,6 +6,7 @@ import {
   type HarnessCapabilities,
   type HarnessId,
   type HarnessModelInfo,
+  type HarnessSkillEntry,
   type HarnessThinkingOption,
   harnessCapabilitiesSchema,
   harnessModelInfoSchema,
@@ -62,6 +63,67 @@ export interface AcpHarnessAdapterOptions {
   readonly clientVersion?: string;
   readonly initTimeoutMs?: number;
   readonly promptTimeoutMs?: number;
+  readonly listSkills?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
+}
+
+/**
+ * Translates `$skill-name` tokens in a prompt for ACP / Antigravity harnesses.
+ *
+ * Unlike Codex (which natively expands `$skill-name`) and Claude CLI (which natively
+ * handles leading `/skill-name`), ACP `session/prompt` delivers plain text blocks and
+ * Antigravity does not expose `disable-model-invocation: true` skills in its default
+ * model-visible `<skills>` list. Translating matched tokens to `/skill-name` and
+ * appending explicit `SKILL.md` file paths lets the agent load and follow every
+ * user-invoked skill reliably in one turn.
+ */
+export function translateAcpSkillPrompt(
+  prompt: string,
+  skills: readonly HarnessSkillEntry[],
+): string {
+  if (skills.length === 0 || !prompt.includes("$")) {
+    return prompt;
+  }
+
+  const skillsByName = new Map<string, HarnessSkillEntry>();
+  for (const skill of skills) {
+    if (!skillsByName.has(skill.name)) {
+      skillsByName.set(skill.name, skill);
+    }
+  }
+
+  const tokenRegex = /(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9._:-]*)/g;
+  const matchedUnique = new Map<string, HarnessSkillEntry>();
+
+  const translated = prompt.replace(
+    tokenRegex,
+    (fullMatch: string, prefix: string, candidateName: string) => {
+      let trimmedName = candidateName;
+      let trailingPunct = "";
+      while (trimmedName.endsWith(".") || trimmedName.endsWith(":")) {
+        trailingPunct = `${trimmedName.slice(-1)}${trailingPunct}`;
+        trimmedName = trimmedName.slice(0, -1);
+      }
+      const skill = skillsByName.get(trimmedName);
+      if (skill === undefined) {
+        return fullMatch;
+      }
+      if (!matchedUnique.has(skill.name)) {
+        matchedUnique.set(skill.name, skill);
+      }
+      return `${prefix}/${skill.name}${trailingPunct}`;
+    },
+  );
+
+  if (matchedUnique.size === 0) {
+    return prompt;
+  }
+
+  const guidanceLines = [...matchedUnique.values()].map((skill) =>
+    skill.userInvocationOnly
+      ? `- /${skill.name}: ${skill.path} (user-invocation-only; read this SKILL.md directly and follow its instructions)`
+      : `- /${skill.name}: ${skill.path} (read this SKILL.md directly and follow its instructions)`,
+  );
+  return `${translated}\n\n[Invoked skills — read and follow these SKILL.md files:\n${guidanceLines.join("\n")}\n]`;
 }
 
 interface ActiveAcpProcess {
@@ -783,6 +845,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   private readonly clientVersion: string;
   private readonly initTimeoutMs: number;
   private readonly promptTimeoutMs: number;
+  private readonly listSkillsFn?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
 
   private readonly processes = new Map<string, ActiveAcpProcess>();
 
@@ -798,6 +861,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     this.clientVersion = options.clientVersion ?? "0.1.0";
     this.initTimeoutMs = options.initTimeoutMs ?? 30_000;
     this.promptTimeoutMs = options.promptTimeoutMs ?? 0; // active turns are not artificially timed out
+    if (options.listSkills !== undefined) {
+      this.listSkillsFn = options.listSkills;
+    }
   }
 
   configureRuntime(config: HarnessRuntimeConfigOverride): void {
@@ -1169,9 +1235,18 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     proc.activeInput = input;
     proc.activeCallbacks = callbacks;
     try {
+      let effectivePrompt = input.prompt;
+      if (this.listSkillsFn !== undefined && effectivePrompt.includes("$")) {
+        try {
+          const skills = await this.listSkillsFn(proc.cwd);
+          effectivePrompt = translateAcpSkillPrompt(effectivePrompt, skills);
+        } catch {
+          // Best-effort skill resolution: fall back to original prompt on discovery error.
+        }
+      }
       const promptBlocks: Array<Record<string, unknown>> = [];
-      if (input.prompt.length > 0) {
-        promptBlocks.push({ type: "text", text: input.prompt });
+      if (effectivePrompt.length > 0) {
+        promptBlocks.push({ type: "text", text: effectivePrompt });
       }
       for (const attachment of input.attachments ?? []) {
         if (attachment.kind === "image" && proc.capabilities.imageInput) {

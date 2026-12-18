@@ -66,7 +66,8 @@ const noSkills: readonly string[] = [];
 function mentions(text: string, names: readonly string[]) {
   const ranges = skillMentions(text, names);
   for (const match of text.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+)\)/gu)) {
-    if (workspacePath(match[1] ?? ""))
+    const href = match[1] ?? "";
+    if (workspacePath(href) || /^#msg-\d+$/.test(href))
       ranges.push({ start: match.index, end: match.index + match[0].length });
   }
   const result: typeof ranges = [];
@@ -104,14 +105,16 @@ function $projectMentions(
       continue;
     }
     const token = part.getTextContent();
-    const isWorkspaceRef = token.startsWith("[");
-    const label = isWorkspaceRef
+    const isLinkToken = token.startsWith("[");
+    const linkHref = isLinkToken ? token.slice(token.lastIndexOf("](") + 2, -1) : "";
+    const isQuoteRef = isLinkToken && /^#msg-\d+$/.test(linkHref);
+    const label = isLinkToken
       ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]")
       : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
-    const isDir = isWorkspaceRef && label.endsWith("/");
+    const isDir = isLinkToken && !isQuoteRef && label.endsWith("/");
     part.replace(
       new MentionNode({
-        kind: isWorkspaceRef ? (isDir ? "directory" : "file") : "skill",
+        kind: isQuoteRef ? "quote" : isLinkToken ? (isDir ? "directory" : "file") : "skill",
         token,
         label,
       }),
@@ -131,6 +134,7 @@ function $load(
     $projectMentions(node, names, inlineSkills);
   }
   $getRoot().clear().append(line);
+  line.selectEnd();
 }
 function $trigger(inline = false) {
   const selection = $getSelection();

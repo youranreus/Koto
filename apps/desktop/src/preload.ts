@@ -20,9 +20,16 @@ import type { SystemEvent } from "./system-types.ts";
 import { onTerminal } from "./terminal-output-preload.ts";
 import { receiveTerminalMenu, terminal } from "./terminal-preload.ts";
 
+function targetElement(event: Event): Element | null {
+  if (event.target instanceof Element) return event.target;
+  if (event.target instanceof Node) return event.target.parentElement;
+  return null;
+}
+
 function composerTarget(event: Event) {
-  if (!event.isTrusted || !(event.target instanceof Element)) return;
-  const area = event.target.closest<HTMLElement>("[data-composer]");
+  const el = targetElement(event);
+  if (!event.isTrusted || !el) return;
+  const area = el.closest<HTMLElement>("[data-composer]");
   if (!area) return;
   const { targetKey, projectId, sessionId } = area.dataset;
   if (targetKey && area.dataset.assistant !== undefined)
@@ -33,11 +40,12 @@ function composerTarget(event: Event) {
 // A click/paste grants one synchronous clipboard action in that editor only.
 let gesture: { event: Event; target: NonNullable<ReturnType<typeof composerTarget>> } | undefined;
 function authorize(event: Event) {
+  const el = targetElement(event);
   if (
-    !(event.target instanceof Element) ||
+    !el ||
     !(event.type === "paste"
-      ? event.target.matches("textarea,[data-lexical-editor]")
-      : event.target.closest("[data-paste-attachment]"))
+      ? el.closest("textarea,[data-lexical-editor]")
+      : el.closest("[data-paste-attachment]"))
   )
     return;
   const target = composerTarget(event);

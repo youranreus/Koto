@@ -114,7 +114,8 @@ export function computeOrderedListExtraCh(start: number, count: number): number 
 export type InlineMentionSegment =
   | { kind: "text"; text: string }
   | { kind: "file"; path: string; line?: number | undefined; label: string }
-  | { kind: "skill"; name: string; label: string };
+  | { kind: "skill"; name: string; label: string }
+  | { kind: "quote"; seq: number; label: string };
 
 /**
  * Parses inline file & skill mentions inside user messages:
@@ -155,14 +156,23 @@ export function parseInlineMentions(
     }
     const raw = match[0] ?? "";
     if (match[2]) {
-      const href = workspacePath(match[2]);
-      if (href)
+      const quoteMatch = /^#msg-(\d+)$/.exec(match[2]);
+      if (quoteMatch) {
         segments.push({
-          kind: "file",
-          path: decodeURIComponent(href),
+          kind: "quote",
+          seq: Number(quoteMatch[1]),
           label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
         });
-      else segments.push({ kind: "text", text: raw });
+      } else {
+        const href = workspacePath(match[2]);
+        if (href)
+          segments.push({
+            kind: "file",
+            path: decodeURIComponent(href),
+            label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+          });
+        else segments.push({ kind: "text", text: raw });
+      }
     } else if (raw.startsWith("[skill:") && raw.endsWith("]")) {
       const name = raw.slice(7, -1).trim();
       segments.push({ kind: "skill", name, label: name });

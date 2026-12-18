@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HarnessSkillEntry } from "@koto/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AcpHarnessAdapter } from "./acp-adapter.ts";
+import { AcpHarnessAdapter, translateAcpSkillPrompt } from "./acp-adapter.ts";
 import { ClaudeHarnessAdapter, translateClaudeSkillPrompt } from "./claude-adapter.ts";
 import { CodexHarnessAdapter } from "./codex-adapter.ts";
 import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
@@ -251,6 +251,72 @@ describe("Per-harness $skill-name dispatch", () => {
       } finally {
         await acp.dispose();
       }
+    }
+  });
+
+  it("translateAcpSkillPrompt and AcpHarnessAdapter with listSkills inject explicit SKILL.md paths for user-invocation-only skills", async () => {
+    const out = translateAcpSkillPrompt("$deploy-prod 这些呢 $PATH $5", SAMPLE_SKILLS);
+    expect(out).toContain("/deploy-prod 这些呢 $PATH $5");
+    expect(out).toContain("/Users/dev/.claude/skills/deploy-prod/SKILL.md");
+    expect(out).toContain("user-invocation-only");
+
+    const projectDir = makeTempDir("koto-acp-skill-proj-");
+    const askMattDir = join(projectDir, ".agents", "skills", "ask-matt");
+    mkdirSync(askMattDir, { recursive: true });
+    const skillFile = join(askMattDir, "SKILL.md");
+    writeFileSync(
+      skillFile,
+      [
+        "---",
+        "name: ask-matt",
+        "description: Ask Matt workflow",
+        "disable-model-invocation: true",
+        "---",
+        "# Ask Matt",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const skillDiscovery = new HarnessSkillDiscoveryService({
+      getHomeDir: () => makeTempDir("koto-acp-skill-home-"),
+    });
+    const acp = new AcpHarnessAdapter({
+      harnessId: "antigravity",
+      command: process.execPath,
+      args: [FAKE_ACP_SERVER],
+      listSkills: async (cwd) =>
+        (await skillDiscovery.listSkills({ harnessId: "antigravity", cwd })).skills,
+    });
+    try {
+      const handle = await acp.createSession({
+        sessionId: "sess-agy-skill-1",
+        cwd: projectDir,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+      let streamed = "";
+      await acp.prompt(
+        {
+          sessionId: "sess-agy-skill-1",
+          harnessSessionId: handle.harnessSessionId,
+          prompt: "$ask-matt 这些呢",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: (d) => {
+            streamed += d;
+          },
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+      expect(streamed).toContain("/ask-matt 这些呢");
+      expect(streamed).toContain(skillFile);
+      expect(streamed).toContain("user-invocation-only");
+    } finally {
+      await acp.dispose();
     }
   });
 });

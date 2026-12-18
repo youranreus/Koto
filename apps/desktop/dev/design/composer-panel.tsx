@@ -1166,26 +1166,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
               </div>
             )}
 
-            {/* Quoted prior messages */}
-            {messageReferences.length > 0 && (
-              <div className="composerAttachments" data-composer-message-refs="true">
-                {messageReferences.map((refItem) => (
-                  <button
-                    type="button"
-                    key={refItem.seq}
-                    className="composerAttachPill"
-                    aria-label={`移除引用 ${refItem.text}`}
-                    disabled={disabled}
-                    onClick={() => connected?.removeMessageReference?.(refItem.seq)}
-                  >
-                    <Icon name="undo-2" size="xs" />
-                    <span>{refItem.text.slice(0, 40)}</span>
-                    <Icon name="x" size="xs" />
-                  </button>
-                ))}
-              </div>
-            )}
-
             {/* Uploaded file / image attachments & large pasted text chips */}
             {(attachments.length > 0 || pastedTexts.length > 0) && (
               <div className="composerAttachments" data-composer-attachments="true">

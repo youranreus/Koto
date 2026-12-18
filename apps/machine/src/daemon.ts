@@ -947,6 +947,15 @@ export class MachineDaemon {
             settingsDirectory: this.paths.userdataDir,
             ...this.options.acpOptions,
             getEnv: () => this.getChildProcessEnv(),
+            ...(this.options.acpOptions?.listSkills === undefined
+              ? {
+                  listSkills: async (cwd: string) =>
+                    this.skillDiscovery !== null
+                      ? (await this.skillDiscovery.listSkills({ harnessId: "antigravity", cwd }))
+                          .skills
+                      : [],
+                }
+              : {}),
           }),
         );
       }
@@ -957,6 +966,14 @@ export class MachineDaemon {
             ...this.options.acpOptions,
             harnessId: "acp",
             getEnv: () => this.getChildProcessEnv(),
+            ...(this.options.acpOptions?.listSkills === undefined
+              ? {
+                  listSkills: async (cwd: string) =>
+                    this.skillDiscovery !== null
+                      ? (await this.skillDiscovery.listSkills({ harnessId: "acp", cwd })).skills
+                      : [],
+                }
+              : {}),
           }),
         );
       }

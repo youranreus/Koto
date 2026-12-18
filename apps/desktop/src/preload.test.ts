@@ -185,3 +185,62 @@ it("blocks sensitive settings writes without a trusted click on the correspondin
     input.remove();
   }
 });
+
+it("authorizes pasteAttachment when paste fires on a nested node inside [data-lexical-editor]", async () => {
+  vi.resetModules();
+  electron.contextBridge.exposeInMainWorld.mockClear();
+  electron.ipcRenderer.invoke.mockClear();
+  electron.ipcRenderer.invoke.mockResolvedValue({ revision: 1 });
+  const pasteListeners: EventListener[] = [];
+  const origAdd = window.addEventListener.bind(window);
+  const spy = vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+    if (type === "paste" && typeof listener === "function") pasteListeners.push(listener);
+    origAdd(type, listener, options);
+  });
+  try {
+    await import("./preload.ts");
+  } finally {
+    spy.mockRestore();
+  }
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  const pasteAuthorize = pasteListeners.at(-1);
+  expect(pasteAuthorize).toBeTypeOf("function");
+  const target = { projectId: "p", sessionId: "s", targetKey: "device" };
+  const area = document.createElement("div");
+  Object.assign(area.dataset, { ...target, composer: "" });
+  const editor = area.appendChild(document.createElement("div"));
+  editor.setAttribute("data-lexical-editor", "true");
+  const paragraph = editor.appendChild(document.createElement("p"));
+  const textNode = paragraph.appendChild(document.createTextNode("hello"));
+  document.body.appendChild(area);
+  try {
+    // Untrusted paste on nested node must still be rejected
+    let untrustedResult: Promise<unknown> | undefined;
+    paragraph.addEventListener(
+      "paste",
+      () => {
+        untrustedResult = bridge.local({ ...target, kind: "pasteAttachment" });
+      },
+      { once: true },
+    );
+    paragraph.dispatchEvent(new Event("paste", { bubbles: true }));
+    await expect(untrustedResult).rejects.toThrow("拒绝访问");
+
+    // Trusted paste on a nested <p> or Text node inside [data-lexical-editor] must authorize!
+    for (const node of [paragraph, textNode] as const) {
+      const trustedEvent = {
+        type: "paste",
+        isTrusted: true,
+        target: node,
+        eventPhase: Event.CAPTURING_PHASE,
+      } as unknown as Event;
+      pasteAuthorize?.(trustedEvent);
+      await expect(bridge.local({ ...target, kind: "pasteAttachment" })).resolves.toEqual({
+        revision: 1,
+      });
+    }
+    expect(electron.ipcRenderer.invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    area.remove();
+  }
+});

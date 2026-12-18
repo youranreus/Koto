@@ -2962,14 +2962,19 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
   await page.getByRole("button", { name: "移除粘贴的文本-1.txt" }).click();
   await expect(page.getByRole("button", { name: "移除粘贴的文本-1.txt" })).toHaveCount(0);
 
-  // 3. Quote code block & quote user message
+  // 3. Quote code block & quote user message (inline quote chip directly inside composer, no top bar)
   await page.locator(".codeBlock").first().getByRole("button", { name: /引用/ }).click();
   await expect(input).toContainText("export const route");
+  await input.fill("");
   await page.locator(".userBubble").first().hover();
   await page.getByRole("button", { name: "引用此消息" }).click();
-  await expect(page.locator("[data-composer-message-refs='true']")).toContainText("请检查路由实现");
-  await page.locator("[data-composer-message-refs='true'] button").click();
   await expect(page.locator("[data-composer-message-refs='true']")).toHaveCount(0);
+  const inlineQuoteChip = input.locator("[data-mention-kind='quote']");
+  await expect(inlineQuoteChip).toBeVisible();
+  await expect(inlineQuoteChip).toContainText("请检查路由实现");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await expect(inlineQuoteChip).toHaveCount(0);
 
   // 4. Mid-turn steer vs explicit queue
   await input.fill("立即补充方向");

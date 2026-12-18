@@ -6,7 +6,7 @@ import { FileIcon } from "./file-icon.tsx";
 import { Icon } from "./widgets.tsx";
 
 export type MentionData = {
-  kind: "skill" | "file" | "directory" | "command";
+  kind: "skill" | "file" | "directory" | "command" | "quote";
   label: string;
   token: string;
 };
@@ -34,6 +34,8 @@ function Mention({ nodeKey, mention }: { nodeKey: NodeKey; mention: MentionData 
         <FileIcon path={mention.label} />
       ) : mention.kind === "directory" ? (
         <Icon name="folder" size="sm" />
+      ) : mention.kind === "quote" ? (
+        <Icon name="undo-2" size="sm" />
       ) : (
         <Icon name={mention.kind === "skill" ? "zap" : "terminal"} size="sm" />
       )}

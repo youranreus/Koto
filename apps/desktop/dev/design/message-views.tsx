@@ -304,6 +304,14 @@ export function UserMessageBubble({
                 </span>
               );
             }
+            if (seg.kind === "quote") {
+              return (
+                <span key={key} className="inlineMentionTag" data-mention-kind="quote">
+                  <Icon name="undo-2" size="xs" />
+                  <span>{seg.label}</span>
+                </span>
+              );
+            }
             return <Fragment key={key}>{seg.text}</Fragment>;
           })}
         </div>
