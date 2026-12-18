@@ -2367,7 +2367,7 @@ export function Desktop({
                       connected.openHandoff?.(current.id);
                     }}
                   >
-                    切换智能体 / 交接…
+                    交接会话…
                   </Button>
                 )}
                 <Button type="button" onClick={() => openRenameModal(current)}>

@@ -105,7 +105,6 @@ export interface ComposerPanelProps {
         onPaste?: ClipboardEventHandler<HTMLDivElement> | undefined;
         pastedTexts?: readonly string[] | undefined;
         removePastedText?: ((index: number) => void) | undefined;
-        pasteError?: string | undefined;
         messageReferences?: readonly { seq: number; text: string }[] | undefined;
         removeMessageReference?: ((seq: number) => void) | undefined;
         maxAttachments?: number | undefined;
@@ -1226,12 +1225,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     </button>
                   );
                 })}
-              </div>
-            )}
-
-            {connected?.pasteError && (
-              <div className="composerPasteError" role="alert">
-                {connected.pasteError}
               </div>
             )}
 

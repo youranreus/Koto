@@ -23,6 +23,43 @@ export type DraftWorkspaceChoice =
       runSetupCommand: boolean;
     };
 
+export function workspaceChoiceFromDraft(
+  composer?: Pick<NonNullable<LocalView["composer"]>, "worktreeId" | "createWorktree">,
+): DraftWorkspaceChoice {
+  if (composer?.worktreeId) {
+    return { kind: "existing", worktreeId: composer.worktreeId };
+  }
+  if (composer?.createWorktree) {
+    return {
+      kind: "new",
+      createBranch: composer.createWorktree.createBranch ?? true,
+      branch: composer.createWorktree.branch,
+      baseBranch: composer.createWorktree.baseBranch,
+      runSetupCommand: composer.createWorktree.runSetupCommand ?? true,
+    };
+  }
+  return { kind: "main" };
+}
+
+export function workspaceChoiceToPatch(
+  choice: DraftWorkspaceChoice,
+): Pick<SessionOptions, "worktreeId" | "createWorktree"> {
+  if (choice.kind === "existing") {
+    return { worktreeId: choice.worktreeId };
+  }
+  if (choice.kind === "new") {
+    return {
+      createWorktree: {
+        createBranch: choice.createBranch,
+        ...(choice.branch?.trim() ? { branch: choice.branch.trim() } : {}),
+        ...(choice.createBranch && choice.baseBranch ? { baseBranch: choice.baseBranch } : {}),
+        runSetupCommand: choice.runSetupCommand,
+      },
+    };
+  }
+  return {};
+}
+
 export function allowedRuntimeModes(ceiling?: RuntimeMode): readonly RuntimeMode[] {
   if (!ceiling) return RUNTIME_MODES;
   const maxIdx = RUNTIME_MODES.indexOf(ceiling);
@@ -618,7 +655,7 @@ export function HarnessSwitchHandoffModal({
   const onRequestPreviewRef = useRef(onRequestPreview);
   onRequestPreviewRef.current = onRequestPreview;
 
-  const buildWorkspaceSpec = () => {
+  const workspaceSpec = useMemo(() => {
     if (workspaceMode === "main") return { useMainWorkspace: true as const };
     if (workspaceMode === "existing" && worktreeId) return { worktreeId };
     if (workspaceMode === "new") {
@@ -632,29 +669,15 @@ export function HarnessSwitchHandoffModal({
       };
     }
     return {};
-  };
+  }, [workspaceMode, worktreeId, newBranch, baseBranch]);
 
   useEffect(() => {
     if (mode !== "handoff") return;
-    const spec =
-      workspaceMode === "main"
-        ? { useMainWorkspace: true as const }
-        : workspaceMode === "existing" && worktreeId
-          ? { worktreeId }
-          : workspaceMode === "new"
-            ? {
-                createWorktree: {
-                  createBranch: true,
-                  ...(baseBranch ? { baseBranch } : {}),
-                  runSetupCommand: true,
-                },
-              }
-            : {};
     onRequestPreviewRef.current({
       targetHarnessId,
-      ...spec,
+      ...workspaceSpec,
     });
-  }, [mode, targetHarnessId, workspaceMode, worktreeId, baseBranch]);
+  }, [mode, targetHarnessId, workspaceSpec]);
 
   return (
     <Modal title="切换智能体或交接会话" close={onClose} wide>
@@ -851,7 +874,7 @@ export function HarnessSwitchHandoffModal({
                   onClick={() =>
                     onRequestPreview({
                       targetHarnessId,
-                      ...buildWorkspaceSpec(),
+                      ...workspaceSpec,
                       ...(note.trim() ? { note: note.trim() } : {}),
                     })
                   }
@@ -906,7 +929,7 @@ export function HarnessSwitchHandoffModal({
                   targetHarnessId,
                   ...(modelId ? { model: modelId } : {}),
                   runtimeMode,
-                  ...buildWorkspaceSpec(),
+                  ...workspaceSpec,
                   ...(note.trim() ? { note: note.trim() } : {}),
                   autoStartTurn,
                 })

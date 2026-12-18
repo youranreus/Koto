@@ -93,13 +93,16 @@ export function RuntimeModeSelect({
   const selected = strategy ?? draft;
   if (sessionId && !strategy) return null;
   const mode = selected.runtimeMode ?? "approval-required";
+  const maxIdx = view.maxRuntimeMode ? RUNTIME_MODES.indexOf(view.maxRuntimeMode) : -1;
+  const allowedModes = maxIdx >= 0 ? RUNTIME_MODES.slice(0, maxIdx + 1) : RUNTIME_MODES;
+  const clampedMode = allowedModes.includes(mode) ? mode : (allowedModes.at(-1) ?? mode);
   return (
     <Choice
       compact
       label="执行权限"
       disabled={disabled}
-      value={mode}
-      items={RUNTIME_MODES.map((id) => ({
+      value={clampedMode}
+      items={allowedModes.map((id) => ({
         id,
         name: runtimeNames[id],
         icon: runtimeIcons[id],
@@ -107,6 +110,7 @@ export function RuntimeModeSelect({
       onChange={(id) => {
         if (!Object.hasOwn(runtimeNames, id)) return;
         const runtimeMode = id as keyof typeof runtimeNames;
+        if (!allowedModes.includes(runtimeMode)) return;
         if (sessionId) act({ kind: "strategy", projectId, sessionId, runtimeMode });
         else update({ ...draft, runtimeMode });
       }}

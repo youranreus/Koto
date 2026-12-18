@@ -60,6 +60,8 @@ import {
   PermissionPicker,
   RemoveWorktreeModal,
   WorkspaceTargetPicker,
+  workspaceChoiceFromDraft,
+  workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
@@ -1277,10 +1279,15 @@ function ConnectedWindow({
     targetHarnessId?: HarnessId | undefined;
     modelId?: string | undefined;
   } | null>(null);
-  const [pasteError, setPasteError] = useState("");
   const draftTarget = JSON.stringify([view.targetKey, location.machineId, projectId, path]);
   const workspaceChoice: DraftWorkspaceChoice =
-    workspaceSelection?.target === draftTarget ? workspaceSelection.choice : { kind: "main" };
+    workspaceSelection?.target === draftTarget
+      ? workspaceSelection.choice
+      : workspaceChoiceFromDraft(
+          !sessionId && view.composer?.projectId === projectId && !view.composer?.sessionId
+            ? view.composer
+            : undefined,
+        );
   const selectedExistingWorktree =
     !sessionId && workspaceChoice.kind === "existing"
       ? options?.worktrees.find((w) => w.id === workspaceChoice.worktreeId)
@@ -1303,20 +1310,11 @@ function ConnectedWindow({
 
   const updateDraftWorkspace = (nextChoice: DraftWorkspaceChoice) => {
     setWorkspaceSelection({ target: draftTarget, choice: nextChoice });
+    const patch = workspaceChoiceToPatch(nextChoice);
     const nextDraft: Draft = {
       ...draft,
-      worktreeId: nextChoice.kind === "existing" ? nextChoice.worktreeId : undefined,
-      createWorktree:
-        nextChoice.kind === "new"
-          ? {
-              createBranch: nextChoice.createBranch,
-              ...(nextChoice.branch?.trim() ? { branch: nextChoice.branch.trim() } : {}),
-              ...(nextChoice.createBranch && nextChoice.baseBranch
-                ? { baseBranch: nextChoice.baseBranch }
-                : {}),
-              runSetupCommand: nextChoice.runSetupCommand,
-            }
-          : undefined,
+      worktreeId: patch.worktreeId,
+      createWorktree: patch.createWorktree,
     };
     update(nextDraft);
     if (projectId && !sessionId) {
@@ -1400,7 +1398,6 @@ function ConnectedWindow({
     });
     setNextStrategy(undefined);
     setWorkspaceSelection(undefined);
-    setPasteError("");
     setSkillLabels(new Map());
   }
 
@@ -1587,33 +1584,26 @@ function ConnectedWindow({
       draftTimerRef.current = undefined;
     }
     dirtyDraftRef.current = null;
-    setPasteError("");
     const first = { projectId, harnessId: tool.id, model: model.id, prompt };
-    const worktreePatch =
-      workspaceChoice.kind === "existing"
-        ? { worktreeId: workspaceChoice.worktreeId }
-        : workspaceChoice.kind === "new"
-          ? {
-              createWorktree: {
-                createBranch: workspaceChoice.createBranch,
-                ...(workspaceChoice.branch?.trim()
-                  ? { branch: workspaceChoice.branch.trim() }
-                  : {}),
-                ...(workspaceChoice.createBranch && workspaceChoice.baseBranch
-                  ? { baseBranch: workspaceChoice.baseBranch }
-                  : {}),
-                runSetupCommand: workspaceChoice.runSetupCommand,
-              },
-            }
-          : {};
+    const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
+    const pendingStrategyForQueue =
+      sessionId && deliveryMode === "queue" && nextStrategy ? nextStrategy : undefined;
+    if (pendingStrategyForQueue) {
+      setNextStrategy(undefined);
+    }
     const ok = sessionId
-      ? await run({
-          kind: "prompt",
-          sessionId,
-          prompt,
-          ...selectedFollowup,
-          ...(deliveryMode ? { deliveryMode } : {}),
-        })
+      ? await run(
+          ...(pendingStrategyForQueue
+            ? [{ kind: "strategy" as const, projectId, sessionId, ...pendingStrategyForQueue }]
+            : []),
+          {
+            kind: "prompt",
+            sessionId,
+            prompt,
+            ...selectedFollowup,
+            ...(deliveryMode ? { deliveryMode } : {}),
+          },
+        )
       : await run(
           {
             kind: "draft",
@@ -1642,24 +1632,28 @@ function ConnectedWindow({
     if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
       event.preventDefault();
       if (data.files?.length > 1) {
-        setPasteError("请每次粘贴一个文件或图片。");
+        pushToast({ message: "请每次粘贴一个文件或图片", tone: "danger" });
       } else if (attachmentCount >= maxPastes) {
-        setPasteError(`每条消息最多添加 ${maxPastes} 个附件，请先移除部分附件。`);
+        pushToast({
+          message: `每条消息最多添加 ${maxPastes} 个附件，请先移除部分附件`,
+          tone: "danger",
+        });
       } else if (!busy) {
-        setPasteError("");
         void run({ kind: "pasteAttachment", ...target });
       }
       return;
     }
     const text = data.getData("text/plain");
     const size = pasteSize(text);
-    setPasteError("");
     if (size <= pasteThreshold) return;
     event.preventDefault();
     if (size > pasteLimit) {
-      setPasteError("粘贴的文本超过 10 MiB，请缩短后再试。");
+      pushToast({ message: "粘贴的文本超过 10 MiB，请缩短后再试", tone: "danger" });
     } else if (attachmentCount >= maxPastes) {
-      setPasteError(`每条消息最多添加 ${maxPastes} 个附件，请先移除部分附件。`);
+      pushToast({
+        message: `每条消息最多添加 ${maxPastes} 个附件，请先移除部分附件`,
+        tone: "danger",
+      });
     } else {
       const nextDraft: Draft = { ...draft, pastedTexts: [...pastedTexts, text] };
       update(nextDraft);
@@ -1990,17 +1984,14 @@ function ConnectedWindow({
             sessionId,
             skillLabels,
             attach: () => {
-              setPasteError("");
               void run({ kind: "attachFile", ...target });
             },
             pasteAttachment: () => {
-              setPasteError("");
               void run({ kind: "pasteAttachment", ...target });
             },
             onPaste: handleComposerPaste,
             pastedTexts,
             removePastedText: (index) => {
-              setPasteError("");
               const nextPasted = pastedTexts.filter((_, i) => i !== index);
               const nextDraft: Draft = {
                 ...draft,
@@ -2009,7 +2000,6 @@ function ConnectedWindow({
               update(nextDraft);
               scheduleDraftPersist(nextDraft);
             },
-            pasteError: pasteError || undefined,
             messageReferences,
             removeMessageReference: (seq) => {
               if (!sessionId) return;
@@ -2017,12 +2007,13 @@ function ConnectedWindow({
             },
             maxAttachments: maxPastes,
             removeAttachment: (attachmentId) => {
-              setPasteError("");
               void run({ kind: "removeAttachment", ...target, attachmentId });
             },
             onPullBackQueued: (turnId) => {
               if (!sessionId) return;
               const queuedItem = view.queuedTurns?.find((t) => t.turnId === turnId);
+              const prevLocalPrompt = draft.prompt;
+              flushDirtyDraft();
               void run({
                 kind: "cancelQueued",
                 projectId,
@@ -2030,14 +2021,13 @@ function ConnectedWindow({
                 turnId,
                 returnToDraft: true,
               }).then((ok) => {
-                if (ok && queuedItem) {
-                  update((curr) => ({
-                    ...curr,
-                    prompt: curr.prompt.trim()
-                      ? `${queuedItem.prompt}\n${curr.prompt}`
-                      : queuedItem.prompt,
-                  }));
-                }
+                if (!ok || !queuedItem) return;
+                const expectedMerged = prevLocalPrompt.trim()
+                  ? `${queuedItem.prompt}\n${prevLocalPrompt}`
+                  : queuedItem.prompt;
+                update((curr) =>
+                  curr.prompt === expectedMerged ? curr : { ...curr, prompt: expectedMerged },
+                );
               });
             },
             complete: async ({ kind, query }) => {

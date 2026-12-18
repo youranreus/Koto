@@ -470,13 +470,8 @@
   font-size: 11px;
 }
 
-.composerPasteError {
-  margin: 0 2px 6px;
-  padding: 6px 10px;
-  border-radius: var(--koto-radius-base);
-  background: var(--koto-status-danger-tint);
-  color: var(--koto-status-danger-text);
-  font-size: 12px;
+.searchResults h4 {
+  font-variant-numeric: tabular-nums;
 }
 
 .workspacePopover {
@@ -716,6 +711,7 @@
   flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-secondary);
 }
 

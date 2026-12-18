@@ -554,7 +554,7 @@ export function Navigation({
               }}
             >
               <Icon name="arrow-left-right" size="sm" />
-              <span>切换智能体 / 交接…</span>
+              <span>交接会话…</span>
             </ContextMenu.Item>
           )}
           {onDeleteSession && (
