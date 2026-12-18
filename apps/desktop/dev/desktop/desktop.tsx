@@ -1,6 +1,6 @@
 import "../design/style.css";
 import "./desktop.css";
-import { Button, Icon, skillDisplayName, type ToastItem, ToastStack } from "@koto/design";
+import { Button, Icon, Popover, skillDisplayName, type ToastItem, ToastStack } from "@koto/design";
 import type {
   HarnessConfigPatch,
   HarnessConfigRecord,
@@ -1847,55 +1847,90 @@ function ConnectedWindow({
   );
 
   const [optimisticEditor, setOptimisticEditor] = useState<Editor | undefined>(undefined);
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const activeEditor: Editor = optimisticEditor ?? view.editor ?? "system";
   const generalSettings =
     bridge.settings && view.targetKey ? (
       <>
         <h4>外部工具</h4>
         <div className="formGroup">
-          <div className="projectDetailCol settingsGeneralEditor" data-setting-id="general-editor">
-            <span className="projectDetailLabel">
+          <div className="field" data-setting-id="general-editor" data-editor-picker="true">
+            <span>
               默认编辑器
               <small>点击文件路径或打开项目目录时优先唤起的本地编辑器</small>
             </span>
-            <div className="settingsPillGroup" data-editor-picker="true">
-              {(Object.keys(editors) as Editor[]).map((editorKey) => {
-                const gesture = settingsGesture({
-                  kind: "editor",
-                  targetKey: view.targetKey ?? "",
-                  editor: editorKey,
-                });
-                const isSelected = activeEditor === editorKey;
-                return (
-                  <button
-                    key={editorKey}
-                    type="button"
-                    className={`settingsPillBtn ${isSelected ? "active" : ""}`}
-                    aria-pressed={isSelected}
-                    disabled={busy}
-                    data-settings-action={gesture}
-                    onClick={() => {
-                      if (isSelected || !view.targetKey || !bridge.settings) return;
-                      const prev = activeEditor;
-                      setOptimisticEditor(editorKey);
-                      void bridge
-                        .settings({ kind: "editor", targetKey: view.targetKey, editor: editorKey })
-                        .then(
-                          () => {
-                            pushToast({ message: `已切换默认编辑器为 ${editors[editorKey]}` });
-                          },
-                          () => {
-                            setOptimisticEditor(prev);
-                            pushToast({ message: "保存默认编辑器失败，请重试", tone: "danger" });
-                          },
-                        );
-                    }}
-                  >
-                    {editors[editorKey]}
-                  </button>
-                );
-              })}
-            </div>
+            <Popover.Root open={editorMenuOpen} onOpenChange={setEditorMenuOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  role="combobox"
+                  aria-expanded={editorMenuOpen}
+                  aria-label="默认编辑器"
+                  className="settingsSelectTrigger"
+                  disabled={busy}
+                >
+                  <span>{editors[activeEditor]}</span>
+                  <Icon name="chevron-down" size="xs" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Content
+                align="end"
+                side="bottom"
+                sideOffset={6}
+                className="settingsSelectMenu"
+              >
+                <div className="settingsSelectList" role="listbox" aria-label="默认编辑器选项">
+                  {(Object.keys(editors) as Editor[]).map((editorKey) => {
+                    const gesture = settingsGesture({
+                      kind: "editor",
+                      targetKey: view.targetKey ?? "",
+                      editor: editorKey,
+                    });
+                    const isSelected = activeEditor === editorKey;
+                    return (
+                      <button
+                        key={editorKey}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`settingsSelectOption${isSelected ? " isSelected" : ""}`}
+                        disabled={busy}
+                        data-settings-action={gesture}
+                        onClick={() => {
+                          setEditorMenuOpen(false);
+                          if (isSelected || !view.targetKey || !bridge.settings) return;
+                          const prev = activeEditor;
+                          setOptimisticEditor(editorKey);
+                          void bridge
+                            .settings({
+                              kind: "editor",
+                              targetKey: view.targetKey,
+                              editor: editorKey,
+                            })
+                            .then(
+                              () => {
+                                pushToast({
+                                  message: `已切换默认编辑器为 ${editors[editorKey]}`,
+                                });
+                              },
+                              () => {
+                                setOptimisticEditor(prev);
+                                pushToast({
+                                  message: "保存默认编辑器失败，请重试",
+                                  tone: "danger",
+                                });
+                              },
+                            );
+                        }}
+                      >
+                        <span>{editors[editorKey]}</span>
+                        {isSelected && <Icon name="check" size="sm" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Popover.Content>
+            </Popover.Root>
           </div>
         </div>
       </>
@@ -2123,16 +2158,8 @@ function ConnectedWindow({
                 kind,
                 query,
               });
-              if (kind !== "slash" || items.some((item) => item.kind === "command")) return items;
-              const shortcuts = [
-                { label: "review", detail: "请审查当前变更，指出风险和遗漏的测试。" },
-                { label: "explain", detail: "请解释这段代码的作用和执行流程。" },
-              ]
-                .filter(
-                  (item) => item.label.includes(query.toLowerCase()) || item.detail.includes(query),
-                )
-                .map((item) => ({ ...item, kind: "command" as const, token: item.detail }));
-              return [...shortcuts, ...items];
+              // Slash commands are intentionally excluded for now; show skills only.
+              return kind === "slash" ? items.filter((item) => item.kind !== "command") : items;
             },
             path: effectivePath,
             isWorktree: effectiveIsWorktree,

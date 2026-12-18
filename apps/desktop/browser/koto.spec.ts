@@ -490,8 +490,18 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await expect(page.getByLabel("选择模型与思考深度")).toContainText("下轮生效");
   expect(calls.some((intent) => intent.kind === "strategy")).toBe(false);
   const input = page.getByRole("textbox", { name: "消息" });
+  // Typing "/" immediately after text must NOT open the completion popup.
   await input.fill("aaa");
   await page.keyboard.insertText("/");
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await input.fill("你好");
+  await page.keyboard.insertText("/");
+  await expect(page.getByRole("option")).toHaveCount(0);
+
+  // Typing "/" after whitespace opens skill completion only (command items excluded).
+  await input.fill("aaa ");
+  await page.keyboard.insertText("/");
+  await expect(page.getByRole("option")).toHaveCount(1);
   const option = page.getByRole("option", { name: /Ask Matt/ });
   await expect(option).toContainText("项目");
   await expect(option.locator("span").getByText("Ask Matt", { exact: true })).toHaveCSS(
@@ -505,11 +515,11 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await expect(endChip).toHaveAttribute("data-selected", "true");
   await input.press("ArrowLeft");
   await page.keyboard.insertText("X");
-  await expect(input).toHaveText("aaaXAsk Matt");
+  await expect(input).toHaveText("aaa XAsk Matt");
   await input.press("ArrowRight");
   await expect(endChip).toHaveAttribute("data-selected", "true");
   await input.press("Backspace");
-  await expect(input).toHaveText("aaaX");
+  await expect(input).toHaveText("aaa X");
   await input.fill("前后");
   await input.press("ArrowLeft");
   await page.keyboard.insertText("@");
@@ -519,8 +529,7 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await input.press("Enter");
   await expect(input.locator("[data-chip]")).toHaveAttribute("data-chip", "b.ts");
   await page.keyboard.insertText("/");
-  await expect(page.getByRole("option")).toHaveCount(2);
-  await input.press("ArrowUp");
+  await expect(page.getByRole("option")).toHaveCount(1);
   await input.press("Enter");
   await expect(input.locator("[data-chip]")).toHaveCount(2);
   const skill = input.locator('[data-chip="Ask Matt"]');
@@ -552,9 +561,8 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await input.press("Escape");
   await expect(page.getByText("未找到文件")).toHaveCount(0);
   await input.fill("/rev");
-  await page.getByRole("option", { name: /review/ }).click();
-  await expect(input.locator("[data-chip]")).toHaveAttribute("data-chip", "/review");
-  await expect(input.locator("[data-chip]")).toHaveAttribute("title", /请审查当前变更/);
+  await expect(page.getByText("未找到技能")).toBeVisible();
+  await expect(page.getByRole("option")).toHaveCount(0);
   expect(calls.filter((intent) => intent.kind === "prompt")).toHaveLength(1);
 });
 
@@ -3524,12 +3532,16 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(appearanceTab).toHaveCSS("font-weight", "500");
   await expect(dialog.locator("h4").first()).toHaveCSS("font-weight", "500");
 
-  // 4. 常规 tab: external editor pill updates via bridge.settings with data-settings-action
-  const cursorBtn = dialog
+  // 4. 常规 tab: horizontal external editor selector updates via bridge.settings with data-settings-action
+  const editorTrigger = dialog
     .locator("[data-editor-picker='true']")
-    .getByRole("button", { name: "Cursor" });
-  await expect(cursorBtn).toHaveAttribute("data-settings-action", '["local","editor"]');
-  await cursorBtn.click();
+    .getByRole("combobox", { name: "默认编辑器" });
+  await expect(editorTrigger).toContainText("系统默认");
+  await editorTrigger.click();
+  const cursorOption = page.getByRole("option", { name: "Cursor" });
+  await expect(cursorOption).toHaveAttribute("data-settings-action", '["local","editor"]');
+  await cursorOption.click();
+  await expect(editorTrigger).toContainText("Cursor");
   await expect
     .poll(() => settingsCalls.find((c) => (c as { kind?: string }).kind === "editor"))
     .toMatchObject({ kind: "editor", targetKey: "local", editor: "cursor" });

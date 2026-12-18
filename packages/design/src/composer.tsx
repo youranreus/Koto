@@ -140,8 +140,11 @@ function $trigger(inline = false) {
   const offset = selection.anchor.offset;
   const prefix = node.getTextContent().slice(0, offset);
   const match = inline
-    ? (/([@/])([^\s@]*)$/u.exec(prefix) ?? /(?:^|[^\w./\\@\-$])(\$)([^\s@$]*)$/u.exec(prefix))
-    : /(?:^|[^\w./\\@\-$])([@$/])([^\s@$]*)$/u.exec(prefix);
+    ? (/(?:^|\s)(\/)([^\s@$/\\]*)$/u.exec(prefix) ??
+      /(?:^|[^\w./\\@\-$])(@)([^\s@]*)$/u.exec(prefix) ??
+      /(?:^|[^\p{L}\p{N}_./\\@\-$])(\$)([^\s@$]*)$/u.exec(prefix))
+    : (/(?:^|\s)(\/)([^\s@$/\\]*)$/u.exec(prefix) ??
+      /(?:^|[^\w./\\@\-$])([@$])([^\s@$]*)$/u.exec(prefix));
   if (!match) return;
   const query = match[2] ?? "";
   const kind: Trigger["kind"] = match[1] === "@" ? "file" : match[1] === "$" ? "skill" : "slash";
@@ -424,9 +427,7 @@ function Editor({
               ? "正在查找…"
               : trigger.kind === "file"
                 ? "未找到文件或目录"
-                : trigger.kind === "skill"
-                  ? "未找到技能"
-                  : "未找到命令或技能"}
+                : "未找到技能"}
           </span>
         </div>
       )}

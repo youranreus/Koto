@@ -101,12 +101,9 @@
 .harnessTabBar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 4px;
+  align-items: center;
+  gap: 4px;
   margin-bottom: 20px;
-  border-radius: var(--koto-radius-lg);
-  background: var(--koto-fill-quaternary);
-  border: 1px solid var(--koto-border-tertiary);
 }
 
 .harnessTabBtn {
@@ -119,12 +116,13 @@
   background: transparent;
   color: var(--koto-text-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color var(--koto-motion-fast) ease-out,
+    color var(--koto-motion-fast) ease-out;
 }
 
 .harnessTabBtn:hover {
@@ -133,9 +131,8 @@
 }
 
 .harnessTabBtn.isSelected {
-  background: var(--koto-bg-elevated);
+  background: var(--koto-fill-active);
   color: var(--koto-text-primary);
-  box-shadow: 0 1px 2px var(--koto-elevation-control-shadow);
 }
 
 .harnessTabLabel {
@@ -554,8 +551,78 @@
   gap: 8px;
 }
 
-.settingsGeneralEditor {
-  padding: 12px 0;
+.settingsSelectTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--koto-spacing-xs);
+  min-width: 106px;
+  max-width: 72%;
+  flex: none;
+  min-height: calc(var(--koto-ui-line-height, 18px) + 14px);
+  padding: var(--koto-spacing-xs) 10px;
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-fill-quaternary);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-ui-font-size, var(--koto-font-size-sm));
+  line-height: var(--koto-ui-line-height, var(--koto-line-height-sm));
+  font-weight: 400;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color var(--koto-motion-fast) ease-out,
+    border-color var(--koto-motion-fast) ease-out;
+}
+
+.settingsSelectTrigger:hover:not(:disabled) {
+  background: var(--koto-fill-secondary);
+  border-color: var(--koto-border-primary);
+}
+
+.settingsSelectTrigger[aria-expanded="true"] {
+  background: var(--koto-bg-pane);
+  border-color: var(--koto-text-quaternary);
+}
+
+[data-koto-layer].settingsSelectMenu {
+  padding: 4px;
+  min-width: 148px;
+  border-radius: var(--koto-radius-lg);
+}
+
+.settingsSelectList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settingsSelectOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--koto-radius-base);
+  background: transparent;
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settingsSelectOption:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+}
+
+.settingsSelectOption.isSelected {
+  font-weight: 500;
 }
 
 .projectDetailLabel {
