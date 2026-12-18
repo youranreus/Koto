@@ -35,7 +35,7 @@ _Avoid_: Workspace, Repo
 _Avoid_: Thread, Chat, Conversation
 
 **Settled**:
-某条 **Coding Session** 暂告一段落后的可逆完成状态；移入侧栏底部折叠区并释放空闲 **Harness** 与终端资源，用户随时可重新打开或发送新消息自动恢复活跃。
+用户主动将 **Coding Session** 标记完成后的可逆状态。会话移入侧栏的已完成分组，释放空闲 **Harness** 与终端资源。单轮回复结束、拒绝审批或停止生成都不会自动完成会话。用户可重新打开会话或发送新消息恢复活跃。
 _Avoid_: Archived, Closed, Done
 
 **Task**:
