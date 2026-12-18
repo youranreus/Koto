@@ -130,6 +130,44 @@ rl.on("line", async (line) => {
         },
       },
     });
+    if (mode === "agy_turn_usage") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: "usage_update",
+            used: 13535,
+            size: 1048576,
+            _meta: {
+              antigravity: {
+                turnUsage: {
+                  inputTokens: 13514,
+                  outputTokens: 21,
+                  cachedReadTokens: 1200,
+                  totalTokens: 13535,
+                },
+              },
+            },
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          stopReason: "end_turn",
+          usage: {
+            inputTokens: 13514,
+            outputTokens: 21,
+            cachedReadTokens: 1200,
+            totalTokens: 13535,
+          },
+        },
+      });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       method: "session/update",
@@ -326,5 +364,56 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
 
     expect(promptedUser).toBe(false);
     expect(text).toBe("done:allow_sess");
+  });
+
+  it("preserves Antigravity usage_update modelContextWindow across session/prompt final usage payload", async () => {
+    const scriptPath = writeServerScript();
+    const adapter = new AntigravityHarnessAdapter({
+      command: process.execPath,
+      args: [scriptPath],
+      getEnv: () => ({ ...process.env, ACP_TEST_MODE: "agy_turn_usage" }),
+    });
+    disposers.push(() => adapter.dispose());
+
+    const handle = await adapter.createSession({
+      sessionId: "sess-agy-usage",
+      cwd: process.cwd(),
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+
+    const telemetries: HarnessTelemetryUpdate[] = [];
+    await adapter.prompt(
+      {
+        sessionId: "sess-agy-usage",
+        harnessSessionId: handle.harnessSessionId,
+        prompt: "hi",
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      },
+      {
+        onTextDelta: () => {},
+        onThinkingDelta: () => {},
+        onToolCall: () => {},
+        onToolCallUpdate: () => {},
+        onTelemetryUpdate: (t) => telemetries.push(t),
+        onPermissionRequest: async () => ({
+          outcome: "selected",
+          optionId: "allow_once",
+          decision: "accept",
+        }),
+      },
+    );
+
+    expect(telemetries.length).toBeGreaterThanOrEqual(2);
+    const latest = telemetries.at(-1)?.tokenUsage;
+    expect(latest).toMatchObject({
+      contextTokens: 13535,
+      modelContextWindow: 1048576,
+      inputTokens: 13514,
+      outputTokens: 21,
+      cachedInputTokens: 1200,
+      totalTokens: 13535,
+    });
   });
 });

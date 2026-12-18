@@ -122,6 +122,7 @@
   bottom: var(--koto-spacing-lg);
   z-index: 140;
   width: min(380px, calc(100vw - 32px));
+  pointer-events: auto;
 }
 
 .toast {
@@ -141,6 +142,17 @@
     0 4px 6px -4px var(--koto-elevation-popover-key),
     0 0 0 1px var(--koto-elevation-ring);
   animation: koto-toast-in var(--koto-motion-normal, 150ms) var(--koto-ease-out);
+}
+
+.toastIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--koto-icon-secondary);
+}
+
+.toast[data-tone="danger"] .toastIcon {
+  color: var(--koto-status-danger-text);
 }
 
 @keyframes koto-toast-in {

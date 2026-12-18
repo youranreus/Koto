@@ -36,6 +36,7 @@ import {
   workspace,
 } from "./scenes.ts";
 import {
+  DRIFT_TOLERANCE_PX,
   isNearBottom,
   shouldAutoFollow,
   shouldShowScrollToBottomButton,
@@ -537,11 +538,19 @@ export function Desktop({
     distanceFromBottom: 0,
     caughtUp: true,
   });
+  const laneRef = useRef<HTMLDivElement>(null);
+  const caughtUpRef = useRef(true);
   const scrollPositionsRef = useRef<
     Record<string, { scrollTop: number; caughtUp: boolean; distanceFromBottom: number }>
   >({});
   const lastUserScrollInputRef = useRef(0);
   const programmaticFollowUntilRef = useRef(0);
+  const settleUntilRef = useRef(0);
+  const seenTurnIdsBySessionRef = useRef<Map<string, Set<string>>>(new Map());
+  const animatedTurnIdsRef = useRef<{ session: string; ids: Set<string> }>({
+    session: "",
+    ids: new Set(),
+  });
 
   const available = connected?.projects ?? previewProjects;
   const sessions = connected?.sessions ?? previewSessions;
@@ -732,6 +741,8 @@ export function Desktop({
     activate(id);
     setSendError("");
     const savedScroll = scrollPositionsRef.current[id];
+    const nextCaughtUp = savedScroll ? savedScroll.caughtUp : true;
+    caughtUpRef.current = nextCaughtUp;
     setScrollState(
       savedScroll
         ? { distanceFromBottom: savedScroll.distanceFromBottom, caughtUp: savedScroll.caughtUp }
@@ -796,7 +807,6 @@ export function Desktop({
           locations={locations}
           location={location}
           projectId={fresh.project.root}
-          tool={{ value: fresh.tool, change: (tool) => reviseDraft(fresh.project, tool) }}
           choose={(machine, root) =>
             reviseDraft({ device: machine.machine, name: root.name, root: root.path }, fresh.tool)
           }
@@ -1408,6 +1418,7 @@ export function Desktop({
     const markUserScroll = () => {
       lastUserScrollInputRef.current = Date.now();
       programmaticFollowUntilRef.current = 0;
+      settleUntilRef.current = 0;
     };
     const onKey = (e: KeyboardEvent) => {
       if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(e.key)) {
@@ -1435,6 +1446,7 @@ export function Desktop({
         if (lastUserScrollInputRef.current >= switchStartedAt) return;
         programmaticFollowUntilRef.current = Date.now() + 80;
         el.scrollTop = el.scrollHeight;
+        caughtUpRef.current = true;
         setScrollState({ distanceFromBottom: 0, caughtUp: true });
       };
       pinBottom();
@@ -1448,6 +1460,7 @@ export function Desktop({
       programmaticFollowUntilRef.current = Date.now() + 80;
       el.scrollTop = saved.scrollTop;
       const snap = captureScrollSnapshot(el);
+      caughtUpRef.current = snap.caughtUp;
       setScrollState({ distanceFromBottom: snap.distanceFromBottom, caughtUp: snap.caughtUp });
     };
     applySaved();
@@ -1459,36 +1472,142 @@ export function Desktop({
     };
   }, [active, live]);
 
+  // Track newly appearing turns per session so newly sent / live turns animate upward smoothly,
+  // while historical turns loaded on session switch appear immediately without rippling.
+  if (animatedTurnIdsRef.current.session !== active) {
+    animatedTurnIdsRef.current = { session: active, ids: new Set() };
+  }
+  const seenTurnIdsForActive = seenTurnIdsBySessionRef.current.get(active);
+  for (const turn of w.codingTurns) {
+    if (seenTurnIdsForActive) {
+      if (!seenTurnIdsForActive.has(turn.id)) {
+        animatedTurnIdsRef.current.ids.add(turn.id);
+      }
+    } else if (turn.isGenerating) {
+      animatedTurnIdsRef.current.ids.add(turn.id);
+    }
+  }
+  const turnIdsKey = w.codingTurns.map((t) => t.id).join(",");
+  useEffect(() => {
+    const ids = turnIdsKey ? turnIdsKey.split(",") : [];
+    const existing = seenTurnIdsBySessionRef.current.get(active);
+    if (existing) {
+      for (const id of ids) existing.add(id);
+    } else {
+      seenTurnIdsBySessionRef.current.set(active, new Set(ids));
+    }
+  }, [active, turnIdsKey]);
+
+  const totalDiffFiles = w.codingTurns.reduce(
+    (sum, t) => sum + (t.diffFileChanges?.length ?? 0),
+    0,
+  );
+  const wPendingRef = useRef(w.pending);
+  wPendingRef.current = w.pending;
+  const allowSmoothFollowRef = useRef(true);
+  allowSmoothFollowRef.current =
+    motions[prefs.motion] !== "always" && !(motions[prefs.motion] === "user" && reduced);
+  const prevActiveForScrollRef = useRef(active);
+  const prevPendingForScrollRef = useRef(w.pending);
+  const prevDiffCountForScrollRef = useRef(totalDiffFiles);
+
   // Smooth auto-follow ONLY when caughtUp === true (never pulls user back when reading scrolled up!)
+  // Continues through turn completion & late diff summary cards so the bottom changeSummaryCard stays in view.
   const contentFingerprint = `${connected?.revision}:${active}:${w.codingTurns.length}:${w.codingTurns
-    .map((t) => `${t.items.length}:${t.isGenerating}`)
+    .map(
+      (t) =>
+        `${t.items.length}:${t.isGenerating}:${t.diffFileChanges?.length ?? 0}:${t.completedAtMs ?? 0}:${t.stoppedByUser ? 1 : 0}:${t.errorKind ?? ""}`,
+    )
     .join(",")}:${w.assistantMessages.length}:${w.assistantWaiting}`;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Fingerprint intentionally triggers scroll follow when transcript grows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Fingerprint intentionally triggers scroll follow when transcript grows or settles.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const now = Date.now();
+    if (prevActiveForScrollRef.current !== active) {
+      prevActiveForScrollRef.current = active;
+      prevPendingForScrollRef.current = w.pending;
+      prevDiffCountForScrollRef.current = totalDiffFiles;
+      settleUntilRef.current = w.pending ? now + 2000 : 0;
+      return;
+    }
+    const wasPending = prevPendingForScrollRef.current;
+    prevPendingForScrollRef.current = w.pending;
+    const prevDiffCount = prevDiffCountForScrollRef.current;
+    prevDiffCountForScrollRef.current = totalDiffFiles;
+
+    const justFinished = wasPending && !w.pending;
+    const diffGrew = totalDiffFiles > prevDiffCount;
+    if (w.pending || justFinished || diffGrew) {
+      settleUntilRef.current = Math.max(settleUntilRef.current, now + 2000);
+    }
+    const hasSettlingTail = now < settleUntilRef.current || justFinished || diffGrew;
+
     const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
-    const userRecentlyInteracted =
-      Date.now() - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
+    const userRecentlyInteracted = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
     if (
       !userRecentlyInteracted &&
       shouldAutoFollow({
         isGenerating: w.pending,
-        caughtUp: scrollState.caughtUp,
+        caughtUp: caughtUpRef.current,
         isAppendedPrompt: false,
+        hasSettlingTail,
       })
     ) {
-      const behavior = shouldUseSmoothFollow(distance, el.clientHeight) ? "smooth" : "auto";
-      programmaticFollowUntilRef.current = Date.now() + (behavior === "smooth" ? 350 : 60);
-      el.scrollTo({ top: el.scrollHeight, behavior });
-      setScrollState({ distanceFromBottom: 0, caughtUp: true });
+      if (distance > DRIFT_TOLERANCE_PX) {
+        const behavior =
+          allowSmoothFollowRef.current && shouldUseSmoothFollow(distance, el.clientHeight)
+            ? "smooth"
+            : "auto";
+        programmaticFollowUntilRef.current = now + (behavior === "smooth" ? 650 : 60);
+        el.scrollTo({ top: el.scrollHeight, behavior });
+      }
+      caughtUpRef.current = true;
+      setScrollState((prev) =>
+        prev.distanceFromBottom === 0 && prev.caughtUp
+          ? prev
+          : { distanceFromBottom: 0, caughtUp: true },
+      );
     } else {
       setScrollState((prev) =>
         prev.distanceFromBottom === distance ? prev : { ...prev, distanceFromBottom: distance },
       );
     }
-  }, [contentFingerprint, w.pending]);
+  }, [contentFingerprint, w.pending, active, totalDiffFiles]);
+
+  // Keep viewport genuinely pinned to bottom when .lane grows asynchronously during generation
+  // or right after turn completion (e.g. changeSummaryCard, turnFooter, code blocks, images).
+  useEffect(() => {
+    void [active, starting];
+    const lane = laneRef.current;
+    if (!lane || typeof ResizeObserver === "undefined") return;
+    const followOnGrow = () => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const now = Date.now();
+      const userRecentlyInteracted = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
+      const isFollowing = wPendingRef.current || now < settleUntilRef.current;
+      if (userRecentlyInteracted || !caughtUpRef.current || !isFollowing) return;
+      const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+      if (distance <= DRIFT_TOLERANCE_PX) return;
+      const behavior =
+        allowSmoothFollowRef.current && shouldUseSmoothFollow(distance, el.clientHeight)
+          ? "smooth"
+          : "auto";
+      programmaticFollowUntilRef.current = now + (behavior === "smooth" ? 650 : 60);
+      el.scrollTo({ top: el.scrollHeight, behavior });
+      caughtUpRef.current = true;
+      setScrollState((prev) =>
+        prev.distanceFromBottom === 0 && prev.caughtUp
+          ? prev
+          : { distanceFromBottom: 0, caughtUp: true },
+      );
+    };
+    const ro = new ResizeObserver(followOnGrow);
+    ro.observe(lane);
+    return () => ro.disconnect();
+  }, [active, starting]);
 
   // Sync exact scrollbar gutter width on .scroll into parent .chat so floating composer aligns 0.0px with .lane
   useLayoutEffect(() => {
@@ -1626,12 +1745,20 @@ export function Desktop({
     );
   };
 
+  const renameSessionInline = (id: string, title: string) => {
+    if (connected?.renameSession) {
+      void connected.renameSession(id, title);
+      return;
+    }
+    setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title } : s)));
+  };
+
   const navigation = (
     <Navigation
       {...{ sessions, active, name, select, offline, settings }}
       {...(connected ? { connected } : {})}
       onToggleStatus={togglePreviewStatus}
-      onRenameSession={openRenameModal}
+      onRenameSession={renameSessionInline}
       onDeleteSession={openDeleteModal}
       pendingStatusIds={connected?.pendingStatusIds}
       create={create}
@@ -1799,10 +1926,12 @@ export function Desktop({
                   onWheel={() => {
                     lastUserScrollInputRef.current = Date.now();
                     programmaticFollowUntilRef.current = 0;
+                    settleUntilRef.current = 0;
                   }}
                   onTouchMove={() => {
                     lastUserScrollInputRef.current = Date.now();
                     programmaticFollowUntilRef.current = 0;
+                    settleUntilRef.current = 0;
                   }}
                   onScroll={(e) => {
                     const el = e.currentTarget;
@@ -1815,10 +1944,14 @@ export function Desktop({
                       !isUserWindow && now < programmaticFollowUntilRef.current;
                     if (isProgrammatic) {
                       if (snap.caughtUp) {
+                        programmaticFollowUntilRef.current = 0;
+                        caughtUpRef.current = true;
                         setScrollState({ distanceFromBottom: 0, caughtUp: true });
+                        scrollPositionsRef.current[active] = snap;
                       }
                       return;
                     }
+                    caughtUpRef.current = snap.caughtUp;
                     setScrollState({
                       distanceFromBottom: snap.distanceFromBottom,
                       caughtUp: snap.caughtUp,
@@ -1826,7 +1959,7 @@ export function Desktop({
                     scrollPositionsRef.current[active] = snap;
                   }}
                 >
-                  <div className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
+                  <div ref={laneRef} className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
                     {connected?.loading ??
                       (!available.length ? (
                         <>
@@ -1878,6 +2011,7 @@ export function Desktop({
                               }
                               onRetry={live ? undefined : retryLatestTurn}
                               isLatestTurn={idx === w.codingTurns.length - 1}
+                              animateEnter={animatedTurnIdsRef.current.ids.has(turn.id)}
                             />
                           ))}
                         </div>
@@ -1930,6 +2064,7 @@ export function Desktop({
               const useSmooth = distance <= el.clientHeight * 2;
               programmaticFollowUntilRef.current = Date.now() + (useSmooth ? 700 : 80);
               el.scrollTo({ top: el.scrollHeight, behavior: useSmooth ? "smooth" : "auto" });
+              caughtUpRef.current = true;
               setScrollState({ distanceFromBottom: 0, caughtUp: true });
               scrollPositionsRef.current[active] = {
                 scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),

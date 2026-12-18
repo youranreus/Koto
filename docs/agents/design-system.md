@@ -37,6 +37,8 @@
 - **按钮、共享控件与交互手感**：
   - 优先复用 `KotoControls.swift` 与 `KotoDesign.swift` 提供的共享原子控件：胶囊按钮用 `KotoCapsuleButtonStyle`（高对比主 CTA 用 `.primary`，强调主按钮用 `.accent`，次级描边用 `.secondary` / `.outline`）；图标按钮用 `KotoIconButton`；分段切换用 `KotoSegmentedControl`（选中滑块仅保留柔和投影，无外描边）或无边框 `KotoPillTabBar`；下拉选择用 `KotoSelect` / `.kotoFloatingMenu`（通过窗口根级 `KotoFloatingMenuOverlay` 呈现无尖角 `16pt` 浮层，触发器宽度贴合文本并默认右对齐；点击浮层外部会关闭浮层且该次点击照常传给下方控件，不设拦截遮罩；NSTextView / NSScrollView 不得自行添加 I-beam 光标区域，浮层打开时由 `KotoFloatingMenuHost.isMenuPresented` 统一让出光标）；输入框用 `KotoTextField` / `.kotoInputFieldStyle()`；快捷键键帽用 `KotoKeycap`；开关全应用统一使用 macOS 原生 `.toggleStyle(.switch).controlSize(.regular)`。
   - **指针与默认动效**：macOS 上所有可点击按钮、列表行、标签与浮层选项统一施加 `.kotoPointerCursor()` 呈现手型指针；浮层与面板默认使用纯透明度渐显渐隐（`.opacity`，`0.12–0.16s easeOut`），坐标定位即时生效不做侧向飞入。
+  - **即时生效与零布局抖动**：本地可瞬时生效的轻量操作（开关切换、设置默认项、表单保存等）采用乐观更新立即落态，保持页面控件持续可交互，不叠加 loading 或全局 disable 阻塞；操作成功或报错提示统一通过浮层 `ToastStack` 呈现，避免在文档流内插入提示横幅或切换不同尺寸的加载图标造成界面上下抖动。仅耗时且不可并行的外部操作（如重新探测 CLI）在触发按钮内部保留等尺寸局部进行态。
+  - **表单即时提交与控件等高**：设置页文本输入在失焦（`blur`）与回车（`Enter`）时自动生效，省去冗余「保存」按钮；同行并排的输入框与按钮保持同一高度阶梯（默认 `md` 按钮与 `Input` 等高）。
   - **列表与状态克制**：侧栏会话行与底栏设备名在空闲/正常在线态保持纯净无绿点，仅运行中、待审批、异常或离线时展示语义提示；居中设置弹窗采用 `modal (20pt)` 外圆角与 `settingsCard (24pt)` 分组卡片，卡片内行高 `60pt`、行间使用左右内缩 `16pt` 的 `1pt` `borderTertiary` 分隔线。
 - **ADE Agent 回复规范（`KotoDesignTokens.ADE` + macOS / iOS 双端契约）**：
   - **双层工具调用折叠组**：

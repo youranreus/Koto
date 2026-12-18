@@ -54,6 +54,22 @@ describe("scroll-follow: reading position & 79/80/81px boundaries (Appendix C)",
     expect(shouldAutoFollow({ isGenerating: true, caughtUp: true, isAppendedPrompt: true })).toBe(
       false,
     );
+    expect(
+      shouldAutoFollow({
+        isGenerating: false,
+        caughtUp: true,
+        isAppendedPrompt: false,
+        hasSettlingTail: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoFollow({
+        isGenerating: false,
+        caughtUp: false,
+        isAppendedPrompt: false,
+        hasSettlingTail: true,
+      }),
+    ).toBe(false);
 
     expect(shouldUseSmoothFollow(1, 600)).toBe(false);
     expect(shouldUseSmoothFollow(2, 600)).toBe(true);

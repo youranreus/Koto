@@ -14,7 +14,7 @@
 
 ### Design system
 
-修改 `apple/` SwiftUI 界面、`packages/diff-web/` 样式或 `packages/design-tokens/` 令牌前，先读 `docs/agents/design-system.md`（事实源为 `packages/design-tokens/tokens.json`，交互预览见 `docs/design/design-system-demo.html`）。
+修改 `apps/desktop/`、`packages/design/`、`apple/`、`packages/diff-web/` 界面样式或 `packages/design-tokens/` 令牌前，先读 `docs/agents/design-system.md`（事实源为 `packages/design-tokens/tokens.json`，交互预览见 `docs/design/design-system-demo.html`）。
 
 ### Icons
 

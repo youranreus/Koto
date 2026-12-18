@@ -1,19 +1,27 @@
 import "../design/style.css";
 import "./desktop.css";
-import { Button, DropdownMenu, Icon, skillDisplayName } from "@koto/design";
+import {
+  Button,
+  DropdownMenu,
+  Icon,
+  skillDisplayName,
+  type ToastItem,
+  ToastStack,
+} from "@koto/design";
 import type { HarnessConfigPatch, HarnessConfigRecord } from "@koto/protocol";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../../src/access.ts";
 import { Failure } from "../../src/onboarding.tsx";
 import { runtimeNames } from "../../src/session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../../src/session-options.tsx";
+import { settingsGesture } from "../../src/settings-access.ts";
 import {
   CascadingModelPicker,
   type ComposerPanelProps,
   type ModelCatalogEntry,
 } from "../design/composer-panel.tsx";
 import type { FileChangeEntry } from "../design/conversation-engine.ts";
-import { DraftControls, type DraftToolOption } from "../design/draft-controls.tsx";
+import { DraftControls } from "../design/draft-controls.tsx";
 import { Desktop as DesignDesktop } from "../design/entry.tsx";
 import {
   displayNameForTool,
@@ -21,7 +29,7 @@ import {
   harnessIdForTool,
   toolForHarnessId,
 } from "../design/harness-meta.tsx";
-import { HarnessSettingsPanel } from "../design/harness-settings.tsx";
+import { HarnessSettingsPanel, type HarnessToastMessage } from "../design/harness-settings.tsx";
 import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
 import { Choice } from "../design/shared.tsx";
@@ -76,25 +84,30 @@ function localizeInterruption(raw?: string): string {
   return "智能体进程异常退出，执行已中断，已保留已输出内容";
 }
 
+const HIDDEN_HARNESS_IDS = new Set<string>(["acp"]);
+
 function pickPreferredHarness(
   harnesses: View["harnesses"],
   preferredId?: string,
 ): View["harnesses"][number] | undefined {
-  const ready = harnesses.filter((h) => !h.unavailable && h.models.length > 0);
-  if (preferredId) {
+  const visible = harnesses.filter((h) => !HIDDEN_HARNESS_IDS.has(h.id));
+  const pool = visible.length > 0 ? visible : harnesses;
+  const ready = pool.filter((h) => !h.unavailable && h.models.length > 0);
+  if (preferredId && !HIDDEN_HARNESS_IDS.has(preferredId)) {
     const exact = ready.find((h) => h.id === preferredId);
     if (exact) return exact;
   }
   for (const id of HARNESS_ORDER) {
+    if (HIDDEN_HARNESS_IDS.has(id)) continue;
     const found = ready.find((h) => h.id === id);
     if (found) return found;
   }
   if (ready[0]) return ready[0];
-  if (preferredId) {
-    const exactAny = harnesses.find((h) => h.id === preferredId);
+  if (preferredId && !HIDDEN_HARNESS_IDS.has(preferredId)) {
+    const exactAny = pool.find((h) => h.id === preferredId);
     if (exactAny) return exactAny;
   }
-  return harnesses[0];
+  return pool[0];
 }
 
 function readStoredDefaultHarness(): string | undefined {
@@ -194,6 +207,29 @@ export default function Desktop({
     [bridge, receive, targetKey],
   );
 
+  const refreshWorkspaceOptionsQuiet = useCallback(
+    (targetProjectId: string) => {
+      if (!targetProjectId) return;
+      void bridge
+        .local({
+          kind: "workspaceOptions",
+          projectId: targetProjectId,
+          ...(targetKey ? { targetKey } : {}),
+        })
+        .then((next) => {
+          if (!next.workspaceOptions) return;
+          setView((last) => {
+            if (!last) return next;
+            if (next.revision > last.revision) return next;
+            if (next.workspaceOptions?.projectId !== last.projectId) return last;
+            return { ...last, workspaceOptions: next.workspaceOptions };
+          });
+        })
+        .catch(() => {});
+    },
+    [bridge, targetKey],
+  );
+
   const hasBackgroundRunning = Boolean(
     view?.connected &&
       view.directory?.items.some(
@@ -269,6 +305,40 @@ export default function Desktop({
   }, [run, needsExample, targetKey]);
 
   const [toolConfigs, setToolConfigs] = useState<HarnessConfigRecord[] | undefined>();
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeqRef = useRef(1);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback((input: HarnessToastMessage) => {
+    const id = `toast-${toastSeqRef.current++}`;
+    const duration = input.tone === "danger" ? 4200 : 2600;
+    setToasts((prev) => [
+      ...prev.slice(-2),
+      { id, message: input.message, ...(input.tone ? { tone: input.tone } : {}) },
+    ]);
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, duration);
+    toastTimersRef.current.set(id, timer);
+  }, []);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   const loadToolConfigs = useCallback(async () => {
     if (!bridge.settings || !targetKey) return;
@@ -282,54 +352,52 @@ export default function Desktop({
     }
   }, [bridge, targetKey]);
 
+  const refreshViewQuiet = useCallback(() => {
+    void bridge
+      .local({ kind: "read" })
+      .then(receive)
+      .catch(() => {});
+  }, [bridge, receive]);
+
   const saveToolConfig = useCallback(
-    async (patch: HarnessConfigPatch, reProbe = false): Promise<boolean> => {
+    async (patch: HarnessConfigPatch): Promise<boolean> => {
       if (!bridge.settings || !targetKey) return false;
       try {
         const result = await bridge.settings({ kind: "tool", targetKey, patch });
         if (result && "tools" in result) {
           setToolConfigs(result.tools);
         }
-        if (reProbe) {
-          const probeRes = await bridge.settings({ kind: "probe", targetKey });
-          if (probeRes && "tools" in probeRes) {
-            setToolConfigs(probeRes.tools);
-          }
-        }
-        await run({ kind: "read" });
+        refreshViewQuiet();
         return true;
       } catch {
         return false;
       }
     },
-    [bridge, targetKey, run],
+    [bridge, targetKey, refreshViewQuiet],
   );
 
-  const probe = useCallback(async () => {
-    if (!bridge.settings || !targetKey) return;
-    setBusy(true);
+  const probe = useCallback(async (): Promise<boolean> => {
+    if (!bridge.settings || !targetKey) return false;
     try {
       const result = await bridge.settings({ kind: "probe", targetKey });
       if (result && "tools" in result) {
         setToolConfigs(result.tools);
       }
-      await run({ kind: "read" });
+      refreshViewQuiet();
+      return true;
     } catch {
-      setError("暂时无法检查智能体状态，请确认已安装并登录后重试。");
-    } finally {
-      setBusy(false);
+      return false;
     }
-  }, [bridge, targetKey, run]);
+  }, [bridge, targetKey, refreshViewQuiet]);
 
   const project = view?.projects.find((p) => p.id === view.projectId);
-  const readyHarnesses = (view?.harnesses ?? []).filter(
-    (h) => !h.unavailable && h.models.length > 0,
-  );
+  const visibleHarnesses = (view?.harnesses ?? []).filter((h) => !HIDDEN_HARNESS_IDS.has(h.id));
+  const readyHarnesses = visibleHarnesses.filter((h) => !h.unavailable && h.models.length > 0);
   const activeSessionTool = view?.strategy?.harnessId
     ? view.harnesses.find((h) => h.id === view.strategy?.harnessId)
     : undefined;
   const noReadyHarness = Boolean(
-    view?.connected && view.harnesses.length > 0 && readyHarnesses.length === 0,
+    view?.connected && visibleHarnesses.length > 0 && readyHarnesses.length === 0,
   );
   const activeSessionUnavailable = Boolean(
     view?.sessionId &&
@@ -381,14 +449,42 @@ export default function Desktop({
         <div className="warning">
           {activeSessionTool.name} · {activeSessionTool.unavailable ?? "暂无可用模型"}
           ，请检查安装和登录状态。
-          <Button disabled={busy} onClick={() => void probe()}>
+          <Button
+            data-settings-action={
+              targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined
+            }
+            onClick={() =>
+              void probe().then((ok) => {
+                if (!ok) {
+                  pushToast({
+                    message: "暂时无法检查编码工具状态，请确认已安装并登录后重试。",
+                    tone: "danger",
+                  });
+                }
+              })
+            }
+          >
             重新检查
           </Button>
         </div>
       ) : noReadyHarness ? (
         <div className="warning">
           暂无可用编码智能体，请检查 Codex、Claude Code 或 Antigravity 的安装和登录状态。
-          <Button disabled={busy} onClick={() => void probe()}>
+          <Button
+            data-settings-action={
+              targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined
+            }
+            onClick={() =>
+              void probe().then((ok) => {
+                if (!ok) {
+                  pushToast({
+                    message: "暂时无法检查编码工具状态，请确认已安装并登录后重试。",
+                    tone: "danger",
+                  });
+                }
+              })
+            }
+          >
             重新检查
           </Button>
         </div>
@@ -398,40 +494,45 @@ export default function Desktop({
 
   if (!view) return notice;
   return (
-    <ConnectedWindow
-      {...{
-        view,
-        run,
-        runQuiet,
-        saveDraftQuiet,
-        probe,
-        toolConfigs,
-        loadToolConfigs,
-        saveToolConfig,
-        pendingStatusIds,
-        notice,
-        mode,
-        blocked,
-        busy,
-      }}
-      complete={bridge.complete}
-      path={path ?? ""}
-      projectId={project?.id ?? ""}
-      openLink={(href) => openTranscriptLink(control ? bridge : undefined, targetKey, href)}
-      canAdd={!!control}
-      disabled={
-        !project ||
-        !view.connected ||
-        busy ||
-        !!view.pending ||
-        noReadyHarness ||
-        activeSessionUnavailable ||
-        !!view.failed?.id ||
-        !!view.strategy?.settled ||
-        view.detail === "failed" ||
-        view.detail === "loading"
-      }
-    />
+    <>
+      <ConnectedWindow
+        {...{
+          view,
+          run,
+          runQuiet,
+          saveDraftQuiet,
+          refreshWorkspaceOptionsQuiet,
+          probe,
+          toolConfigs,
+          loadToolConfigs,
+          saveToolConfig,
+          pushToast,
+          pendingStatusIds,
+          notice,
+          mode,
+          blocked,
+          busy,
+        }}
+        complete={bridge.complete}
+        path={path ?? ""}
+        projectId={project?.id ?? ""}
+        openLink={(href) => openTranscriptLink(control ? bridge : undefined, targetKey, href)}
+        canAdd={!!control}
+        disabled={
+          !project ||
+          !view.connected ||
+          busy ||
+          !!view.pending ||
+          noReadyHarness ||
+          activeSessionUnavailable ||
+          !!view.failed?.id ||
+          !!view.strategy?.settled ||
+          view.detail === "failed" ||
+          view.detail === "loading"
+        }
+      />
+      <ToastStack items={toasts} floating onDismiss={dismissToast} />
+    </>
   );
 }
 
@@ -540,12 +641,19 @@ function PendingReceiptBanner({
   );
 }
 
+function formatStartingHarnessLabel(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "正在启动智能体";
+  return /^[A-Za-z0-9]/.test(trimmed) ? `正在启动 ${trimmed}` : `正在启动${trimmed}`;
+}
+
 function turns(
   view: View,
   skillLabels: ReadonlyMap<string, string>,
   opts: {
     watchedTurnIds: ReadonlySet<string>;
     isStopping: boolean;
+    startingLabel?: string | undefined;
   },
 ) {
   const pendingToolIds = new Set(
@@ -703,6 +811,7 @@ function turns(
     latest.isGenerating = !!(view.turnActive || view.pending);
     latest.isStopping = opts.isStopping && latest.isGenerating;
     latest.isReconnecting = !view.connected && latest.isGenerating;
+    latest.startingLabel = latest.isGenerating ? opts.startingLabel : undefined;
     latest.awaitingInput = !!view.requests?.length || !view.connected;
     const activeRequest = view.requests?.[0];
     if (activeRequest && activeRequest.kind === "permission") {
@@ -732,10 +841,12 @@ function ConnectedWindow({
   run,
   runQuiet,
   saveDraftQuiet,
+  refreshWorkspaceOptionsQuiet,
   probe,
   toolConfigs,
   loadToolConfigs,
   saveToolConfig,
+  pushToast,
   pendingStatusIds,
   path,
   projectId,
@@ -751,10 +862,12 @@ function ConnectedWindow({
   run: Run;
   runQuiet: (sessionId: string, intent: Intent) => Promise<boolean>;
   saveDraftQuiet: (intent: Extract<Intent, { kind: "draft" }>) => void;
-  probe: () => Promise<void>;
+  refreshWorkspaceOptionsQuiet: (projectId: string) => void;
+  probe: () => Promise<boolean>;
   toolConfigs: HarnessConfigRecord[] | undefined;
   loadToolConfigs: () => Promise<void>;
-  saveToolConfig: (patch: HarnessConfigPatch, reProbe?: boolean) => Promise<boolean>;
+  saveToolConfig: (patch: HarnessConfigPatch) => Promise<boolean>;
+  pushToast: (toast: HarnessToastMessage) => void;
   pendingStatusIds: ReadonlySet<string>;
   complete: DesktopBridge["complete"];
   path: string;
@@ -1020,9 +1133,82 @@ function ConnectedWindow({
   });
 
   const options = view.workspaceOptions;
+  const fetchedOptionsProjectRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (projectId && view.connected && !options) void run({ kind: "workspaceOptions", projectId });
-  }, [projectId, view.connected, options, run]);
+    if (!projectId || !view.connected) return;
+    if (options && options.projectId === projectId) {
+      fetchedOptionsProjectRef.current = projectId;
+      return;
+    }
+    if (fetchedOptionsProjectRef.current === projectId) return;
+    fetchedOptionsProjectRef.current = projectId;
+    refreshWorkspaceOptionsQuiet(projectId);
+  }, [projectId, view.connected, options, refreshWorkspaceOptionsQuiet]);
+
+  // Dynamically refresh git branch/worktree state when a turn completes, when a shell/command
+  // tool finishes mid-turn (e.g. `git checkout -b`), or when returning focus to the app window.
+  const canRefreshGitOptions = Boolean(
+    projectId && view.connected && options?.git && options.projectId === projectId,
+  );
+  const prevTurnActiveRef = useRef(view.turnActive);
+  useEffect(() => {
+    const wasActive = prevTurnActiveRef.current;
+    prevTurnActiveRef.current = view.turnActive;
+    if (wasActive && !view.turnActive && canRefreshGitOptions) {
+      refreshWorkspaceOptionsQuiet(projectId);
+    }
+  }, [view.turnActive, projectId, canRefreshGitOptions, refreshWorkspaceOptionsQuiet]);
+
+  const completedCommandSteps = view.rows.reduce((count, row) => {
+    if (
+      row.kind === "step" &&
+      row.status === "success" &&
+      (!row.toolKind ||
+        row.toolKind === "execute" ||
+        row.toolKind === "command" ||
+        row.toolKind === "bash" ||
+        row.toolKind === "shell")
+    ) {
+      return count + 1;
+    }
+    return count;
+  }, 0);
+  const commandRefreshTrackerRef = useRef<{ sessionKey: string; count: number }>({
+    sessionKey: `${projectId}:${sessionId ?? ""}`,
+    count: completedCommandSteps,
+  });
+  useEffect(() => {
+    const sessionKey = `${projectId}:${sessionId ?? ""}`;
+    const prev = commandRefreshTrackerRef.current;
+    commandRefreshTrackerRef.current = { sessionKey, count: completedCommandSteps };
+    if (
+      prev.sessionKey === sessionKey &&
+      completedCommandSteps > prev.count &&
+      canRefreshGitOptions
+    ) {
+      refreshWorkspaceOptionsQuiet(projectId);
+    }
+  }, [
+    completedCommandSteps,
+    projectId,
+    sessionId,
+    canRefreshGitOptions,
+    refreshWorkspaceOptionsQuiet,
+  ]);
+
+  useEffect(() => {
+    if (!canRefreshGitOptions) return;
+    const refresh = () => refreshWorkspaceOptionsQuiet(projectId);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [projectId, canRefreshGitOptions, refreshWorkspaceOptionsQuiet]);
 
   // A draft has no session to check out against. Resolve the selected branch
   // at send time, without moving the user's main working directory.
@@ -1036,7 +1222,8 @@ function ConnectedWindow({
   const tree = alternate ? options?.worktrees.find((w) => w.branch === alternate) : undefined;
   const branch = sessionId
     ? view.session?.worktreeId
-      ? view.session.branch
+      ? (options?.worktrees.find((w) => w.id === view.session?.worktreeId)?.branch ??
+        view.session.branch)
       : (options?.currentBranch ?? view.session?.branch)
     : (selectedBranch ?? options?.currentBranch);
 
@@ -1044,7 +1231,7 @@ function ConnectedWindow({
     options?.git && options.projectId === projectId && branch ? (
       <DropdownMenu.Root
         onOpenChange={(open) => {
-          if (open) void run({ kind: "workspaceOptions", projectId });
+          if (open) refreshWorkspaceOptionsQuiet(projectId);
         }}
       >
         <DropdownMenu.Trigger asChild>
@@ -1075,7 +1262,7 @@ function ConnectedWindow({
                   );
               }}
             >
-              {name}
+              <span>{name}</span>
               {name === branch && <Icon name="check" size="xs" />}
             </DropdownMenu.Item>
           ))}
@@ -1185,11 +1372,13 @@ function ConnectedWindow({
       }));
     }
     const entries: ModelCatalogEntry[] = [];
-    const orderedHarnesses = [...view.harnesses].sort((a, b) => {
-      const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
-      const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
-      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-    });
+    const orderedHarnesses = view.harnesses
+      .filter((h) => !HIDDEN_HARNESS_IDS.has(h.id))
+      .sort((a, b) => {
+        const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
+        const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
+        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+      });
     for (const h of orderedHarnesses) {
       if (h.unavailable || !h.models.length) continue;
       const hidden = new Set(h.hiddenModels ?? []);
@@ -1206,20 +1395,20 @@ function ConnectedWindow({
     return entries;
   }, [sessionId, tool, model?.id, activeHarnessId, view.harnesses]);
 
-  const draftToolOptions = useMemo<DraftToolOption[]>(() => {
-    const ordered = [...view.harnesses].sort((a, b) => {
-      const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
-      const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
-      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-    });
-    return ordered.map((h) => ({
-      id: h.id,
-      label: h.name,
-      tool: toolForHarnessId(h.id),
-      disabled: Boolean(h.unavailable || !h.models.length),
-      note: h.unavailable ?? (!h.models.length ? "暂无模型" : undefined),
-    }));
-  }, [view.harnesses]);
+  const isStartingHarness = Boolean(
+    view.pending &&
+      !sessionId &&
+      view.connected &&
+      busy &&
+      !view.returnableId &&
+      !view.manualReturnId,
+  );
+  const showPendingReceiptBanner = Boolean(
+    view.pending && (!busy || !view.connected || Boolean(view.returnableId || view.manualReturnId)),
+  );
+  const startingLabel = isStartingHarness
+    ? formatStartingHarnessLabel(tool?.name ?? displayNameForTool(activeHarnessId))
+    : undefined;
 
   const workspace: Workspace = {
     ...selection,
@@ -1244,6 +1433,7 @@ function ConnectedWindow({
     codingTurns: turns(view, skillLabels, {
       watchedTurnIds: watchedTurnIdsRef.current,
       isStopping,
+      startingLabel,
     }),
     assistantMessages: [],
     assistantWaiting: "none",
@@ -1315,7 +1505,7 @@ function ConnectedWindow({
 
   const requests = (
     <>
-      {view.pending && (
+      {showPendingReceiptBanner && (
         <PendingReceiptBanner view={view} projectId={projectId} busy={busy} run={run} />
       )}
       {view.failed && !view.pending && (
@@ -1369,7 +1559,6 @@ function ConnectedWindow({
       configs={toolConfigs}
       targetKey={view.targetKey}
       connected={view.connected}
-      busy={busy}
       defaultHarnessId={defaultHarnessId ?? activeHarnessId}
       onSelectDefaultHarness={(nextId) => {
         setDefaultHarnessId(nextId);
@@ -1388,6 +1577,7 @@ function ConnectedWindow({
       onLoadConfigs={loadToolConfigs}
       onSaveTool={saveToolConfig}
       onProbe={probe}
+      onToast={pushToast}
     />
   );
 
@@ -1566,27 +1756,6 @@ function ConnectedWindow({
               disabled={blocked || files.length > 0}
               branch={branchControl}
               add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
-              {...(draftToolOptions.length > 0
-                ? {
-                    tool: {
-                      value: activeToolName,
-                      options: draftToolOptions,
-                      change: (nextTool: Session["tool"]) => {
-                        const nextId = harnessIdForTool(nextTool);
-                        setDefaultHarnessId(nextId);
-                        writeStoredDefaultHarness(nextId);
-                        const nextDraft: Draft = {
-                          ...draft,
-                          harnessId: nextId,
-                          model: undefined,
-                          thinkingLevel: undefined,
-                        };
-                        update(nextDraft);
-                        scheduleDraftPersist(nextDraft);
-                      },
-                    },
-                  }
-                : {})}
               choose={(machine, root) => {
                 if (machine.machineId === location.machineId && root.id === projectId) return;
                 dirtyDraftRef.current = null;

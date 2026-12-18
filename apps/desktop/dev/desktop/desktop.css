@@ -207,14 +207,11 @@
   gap: 8px;
 }
 
-.harnessFeedbackBanner {
-  margin: 8px 4px 0;
-  font-size: 12px;
-  color: var(--koto-status-online-text);
-}
-
-.harnessFeedbackBanner[data-invalid="true"] {
-  color: var(--koto-status-danger-text);
+.harnessProbeSpin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: tool-spin 0.85s linear infinite;
 }
 
 .harnessRowText {
@@ -240,8 +237,7 @@
 
 .harnessStatusRow,
 .harnessFieldRow,
-.harnessEnvHeaderRow,
-.harnessCardActionsRow {
+.harnessEnvHeaderRow {
   justify-content: space-between;
   flex-wrap: wrap;
 }
@@ -299,13 +295,6 @@
 
 .harnessFieldControl input {
   width: 100%;
-}
-
-.harnessActionButtons {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
 }
 
 .harnessEnvRow {
@@ -400,7 +389,7 @@
 
 .harnessModelMeta {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;

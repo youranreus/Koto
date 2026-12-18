@@ -539,7 +539,7 @@ export function Settings({
                   {page === "编码工具" && (
                     <Choice
                       label="默认工具"
-                      items={["Codex", "Claude", "Antigravity", "ACP"] as const}
+                      items={["Codex", "Claude", "Antigravity"] as const}
                       value={prefs.tool}
                       change={(tool) => patch({ tool })}
                     />

@@ -95,7 +95,7 @@ export function Navigation({
   settings: (section?: string) => void;
   openSearch: () => void;
   onToggleStatus?: ((id: string, action: SessionStatusAction) => void) | undefined;
-  onRenameSession?: ((session: Session) => void) | undefined;
+  onRenameSession?: ((id: string, title: string) => void | Promise<void>) | undefined;
   onDeleteSession?: ((session: Session) => void) | undefined;
   pendingStatusIds?: ReadonlySet<string> | undefined;
 }) {
@@ -107,6 +107,15 @@ export function Navigation({
   const [unreadCompletedIds, setUnreadCompletedIds] = useState<ReadonlySet<string>>(() =>
     connected ? readStoredUnreadIds() : new Set(),
   );
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [optimisticTitles, setOptimisticTitles] = useState<
+    Record<string, { baseline: string; title: string }>
+  >({});
+  const renameOriginalRef = useRef("");
+  const renameCommittedRef = useRef(false);
+  const startingInlineRenameRef = useRef(false);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const transitionDirRef = useRef(new Map<string, "down" | "up">());
   const runningSinceRef = useRef(new Map<string, number>());
@@ -314,8 +323,59 @@ export function Navigation({
     }
   };
 
+  useEffect(() => {
+    if (!editingSessionId) return;
+    let cancelled = false;
+    const focusInput = () => {
+      if (cancelled) return;
+      const input = renameInputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      input.select();
+    };
+    const raf = requestAnimationFrame(focusInput);
+    const timer = window.setTimeout(focusInput, 40);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [editingSessionId]);
+
+  const startInlineRename = (target: Session, displayTitle: string) => {
+    startingInlineRenameRef.current = true;
+    renameOriginalRef.current = displayTitle;
+    renameCommittedRef.current = false;
+    setRenameDraft(displayTitle);
+    setEditingSessionId(target.id);
+  };
+
+  const cancelInlineRename = () => {
+    renameCommittedRef.current = true;
+    startingInlineRenameRef.current = false;
+    setEditingSessionId(null);
+  };
+
+  const commitInlineRename = (targetId: string, serverBaseline: string) => {
+    if (renameCommittedRef.current) return;
+    renameCommittedRef.current = true;
+    startingInlineRenameRef.current = false;
+    const trimmed = renameDraft.trim();
+    const original = renameOriginalRef.current.trim();
+    setEditingSessionId(null);
+    if (!trimmed || trimmed === original) return;
+    setOptimisticTitles((prev) => ({
+      ...prev,
+      [targetId]: { baseline: serverBaseline, title: trimmed },
+    }));
+    void onRenameSession?.(targetId, trimmed);
+  };
+
   const renderSessionRow = (s: Session, compact = false) => {
     const isSettled = s.group === "已完成";
+    const isEditing = editingSessionId === s.id;
+    const optimistic = optimisticTitles[s.id];
+    const displayTitle = optimistic && optimistic.baseline === s.title ? optimistic.title : s.title;
     const isPendingStatus = Boolean(pendingStatusIds?.has(s.id));
     const action: SessionStatusAction = isSettled ? "reopen" : "settle";
     // Structural capability (controls hover swap visibility; must NOT toggle on transient
@@ -332,6 +392,63 @@ export function Navigation({
     const dir = transitionDirRef.current.get(s.id);
     const exitY = dir === "up" ? -24 : 28;
 
+    const rowBody = (
+      <>
+        <span>
+          {isEditing ? (
+            <input
+              ref={renameInputRef}
+              type="text"
+              className="sessionInlineRenameInput"
+              aria-label="会话标题"
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onBlur={() => commitInlineRename(s.id, s.title)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  commitInlineRename(s.id, s.title);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelInlineRename();
+                }
+              }}
+            />
+          ) : (
+            <span>{displayTitle}</span>
+          )}
+          {s.running && runningSince !== undefined ? (
+            <small className="sessionWorkingTime">
+              <span className="sessionWorkingSpinner" aria-hidden="true">
+                <Icon name="circle-dashed" size="xs" />
+              </span>
+              <span>{formatWorkingElapsed(nowMs - runningSince)}</span>
+            </small>
+          ) : (
+            <small className={`sessionTime ${isUnreadCompleted ? "sessionCompletedUnread" : ""}`}>
+              {isUnreadCompleted ? "已生成" : s.time}
+            </small>
+          )}
+        </span>
+        <small>
+          <span>
+            {s.project.name} · {s.project.device}
+          </span>
+          <span className="sessionIndicators">
+            {s.attention ? (
+              <span
+                className="sessionAttentionDot"
+                role="img"
+                aria-label="需要关注"
+                title="需要关注"
+              />
+            ) : null}
+            <HarnessMark tool={s.tool} size={15} />
+          </span>
+        </small>
+      </>
+    );
+
     const rowInner = (
       <div
         className={`sessionRow ${compact ? "sessionRowCompact" : ""} ${
@@ -341,55 +458,32 @@ export function Navigation({
         data-session-status={s.group}
         data-unread-completed={isUnreadCompleted ? "true" : undefined}
       >
-        <button
-          type="button"
-          aria-disabled={connected?.busy || undefined}
-          className="session"
-          aria-current={active === s.id}
-          onClick={() => {
-            markSessionRead(s.id);
-            if (!connected?.busy) select(s.id);
-          }}
-        >
-          <span>
-            <span>{s.title}</span>
-            {s.running && runningSince !== undefined ? (
-              <small className="sessionWorkingTime">
-                <span className="sessionWorkingSpinner" aria-hidden="true">
-                  <Icon name="circle-dashed" size="xs" />
-                </span>
-                <span>{formatWorkingElapsed(nowMs - runningSince)}</span>
-              </small>
-            ) : (
-              <small className={`sessionTime ${isUnreadCompleted ? "sessionCompletedUnread" : ""}`}>
-                {isUnreadCompleted ? "已生成" : s.time}
-              </small>
-            )}
-          </span>
-          <small>
-            <span>
-              {s.project.name} · {s.project.device}
-            </span>
-            <span className="sessionIndicators">
-              {s.attention ? (
-                <span
-                  className="sessionAttentionDot"
-                  role="img"
-                  aria-label="需要关注"
-                  title="需要关注"
-                />
-              ) : null}
-              <HarnessMark tool={s.tool} size={15} />
-            </span>
-          </small>
-        </button>
-        {canTransition && (
+        {isEditing ? (
+          <div className="session sessionEditing" aria-current={active === s.id}>
+            {rowBody}
+          </div>
+        ) : (
+          <button
+            type="button"
+            aria-disabled={connected?.busy || undefined}
+            className="session"
+            aria-current={active === s.id}
+            onClick={(event) => {
+              markSessionRead(s.id);
+              if (event.detail > 0) event.currentTarget.blur();
+              if (!connected?.busy) select(s.id);
+            }}
+          >
+            {rowBody}
+          </button>
+        )}
+        {canTransition && !isEditing && (
           <button
             type="button"
             className="sessionStatusAction"
             disabled={actionUnavailable}
             aria-disabled={actionBlocked || undefined}
-            aria-label={`${actionTitle} ${s.title}`}
+            aria-label={`${actionTitle} ${displayTitle}`}
             title={
               !isSettled && s.running
                 ? "会话工作中，完成后可标记"
@@ -410,18 +504,25 @@ export function Navigation({
     const rowNode = hasContextMenu ? (
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>{rowInner}</ContextMenu.Trigger>
-        <ContextMenu.Content>
+        <ContextMenu.Content
+          onCloseAutoFocus={(event) => {
+            if (startingInlineRenameRef.current) {
+              event.preventDefault();
+              startingInlineRenameRef.current = false;
+            }
+          }}
+        >
           {onRenameSession && (
             <ContextMenu.Item
               disabled={Boolean(s.online === false || connected?.busy || isPendingStatus)}
               onSelect={() => {
                 if (s.online !== false && !connected?.busy && !isPendingStatus) {
-                  onRenameSession(s);
+                  startInlineRename(s, displayTitle);
                 }
               }}
             >
               <Icon name="pencil" size="sm" />
-              重命名
+              <span>重命名</span>
             </ContextMenu.Item>
           )}
           {canTransition && (
@@ -438,7 +539,7 @@ export function Navigation({
               }}
             >
               <Icon name={isSettled ? "undo-2" : "check"} size="sm" />
-              {actionTitle}
+              <span>{actionTitle}</span>
             </ContextMenu.Item>
           )}
           {onDeleteSession && (
@@ -453,7 +554,7 @@ export function Navigation({
                 }}
               >
                 <Icon name="trash" size="sm" />
-                删除会话…
+                <span>删除会话…</span>
               </ContextMenu.Item>
             </>
           )}

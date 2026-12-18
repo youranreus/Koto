@@ -1418,6 +1418,7 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
     let rev = 1;
     let activeId = "s1";
     let turnActive = true;
+    let s1RowRunning = true;
     const settledMap: Record<string, boolean> = { s1: false, s2: false, s3: false };
     // Intentionally return unsorted items (older s2 before newer s1) to verify deterministic sort
     const buildView = () => ({
@@ -1480,8 +1481,8 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
             sessionId: "s1",
             title: "生成中会话",
             tool: "Codex",
-            // Intentionally keep stale row.running=true to ensure live view.turnActive=false wins
-            running: true,
+            // Intentionally keep stale row.running=true until next directory refresh (openProject)
+            running: s1RowRunning,
             settled: false,
             attention: false,
             updatedAt: "2026-12-17T12:00:00Z",
@@ -1519,6 +1520,7 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
           if (intent.kind === "openProject" && typeof intent.sessionId === "string") {
             await new Promise((r) => setTimeout(r, 120));
             activeId = intent.sessionId;
+            if (!turnActive) s1RowRunning = false;
           }
           if (intent.kind === "settleSession" && typeof intent.sessionId === "string") {
             settledMap[intent.sessionId] = true;
@@ -2063,14 +2065,45 @@ test("M3 会话重命名、删除默认保留工作树、待审批归入需要�
     "无法恢复原智能体上下文",
   );
 
-  // 3. Rename non-active Claude session via context menu
-  await page.locator(".sessionRow[data-session-id='s-claude'] .session").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "重命名" }).click();
-  await page.locator("#rename-session-input").fill("已重命名 Claude");
-  await page.getByRole("button", { name: "保存名称" }).click();
-  await expect(page.locator(".sessionRow[data-session-id='s-claude']")).toContainText(
-    "已重命名 Claude",
-  );
+  // 3. Rename non-active Claude session inline via context menu (left-aligned menu, no modal, zero row height shift)
+  const claudeRow = page.locator(".sessionRow[data-session-id='s-claude']");
+  const heightBeforeRename = (await claudeRow.boundingBox())?.height ?? 0;
+  await claudeRow.locator(".session").click({ button: "right" });
+  const renameMenuItem = page.getByRole("menuitem", { name: "重命名" });
+  await expect(renameMenuItem).toBeVisible();
+  // Context menu items must be left-aligned (label sits right beside leading icon, not pushed right)
+  const menuGap = await renameMenuItem.evaluate((el) => {
+    const icon = el.querySelector("svg");
+    const label = el.querySelector("span");
+    if (!icon || !label) return 999;
+    return label.getBoundingClientRect().left - icon.getBoundingClientRect().right;
+  });
+  expect(menuGap).toBeGreaterThanOrEqual(0);
+  expect(menuGap).toBeLessThanOrEqual(16);
+  await renameMenuItem.click();
+  const inlineInput = claudeRow.locator(".sessionInlineRenameInput");
+  await expect(inlineInput).toBeVisible();
+  await expect(inlineInput).toBeFocused();
+  const heightDuringRename = (await claudeRow.boundingBox())?.height ?? 0;
+  expect(Math.abs(heightDuringRename - heightBeforeRename)).toBeLessThanOrEqual(1);
+  await inlineInput.fill("已重命名 Claude");
+  await inlineInput.press("Enter");
+  await expect(inlineInput).toHaveCount(0);
+  await expect(claudeRow).toContainText("已重命名 Claude");
+
+  // 3b. Clicking to switch sessions must NOT leave hover action sticky once pointer moves away
+  await claudeRow.locator(".session").click();
+  await page.mouse.move(700, 300);
+  await expect
+    .poll(() =>
+      claudeRow
+        .locator(".sessionStatusAction")
+        .evaluate((el) => Number.parseFloat(getComputedStyle(el).opacity)),
+    )
+    .toBe(0);
+  // Switch back to s-attn for remaining checks
+  await page.locator(".sessionRow[data-session-id='s-attn'] .session").click();
+  await page.mouse.move(700, 300);
 
   // 4. Delete session with worktree defaults to preserving worktree (unchecked!)
   await page.locator(".sessionRow[data-session-id='s-attn'] .session").click({ button: "right" });
@@ -2104,10 +2137,12 @@ test("M3 会话重命名、删除默认保留工作树、待审批归入需要�
     .poll(() => intents.find((i) => i.kind === "returnToDraft"))
     .toMatchObject({ kind: "returnToDraft", pendingId: "act-lost-1" });
 
-  // 6. New session DraftControls switches harness to Antigravity and sends with harnessId: "antigravity"
+  // 6. New session has no duplicate top harness selector; switching to Antigravity in composer picker sends with harnessId: "antigravity"
   await page.locator(".navTools [aria-label=新建会话]").click();
-  await page.getByLabel("选择编码智能体").click();
-  await page.getByRole("menuitem", { name: /Antigravity/ }).click();
+  await expect(page.getByLabel("选择编码智能体")).toHaveCount(0);
+  await page.locator(".composerModelTrigger").click();
+  await page.getByRole("menuitem", { name: /模型/ }).hover();
+  await page.getByRole("menuitemradio", { name: "Gemini 4 Neon" }).click();
   await input.fill("你好 Antigravity");
   await input.press("Enter");
   await expect
@@ -2235,6 +2270,8 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
       ];
     };
 
+    let pendingPrompt: string | undefined;
+    let resolveSend: (() => void) | undefined;
     const buildView = () => ({
       revision: rev++,
       targetKey: "local",
@@ -2254,7 +2291,8 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
         items: [],
       },
       harnesses: buildHarnesses(),
-      rows: [],
+      pending: Boolean(pendingPrompt),
+      rows: pendingPrompt ? [{ id: "pending:user", kind: "user", text: pendingPrompt }] : [],
       detail: "ready",
     });
 
@@ -2268,8 +2306,20 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
             listener = undefined;
           };
         },
-        async local() {
+        async local(intent: { kind?: string; prompt?: string }) {
+          if (intent?.kind === "send" && intent.prompt) {
+            pendingPrompt = intent.prompt;
+            emit();
+            await new Promise<void>((resolve) => {
+              resolveSend = resolve;
+            });
+            pendingPrompt = undefined;
+          }
           return buildView();
+        },
+        finishColdStart() {
+          resolveSend?.();
+          resolveSend = undefined;
         },
         async settings(req: { kind: string; patch?: Record<string, unknown> }) {
           (window as unknown as { recordSettingsCall: (c: unknown) => void }).recordSettingsCall(
@@ -2330,6 +2380,9 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
   await page.getByRole("button", { name: "设置" }).click();
   await page.locator("#settings-编码工具").click();
 
+  // 0. Custom ACP tab is hidden from the settings bar
+  await expect(page.locator("[data-harness-tab='acp']")).toHaveCount(0);
+
   // 1. Codex shows version, authenticated account + plan, and CODEX_HOME path
   const codexSection = page.locator("[data-harness-section='codex']");
   await expect(codexSection).toBeVisible();
@@ -2340,6 +2393,14 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
   await expect(codexSection.locator("[data-harness-home-field='true']")).toContainText(
     "CODEX_HOME 路径",
   );
+  // Switches & text inputs carry data-settings-action for real preload user-gesture checks
+  await expect(codexSection.getByRole("switch", { name: "启用 Codex" })).toHaveAttribute(
+    "data-settings-action",
+    '["local","codex"]',
+  );
+  await expect(
+    codexSection.getByRole("switch", { name: "在选择器中显示 GPT-6.3-Astra" }),
+  ).toHaveAttribute("data-settings-action", '["local","codex"]');
 
   // 2. Switch to Antigravity: shows version & Google AI Ultra, and does NOT show a custom home path
   await page.locator("[data-harness-tab='antigravity']").click();
@@ -2350,16 +2411,24 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
   );
   await expect(agySection.locator("[data-harness-home-field='true']")).toHaveCount(0);
 
-  // 3. Switch back to Codex: edit custom display name, CODEX_HOME, env var, hide model, set default model
+  // 3. Switch back to Codex: edit custom display name (Enter), env var (blur), hide model, set default model
   await page.locator("[data-harness-tab='codex']").click();
   await codexSection.locator("#harness-name-codex").fill("我的 Codex");
+  // No manual Save button appears; pressing Enter commits immediately and notifies via floating Toast
+  await expect(codexSection.getByRole("button", { name: "保存" })).toHaveCount(0);
   await codexSection.locator("#harness-name-codex").press("Enter");
   await expect(codexSection.locator("h3")).toHaveText("我的 Codex");
+  await expect(codexSection.locator(".harnessFeedbackBanner")).toHaveCount(0);
+  await expect(page.locator("[data-floating='true'] [role='status']").first()).toContainText(
+    "显示名称已更新",
+  );
 
   await codexSection.getByRole("button", { name: "添加变量" }).click();
   await codexSection.getByLabel("变量名").fill("OPENAI_BASE_URL");
   await codexSection.getByLabel("变量值").fill("https://proxy.example.test/v1");
-  await codexSection.getByRole("button", { name: "保存变量" }).click();
+  // Blurring out of the env row commits automatically with no manual save button
+  await expect(codexSection.getByRole("button", { name: "保存变量" })).toHaveCount(0);
+  await codexSection.getByLabel("变量值").blur();
   await expect
     .poll(() =>
       settingsCalls.some(
@@ -2391,13 +2460,303 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
     codexSection.locator("[data-harness-model-id='gpt-6.1-terra'] .harnessModelTag.isDefault"),
   ).toHaveText("默认");
 
-  // Close settings and verify DraftControls shows custom name and Composer model picker hides GPT-6.3-Astra
+  // Also rename Antigravity to a custom Chinese name ("反重力") to verify model picker keeps Antigravity icon
+  await page.locator("[data-harness-tab='antigravity']").click();
+  await agySection.locator("#harness-name-antigravity").fill("反重力");
+  await agySection.locator("#harness-name-antigravity").press("Enter");
+  await expect(agySection.locator("h3")).toHaveText("反重力");
+
+  // Close settings and verify no top harness selector, Composer model picker shows custom names with true harness icons and hides Custom ACP & GPT-6.3-Astra
   await page.keyboard.press("Escape");
-  await expect(page.getByLabel("选择编码智能体")).toContainText("我的 Codex");
+  await expect(page.getByLabel("选择编码智能体")).toHaveCount(0);
   const modelTrigger = page.locator(".composerModelTrigger");
   await expect(modelTrigger).toContainText("GPT-6.1-Terra");
   await modelTrigger.click();
   await page.getByRole("menuitem", { name: /模型/ }).hover();
+  await expect(page.locator("[data-harness-group='codex']")).toContainText("我的 Codex");
+  await expect(page.locator("[data-harness-group='antigravity']")).toContainText("反重力");
+  // Antigravity group header must NOT fall back to the codexMark (GPT) icon
+  await expect(page.locator("[data-harness-group='antigravity'] img.codexMark")).toHaveCount(0);
+  await expect(page.locator("[data-harness-group='antigravity'] img")).toHaveCount(1);
+  await expect(page.locator("[data-harness-group='acp']")).toHaveCount(0);
   await expect(page.getByText("GPT-6.2-Sol")).toBeVisible();
   await expect(page.getByText("GPT-6.3-Astra")).toHaveCount(0);
+
+  // Select Antigravity model ("Gemini 4 Neon") and send: during cold-start CLI launch, show shimmer "正在启动反重力" instead of pending receipt warning banner
+  await page.getByRole("menuitemradio", { name: "Gemini 4 Neon" }).click();
+  const composerInput = page.locator(".composer [role=textbox], .composer textarea").first();
+  await composerInput.fill("你好哈哈");
+  await composerInput.press("Enter");
+  await expect(page.locator(".tailStatusRow .shimmerText")).toHaveText("正在启动反重力");
+  await expect(page.locator("[data-pending-receipt='true']")).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as unknown as { koto: { finishColdStart: () => void } }).koto.finishColdStart(),
+  );
+});
+
+test("工具栏实时预览在步骤间隙不反复折叠、新消息渐显、分支动态更新且完成后继续吸底到变更卡片", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await page.addInitScript(() => {
+    let publish: (v: View) => void = () => {};
+    let currentBranch = "main";
+    let workspaceOptionsCalls = 0;
+
+    const longMarkdown = Array.from(
+      { length: 24 },
+      (_, idx) => `### 第 ${idx + 1} 节\n\n已完成第 ${idx + 1} 项配置与代码初始化。`,
+    ).join("\n\n");
+
+    let view: View = {
+      revision: 1,
+      connected: true,
+      projects: [{ id: "p1", name: "workspace", path: "/repo/workspace" }],
+      projectId: "p1",
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          defaultModel: "gpt-6.3-astra",
+          models: [{ id: "gpt-6.3-astra", name: "GPT-6.3-Astra", levels: [] }],
+        },
+      ],
+      workspaceOptions: {
+        projectId: "p1",
+        path: "/repo/workspace",
+        git: true,
+        currentBranch,
+        localBranches: ["main", "feat/hono-hello-world"],
+        branches: ["main", "feat/hono-hello-world"],
+        worktrees: [],
+      },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-6.3-astra",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true, planStream: true, diffStream: true },
+      },
+      sessionId: "s1",
+      session: { title: "分支与吸底验收", cwd: "/repo/workspace", branch: "main" },
+      turnActive: true,
+      detail: "ready",
+      pending: false,
+      rows: [
+        {
+          id: "u1",
+          kind: "user",
+          text: "请拉一个分支并初始化 hono 项目",
+          timestamp: Date.now(),
+        },
+        {
+          id: "st1",
+          kind: "step",
+          toolCallId: "tc1",
+          toolKind: "read",
+          status: "success",
+          title: "读取文件",
+          text: "README.md",
+          startedAtMs: 1000,
+          completedAtMs: 1100,
+        },
+        {
+          id: "st2",
+          kind: "step",
+          toolCallId: "tc2",
+          toolKind: "execute",
+          status: "running",
+          title: "运行命令",
+          text: "git checkout -b feat/hono-hello-world",
+          startedAtMs: 1200,
+        },
+      ],
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "workspace", path: "/repo/workspace" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "workspace",
+            projectPath: "/repo/workspace",
+            sessionId: "s1",
+            title: "分支与吸底验收",
+            tool: "Codex",
+            updatedAt: new Date().toISOString(),
+            path: "/repo/workspace",
+            branch: "main",
+            running: true,
+            settled: false,
+          },
+        ],
+      },
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      kotoTestState: {
+        getWorkspaceOptionsCalls: () => workspaceOptionsCalls,
+        finishCommandAndSwitchBranch() {
+          currentBranch = "feat/hono-hello-world";
+          view = {
+            ...view,
+            revision: ++view.revision,
+            rows: [
+              ...view.rows.slice(0, 2),
+              {
+                id: "st2",
+                kind: "step",
+                toolCallId: "tc2",
+                toolKind: "execute",
+                status: "success",
+                title: "运行命令",
+                text: "git checkout -b feat/hono-hello-world",
+                startedAtMs: 1200,
+                completedAtMs: 1600,
+              },
+            ],
+          };
+          publish(view);
+        },
+        streamLongReply() {
+          view = {
+            ...view,
+            revision: ++view.revision,
+            rows: [
+              ...view.rows,
+              {
+                id: "a1",
+                kind: "assistant",
+                text: longMarkdown,
+                status: "running",
+                timestamp: Date.now(),
+              },
+            ],
+          };
+          publish(view);
+        },
+        finishTurnWithChanges() {
+          view = {
+            ...view,
+            revision: ++view.revision,
+            turnActive: false,
+            rows: [
+              ...view.rows.slice(0, -1),
+              {
+                id: "a1",
+                kind: "assistant",
+                text: longMarkdown,
+                status: "success",
+                timestamp: Date.now(),
+              },
+              {
+                id: "diff-1",
+                kind: "step",
+                eventKind: "diff",
+                status: "success",
+                text: "diff",
+                diffFiles: [
+                  { path: "package.json", additions: 24, deletions: 0, status: "added" },
+                  { path: "tsconfig.json", additions: 18, deletions: 0, status: "added" },
+                  { path: "src/index.ts", additions: 32, deletions: 0, status: "added" },
+                  { path: "src/app.ts", additions: 28, deletions: 0, status: "added" },
+                  { path: "src/routes.ts", additions: 19, deletions: 0, status: "added" },
+                  { path: "README.md", additions: 14, deletions: 2, status: "modified" },
+                ],
+              },
+            ],
+          };
+          publish(view);
+        },
+      },
+      koto: {
+        listen(fn: typeof publish) {
+          publish = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          if (intent.kind === "workspaceOptions") {
+            workspaceOptionsCalls += 1;
+            view = {
+              ...view,
+              revision: ++view.revision,
+              workspaceOptions: {
+                projectId: "p1",
+                path: "/repo/workspace",
+                git: true,
+                currentBranch,
+                localBranches: ["main", "feat/hono-hello-world"],
+                branches: ["main", "feat/hono-hello-world"],
+                worktrees: [],
+              },
+            };
+            publish(view);
+            return view;
+          }
+          return view;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Live turn's user message receives upward fade-in entrance class
+  await expect(page.locator("[data-user-message='true']").first()).toHaveClass(/messageEnter/);
+
+  // 2. Live step peek is open while tool is running, and STAYS open during the inter-tool gap
+  const peek = page.locator("[data-step-peek='true']");
+  await expect(peek).toBeVisible();
+  await expect(page.locator(".branchPicker")).toContainText("main");
+
+  await page.evaluate(() =>
+    (
+      window as unknown as { kotoTestState: { finishCommandAndSwitchBranch: () => void } }
+    ).kotoTestState.finishCommandAndSwitchBranch(),
+  );
+
+  // Even though all tools in the group are now "done" (inter-tool planning gap), peek stays open without flapping!
+  await expect(peek).toBeVisible();
+  await expect(page.getByText("正在规划下一步", { exact: true })).toBeVisible();
+
+  // 3. Branch indicator updates dynamically to feat/hono-hello-world WITHOUT clicking the branch dropdown
+  await expect(page.locator(".branchPicker")).toContainText("feat/hono-hello-world");
+
+  // 4. Stream long assistant prose -> peek closes cleanly once prose takes over, viewport stays pinned to bottom
+  await page.evaluate(() =>
+    (
+      window as unknown as { kotoTestState: { streamLongReply: () => void } }
+    ).kotoTestState.streamLongReply(),
+  );
+  await expect(peek).toHaveCount(0);
+  const scroller = page.locator(".scroll");
+  await expect(scroller).toHaveAttribute("data-caught-up", "true");
+
+  // 5. Complete turn with 6 changed files -> changeSummaryCard mounts AND auto-follow keeps scrolling all the way to bottom
+  await page.evaluate(() =>
+    (
+      window as unknown as { kotoTestState: { finishTurnWithChanges: () => void } }
+    ).kotoTestState.finishTurnWithChanges(),
+  );
+  const changeCard = page.locator(".changeSummaryCard");
+  await expect(changeCard).toBeVisible();
+  await expect(changeCard).toContainText("6 个文件已更改");
+  await expect
+    .poll(async () =>
+      scroller.evaluate((el) =>
+        Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight)),
+      ),
+    )
+    .toBeLessThanOrEqual(4);
+  await expect(page.locator(".scrollToBottomBtn")).toHaveCount(0);
 });

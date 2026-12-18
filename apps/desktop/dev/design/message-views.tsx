@@ -53,6 +53,7 @@ export interface CodingTurn {
   isGenerating: boolean;
   isStopping?: boolean | undefined;
   isReconnecting?: boolean | undefined;
+  startingLabel?: string | undefined;
   awaitingInput?: boolean;
   unfoldOnComplete?: boolean | undefined;
   pendingApprovalTitle?: string | undefined;
@@ -189,6 +190,7 @@ export function UserMessageBubble({
   references,
   compactCorners,
   extraTopMarginPx = 0,
+  animateEnter = false,
   onCopyRecord,
   onOpenFile,
 }: {
@@ -200,6 +202,7 @@ export function UserMessageBubble({
   steered?: boolean | undefined;
   compactCorners?: { prev: boolean; next: boolean } | undefined;
   extraTopMarginPx?: number | undefined;
+  animateEnter?: boolean | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
 }) {
@@ -246,7 +249,7 @@ export function UserMessageBubble({
 
   return (
     <div
-      className="userMessageWrap"
+      className={`userMessageWrap${animateEnter ? " messageEnter" : ""}`}
       style={extraTopMarginPx ? { marginTop: `${extraTopMarginPx}px` } : undefined}
       data-user-message="true"
     >
@@ -878,14 +881,19 @@ function ActivityGroupView({
   const isRunning = row.items.some(
     (item) => item.status === "running" || item.status === "pending",
   );
+  const isActiveTail = Boolean(row.activeTail);
   const isOpen = resolveFoldOpen({
     overrides: sourceOverrides,
     groupOverride: foldOverrides[foldKey],
     defaultOpen: summary.hasError,
   });
+  const manuallyCollapsed = foldOverrides[foldKey] === false;
 
-  // Grok Build zL: show 144px auto-scrolling live preview while loading & not user-pinned open
-  const showLoadingPreview = !isSingleThinking && isRunning && !isOpen;
+  // Grok Build zL: keep 144px auto-scrolling live preview open while tools are running OR while
+  // this group remains the active tail of an in-progress turn, avoiding collapse/expand flapping
+  // during brief inter-tool pauses.
+  const showLoadingPreview =
+    !isSingleThinking && (isRunning || isActiveTail) && !isOpen && !manuallyCollapsed;
   const scrollTrigger = row.items.reduce(
     (acc, it) => acc + 1 + (it.output?.length ?? 0) + (it.detail?.length ?? 0),
     trailingPlanningLabel ? 1 : 0,
@@ -933,13 +941,14 @@ function ActivityGroupView({
       data-activity-group="true"
       data-open={isOpen ? "true" : "false"}
       data-loading={isRunning ? "true" : "false"}
+      data-active-tail={isActiveTail ? "true" : "false"}
       style={{ fontSize: `${agentFontSize}px` }}
     >
       <button
         type="button"
         className="activityGroupHeader"
-        aria-expanded={summary.expandable || isRunning ? isOpen : undefined}
-        disabled={!summary.expandable && !isRunning}
+        aria-expanded={summary.expandable || isRunning || isActiveTail ? isOpen : undefined}
+        disabled={!summary.expandable && !isRunning && !isActiveTail}
         onClick={() => onToggleFold(foldKey, !isOpen, sourceIds)}
       >
         <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
@@ -960,7 +969,7 @@ function ActivityGroupView({
             </span>
           )}
         </span>
-        {(summary.expandable || isRunning) && (
+        {(summary.expandable || isRunning || isActiveTail) && (
           <span className={`stepChevron ${isOpen ? "open" : ""}`} aria-hidden="true">
             <Icon name="chevron-right" size="xs" />
           </span>
@@ -1038,11 +1047,15 @@ function renderGroupedRow(
   agentFontSize: number,
   callbacks: RichContentCallbacks,
   planningInGroup?: { groupKey: string; label: string } | undefined,
+  animateEnter = false,
 ) {
   if (row.type === "markdown") {
     if (!row.item.text.trim()) return null;
     return (
-      <div key={row.id} className="codingProseBlock message">
+      <div
+        key={row.id}
+        className={`codingProseBlock message${animateEnter ? " messageEnter" : ""}`}
+      >
         <RichMarkdown text={row.item.text} streaming={row.item.streaming} callbacks={callbacks} />
       </div>
     );
@@ -1090,6 +1103,7 @@ export function CodingTurnView({
   onOpenReview,
   onRetry,
   isLatestTurn,
+  animateEnter = false,
 }: {
   sessionId: string;
   turn: CodingTurn;
@@ -1101,6 +1115,7 @@ export function CodingTurnView({
   onOpenReview?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
   isLatestTurn: boolean;
+  animateEnter?: boolean | undefined;
 }) {
   const [showAllChanges, setShowAllChanges] = useState(false);
 
@@ -1129,6 +1144,7 @@ export function CodingTurnView({
     isGenerating: turn.isGenerating && !turn.stoppedByUser && !turn.errorKind,
     isStopping: turn.isStopping,
     isReconnecting: turn.isReconnecting,
+    startingLabel: turn.startingLabel,
     rows,
     pendingApprovalTitle: turn.pendingApprovalTitle,
     pendingQuestionTitle: turn.pendingQuestionTitle,
@@ -1178,6 +1194,7 @@ export function CodingTurnView({
         timestampMs={turn.userTimestampMs}
         attachments={turn.userAttachments}
         references={turn.userReferences}
+        animateEnter={animateEnter}
         onCopyRecord={callbacks.onCopyRecord}
         onOpenFile={callbacks.onOpenFile}
       />
@@ -1242,6 +1259,7 @@ export function CodingTurnView({
             agentFontSize,
             callbacks,
             planningInGroup,
+            animateEnter || turn.isGenerating,
           );
         })}
 
@@ -1314,7 +1332,7 @@ export function CodingTurnView({
 
         {fileChanges.length > 0 && (
           <div
-            className="changeSummaryCard"
+            className={`changeSummaryCard${animateEnter || turn.unfoldOnComplete ? " messageEnter" : ""}`}
             data-estimated-height={estimateChangeSummaryHeight(fileChanges.length)}
           >
             <div className="changeSummaryHeader">

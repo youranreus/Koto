@@ -28,7 +28,7 @@ import {
   type SendShortcutMode,
 } from "./composer-logic.ts";
 import type { ActivityTurnItem } from "./conversation-engine.ts";
-import { HarnessMark } from "./harness-meta.tsx";
+import { HarnessMark, harnessIdForTool } from "./harness-meta.tsx";
 import type { Tool } from "./scenes.ts";
 
 export interface ComposerAttachment {
@@ -288,9 +288,15 @@ export function CascadingModelPicker({
         m.harness.toLowerCase().includes(normalizedQuery),
     );
   }, [normalizedQuery, catalog]);
+  const toolHarnessId = tool ? harnessIdForTool(tool) : undefined;
   const modelLabel =
     catalog.find(
-      (m) => m.id === model && (!tool || m.harness.toLowerCase().includes(tool.toLowerCase())),
+      (m) =>
+        m.id === model &&
+        (!toolHarnessId ||
+          (m.harnessId
+            ? m.harnessId === toolHarnessId
+            : harnessIdForTool(m.harness) === toolHarnessId)),
     )?.name ??
     catalog.find((m) => m.id === model)?.name ??
     model;
@@ -298,13 +304,24 @@ export function CascadingModelPicker({
   const effortLabel = options.find((o) => o.value === effort)?.label ?? effort;
 
   const groupedModels = useMemo(() => {
-    const groups = new Map<string, ModelCatalogEntry[]>();
+    const groups = new Map<
+      string,
+      { harnessId?: string | undefined; harnessLabel: string; models: ModelCatalogEntry[] }
+    >();
     for (const entry of filteredModels) {
-      const list = groups.get(entry.harness);
-      if (list) list.push(entry);
-      else groups.set(entry.harness, [entry]);
+      const key = entry.harnessId ?? entry.harness;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.models.push(entry);
+      } else {
+        groups.set(key, {
+          harnessId: entry.harnessId,
+          harnessLabel: entry.harness,
+          models: [entry],
+        });
+      }
     }
-    return [...groups.entries()];
+    return [...groups.values()];
   }, [filteredModels]);
 
   return (
@@ -424,25 +441,32 @@ export function CascadingModelPicker({
                 </div>
 
                 <div className="cascadeModelList koto-scroll-area">
-                  {groupedModels.map(([harnessLabel, models], groupIdx) => (
-                    <Fragment key={harnessLabel}>
+                  {groupedModels.map((group, groupIdx) => (
+                    <Fragment key={group.harnessId ?? group.harnessLabel}>
                       {groupIdx > 0 && <hr className="cascadeDivider" />}
                       <div className="cascadeGroupHeader">
-                        <span className="cascadeHarnessTitle">
-                          <HarnessMark tool={harnessLabel} size={13} decorative />
-                          <span>{harnessLabel}</span>
+                        <span
+                          className="cascadeHarnessTitle"
+                          data-harness-group={group.harnessId ?? group.harnessLabel}
+                        >
+                          <HarnessMark
+                            tool={group.harnessId ?? group.harnessLabel}
+                            size={13}
+                            decorative
+                          />
+                          <span>{group.harnessLabel}</span>
                         </span>
                       </div>
-                      {models.map((opt) => {
+                      {group.models.map((opt) => {
                         const isSelected =
                           opt.id === model &&
-                          (!opt.harnessId ||
-                            !tool ||
-                            harnessLabel.toLowerCase().includes(tool.toLowerCase()) ||
-                            (opt.harnessId === "acp" && tool === "ACP"));
+                          (!toolHarnessId ||
+                            (opt.harnessId
+                              ? opt.harnessId === toolHarnessId
+                              : harnessIdForTool(opt.harness) === toolHarnessId));
                         return (
                           <button
-                            key={`${opt.harnessId ?? harnessLabel}:${opt.id}`}
+                            key={`${opt.harnessId ?? group.harnessLabel}:${opt.id}`}
                             type="button"
                             role="menuitemradio"
                             aria-checked={isSelected}

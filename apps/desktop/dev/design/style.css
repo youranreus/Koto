@@ -296,6 +296,29 @@ nav {
   text-align: left;
   width: 100%;
   padding: 9px 12px;
+  border-radius: var(--koto-radius-menu-row);
+}
+.sessionEditing {
+  background: var(--koto-fill-hover);
+}
+.sessionEditing[aria-current="true"] {
+  background: var(--koto-fill-active);
+}
+.sessionInlineRenameInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: var(--koto-ui-line-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  appearance: none;
 }
 .sessionRowCompact .session {
   padding: 7px 12px;
@@ -374,18 +397,20 @@ nav {
   color: var(--koto-text-primary);
 }
 .historyContainer:not([data-suppress-hover="true"])
-  .sessionRow:has(.sessionStatusAction:not(:disabled)):hover
+  .sessionRow:not(:has(.sessionEditing)):has(.sessionStatusAction:not(:disabled)):hover
   .sessionTime,
 .historyContainer:not([data-suppress-hover="true"])
-  .sessionRow:has(.sessionStatusAction:not(:disabled)):focus-within
+  .sessionRow:not(:has(.sessionEditing)):has(.sessionStatusAction:not(:disabled)):has(
+    :focus-visible
+  )
   .sessionTime {
   opacity: 0;
 }
 .historyContainer:not([data-suppress-hover="true"])
-  .sessionRow:hover
+  .sessionRow:not(:has(.sessionEditing)):hover
   .sessionStatusAction:not(:disabled),
 .historyContainer:not([data-suppress-hover="true"])
-  .sessionRow:focus-within
+  .sessionRow:not(:has(.sessionEditing)):has(:focus-visible)
   .sessionStatusAction:not(:disabled) {
   opacity: 1;
   pointer-events: auto;
@@ -1064,6 +1089,31 @@ body {
 }
 .scrollToBottomBtn:hover {
   background: var(--koto-bg-elevated-hover);
+}
+
+@keyframes koto-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.messageEnter {
+  animation: koto-message-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messageEnter {
+    animation: none;
+  }
+}
+
+:root[data-reduced-motion="reduce"] .messageEnter {
+  animation: none;
 }
 
 /* ---------- User Message Bubble (Grok Build 3.35.4 Calibrated) ---------- */
@@ -2324,6 +2374,17 @@ body {
   background: var(--koto-status-addition-inline);
 }
 
+@keyframes koto-peek-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .stepPeek {
   position: relative;
   max-height: var(--koto-ade-step-peek-max-height, 144px);
@@ -2333,6 +2394,15 @@ body {
   flex-direction: column;
   gap: 4px;
   cursor: pointer;
+  animation: koto-peek-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stepPeek {
+    animation: none;
+  }
+}
+:root[data-reduced-motion="reduce"] .stepPeek {
+  animation: none;
 }
 .stepPeek.hasOverflow {
   -webkit-mask-image: linear-gradient(

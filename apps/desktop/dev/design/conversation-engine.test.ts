@@ -560,6 +560,32 @@ describe("conversation-engine: Grok Build thinking headers, kL summaries, tool v
       label: "正在停止…",
       placement: "tail",
     });
+
+    // Harness CLI cold-start label takes over when rows are empty, and yields once rows arrive
+    expect(
+      computeTailStatus({
+        isGenerating: true,
+        startingLabel: "正在启动反重力",
+        rows: [],
+        expandedGroupKeys: new Set(),
+      }),
+    ).toMatchObject({
+      priority: "planning",
+      label: "正在启动反重力",
+      placement: "tail",
+    });
+    expect(
+      computeTailStatus({
+        isGenerating: true,
+        startingLabel: "正在启动反重力",
+        rows: groupRunningRows,
+        expandedGroupKeys: new Set(),
+      }),
+    ).toMatchObject({
+      priority: "running",
+      label: "正在运行 pnpm test",
+      placement: "tail",
+    });
   });
 
   test("strips ANSI escape codes and parses unified diffs into InlineDiffLine with word highlights", () => {
@@ -589,5 +615,22 @@ describe("conversation-engine: Grok Build thinking headers, kL summaries, tool v
       text: "const step = 3;",
       highlight: [13, 14],
     });
+  });
+
+  test("buildTurnRows keeps activeTail on trailing activityGroup even across empty markdown placeholders", () => {
+    const items: TurnItem[] = [
+      { id: "r1", kind: "read", label: "README.md", status: "done", startMs: 0, completedAtMs: 50 },
+      {
+        id: "c1",
+        kind: "command",
+        label: "git status",
+        status: "done",
+        startMs: 60,
+        completedAtMs: 120,
+      },
+      { id: "md0", kind: "markdown", text: "   ", streaming: true, startMs: 130 },
+    ];
+    const rows = buildTurnRows(items, { isGenerating: true });
+    expect(rows[0]).toMatchObject({ type: "activityGroup", activeTail: true });
   });
 });

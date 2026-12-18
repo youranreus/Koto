@@ -315,12 +315,21 @@ export function buildTurnRows(
   const grouped = groupActivities(items, options.density ?? "compact-all-grouped");
 
   if (options.isGenerating) {
-    // Mark active tail on the last activityGroup unless it is a single thinking item
-    const last = grouped[grouped.length - 1];
+    // Mark active tail on the last non-empty activityGroup unless it is a single thinking item
+    let lastIdx = grouped.length - 1;
+    while (lastIdx >= 0) {
+      const candidate = grouped[lastIdx];
+      if (candidate?.type === "markdown" && !candidate.item.text.trim()) {
+        lastIdx--;
+        continue;
+      }
+      break;
+    }
+    const last = lastIdx >= 0 ? grouped[lastIdx] : undefined;
     if (last && last.type === "activityGroup") {
       const singleThinking = last.items.length === 1 && last.items[0]?.kind === "thinking";
       if (!singleThinking) {
-        return [...grouped.slice(0, -1), { ...last, activeTail: true }];
+        return grouped.map((row, idx) => (idx === lastIdx ? { ...last, activeTail: true } : row));
       }
     }
     return grouped;
@@ -1318,6 +1327,7 @@ export interface ComputeTailStatusInput {
   isGenerating: boolean;
   isStopping?: boolean | undefined;
   isReconnecting?: boolean | undefined;
+  startingLabel?: string | undefined;
   rows: readonly RenderedTurnRow[];
   pendingApprovalTitle?: string | undefined;
   pendingQuestionTitle?: string | undefined;
@@ -1361,6 +1371,15 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
     return {
       priority: "planning",
       label: "正在重新连接…",
+      placement: "tail",
+    };
+  }
+
+  // Harness CLI cold-start status before first turn events arrive
+  if (input.startingLabel && input.rows.length === 0) {
+    return {
+      priority: "planning",
+      label: input.startingLabel,
       placement: "tail",
     };
   }

@@ -1,11 +1,18 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
 import type { HarnessConfigPatch, HarnessConfigRecord, HarnessId } from "@koto/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LocalView } from "../../src/onboarding-types.ts";
 import { settingsGesture } from "../../src/settings-access.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
 
 export type HarnessCatalogViewItem = LocalView["harnesses"][number];
+
+const HIDDEN_HARNESS_IDS = new Set<string>(["acp"]);
+
+export interface HarnessToastMessage {
+  readonly message: string;
+  readonly tone?: "default" | "danger" | undefined;
+}
 
 interface HarnessHomeMeta {
   readonly label: string;
@@ -142,7 +149,11 @@ function recordEnvSignature(env?: Readonly<Record<string, string>>): string {
   return JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function statusDotKind(h: HarnessCatalogViewItem): "ready" | "attention" | "muted" {
+function statusDotKind(
+  h: HarnessCatalogViewItem,
+  effectiveEnabled = h.enabled !== false,
+): "ready" | "attention" | "muted" {
+  if (!effectiveEnabled) return "muted";
   if (!h.unavailable && h.status === "ready") return "ready";
   if (h.status === "not_authenticated") return "attention";
   return "muted";
@@ -164,12 +175,12 @@ export interface HarnessSettingsPanelProps {
   readonly configs?: readonly HarnessConfigRecord[] | undefined;
   readonly targetKey?: string | undefined;
   readonly connected: boolean;
-  readonly busy: boolean;
   readonly defaultHarnessId?: string | undefined;
   readonly onSelectDefaultHarness: (harnessId: string) => void;
   readonly onLoadConfigs?: () => Promise<void>;
-  readonly onSaveTool: (patch: HarnessConfigPatch, reProbe?: boolean) => Promise<boolean>;
-  readonly onProbe: () => Promise<void>;
+  readonly onSaveTool: (patch: HarnessConfigPatch) => Promise<boolean>;
+  readonly onProbe: () => Promise<boolean>;
+  readonly onToast?: ((toast: HarnessToastMessage) => void) | undefined;
 }
 
 export function HarnessSettingsPanel({
@@ -177,20 +188,22 @@ export function HarnessSettingsPanel({
   configs,
   targetKey,
   connected,
-  busy,
   defaultHarnessId,
   onSelectDefaultHarness,
   onLoadConfigs,
   onSaveTool,
   onProbe,
+  onToast,
 }: HarnessSettingsPanelProps) {
   const ordered = useMemo(
     () =>
-      [...harnesses].sort((a, b) => {
-        const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
-        const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
-        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-      }),
+      harnesses
+        .filter((h) => !HIDDEN_HARNESS_IDS.has(h.id))
+        .sort((a, b) => {
+          const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
+          const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
+          return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+        }),
     [harnesses],
   );
 
@@ -248,11 +261,11 @@ export function HarnessSettingsPanel({
         config={activeConfig}
         targetKey={targetKey}
         connected={connected}
-        busy={busy}
         isDefaultHarness={defaultHarnessId === active.id}
         onSelectDefaultHarness={onSelectDefaultHarness}
         onSaveTool={onSaveTool}
         onProbe={onProbe}
+        onToast={onToast}
       />
     </div>
   );
@@ -263,11 +276,11 @@ interface HarnessDetailSectionProps {
   readonly config?: HarnessConfigRecord | undefined;
   readonly targetKey?: string | undefined;
   readonly connected: boolean;
-  readonly busy: boolean;
   readonly isDefaultHarness: boolean;
   readonly onSelectDefaultHarness: (harnessId: string) => void;
-  readonly onSaveTool: (patch: HarnessConfigPatch, reProbe?: boolean) => Promise<boolean>;
-  readonly onProbe: () => Promise<void>;
+  readonly onSaveTool: (patch: HarnessConfigPatch) => Promise<boolean>;
+  readonly onProbe: () => Promise<boolean>;
+  readonly onToast?: ((toast: HarnessToastMessage) => void) | undefined;
 }
 
 function HarnessDetailSection({
@@ -275,11 +288,11 @@ function HarnessDetailSection({
   config,
   targetKey,
   connected,
-  busy,
   isDefaultHarness,
   onSelectDefaultHarness,
   onSaveTool,
   onProbe,
+  onToast,
 }: HarnessDetailSectionProps) {
   const harnessId = harness.id as HarnessId;
   const runtimeMeta = HARNESS_RUNTIME_META[harnessId] ?? HARNESS_RUNTIME_META.acp;
@@ -291,6 +304,7 @@ function HarnessDetailSection({
   const persistedCliPath = config?.cliPath ?? "";
   const persistedCliArgs = formatCliArgsInput(config?.cliArgs);
   const persistedHomeDir = config?.homeDir ?? "";
+  const persistedEnabled = harness.enabled !== false;
 
   const [displayName, setDisplayName] = useState(persistedDisplayName);
   const [cliPath, setCliPath] = useState(persistedCliPath);
@@ -303,30 +317,56 @@ function HarnessDetailSection({
   const [addingModel, setAddingModel] = useState(false);
   const [newModelId, setNewModelId] = useState("");
   const [newModelName, setNewModelName] = useState("");
+  const [probing, setProbing] = useState(false);
 
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; invalid?: boolean } | null>(null);
+  // Optimistic local state for instantaneous toggles & default selection without disabling controls.
+  // Each override stores the server baseline it was applied against, so it expires automatically
+  // as soon as server props update without extra effects or flicker.
+  const serverHiddenKey = JSON.stringify(config?.hiddenModels ?? harness.hiddenModels ?? []);
+  const [optimisticEnabled, setOptimisticEnabled] = useState<
+    { baseline: boolean; value: boolean } | undefined
+  >(undefined);
+  const [optimisticDefaultModel, setOptimisticDefaultModel] = useState<
+    { baseline: string | undefined; value: string } | undefined
+  >(undefined);
+  const [optimisticHidden, setOptimisticHidden] = useState<
+    { baseline: string; value: ReadonlySet<string> } | undefined
+  >(undefined);
+
+  // Guard against duplicate submits when Enter triggers save followed immediately by blur.
+  const lastSubmittedDisplayNameRef = useRef<string>(persistedDisplayName);
+  const lastSubmittedRuntimeRef = useRef<string>(
+    JSON.stringify([persistedCliPath, persistedCliArgs, persistedHomeDir]),
+  );
+  const lastSubmittedEnvRef = useRef<string>(recordEnvSignature(config?.env));
 
   useEffect(() => {
     setDisplayName(persistedDisplayName);
+    lastSubmittedDisplayNameRef.current = persistedDisplayName;
   }, [persistedDisplayName]);
+
   useEffect(() => {
     setCliPath(persistedCliPath);
-  }, [persistedCliPath]);
-  useEffect(() => {
     setCliArgs(persistedCliArgs);
-  }, [persistedCliArgs]);
-  useEffect(() => {
     setHomeDir(persistedHomeDir);
-  }, [persistedHomeDir]);
+    lastSubmittedRuntimeRef.current = JSON.stringify([
+      persistedCliPath,
+      persistedCliArgs,
+      persistedHomeDir,
+    ]);
+  }, [persistedCliPath, persistedCliArgs, persistedHomeDir]);
+
   useEffect(() => {
     setEnvRows(envRowsFromRecord(config?.env));
+    lastSubmittedEnvRef.current = recordEnvSignature(config?.env);
   }, [config?.env]);
 
-  const hiddenSet = useMemo(
+  const serverHiddenSet = useMemo(
     () => new Set(config?.hiddenModels ?? harness.hiddenModels ?? []),
     [config?.hiddenModels, harness.hiddenModels],
   );
+  const hiddenSet =
+    optimisticHidden?.baseline === serverHiddenKey ? optimisticHidden.value : serverHiddenSet;
   const customModelsList = useMemo(
     () => config?.customModels ?? harness.customModels ?? [],
     [config?.customModels, harness.customModels],
@@ -352,131 +392,191 @@ function HarnessDetailSection({
   const totalHiddenCount = harness.models.filter((m) => hiddenSet.has(m.id)).length;
   const allHidden = totalModelsCount > 0 && totalHiddenCount >= totalModelsCount;
 
-  const displayNameDirty = displayName.trim() !== persistedDisplayName;
-  const runtimeDirty =
-    cliPath.trim() !== persistedCliPath ||
-    cliArgs.trim() !== persistedCliArgs ||
-    (runtimeMeta.home !== undefined && homeDir.trim() !== persistedHomeDir);
-  const envDirty = envSignature(envRows) !== recordEnvSignature(config?.env);
-
-  const invalidEnvKey = envRows.find((row) => {
-    const trimmed = row.key.trim();
-    return trimmed.length > 0 && !ENV_KEY_PATTERN.test(trimmed);
-  });
-
-  const controlsDisabled = busy || saving || !connected;
-  const gestureFor = (patch: HarnessConfigPatch) =>
-    targetKey ? settingsGesture({ kind: "tool", targetKey, patch }) : undefined;
+  const disconnected = !connected;
+  const toolGesture = targetKey
+    ? settingsGesture({ kind: "tool", targetKey, patch: { harnessId, enabled: true } })
+    : undefined;
   const probeGesture = targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined;
 
   async function commitPatch(
     patch: HarnessConfigPatch,
-    options?: { reProbe?: boolean; message?: string },
-  ) {
-    setSaving(true);
-    setFeedback(null);
-    try {
-      const ok = await onSaveTool(patch, options?.reProbe);
-      setFeedback(
-        ok
-          ? { text: options?.message ?? "已保存" }
-          : { text: "保存失败，请检查本机服务连接后重试。", invalid: true },
-      );
-    } finally {
-      setSaving(false);
+    options?: { message?: string; onFail?: () => void },
+  ): Promise<boolean> {
+    const ok = await onSaveTool(patch);
+    if (ok) {
+      if (options?.message) {
+        onToast?.({ message: options.message });
+      }
+    } else {
+      options?.onFail?.();
+      onToast?.({ message: "保存失败，请检查本机服务连接后重试。", tone: "danger" });
     }
+    return ok;
   }
 
   async function saveDisplayName() {
-    if (!displayNameDirty || controlsDisabled) return;
+    if (disconnected) return;
+    const trimmed = displayName.trim();
+    if (trimmed === persistedDisplayName || trimmed === lastSubmittedDisplayNameRef.current) return;
+    lastSubmittedDisplayNameRef.current = trimmed;
     await commitPatch(
-      { harnessId, displayName: displayName.trim() },
-      { message: displayName.trim() ? "显示名称已更新" : "已恢复默认名称" },
+      { harnessId, displayName: trimmed },
+      {
+        message: trimmed ? "显示名称已更新" : "已恢复默认名称",
+        onFail: () => {
+          lastSubmittedDisplayNameRef.current = persistedDisplayName;
+        },
+      },
     );
   }
 
   async function saveRuntime() {
-    if (!runtimeDirty || controlsDisabled) return;
+    if (disconnected) return;
+    const nextCliPath = cliPath.trim();
+    const nextCliArgs = cliArgs.trim();
+    const nextHomeDir = runtimeMeta.home !== undefined ? homeDir.trim() : "";
+    const sig = JSON.stringify([nextCliPath, nextCliArgs, nextHomeDir]);
+    const persistedSig = JSON.stringify([persistedCliPath, persistedCliArgs, persistedHomeDir]);
+    if (sig === persistedSig || sig === lastSubmittedRuntimeRef.current) return;
+    lastSubmittedRuntimeRef.current = sig;
     const patch: HarnessConfigPatch = {
       harnessId,
-      cliPath: cliPath.trim(),
-      cliArgs: parseCliArgsInput(cliArgs),
-      ...(runtimeMeta.home !== undefined ? { homeDir: homeDir.trim() } : {}),
+      cliPath: nextCliPath,
+      cliArgs: parseCliArgsInput(nextCliArgs),
+      ...(runtimeMeta.home !== undefined ? { homeDir: nextHomeDir } : {}),
     };
-    await commitPatch(patch, { reProbe: true, message: "运行环境已保存并重新检查" });
+    await commitPatch(patch, {
+      message: "运行环境已保存并重新检查",
+      onFail: () => {
+        lastSubmittedRuntimeRef.current = persistedSig;
+      },
+    });
   }
 
-  async function saveEnvVars() {
-    if (controlsDisabled || invalidEnvKey) return;
+  async function saveEnvVars(rowsToSave: readonly EnvRow[] = envRows) {
+    if (disconnected) return;
+    const invalid = rowsToSave.find((row) => {
+      const trimmed = row.key.trim();
+      return trimmed.length > 0 && !ENV_KEY_PATTERN.test(trimmed);
+    });
+    if (invalid) {
+      onToast?.({
+        message: `变量名「${invalid.key.trim()}」格式不正确，仅支持字母、数字和下划线且不能以数字开头`,
+        tone: "danger",
+      });
+      return;
+    }
+    const nextSig = envSignature(rowsToSave);
+    const persistedSig = recordEnvSignature(config?.env);
+    if (nextSig === persistedSig || nextSig === lastSubmittedEnvRef.current) return;
+    lastSubmittedEnvRef.current = nextSig;
     const envObj: Record<string, string> = {};
-    for (const row of envRows) {
+    for (const row of rowsToSave) {
       const key = row.key.trim();
       if (!key) continue;
       envObj[key] = row.value;
     }
     await commitPatch(
       { harnessId, env: envObj },
-      { reProbe: true, message: "环境变量已保存并重新检查" },
+      {
+        message: "环境变量已更新",
+        onFail: () => {
+          lastSubmittedEnvRef.current = persistedSig;
+        },
+      },
+    );
+  }
+
+  async function toggleHarnessEnabled(checked: boolean) {
+    if (disconnected) return;
+    const prev = optimisticEnabled;
+    setOptimisticEnabled({ baseline: persistedEnabled, value: checked });
+    await commitPatch(
+      { harnessId, enabled: checked },
+      {
+        message: checked ? `已启用 ${harness.name}` : `已停用 ${harness.name}`,
+        onFail: () => setOptimisticEnabled(prev),
+      },
     );
   }
 
   async function toggleModelVisible(modelId: string, show: boolean) {
-    if (controlsDisabled) return;
+    if (disconnected) return;
+    const prev = optimisticHidden;
     const next = new Set(hiddenSet);
     if (show) {
       next.delete(modelId);
     } else {
       next.add(modelId);
     }
+    setOptimisticHidden({ baseline: serverHiddenKey, value: next });
     await commitPatch(
       { harnessId, hiddenModels: Array.from(next) },
-      { message: show ? "已在模型选择器中显示" : "已在模型选择器中隐藏" },
+      {
+        message: show ? "已在模型选择器中显示" : "已在模型选择器中隐藏",
+        onFail: () => setOptimisticHidden(prev),
+      },
     );
   }
 
   async function toggleAllModels() {
-    if (controlsDisabled || totalModelsCount === 0) return;
+    if (disconnected || totalModelsCount === 0) return;
+    const prev = optimisticHidden;
     const nextHidden = allHidden ? [] : harness.models.map((m) => m.id);
+    setOptimisticHidden({ baseline: serverHiddenKey, value: new Set(nextHidden) });
     await commitPatch(
       { harnessId, hiddenModels: nextHidden },
-      { message: allHidden ? "已全部启用模型显示" : "已隐藏全部模型" },
+      {
+        message: allHidden ? "已全部启用模型显示" : "已隐藏全部模型",
+        onFail: () => setOptimisticHidden(prev),
+      },
     );
   }
 
   async function selectDefaultModel(modelId: string) {
-    if (controlsDisabled) return;
+    if (disconnected) return;
+    const prevDefault = optimisticDefaultModel;
+    const prevHidden = optimisticHidden;
     const nextHidden = new Set(hiddenSet);
-    nextHidden.delete(modelId);
+    const unhid = nextHidden.delete(modelId);
+    setOptimisticDefaultModel({ baseline: harness.defaultModel, value: modelId });
+    if (unhid) setOptimisticHidden({ baseline: serverHiddenKey, value: nextHidden });
     const patch: HarnessConfigPatch = {
       harnessId,
       defaultModel: modelId,
-      ...(nextHidden.size !== hiddenSet.size ? { hiddenModels: Array.from(nextHidden) } : {}),
+      ...(unhid ? { hiddenModels: Array.from(nextHidden) } : {}),
     };
-    await commitPatch(patch, { message: `已将 ${modelId} 设为默认模型` });
+    await commitPatch(patch, {
+      message: `已将 ${modelId} 设为默认模型`,
+      onFail: () => {
+        setOptimisticDefaultModel(prevDefault);
+        setOptimisticHidden(prevHidden);
+      },
+    });
   }
 
   async function addCustomModel() {
     const id = newModelId.trim();
     const name = newModelName.trim();
-    if (!id || controlsDisabled) return;
+    if (!id || disconnected) return;
     if (harness.models.some((m) => m.id === id)) {
-      setFeedback({ text: `模型 ${id} 已在列表中`, invalid: true });
+      onToast?.({ message: `模型 ${id} 已在列表中`, tone: "danger" });
       return;
     }
     const nextCustom = [...customModelsList, { id, ...(name ? { name } : {}) }];
-    const ok = await onSaveTool({ harnessId, customModels: nextCustom });
+    const ok = await commitPatch(
+      { harnessId, customModels: nextCustom },
+      { message: `已添加自定义模型 ${name || id}` },
+    );
     if (ok) {
       setNewModelId("");
       setNewModelName("");
       setAddingModel(false);
-      setFeedback({ text: `已添加自定义模型 ${name || id}` });
-    } else {
-      setFeedback({ text: "添加自定义模型失败，请重试。", invalid: true });
     }
   }
 
   async function removeCustomModel(modelId: string) {
-    if (controlsDisabled) return;
+    if (disconnected) return;
     const nextCustom = customModelsList.filter((m) => m.id !== modelId);
     const nextHidden = Array.from(hiddenSet).filter((id) => id !== modelId);
     const patch: HarnessConfigPatch = {
@@ -488,9 +588,31 @@ function HarnessDetailSection({
     await commitPatch(patch, { message: `已移除自定义模型 ${modelId}` });
   }
 
-  const effectiveDefaultModel = harness.defaultModel;
-  const statusLabel = harness.unavailable ?? "已就绪";
-  const statusTone = statusDotKind(harness);
+  async function handleProbe() {
+    if (disconnected || probing) return;
+    setProbing(true);
+    try {
+      const ok = await onProbe();
+      onToast?.(
+        ok
+          ? { message: "已重新检查编码工具状态" }
+          : { message: "暂时无法检查编码工具状态，请确认已安装并登录后重试。", tone: "danger" },
+      );
+    } finally {
+      setProbing(false);
+    }
+  }
+
+  const effectiveEnabled =
+    optimisticEnabled !== undefined && optimisticEnabled.baseline === persistedEnabled
+      ? optimisticEnabled.value
+      : persistedEnabled;
+  const effectiveDefaultModel =
+    optimisticDefaultModel !== undefined && optimisticDefaultModel.baseline === harness.defaultModel
+      ? optimisticDefaultModel.value
+      : harness.defaultModel;
+  const statusLabel = !effectiveEnabled ? "未启用" : (harness.unavailable ?? "已就绪");
+  const statusTone = statusDotKind(harness, effectiveEnabled);
 
   return (
     <div className="harnessSection" data-harness-section={harness.id}>
@@ -505,13 +627,16 @@ function HarnessDetailSection({
           )}
         </div>
         <div className="harnessHeaderActions">
-          {!harness.unavailable && (
+          {!harness.unavailable && effectiveEnabled && (
             <Button
               type="button"
               size="sm"
               variant={isDefaultHarness ? "secondary" : "ghost"}
               disabled={isDefaultHarness}
-              onClick={() => onSelectDefaultHarness(harness.id)}
+              onClick={() => {
+                onSelectDefaultHarness(harness.id);
+                onToast?.({ message: `已将 ${harness.name} 设为默认新建工具` });
+              }}
             >
               {isDefaultHarness ? "默认新建工具" : "设为默认工具"}
             </Button>
@@ -521,35 +646,23 @@ function HarnessDetailSection({
             size="sm"
             variant="secondary"
             data-settings-action={probeGesture}
-            disabled={controlsDisabled}
-            onClick={() => void onProbe()}
+            disabled={disconnected || probing}
+            onClick={() => void handleProbe()}
           >
-            <Icon name="rotate-cw" size="xs" />
+            <span className={probing ? "harnessProbeSpin" : undefined} aria-hidden="true">
+              <Icon name="rotate-cw" size="xs" />
+            </span>
             重新检查
           </Button>
           <Switch
             aria-label={`启用 ${harness.name}`}
-            checked={harness.enabled !== false}
-            disabled={controlsDisabled}
-            onCheckedChange={(checked) =>
-              void commitPatch(
-                { harnessId, enabled: checked },
-                { message: checked ? "已启用" : "已停用" },
-              )
-            }
+            data-settings-action={toolGesture}
+            checked={effectiveEnabled}
+            disabled={disconnected}
+            onCheckedChange={(checked) => void toggleHarnessEnabled(checked)}
           />
         </div>
       </div>
-
-      {feedback && (
-        <p
-          role="status"
-          className="harnessFeedbackBanner"
-          data-invalid={feedback.invalid ? "true" : undefined}
-        >
-          {feedback.text}
-        </p>
-      )}
 
       <h4>状态</h4>
       <div className="formGroup">
@@ -563,17 +676,21 @@ function HarnessDetailSection({
                 </span>
               )}
             </div>
-            {harness.unavailable && harness.installHint && (
+            {effectiveEnabled && harness.unavailable && harness.installHint && (
               <small>
                 请在终端执行 <code>{harness.installHint}</code> 后点击「重新检查」
               </small>
             )}
-            {harness.unavailable && !harness.installHint && harness.statusMessage && (
-              <small>{harness.statusMessage}</small>
+            {effectiveEnabled &&
+              harness.unavailable &&
+              !harness.installHint &&
+              harness.statusMessage && <small>{harness.statusMessage}</small>}
+            {effectiveEnabled && !harness.unavailable && !accountSummary && (
+              <small>已就绪，可用于新建或恢复会话</small>
             )}
-            {!harness.unavailable && !accountSummary && <small>已就绪，可用于新建或恢复会话</small>}
+            {!effectiveEnabled && <small>已停用，启用后可用于新建或恢复会话</small>}
           </div>
-          {!harness.unavailable && (
+          {effectiveEnabled && !harness.unavailable && (
             <span className="harnessMetaStat">{totalModelsCount} 个模型</span>
           )}
         </div>
@@ -586,28 +703,23 @@ function HarnessDetailSection({
           <div className="harnessFieldControl">
             <Input
               id={`harness-name-${harness.id}`}
+              data-settings-action={toolGesture}
               placeholder={defaultDisplayName}
               value={displayName}
-              disabled={controlsDisabled}
+              disabled={disconnected}
               onChange={(e) => setDisplayName(e.target.value)}
+              onBlur={() => void saveDisplayName()}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void saveDisplayName();
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setDisplayName(persistedDisplayName);
+                  e.currentTarget.blur();
                 }
               }}
             />
-            {displayNameDirty && (
-              <Button
-                type="button"
-                size="sm"
-                data-settings-action={gestureFor({ harnessId, displayName: displayName.trim() })}
-                disabled={controlsDisabled}
-                onClick={() => void saveDisplayName()}
-              >
-                保存
-              </Button>
-            )}
           </div>
         </div>
       </div>
@@ -626,10 +738,22 @@ function HarnessDetailSection({
           <div className="harnessFieldControl">
             <Input
               id={`harness-cli-${harness.id}`}
+              data-settings-action={toolGesture}
               placeholder={runtimeMeta.cliPlaceholder}
               value={cliPath}
-              disabled={controlsDisabled}
+              disabled={disconnected}
               onChange={(e) => setCliPath(e.target.value)}
+              onBlur={() => void saveRuntime()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void saveRuntime();
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setCliPath(persistedCliPath);
+                  e.currentTarget.blur();
+                }
+              }}
             />
           </div>
         </div>
@@ -646,10 +770,22 @@ function HarnessDetailSection({
             <div className="harnessFieldControl">
               <Input
                 id={`harness-home-${harness.id}`}
+                data-settings-action={toolGesture}
                 placeholder={runtimeMeta.home.placeholder}
                 value={homeDir}
-                disabled={controlsDisabled}
+                disabled={disconnected}
                 onChange={(e) => setHomeDir(e.target.value)}
+                onBlur={() => void saveRuntime()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void saveRuntime();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    setHomeDir(persistedHomeDir);
+                    e.currentTarget.blur();
+                  }
+                }}
               />
             </div>
           </div>
@@ -663,47 +799,25 @@ function HarnessDetailSection({
           <div className="harnessFieldControl">
             <Input
               id={`harness-args-${harness.id}`}
+              data-settings-action={toolGesture}
               placeholder={runtimeMeta.argsPlaceholder}
               value={cliArgs}
-              disabled={controlsDisabled}
+              disabled={disconnected}
               onChange={(e) => setCliArgs(e.target.value)}
+              onBlur={() => void saveRuntime()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void saveRuntime();
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setCliArgs(persistedCliArgs);
+                  e.currentTarget.blur();
+                }
+              }}
             />
           </div>
         </div>
-
-        {runtimeDirty && (
-          <div className="row harnessCardActionsRow">
-            <small>修改运行环境后将自动重新检查状态与可用模型</small>
-            <div className="harnessActionButtons">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={controlsDisabled}
-                onClick={() => {
-                  setCliPath(persistedCliPath);
-                  setCliArgs(persistedCliArgs);
-                  setHomeDir(persistedHomeDir);
-                }}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                data-settings-action={gestureFor({
-                  harnessId,
-                  cliPath: cliPath.trim(),
-                  cliArgs: parseCliArgsInput(cliArgs),
-                })}
-                disabled={controlsDisabled}
-                onClick={() => void saveRuntime()}
-              >
-                保存并检查
-              </Button>
-            </div>
-          </div>
-        )}
       </div>
 
       <h4>环境变量</h4>
@@ -717,7 +831,7 @@ function HarnessDetailSection({
             type="button"
             size="sm"
             variant="secondary"
-            disabled={controlsDisabled}
+            disabled={disconnected}
             onClick={() => {
               const id = `new-${envCounter}`;
               setEnvCounter((c) => c + 1);
@@ -729,83 +843,91 @@ function HarnessDetailSection({
           </Button>
         </div>
 
-        {envRows.map((row) => (
-          <div key={row.rowId} className="row harnessEnvRow" data-harness-env-row="true">
-            <Input
-              aria-label="变量名"
-              className="harnessEnvKeyInput"
-              placeholder="变量名（如 OPENAI_BASE_URL）"
-              value={row.key}
-              disabled={controlsDisabled}
-              onChange={(e) =>
-                setEnvRows((prev) =>
-                  prev.map((item) =>
-                    item.rowId === row.rowId ? { ...item, key: e.target.value } : item,
-                  ),
-                )
-              }
-            />
-            <span className="harnessEnvEquals" aria-hidden="true">
-              =
-            </span>
-            <Input
-              aria-label="变量值"
-              className="harnessEnvValInput"
-              placeholder="变量值"
-              value={row.value}
-              disabled={controlsDisabled}
-              onChange={(e) =>
-                setEnvRows((prev) =>
-                  prev.map((item) =>
-                    item.rowId === row.rowId ? { ...item, value: e.target.value } : item,
-                  ),
-                )
-              }
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-label={`删除变量 ${row.key || "未命名"}`}
-              disabled={controlsDisabled}
-              onClick={() => setEnvRows((prev) => prev.filter((item) => item.rowId !== row.rowId))}
-            >
-              <Icon name="trash" size="xs" />
-            </Button>
-          </div>
-        ))}
-
-        {invalidEnvKey && (
-          <p role="status" data-invalid="true">
-            变量名「{invalidEnvKey.key}」格式不正确，仅支持字母、数字和下划线且不能以数字开头
-          </p>
-        )}
-
-        {envDirty && (
-          <div className="row harnessCardActionsRow">
-            <small>环境变量仅保存在本机配置文件中，不会同步至其他设备</small>
-            <div className="harnessActionButtons">
+        {envRows.map((row) => {
+          const trimmedKey = row.key.trim();
+          const rowKeyInvalid = trimmedKey.length > 0 && !ENV_KEY_PATTERN.test(trimmedKey);
+          const handleEnvInputBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+            const rowEl = e.currentTarget.closest("[data-harness-env-row]");
+            if (rowEl?.contains(e.relatedTarget as Node | null)) return;
+            void saveEnvVars();
+          };
+          return (
+            <div key={row.rowId} className="row harnessEnvRow" data-harness-env-row="true">
+              <Input
+                aria-label="变量名"
+                className="harnessEnvKeyInput"
+                data-settings-action={toolGesture}
+                invalid={rowKeyInvalid}
+                placeholder="变量名（如 OPENAI_BASE_URL）"
+                value={row.key}
+                disabled={disconnected}
+                onChange={(e) =>
+                  setEnvRows((prev) =>
+                    prev.map((item) =>
+                      item.rowId === row.rowId ? { ...item, key: e.target.value } : item,
+                    ),
+                  )
+                }
+                onBlur={handleEnvInputBlur}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void saveEnvVars();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    setEnvRows(envRowsFromRecord(config?.env));
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+              <span className="harnessEnvEquals" aria-hidden="true">
+                =
+              </span>
+              <Input
+                aria-label="变量值"
+                className="harnessEnvValInput"
+                data-settings-action={toolGesture}
+                placeholder="变量值"
+                value={row.value}
+                disabled={disconnected}
+                onChange={(e) =>
+                  setEnvRows((prev) =>
+                    prev.map((item) =>
+                      item.rowId === row.rowId ? { ...item, value: e.target.value } : item,
+                    ),
+                  )
+                }
+                onBlur={handleEnvInputBlur}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void saveEnvVars();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    setEnvRows(envRowsFromRecord(config?.env));
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
               <Button
                 type="button"
-                size="sm"
+                size="md"
+                shape="square"
                 variant="ghost"
-                disabled={controlsDisabled}
-                onClick={() => setEnvRows(envRowsFromRecord(config?.env))}
+                aria-label={`删除变量 ${row.key || "未命名"}`}
+                data-settings-action={toolGesture}
+                disabled={disconnected}
+                onClick={() => {
+                  const nextRows = envRows.filter((item) => item.rowId !== row.rowId);
+                  setEnvRows(nextRows);
+                  void saveEnvVars(nextRows);
+                }}
               >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                data-settings-action={gestureFor({ harnessId, env: {} })}
-                disabled={controlsDisabled || Boolean(invalidEnvKey)}
-                onClick={() => void saveEnvVars()}
-              >
-                保存变量
+                <Icon name="trash" size="xs" />
               </Button>
             </div>
-          </div>
-        )}
+          );
+        })}
       </div>
 
       <h4>模型</h4>
@@ -824,10 +946,10 @@ function HarnessDetailSection({
               <>
                 <Button
                   type="button"
-                  size="sm"
+                  size="md"
                   variant="ghost"
-                  data-settings-action={gestureFor({ harnessId, hiddenModels: [] })}
-                  disabled={controlsDisabled}
+                  data-settings-action={toolGesture}
+                  disabled={disconnected}
                   onClick={() => void toggleAllModels()}
                 >
                   {allHidden ? "全部启用" : "全部停用"}
@@ -840,9 +962,9 @@ function HarnessDetailSection({
             )}
             <Button
               type="button"
-              size="sm"
+              size="md"
               variant="ghost"
-              disabled={controlsDisabled}
+              disabled={disconnected}
               onClick={() => setAddingModel((prev) => !prev)}
             >
               <Icon name="plus" size="xs" />
@@ -855,30 +977,53 @@ function HarnessDetailSection({
           <div className="row harnessAddModelRow" data-harness-add-model="true">
             <Input
               aria-label="自定义模型 ID"
+              data-settings-action={toolGesture}
               placeholder="模型 ID（必填）"
               value={newModelId}
-              disabled={controlsDisabled}
+              disabled={disconnected}
               onChange={(e) => setNewModelId(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && newModelId.trim()) {
+                  e.preventDefault();
+                  void addCustomModel();
+                } else if (e.key === "Escape") {
+                  setAddingModel(false);
+                  setNewModelId("");
+                  setNewModelName("");
+                }
+              }}
             />
             <Input
               aria-label="自定义模型显示名称"
+              data-settings-action={toolGesture}
               placeholder="显示名称（可选）"
               value={newModelName}
-              disabled={controlsDisabled}
+              disabled={disconnected}
               onChange={(e) => setNewModelName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && newModelId.trim()) {
+                  e.preventDefault();
+                  void addCustomModel();
+                } else if (e.key === "Escape") {
+                  setAddingModel(false);
+                  setNewModelId("");
+                  setNewModelName("");
+                }
+              }}
             />
             <Button
               type="button"
-              size="sm"
-              data-settings-action={gestureFor({ harnessId, customModels: [] })}
-              disabled={controlsDisabled || !newModelId.trim()}
+              size="md"
+              variant="primary"
+              data-settings-action={toolGesture}
+              disabled={disconnected || !newModelId.trim()}
               onClick={() => void addCustomModel()}
             >
               添加
             </Button>
             <Button
               type="button"
-              size="sm"
+              size="md"
               variant="ghost"
               onClick={() => {
                 setAddingModel(false);
@@ -912,8 +1057,8 @@ function HarnessDetailSection({
                 aria-pressed={isDefault}
                 aria-label={isDefault ? `${m.name}（当前默认模型）` : `将 ${m.name} 设为默认模型`}
                 title={isDefault ? "当前默认模型" : "设为默认模型"}
-                data-settings-action={gestureFor({ harnessId, defaultModel: m.id })}
-                disabled={controlsDisabled || isDefault}
+                data-settings-action={toolGesture}
+                disabled={disconnected || isDefault}
                 onClick={() => void selectDefaultModel(m.id)}
               >
                 <Icon name="pin" size="xs" />
@@ -929,9 +1074,11 @@ function HarnessDetailSection({
                   <Button
                     type="button"
                     size="sm"
+                    shape="square"
                     variant="ghost"
                     aria-label={`移除自定义模型 ${m.name}`}
-                    disabled={controlsDisabled}
+                    data-settings-action={toolGesture}
+                    disabled={disconnected}
                     onClick={() => void removeCustomModel(m.id)}
                   >
                     <Icon name="trash" size="xs" />
@@ -939,8 +1086,9 @@ function HarnessDetailSection({
                 )}
                 <Switch
                   aria-label={`在选择器中显示 ${m.name}`}
+                  data-settings-action={toolGesture}
                   checked={true}
-                  disabled={controlsDisabled}
+                  disabled={disconnected}
                   onCheckedChange={(checked) => void toggleModelVisible(m.id, checked)}
                 />
               </div>
@@ -968,8 +1116,8 @@ function HarnessDetailSection({
                     aria-pressed={false}
                     aria-label={`将 ${m.name} 设为默认模型并显示`}
                     title="设为默认模型"
-                    data-settings-action={gestureFor({ harnessId, defaultModel: m.id })}
-                    disabled={controlsDisabled}
+                    data-settings-action={toolGesture}
+                    disabled={disconnected}
                     onClick={() => void selectDefaultModel(m.id)}
                   >
                     <Icon name="pin" size="xs" />
@@ -984,9 +1132,11 @@ function HarnessDetailSection({
                       <Button
                         type="button"
                         size="sm"
+                        shape="square"
                         variant="ghost"
                         aria-label={`移除自定义模型 ${m.name}`}
-                        disabled={controlsDisabled}
+                        data-settings-action={toolGesture}
+                        disabled={disconnected}
                         onClick={() => void removeCustomModel(m.id)}
                       >
                         <Icon name="trash" size="xs" />
@@ -994,8 +1144,9 @@ function HarnessDetailSection({
                     )}
                     <Switch
                       aria-label={`在选择器中显示 ${m.name}`}
+                      data-settings-action={toolGesture}
                       checked={false}
-                      disabled={controlsDisabled}
+                      disabled={disconnected}
                       onCheckedChange={(checked) => void toggleModelVisible(m.id, checked)}
                     />
                   </div>

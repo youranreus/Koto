@@ -441,6 +441,7 @@ export interface ToastItem {
   id: string;
   message: string;
   detail?: string | undefined;
+  tone?: "default" | "danger" | undefined;
   undoLabel?: string | undefined;
   onUndo?: (() => void) | undefined;
 }
@@ -464,9 +465,16 @@ export function ToastStack({
       aria-live="polite"
     >
       {items.map((item) => (
-        <div key={item.id} role="status" className={styles.toast}>
+        <div
+          key={item.id}
+          role={item.tone === "danger" ? "alert" : "status"}
+          className={styles.toast}
+          data-tone={item.tone ?? "default"}
+        >
           <div className={styles.toastLead}>
-            <Icon name="circle-check" size="sm" />
+            <span className={styles.toastIcon} aria-hidden="true">
+              <Icon name={item.tone === "danger" ? "circle-alert" : "circle-check"} size="sm" />
+            </span>
             <div className={styles.toastText}>
               <span>{item.message}</span>
               {item.detail && <span className={styles.toastDetail}>{item.detail}</span>}

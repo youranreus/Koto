@@ -86,11 +86,17 @@ window.addEventListener(
 function captureActivation(event: Event) {
   // Snapshot the visible control before a renderer handler can relabel it.
   const button = event.target instanceof Element ? event.target.closest("button") : null;
+  const settingsControl =
+    button ??
+    (event.target instanceof HTMLInputElement && event.target.dataset.settingsAction
+      ? event.target
+      : null);
   return {
     event,
     targetKey: button?.dataset.collaborationTarget,
     dispatch: button?.dataset.dispatchAction,
-    settings: button?.dataset.settingsAction,
+    settings: settingsControl?.dataset.settingsAction,
+    settingsFromInput: settingsControl instanceof HTMLInputElement,
     git: button?.dataset.gitAction,
     assistant: button?.dataset.assistantAction,
     projects: button?.dataset.projectsAction,
@@ -104,12 +110,41 @@ function activate(event: Event) {
     if (activation?.event === event) activation = undefined;
   }, 0);
 }
+const editedSettingsActions = new Set<string>();
 window.addEventListener("click", activate, true);
+window.addEventListener(
+  "input",
+  (event) => {
+    if (
+      event.isTrusted &&
+      event.target instanceof HTMLInputElement &&
+      event.target.dataset.settingsAction
+    ) {
+      editedSettingsActions.add(event.target.dataset.settingsAction);
+    }
+  },
+  true,
+);
+window.addEventListener(
+  "focusout",
+  (event) => {
+    if (
+      event.isTrusted &&
+      event.target instanceof HTMLInputElement &&
+      event.target.dataset.settingsAction &&
+      editedSettingsActions.has(event.target.dataset.settingsAction)
+    ) {
+      activate(event);
+    }
+  },
+  true,
+);
 window.addEventListener(
   "keydown",
   (event) => {
-    if (!event.isComposing && !event.repeat && (event.key === "Enter" || event.key === " "))
+    if (!event.isComposing && !event.repeat && (event.key === "Enter" || event.key === " ")) {
       activate(event);
+    }
   },
   true,
 );
@@ -123,12 +158,21 @@ contextBridge.exposeInMainWorld("koto", {
     if (needed) {
       const click = activation;
       activation = undefined;
+      const validClick = click?.event.type === "click";
+      const validInputCommit =
+        input.kind === "tool" &&
+        click?.settingsFromInput === true &&
+        ((click.event.type === "keydown" &&
+          click.event instanceof KeyboardEvent &&
+          click.event.key === "Enter") ||
+          click.event.type === "focusout");
       if (
-        click?.event.type !== "click" ||
+        (!validClick && !validInputCommit) ||
         click.event.eventPhase === Event.NONE ||
         click.settings !== needed
       )
         throw Error("拒绝访问");
+      if (validInputCommit) editedSettingsActions.delete(needed);
     }
     return ipcRenderer.invoke(settingsChannel, input);
   },

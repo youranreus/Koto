@@ -26,8 +26,13 @@ export function shouldAutoFollow(params: {
   isGenerating: boolean;
   caughtUp: boolean;
   isAppendedPrompt: boolean;
+  hasSettlingTail?: boolean | undefined;
 }): boolean {
-  return params.isGenerating && params.caughtUp && !params.isAppendedPrompt;
+  return (
+    (params.isGenerating || Boolean(params.hasSettlingTail)) &&
+    params.caughtUp &&
+    !params.isAppendedPrompt
+  );
 }
 
 export function shouldUseSmoothFollow(deltaPx: number, viewportHeightPx: number): boolean {

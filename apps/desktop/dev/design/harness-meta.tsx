@@ -21,11 +21,14 @@ export function toolForHarnessId(harnessId: string | undefined): Tool {
 
 export function harnessIdForTool(tool: Tool | string): string {
   switch (tool) {
+    case "claude":
     case "Claude":
     case "Claude Code":
       return "claude";
+    case "antigravity":
     case "Antigravity":
       return "antigravity";
+    case "acp":
     case "ACP":
     case "Custom ACP":
       return "acp";

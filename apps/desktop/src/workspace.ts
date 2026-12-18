@@ -817,8 +817,15 @@ export class DesktopWorkspace {
     const tools = await this.local.toolSettings(input.kind === "tool" ? input.patch : undefined);
     if (!valid()) throw new StatusDenied();
     if (input.kind !== "tools") {
+      const needsProbe =
+        input.kind === "probe" ||
+        (input.kind === "tool" &&
+          (input.patch.cliPath !== undefined ||
+            input.patch.cliArgs !== undefined ||
+            input.patch.homeDir !== undefined ||
+            input.patch.env !== undefined));
       try {
-        await this.active.loadCatalog(input.kind === "probe");
+        await this.active.loadCatalog(needsProbe);
       } catch (error) {
         if (!valid()) throw new StatusDenied();
         if (input.kind !== "tool") throw error;

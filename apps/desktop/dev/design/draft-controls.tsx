@@ -116,8 +116,10 @@ export function DraftControls({
                 if (root) choose(m, root);
               }}
             >
-              {m.machine}
-              {!m.online ? " · 离线" : !m.projects.length ? " · 暂无项目" : ""}
+              <span className="draftLabel">
+                {m.machine}
+                {!m.online ? " · 离线" : !m.projects.length ? " · 暂无项目" : ""}
+              </span>
               {m.machineId === location.machineId && <Icon name="check" size="xs" />}
             </DropdownMenu.Item>
           ))}
@@ -145,7 +147,6 @@ export function DraftControls({
                 { id: "codex", label: "Codex", tool: "Codex" as Tool },
                 { id: "claude", label: "Claude Code", tool: "Claude" as Tool },
                 { id: "antigravity", label: "Antigravity", tool: "Antigravity" as Tool },
-                { id: "acp", label: "Custom ACP", tool: "ACP" as Tool },
               ]
             ).map((opt) => (
               <DropdownMenu.Item

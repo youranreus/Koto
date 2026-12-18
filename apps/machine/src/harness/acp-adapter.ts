@@ -77,6 +77,8 @@ interface ActiveAcpProcess {
   currentModel?: string;
   currentThinkingLevel?: string;
   availableThinkingLevels: HarnessThinkingOption[];
+  lastContextWindow?: number;
+  lastContextTokens?: number;
   activeCallbacks: HarnessPromptCallbacks | null;
   sessionPermissionHandler?: HarnessPermissionHandler;
   onProcessExit?: (error: Error) => void;
@@ -335,6 +337,7 @@ function normalizeAcpPlanStatus(raw: unknown): PlanStepStatus {
 function extractAcpTokenUsage(raw: unknown): SessionTokenUsage | undefined {
   const rec = asRecord(raw);
   if (rec === null) return undefined;
+  const turnUsage = asRecord(asRecord(asRecord(rec._meta)?.antigravity)?.turnUsage);
   const used =
     typeof rec.used === "number"
       ? rec.used
@@ -356,13 +359,17 @@ function extractAcpTokenUsage(raw: unknown): SessionTokenUsage | undefined {
       ? rec.inputTokens
       : typeof rec.input_tokens === "number"
         ? rec.input_tokens
-        : undefined;
+        : typeof turnUsage?.inputTokens === "number"
+          ? turnUsage.inputTokens
+          : undefined;
   const outputTokens =
     typeof rec.outputTokens === "number"
       ? rec.outputTokens
       : typeof rec.output_tokens === "number"
         ? rec.output_tokens
-        : undefined;
+        : typeof turnUsage?.outputTokens === "number"
+          ? turnUsage.outputTokens
+          : undefined;
   const cachedInputTokens =
     typeof rec.cachedReadTokens === "number"
       ? rec.cachedReadTokens
@@ -370,15 +377,19 @@ function extractAcpTokenUsage(raw: unknown): SessionTokenUsage | undefined {
         ? rec.cachedInputTokens
         : typeof rec.cached_input_tokens === "number"
           ? rec.cached_input_tokens
-          : undefined;
+          : typeof turnUsage?.cachedReadTokens === "number"
+            ? turnUsage.cachedReadTokens
+            : undefined;
   const totalTokens =
     typeof rec.totalTokens === "number"
       ? rec.totalTokens
       : typeof rec.total_tokens === "number"
         ? rec.total_tokens
-        : inputTokens !== undefined || outputTokens !== undefined
-          ? (inputTokens ?? 0) + (outputTokens ?? 0)
-          : used;
+        : typeof turnUsage?.totalTokens === "number"
+          ? turnUsage.totalTokens
+          : inputTokens !== undefined || outputTokens !== undefined
+            ? (inputTokens ?? 0) + (outputTokens ?? 0)
+            : used;
 
   if (totalTokens === undefined && used === undefined) {
     return undefined;
@@ -1217,9 +1228,28 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         this.promptTimeoutMs,
       );
       const rec = asRecord(rawResult);
-      const resultUsage = extractAcpTokenUsage(rec?.usage ?? rec?.tokenUsage);
-      if (resultUsage !== undefined) {
-        callbacks.onTelemetryUpdate?.({ tokenUsage: resultUsage });
+      const rawResultUsage = extractAcpTokenUsage(rec?.usage ?? rec?.tokenUsage);
+      if (rawResultUsage !== undefined) {
+        if (
+          rawResultUsage.modelContextWindow !== undefined &&
+          rawResultUsage.modelContextWindow > 0
+        ) {
+          proc.lastContextWindow = rawResultUsage.modelContextWindow;
+        }
+        if (rawResultUsage.contextTokens !== undefined) {
+          proc.lastContextTokens = rawResultUsage.contextTokens;
+        }
+        const mergedUsage: SessionTokenUsage = {
+          ...rawResultUsage,
+          ...(rawResultUsage.contextTokens === undefined && proc.lastContextTokens !== undefined
+            ? { contextTokens: proc.lastContextTokens }
+            : {}),
+          ...(rawResultUsage.modelContextWindow === undefined &&
+          proc.lastContextWindow !== undefined
+            ? { modelContextWindow: proc.lastContextWindow }
+            : {}),
+        };
+        callbacks.onTelemetryUpdate?.({ tokenUsage: mergedUsage });
       }
       const stopReason =
         typeof rec?.stopReason === "string" && rec.stopReason.length > 0
@@ -1329,6 +1359,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     thinkingLevel?: string,
   ): Promise<void> {
     if (model !== undefined && model.length > 0 && model !== proc.currentModel) {
+      delete proc.lastContextWindow;
+      delete proc.lastContextTokens;
       if (proc.hasConfigOptions || proc.modelConfigId !== undefined) {
         try {
           const res = (await proc.client.request(
@@ -1592,7 +1624,19 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       case "usage_update": {
         const tokenUsage = extractAcpTokenUsage(update.usage ?? update);
         if (tokenUsage !== undefined) {
-          callbacks.onTelemetryUpdate?.({ tokenUsage });
+          if (tokenUsage.modelContextWindow !== undefined && tokenUsage.modelContextWindow > 0) {
+            proc.lastContextWindow = tokenUsage.modelContextWindow;
+          }
+          if (tokenUsage.contextTokens !== undefined) {
+            proc.lastContextTokens = tokenUsage.contextTokens;
+          }
+          const enriched: SessionTokenUsage = {
+            ...tokenUsage,
+            ...(tokenUsage.modelContextWindow === undefined && proc.lastContextWindow !== undefined
+              ? { modelContextWindow: proc.lastContextWindow }
+              : {}),
+          };
+          callbacks.onTelemetryUpdate?.({ tokenUsage: enriched });
         }
         break;
       }

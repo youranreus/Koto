@@ -71,7 +71,7 @@
 .menu :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: var(--koto-spacing-sm);
   min-height: max(
     var(--koto-workbench-menu-row-height),
@@ -83,6 +83,14 @@
   outline: none;
   user-select: none;
   transition: background-color var(--koto-motion-fast, 100ms) ease-out;
+}
+.menu [role="option"] {
+  justify-content: space-between;
+}
+.menu
+  :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"])
+  > :is(svg, [data-menu-trailing]):last-child:not(:first-child) {
+  margin-left: auto;
 }
 .menu [data-highlighted] {
   background: var(--koto-fill-hover);

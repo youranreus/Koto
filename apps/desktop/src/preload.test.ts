@@ -145,4 +145,34 @@ it("blocks sensitive settings writes without a trusted click on the correspondin
       patch: { harnessId: "codex", enabled: false },
     }),
   ).rejects.toThrow("拒绝访问");
+  // Synthetic (untrusted) keydown/focusout events on a tool input must also be rejected
+  const input = document.createElement("input");
+  input.dataset.settingsAction = JSON.stringify(["mac", "codex"]);
+  document.body.appendChild(input);
+  try {
+    let enterResult: Promise<unknown> | undefined;
+    input.addEventListener("keydown", () => {
+      enterResult = bridge.settings?.({
+        kind: "tool",
+        targetKey: "mac",
+        patch: { harnessId: "codex", displayName: "Forged" },
+      });
+    });
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await expect(enterResult).rejects.toThrow("拒绝访问");
+
+    let blurResult: Promise<unknown> | undefined;
+    input.addEventListener("focusout", () => {
+      blurResult = bridge.settings?.({
+        kind: "tool",
+        targetKey: "mac",
+        patch: { harnessId: "codex", displayName: "Forged" },
+      });
+    });
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await expect(blurResult).rejects.toThrow("拒绝访问");
+  } finally {
+    input.remove();
+  }
 });

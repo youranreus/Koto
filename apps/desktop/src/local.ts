@@ -868,11 +868,25 @@ export class LocalDesktop {
   async loadWorkspaceOptions(projectId: string) {
     const state = this.client.snapshot();
     if (!state.connected || state.project?.projectId !== projectId) return;
-    this.workspaceOptions = undefined;
+    if (
+      this.workspaceOptions &&
+      (this.workspaceOptions.projectId !== projectId ||
+        this.workspaceOptions.path !== state.project.rootPath)
+    ) {
+      this.workspaceOptions = undefined;
+    }
     const { branches, worktrees } = await this.client.requestWorkspaceOptions(projectId);
+    const latest = this.client.snapshot();
+    if (
+      !latest.connected ||
+      latest.project?.projectId !== projectId ||
+      latest.project.rootPath !== state.project.rootPath
+    ) {
+      return;
+    }
     this.workspaceOptions = {
       projectId,
-      path: state.project.rootPath,
+      path: latest.project.rootPath,
       git: branches.isGitRepository,
       currentBranch: branches.currentBranch,
       localBranches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
@@ -1055,6 +1069,14 @@ export class LocalDesktop {
   }
   async run(intent: Intent, dropped?: string): Promise<View> {
     if (intent.kind === "read") return this.view();
+    if (intent.kind === "workspaceOptions") {
+      try {
+        await this.loadWorkspaceOptions(intent.projectId);
+      } catch {
+        // Keep existing branch/worktree options intact on transient refresh failure.
+      }
+      return this.view();
+    }
     if (intent.kind !== "draft") this.generation++;
     if (intent.kind === "attachFile" || intent.kind === "pasteAttachment")
       return this.attach(intent, dropped);
@@ -1120,9 +1142,6 @@ export class LocalDesktop {
           if (this.client.snapshot().session?.projectId !== intent.projectId)
             throw Error("wrong_session");
           await this.client.checkoutBranch(intent.sessionId, intent.branch);
-          await this.loadWorkspaceOptions(intent.projectId);
-          break;
-        case "workspaceOptions":
           await this.loadWorkspaceOptions(intent.projectId);
           break;
         case "editFailed":
@@ -1361,26 +1380,69 @@ export class LocalDesktop {
 export function latestUsage(state: Pick<LocalSnapshot, "session" | "events" | "historyTruncated">) {
   if (!state.session) return;
   let latest: import("@koto/protocol").SessionTokenUsage | undefined;
+  let fallbackWindow: number | undefined;
+  let fallbackContextTokens: number | undefined;
   for (let i = state.events.length - 1; i >= 0; i--) {
     const event = state.events[i];
     if (event?.event !== "session.telemetry.updated") continue;
     const payload = sessionTelemetryUpdatedPayloadSchema.safeParse(event.payload).data;
     if (payload?.sessionId !== state.session.sessionId || !payload.tokenUsage) continue;
     const usage = payload.tokenUsage;
+    if (
+      fallbackWindow === undefined &&
+      usage.modelContextWindow !== undefined &&
+      usage.modelContextWindow > 0
+    ) {
+      fallbackWindow = usage.modelContextWindow;
+    }
     if (!latest) {
-      if (usage.contextTokens !== undefined) return usage;
+      if (usage.contextTokens !== undefined && usage.modelContextWindow !== undefined) {
+        return usage;
+      }
       if (state.session.harnessId !== "codex") {
-        return usage.inputTokens !== undefined
-          ? { ...usage, contextTokens: usage.inputTokens }
-          : usage;
+        latest =
+          usage.contextTokens !== undefined
+            ? usage
+            : usage.inputTokens !== undefined
+              ? { ...usage, contextTokens: usage.inputTokens }
+              : usage;
+        if (latest.modelContextWindow !== undefined) return latest;
+        continue;
       }
       latest = usage;
+    } else if (state.session.harnessId !== "codex") {
+      if (
+        fallbackContextTokens === undefined &&
+        usage.contextTokens !== undefined &&
+        usage.contextTokens > 0
+      ) {
+        fallbackContextTokens = usage.contextTokens;
+      }
+      if (fallbackWindow !== undefined) {
+        return {
+          ...latest,
+          ...(latest.contextTokens === undefined && fallbackContextTokens !== undefined
+            ? { contextTokens: fallbackContextTokens }
+            : {}),
+          modelContextWindow: fallbackWindow,
+        };
+      }
     } else if (usage.totalTokens !== latest.totalTokens) {
       const delta = latest.totalTokens - usage.totalTokens;
-      return delta > 0 ? { ...latest, contextTokens: delta } : latest;
+      const resolved = delta > 0 ? { ...latest, contextTokens: delta } : latest;
+      return resolved.modelContextWindow === undefined && fallbackWindow !== undefined
+        ? { ...resolved, modelContextWindow: fallbackWindow }
+        : resolved;
     }
   }
-  return latest && !state.historyTruncated
-    ? { ...latest, contextTokens: latest.totalTokens }
-    : latest;
+  if (!latest) return;
+  const resolved =
+    latest.contextTokens === undefined &&
+    state.session.harnessId === "codex" &&
+    !state.historyTruncated
+      ? { ...latest, contextTokens: latest.totalTokens }
+      : latest;
+  return resolved.modelContextWindow === undefined && fallbackWindow !== undefined
+    ? { ...resolved, modelContextWindow: fallbackWindow }
+    : resolved;
 }

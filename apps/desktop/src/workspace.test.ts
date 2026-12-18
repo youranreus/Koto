@@ -112,7 +112,7 @@ function machine(machineId: string): LocalConnection {
             },
           ],
         };
-      if (method === "harness.catalog.get")
+      if (method === "harness.catalog.get" || method === "harness.catalog.refresh")
         return { ...common, catalog: { updatedAt: date, harnesses: [] } };
       throw Error("unexpected_request");
     },

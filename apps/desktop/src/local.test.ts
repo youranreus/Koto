@@ -5,7 +5,7 @@ import { connectLoopback, LocalClient, type LocalConnection } from "@koto/client
 import { expect, test, vi } from "vitest";
 import { localIntent } from "./access.ts";
 import { readDiscovery } from "./discovery.ts";
-import { LocalDesktop, transcript } from "./local.ts";
+import { LocalDesktop, latestUsage, transcript } from "./local.ts";
 
 test("only the active main frame can request a closed set of local actions", () => {
   const mainFrame = { url: "koto-app://desktop/index.html" };
@@ -1070,4 +1070,60 @@ test("extracts structured toolData, preserves fileChange diffs, and marks cut-of
     toolData: { command: "pnpm test", cwd: "/repo", output: "running..." },
   });
   expect(rows[2]).toMatchObject({ eventKind: "turn_cancelled" });
+});
+
+test("latestUsage backfills Antigravity modelContextWindow from prior usage_update event when trailing prompt telemetry omits it", () => {
+  const base = {
+    type: "event" as const,
+    epochId: "e",
+    channel: "session:s-agy",
+    timestamp: "2026-12-18T02:00:00.000Z",
+  };
+  const usage = latestUsage({
+    session: {
+      sessionId: "s-agy",
+      harnessId: "antigravity",
+    } as never,
+    historyTruncated: false,
+    events: [
+      {
+        ...base,
+        seq: 1,
+        event: "session.telemetry.updated",
+        payload: {
+          sessionId: "s-agy",
+          turnId: "t1",
+          updatedAt: "2026-12-18T02:00:00.000Z",
+          tokenUsage: {
+            totalTokens: 26066,
+            contextTokens: 26066,
+            inputTokens: 25800,
+            outputTokens: 266,
+            modelContextWindow: 1048576,
+          },
+        },
+      },
+      {
+        ...base,
+        seq: 2,
+        event: "session.telemetry.updated",
+        payload: {
+          sessionId: "s-agy",
+          turnId: "t1",
+          updatedAt: "2026-12-18T02:00:01.000Z",
+          tokenUsage: {
+            totalTokens: 26066,
+            inputTokens: 25800,
+            outputTokens: 266,
+          },
+        },
+      },
+    ],
+  });
+
+  expect(usage).toMatchObject({
+    totalTokens: 26066,
+    contextTokens: 25800,
+    modelContextWindow: 1048576,
+  });
 });
