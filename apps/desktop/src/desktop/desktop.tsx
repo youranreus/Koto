@@ -3307,6 +3307,7 @@ function ConnectedWindow({
           devRuntime={devRuntime}
           onIntent={(intent) => run(intent)}
           onProbe={probe}
+          onSaveTool={saveToolConfig}
           onRunTerminalAction={bridge.system ? runTerminalAction : undefined}
           onClose={async () => {
             if (view.needsSetup) {

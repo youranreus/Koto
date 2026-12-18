@@ -209,7 +209,9 @@ app.once("browser-window-created", (_event, window) => {
           observer.observe(document.body, { subtree: true, childList: true, attributes: true });
         });
         await waitFor(() => Boolean(document.querySelector('[role="dialog"]')));
-        const skip = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === "跳过");
+        const skip = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+          b => b.textContent === "跳过" || b.textContent === "暂不配置，直接进入工作台",
+        );
         if (!skip) throw Error("Missing first-run setup");
         skip.click();
         await waitFor(() => !document.querySelector('[role="dialog"]') && document.body.style.pointerEvents !== "none");

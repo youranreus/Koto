@@ -10,8 +10,13 @@
    - 从 `Desktop` 中彻底移除仅在生产态挂载的旧版 `<SystemSettings>`，消除生产模式下两套设置弹窗并发打开、双份 `bridge.onSystem` 订阅与原生菜单相互覆写（导致文件/差异/终端菜单项在生产包中被意外清空）的冲突。
    - 新增纯函数模块 `system-controller.ts`：`computeMenuState()` 统一计算 macOS 菜单项启禁状态（模态窗、系统面板或忙碌态期间全量禁用，断线态仍保留 `设置…` 入口）；`followDesktopRoute()` 完整处理 `machine` / `project` / `session` 深链（`koto://`），并在目标切换后自动取消工作台最大化，对未同步设备/会话或阻塞状态弹出中文 Toast 提示。
    - 统一处理 `panel`（`flushSync` 立即同步系统面板阻塞态，防止 `Esc` 或快捷键误关浮层）与 `message`（统一经由顶部 `ToastStack` 展示），同时在中文输入法组词期间守卫菜单命令与快捷键。
-2. **新版设计语言首次引导向导（`apps/desktop/src/desktop/onboarding-modal.tsx`）**：
-   - 当 `view.needsSetup` 为真时自动弹出 3 步引导（本机服务与运行方式 → 系统授权与编码工具探测 → 添加项目文件夹与 Hub 多机配对），支持「上一步」「下一步」「跳过」「完成」与「重新探测」，随时可从「设置 → 常规 → 初始设置向导」重新打开。
+2. **1:1 迁移原 macOS 5 步沉浸式初始引导页（`apps/desktop/src/desktop/onboarding-modal.tsx`、`desktop.css`）**：
+   - 完整还原 `apple/Apps/KotoMac/KotoOnboardingView.swift` 的全窗口沉浸式 5 步引导体验（无遮挡 56px 顶部拖动区、径向氛围光、第 2–5 步左下角低透明度吉祥物水印 `onboarding-mascot.png`、底部 4px 发光胶囊进度条）：
+     1. **欢迎页**：居中发光 Koto 图标、`欢迎使用 Koto`、`本机工作台（推荐）` vs `仅连接远程 Hub` 双卡片选择、`开始配置` 与 `暂不配置，直接进入工作台`。
+     2. **环境与权限**：左右非对称编辑舞台，本机后台服务（核心项）、完全磁盘访问（推荐开启）、终端自动化（可选），切回窗口自动刷新状态。
+     3. **钥匙串授权提示**：展示真实 macOS 钥匙串授权弹窗示意图 `onboarding-keychain-prompt.png`，支持「先跳过探测」或「我已了解，开始探测」。
+     4. **本机智能体探测**：逐卡展示 Codex / Claude / Antigravity 状态、模型数、默认模型、无边框重探测图标按钮、原生启用开关及一键复制/终端执行命令条。
+     5. **项目与多机（或远程专属 Hub 配对页）**：项目文件夹卡片（支持添加与列表展示）+ 可折叠的自建 Hub 配对卡片；随时可从「设置 → 常规 → 初始设置向导」重新打开。
    - 跳过或完成提交 `{ kind: "finishSetup" }`，不因跳过而自动注册服务或配对 Hub；重启后不再重复弹出。
 3. **统一新版日常设置面板、本机服务管理与快捷键清单（`apps/desktop/src/desktop/daily-settings-panels.tsx`、`design/settings.tsx`、`design/harness-settings.tsx`）**：
    - **常规**：新增默认网页浏览器选择（`browsers`/`browser`）、运行方式切换（应用托管 / 外部 CLI / 仅远程，带还原/保存方式与外部 CLI 接管服务入口；开发隔离模式明确展示实例与数据目录并禁止回退日常实例）、本机后台服务管理（`inspect` 检查状态、`connect`/`enable`、`disable` 安全排空停服、`reset` 安全重置并保留恢复目录、排空等待期间提供「正在等待服务停止…」+「取消等待」`cancelDrain`、`koto-machine` 命令链接安装/移除/冲突告警）、系统授权（完全磁盘访问权限与终端自动化，窗口聚焦自动刷新 + `重新检查` + `打开系统设置`）、初始设置重开、安装位置展示与软件更新（`检查更新` / `选择更新包…`）。所有写操作严格携带 `data-settings-action` 信任点击手势。

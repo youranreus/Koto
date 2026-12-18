@@ -4494,16 +4494,26 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
 
   await page.goto(`${server.url}/app?desktop=koto`);
 
-  // 1. First-run onboarding opens automatically with 3 steps
+  // 1. First-run 5-step immersive onboarding opens automatically (Welcome -> Permissions -> Keychain -> Harnesses -> Ready)
   const onboarding = page.locator("[data-onboarding-modal='true']");
   await expect(onboarding).toBeVisible();
-  await expect(onboarding).toContainText("第 1 步，共 3 步");
+  await expect(onboarding).toContainText("欢迎使用 Koto");
+  await onboarding.getByRole("button", { name: "开始配置" }).click();
+  await expect(onboarding).toHaveAttribute("data-onboarding-step", "permissions");
+  await expect(onboarding).toContainText("解锁 Koto 的");
   await onboarding.getByRole("button", { name: "下一步" }).click();
-  await expect(onboarding).toContainText("第 2 步，共 3 步");
-  await onboarding.getByRole("button", { name: "重新探测" }).click();
+  await expect(onboarding).toHaveAttribute("data-onboarding-step", "keychain");
+  await expect(onboarding).toContainText("请求钥匙串授权");
+  await onboarding.getByRole("button", { name: "我已了解，开始探测" }).click();
+  await expect(onboarding).toHaveAttribute("data-onboarding-step", "harnesses");
+  await expect(onboarding).toContainText("已为你探测");
+  await onboarding.getByRole("button", { name: "下一步" }).click();
+  await expect(onboarding).toHaveAttribute("data-onboarding-step", "ready");
+  await expect(onboarding).toContainText("添加一个项目");
   await onboarding.getByRole("button", { name: "上一步" }).click();
-  await expect(onboarding).toContainText("第 1 步，共 3 步");
-  await onboarding.getByRole("button", { name: "跳过" }).click();
+  await expect(onboarding).toHaveAttribute("data-onboarding-step", "harnesses");
+  await onboarding.getByRole("button", { name: "下一步" }).click();
+  await onboarding.getByRole("button", { name: "开始使用 Koto" }).click();
   await expect(onboarding).toHaveCount(0);
   expect(localCalls.some((c) => (c as { kind?: string }).kind === "finishSetup")).toBe(true);
 
@@ -4581,7 +4591,8 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await page.locator("#settings-常规").click();
   await dialog.getByRole("button", { name: "重新打开" }).click();
   await expect(onboarding).toBeVisible();
-  await onboarding.getByRole("button", { name: "关闭" }).click();
+  await expect(onboarding).toContainText("欢迎使用 Koto");
+  await onboarding.getByRole("button", { name: "关闭引导" }).click();
   await expect(onboarding).toHaveCount(0);
 
   // 6. Deep link switches session via system event

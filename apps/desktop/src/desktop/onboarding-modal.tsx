@@ -1,18 +1,53 @@
-import { Button, Dialog, Icon } from "@koto/design";
-import type { HarnessId } from "@koto/protocol";
-import { useEffect, useRef, useState } from "react";
-import type { DesktopBridge, Intent, View } from "../access.ts";
+import { Button, Dialog, Icon, Switch } from "@koto/design";
+import type { HarnessConfigPatch, HarnessId } from "@koto/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import appIcon from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-256.png";
+import keychainPromptImg from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/onboarding-keychain-prompt.png";
+import mascotWatermarkImg from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/onboarding-mascot.png";
+import type { DesktopBridge, Intent, Snapshot, View } from "../access.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
+import type { ServiceReport } from "../service-settings.ts";
 import { settingsGesture } from "../settings-access.ts";
 import type { SystemIntent } from "../system-types.ts";
-import {
-  type DailySettingsToast,
-  LocalServiceSection,
-  ModeChoiceSection,
-  SystemPermissionsSection,
-} from "./daily-settings-panels.tsx";
+import type { DailySettingsToast } from "./daily-settings-panels.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 import { HARNESS_TERMINAL_ACTIONS } from "./system-controller.ts";
+
+type OnboardingMode = "local" | "remote";
+type OnboardingStep = "welcome" | "permissions" | "keychain" | "harnesses" | "ready" | "remoteHub";
+
+const LOCAL_STEPS: readonly { readonly id: OnboardingStep; readonly label: string }[] = [
+  { id: "welcome", label: "欢迎" },
+  { id: "permissions", label: "环境与权限" },
+  { id: "keychain", label: "钥匙串提示" },
+  { id: "harnesses", label: "智能体探测" },
+  { id: "ready", label: "项目与多机" },
+];
+
+const REMOTE_STEPS: readonly { readonly id: OnboardingStep; readonly label: string }[] = [
+  { id: "welcome", label: "欢迎" },
+  { id: "remoteHub", label: "连接 Hub" },
+];
+
+const DEFAULT_INSTALL_COMMANDS: Readonly<Record<HarnessId, string>> = {
+  codex: "npm install -g @openai/codex",
+  claude: "npm install -g @anthropic-ai/claude-code",
+  antigravity: "agy --version",
+  acp: "opencode acp",
+};
+
+const DEFAULT_LOGIN_COMMANDS: Readonly<Record<HarnessId, string>> = {
+  codex: "codex login",
+  claude: "claude login",
+  antigravity: "agy login",
+  acp: "opencode acp",
+};
+
+function projectMonogram(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "K";
+  return Array.from(trimmed)[0]?.toUpperCase() ?? "K";
+}
 
 export function OnboardingModal({
   bridge,
@@ -23,6 +58,7 @@ export function OnboardingModal({
   devRuntime,
   onIntent,
   onProbe,
+  onSaveTool,
   onRunTerminalAction,
   onClose,
   onToast,
@@ -35,15 +71,25 @@ export function OnboardingModal({
   devRuntime?: DevRuntimeMeta | undefined;
   onIntent: (intent: Intent) => Promise<boolean>;
   onProbe: () => Promise<boolean>;
+  onSaveTool?: ((patch: HarnessConfigPatch) => Promise<boolean>) | undefined;
   onRunTerminalAction?: ((intent: Extract<SystemIntent, { kind: "terminal" }>) => void) | undefined;
   onClose: () => Promise<void>;
   onToast: (toast: DailySettingsToast) => void;
 }) {
-  const [step, setStep] = useState(0);
-  const [probing, setProbing] = useState(false);
+  const [mode, setMode] = useState<OnboardingMode>(() => (view.remote ? "remote" : "local"));
+  const [step, setStep] = useState<OnboardingStep>("welcome");
   const [closing, setClosing] = useState(false);
+  const [probingAll, setProbingAll] = useState(false);
+  const [probingHarnessId, setProbingHarnessId] = useState<string | null>(null);
+  const [pendingAutoProbe, setPendingAutoProbe] = useState(false);
+  const [showOptionalHub, setShowOptionalHub] = useState(false);
+  const [permissions, setPermissions] = useState<Snapshot | null | undefined>(undefined);
+  const [serviceReport, setServiceReport] = useState<ServiceReport | undefined>(undefined);
+  const [togglingHarnessId, setTogglingHarnessId] = useState<string | null>(null);
+
   const composingRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
+  const permGenRef = useRef(0);
 
   useEffect(() => {
     const start = () => {
@@ -62,6 +108,61 @@ export function OnboardingModal({
     };
   }, []);
 
+  const refreshPermissions = useCallback(() => {
+    const req = ++permGenRef.current;
+    void bridge.readStatus().then(
+      (res) => {
+        if (req === permGenRef.current) setPermissions(res);
+      },
+      () => {
+        if (req === permGenRef.current) setPermissions(null);
+      },
+    );
+  }, [bridge]);
+
+  const inspectService = useCallback(() => {
+    if (devRuntime || !bridge.settings || !view.targetKey) return;
+    void bridge.settings({ kind: "service", action: "inspect", targetKey: view.targetKey }).then(
+      (res) => {
+        if ("service" in res) setServiceReport(res.service);
+      },
+      () => {
+        // Ignore unavailable/unfocused inspect
+      },
+    );
+  }, [bridge, devRuntime, view.targetKey]);
+
+  useEffect(() => {
+    if (step !== "permissions") return;
+    refreshPermissions();
+    inspectService();
+    const onFocus = () => {
+      refreshPermissions();
+      inspectService();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [step, refreshPermissions, inspectService]);
+
+  useEffect(() => {
+    if (step !== "harnesses" || !pendingAutoProbe) return;
+    setPendingAutoProbe(false);
+    if (!view.connected || probingAll) return;
+    setProbingAll(true);
+    void onProbe()
+      .then((ok) => {
+        if (!ok) {
+          onToast({
+            message: "暂时无法完成探测，可在对应智能体卡片上点击重试。",
+            tone: "danger",
+          });
+        }
+      })
+      .finally(() => setProbingAll(false));
+  }, [step, pendingAutoProbe, view.connected, probingAll, onProbe, onToast]);
+
   async function handleDismiss() {
     if (busy || closing || nativePanelOpen || composingRef.current) return;
     setClosing(true);
@@ -72,17 +173,94 @@ export function OnboardingModal({
     }
   }
 
-  const orderedHarnesses = view.harnesses
-    .filter((h) => h.id !== "acp")
-    .sort((a, b) => {
-      const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
-      const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
-      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-    });
+  async function beginFlow() {
+    if (busy || closing) return;
+    if (mode === "remote") {
+      if (!devRuntime && view.mode !== "remote") {
+        await onIntent({ kind: "mode", mode: "remote" });
+      }
+      setStep("remoteHub");
+      return;
+    }
+    if (!devRuntime && view.mode === "remote") {
+      await onIntent({ kind: "mode", mode: "embedded" });
+    }
+    setStep("permissions");
+  }
 
+  function goBack() {
+    if (step === "permissions" || step === "remoteHub") setStep("welcome");
+    else if (step === "keychain") setStep("permissions");
+    else if (step === "harnesses") setStep("keychain");
+    else if (step === "ready") setStep("harnesses");
+  }
+
+  const orderedHarnesses = useMemo(
+    () =>
+      view.harnesses
+        .filter((h) => h.id !== "acp")
+        .sort((a, b) => {
+          const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
+          const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
+          return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+        }),
+    [view.harnesses],
+  );
+
+  const readyEnabledCount = orderedHarnesses.filter(
+    (h) => h.enabled !== false && !h.unavailable && h.models.length > 0,
+  ).length;
+
+  const steps = mode === "remote" ? REMOTE_STEPS : LOCAL_STEPS;
+  const currentStepIndex = Math.max(
+    0,
+    steps.findIndex((s) => s.id === step),
+  );
+  const assistantName = view.assistantName || "助理";
   const targetKey = view.targetKey ?? "";
   const probeGesture = targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined;
   const hubStatus = view.hubStatus ?? "unpaired";
+  const hubConfigured = hubStatus === "connected";
+
+  const serviceStatus = serviceReport?.registration ?? permissions?.service;
+  const diskGranted = permissions?.disk === "granted";
+  const automationGranted = permissions?.automation === "granted";
+
+  function openPrivacyPane(pane: "disk" | "automation") {
+    if (!bridge.system) return;
+    void bridge.system({ kind: "privacy", pane }).then(
+      (res) => {
+        if (res.message) onToast({ message: res.message, tone: "danger" });
+      },
+      () => {
+        onToast({ message: "无法打开系统设置，请手动前往系统设置检查权限", tone: "danger" });
+      },
+    );
+  }
+
+  async function copyCommand(command: string) {
+    try {
+      await navigator.clipboard?.writeText(command);
+      onToast({ message: "已复制命令到剪贴板" });
+    } catch {
+      onToast({ message: "复制失败，请手动复制该命令", tone: "danger" });
+    }
+  }
+
+  const localServiceTitle =
+    serviceStatus === "requiresApproval"
+      ? "本机后台服务（需系统批准）"
+      : serviceReport?.message?.includes("应用程序")
+        ? "将 Koto 移入「应用程序」"
+        : "本机后台服务";
+
+  const localServiceDescription = devRuntime
+    ? `当前为隔离开发实例（${devRuntime.instance}），与日常后台服务和数据完全隔离。`
+    : view.connected
+      ? `退出窗口后仍在后台保持在线，不中断活跃会话、iOS 端与${assistantName}连接。`
+      : serviceStatus === "requiresApproval"
+        ? "请在「系统设置 → 通用 → 登录项与扩展」中允许 Koto 在后台运行。"
+        : serviceReport?.message || "本地优先启动本机后台服务，无需先部署 Hub 即可直接开始使用。";
 
   return (
     <Dialog.Root
@@ -92,8 +270,9 @@ export function OnboardingModal({
       }}
     >
       <Dialog.Content
-        className="sheet onboardingSheet"
+        className="onboardingFullscreen"
         data-onboarding-modal="true"
+        data-onboarding-step={step}
         dismissOnOutside={false}
         onOpenAutoFocus={() => {
           openerRef.current =
@@ -117,127 +296,483 @@ export function OnboardingModal({
           }
         }}
       >
-        <header className="onboardingHeader">
-          <div className="onboardingHeaderTitle">
-            <Dialog.Title>初始设置</Dialog.Title>
-            <Dialog.Description className="onboardingSubtitle dailyNumeric">
-              第 {step + 1} 步，共 3 步 · 随时可在「设置 → 常规」中重新打开
-            </Dialog.Description>
+        <Dialog.Title className="onboardingSrOnly">初始设置</Dialog.Title>
+        <Dialog.Description className="onboardingSrOnly">
+          Koto 初始引导向导，完成运行方式、系统授权、智能体探测与项目添加。
+        </Dialog.Description>
+
+        {/* Ambient radial glow & bottom-left peeking mascot watermark */}
+        <div
+          className={`onboardingAmbientGlow${step === "welcome" ? " isHero" : " isStage"}`}
+          aria-hidden="true"
+        />
+        {step !== "welcome" && (
+          <div className="onboardingMascotWatermark" aria-hidden="true">
+            <img src={mascotWatermarkImg} alt="" />
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy || closing}
-            onClick={() => void handleDismiss()}
-          >
-            {firstRun ? "跳过" : "关闭"}
-          </Button>
-        </header>
+        )}
 
-        <div className="onboardingStepper" aria-hidden="true">
-          {["本机服务", "系统与工具", "项目与多机"].map((label, idx) => (
-            <div
-              key={label}
-              className={`onboardingStepPill${idx === step ? " isCurrent" : idx < step ? " isDone" : ""}`}
-            >
-              <span className="onboardingStepIndex">{idx + 1}</span>
-              <span>{label}</span>
-            </div>
-          ))}
-        </div>
+        {/* Unobstructed 56px top drag region for native macOS traffic lights */}
+        <div className="onboardingDragRegion" aria-hidden="true" />
 
-        <div className="onboardingBody koto-scroll-area">
-          {step === 0 && (
-            <div className="onboardingStepContent">
-              <ModeChoiceSection
-                view={view}
-                busy={busy}
-                devRuntime={devRuntime}
-                staged={false}
-                onIntent={onIntent}
-              />
-              {!view.remote && (
-                <LocalServiceSection
-                  key={`setup-service-${view.targetKey ?? "none"}`}
-                  bridge={bridge}
-                  view={view}
-                  busy={busy}
-                  devRuntime={devRuntime}
-                  setup
-                  onIntent={onIntent}
-                  onToast={onToast}
+        {/* Main stage */}
+        <div className="onboardingStageWrap">
+          {step === "welcome" && (
+            <div className="onboardingHeroStage">
+              <div className="onboardingHeroIconWrap">
+                <div className="onboardingHeroAura" aria-hidden="true" />
+                <img
+                  className="onboardingHeroIcon"
+                  src={appIcon}
+                  width="92"
+                  height="92"
+                  alt="Koto"
                 />
-              )}
+              </div>
+
+              <h1 className="onboardingHeroTitle">欢迎使用 Koto</h1>
+              <p className="onboardingHeroLead">
+                连接你的编码智能体与多台设备，
+                <br />
+                在一个安静、克制的原生工作台里推进每一次开发任务。
+              </p>
+
+              <div className="onboardingModeGrid">
+                {(
+                  [
+                    {
+                      id: "local" as const,
+                      icon: "desktop" as const,
+                      title: "本机工作台",
+                      badge: "推荐",
+                      description:
+                        "启用本机后台服务，无需先部署 Hub 即可直接使用本机已安装的智能体与项目。",
+                    },
+                    {
+                      id: "remote" as const,
+                      icon: "network" as const,
+                      title: "仅连接远程 Hub",
+                      badge: undefined,
+                      description:
+                        "不启用本机后台服务，作为客户端连接你已部署的自建 Hub 及多台设备。",
+                    },
+                  ] as const
+                ).map((item) => {
+                  const selected = mode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={Boolean(devRuntime && item.id === "remote")}
+                      className={`onboardingModeCard${selected ? " isSelected" : ""}`}
+                      onClick={() => setMode(item.id)}
+                    >
+                      <div className="onboardingModeCardTop">
+                        <span className={`onboardingModeIconBox${selected ? " isSelected" : ""}`}>
+                          <Icon name={item.icon} size="lg" />
+                        </span>
+                        <span className={`onboardingRadioDot${selected ? " isSelected" : ""}`}>
+                          {selected && <Icon name="check" size="xs" />}
+                        </span>
+                      </div>
+                      <div className="onboardingModeCardCopy">
+                        <div className="onboardingModeCardHeading">
+                          <strong>{item.title}</strong>
+                          {item.badge && <span className="onboardingBadge">{item.badge}</span>}
+                        </div>
+                        <p>{item.description}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="onboardingHeroActions">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  className="onboardingPrimaryPill"
+                  disabled={busy || closing}
+                  onClick={() => void beginFlow()}
+                >
+                  <span>开始配置</span>
+                  <Icon name="chevron-right" size="sm" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy || closing}
+                  onClick={() => void handleDismiss()}
+                >
+                  {firstRun ? "暂不配置，直接进入工作台" : "关闭引导"}
+                </Button>
+              </div>
             </div>
           )}
 
-          {step === 1 && (
-            <div className="onboardingStepContent">
-              {!view.remote && (
-                <SystemPermissionsSection bridge={bridge} compact onToast={onToast} />
-              )}
-              <div>
-                <div className="dailySettingsSectionHead">
-                  <h4>编码工具</h4>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    data-settings-action={probeGesture}
-                    disabled={busy || probing || !view.connected || !targetKey}
-                    onClick={async () => {
-                      setProbing(true);
-                      try {
-                        const ok = await onProbe();
-                        onToast(
-                          ok
-                            ? { message: "已重新检查编码工具状态" }
-                            : {
-                                message: "暂时无法检查编码工具状态，请确认已安装并登录后重试。",
-                                tone: "danger",
-                              },
-                        );
-                      } finally {
-                        setProbing(false);
-                      }
-                    }}
-                  >
-                    重新探测
-                  </Button>
+          {step === "permissions" && (
+            <div className="onboardingSplitStage">
+              <div className="onboardingNarrative">
+                <h2>
+                  解锁 Koto 的
+                  <br />
+                  完整能力
+                </h2>
+                <p className="onboardingLead">
+                  完成以下基础授权，让本机后台服务与编码智能体在你的 Mac 上顺畅运行。
+                </p>
+                <div className="onboardingTrustList">
+                  <div className="onboardingTrustBullet">
+                    <Icon name="rotate-cw" size="sm" />
+                    <span>在「系统设置」完成授权并切回 Koto，状态将自动刷新生效。</span>
+                  </div>
+                  <div className="onboardingTrustBullet">
+                    <Icon name="info" size="sm" />
+                    <span>除核心后台服务外，其余权限均可先跳过，随时在设置中补齐。</span>
+                  </div>
                 </div>
-                <div className="formGroup">
+              </div>
+
+              <div className="onboardingInteractive">
+                <div className="onboardingPermList">
+                  {/* Row 1: Local Machine */}
+                  <div className="onboardingPermRow">
+                    <span className={`onboardingPermIconBox${view.connected ? " isGranted" : ""}`}>
+                      <Icon name="desktop" size="lg" />
+                    </span>
+                    <div className="onboardingPermCopy">
+                      <strong>{localServiceTitle}</strong>
+                      <p>{localServiceDescription}</p>
+                    </div>
+                    <div className="onboardingPermActionCol">
+                      {view.connected ? (
+                        <span className="onboardingStatusPill isGranted">
+                          <Icon name="check" size="xs" />
+                          <span>已就绪</span>
+                        </span>
+                      ) : devRuntime ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busy}
+                          onClick={() => void onIntent({ kind: "connect" })}
+                        >
+                          连接服务
+                        </Button>
+                      ) : view.mode === "cli" ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busy}
+                          onClick={() => void onIntent({ kind: "connect" })}
+                        >
+                          连接本机
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busy}
+                          onClick={() =>
+                            void onIntent({ kind: "enable" }).then(() => inspectService())
+                          }
+                        >
+                          启用服务
+                        </Button>
+                      )}
+                      <small>核心项</small>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Full Disk Access */}
+                  <div className="onboardingPermRow">
+                    <span className={`onboardingPermIconBox${diskGranted ? " isGranted" : ""}`}>
+                      <Icon name="folder-search" size="lg" />
+                    </span>
+                    <div className="onboardingPermCopy">
+                      <strong>完全磁盘访问</strong>
+                      <p>
+                        允许智能体顺畅读写「桌面」「文稿」「下载」等受保护目录中的代码项目，避免中途反复弹窗。
+                      </p>
+                    </div>
+                    <div className="onboardingPermActionCol">
+                      {diskGranted ? (
+                        <span className="onboardingStatusPill isGranted">
+                          <Icon name="check" size="xs" />
+                          <span>已授权</span>
+                        </span>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={!bridge.system}
+                          onClick={() => openPrivacyPane("disk")}
+                        >
+                          前往授权
+                        </Button>
+                      )}
+                      <small>推荐开启</small>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Terminal Automation */}
+                  <div className="onboardingPermRow">
+                    <span
+                      className={`onboardingPermIconBox${automationGranted ? " isGranted" : ""}`}
+                    >
+                      <Icon name="terminal" size="lg" />
+                    </span>
+                    <div className="onboardingPermCopy">
+                      <strong>终端自动化</strong>
+                      <p>
+                        允许一键在
+                        macOS「终端」中执行智能体的安装与登录命令，跳过时会自动回退为复制命令。
+                      </p>
+                    </div>
+                    <div className="onboardingPermActionCol">
+                      {automationGranted ? (
+                        <span className="onboardingStatusPill isGranted">
+                          <Icon name="check" size="xs" />
+                          <span>已授权</span>
+                        </span>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!bridge.system}
+                          onClick={() => openPrivacyPane("automation")}
+                        >
+                          允许控制
+                        </Button>
+                      )}
+                      <small>可选</small>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {step === "keychain" && (
+            <div className="onboardingSplitStage">
+              <div className="onboardingNarrative">
+                <h2>
+                  接下来，系统会
+                  <br />
+                  请求钥匙串授权
+                </h2>
+                <p className="onboardingLead">
+                  下一步开始探测本机编码智能体时，macOS
+                  会弹出系统钥匙串确认窗口，用于读取你已登录的智能体授权。
+                </p>
+                <div className="onboardingTrustList">
+                  <div className="onboardingTrustBullet">
+                    <Icon name="shield-lock" size="sm" />
+                    <span>
+                      <strong>推荐点击「始终允许」</strong>
+                      ——输入一次登录密码后，后续启动与会话运行都不会再反复弹窗打扰。
+                    </span>
+                  </div>
+                  <div className="onboardingTrustBullet">
+                    <Icon name="check" size="sm" />
+                    <span>
+                      所有凭证均保留在你的 Mac 本机钥匙串中，Koto
+                      不会读取明文密钥或上传至任何第三方。
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="onboardingInteractive onboardingKeychainVisual">
+                <img
+                  className="onboardingKeychainImage"
+                  src={keychainPromptImg}
+                  alt="macOS 钥匙串授权确认弹窗示意图，推荐点击始终允许"
+                />
+                <p className="onboardingKeychainCaption">
+                  若不小心点了「拒绝」或关闭了弹窗，下一步仍可在对应智能体卡片上随时重试。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {step === "harnesses" && (
+            <div className="onboardingSplitStage">
+              <div className="onboardingNarrative">
+                <h2>
+                  已为你探测
+                  <br />
+                  本机智能体
+                </h2>
+                <p className="onboardingLead">
+                  已自动启用检测就绪的编码智能体。未登录或钥匙串被取消的项目，可随时一键在终端完成登录或重试。
+                </p>
+              </div>
+
+              <div className="onboardingInteractive">
+                <div className="onboardingCardStack koto-scroll-area">
+                  {!view.connected && (
+                    <div className="onboardingConnectingBanner">
+                      <Icon name="rotate-cw" size="sm" />
+                      <span>正在等待本机后台服务就绪并扫描智能体…</span>
+                    </div>
+                  )}
+
                   {orderedHarnesses.length === 0 ? (
-                    <div className="settingsEmptyRow">
-                      {view.connected
-                        ? "未检测到编码工具，可点击上方「重新探测」"
-                        : "连接本机后台服务后将自动检测可用编码工具"}
+                    <div className="onboardingEmptyCard">
+                      <strong>尚未检测到编码智能体</strong>
+                      <p>连接本机后台服务后，可点击下方按钮重新探测本机已安装的智能体。</p>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        data-settings-action={probeGesture}
+                        disabled={!view.connected || probingAll || !targetKey}
+                        onClick={() => {
+                          setProbingAll(true);
+                          void onProbe().finally(() => setProbingAll(false));
+                        }}
+                      >
+                        重新探测
+                      </Button>
                     </div>
                   ) : (
-                    orderedHarnesses.map((h) => {
-                      const harnessId = h.id as HarnessId;
-                      const actions = HARNESS_TERMINAL_ACTIONS[harnessId] ?? [];
+                    orderedHarnesses.map((entry) => {
+                      const harnessId = entry.id as HarnessId;
+                      const isProbing = probingAll || probingHarnessId === entry.id;
+                      const isReady = !entry.unavailable && entry.status === "ready";
+                      const isAttention =
+                        entry.status === "not_authenticated" || entry.status === "error";
+                      const enabled = entry.enabled !== false;
+                      const toolGesture = targetKey
+                        ? settingsGesture({
+                            kind: "tool",
+                            targetKey,
+                            patch: { harnessId, enabled: !enabled },
+                          })
+                        : undefined;
+                      const helperCommand =
+                        entry.installHint ??
+                        (entry.status === "not_authenticated"
+                          ? DEFAULT_LOGIN_COMMANDS[harnessId]
+                          : DEFAULT_INSTALL_COMMANDS[harnessId]);
+                      const terminalActions = HARNESS_TERMINAL_ACTIONS[harnessId] ?? [];
+                      const preferredAction =
+                        entry.status === "not_authenticated"
+                          ? (terminalActions.find((a) => a.intent.action === "login") ??
+                            terminalActions[0])
+                          : terminalActions[0];
+                      const statusLabel = isProbing
+                        ? "探测中…"
+                        : isReady
+                          ? "已就绪"
+                          : entry.status === "not_authenticated"
+                            ? "未登录"
+                            : (entry.unavailable ?? "未安装");
+                      const subtitle = isReady
+                        ? entry.defaultModel
+                          ? `默认模型：${entry.defaultModel}`
+                          : "已就绪"
+                        : entry.status === "not_authenticated"
+                          ? "未检测到有效登录态（若刚才取消了钥匙串弹窗，可点击右侧重试）"
+                          : (entry.statusMessage ?? "未检测到已安装的命令行工具");
+
                       return (
-                        <div key={h.id} className="row dailySettingsRow">
-                          <span className="dailySettingsRowText">
-                            <strong className="onboardingHarnessTitle">
-                              <HarnessMark tool={toolForHarnessId(h.id)} size={16} decorative />
-                              <span>{h.name}</span>
-                              <small>{h.unavailable ?? "可用"}</small>
-                            </strong>
-                            {h.unavailable && h.installHint && <small>{h.installHint}</small>}
-                          </span>
-                          {onRunTerminalAction && actions.length > 0 && (
-                            <div className="dailySettingsActions">
-                              {actions.map((item) => (
+                        <div
+                          key={entry.id}
+                          className={`onboardingHarnessCard${isAttention ? " isAttention" : ""}`}
+                        >
+                          <div className="onboardingHarnessTop">
+                            <span className="onboardingHarnessIconBox">
+                              <HarnessMark tool={toolForHarnessId(entry.id)} size={20} decorative />
+                            </span>
+                            <div className="onboardingHarnessMeta">
+                              <div className="onboardingHarnessTitleRow">
+                                <strong>{entry.name}</strong>
+                                <span
+                                  className={`onboardingProbePill${isReady ? " isReady" : isAttention ? " isAttention" : ""}`}
+                                >
+                                  {statusLabel}
+                                </span>
+                                {isReady && entry.models.length > 0 && (
+                                  <span className="onboardingModelCount dailyNumeric">
+                                    {entry.models.length} 个模型
+                                  </span>
+                                )}
+                              </div>
+                              <p>{subtitle}</p>
+                            </div>
+                            <div className="onboardingHarnessControls">
+                              <button
+                                type="button"
+                                className="onboardingIconRefreshBtn"
+                                aria-label={`重新探测 ${entry.name}`}
+                                title={`重新探测 ${entry.name}`}
+                                data-settings-action={probeGesture}
+                                disabled={!view.connected || isProbing || !targetKey}
+                                onClick={() => {
+                                  setProbingHarnessId(entry.id);
+                                  void onProbe()
+                                    .then((ok) => {
+                                      onToast(
+                                        ok
+                                          ? { message: `已重新探测 ${entry.name}` }
+                                          : {
+                                              message: "探测失败，请确认本机服务连接后重试",
+                                              tone: "danger",
+                                            },
+                                      );
+                                    })
+                                    .finally(() => setProbingHarnessId(null));
+                                }}
+                              >
+                                <span className={isProbing ? "harnessProbeSpin" : undefined}>
+                                  <Icon name="rotate-cw" size="sm" />
+                                </span>
+                              </button>
+                              {onSaveTool && (
+                                <Switch
+                                  aria-label={`启用 ${entry.name}`}
+                                  data-settings-action={toolGesture}
+                                  checked={enabled}
+                                  disabled={!view.connected || togglingHarnessId === entry.id}
+                                  onCheckedChange={(checked) => {
+                                    setTogglingHarnessId(entry.id);
+                                    void onSaveTool({ harnessId, enabled: checked }).finally(() =>
+                                      setTogglingHarnessId(null),
+                                    );
+                                  }}
+                                />
+                              )}
+                            </div>
+                          </div>
+
+                          {!isReady && helperCommand && (
+                            <div className="onboardingCommandHelper">
+                              <code>{helperCommand}</code>
+                              <div className="onboardingCommandActions">
                                 <Button
-                                  key={item.intent.action}
                                   size="sm"
                                   variant="ghost"
-                                  disabled={busy}
-                                  onClick={() => onRunTerminalAction(item.intent)}
+                                  onClick={() => void copyCommand(helperCommand)}
                                 >
-                                  {item.shortLabel}
+                                  <Icon name="copy" size="xs" />
+                                  复制
                                 </Button>
-                              ))}
+                                {onRunTerminalAction && preferredAction && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={busy}
+                                    onClick={() => onRunTerminalAction(preferredAction.intent)}
+                                  >
+                                    <Icon name="terminal" size="xs" />
+                                    {preferredAction.shortLabel}
+                                  </Button>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -249,121 +784,323 @@ export function OnboardingModal({
             </div>
           )}
 
-          {step === 2 && (
-            <div className="onboardingStepContent">
-              {!view.remote && (
-                <div>
-                  <h4>项目文件夹</h4>
-                  <div className="formGroup">
-                    <div className="row dailySettingsRow">
-                      <span className="dailySettingsRowText">
-                        <strong>
-                          {view.projects.length > 0
-                            ? `已添加 ${view.projects.length} 个项目`
-                            : "尚未添加项目"}
-                        </strong>
-                        <small>添加本地代码仓库或工作目录后即可发起编码会话</small>
-                      </span>
+          {step === "ready" && (
+            <div className="onboardingSplitStage">
+              <div className="onboardingNarrative">
+                <h2>
+                  添加一个项目，
+                  <br />
+                  即刻开始工作
+                </h2>
+                <p className="onboardingLead">
+                  选择你常用的代码仓库文件夹作为首批项目。也可以跳过这一步，随时在工作台左侧栏添加。
+                </p>
+                <div className="onboardingTrustList">
+                  <div className="onboardingTrustBullet">
+                    <Icon name="git-fork" size="sm" />
+                    <span>自动识别 Git 仓库与分支，支持独立 Worktree 与行级变更审阅。</span>
+                  </div>
+                  <div className="onboardingTrustBullet">
+                    <Icon name="settings" size="sm" />
+                    <span>随时可在「设置 → 常规」重新打开本次初始化引导。</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="onboardingInteractive">
+                <div className="onboardingCardStack koto-scroll-area">
+                  {/* Projects card */}
+                  <div className="onboardingSurfaceCard">
+                    <div className="onboardingSurfaceHeader">
+                      <div className="onboardingSurfaceCopy">
+                        <strong>项目文件夹</strong>
+                        <p className="dailyNumeric">
+                          {view.projects.length === 0
+                            ? "选择 1 个或多个代码目录（仅添加路径，不改动本地文件）"
+                            : `已添加 ${view.projects.length} 个本地项目（仅添加路径，不改动文件）`}
+                        </p>
+                      </div>
                       <Button
                         size="sm"
                         variant="primary"
-                        disabled={busy || !view.connected}
+                        disabled={busy || !view.connected || view.remote}
                         onClick={() => void onIntent({ kind: "pick" })}
                       >
                         <Icon name="folder-plus" size="xs" />
-                        添加项目文件夹
+                        添加项目文件夹…
                       </Button>
                     </div>
-                    {view.projects.slice(0, 5).map((p) => (
-                      <div key={p.id} className="row dailySettingsRow">
-                        <span className="dailySettingsRowText">
-                          <strong>{p.name}</strong>
-                          <small className="aboutMono" title={p.path}>
-                            {p.path}
-                          </small>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
 
-              <div>
-                <h4>Hub 与多机（可选）</h4>
-                <div className="formGroup">
-                  <div className="row dailySettingsRow">
-                    <span className="dailySettingsRowText">
-                      <strong>
-                        {hubStatus === "connected"
-                          ? "已连接 Hub"
-                          : hubStatus === "offline"
-                            ? "Hub 已断开"
-                            : "未连接 Hub 时本机工作台仍可独立使用"}
-                      </strong>
-                      <small>
-                        {devRuntime
-                          ? "隔离开发模式未启用 Hub 配对，以保护日常实例"
-                          : "如需跨设备协作，请复制客户端配对链接后点击右侧按钮"}
-                      </small>
-                    </span>
-                    {!devRuntime && (hubStatus === "unpaired" || hubStatus === "reconnect") && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void onIntent({ kind: "pair" })}
-                      >
-                        粘贴配对链接
-                      </Button>
+                    <div className="onboardingSurfaceDivider" />
+
+                    {view.projects.length === 0 ? (
+                      <div className="onboardingProjectsEmpty">
+                        <strong>暂未添加项目</strong>
+                        <p>点击上方「添加项目文件夹…」，或直接进入工作台。</p>
+                      </div>
+                    ) : (
+                      <div className="onboardingProjectList">
+                        {view.projects.map((project) => (
+                          <div key={project.id} className="onboardingProjectRow">
+                            <span className="onboardingProjectMonogram" aria-hidden="true">
+                              {projectMonogram(project.name)}
+                            </span>
+                            <div className="onboardingProjectMeta">
+                              <strong>{project.name}</strong>
+                              <small title={project.path}>{project.path}</small>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
-                    {!devRuntime && hubStatus === "offline" && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void onIntent({ kind: "reconnectHub" })}
-                      >
-                        重连 Hub
-                      </Button>
+                  </div>
+
+                  {/* Optional Hub card */}
+                  <div className="onboardingSurfaceCard">
+                    <div className="onboardingSurfaceHeader">
+                      <div className="onboardingHubHeaderLeft">
+                        <span
+                          className={`onboardingHubIconBox${hubConfigured ? " isGranted" : ""}`}
+                        >
+                          <Icon name="network" size="lg" />
+                        </span>
+                        <div className="onboardingSurfaceCopy">
+                          <strong>
+                            {hubConfigured ? "已连接自建 Hub" : "连接自建 Hub（可选）"}
+                          </strong>
+                          <p>启用跨设备会话同步、iOS 端远程审批与「{assistantName}」功能</p>
+                        </div>
+                      </div>
+
+                      {hubConfigured ? (
+                        <span className="onboardingStatusPill isGranted isCompact">
+                          <Icon name="check" size="xs" />
+                          <span>已配对</span>
+                        </span>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={Boolean(devRuntime)}
+                          onClick={() => setShowOptionalHub((v) => !v)}
+                        >
+                          <span>{showOptionalHub ? "收起" : "配对 Hub"}</span>
+                          <Icon name={showOptionalHub ? "chevron-up" : "chevron-right"} size="xs" />
+                        </Button>
+                      )}
+                    </div>
+
+                    {showOptionalHub && !hubConfigured && (
+                      <>
+                        <div className="onboardingSurfaceDivider" />
+                        <div className="onboardingHubBody">
+                          <p>
+                            {devRuntime
+                              ? "隔离开发模式未启用 Hub 配对，以保护日常实例。"
+                              : "在自建 Hub 复制一次性客户端配对链接后，点击下方按钮即可完成安全配对。"}
+                          </p>
+                          <div className="dailySettingsActions">
+                            {!devRuntime &&
+                              (hubStatus === "unpaired" || hubStatus === "reconnect") && (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  disabled={busy}
+                                  onClick={() => void onIntent({ kind: "pair" })}
+                                >
+                                  粘贴配对链接
+                                </Button>
+                              )}
+                            {!devRuntime && hubStatus === "offline" && (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={busy}
+                                onClick={() => void onIntent({ kind: "reconnectHub" })}
+                              >
+                                重连 Hub
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </>
                     )}
                   </div>
                 </div>
               </div>
             </div>
           )}
+
+          {step === "remoteHub" && (
+            <div className="onboardingSplitStage">
+              <div className="onboardingNarrative">
+                <h2>
+                  连接你的
+                  <br />
+                  自建 Hub
+                </h2>
+                <p className="onboardingLead">
+                  粘贴一次性客户端配对链接，作为客户端访问多台远程设备与「{assistantName}」。
+                </p>
+                <div className="onboardingTrustList">
+                  <div className="onboardingTrustBullet">
+                    <Icon name="lock" size="sm" />
+                    <span>配对凭证独立存入本机钥匙串，随时可在 Hub 侧单独吊销。</span>
+                  </div>
+                  <div className="onboardingTrustBullet">
+                    <Icon name="settings" size="sm" />
+                    <span>日后若需启用本机后台服务，可随时在「设置 → 常规」中一键切换。</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="onboardingInteractive">
+                <div className={`onboardingSurfaceCard${hubConfigured ? " isGrantedCard" : ""}`}>
+                  {hubConfigured ? (
+                    <div className="onboardingRemoteConnected">
+                      <span className="onboardingHubIconBox isGranted">
+                        <Icon name="check" size="lg" />
+                      </span>
+                      <div className="onboardingSurfaceCopy">
+                        <strong>已配对自建 Hub</strong>
+                        <p>点击下方「开始使用 Koto」即可进入远程工作台。</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="onboardingHubBody">
+                      <strong>一次性客户端配对</strong>
+                      <p>
+                        先在自建 Hub 复制一次性客户端配对链接（10
+                        分钟内有效），再点击下方按钮完成验证并配对。
+                      </p>
+                      <div className="dailySettingsActions">
+                        {(hubStatus === "unpaired" || hubStatus === "reconnect") && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={busy}
+                            onClick={() => void onIntent({ kind: "pair" })}
+                          >
+                            {hubStatus === "reconnect" ? "重新配对" : "粘贴配对链接"}
+                          </Button>
+                        )}
+                        {hubStatus === "offline" && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={busy}
+                            onClick={() => void onIntent({ kind: "reconnectHub" })}
+                          >
+                            重连 Hub
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        <footer className="onboardingFooter">
-          <div className="onboardingFooterLeft">
-            {step > 0 && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || closing}
-                onClick={() => setStep(step - 1)}
-              >
-                上一步
+        {/* Bottom 4px glowing pill progress navigation bar */}
+        <footer className="onboardingBottomBar">
+          <div className="onboardingBottomLeft">
+            {step === "welcome" ? (
+              <span className="onboardingBottomMeta">Koto</span>
+            ) : (
+              <Button size="sm" variant="ghost" disabled={busy || closing} onClick={goBack}>
+                <Icon name="chevron-left" size="xs" />
+                <span>上一步</span>
               </Button>
             )}
           </div>
-          <div className="onboardingFooterRight">
-            {step < 2 ? (
+
+          <div className="onboardingProgressPills" aria-hidden="true">
+            {steps.map((s, idx) => {
+              const isActive = idx === currentStepIndex;
+              const isDone = idx < currentStepIndex;
+              return (
+                <span
+                  key={s.id}
+                  title={s.label}
+                  className={`onboardingProgressPill${isActive ? " isActive" : isDone ? " isDone" : ""}`}
+                />
+              );
+            })}
+          </div>
+
+          <div className="onboardingBottomRight">
+            {step === "welcome" && <span className="onboardingBottomMeta">约需 1 分钟</span>}
+
+            {step === "permissions" && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || closing}
+                  onClick={() => setStep("keychain")}
+                >
+                  稍后授权
+                </Button>
+                <Button
+                  size="md"
+                  variant="primary"
+                  disabled={busy || closing}
+                  onClick={() => setStep("keychain")}
+                >
+                  <span>下一步</span>
+                  <Icon name="chevron-right" size="xs" />
+                </Button>
+              </>
+            )}
+
+            {step === "keychain" && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || closing}
+                  onClick={() => setStep("harnesses")}
+                >
+                  先跳过探测
+                </Button>
+                <Button
+                  size="md"
+                  variant="primary"
+                  disabled={busy || closing}
+                  onClick={() => {
+                    setPendingAutoProbe(true);
+                    setStep("harnesses");
+                  }}
+                >
+                  <span>我已了解，开始探测</span>
+                  <Icon name="chevron-right" size="xs" />
+                </Button>
+              </>
+            )}
+
+            {step === "harnesses" && (
               <Button
-                size="sm"
+                size="md"
                 variant="primary"
                 disabled={busy || closing}
-                onClick={() => setStep(step + 1)}
+                onClick={() => setStep("ready")}
               >
-                下一步
+                <span>{readyEnabledCount > 0 ? "下一步" : "暂不配置，继续"}</span>
+                <Icon name="chevron-right" size="xs" />
               </Button>
-            ) : (
+            )}
+
+            {(step === "ready" || step === "remoteHub") && (
               <Button
-                size="sm"
+                size="md"
                 variant="primary"
                 disabled={busy || closing}
                 onClick={() => void handleDismiss()}
               >
-                完成
+                <span>开始使用 Koto</span>
+                <Icon name="chevron-right" size="xs" />
               </Button>
             )}
           </div>
