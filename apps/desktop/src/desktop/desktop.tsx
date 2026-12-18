@@ -2643,7 +2643,6 @@ function ConnectedWindow({
             remote: Boolean(view.remote),
             connected: view.connected,
             editor: view.editor ?? "system",
-            changedFilesCount: view.changedFilesCount,
             openDirectory: async (targetEditor) => {
               if (!bridge.system || !workbenchTarget) {
                 return "当前会话尚未就绪，暂无法打开目录。";

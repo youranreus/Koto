@@ -4472,15 +4472,35 @@ body {
   max-height: min(320px, max(80px, calc(50vh - 120px)));
 }
 
-/* Floating Session Info Popover (T3 Code & KotoMac aligned) */
-[data-koto-layer].sessionInfoPopover {
-  width: 288px;
-  max-width: calc(100vw - 24px);
+/* Floating Session Info Panel (right-anchored to chat edge, persistent when wide, dismissible when narrow) */
+.sessionInfoPanel {
+  position: absolute;
+  top: 60px;
+  right: 16px;
+  z-index: 20;
+  width: 284px;
+  max-width: calc(100% - 32px);
   padding: 6px;
   border-radius: var(--koto-radius-xxl);
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.sessionInfoPanel.is-inline {
+  box-shadow:
+    0 4px 16px var(--koto-elevation-inline-ambient),
+    0 1px 3px var(--koto-elevation-inline-key),
+    0 0 0 1px var(--koto-elevation-ring);
+}
+
+.sessionInfoPanel.is-popover {
+  box-shadow:
+    0 12px 32px var(--koto-elevation-popover-ambient),
+    0 2px 8px var(--koto-elevation-popover-key),
+    0 0 0 1px var(--koto-elevation-ring);
 }
 
 .sessionInfoGroup {
@@ -4496,13 +4516,12 @@ body {
   background: var(--koto-border-quaternary);
 }
 
-.sessionInfoMachineRow,
-.sessionInfoStaticRow {
+.sessionInfoMachineRow {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 0 6px 0 8px;
+  padding: 0 8px;
   border-radius: var(--koto-radius-menu-row);
   color: var(--koto-text-primary);
   font-size: var(--koto-font-size-sm);
@@ -4512,10 +4531,22 @@ body {
 .sessionInfoRowIcon {
   flex: none;
   width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--koto-icon-secondary);
+}
+
+.sessionInfoEditorLogo {
+  display: block;
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+:root[data-theme="dark"] .sessionInfoEditorLogo.isTemplate {
+  filter: invert(1);
 }
 
 .sessionInfoMachineName,
@@ -4526,35 +4557,6 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 450;
-}
-
-.sessionInfoRowMono {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--koto-font-mono);
-  font-size: var(--koto-font-size-xs);
-  color: var(--koto-text-primary);
-}
-
-.sessionInfoRowMeta {
-  flex: none;
-  font-size: var(--koto-font-size-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--koto-text-tertiary);
-  max-width: 112px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sessionInfoRowChevron {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  color: var(--koto-icon-tertiary);
 }
 
 .sessionInfoBadge {
@@ -4570,23 +4572,6 @@ body {
 .sessionInfoBadge.isWarn {
   background: var(--koto-status-attention-tint);
   color: var(--koto-status-attention-text);
-}
-
-.sessionInfoInlineIconBtn {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  color: var(--koto-icon-secondary);
-}
-
-.sessionInfoInlineIconBtn:hover:not(:disabled) {
-  color: var(--koto-icon-primary);
-}
-
-.sessionInfoEditorWrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .sessionInfoEditorSplit {
@@ -4638,20 +4623,21 @@ body {
   color: var(--koto-icon-primary);
 }
 
-.sessionInfoEditorMenu {
+[data-koto-layer].sessionInfoEditorFloatMenu {
+  min-width: 176px;
+  padding: 4px;
+  border-radius: var(--koto-radius-lg);
+}
+
+.sessionInfoEditorMenuList {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 4px;
-  margin: 0 4px 2px;
-  border-radius: var(--koto-radius-lg);
-  background: var(--koto-bg-pane);
-  border: 1px solid var(--koto-border-tertiary);
 }
 
 .sessionInfoEditorOption {
   width: 100%;
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--koto-radius-base);
@@ -4660,9 +4646,16 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: var(--koto-font-size-xs);
+  gap: 10px;
+  font-size: var(--koto-font-size-sm);
   cursor: pointer;
+}
+
+.sessionInfoEditorOptionLead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .sessionInfoEditorOption:hover {
@@ -4673,43 +4666,6 @@ body {
 .sessionInfoEditorOption.isSelected {
   color: var(--koto-text-primary);
   font-weight: 500;
-}
-
-.sessionInfoExtra {
-  padding: 2px 6px;
-}
-
-.sessionInfoQuickActions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px 0;
-}
-
-.sessionInfoQuickBtn {
-  flex: 1 1 auto;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--koto-radius-base);
-  background: transparent;
-  color: var(--koto-text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  font-size: var(--koto-font-size-xs);
-  cursor: pointer;
-}
-
-.sessionInfoQuickBtn:hover {
-  background: var(--koto-fill-hover);
-  color: var(--koto-text-primary);
-}
-
-.sessionInfoQuickBtn.isDanger:hover {
-  background: var(--koto-status-danger-tint);
-  color: var(--koto-status-danger-text);
 }
 
 .sessionInfoMetricsGroup {

@@ -43,7 +43,7 @@ import {
   shouldUseSmoothFollow,
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
-import { SessionInfoPopover } from "./session-info-popover.tsx";
+import { resolveSessionInfoMode, SessionInfoPanel } from "./session-info-popover.tsx";
 import { initial, motions, Settings, scrollbars, type ThemeChoice, themes } from "./settings.tsx";
 import { Choice, Modal } from "./shared.tsx";
 import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
@@ -538,6 +538,8 @@ export function Desktop({
     | "演示控制"
   >("");
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
+  const [chatWidth, setChatWidth] = useState(() => window.innerWidth);
+  const chatRef = useRef<HTMLDivElement>(null);
   const [section, category] = useState("");
   const [width, measure] = useState(window.innerWidth);
   const [left, setLeft] = useState(268);
@@ -1822,6 +1824,17 @@ export function Desktop({
   }, [linkToast]);
 
   useEffect(() => {
+    const el = chatRef.current;
+    if (!el) return;
+    const sync = () => setChatWidth(Math.round(el.getBoundingClientRect().width));
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     void current?.id;
     setSessionInfoOpen(false);
   }, [current?.id]);
@@ -1971,6 +1984,7 @@ export function Desktop({
           </div>
         )}
         <div
+          ref={chatRef}
           className="chat"
           data-new-session={starting || undefined}
           inert={(overlay && opened) || maximized}
@@ -1992,27 +2006,16 @@ export function Desktop({
             )}
             {current && !starting && (
               <div className="actions">
-                <SessionInfoPopover
-                  open={sessionInfoOpen}
-                  onOpenChange={setSessionInfoOpen}
-                  session={current}
-                  live={live}
-                  info={connected?.sessionInfo}
-                  extra={connected?.sessionInfoExtra}
-                  onOpenDiff={() => {
-                    if (live) {
-                      liveWb?.openDiff();
-                    } else {
-                      updateWorkbench((prev) => openDiffTab(prev));
-                    }
-                  }}
-                  onOpenHandoff={
-                    connected?.openHandoff ? () => connected.openHandoff?.(current.id) : undefined
-                  }
-                  onRename={() => openRenameModal(current)}
-                  onDelete={() => openDeleteModal(current)}
-                  onNotify={(msg) => setLinkToast(msg)}
-                />
+                <Button
+                  variant="ghost"
+                  shape="circle"
+                  aria-label="会话信息"
+                  aria-pressed={sessionInfoOpen}
+                  data-session-info-trigger="true"
+                  onClick={() => setSessionInfoOpen((v) => !v)}
+                >
+                  <Icon name="info" />
+                </Button>
                 <Button
                   variant="ghost"
                   shape="circle"
@@ -2036,6 +2039,18 @@ export function Desktop({
               </div>
             )}
           </header>
+
+          {current && !starting && (
+            <SessionInfoPanel
+              open={sessionInfoOpen}
+              mode={resolveSessionInfoMode(chatWidth, opened, prefs.wide ? 1200 : 780)}
+              onClose={() => setSessionInfoOpen(false)}
+              session={current}
+              live={live}
+              info={connected?.sessionInfo}
+              onNotify={(msg) => setLinkToast(msg)}
+            />
+          )}
 
           {connected?.notice}
           {fault !== "正常" && (
