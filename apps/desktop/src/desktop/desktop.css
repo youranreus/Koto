@@ -1315,3 +1315,236 @@
   border-top: 1px solid var(--koto-border-tertiary);
   background: var(--koto-bg-workbench);
 }
+
+/* ── M6 Daily Settings, Project Authorization, Shortcuts & Onboarding ── */
+
+.dailySettingsHeaderRow {
+  padding-right: 36px;
+}
+
+.dailySettingsHeaderRow,
+.dailySettingsSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dailySettingsHeaderRow h3,
+.dailySettingsSectionHead h4 {
+  margin-bottom: 0;
+}
+
+.dailySettingsSectionHead {
+  margin-top: 20px;
+  margin-bottom: 8px;
+}
+
+.dailySettingsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.dailySettingsStack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.dailySettingsRowText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dailySettingsRowText strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--koto-font-size-base);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.dailySettingsRowText small {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.dailySettingsActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dailySettingsNotice.isDanger,
+.dailySettingsInlineAlert {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-status-danger);
+}
+
+.dailyDeviceTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.projectMainDispatchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.shortcutKeycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.shortcutKeycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--koto-radius-sm);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.onboardingSheet {
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(760px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+
+.onboardingHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboardingHeaderTitle {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.onboardingSubtitle {
+  margin: 0;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+
+.onboardingStepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.onboardingStepPill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+}
+
+.onboardingStepPill.isCurrent {
+  border-color: var(--koto-border-primary);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.onboardingStepPill.isDone {
+  color: var(--koto-text-primary);
+}
+
+.onboardingStepIndex {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-hover);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--koto-font-size-xs);
+}
+
+.onboardingBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.onboardingStepContent {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.onboardingStepContent h4 {
+  margin: 0 0 8px;
+  font-size: var(--koto-font-size-xs);
+  font-weight: 500;
+  color: var(--koto-text-secondary);
+}
+
+.onboardingHarnessTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboardingHarnessTitle small {
+  font-weight: 400;
+  color: var(--koto-text-tertiary);
+}
+
+.onboardingFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--koto-border-tertiary);
+}
+
+.onboardingFooterLeft,
+.onboardingFooterRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

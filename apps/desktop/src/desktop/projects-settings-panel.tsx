@@ -1,10 +1,18 @@
 import type { ProjectSettingsData } from "@koto/client-core";
-import { Button, Icon, Input } from "@koto/design";
-import { minRuntimeMode, PROTOCOL_VERSION, RUNTIME_MODES, type RuntimeMode } from "@koto/protocol";
+import { Button, Icon, Input, Switch } from "@koto/design";
+import {
+  type AuthorizationLevel,
+  minAuthorizationLevel,
+  minRuntimeMode,
+  PROTOCOL_VERSION,
+  RUNTIME_MODES,
+  type RuntimeMode,
+} from "@koto/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import type { DesktopBridge, ProjectSettingsRequest, View } from "../access.ts";
 import { runtimeNames } from "../session-actions.ts";
+import { AUTHORIZATION_LEVELS, authorizationLabels } from "./daily-settings-panels.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
 export interface SettingsToastPayload {
@@ -22,10 +30,300 @@ interface ProjectRowView {
   readonly detail?: ProjectSettingsData["projects"][number] | undefined;
 }
 
+function ProjectAuthorizationCard({
+  row,
+  detail,
+  machineDetail,
+  targetKey,
+  assistantName,
+  busy,
+  saving,
+  onSendAction,
+}: {
+  row: ProjectRowView;
+  detail: ProjectSettingsData["projects"][number];
+  machineDetail: ProjectSettingsData["machine"];
+  targetKey: string;
+  assistantName: string;
+  busy: boolean;
+  saving: boolean;
+  onSendAction: (
+    projectId: string,
+    action: ProjectSettingsRequest,
+    successMessage: string,
+  ) => Promise<void>;
+}) {
+  const authCap = minAuthorizationLevel(
+    machineDetail.localCeiling,
+    machineDetail.effectiveAuthorizationLevel ?? "context-only",
+  );
+  const maxCap = machineDetail.maxRuntimeMode;
+  const mindCap = minRuntimeMode(
+    machineDetail.mindMaxRuntimeMode,
+    machineDetail.maxRuntimeMode,
+    machineDetail.effectiveMindMaxRuntimeMode ?? "approval-required",
+  );
+
+  const initialAuth = minAuthorizationLevel(authCap, detail.authorizationLevel ?? authCap);
+  const initialMax = minRuntimeMode(maxCap, detail.maxRuntimeMode ?? maxCap);
+  const initialMind = minRuntimeMode(mindCap, initialMax, detail.mindMaxRuntimeMode ?? mindCap);
+  const initialSetup = detail.worktreeSetupCommand ?? "";
+  const initialMainDispatch = Boolean(detail.allowMainWorkspaceDispatch);
+
+  const [auth, setAuth] = useState<AuthorizationLevel>(initialAuth);
+  const [maxMode, setMaxMode] = useState<RuntimeMode>(initialMax);
+  const [mindMode, setMindMode] = useState<RuntimeMode>(initialMind);
+  const [setupDraft, setSetupDraft] = useState<string>(initialSetup);
+  const [mainDispatch, setMainDispatch] = useState<boolean>(initialMainDispatch);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  useEffect(() => {
+    setAuth(initialAuth);
+    setMaxMode(initialMax);
+    setMindMode(initialMind);
+    setSetupDraft(initialSetup);
+    setMainDispatch(initialMainDispatch);
+  }, [initialAuth, initialMax, initialMind, initialSetup, initialMainDispatch]);
+
+  const baseAction = {
+    machineId: machineDetail.machineId,
+    epochId: machineDetail.epochId,
+    projectId: detail.projectId,
+    updatedAt: detail.updatedAt,
+    rootPath: detail.rootPath,
+    targetKey,
+  };
+
+  const policyDirty = auth !== initialAuth || maxMode !== initialMax || mindMode !== initialMind;
+  const editDirty = setupDraft !== initialSetup || mainDispatch !== initialMainDispatch;
+
+  const policyAction: ProjectSettingsRequest = {
+    ...baseAction,
+    kind: "policy",
+    authorizationLevel: auth,
+    maxRuntimeMode: maxMode,
+    mindMaxRuntimeMode: minRuntimeMode(mindMode, maxMode),
+  };
+
+  const editAction: ProjectSettingsRequest = {
+    ...baseAction,
+    kind: "edit",
+    worktreeSetupCommand: setupDraft,
+    allowMainWorkspaceDispatch: mainDispatch,
+  };
+
+  const removeAction: ProjectSettingsRequest = {
+    ...baseAction,
+    kind: "remove",
+  };
+
+  const disabled = busy || saving;
+
+  return (
+    <div className="projectSettingsDetail">
+      <div className="projectDetailCol">
+        <span className="projectDetailLabel">
+          项目权限上限
+          <small>不得超过当前设备上限（{runtimeNames[maxCap]}）</small>
+        </span>
+        <div className="settingsPillGroup" data-project-policy-picker={row.id}>
+          {RUNTIME_MODES.map((mode) => {
+            const permitted = minRuntimeMode(mode, maxCap) === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                className={`settingsPillBtn ${mode === maxMode ? "active" : ""}`}
+                aria-pressed={mode === maxMode}
+                disabled={disabled || !permitted}
+                onClick={() => {
+                  if (!permitted) return;
+                  setMaxMode(mode);
+                  setMindMode((prev) => minRuntimeMode(prev, mode));
+                }}
+              >
+                {runtimeNames[mode]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="projectDetailCol">
+        <span className="projectDetailLabel">
+          {assistantName}跨设备授权
+          <small>受本机与设备上限约束（最高「{authorizationLabels[authCap]}」）</small>
+        </span>
+        <div className="settingsPillGroup">
+          {AUTHORIZATION_LEVELS.map((level) => {
+            const permitted = minAuthorizationLevel(level, authCap) === level;
+            return (
+              <button
+                key={level}
+                type="button"
+                className={`settingsPillBtn ${level === auth ? "active" : ""}`}
+                aria-pressed={level === auth}
+                disabled={disabled || !permitted}
+                onClick={() => permitted && setAuth(level)}
+              >
+                {authorizationLabels[level]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="projectDetailCol">
+        <span className="projectDetailLabel">
+          {assistantName}执行权限
+          <small>最高可选「{runtimeNames[minRuntimeMode(mindCap, maxMode)]}」</small>
+        </span>
+        <div className="settingsPillGroup">
+          {RUNTIME_MODES.map((mode) => {
+            const permitted = minRuntimeMode(mode, mindCap, maxMode) === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                className={`settingsPillBtn ${mode === mindMode ? "active" : ""}`}
+                aria-pressed={mode === mindMode}
+                disabled={disabled || !permitted}
+                onClick={() => permitted && setMindMode(mode)}
+              >
+                {runtimeNames[mode]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {policyDirty && (
+        <div className="dailySettingsActions">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => {
+              setAuth(initialAuth);
+              setMaxMode(initialMax);
+              setMindMode(initialMind);
+            }}
+          >
+            取消
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={disabled}
+            data-projects-action={JSON.stringify(policyAction)}
+            onClick={() => void onSendAction(row.id, policyAction, `已保存「${row.name}」项目授权`)}
+          >
+            保存授权
+          </Button>
+        </div>
+      )}
+
+      <div className="projectDetailCol">
+        <span className="projectDetailLabel">
+          Worktree 初始化脚本
+          <small>新建 Worktree 后自动执行，仅填写你信任的命令</small>
+        </span>
+        <div className="projectSetupRow">
+          <Input
+            aria-label={`${row.name} Worktree 初始化脚本`}
+            placeholder="例如：pnpm install"
+            value={setupDraft}
+            disabled={disabled}
+            onChange={(e) => setSetupDraft(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <label className="projectMainDispatchRow" htmlFor={`main-dispatch-${row.id}`}>
+        <span className="projectDetailLabel">
+          允许{assistantName}在主目录派发任务
+          <small>关闭时，{assistantName}仅在独立 Worktree 中创建或推进任务</small>
+        </span>
+        <Switch
+          id={`main-dispatch-${row.id}`}
+          aria-label={`允许${assistantName}在主目录派发任务`}
+          checked={mainDispatch}
+          disabled={disabled}
+          onCheckedChange={setMainDispatch}
+        />
+      </label>
+
+      {editDirty && (
+        <div className="dailySettingsActions">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => {
+              setSetupDraft(initialSetup);
+              setMainDispatch(initialMainDispatch);
+            }}
+          >
+            取消
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={disabled}
+            data-projects-action={JSON.stringify(editAction)}
+            onClick={() => void onSendAction(row.id, editAction, `已保存「${row.name}」项目设置`)}
+          >
+            保存项目
+          </Button>
+        </div>
+      )}
+
+      <div className="projectDetailFooter">
+        <small>仅从项目列表移除，不会删除本地目录与代码文件</small>
+        {confirmRemove ? (
+          <div className="projectRemoveConfirm">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => setConfirmRemove(false)}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={disabled}
+              data-projects-action={JSON.stringify(removeAction)}
+              onClick={() =>
+                void onSendAction(row.id, removeAction, `已从列表移除项目「${row.name}」`).then(
+                  () => setConfirmRemove(false),
+                )
+              }
+            >
+              确认移除
+            </Button>
+          </div>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => setConfirmRemove(true)}
+          >
+            移除项目
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ProjectsSettingsPanel({
   bridge,
   view,
   busy,
+  onAddProject,
   onStartSession,
   onRequestRemoveWorktree,
   onToast,
@@ -33,25 +331,35 @@ export function ProjectsSettingsPanel({
   bridge: DesktopBridge;
   view: View;
   busy: boolean;
+  onAddProject?: (() => Promise<void> | void) | undefined;
   onStartSession: (machineId: string, projectId: string, projectPath: string) => void;
   onRequestRemoveWorktree: (wt: { id: string; branch: string; path: string }) => void;
   onToast: (toast: SettingsToastPayload) => void;
 }) {
+  const machines = view.machines ?? [];
+  const [selectedMachineId, setSelectedMachineId] = useState<string | undefined>(view.machineId);
+  const activeMachineId =
+    machines.find((m) => m.machineId === selectedMachineId)?.machineId ??
+    view.machineId ??
+    machines[0]?.machineId;
+  const activeMachine = machines.find((m) => m.machineId === activeMachineId);
+
   const [settingsData, setSettingsData] = useState<ProjectSettingsData | undefined>(undefined);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  const [setupDrafts, setSetupDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   const targetKey = view.targetKey;
-  const activeMachineId = view.machineId;
   const loadProjects = useCallback(async () => {
     if (!bridge.projects || !targetKey || !activeMachineId || !view.connected) return;
+    setLoading(true);
     try {
       const data = await bridge.projects({ kind: "read", targetKey, machineId: activeMachineId });
       if (data) setSettingsData(data);
     } catch {
       // Fall back gracefully to view.directory/view.projects when bridge.projects is unavailable.
+    } finally {
+      setLoading(false);
     }
   }, [bridge, targetKey, activeMachineId, view.connected]);
 
@@ -63,9 +371,24 @@ export function ProjectsSettingsPanel({
     const detailById = new Map(
       (settingsData?.projects ?? []).map((item) => [item.projectId, item]),
     );
+    if (settingsData && activeMachineId && settingsData.machine.machineId === activeMachineId) {
+      return settingsData.projects.map((p) => ({
+        id: p.projectId,
+        name: p.name,
+        path: p.rootPath,
+        machineId: settingsData.machine.machineId,
+        machineName: activeMachine?.local ? "本机" : (activeMachine?.name ?? "设备"),
+        online: activeMachine ? activeMachine.connected : view.connected,
+        detail: p,
+      }));
+    }
     const locations = view.directory?.locations ?? [];
     if (locations.length > 0) {
-      return locations.flatMap((loc) =>
+      const filtered = activeMachineId
+        ? locations.filter((loc) => loc.machineId === activeMachineId)
+        : locations;
+      const source = filtered.length > 0 ? filtered : locations;
+      return source.flatMap((loc) =>
         loc.projects.map((p) => ({
           id: p.id,
           name: p.name,
@@ -86,16 +409,20 @@ export function ProjectsSettingsPanel({
       online: view.connected,
       detail: detailById.get(p.id),
     }));
-  }, [settingsData, view.directory?.locations, view.projects, view.machineId, view.connected]);
+  }, [
+    settingsData,
+    activeMachineId,
+    activeMachine,
+    view.directory?.locations,
+    view.projects,
+    view.machineId,
+    view.connected,
+  ]);
 
-  const machineCount = new Set(rows.map((r) => r.machineId)).size;
+  const machineCount =
+    machines.length > 1 ? machines.length : new Set(rows.map((r) => r.machineId)).size;
   const machineDetail = settingsData?.machine;
-  const machineCeiling: RuntimeMode =
-    machineDetail?.maxRuntimeMode ?? view.maxRuntimeMode ?? "full-access";
-  const allowedModes = useMemo(() => {
-    const maxIdx = RUNTIME_MODES.indexOf(machineCeiling);
-    return maxIdx >= 0 ? RUNTIME_MODES.slice(0, maxIdx + 1) : [...RUNTIME_MODES];
-  }, [machineCeiling]);
+  const assistantName = view.assistantName || "助理";
 
   const sendProjectAction = async (
     projectId: string,
@@ -106,13 +433,15 @@ export function ProjectsSettingsPanel({
     setSavingId(projectId);
     try {
       const next = await bridge.projects(action);
-      if (next) setSettingsData(next);
-      else await loadProjects();
-      setConfirmRemoveId(null);
+      if (!next) throw Error("保存项目设置失败，请重试");
+      setSettingsData(next);
       onToast({ message: successMessage });
     } catch (err) {
       onToast({
-        message: err instanceof Error && err.message ? err.message : "保存项目设置失败，请重试",
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : "操作失败，请核对设备连接和授权上限后重试",
         tone: "danger",
       });
     } finally {
@@ -125,50 +454,75 @@ export function ProjectsSettingsPanel({
       ? view.workspaceOptions.worktrees
       : [];
 
+  const canAddLocal = Boolean(
+    onAddProject && !view.remote && view.connected && (!activeMachine || activeMachine.local),
+  );
+
   return (
     <div className="projectsSettings" data-settings-projects="true">
-      <h3>项目</h3>
+      <div className="dailySettingsHeaderRow">
+        <h3>项目</h3>
+        <div className="dailySettingsActions">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || loading || !view.connected}
+            onClick={() => void loadProjects()}
+          >
+            刷新
+          </Button>
+          {canAddLocal && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                void Promise.resolve(onAddProject?.()).then(() => void loadProjects());
+              }}
+            >
+              <Icon name="folder-plus" size="xs" />
+              添加项目文件夹
+            </Button>
+          )}
+        </div>
+      </div>
 
-      <h4>已注册项目（{rows.length}）</h4>
+      {machines.length > 1 && (
+        <div className="dailyDeviceTabs" role="tablist" aria-label="选择设备">
+          {machines.map((item) => (
+            <button
+              key={item.machineId}
+              type="button"
+              role="tab"
+              aria-selected={item.machineId === activeMachineId}
+              className={`settingsPillBtn${item.machineId === activeMachineId ? " active" : ""}`}
+              onClick={() => {
+                setSelectedMachineId(item.machineId);
+                setExpandedId(null);
+              }}
+            >
+              {item.local ? "本机" : item.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <h4>已添加项目（{rows.length}）</h4>
       <div className="formGroup" data-setting-id="projects-list">
         {rows.length === 0 ? (
           <div className="settingsEmptyRow">
-            <span>还没有项目文件夹，请在左侧边栏底部点击「添加项目文件夹」添加本地目录</span>
+            <span>
+              {activeMachine && !activeMachine.local
+                ? "该设备上还没有项目"
+                : "还没有项目，点击「添加项目文件夹」开始"}
+            </span>
           </div>
         ) : (
           rows.map((row) => {
-            const isExpanded = expandedId === `${row.machineId}:${row.id}`;
             const rowKey = `${row.machineId}:${row.id}`;
+            const isExpanded = expandedId === rowKey;
             const detail = row.detail;
             const canManage = Boolean(bridge.projects && detail && machineDetail && targetKey);
-            const currentSetup = setupDrafts[row.id] ?? detail?.worktreeSetupCommand ?? "";
-            const setupDirty =
-              detail !== undefined && currentSetup !== (detail.worktreeSetupCommand ?? "");
-            const effectiveMode: RuntimeMode = detail?.maxRuntimeMode
-              ? minRuntimeMode(detail.maxRuntimeMode, machineCeiling)
-              : machineCeiling;
-            const baseAction =
-              detail && machineDetail && targetKey
-                ? {
-                    machineId: machineDetail.machineId,
-                    epochId: machineDetail.epochId,
-                    projectId: detail.projectId,
-                    updatedAt: detail.updatedAt,
-                    rootPath: detail.rootPath,
-                    targetKey,
-                  }
-                : null;
-            const editAction: ProjectSettingsRequest | null = baseAction
-              ? {
-                  ...baseAction,
-                  kind: "edit",
-                  worktreeSetupCommand: currentSetup,
-                  allowMainWorkspaceDispatch: detail?.allowMainWorkspaceDispatch ?? false,
-                }
-              : null;
-            const removeAction: ProjectSettingsRequest | null = baseAction
-              ? { ...baseAction, kind: "remove" }
-              : null;
 
             return (
               <div key={rowKey} className="projectSettingsItem" data-project-row={row.id}>
@@ -198,10 +552,7 @@ export function ProjectsSettingsPanel({
                         variant="ghost"
                         aria-expanded={isExpanded}
                         aria-label={`${isExpanded ? "收起" : "管理"}项目 ${row.name}`}
-                        onClick={() => {
-                          setConfirmRemoveId(null);
-                          setExpandedId(isExpanded ? null : rowKey);
-                        }}
+                        onClick={() => setExpandedId(isExpanded ? null : rowKey)}
                       >
                         <Icon name={isExpanded ? "chevron-up" : "chevron-down"} size="xs" />
                       </Button>
@@ -209,126 +560,18 @@ export function ProjectsSettingsPanel({
                   </div>
                 </div>
 
-                {isExpanded && canManage && baseAction && machineDetail && (
-                  <div className="projectSettingsDetail">
-                    <div className="projectDetailCol">
-                      <span className="projectDetailLabel">
-                        项目权限上限
-                        <small>不得超过当前设备上限（{runtimeNames[machineCeiling]}）</small>
-                      </span>
-                      <div className="settingsPillGroup" data-project-policy-picker={row.id}>
-                        {RUNTIME_MODES.map((mode) => {
-                          const permitted = allowedModes.includes(mode);
-                          const policyAction: ProjectSettingsRequest = {
-                            ...baseAction,
-                            kind: "policy",
-                            authorizationLevel:
-                              detail?.authorizationLevel ?? machineDetail.localCeiling,
-                            mindMaxRuntimeMode: minRuntimeMode(
-                              detail?.mindMaxRuntimeMode ?? machineDetail.mindMaxRuntimeMode,
-                              mode,
-                            ),
-                            maxRuntimeMode: mode,
-                          };
-                          return (
-                            <button
-                              key={mode}
-                              type="button"
-                              className={`settingsPillBtn ${mode === effectiveMode ? "active" : ""}`}
-                              aria-pressed={mode === effectiveMode}
-                              disabled={busy || savingId === row.id || !permitted}
-                              data-projects-action={JSON.stringify(policyAction)}
-                              onClick={() => {
-                                if (!permitted || mode === effectiveMode) return;
-                                void sendProjectAction(
-                                  row.id,
-                                  policyAction,
-                                  `已更新「${row.name}」权限上限为${runtimeNames[mode]}`,
-                                );
-                              }}
-                            >
-                              {runtimeNames[mode]}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="projectDetailCol">
-                      <span className="projectDetailLabel">
-                        Worktree 初始化脚本
-                        <small>新建 Worktree 后自动执行，仅填写你信任的命令</small>
-                      </span>
-                      <div className="projectSetupRow">
-                        <Input
-                          aria-label={`${row.name} Worktree 初始化脚本`}
-                          placeholder="例如：pnpm install"
-                          value={currentSetup}
-                          disabled={busy || savingId === row.id}
-                          onChange={(e) =>
-                            setSetupDrafts((prev) => ({ ...prev, [row.id]: e.target.value }))
-                          }
-                        />
-                        {setupDirty && editAction && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            disabled={busy || savingId === row.id}
-                            data-projects-action={JSON.stringify(editAction)}
-                            onClick={() =>
-                              void sendProjectAction(
-                                row.id,
-                                editAction,
-                                `已保存「${row.name}」初始化脚本`,
-                              )
-                            }
-                          >
-                            保存
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="projectDetailFooter">
-                      <small>仅从项目列表移除，不会删除本地目录与代码文件</small>
-                      {removeAction &&
-                        (confirmRemoveId === row.id ? (
-                          <div className="projectRemoveConfirm">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setConfirmRemoveId(null)}
-                            >
-                              取消
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              disabled={busy || savingId === row.id}
-                              data-projects-action={JSON.stringify(removeAction)}
-                              onClick={() =>
-                                void sendProjectAction(
-                                  row.id,
-                                  removeAction,
-                                  `已从列表移除项目「${row.name}」`,
-                                )
-                              }
-                            >
-                              确认移除
-                            </Button>
-                          </div>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy || savingId === row.id}
-                            onClick={() => setConfirmRemoveId(row.id)}
-                          >
-                            移除项目
-                          </Button>
-                        ))}
-                    </div>
-                  </div>
+                {isExpanded && canManage && detail && machineDetail && targetKey && (
+                  <ProjectAuthorizationCard
+                    key={`${detail.projectId}:${detail.updatedAt}`}
+                    row={row}
+                    detail={detail}
+                    machineDetail={machineDetail}
+                    targetKey={targetKey}
+                    assistantName={assistantName}
+                    busy={busy}
+                    saving={savingId === row.id}
+                    onSendAction={sendProjectAction}
+                  />
                 )}
               </div>
             );
@@ -383,10 +626,10 @@ export function AboutSettingsPanel({
   const modeLabel = devRuntime
     ? `隔离开发模式（实例：${devRuntime.instance} · ${devRuntime.harnessMode === "test" ? "测试智能体" : "真实智能体"}）`
     : view.mode === "cli"
-      ? "独立本机后台服务"
-      : view.mode === "embedded"
-        ? "应用内置后台服务"
-        : "本地桌面模式";
+      ? "日常实例 · 外部 CLI 本机后台服务"
+      : view.mode === "remote"
+        ? "日常实例 · 仅远程模式"
+        : "日常实例 · 应用托管本机后台服务";
 
   const copyDiagnostics = () => {
     const lines = [
@@ -396,7 +639,10 @@ export function AboutSettingsPanel({
       `连接状态: ${view.connected ? "已连接" : "未连接"}`,
       `在线设备: ${onlineMachines}/${totalMachines}`,
       `已就绪编码工具: ${readyHarnesses.map((h) => h.name).join(", ") || "无"}`,
-      ...(devRuntime ? [`工作目录: ${devRuntime.workspaceDir}`] : []),
+      ...(view.installationPath ? [`安装位置: ${view.installationPath}`] : []),
+      ...(devRuntime
+        ? [`隔离工作目录: ${devRuntime.workspaceDir}`, `隔离数据目录: ${devRuntime.desktopDataDir}`]
+        : []),
     ];
     void navigator.clipboard?.writeText(lines.join("\n")).then(
       () => onToast({ message: "已复制诊断信息" }),

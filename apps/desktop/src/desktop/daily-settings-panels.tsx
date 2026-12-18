@@ -1,0 +1,1518 @@
+import type { ProjectSettingsData } from "@koto/client-core";
+import { Button, ChoiceGroup, Icon, Popover, Switch } from "@koto/design";
+import {
+  type AuthorizationLevel,
+  minAuthorizationLevel,
+  minRuntimeMode,
+  RUNTIME_MODES,
+  type RuntimeMode,
+} from "@koto/protocol";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  DesktopBridge,
+  Device,
+  HubStatus,
+  Intent,
+  Mode,
+  ProjectSettingsRequest,
+  Snapshot,
+  View,
+} from "../access.ts";
+import type { ServiceAction, ServiceReport } from "../service-settings.ts";
+import { runtimeNames } from "../session-actions.ts";
+import { type Editor, editors, settingsGesture } from "../settings-access.ts";
+import type { SystemResult } from "../system-types.ts";
+import type { DevRuntimeMeta } from "./runtime.ts";
+
+export interface DailySettingsToast {
+  readonly message: string;
+  readonly tone?: "default" | "danger" | undefined;
+}
+
+export const AUTHORIZATION_LEVELS: readonly AuthorizationLevel[] = [
+  "context-only",
+  "read-only",
+  "approve-required",
+  "auto-dispatch",
+];
+
+export const authorizationLabels: Record<AuthorizationLevel, string> = {
+  "context-only": "仅上下文",
+  "read-only": "只读",
+  "approve-required": "需审批",
+  "auto-dispatch": "自动派发",
+};
+
+const MODE_LABELS: Record<Mode, string> = {
+  embedded: "应用托管",
+  cli: "外部 CLI",
+  remote: "仅远程",
+};
+
+const MODE_GUIDANCE: Record<Mode, string> = {
+  embedded: "由 Koto 管理本机后台服务，可同时连接远程设备",
+  cli: "使用已运行的外部 CLI，本机后台服务由你自行管理",
+  remote: "仅连接 Hub，不启停本机后台服务",
+};
+
+const HUB_STATUS_LABELS: Record<HubStatus, string> = {
+  connected: "已连接 Hub",
+  unpaired: "尚未配对 Hub",
+  offline: "Hub 已断开",
+  waiting: "正在确认本机身份",
+  reconnect: "请重新配对 Hub",
+};
+
+const HUB_STATUS_DESC: Record<HubStatus, string> = {
+  unpaired: "在 Hub 复制一次性客户端配对链接后，点击「粘贴配对链接」即可连接多台设备",
+  reconnect: "配对凭据已失效，请复制新的配对链接重新配对，本机项目和草稿会保留",
+  offline: "当前与 Hub 断开连接，本机项目与已保存会话仍可正常查看",
+  connected: "已通过加密通道连接 Hub，可跨设备查看项目与同步会话",
+  waiting: "正在等待确认本机身份，连接本机后即可同步远程设备",
+};
+
+const PERMISSION_LABELS = {
+  granted: "已允许",
+  denied: "未允许",
+  unknown: "未确定",
+} as const;
+
+export function SystemPermissionsSection({
+  bridge,
+  compact = false,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  compact?: boolean;
+  onToast?: ((toast: DailySettingsToast) => void) | undefined;
+}) {
+  const [info, setInfo] = useState<Snapshot | null | undefined>(undefined);
+  const [error, setError] = useState(false);
+  const generation = useRef(0);
+
+  const refresh = useCallback(() => {
+    const req = ++generation.current;
+    setInfo(undefined);
+    setError(false);
+    void bridge.readStatus().then(
+      (result) => {
+        if (req === generation.current) setInfo(result);
+      },
+      () => {
+        if (req === generation.current) setInfo(null);
+      },
+    );
+  }, [bridge]);
+
+  useEffect(() => {
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      generation.current++;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [refresh]);
+
+  return (
+    <div className={compact ? "onboardingSection" : undefined} data-setting-id="general-privacy">
+      <div className="dailySettingsSectionHead">
+        <h4>系统授权</h4>
+        <Button size="sm" variant="secondary" disabled={info === undefined} onClick={refresh}>
+          重新检查
+        </Button>
+      </div>
+      <div className="formGroup">
+        {(["disk", "automation"] as const).map((pane) => {
+          const statusText = info ? PERMISSION_LABELS[info[pane]] : "未确定";
+          const title = pane === "disk" ? "完全磁盘访问权限" : "终端自动化";
+          const detail =
+            pane === "disk"
+              ? "用于读取受保护目录与完整检查项目文件"
+              : "用于在系统终端中协助执行编码工具安装与登录";
+          return (
+            <div key={pane} className="row dailySettingsRow">
+              <span className="dailySettingsRowText">
+                <strong>
+                  {title} · {statusText}
+                </strong>
+                <small>{detail}</small>
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!bridge.system}
+                onClick={() =>
+                  void bridge.system?.({ kind: "privacy", pane }).then(
+                    (res) => {
+                      if (res.message) {
+                        setError(true);
+                        onToast?.({ message: res.message, tone: "danger" });
+                      }
+                    },
+                    () => {
+                      setError(true);
+                      onToast?.({
+                        message: "无法打开系统设置，请手动前往系统设置检查权限",
+                        tone: "danger",
+                      });
+                    },
+                  )
+                }
+              >
+                打开系统设置
+              </Button>
+            </div>
+          );
+        })}
+        {(error || info === null) && (
+          <div className="row dailySettingsNotice isDanger" role="alert">
+            请检查系统设置与访问权限后重试。
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ModeChoiceSection({
+  view,
+  busy,
+  devRuntime,
+  staged = true,
+  onIntent,
+}: {
+  view: View;
+  busy: boolean;
+  devRuntime?: DevRuntimeMeta | undefined;
+  staged?: boolean;
+  onIntent: (intent: Intent) => Promise<boolean>;
+}) {
+  const saved = view.mode ?? "embedded";
+  const baselineKey = `${view.targetKey ?? ""}:${saved}`;
+  const [draftState, setDraftState] = useState<{ key: string; value: Mode } | undefined>(undefined);
+  const mode = draftState?.key === baselineKey ? draftState.value : saved;
+
+  return (
+    <div data-setting-id="general-mode">
+      <h4>运行方式</h4>
+      <div className="formGroup">
+        {devRuntime ? (
+          <div className="row dailySettingsRow">
+            <span className="dailySettingsRowText">
+              <strong>隔离开发实例（{devRuntime.instance}）</strong>
+              <small>
+                当前以独立外部 CLI 联调，配置、会话与日志均保存在开发目录，绝不读写或回退到日常实例
+              </small>
+            </span>
+          </div>
+        ) : (
+          <>
+            <div className="row dailySettingsStack">
+              <ChoiceGroup.Root
+                aria-label="运行方式"
+                value={mode}
+                disabled={busy}
+                onValueChange={(value) => {
+                  if (!Object.hasOwn(MODE_LABELS, value)) return;
+                  const next = value as Mode;
+                  if (staged) setDraftState({ key: baselineKey, value: next });
+                  else void onIntent({ kind: "mode", mode: next });
+                }}
+              >
+                {(Object.entries(MODE_LABELS) as [Mode, string][]).map(([value, label]) => (
+                  <ChoiceGroup.Item key={value} value={value}>
+                    {label}
+                  </ChoiceGroup.Item>
+                ))}
+              </ChoiceGroup.Root>
+              <small>{MODE_GUIDANCE[mode]}</small>
+            </div>
+            {staged && mode !== saved && (
+              <div className="row dailySettingsActions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setDraftState(undefined)}
+                >
+                  还原
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => {
+                    void onIntent({ kind: "mode", mode }).then((ok) => {
+                      if (ok) setDraftState(undefined);
+                    });
+                  }}
+                >
+                  保存方式
+                </Button>
+              </div>
+            )}
+            {mode === saved && mode !== "remote" && view.takeoverAvailable && (
+              <div className="row dailySettingsRow">
+                <span className="dailySettingsRowText">
+                  <strong>接管外部 CLI 服务</strong>
+                  <small>检测到本机正在运行外部 CLI 服务，可安全停止后由 Koto 接管</small>
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => void onIntent({ kind: "takeover" })}
+                >
+                  接管服务
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function LocalServiceSection({
+  bridge,
+  view,
+  busy,
+  devRuntime,
+  setup = false,
+  onIntent,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  view: View;
+  busy: boolean;
+  devRuntime?: DevRuntimeMeta | undefined;
+  setup?: boolean;
+  onIntent: (intent: Intent) => Promise<boolean>;
+  onToast?: ((toast: DailySettingsToast) => void) | undefined;
+}) {
+  const [report, setReport] = useState<ServiceReport | undefined>(undefined);
+  const [pending, setPending] = useState<ServiceAction | undefined>(undefined);
+  const targetKey = view.targetKey ?? "";
+
+  const refresh = useCallback(() => {
+    if (setup || devRuntime || !bridge.settings || !targetKey) return;
+    setPending("inspect");
+    void bridge
+      .settings({ kind: "service", action: "inspect", targetKey })
+      .then(
+        (result) => {
+          if ("service" in result) setReport(result.service);
+        },
+        () => {
+          setReport({ ok: false, message: "无法检查本机后台服务状态，请重试。" });
+        },
+      )
+      .finally(() => {
+        setPending(undefined);
+      });
+  }, [bridge, targetKey, setup, devRuntime]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  function runServiceControl(
+    action: ServiceAction,
+    label: string,
+    variant?: "secondary" | "danger" | "ghost",
+  ) {
+    const request = { kind: "service" as const, action, targetKey };
+    const isCancel = action === "cancelDrain";
+    return (
+      <Button
+        size="sm"
+        variant={variant ?? "secondary"}
+        disabled={busy || (!isCancel && Boolean(pending)) || !targetKey || !bridge.settings}
+        data-settings-action={settingsGesture(request)}
+        onClick={async () => {
+          if (!isCancel) setPending(action);
+          try {
+            const result = await bridge.settings?.(request);
+            if (!result || !("service" in result)) throw Error();
+            if (!isCancel) {
+              setReport((old) => ({ ...old, ...result.service }));
+            }
+            onToast?.({
+              message: result.service.message,
+              tone: result.service.ok ? "default" : "danger",
+            });
+          } catch {
+            const msg = "操作未完成，请检查本机后台服务状态后重试。";
+            setReport({ ok: false, message: msg });
+            onToast?.({ message: msg, tone: "danger" });
+          } finally {
+            if (!isCancel) setPending(undefined);
+          }
+        }}
+      >
+        {label}
+      </Button>
+    );
+  }
+
+  const waiting = pending === "disable" || pending === "reset";
+
+  if (devRuntime) {
+    return (
+      <div data-setting-id="general-service">
+        <h4>本机后台服务</h4>
+        <div className="formGroup">
+          <div className="row dailySettingsRow">
+            <span className="dailySettingsRowText">
+              <strong>
+                {view.connected ? "开发后台服务已连接" : "开发后台服务未连接"}（实例：
+                {devRuntime.instance}）
+              </strong>
+              <small title={devRuntime.discoveryHome}>数据目录：{devRuntime.desktopDataDir}</small>
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void onIntent({ kind: "connect" })}
+            >
+              {view.connected ? "重新连接" : "连接服务"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div data-setting-id="general-service">
+      <div className="dailySettingsSectionHead">
+        <h4>本机后台服务</h4>
+        {!setup && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={Boolean(pending) || busy}
+            onClick={refresh}
+          >
+            检查状态
+          </Button>
+        )}
+      </div>
+      <div className="formGroup">
+        <div className="row dailySettingsStack">
+          <span className="dailySettingsRowText">
+            <strong>{view.connected ? "本机后台服务运行中" : "尚未连接本机后台服务"}</strong>
+            {pending ? (
+              <small role="status">{waiting ? "正在等待服务停止…" : "正在检查服务状态…"}</small>
+            ) : report ? (
+              <small role={report.ok ? "status" : "alert"}>{report.message}</small>
+            ) : (
+              <small>退出 Koto 后，已启动的本机后台服务仍会在后台继续运行</small>
+            )}
+          </span>
+          <div className="dailySettingsActions">
+            {waiting ? (
+              runServiceControl("cancelDrain", "取消等待", "secondary")
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy || Boolean(pending)}
+                  onClick={() => void onIntent({ kind: "connect" }).then(() => refresh())}
+                >
+                  {view.connected ? "重新连接" : "连接本机"}
+                </Button>
+                {view.mode !== "cli" && (
+                  <>
+                    {!view.connected && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={busy || Boolean(pending)}
+                        onClick={() => void onIntent({ kind: "enable" }).then(() => refresh())}
+                      >
+                        启用服务
+                      </Button>
+                    )}
+                    {!setup && (
+                      <>
+                        {runServiceControl("disable", "关闭服务", "ghost")}
+                        {runServiceControl("reset", "重置数据", "danger")}
+                      </>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {!setup && (
+          <div className="row dailySettingsRow" data-setting-id="general-command-link">
+            <span className="dailySettingsRowText">
+              <strong>命令链接（koto-machine）</strong>
+              <small>在 ~/.local/bin 中创建或移除命令行链接，关闭服务时保留原有数据</small>
+            </span>
+            {report?.link === "conflict" ? (
+              <span className="dailySettingsInlineAlert" role="alert">
+                已有同名文件或目录
+              </span>
+            ) : report?.link === "installed" ? (
+              runServiceControl("removeLink", "移除链接", "ghost")
+            ) : report?.link === "absent" ? (
+              runServiceControl("installLink", "安装链接", "secondary")
+            ) : (
+              <small>待检查</small>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function GeneralSystemSettings({
+  bridge,
+  view,
+  busy,
+  devRuntime,
+  onIntent,
+  onReopenSetup,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  view: View;
+  busy: boolean;
+  devRuntime?: DevRuntimeMeta | undefined;
+  onIntent: (intent: Intent) => Promise<boolean>;
+  onReopenSetup: () => void;
+  onToast: (toast: DailySettingsToast) => void;
+}) {
+  const editorBaseline = `${view.targetKey ?? ""}:${view.editor ?? "system"}`;
+  const [optimisticEditorState, setOptimisticEditorState] = useState<
+    { key: string; value: Editor } | undefined
+  >(undefined);
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
+  const activeEditor: Editor =
+    optimisticEditorState?.key === editorBaseline
+      ? optimisticEditorState.value
+      : (view.editor ?? "system");
+
+  const [browserInfo, setBrowserInfo] = useState<SystemResult | undefined>(undefined);
+  const [selectedBrowser, setSelectedBrowser] = useState<string>("");
+  const [browserMenuOpen, setBrowserMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!bridge.system) return;
+    let active = true;
+    void bridge.system({ kind: "browsers" }).then(
+      (res) => {
+        if (!active) return;
+        setBrowserInfo(res);
+        setSelectedBrowser(res.browserId ?? "");
+      },
+      () => {
+        // Ignore unavailable browser enumeration
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+
+  const [updatePending, setUpdatePending] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState("");
+  const targetKey = view.targetKey ?? "";
+
+  const browserOptions = [
+    { value: "", label: "系统默认" },
+    ...(browserInfo?.browsers ?? []).map((id) => ({ value: id, label: id })),
+  ];
+  const activeBrowserLabel =
+    browserOptions.find((item) => item.value === selectedBrowser)?.label ??
+    (selectedBrowser || "系统默认");
+
+  return (
+    <>
+      <h4>外部工具</h4>
+      <div className="formGroup">
+        {bridge.settings && targetKey && (
+          <div className="field" data-setting-id="general-editor" data-editor-picker="true">
+            <span>
+              默认编辑器
+              <small>点击文件路径或打开项目目录时优先唤起的本地编辑器</small>
+            </span>
+            <Popover.Root open={editorMenuOpen} onOpenChange={setEditorMenuOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  role="combobox"
+                  aria-expanded={editorMenuOpen}
+                  aria-label="默认编辑器"
+                  className="settingsSelectTrigger"
+                  disabled={busy}
+                >
+                  <span>{editors[activeEditor]}</span>
+                  <Icon name="chevron-down" size="xs" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Content
+                align="end"
+                side="bottom"
+                sideOffset={6}
+                className="settingsSelectMenu"
+              >
+                <div className="settingsSelectList" role="listbox" aria-label="默认编辑器选项">
+                  {(Object.keys(editors) as Editor[]).map((editorKey) => {
+                    const gesture = settingsGesture({
+                      kind: "editor",
+                      targetKey,
+                      editor: editorKey,
+                    });
+                    const isSelected = activeEditor === editorKey;
+                    return (
+                      <button
+                        key={editorKey}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`settingsSelectOption${isSelected ? " isSelected" : ""}`}
+                        disabled={busy}
+                        data-settings-action={gesture}
+                        onClick={() => {
+                          setEditorMenuOpen(false);
+                          if (isSelected || !bridge.settings) return;
+                          const prev = optimisticEditorState;
+                          setOptimisticEditorState({ key: editorBaseline, value: editorKey });
+                          void bridge
+                            .settings({ kind: "editor", targetKey, editor: editorKey })
+                            .then(
+                              () => {
+                                onToast({
+                                  message: `已切换默认编辑器为 ${editors[editorKey]}`,
+                                });
+                              },
+                              () => {
+                                setOptimisticEditorState(prev);
+                                onToast({
+                                  message: "保存默认编辑器失败，请检查文件权限后重试",
+                                  tone: "danger",
+                                });
+                              },
+                            );
+                        }}
+                      >
+                        <span>{editors[editorKey]}</span>
+                        {isSelected && <Icon name="check" size="sm" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Popover.Content>
+            </Popover.Root>
+          </div>
+        )}
+
+        {bridge.system && (
+          <div className="field" data-setting-id="general-browser">
+            <span>
+              默认网页浏览器
+              <small>打开外部网页链接时优先使用的本机浏览器</small>
+            </span>
+            <Popover.Root open={browserMenuOpen} onOpenChange={setBrowserMenuOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  role="combobox"
+                  aria-expanded={browserMenuOpen}
+                  aria-label="默认网页浏览器"
+                  className="settingsSelectTrigger"
+                  disabled={busy}
+                >
+                  <span>{activeBrowserLabel}</span>
+                  <Icon name="chevron-down" size="xs" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Content
+                align="end"
+                side="bottom"
+                sideOffset={6}
+                className="settingsSelectMenu"
+              >
+                <div className="settingsSelectList" role="listbox" aria-label="网页浏览器选项">
+                  {browserOptions.map((item) => {
+                    const isSelected = selectedBrowser === item.value;
+                    return (
+                      <button
+                        key={item.value || "system-default"}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`settingsSelectOption${isSelected ? " isSelected" : ""}`}
+                        disabled={busy}
+                        onClick={() => {
+                          setBrowserMenuOpen(false);
+                          if (isSelected || !bridge.system) return;
+                          const prev = selectedBrowser;
+                          setSelectedBrowser(item.value);
+                          void bridge.system({ kind: "browser", browserId: item.value }).then(
+                            (res) => {
+                              if (res.browserId !== item.value) {
+                                setSelectedBrowser(prev);
+                                onToast({
+                                  message: "未保存，请检查该浏览器是否仍可用",
+                                  tone: "danger",
+                                });
+                                return;
+                              }
+                              setBrowserInfo(res);
+                              onToast({ message: `已切换默认浏览器为 ${item.label}` });
+                            },
+                            () => {
+                              setSelectedBrowser(prev);
+                              onToast({
+                                message: "保存默认浏览器失败，请重试",
+                                tone: "danger",
+                              });
+                            },
+                          );
+                        }}
+                      >
+                        <span>{item.label}</span>
+                        {isSelected && <Icon name="check" size="sm" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Popover.Content>
+            </Popover.Root>
+          </div>
+        )}
+      </div>
+
+      <ModeChoiceSection
+        view={view}
+        busy={busy}
+        devRuntime={devRuntime}
+        staged
+        onIntent={onIntent}
+      />
+
+      {!view.remote && (
+        <>
+          <LocalServiceSection
+            key={`service-${view.targetKey ?? "none"}`}
+            bridge={bridge}
+            view={view}
+            busy={busy}
+            devRuntime={devRuntime}
+            onIntent={onIntent}
+            onToast={onToast}
+          />
+          <SystemPermissionsSection bridge={bridge} onToast={onToast} />
+        </>
+      )}
+
+      <h4>初始设置与安装</h4>
+      <div className="formGroup">
+        <div className="row dailySettingsRow" data-setting-id="general-onboarding">
+          <span className="dailySettingsRowText">
+            <strong>初始设置向导</strong>
+            <small>重新检查运行方式、系统授权、编码工具与项目文件夹</small>
+          </span>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={onReopenSetup}>
+            重新打开
+          </Button>
+        </div>
+        {view.installationPath && (
+          <div className="row dailySettingsRow" data-setting-id="general-install-path">
+            <span className="dailySettingsRowText">
+              <strong>安装位置</strong>
+              <small className="aboutMono" title={view.installationPath}>
+                {view.installationPath}
+              </small>
+            </span>
+          </div>
+        )}
+        {!devRuntime && bridge.settings && targetKey && (
+          <div className="row dailySettingsStack" data-setting-id="general-updates">
+            <div className="dailySettingsRow">
+              <span className="dailySettingsRowText">
+                <strong>软件更新</strong>
+                <small role="status">
+                  {updateNotice || "验证更新包签名后，会请你确认安装并重新启动"}
+                </small>
+              </span>
+              <div className="dailySettingsActions">
+                {(["check", "local"] as const).map((action) => {
+                  const req = { kind: "update" as const, action, targetKey };
+                  return (
+                    <Button
+                      key={action}
+                      size="sm"
+                      variant="secondary"
+                      disabled={updatePending || busy}
+                      data-settings-action={settingsGesture(req)}
+                      onClick={async () => {
+                        setUpdatePending(true);
+                        setUpdateNotice("正在检查更新…");
+                        try {
+                          const res = await bridge.settings?.(req);
+                          if (!res || !("update" in res)) throw Error();
+                          setUpdateNotice(res.update.message);
+                          onToast({
+                            message: res.update.message,
+                            tone: res.update.ok ? "default" : "danger",
+                          });
+                        } catch {
+                          const msg = "无法检查更新，请稍后再试。";
+                          setUpdateNotice(msg);
+                          onToast({ message: msg, tone: "danger" });
+                        } finally {
+                          setUpdatePending(false);
+                        }
+                      }}
+                    >
+                      {action === "check" ? "检查更新" : "选择更新包…"}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function MachineAuthorizationEditor({
+  machine,
+  device,
+  targetKey,
+  assistantName,
+  busy,
+  onSend,
+}: {
+  machine: ProjectSettingsData["machine"];
+  device: Device;
+  targetKey: string;
+  assistantName: string;
+  busy: boolean;
+  onSend: (action: ProjectSettingsRequest, successMessage: string) => Promise<void>;
+}) {
+  const [ceilingAuth, setCeilingAuth] = useState<AuthorizationLevel>(machine.localCeiling);
+  const [ceilingMax, setCeilingMax] = useState<RuntimeMode>(machine.maxRuntimeMode);
+  const [ceilingMind, setCeilingMind] = useState<RuntimeMode>(machine.mindMaxRuntimeMode);
+  const [allowRemoteTerminal, setAllowRemoteTerminal] = useState<boolean>(
+    machine.allowRemoteTerminal,
+  );
+
+  const authCap = machine.localCeiling;
+  const mindCap = minRuntimeMode(machine.mindMaxRuntimeMode, machine.maxRuntimeMode);
+  const initialGrantAuth = minAuthorizationLevel(
+    authCap,
+    machine.effectiveAuthorizationLevel ?? "context-only",
+  );
+  const initialGrantMind = minRuntimeMode(
+    mindCap,
+    machine.effectiveMindMaxRuntimeMode ?? "approval-required",
+  );
+  const [grantAuth, setGrantAuth] = useState<AuthorizationLevel>(initialGrantAuth);
+  const [grantMind, setGrantMind] = useState<RuntimeMode>(initialGrantMind);
+
+  useEffect(() => {
+    setCeilingAuth(machine.localCeiling);
+    setCeilingMax(machine.maxRuntimeMode);
+    setCeilingMind(machine.mindMaxRuntimeMode);
+    setAllowRemoteTerminal(machine.allowRemoteTerminal);
+    setGrantAuth(
+      minAuthorizationLevel(
+        machine.localCeiling,
+        machine.effectiveAuthorizationLevel ?? "context-only",
+      ),
+    );
+    setGrantMind(
+      minRuntimeMode(
+        minRuntimeMode(machine.mindMaxRuntimeMode, machine.maxRuntimeMode),
+        machine.effectiveMindMaxRuntimeMode ?? "approval-required",
+      ),
+    );
+  }, [machine]);
+
+  const ceilingDirty =
+    ceilingAuth !== machine.localCeiling ||
+    ceilingMax !== machine.maxRuntimeMode ||
+    ceilingMind !== machine.mindMaxRuntimeMode ||
+    allowRemoteTerminal !== machine.allowRemoteTerminal;
+
+  const grantDirty = grantAuth !== initialGrantAuth || grantMind !== initialGrantMind;
+
+  const ceilingAction: ProjectSettingsRequest = {
+    kind: "ceiling",
+    machineId: machine.machineId,
+    epochId: machine.epochId,
+    targetKey,
+    localCeiling: ceilingAuth,
+    maxRuntimeMode: ceilingMax,
+    mindMaxRuntimeMode: ceilingMind,
+    allowRemoteTerminal,
+  };
+
+  const grantAction: ProjectSettingsRequest = {
+    kind: "grant",
+    machineId: machine.machineId,
+    epochId: machine.epochId,
+    targetKey,
+    authorizationLevel: grantAuth,
+    mindMaxRuntimeMode: grantMind,
+  };
+
+  return (
+    <>
+      {device.local && (
+        <div data-setting-id="permissions-ceiling">
+          <h4>本机安全上限</h4>
+          <div className="formGroup">
+            <div className="projectDetailCol">
+              <span className="projectDetailLabel">
+                {assistantName}跨设备授权上限
+                <small>远程设备与项目授权均不得超过此本机上限</small>
+              </span>
+              <div className="settingsPillGroup">
+                {AUTHORIZATION_LEVELS.map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    className={`settingsPillBtn${ceilingAuth === level ? " active" : ""}`}
+                    aria-pressed={ceilingAuth === level}
+                    disabled={busy}
+                    onClick={() => setCeilingAuth(level)}
+                  >
+                    {authorizationLabels[level]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="projectDetailCol">
+              <span className="projectDetailLabel">
+                本机会话最高执行权限
+                <small>限制本机所有编码会话可选的最高执行权限</small>
+              </span>
+              <div className="settingsPillGroup">
+                {RUNTIME_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`settingsPillBtn${ceilingMax === mode ? " active" : ""}`}
+                    aria-pressed={ceilingMax === mode}
+                    disabled={busy}
+                    onClick={() => setCeilingMax(mode)}
+                  >
+                    {runtimeNames[mode]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="projectDetailCol">
+              <span className="projectDetailLabel">
+                {assistantName}最高执行权限
+                <small>限制由{assistantName}发起或续写会话的最高执行权限</small>
+              </span>
+              <div className="settingsPillGroup">
+                {RUNTIME_MODES.map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`settingsPillBtn${ceilingMind === mode ? " active" : ""}`}
+                    aria-pressed={ceilingMind === mode}
+                    disabled={busy}
+                    onClick={() => setCeilingMind(mode)}
+                  >
+                    {runtimeNames[mode]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label htmlFor="allow-remote-terminal-switch">
+              <span>
+                允许远程终端
+                <small>关闭后将立即断开当前已连接的远程终端</small>
+              </span>
+              <Switch
+                id="allow-remote-terminal-switch"
+                aria-label="允许远程终端"
+                checked={allowRemoteTerminal}
+                disabled={busy}
+                onCheckedChange={setAllowRemoteTerminal}
+              />
+            </label>
+
+            {ceilingDirty && (
+              <div className="row dailySettingsActions">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setCeilingAuth(machine.localCeiling);
+                    setCeilingMax(machine.maxRuntimeMode);
+                    setCeilingMind(machine.mindMaxRuntimeMode);
+                    setAllowRemoteTerminal(machine.allowRemoteTerminal);
+                  }}
+                >
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  data-projects-action={JSON.stringify(ceilingAction)}
+                  onClick={() => void onSend(ceilingAction, "已保存本机安全上限")}
+                >
+                  保存上限
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div data-setting-id="permissions-grant">
+        <h4>设备授权（{device.local ? "本机" : device.name}）</h4>
+        <div className="formGroup">
+          <div className="projectDetailCol">
+            <span className="projectDetailLabel">
+              {assistantName}跨设备授权
+              <small>受本机上限约束，最高可选「{authorizationLabels[authCap]}」</small>
+            </span>
+            <div className="settingsPillGroup">
+              {AUTHORIZATION_LEVELS.map((level) => {
+                const allowed = minAuthorizationLevel(level, authCap) === level;
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    className={`settingsPillBtn${grantAuth === level ? " active" : ""}`}
+                    aria-pressed={grantAuth === level}
+                    disabled={busy || !allowed}
+                    onClick={() => allowed && setGrantAuth(level)}
+                  >
+                    {authorizationLabels[level]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="projectDetailCol">
+            <span className="projectDetailLabel">
+              {assistantName}执行权限
+              <small>受本机上限约束，最高可选「{runtimeNames[mindCap]}」</small>
+            </span>
+            <div className="settingsPillGroup">
+              {RUNTIME_MODES.map((mode) => {
+                const allowed = minRuntimeMode(mode, mindCap) === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`settingsPillBtn${grantMind === mode ? " active" : ""}`}
+                    aria-pressed={grantMind === mode}
+                    disabled={busy || !allowed}
+                    onClick={() => allowed && setGrantMind(mode)}
+                  >
+                    {runtimeNames[mode]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {grantDirty && (
+            <div className="row dailySettingsActions">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setGrantAuth(initialGrantAuth);
+                  setGrantMind(initialGrantMind);
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy}
+                data-projects-action={JSON.stringify(grantAction)}
+                onClick={() => void onSend(grantAction, "已保存设备授权")}
+              >
+                保存授权
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function MachinePermissionsSection({
+  bridge,
+  view,
+  busy,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  view: View;
+  busy: boolean;
+  onToast: (toast: DailySettingsToast) => void;
+}) {
+  const devices = view.machines ?? [];
+  const [selectedMachineId, setSelectedMachineId] = useState<string | undefined>(view.machineId);
+  const device =
+    devices.find((d) => d.machineId === selectedMachineId) ??
+    devices.find((d) => d.machineId === view.machineId) ??
+    devices[0];
+  const [data, setData] = useState<ProjectSettingsData | undefined>(undefined);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const targetKey = view.targetKey ?? "";
+  const machineId = device?.machineId ?? view.machineId;
+
+  const load = useCallback(async () => {
+    if (!bridge.projects || !targetKey || !machineId || !view.connected) {
+      setData(undefined);
+      return;
+    }
+    setLoading(true);
+    try {
+      const next = await bridge.projects({ kind: "read", targetKey, machineId });
+      setData(next);
+    } catch {
+      setData(undefined);
+    } finally {
+      setLoading(false);
+    }
+  }, [bridge, targetKey, machineId, view.connected]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (!device || !targetKey || !bridge.projects) return null;
+
+  const assistantName = view.assistantName || "助理";
+
+  async function send(action: ProjectSettingsRequest, successMessage: string) {
+    if (!bridge.projects) return;
+    setSaving(true);
+    try {
+      const next = await bridge.projects(action);
+      if (!next) throw Error();
+      setData(next);
+      onToast({ message: successMessage });
+    } catch {
+      onToast({ message: "操作失败，请核对设备连接和授权上限后重试", tone: "danger" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="dailyMachinePermissions">
+      {devices.length > 1 && (
+        <div className="dailyDeviceTabs" role="tablist" aria-label="选择设备">
+          {devices.map((item) => (
+            <button
+              key={item.machineId}
+              type="button"
+              role="tab"
+              aria-selected={item.machineId === device.machineId}
+              className={`settingsPillBtn${item.machineId === device.machineId ? " active" : ""}`}
+              onClick={() => setSelectedMachineId(item.machineId)}
+            >
+              {item.local ? "本机" : item.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {loading && !data ? (
+        <div className="formGroup">
+          <div className="settingsEmptyRow">正在读取设备授权配置…</div>
+        </div>
+      ) : data ? (
+        <MachineAuthorizationEditor
+          key={`${data.machine.machineId}:${data.machine.epochId}`}
+          machine={data.machine}
+          device={device}
+          targetKey={targetKey}
+          assistantName={assistantName}
+          busy={busy || saving}
+          onSend={send}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function HubAndDevicesSettingsPanel({
+  bridge,
+  view,
+  busy,
+  devRuntime,
+  onIntent,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  view: View;
+  busy: boolean;
+  devRuntime?: DevRuntimeMeta | undefined;
+  onIntent: (intent: Intent) => Promise<boolean>;
+  onToast: (toast: DailySettingsToast) => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"unpair" | "enrollLocal" | null>(null);
+  const status: HubStatus = view.hubStatus ?? "unpaired";
+  const targetKey = view.targetKey ?? "";
+  const devices = view.machines ?? [];
+
+  async function runHubProjectAction(action: ProjectSettingsRequest, successMessage: string) {
+    if (!bridge.projects) return;
+    setPending(true);
+    try {
+      await bridge.projects(action);
+      setConfirmAction(null);
+      onToast({ message: successMessage });
+    } catch {
+      onToast({ message: "操作失败，请检查网络连接后重试", tone: "danger" });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="dailyServicePanel" data-settings-service="true">
+      <h3>服务连接</h3>
+
+      <h4>运行实例与数据隔离</h4>
+      <div className="formGroup" data-setting-id="service-instance">
+        <div className="row dailySettingsRow">
+          <span className="dailySettingsRowText">
+            <strong>
+              {devRuntime
+                ? `隔离开发实例 · ${devRuntime.instance}`
+                : "日常桌面实例（Koto Desktop）"}
+            </strong>
+            <small>
+              {devRuntime
+                ? `独立数据目录 ${devRuntime.desktopDataDir}，与日常实例和 Swift 客户端完全隔离`
+                : "桌面配置保存于独立 Koto Desktop 目录，可连接日常本机后台服务并保留原 Swift 客户端"}
+            </small>
+          </span>
+        </div>
+      </div>
+
+      <h4>Hub 与多机</h4>
+      <div className="formGroup" data-setting-id="service-address">
+        <div className="row dailySettingsStack">
+          <span className="dailySettingsRowText">
+            <strong>{HUB_STATUS_LABELS[status]}</strong>
+            <small>{HUB_STATUS_DESC[status]}</small>
+          </span>
+          <div className="dailySettingsActions">
+            {(status === "unpaired" || status === "reconnect") && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || pending || Boolean(devRuntime)}
+                onClick={() => void onIntent({ kind: "pair" })}
+              >
+                {status === "reconnect" ? "重新配对" : "粘贴配对链接"}
+              </Button>
+            )}
+            {status === "offline" && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || pending}
+                onClick={() => void onIntent({ kind: "reconnectHub" })}
+              >
+                重连 Hub
+              </Button>
+            )}
+            {status === "connected" && targetKey && bridge.projects && (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy || pending}
+                  data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
+                  onClick={() =>
+                    void runHubProjectAction(
+                      { targetKey, kind: "copyLink" },
+                      "已复制一次性设备配对链接（10 分钟内有效）",
+                    )
+                  }
+                >
+                  复制配对链接
+                </Button>
+                {devices.some((m) => m.local && m.connected) &&
+                  (confirmAction === "enrollLocal" ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={pending}
+                        onClick={() => setConfirmAction(null)}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={busy || pending}
+                        data-projects-action={JSON.stringify({ targetKey, kind: "enrollLocal" })}
+                        onClick={() =>
+                          void runHubProjectAction(
+                            { targetKey, kind: "enrollLocal" },
+                            "本机已完成配对",
+                          )
+                        }
+                      >
+                        确认配对
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy || pending}
+                      onClick={() => setConfirmAction("enrollLocal")}
+                    >
+                      配对本机
+                    </Button>
+                  ))}
+              </>
+            )}
+            {status !== "unpaired" &&
+              targetKey &&
+              bridge.projects &&
+              (confirmAction === "unpair" ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => setConfirmAction(null)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={busy || pending}
+                    data-projects-action={JSON.stringify({ targetKey, kind: "unpair" })}
+                    onClick={() =>
+                      void runHubProjectAction(
+                        { targetKey, kind: "unpair" },
+                        "已解除配对，本机项目和离线草稿已保留",
+                      )
+                    }
+                  >
+                    确认解除
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || pending}
+                  onClick={() => setConfirmAction("unpair")}
+                >
+                  解除配对
+                </Button>
+              ))}
+          </div>
+        </div>
+      </div>
+
+      <h4>已连接设备（{devices.length}）</h4>
+      <div className="formGroup" data-setting-id="devices-list">
+        {devices.length === 0 ? (
+          <div className="settingsEmptyRow">尚未发现可用设备，请连接本机后台服务或配对 Hub</div>
+        ) : (
+          devices.map((item) => {
+            const active = item.machineId === view.machineId;
+            return (
+              <div key={item.machineId} className="row dailySettingsRow">
+                <span className="dailySettingsRowText">
+                  <strong>
+                    <Icon name="laptop" size="sm" /> {item.local ? "本机" : item.name}
+                    {active ? "（当前）" : ""}
+                  </strong>
+                  <small>
+                    {item.connected ? "在线" : "未连接"} · {item.machineId}
+                  </small>
+                </span>
+                {!active && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || pending}
+                    onClick={() => void onIntent({ kind: "switch", machineId: item.machineId })}
+                  >
+                    切换设备
+                  </Button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+const SHORTCUT_GROUPS: readonly {
+  readonly title: string;
+  readonly items: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly desc: string;
+    readonly keys: readonly string[];
+  }[];
+}[] = [
+  {
+    title: "会话与窗口",
+    items: [
+      {
+        id: "shortcut-new-session",
+        label: "新建会话",
+        desc: "在当前项目发起新会话",
+        keys: ["⌘", "N"],
+      },
+      {
+        id: "shortcut-search",
+        label: "搜索会话",
+        desc: "按标题或项目快速切换会话",
+        keys: ["⌘", "K"],
+      },
+      {
+        id: "shortcut-settings",
+        label: "打开设置",
+        desc: "打开应用与本机服务设置",
+        keys: ["⌘", ","],
+      },
+      {
+        id: "shortcut-info",
+        label: "项目与会话信息",
+        desc: "展开或收起右侧会话信息面板",
+        keys: ["⌘", "I"],
+      },
+      {
+        id: "shortcut-refresh",
+        label: "刷新工作台",
+        desc: "重新同步项目、会话与工具状态",
+        keys: ["⌘", "R"],
+      },
+    ],
+  },
+  {
+    title: "编码工作台",
+    items: [
+      {
+        id: "shortcut-files",
+        label: "打开文件视图",
+        desc: "在右侧工作台浏览或检索项目文件",
+        keys: ["⇧", "⌘", "E"],
+      },
+      {
+        id: "shortcut-diff",
+        label: "打开变更审阅",
+        desc: "查看未提交更改与分支差异",
+        keys: ["⇧", "⌘", "D"],
+      },
+      {
+        id: "shortcut-terminal",
+        label: "打开终端",
+        desc: "聚焦或切换当前会话的终端页签",
+        keys: ["⌘", "J"],
+      },
+      {
+        id: "shortcut-esc",
+        label: "关闭浮层 / 收起工作台",
+        desc: "终端聚焦与中文组词期间不触发",
+        keys: ["Esc"],
+      },
+    ],
+  },
+];
+
+export function ShortcutsSettingsPanel({
+  sendShortcut,
+  onChangeSendShortcut,
+}: {
+  sendShortcut: "Enter 发送" | "⌘/Ctrl+Enter 发送";
+  onChangeSendShortcut: (next: "Enter 发送" | "⌘/Ctrl+Enter 发送") => void;
+}) {
+  return (
+    <div className="dailyShortcutsPanel" data-settings-shortcuts="true">
+      <h3>快捷键</h3>
+      <h4>消息发送</h4>
+      <div className="formGroup">
+        <div className="row dailySettingsRow" data-setting-id="shortcut-send">
+          <span className="dailySettingsRowText">
+            <strong>发送快捷键</strong>
+            <small>与「对话」设置同步，中文输入法组词回车不会误发</small>
+          </span>
+          <div className="settingsPillGroup">
+            {(["Enter 发送", "⌘/Ctrl+Enter 发送"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`settingsPillBtn${sendShortcut === option ? " active" : ""}`}
+                aria-pressed={sendShortcut === option}
+                onClick={() => onChangeSendShortcut(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {SHORTCUT_GROUPS.map((group) => (
+        <div key={group.title}>
+          <h4>{group.title}</h4>
+          <div className="formGroup">
+            {group.items.map((item) => (
+              <div key={item.id} className="row dailySettingsRow" data-setting-id={item.id}>
+                <span className="dailySettingsRowText">
+                  <strong>{item.label}</strong>
+                  <small>{item.desc}</small>
+                </span>
+                <span className="shortcutKeycaps">
+                  {item.keys.map((k) => (
+                    <kbd key={k} className="shortcutKeycap">
+                      {k}
+                    </kbd>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

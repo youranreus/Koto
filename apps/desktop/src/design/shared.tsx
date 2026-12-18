@@ -7,6 +7,7 @@ export function Modal({
   children,
   wide = false,
   search = false,
+  blocked = false,
   restoreFocus,
 }: {
   title: string;
@@ -14,13 +15,14 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
   search?: boolean;
+  blocked?: boolean;
   restoreFocus?: () => boolean;
 }) {
   const previous = useRef(document.activeElement);
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     function dismissTopDialog(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (blocked || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       if (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true") {
         return;
       }
@@ -32,12 +34,12 @@ export function Modal({
     }
     window.addEventListener("keydown", dismissTopDialog, true);
     return () => window.removeEventListener("keydown", dismissTopDialog, true);
-  }, [close]);
+  }, [blocked, close]);
   return (
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !blocked) close();
       }}
     >
       <Dialog.Content
@@ -45,7 +47,10 @@ export function Modal({
         className={search ? "sheet searchPanel" : wide ? "sheet wide" : "sheet"}
         aria-describedby={undefined}
         onEscapeKeyDown={(event) => {
-          if (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true") {
+          if (
+            blocked ||
+            (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true")
+          ) {
             event.preventDefault();
           }
         }}

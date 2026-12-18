@@ -3,7 +3,30 @@ import type { HarnessConfigPatch, HarnessConfigRecord, HarnessId } from "@koto/p
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LocalView } from "../onboarding-types.ts";
 import { settingsGesture } from "../settings-access.ts";
+import type { SystemIntent } from "../system-types.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
+
+const HARNESS_TERMINAL_ACTIONS: Record<
+  HarnessId,
+  readonly {
+    readonly intent: Extract<SystemIntent, { kind: "terminal" }>;
+    readonly label: string;
+  }[]
+> = {
+  codex: [
+    { intent: { kind: "terminal", harness: "codex", action: "install" }, label: "终端安装" },
+    { intent: { kind: "terminal", harness: "codex", action: "login" }, label: "终端登录" },
+  ],
+  claude: [
+    { intent: { kind: "terminal", harness: "claude", action: "install" }, label: "终端安装" },
+    { intent: { kind: "terminal", harness: "claude", action: "login" }, label: "终端登录" },
+  ],
+  antigravity: [
+    { intent: { kind: "terminal", harness: "antigravity", action: "check" }, label: "检查版本" },
+    { intent: { kind: "terminal", harness: "antigravity", action: "login" }, label: "终端登录" },
+  ],
+  acp: [{ intent: { kind: "terminal", harness: "acp", action: "start" }, label: "终端启动" }],
+};
 
 export type HarnessCatalogViewItem = LocalView["harnesses"][number];
 
@@ -180,6 +203,9 @@ export interface HarnessSettingsPanelProps {
   readonly onLoadConfigs?: () => Promise<void>;
   readonly onSaveTool: (patch: HarnessConfigPatch) => Promise<boolean>;
   readonly onProbe: () => Promise<boolean>;
+  readonly onRunTerminalAction?:
+    | ((intent: Extract<SystemIntent, { kind: "terminal" }>) => void)
+    | undefined;
   readonly onToast?: ((toast: HarnessToastMessage) => void) | undefined;
 }
 
@@ -193,6 +219,7 @@ export function HarnessSettingsPanel({
   onLoadConfigs,
   onSaveTool,
   onProbe,
+  onRunTerminalAction,
   onToast,
 }: HarnessSettingsPanelProps) {
   const ordered = useMemo(
@@ -265,6 +292,7 @@ export function HarnessSettingsPanel({
         onSelectDefaultHarness={onSelectDefaultHarness}
         onSaveTool={onSaveTool}
         onProbe={onProbe}
+        onRunTerminalAction={onRunTerminalAction}
         onToast={onToast}
       />
     </div>
@@ -280,6 +308,9 @@ interface HarnessDetailSectionProps {
   readonly onSelectDefaultHarness: (harnessId: string) => void;
   readonly onSaveTool: (patch: HarnessConfigPatch) => Promise<boolean>;
   readonly onProbe: () => Promise<boolean>;
+  readonly onRunTerminalAction?:
+    | ((intent: Extract<SystemIntent, { kind: "terminal" }>) => void)
+    | undefined;
   readonly onToast?: ((toast: HarnessToastMessage) => void) | undefined;
 }
 
@@ -292,6 +323,7 @@ function HarnessDetailSection({
   onSelectDefaultHarness,
   onSaveTool,
   onProbe,
+  onRunTerminalAction,
   onToast,
 }: HarnessDetailSectionProps) {
   const harnessId = harness.id as HarnessId;
@@ -692,6 +724,21 @@ function HarnessDetailSection({
           </div>
           {effectiveEnabled && !harness.unavailable && (
             <span className="harnessMetaStat">{totalModelsCount} 个模型</span>
+          )}
+          {onRunTerminalAction && HARNESS_TERMINAL_ACTIONS[harnessId]?.length > 0 && (
+            <div className="dailySettingsActions">
+              {HARNESS_TERMINAL_ACTIONS[harnessId].map((item) => (
+                <Button
+                  key={item.intent.action}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onRunTerminalAction(item.intent)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
           )}
         </div>
 

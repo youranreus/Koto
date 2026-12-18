@@ -4264,3 +4264,609 @@ test("M5：变更审阅范围与只读分支禁写、Git 暂存/丢弃确认/提
   await expect(page.locator("[data-wb-tab-kind='terminal']")).toHaveCount(2);
   expect(terminalCalls.some((c) => (c as { kind?: string }).kind === "open")).toBe(true);
 });
+
+test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链接/系统授权/快捷键/服务连接）与深链守卫", async ({
+  page,
+}) => {
+  const localCalls: unknown[] = [];
+  const settingsCalls: unknown[] = [];
+  const systemCalls: unknown[] = [];
+  await page.exposeFunction("recordM6Local", (req: unknown) => {
+    localCalls.push(req);
+  });
+  await page.exposeFunction("recordM6Settings", (req: unknown) => {
+    settingsCalls.push(req);
+  });
+  await page.exposeFunction("recordM6System", (req: unknown) => {
+    systemCalls.push(req);
+  });
+
+  await page.addInitScript(() => {
+    let revision = 1;
+    let needsSetup = true;
+    let mode: "embedded" | "cli" | "remote" = "embedded";
+    let browserId = "";
+    let linkState: "absent" | "installed" | "conflict" = "absent";
+    let disk: "denied" | "granted" = "denied";
+    let automation: "denied" | "granted" = "denied";
+    let activeMachineId = "m-local";
+    let activeProjectId = "p-1";
+    let activeSessionId: string | undefined = "s-1";
+    let drainResolver: ((v: { service: { ok: boolean; message: string } }) => void) | null = null;
+    const listeners = new Set<(v: unknown) => void>();
+    const sysListeners = new Set<(e: unknown) => void>();
+
+    function makeView() {
+      return {
+        revision: ++revision,
+        connected: mode !== "remote",
+        remote: mode === "remote",
+        needsSetup,
+        mode,
+        hubStatus: "connected",
+        installationPath: "/Applications/KotoMac.app",
+        targetKey: `tk-m6-${mode}`,
+        machineId: activeMachineId,
+        projectId: activeProjectId,
+        sessionId: activeSessionId,
+        detail: "ready",
+        editor: "vscode",
+        assistantName: "小琴",
+        machines: [
+          { machineId: "m-local", name: "本机", local: true, connected: true },
+          { machineId: "m-remote", name: "Mac Studio", local: false, connected: true },
+        ],
+        projects: [
+          { id: "p-1", name: "Koto", path: "/workspace/koto" },
+          { id: "p-2", name: "Demo", path: "/workspace/demo" },
+        ],
+        harnesses: [
+          {
+            id: "codex",
+            name: "Codex",
+            status: "ready",
+            enabled: true,
+            defaultModel: "gpt-5.3-codex",
+            models: [{ id: "gpt-5.3-codex", name: "gpt-5.3-codex", levels: [] }],
+          },
+        ],
+        session: activeSessionId
+          ? {
+              sessionId: activeSessionId,
+              title: activeSessionId === "s-2" ? "深链目标会话" : "日常联调",
+              cwd: activeProjectId === "p-2" ? "/workspace/demo" : "/workspace/koto",
+            }
+          : undefined,
+        rows: [],
+        directory: {
+          locations: [
+            {
+              machineId: "m-local",
+              machine: "本机",
+              online: true,
+              projects: [
+                { id: "p-1", name: "Koto", path: "/workspace/koto" },
+                { id: "p-2", name: "Demo", path: "/workspace/demo" },
+              ],
+            },
+          ],
+          items: [
+            {
+              machineId: "m-local",
+              machine: "本机",
+              projectId: "p-1",
+              project: "Koto",
+              sessionId: "s-1",
+              title: "日常联调",
+              tool: "codex",
+              group: "active",
+              online: true,
+            },
+            {
+              machineId: "m-local",
+              machine: "本机",
+              projectId: "p-2",
+              project: "Demo",
+              sessionId: "s-2",
+              title: "深链目标会话",
+              tool: "codex",
+              group: "active",
+              online: true,
+            },
+          ],
+        },
+      };
+    }
+
+    function emit() {
+      const next = makeView();
+      for (const fn of listeners) fn(next);
+      return next;
+    }
+
+    (window as unknown as { __emitSystem?: (e: unknown) => void }).__emitSystem = (event) => {
+      for (const fn of sysListeners) fn(event);
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: {
+        getInfo: () => Promise.reject(new Error("simulate-daily-instance")),
+      },
+      koto: {
+        listen(fn: (v: unknown) => void) {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+        async readStatus() {
+          return { service: "enabled", disk, automation, browserCount: 2 };
+        },
+        async local(intent: {
+          kind: string;
+          mode?: "embedded" | "cli" | "remote";
+          machineId?: string;
+          projectId?: string;
+          sessionId?: string;
+        }) {
+          await (
+            window as unknown as { recordM6Local: (r: unknown) => Promise<void> }
+          ).recordM6Local(intent);
+          if (intent.kind === "finishSetup") {
+            needsSetup = false;
+            return emit();
+          }
+          if (intent.kind === "mode" && intent.mode) {
+            mode = intent.mode;
+            return emit();
+          }
+          if (intent.kind === "openProject" && intent.projectId) {
+            activeMachineId = intent.machineId ?? activeMachineId;
+            activeProjectId = intent.projectId;
+            activeSessionId = intent.sessionId;
+            return emit();
+          }
+          if (intent.kind === "switch" && intent.machineId) {
+            activeMachineId = intent.machineId;
+            return emit();
+          }
+          return makeView();
+        },
+        async settings(req: { kind: string; action?: string }) {
+          await (
+            window as unknown as { recordM6Settings: (r: unknown) => Promise<void> }
+          ).recordM6Settings(req);
+          if (req.kind === "probe") return { tools: [] };
+          if (req.kind === "service") {
+            if (req.action === "inspect") {
+              return {
+                service: {
+                  ok: true,
+                  message: "应用托管已启用，登录时自动启动。",
+                  link: linkState,
+                  registration: "enabled",
+                  login: true,
+                },
+              };
+            }
+            if (req.action === "installLink") {
+              linkState = "installed";
+              return {
+                service: { ok: true, message: "已安装命令链接。", link: linkState },
+              };
+            }
+            if (req.action === "disable") {
+              return new Promise((resolve) => {
+                drainResolver = resolve;
+              });
+            }
+            if (req.action === "cancelDrain") {
+              drainResolver?.({ service: { ok: false, message: "操作已取消。" } });
+              drainResolver = null;
+              return { service: { ok: false, message: "已请求取消等待，请稍后核对服务状态。" } };
+            }
+          }
+          return { tools: [] };
+        },
+        async system(intent: { kind: string; browserId?: string }) {
+          await (
+            window as unknown as { recordM6System: (r: unknown) => Promise<void> }
+          ).recordM6System(intent);
+          if (intent.kind === "browsers") {
+            return { browsers: ["com.apple.Safari", "com.google.Chrome"], browserId };
+          }
+          if (intent.kind === "browser") {
+            browserId = intent.browserId ?? "";
+            return { browsers: ["com.apple.Safari", "com.google.Chrome"], browserId };
+          }
+          if (intent.kind === "privacy") {
+            disk = "granted";
+            automation = "granted";
+            return {};
+          }
+          return {};
+        },
+        onSystem(fn: (e: unknown) => void) {
+          sysListeners.add(fn);
+          return () => sysListeners.delete(fn);
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. First-run onboarding opens automatically with 3 steps
+  const onboarding = page.locator("[data-onboarding-modal='true']");
+  await expect(onboarding).toBeVisible();
+  await expect(onboarding).toContainText("第 1 步，共 3 步");
+  await onboarding.getByRole("button", { name: "下一步" }).click();
+  await expect(onboarding).toContainText("第 2 步，共 3 步");
+  await onboarding.getByRole("button", { name: "重新探测" }).click();
+  await onboarding.getByRole("button", { name: "上一步" }).click();
+  await expect(onboarding).toContainText("第 1 步，共 3 步");
+  await onboarding.getByRole("button", { name: "跳过" }).click();
+  await expect(onboarding).toHaveCount(0);
+  expect(localCalls.some((c) => (c as { kind?: string }).kind === "finishSetup")).toBe(true);
+
+  // 2. Open Settings via native menu command -> verify General: browser, service drain/cancel, command link, privacy
+  await page.evaluate(() => {
+    (window as unknown as { __emitSystem?: (e: unknown) => void }).__emitSystem?.({
+      kind: "command",
+      command: "settings",
+    });
+  });
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("应用托管已启用，登录时自动启动。");
+  await expect(dialog).toContainText("/Applications/KotoMac.app");
+
+  // Default browser switch
+  await dialog.getByRole("combobox", { name: "默认网页浏览器" }).click();
+  await page.getByRole("option", { name: "com.google.Chrome" }).click();
+  await expect
+    .poll(() =>
+      systemCalls.some(
+        (c) =>
+          (c as { kind?: string; browserId?: string }).kind === "browser" &&
+          (c as { browserId?: string }).browserId === "com.google.Chrome",
+      ),
+    )
+    .toBe(true);
+
+  // Command link install carries settingsGesture
+  const installLinkBtn = dialog.getByRole("button", { name: "安装链接" });
+  await expect(installLinkBtn).toHaveAttribute("data-settings-action", /"installLink"/);
+  await installLinkBtn.click();
+  await expect(dialog.getByRole("button", { name: "移除链接" })).toBeVisible();
+
+  // Drain wait -> cancelDrain
+  await dialog.getByRole("button", { name: "关闭服务" }).click();
+  await expect(dialog).toContainText("正在等待服务停止…");
+  await dialog.getByRole("button", { name: "取消等待" }).click();
+  await expect(dialog.getByRole("button", { name: "关闭服务" })).toBeVisible();
+
+  // Privacy permissions refresh
+  await dialog.getByRole("button", { name: "打开系统设置" }).first().click();
+  await dialog.getByRole("button", { name: "重新检查" }).click();
+  await expect(dialog).toContainText("完全磁盘访问权限 · 已允许");
+  await expect(dialog).toContainText("终端自动化 · 已允许");
+
+  // 3. Native panel guard blocks Esc while open
+  await page.evaluate(() => {
+    (window as unknown as { __emitSystem?: (e: unknown) => void }).__emitSystem?.({
+      kind: "panel",
+      open: true,
+    });
+  });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { __emitSystem?: (e: unknown) => void }).__emitSystem?.({
+      kind: "panel",
+      open: false,
+    });
+  });
+
+  // 4. Switch to 服务连接 & 快捷键 tabs
+  await page.locator("#settings-服务连接").click();
+  await expect(dialog.locator("[data-settings-service='true']")).toBeVisible();
+  await expect(dialog).toContainText("已连接 Hub");
+  await expect(dialog).toContainText("Mac Studio");
+
+  await page.locator("#settings-快捷键").click();
+  await expect(dialog.locator("[data-settings-shortcuts='true']")).toBeVisible();
+  await expect(dialog).toContainText("打开变更审阅");
+  await dialog.getByRole("button", { name: "⌘/Ctrl+Enter 发送" }).click();
+
+  // 5. Reopen onboarding from 常规
+  await page.locator("#settings-常规").click();
+  await dialog.getByRole("button", { name: "重新打开" }).click();
+  await expect(onboarding).toBeVisible();
+  await onboarding.getByRole("button", { name: "关闭" }).click();
+  await expect(onboarding).toHaveCount(0);
+
+  // 6. Deep link switches session via system event
+  await page.evaluate(() => {
+    (window as unknown as { __emitSystem?: (e: unknown) => void }).__emitSystem?.({
+      kind: "session",
+      machineId: "m-local",
+      projectId: "p-2",
+      sessionId: "s-2",
+    });
+  });
+  await expect
+    .poll(() =>
+      localCalls.some(
+        (c) =>
+          (c as { kind?: string; sessionId?: string }).kind === "openProject" &&
+          (c as { sessionId?: string }).sessionId === "s-2",
+      ),
+    )
+    .toBe(true);
+});
+
+test("M6：本机安全上限、远程上限隔离与项目授权（主目录策略、初始化脚本与权限保存）", async ({
+  page,
+}) => {
+  const projectCalls: unknown[] = [];
+  await page.exposeFunction("recordM6Project", (req: unknown) => {
+    projectCalls.push(req);
+  });
+
+  await page.addInitScript(() => {
+    let revision = 1;
+    type AuthLevel = "context-only" | "read-only" | "approve-required" | "auto-dispatch";
+    type RunMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+    const localState: {
+      machine: {
+        machineId: string;
+        epochId: string;
+        localCeiling: AuthLevel;
+        maxRuntimeMode: RunMode;
+        mindMaxRuntimeMode: RunMode;
+        allowRemoteTerminal: boolean;
+        effectiveAuthorizationLevel: AuthLevel;
+        effectiveMindMaxRuntimeMode: RunMode;
+      };
+      projects: {
+        projectId: string;
+        name: string;
+        rootPath: string;
+        updatedAt: string;
+        worktreeSetupCommand: string;
+        allowMainWorkspaceDispatch: boolean;
+        authorizationLevel: AuthLevel;
+        maxRuntimeMode: RunMode;
+        mindMaxRuntimeMode: RunMode;
+      }[];
+    } = {
+      machine: {
+        machineId: "m-local",
+        epochId: "ep-1",
+        localCeiling: "approve-required",
+        maxRuntimeMode: "auto",
+        mindMaxRuntimeMode: "auto-accept-edits",
+        allowRemoteTerminal: true,
+        effectiveAuthorizationLevel: "read-only",
+        effectiveMindMaxRuntimeMode: "approval-required",
+      },
+      projects: [
+        {
+          projectId: "p-1",
+          name: "Koto",
+          rootPath: "/workspace/koto",
+          updatedAt: "2026-12-18T00:00:00.000Z",
+          worktreeSetupCommand: "",
+          allowMainWorkspaceDispatch: false,
+          authorizationLevel: "read-only",
+          maxRuntimeMode: "auto-accept-edits",
+          mindMaxRuntimeMode: "approval-required",
+        },
+      ],
+    };
+    const remoteState: typeof localState = {
+      machine: {
+        machineId: "m-remote",
+        epochId: "ep-r1",
+        localCeiling: "read-only",
+        maxRuntimeMode: "auto-accept-edits",
+        mindMaxRuntimeMode: "approval-required",
+        allowRemoteTerminal: false,
+        effectiveAuthorizationLevel: "read-only",
+        effectiveMindMaxRuntimeMode: "approval-required",
+      },
+      projects: [
+        {
+          projectId: "p-r1",
+          name: "RemoteRepo",
+          rootPath: "/srv/remote",
+          updatedAt: "2026-12-18T00:00:00.000Z",
+          worktreeSetupCommand: "",
+          allowMainWorkspaceDispatch: false,
+          authorizationLevel: "read-only",
+          maxRuntimeMode: "auto-accept-edits",
+          mindMaxRuntimeMode: "approval-required",
+        },
+      ],
+    };
+
+    const view = {
+      revision: ++revision,
+      connected: true,
+      targetKey: "tk-m6-auth",
+      machineId: "m-local",
+      projectId: "p-1",
+      detail: "ready",
+      assistantName: "小琴",
+      maxRuntimeMode: "auto",
+      machines: [
+        { machineId: "m-local", name: "本机", local: true, connected: true },
+        { machineId: "m-remote", name: "Mac Studio", local: false, connected: true },
+      ],
+      projects: [{ id: "p-1", name: "Koto", path: "/workspace/koto" }],
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          status: "ready",
+          enabled: true,
+          defaultModel: "gpt-5.3-codex",
+          models: [{ id: "gpt-5.3-codex", name: "gpt-5.3-codex", levels: [] }],
+        },
+      ],
+      rows: [],
+      directory: {
+        locations: [
+          {
+            machineId: "m-local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p-1", name: "Koto", path: "/workspace/koto" }],
+          },
+        ],
+        items: [],
+      },
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: {
+        getInfo: () => Promise.reject(new Error("simulate-daily-instance")),
+      },
+      koto: {
+        listen() {
+          return () => {};
+        },
+        async readStatus() {
+          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 1 };
+        },
+        async local() {
+          return view;
+        },
+        async settings() {
+          return { tools: [] };
+        },
+        async projects(req: {
+          kind: string;
+          machineId?: string;
+          worktreeSetupCommand?: string;
+          allowMainWorkspaceDispatch?: boolean;
+          localCeiling?: "context-only" | "read-only" | "approve-required" | "auto-dispatch";
+          maxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+          mindMaxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+          allowRemoteTerminal?: boolean;
+          authorizationLevel?: "context-only" | "read-only" | "approve-required" | "auto-dispatch";
+        }) {
+          await (
+            window as unknown as { recordM6Project: (r: unknown) => Promise<void> }
+          ).recordM6Project(req);
+          const target = req.machineId === "m-remote" ? remoteState : localState;
+          if (req.kind === "ceiling" && req.machineId === "m-local") {
+            target.machine = {
+              ...target.machine,
+              ...(req.localCeiling ? { localCeiling: req.localCeiling } : {}),
+              ...(req.maxRuntimeMode ? { maxRuntimeMode: req.maxRuntimeMode } : {}),
+              ...(req.mindMaxRuntimeMode ? { mindMaxRuntimeMode: req.mindMaxRuntimeMode } : {}),
+              ...(req.allowRemoteTerminal !== undefined
+                ? { allowRemoteTerminal: req.allowRemoteTerminal }
+                : {}),
+            };
+          }
+          if (req.kind === "edit" && target.projects[0]) {
+            target.projects[0] = {
+              ...target.projects[0],
+              worktreeSetupCommand: req.worktreeSetupCommand ?? "",
+              allowMainWorkspaceDispatch: Boolean(req.allowMainWorkspaceDispatch),
+              updatedAt: "2026-12-18T00:05:00.000Z",
+            };
+          }
+          if (req.kind === "policy" && target.projects[0]) {
+            target.projects[0] = {
+              ...target.projects[0],
+              ...(req.authorizationLevel ? { authorizationLevel: req.authorizationLevel } : {}),
+              ...(req.maxRuntimeMode ? { maxRuntimeMode: req.maxRuntimeMode } : {}),
+              ...(req.mindMaxRuntimeMode ? { mindMaxRuntimeMode: req.mindMaxRuntimeMode } : {}),
+              updatedAt: "2026-12-18T00:06:00.000Z",
+            };
+          }
+          return target;
+        },
+        async system() {
+          return {};
+        },
+        onSystem() {
+          return () => {};
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".desktop[data-connected]")).toBeVisible();
+  await page.keyboard.press("Meta+,");
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await expect(dialog).toBeVisible();
+
+  // 1. 执行权限: local machine shows 本机安全上限, remote machine hides it and caps grant options
+  await page.locator("#settings-执行权限").click();
+  await expect(dialog.locator("[data-setting-id='permissions-ceiling']")).toBeVisible();
+  await dialog.getByRole("switch", { name: "允许远程终端" }).click();
+  const saveCeiling = dialog.getByRole("button", { name: "保存上限" });
+  await expect(saveCeiling).toHaveAttribute("data-projects-action", /"kind":"ceiling"/);
+  await saveCeiling.click();
+  await expect
+    .poll(() =>
+      projectCalls.some(
+        (c) =>
+          (c as { kind?: string; allowRemoteTerminal?: boolean }).kind === "ceiling" &&
+          (c as { allowRemoteTerminal?: boolean }).allowRemoteTerminal === false,
+      ),
+    )
+    .toBe(true);
+
+  // Switch to remote device: 本机安全上限 must NOT be shown, and out-of-ceiling grant ("自动派发") is disabled!
+  await dialog.getByRole("tab", { name: "Mac Studio" }).click();
+  await expect(dialog.locator("[data-setting-id='permissions-ceiling']")).toHaveCount(0);
+  await expect(
+    dialog
+      .locator("[data-setting-id='permissions-grant']")
+      .getByRole("button", { name: "自动派发" }),
+  ).toBeDisabled();
+
+  // 2. 项目: edit Worktree setup command + allowMainWorkspaceDispatch + project policy
+  await page.locator("#settings-项目").click();
+  await dialog.getByRole("button", { name: "管理项目 Koto" }).click();
+  await dialog.getByLabel("Koto Worktree 初始化脚本").fill("pnpm install");
+  await dialog.getByRole("switch", { name: "允许小琴在主目录派发任务" }).click();
+  const saveProject = dialog.getByRole("button", { name: "保存项目" });
+  await expect(saveProject).toHaveAttribute("data-projects-action", /"kind":"edit"/);
+  await saveProject.click();
+  await expect
+    .poll(() =>
+      projectCalls.some(
+        (c) =>
+          (c as { kind?: string; allowMainWorkspaceDispatch?: boolean }).kind === "edit" &&
+          (c as { allowMainWorkspaceDispatch?: boolean }).allowMainWorkspaceDispatch === true,
+      ),
+    )
+    .toBe(true);
+
+  // Project policy: 跨设备授权 capped at read-only -> 自动派发 disabled; update maxRuntimeMode -> auto
+  await expect(
+    dialog.locator("[data-project-row='p-1']").getByRole("button", { name: "完全访问" }).first(),
+  ).toBeDisabled();
+  await dialog
+    .locator("[data-project-policy-picker='p-1']")
+    .getByRole("button", { name: "自动执行" })
+    .click();
+  const savePolicy = dialog.getByRole("button", { name: "保存授权" });
+  await expect(savePolicy).toHaveAttribute("data-projects-action", /"kind":"policy"/);
+  await savePolicy.click();
+  await expect
+    .poll(() =>
+      projectCalls.some(
+        (c) =>
+          (c as { kind?: string; maxRuntimeMode?: string }).kind === "policy" &&
+          (c as { maxRuntimeMode?: string }).maxRuntimeMode === "auto",
+      ),
+    )
+    .toBe(true);
+});

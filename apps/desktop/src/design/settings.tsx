@@ -14,14 +14,14 @@ const sections = [
 const connectedSectionsFull = [
   ["常规", "外观", "对话"],
   ["编码工具", "执行权限"],
-  ["项目"],
-  ["关于"],
+  ["项目", "服务连接"],
+  ["快捷键", "关于"],
 ] as const;
 const connectedSectionsNoHarness = [
   ["常规", "外观", "对话"],
   ["执行权限"],
-  ["项目"],
-  ["关于"],
+  ["项目", "服务连接"],
+  ["快捷键", "关于"],
 ] as const;
 interface SettingSearchItem {
   readonly id: string;
@@ -62,6 +62,62 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     group: "外部工具",
     label: "默认编辑器",
     keywords: "常规 外部工具 默认编辑器 编辑器 VS Code Cursor Xcode 系统默认",
+    connectedOnly: true,
+  },
+  {
+    id: "general-browser",
+    tab: "常规",
+    group: "外部工具",
+    label: "默认网页浏览器",
+    keywords: "常规 外部工具 浏览器 网页浏览器 Chrome Safari Arc 系统默认",
+    connectedOnly: true,
+  },
+  {
+    id: "general-mode",
+    tab: "常规",
+    group: "运行方式",
+    label: "运行方式与接管",
+    keywords: "常规 运行方式 应用托管 外部 CLI 仅远程 接管服务 隔离开发",
+    connectedOnly: true,
+  },
+  {
+    id: "general-service",
+    tab: "常规",
+    group: "本机后台服务",
+    label: "本机后台服务管理",
+    keywords: "常规 本机后台服务 连接 启用 关闭 重置数据 排空 停服 登录项",
+    connectedOnly: true,
+  },
+  {
+    id: "general-command-link",
+    tab: "常规",
+    group: "本机后台服务",
+    label: "命令链接（koto-machine）",
+    keywords: "常规 命令链接 koto-machine 安装链接 移除链接 命令行",
+    connectedOnly: true,
+  },
+  {
+    id: "general-privacy",
+    tab: "常规",
+    group: "系统授权",
+    label: "系统授权（磁盘与终端）",
+    keywords: "常规 系统授权 完全磁盘访问权限 终端自动化 重新检查 系统设置",
+    connectedOnly: true,
+  },
+  {
+    id: "general-onboarding",
+    tab: "常规",
+    group: "初始设置与安装",
+    label: "重新打开初始设置",
+    keywords: "常规 初始设置 首次引导 向导 重开",
+    connectedOnly: true,
+  },
+  {
+    id: "general-updates",
+    tab: "常规",
+    group: "初始设置与安装",
+    label: "软件更新",
+    keywords: "常规 软件更新 检查更新 更新包",
     connectedOnly: true,
   },
   // 外观
@@ -256,6 +312,22 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     connectedOnly: true,
   },
   {
+    id: "permissions-ceiling",
+    tab: "执行权限",
+    group: "本机安全上限",
+    label: "本机安全上限与远程终端",
+    keywords: "执行权限 本机安全上限 上限 允许远程终端 跨设备授权",
+    connectedOnly: true,
+  },
+  {
+    id: "permissions-grant",
+    tab: "执行权限",
+    group: "设备授权",
+    label: "设备跨设备授权",
+    keywords: "执行权限 设备授权 跨设备授权 仅上下文 只读 需审批 自动派发",
+    connectedOnly: true,
+  },
+  {
     id: "permissions-device",
     tab: "执行权限",
     group: "授权范围",
@@ -288,22 +360,36 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     keywords: "项目 Worktree 分支 移除 Worktree",
     connectedOnly: true,
   },
-  // 服务连接 / 快捷键 (preview)
+  // 服务连接 / 快捷键
+  {
+    id: "service-instance",
+    tab: "服务连接",
+    group: "运行实例与数据隔离",
+    label: "运行实例与数据隔离",
+    keywords: "服务连接 日常实例 隔离开发 数据隔离 Swift",
+    connectedOnly: true,
+  },
   {
     id: "service-address",
     tab: "服务连接",
-    group: "服务器",
-    label: "服务地址",
-    keywords: "服务连接 服务器 地址",
-    previewOnly: true,
+    group: "Hub 与多机",
+    label: "Hub 配对与连接",
+    keywords: "服务连接 服务器 地址 Hub 配对链接 解除配对 重连 多机",
+  },
+  {
+    id: "shortcut-send",
+    tab: "快捷键",
+    group: "消息发送",
+    label: "发送快捷键",
+    keywords: "快捷键 消息发送 Enter Command Ctrl 发送",
+    connectedOnly: true,
   },
   {
     id: "shortcut-new-session",
     tab: "快捷键",
-    group: "会话操作",
-    label: "新建会话",
-    keywords: "快捷键 会话操作 新建会话",
-    previewOnly: true,
+    group: "会话与窗口",
+    label: "新建会话与工作台快捷键",
+    keywords: "快捷键 会话操作 新建会话 搜索会话 文件 变更审阅 终端 刷新",
   },
   // 关于
   {
@@ -692,6 +778,8 @@ export function Settings({
   connectedHarnesses,
   connectedGeneral,
   connectedProjects,
+  connectedService,
+  connectedShortcuts,
   connectedAbout,
   prefs,
   patch,
@@ -710,6 +798,8 @@ export function Settings({
   connectedHarnesses?: ReactNode;
   connectedGeneral?: ReactNode;
   connectedProjects?: ReactNode;
+  connectedService?: ReactNode;
+  connectedShortcuts?: ReactNode;
   connectedAbout?: ReactNode;
   start: string;
   narrow: boolean;
@@ -995,6 +1085,12 @@ export function Settings({
               connectedHarnesses
             ) : activePage === "项目" && connectedProjects ? (
               connectedProjects
+            ) : activePage === "服务连接" && connectedService ? (
+              connectedService
+            ) : activePage === "快捷键" && connectedShortcuts ? (
+              connectedShortcuts
+            ) : activePage === "执行权限" && connectedPermissions ? (
+              connectedPermissions
             ) : activePage === "关于" && connectedAbout ? (
               connectedAbout
             ) : (

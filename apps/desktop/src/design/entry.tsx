@@ -1726,6 +1726,7 @@ export function Desktop({
     function key(e: KeyboardEvent) {
       if (e.isComposing || e.defaultPrevented) return;
       if (connected) {
+        if (connected.nativePanelOpen) return;
         if (!modal && (e.metaKey || e.ctrlKey) && e.key === ",") {
           e.preventDefault();
           settings();
@@ -1822,19 +1823,23 @@ export function Desktop({
         show("搜索会话");
       }
     }
-    const unsubscribe = connected?.onSystem?.((event) => {
-      if (event.kind !== "command" || modal || connected.busy) return;
-      if (event.command === "newSession") create();
-      if (event.command === "settings") settings();
-      if (event.command === "info") setSessionInfoOpen((v) => !v);
-      if (event.command === "search") {
+    const unsubscribe = connected?.onCommand?.((command) => {
+      if (modal || connected.nativePanelOpen || connected.requestPending) return;
+      if (command === "settings") {
+        settings();
+        return;
+      }
+      if (connected.busy) return;
+      if (command === "newSession") create();
+      if (command === "info") setSessionInfoOpen((v) => !v);
+      if (command === "search") {
         connected.onOpenSearch?.();
         show("搜索会话");
       }
-      if (event.command === "files") connected.workbench?.openFiles();
-      if (event.command === "diff") connected.workbench?.openDiff();
-      if (event.command === "terminal") connected.workbench?.openTerminal("menu");
-      if (event.command === "refresh") connected.onRefresh?.();
+      if (command === "files") connected.workbench?.openFiles();
+      if (command === "diff") connected.workbench?.openDiff();
+      if (command === "terminal") connected.workbench?.openTerminal("menu");
+      if (command === "refresh") connected.onRefresh?.();
     });
     window.addEventListener("resize", resize);
     window.addEventListener("keydown", key);
@@ -1860,6 +1865,12 @@ export function Desktop({
     void current?.id;
     setSessionInfoOpen(false);
   }, [current?.id]);
+
+  useEffect(() => {
+    if (connected?.onboardingOpen && modal === "设置") {
+      show("");
+    }
+  }, [connected?.onboardingOpen, modal]);
 
   useEffect(() => {
     connected?.onModalChange?.(Boolean(modal || zoomPayload || assistantHtml));
@@ -2501,6 +2512,7 @@ export function Desktop({
           close={close}
           wide={modal === "设置"}
           search={modal === "搜索会话"}
+          blocked={Boolean(connected?.nativePanelOpen)}
           restoreFocus={() => {
             if (!focusAfterSelection.current) return false;
             focusAfterSelection.current = false;
@@ -2696,6 +2708,11 @@ export function Desktop({
               connectedHarnesses={connected?.harnesses}
               connectedGeneral={connected?.generalSettings}
               connectedProjects={connected?.projectsSettings}
+              connectedService={connected?.serviceSettings}
+              connectedShortcuts={connected?.renderShortcuts?.({
+                sendShortcut: prefs.sendShortcut,
+                onChangeSendShortcut: (sendShortcut) => patch({ sendShortcut }),
+              })}
               connectedAbout={connected?.aboutSettings}
               start={connected ? "常规" : section}
               narrow={width < 700}

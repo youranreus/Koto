@@ -65,9 +65,11 @@ async function checkRemoteMode(content) {
       await new Promise(resolve => setTimeout(resolve, 50));
       next = await window.koto.local({kind:"read"});
     }
-    const cancel = Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "取消");
+    const cancel = Array.from(dialog.querySelectorAll("button")).find(
+      b => b.textContent === "取消" || b.getAttribute("aria-label") === "关闭",
+    );
     cancel?.click();
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 80));
     return [
       next.mode,
       next.hubStatus,

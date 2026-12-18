@@ -3,7 +3,6 @@ import "./desktop.css";
 import {
   Button,
   Icon,
-  Popover,
   skillDisplayName,
   type ToastInput,
   ToastStack,
@@ -20,10 +19,12 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import {
   CascadingModelPicker,
@@ -52,11 +53,16 @@ import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
 import type { SessionItem } from "../session-search.ts";
-import { type Editor, editors, settingsGesture } from "../settings-access.ts";
-import { SystemSettings } from "../system-settings.tsx";
-import type { DesktopCommand } from "../system-types.ts";
+import { settingsGesture } from "../settings-access.ts";
+import type { DesktopCommand, SystemEvent, SystemIntent } from "../system-types.ts";
 import { type TerminalCommands, TerminalProvider } from "../terminal-dock.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
+import {
+  GeneralSystemSettings,
+  HubAndDevicesSettingsPanel,
+  MachinePermissionsSection,
+  ShortcutsSettingsPanel,
+} from "./daily-settings-panels.tsx";
 import {
   allowedRuntimeModes,
   BranchSwitcher,
@@ -69,8 +75,10 @@ import {
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
 import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
+import { OnboardingModal } from "./onboarding-modal.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
 import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
+import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
 import {
@@ -220,6 +228,41 @@ export default function Desktop({
     setView((last) => (last && last.revision > next.revision ? last : next));
   }, []);
   const targetKey = view?.targetKey;
+  const runWithView = useCallback(
+    async (intent: Intent): Promise<View | undefined> => {
+      if (lock.current) return undefined;
+      lock.current = true;
+      if (
+        intent.kind === "openProject" ||
+        intent.kind === "newSession" ||
+        intent.kind === "startSession"
+      ) {
+        navigation.current = {};
+      }
+      setBusy(true);
+      setError("");
+      try {
+        const next = await bridge.local(
+          intent.kind === "read" ? intent : { ...intent, ...(targetKey ? { targetKey } : {}) },
+        );
+        receive(next);
+        if (next.notice) pushToast({ message: next.notice });
+        if (next.error) setError(next.error);
+        return next;
+      } catch {
+        setError("操作未确认，请刷新会话后再试。");
+        return undefined;
+      } finally {
+        const latest = navigation.current?.latest;
+        navigation.current = null;
+        if (latest) receive(latest);
+        lock.current = false;
+        setBusy(false);
+      }
+    },
+    [bridge, pushToast, receive, targetKey],
+  );
+
   const run: Run = useCallback(
     async (...actions: Intent[]) => {
       if (lock.current) return false;
@@ -519,13 +562,11 @@ export default function Desktop({
   if (!view) return notice;
   return (
     <>
-      {runtime === "production" && view.targetKey && (
-        <SystemSettings bridge={bridge} view={view} busy={busy} receive={receive} />
-      )}
       <ConnectedWindow
         {...{
           view,
           run,
+          runWithView,
           runQuiet,
           saveDraftQuiet,
           refreshWorkspaceOptionsQuiet,
@@ -576,7 +617,9 @@ export interface ConnectedDesktop {
   sessionProjectId?: ((sessionId: string) => string | undefined) | undefined;
   searchItems?: readonly SessionItem[] | undefined;
   activeScope?: string | undefined;
-  onSystem?: DesktopBridge["onSystem"];
+  onCommand?: ((listener: (command: DesktopCommand) => void) => () => void) | undefined;
+  nativePanelOpen?: boolean | undefined;
+  onboardingOpen?: boolean | undefined;
   onOpenSearch?: (() => void) | undefined;
   onRefresh?: (() => void) | undefined;
   onModalChange?: ((open: boolean) => void) | undefined;
@@ -619,6 +662,13 @@ export interface ConnectedDesktop {
   harnesses?: ReactNode;
   generalSettings?: ReactNode;
   projectsSettings?: ReactNode;
+  serviceSettings?: ReactNode;
+  renderShortcuts?:
+    | ((ctx: {
+        sendShortcut: "Enter 发送" | "⌘/Ctrl+Enter 发送";
+        onChangeSendShortcut: (next: "Enter 发送" | "⌘/Ctrl+Enter 发送") => void;
+      }) => ReactNode)
+    | undefined;
   aboutSettings?: ReactNode;
   handoffBanner?: ReactNode;
   sessionInfo?: SessionInfoBridge | undefined;
@@ -1035,6 +1085,7 @@ function ConnectedWindow({
   complete,
   view,
   run,
+  runWithView,
   runQuiet,
   saveDraftQuiet,
   refreshWorkspaceOptionsQuiet,
@@ -1058,6 +1109,7 @@ function ConnectedWindow({
 }: {
   view: View;
   run: Run;
+  runWithView: (intent: Intent) => Promise<View | undefined>;
   runQuiet: (sessionId: string, intent: Intent) => Promise<boolean>;
   saveDraftQuiet: (intent: Extract<Intent, { kind: "draft" }>) => void;
   refreshWorkspaceOptionsQuiet: (projectId: string) => void;
@@ -2162,33 +2214,108 @@ function ConnectedWindow({
     [pushToast, openLiveFile, openLiveBlankFiles, openLiveDiff],
   );
 
+  const [nativePanelOpen, setNativePanelOpen] = useState(false);
+  const [reopenSetup, setReopenSetup] = useState(false);
+  const composingRef = useRef(false);
+  const commandListenersRef = useRef(new Set<(command: DesktopCommand) => void>());
+
+  const subscribeCommands = useCallback((listener: (command: DesktopCommand) => void) => {
+    commandListenersRef.current.add(listener);
+    return () => {
+      commandListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const showOnboarding = Boolean(reopenSetup || view.needsSetup);
   // Sync native macOS application menu accelerators (⇧⌘E files, ⇧⌘D diff, ⌘J terminal, ⌘R refresh, etc.)
-  const anyModalOpen = designModalOpen || Boolean(removingWorktree || handoffModal);
+  const anyModalOpen =
+    designModalOpen || showOnboarding || Boolean(removingWorktree || handoffModal);
+
+  useEffect(() => {
+    const start = () => {
+      composingRef.current = true;
+    };
+    const end = () => {
+      composingRef.current = false;
+    };
+    document.addEventListener("compositionstart", start, true);
+    document.addEventListener("compositionend", end, true);
+    document.addEventListener("blur", end, true);
+    return () => {
+      document.removeEventListener("compositionstart", start, true);
+      document.removeEventListener("compositionend", end, true);
+      document.removeEventListener("blur", end, true);
+    };
+  }, []);
+
+  const handleSystemEvent = useEffectEvent((event: SystemEvent) => {
+    switch (event.kind) {
+      case "panel":
+        flushSync(() => setNativePanelOpen(event.open));
+        return;
+      case "message":
+        pushToast({ message: event.message });
+        return;
+      case "kanban":
+        pushToast({ message: "任务看板将在后续跨端协作版本开放。" });
+        return;
+      case "command":
+        if (anyModalOpen || nativePanelOpen || composingRef.current || busy) return;
+        for (const listener of commandListenersRef.current) {
+          listener(event.command);
+        }
+        return;
+      case "machine":
+      case "project":
+      case "session":
+        void followDesktopRoute(view, event, {
+          blocked: anyModalOpen || nativePanelOpen || busy,
+          run: runWithView,
+        }).then((res) => {
+          if (!res.ok) {
+            pushToast({ message: res.message, tone: "danger" });
+            return;
+          }
+          if (effectiveLayout.right.mode === "maximized") {
+            persistLayout(setWorkbenchMaximized(effectiveLayout, false));
+          }
+        });
+        return;
+    }
+  });
+
+  useEffect(() => {
+    const stop = bridge.onSystem?.((event) => handleSystemEvent(event));
+    return () => {
+      stop?.();
+    };
+  }, [bridge]);
+
   useEffect(() => {
     if (!bridge.system) return;
-    const enabled: DesktopCommand[] = [];
-    if (!busy && !anyModalOpen) {
-      enabled.push("settings");
-      if (view.connected) {
-        enabled.push("refresh");
-        if (view.targetKey) {
-          enabled.push("newSession", "search");
-        }
-      }
-      if (workbenchTarget) {
-        enabled.push("info", "files", "diff");
-        if (view.terminals && view.connected) enabled.push("terminal");
-      }
-    }
-    void bridge
-      .system({
-        kind: "menu",
-        activeSession: Boolean(workbenchTarget),
-        modal: anyModalOpen,
-        enabled,
-      })
-      .catch(() => {});
-  }, [bridge, busy, anyModalOpen, view.connected, view.targetKey, view.terminals, workbenchTarget]);
+    const menuState = computeMenuState({
+      connected: view.connected,
+      hasTargetKey: Boolean(view.targetKey),
+      hasWorkbenchTarget: Boolean(workbenchTarget),
+      hasTerminals: Boolean(view.terminals),
+      hasSettings: Boolean(bridge.settings),
+      busy,
+      modalOpen: anyModalOpen,
+      nativePanelOpen,
+      assistantName: view.assistantName,
+    });
+    void bridge.system(menuState).catch(() => {});
+  }, [
+    bridge,
+    busy,
+    anyModalOpen,
+    nativePanelOpen,
+    view.connected,
+    view.targetKey,
+    view.terminals,
+    view.assistantName,
+    workbenchTarget,
+  ]);
 
   const downstreamHandoffs = useMemo(() => {
     if (!sessionId) return [];
@@ -2322,6 +2449,24 @@ function ConnectedWindow({
     </>
   );
 
+  const runTerminalAction = useCallback(
+    (intent: Extract<SystemIntent, { kind: "terminal" }>) => {
+      if (!bridge.system) return;
+      void bridge.system(intent).then(
+        (res) => {
+          if (res.message) pushToast({ message: res.message, tone: "danger" });
+        },
+        () => {
+          pushToast({
+            message: "无法在系统终端中执行该操作，请检查终端自动化权限。",
+            tone: "danger",
+          });
+        },
+      );
+    },
+    [bridge, pushToast],
+  );
+
   const harnessesPanel = (
     <HarnessSettingsPanel
       harnesses={view.harnesses}
@@ -2346,105 +2491,35 @@ function ConnectedWindow({
       onLoadConfigs={loadToolConfigs}
       onSaveTool={saveToolConfig}
       onProbe={probe}
+      onRunTerminalAction={bridge.system ? runTerminalAction : undefined}
       onToast={pushToast}
     />
   );
 
-  const [optimisticEditor, setOptimisticEditor] = useState<Editor | undefined>(undefined);
-  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
-  const activeEditor: Editor = optimisticEditor ?? view.editor ?? "system";
-  const generalSettings =
-    bridge.settings && view.targetKey ? (
-      <>
-        <h4>外部工具</h4>
-        <div className="formGroup">
-          <div className="field" data-setting-id="general-editor" data-editor-picker="true">
-            <span>
-              默认编辑器
-              <small>点击文件路径或打开项目目录时优先唤起的本地编辑器</small>
-            </span>
-            <Popover.Root open={editorMenuOpen} onOpenChange={setEditorMenuOpen}>
-              <Popover.Trigger asChild>
-                <button
-                  type="button"
-                  role="combobox"
-                  aria-expanded={editorMenuOpen}
-                  aria-label="默认编辑器"
-                  className="settingsSelectTrigger"
-                  disabled={busy}
-                >
-                  <span>{editors[activeEditor]}</span>
-                  <Icon name="chevron-down" size="xs" />
-                </button>
-              </Popover.Trigger>
-              <Popover.Content
-                align="end"
-                side="bottom"
-                sideOffset={6}
-                className="settingsSelectMenu"
-              >
-                <div className="settingsSelectList" role="listbox" aria-label="默认编辑器选项">
-                  {(Object.keys(editors) as Editor[]).map((editorKey) => {
-                    const gesture = settingsGesture({
-                      kind: "editor",
-                      targetKey: view.targetKey ?? "",
-                      editor: editorKey,
-                    });
-                    const isSelected = activeEditor === editorKey;
-                    return (
-                      <button
-                        key={editorKey}
-                        type="button"
-                        role="option"
-                        aria-selected={isSelected}
-                        className={`settingsSelectOption${isSelected ? " isSelected" : ""}`}
-                        disabled={busy}
-                        data-settings-action={gesture}
-                        onClick={() => {
-                          setEditorMenuOpen(false);
-                          if (isSelected || !view.targetKey || !bridge.settings) return;
-                          const prev = activeEditor;
-                          setOptimisticEditor(editorKey);
-                          void bridge
-                            .settings({
-                              kind: "editor",
-                              targetKey: view.targetKey,
-                              editor: editorKey,
-                            })
-                            .then(
-                              () => {
-                                pushToast({
-                                  message: `已切换默认编辑器为 ${editors[editorKey]}`,
-                                });
-                              },
-                              () => {
-                                setOptimisticEditor(prev);
-                                pushToast({
-                                  message: "保存默认编辑器失败，请重试",
-                                  tone: "danger",
-                                });
-                              },
-                            );
-                        }}
-                      >
-                        <span>{editors[editorKey]}</span>
-                        {isSelected && <Icon name="check" size="sm" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </Popover.Content>
-            </Popover.Root>
-          </div>
-        </div>
-      </>
-    ) : null;
+  const generalSettings = (
+    <GeneralSystemSettings
+      bridge={bridge}
+      view={view}
+      busy={busy}
+      devRuntime={devRuntime}
+      onIntent={(intent) => run(intent)}
+      onReopenSetup={() => setReopenSetup(true)}
+      onToast={pushToast}
+    />
+  );
 
   const projectsSettings = (
     <ProjectsSettingsPanel
       bridge={bridge}
       view={view}
       busy={busy}
+      onAddProject={
+        canAdd
+          ? async () => {
+              await run({ kind: "pick" });
+            }
+          : undefined
+      }
       onStartSession={(machineId, nextProjectId, projectPath) => {
         dirtyDraftRef.current = null;
         void run(
@@ -2460,6 +2535,30 @@ function ConnectedWindow({
       }}
       onRequestRemoveWorktree={(wt) => setRemovingWorktree(wt)}
       onToast={pushToast}
+    />
+  );
+
+  const serviceSettings = (
+    <HubAndDevicesSettingsPanel
+      bridge={bridge}
+      view={view}
+      busy={busy}
+      devRuntime={devRuntime}
+      onIntent={(intent) => run(intent)}
+      onToast={pushToast}
+    />
+  );
+
+  const renderShortcuts = ({
+    sendShortcut,
+    onChangeSendShortcut,
+  }: {
+    sendShortcut: "Enter 发送" | "⌘/Ctrl+Enter 发送";
+    onChangeSendShortcut: (next: "Enter 发送" | "⌘/Ctrl+Enter 发送") => void;
+  }) => (
+    <ShortcutsSettingsPanel
+      sendShortcut={sendShortcut}
+      onChangeSendShortcut={onChangeSendShortcut}
     />
   );
 
@@ -2496,7 +2595,9 @@ function ConnectedWindow({
             (id === sessionId ? projectId : undefined),
           searchItems: view.directory?.items ?? [],
           activeScope: JSON.stringify([location.machineId, projectId, sessionId ?? "new"]),
-          onSystem: bridge.onSystem,
+          onCommand: subscribeCommands,
+          nativePanelOpen,
+          onboardingOpen: showOnboarding,
           onModalChange: setDesignModalOpen,
           onRefresh: () => {
             if (view.connected && !busy) {
@@ -2738,45 +2839,58 @@ function ConnectedWindow({
           harnesses: harnessesPanel,
           generalSettings,
           projectsSettings,
+          serviceSettings,
+          renderShortcuts,
           aboutSettings,
           permissions: (
-            <>
-              <Choice
-                settingId="permissions-default"
-                label="新会话默认权限"
-                items={allowedPermissions.map((id) => runtimeNames[id])}
-                value={runtimeNames[effectiveDraftPermission]}
-                change={(name) => {
-                  const nextMode = allowedPermissions.find((key) => runtimeNames[key] === name);
-                  if (nextMode) {
-                    localStorage.setItem(permissionKey, nextMode);
-                    setPermission(nextMode);
-                  }
-                }}
+            <div className="dailyPermissionsPanel" data-settings-permissions="true">
+              <h3>执行权限</h3>
+              <h4>授权范围</h4>
+              <div className="formGroup">
+                <Choice
+                  settingId="permissions-default"
+                  label="新会话默认权限"
+                  items={allowedPermissions.map((id) => runtimeNames[id])}
+                  value={runtimeNames[effectiveDraftPermission]}
+                  change={(name) => {
+                    const nextMode = allowedPermissions.find((key) => runtimeNames[key] === name);
+                    if (nextMode) {
+                      localStorage.setItem(permissionKey, nextMode);
+                      setPermission(nextMode);
+                    }
+                  }}
+                />
+                {view.maxRuntimeMode && view.maxRuntimeMode !== "full-access" && (
+                  <p>
+                    当前设备或项目权限上限为「{runtimeNames[view.maxRuntimeMode]}
+                    」，更高档位已禁用。
+                  </p>
+                )}
+                {effectiveDraftPermission === "full-access" && (
+                  <p>完全访问允许智能体直接修改文件和执行命令。</p>
+                )}
+                {strategy && (
+                  <div className="field" data-setting-id="permissions-current">
+                    <span>当前会话</span>
+                    <RuntimeModeSelect
+                      view={view}
+                      projectId={projectId}
+                      sessionId={sessionId}
+                      draft={draft}
+                      update={update}
+                      disabled={blocked}
+                      act={run}
+                    />
+                  </div>
+                )}
+              </div>
+              <MachinePermissionsSection
+                bridge={bridge}
+                view={view}
+                busy={busy}
+                onToast={pushToast}
               />
-              {view.maxRuntimeMode && view.maxRuntimeMode !== "full-access" && (
-                <p>
-                  当前设备或项目权限上限为「{runtimeNames[view.maxRuntimeMode]}」，更高档位已禁用。
-                </p>
-              )}
-              {effectiveDraftPermission === "full-access" && (
-                <p>完全访问允许智能体直接修改文件和执行命令。</p>
-              )}
-              {strategy && (
-                <div className="field" data-setting-id="permissions-current">
-                  <span>当前会话</span>
-                  <RuntimeModeSelect
-                    view={view}
-                    projectId={projectId}
-                    sessionId={sessionId}
-                    draft={draft}
-                    update={update}
-                    disabled={blocked}
-                    act={run}
-                  />
-                </div>
-              )}
-            </>
+            </div>
           ),
           composer: {
             targetKey: view.targetKey,
@@ -3197,6 +3311,27 @@ function ConnectedWindow({
               }
             });
           }}
+        />
+      )}
+      {showOnboarding && (
+        <OnboardingModal
+          bridge={bridge}
+          view={view}
+          busy={busy}
+          firstRun={Boolean(view.needsSetup)}
+          nativePanelOpen={nativePanelOpen}
+          devRuntime={devRuntime}
+          onIntent={(intent) => run(intent)}
+          onProbe={probe}
+          onRunTerminalAction={bridge.system ? runTerminalAction : undefined}
+          onClose={async () => {
+            if (view.needsSetup) {
+              const next = await runWithView({ kind: "finishSetup" });
+              if (!next || next.needsSetup) return;
+            }
+            setReopenSetup(false);
+          }}
+          onToast={pushToast}
         />
       )}
     </TerminalProvider>
