@@ -1,8 +1,10 @@
 # Koto macOS ADE 工作台分期任务与验收
 
-2026-12-14 · 设计已确认，以下为建议实施顺序，尚未验收。任务编号仅供本文追踪。产品范围见 [v1 规格](koto-v1.md)，跨机边界见 [ADR 0011](../adr/0011-session-scoped-ade-workbench.md)，渲染候选见 [预览调研](../research/ade-file-preview.md)。
+2026-12-14 · 设计已确认，以下保留当时的实施顺序与验收标准。任务编号仅供本文追踪。产品范围见 [v1 规格](koto-v1.md)，跨机边界见 [ADR 0011](../adr/0011-session-scoped-ade-workbench.md)，渲染候选见 [预览调研](../research/ade-file-preview.md)。
 
 正式规格见 [第一期 #70](https://github.com/youranreus/Koto/issues/70) 和 [第二期 #71](https://github.com/youranreus/Koto/issues/71)。
+
+工作台视觉与交互优化已发布为 [#87](https://github.com/youranreus/Koto/issues/87)，实现进展见 [macOS 工作台样式与交互](ade-workbench-design.md)。
 
 ## 第一期 · 从对话检查代码、运行和反馈
 
