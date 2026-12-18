@@ -1318,6 +1318,10 @@
 
 /* ── M6 Daily Settings, Project Authorization, Shortcuts & Onboarding ── */
 
+.dailyNumeric {
+  font-variant-numeric: tabular-nums;
+}
+
 .dailySettingsHeaderRow {
   padding-right: 36px;
 }

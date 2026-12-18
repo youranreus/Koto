@@ -87,22 +87,23 @@ export function SystemPermissionsSection({
   onToast?: ((toast: DailySettingsToast) => void) | undefined;
 }) {
   const [info, setInfo] = useState<Snapshot | null | undefined>(undefined);
-  const [error, setError] = useState(false);
   const generation = useRef(0);
 
   const refresh = useCallback(() => {
     const req = ++generation.current;
     setInfo(undefined);
-    setError(false);
     void bridge.readStatus().then(
       (result) => {
         if (req === generation.current) setInfo(result);
       },
       () => {
-        if (req === generation.current) setInfo(null);
+        if (req === generation.current) {
+          setInfo(null);
+          onToast?.({ message: "无法读取系统授权状态，请检查访问权限后重试", tone: "danger" });
+        }
       },
     );
-  }, [bridge]);
+  }, [bridge, onToast]);
 
   useEffect(() => {
     refresh();
@@ -145,12 +146,10 @@ export function SystemPermissionsSection({
                   void bridge.system?.({ kind: "privacy", pane }).then(
                     (res) => {
                       if (res.message) {
-                        setError(true);
                         onToast?.({ message: res.message, tone: "danger" });
                       }
                     },
                     () => {
-                      setError(true);
                       onToast?.({
                         message: "无法打开系统设置，请手动前往系统设置检查权限",
                         tone: "danger",
@@ -164,11 +163,6 @@ export function SystemPermissionsSection({
             </div>
           );
         })}
-        {(error || info === null) && (
-          <div className="row dailySettingsNotice isDanger" role="alert">
-            请检查系统设置与访问权限后重试。
-          </div>
-        )}
       </div>
     </div>
   );
@@ -453,7 +447,7 @@ export function LocalServiceSection({
         {!setup && (
           <div className="row dailySettingsRow" data-setting-id="general-command-link">
             <span className="dailySettingsRowText">
-              <strong>命令链接（koto-machine）</strong>
+              <strong>命令链接</strong>
               <small>在 ~/.local/bin 中创建或移除命令行链接，关闭服务时保留原有数据</small>
             </span>
             {report?.link === "conflict" ? (
@@ -1084,26 +1078,37 @@ export function MachinePermissionsSection({
     devices[0];
   const [data, setData] = useState<ProjectSettingsData | undefined>(undefined);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const loadGenRef = useRef(0);
 
   const targetKey = view.targetKey ?? "";
   const machineId = device?.machineId ?? view.machineId;
+  const deviceOnline = device ? device.connected : view.connected;
 
   const load = useCallback(async () => {
-    if (!bridge.projects || !targetKey || !machineId || !view.connected) {
+    const reqId = ++loadGenRef.current;
+    if (!bridge.projects || !targetKey || !machineId || !deviceOnline) {
       setData(undefined);
+      setLoadFailed(false);
+      setLoading(false);
       return;
     }
     setLoading(true);
+    setLoadFailed(false);
     try {
       const next = await bridge.projects({ kind: "read", targetKey, machineId });
+      if (reqId !== loadGenRef.current) return;
       setData(next);
+      setLoadFailed(!next);
     } catch {
+      if (reqId !== loadGenRef.current) return;
       setData(undefined);
+      setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (reqId === loadGenRef.current) setLoading(false);
     }
-  }, [bridge, targetKey, machineId, view.connected]);
+  }, [bridge, targetKey, machineId, deviceOnline]);
 
   useEffect(() => {
     void load();
@@ -1120,6 +1125,7 @@ export function MachinePermissionsSection({
       const next = await bridge.projects(action);
       if (!next) throw Error();
       setData(next);
+      setLoadFailed(false);
       onToast({ message: successMessage });
     } catch {
       onToast({ message: "操作失败，请核对设备连接和授权上限后重试", tone: "danger" });
@@ -1149,6 +1155,22 @@ export function MachinePermissionsSection({
       {loading && !data ? (
         <div className="formGroup">
           <div className="settingsEmptyRow">正在读取设备授权配置…</div>
+        </div>
+      ) : !deviceOnline ? (
+        <div className="formGroup">
+          <div className="settingsEmptyRow">该设备当前未连接，连接后可管理授权配置</div>
+        </div>
+      ) : loadFailed ? (
+        <div className="formGroup">
+          <div className="row dailySettingsRow">
+            <span className="dailySettingsRowText">
+              <strong>无法读取设备授权配置</strong>
+              <small>请检查设备连接后重试</small>
+            </span>
+            <Button size="sm" variant="secondary" disabled={loading} onClick={() => void load()}>
+              重试
+            </Button>
+          </div>
         </div>
       ) : data ? (
         <MachineAuthorizationEditor
@@ -1208,15 +1230,11 @@ export function HubAndDevicesSettingsPanel({
       <div className="formGroup" data-setting-id="service-instance">
         <div className="row dailySettingsRow">
           <span className="dailySettingsRowText">
-            <strong>
-              {devRuntime
-                ? `隔离开发实例 · ${devRuntime.instance}`
-                : "日常桌面实例（Koto Desktop）"}
-            </strong>
+            <strong>{devRuntime ? `隔离开发实例 · ${devRuntime.instance}` : "日常桌面实例"}</strong>
             <small>
               {devRuntime
-                ? `独立数据目录 ${devRuntime.desktopDataDir}，与日常实例和 Swift 客户端完全隔离`
-                : "桌面配置保存于独立 Koto Desktop 目录，可连接日常本机后台服务并保留原 Swift 客户端"}
+                ? `独立数据目录 ${devRuntime.desktopDataDir}，与日常实例和原有客户端完全隔离`
+                : "配置保存在独立桌面目录，可连接日常本机后台服务并保留原有客户端"}
             </small>
           </span>
         </div>
@@ -1346,23 +1364,25 @@ export function HubAndDevicesSettingsPanel({
         </div>
       </div>
 
-      <h4>已连接设备（{devices.length}）</h4>
+      <h4 className="dailyNumeric">已连接设备（{devices.length}）</h4>
       <div className="formGroup" data-setting-id="devices-list">
         {devices.length === 0 ? (
           <div className="settingsEmptyRow">尚未发现可用设备，请连接本机后台服务或配对 Hub</div>
         ) : (
           devices.map((item) => {
             const active = item.machineId === view.machineId;
+            const duplicateName =
+              !item.local &&
+              devices.filter((other) => !other.local && other.name === item.name).length > 1;
             return (
               <div key={item.machineId} className="row dailySettingsRow">
                 <span className="dailySettingsRowText">
                   <strong>
                     <Icon name="laptop" size="sm" /> {item.local ? "本机" : item.name}
+                    {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
                     {active ? "（当前）" : ""}
                   </strong>
-                  <small>
-                    {item.connected ? "在线" : "未连接"} · {item.machineId}
-                  </small>
+                  <small>{item.connected ? "在线" : "未连接"}</small>
                 </span>
                 {!active && (
                   <Button

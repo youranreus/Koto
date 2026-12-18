@@ -1724,10 +1724,10 @@ export function Desktop({
       measure(window.innerWidth);
     }
     function key(e: KeyboardEvent) {
-      if (e.isComposing || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (connected) {
-        if (connected.nativePanelOpen) return;
-        if (!modal && (e.metaKey || e.ctrlKey) && e.key === ",") {
+        if (connected.nativePanelOpen || connected.externalModalOpen) return;
+        if (!modal && !connected.requestPending && (e.metaKey || e.ctrlKey) && e.key === ",") {
           e.preventDefault();
           settings();
           return;

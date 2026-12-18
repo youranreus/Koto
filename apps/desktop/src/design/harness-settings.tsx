@@ -1,32 +1,12 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
 import type { HarnessConfigPatch, HarnessConfigRecord, HarnessId } from "@koto/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { HARNESS_TERMINAL_ACTIONS } from "../desktop/system-controller.ts";
 import type { LocalView } from "../onboarding-types.ts";
+import { thinkingLevelName } from "../session-options.tsx";
 import { settingsGesture } from "../settings-access.ts";
 import type { SystemIntent } from "../system-types.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
-
-const HARNESS_TERMINAL_ACTIONS: Record<
-  HarnessId,
-  readonly {
-    readonly intent: Extract<SystemIntent, { kind: "terminal" }>;
-    readonly label: string;
-  }[]
-> = {
-  codex: [
-    { intent: { kind: "terminal", harness: "codex", action: "install" }, label: "终端安装" },
-    { intent: { kind: "terminal", harness: "codex", action: "login" }, label: "终端登录" },
-  ],
-  claude: [
-    { intent: { kind: "terminal", harness: "claude", action: "install" }, label: "终端安装" },
-    { intent: { kind: "terminal", harness: "claude", action: "login" }, label: "终端登录" },
-  ],
-  antigravity: [
-    { intent: { kind: "terminal", harness: "antigravity", action: "check" }, label: "检查版本" },
-    { intent: { kind: "terminal", harness: "antigravity", action: "login" }, label: "终端登录" },
-  ],
-  acp: [{ intent: { kind: "terminal", harness: "acp", action: "start" }, label: "终端启动" }],
-};
 
 export type HarnessCatalogViewItem = LocalView["harnesses"][number];
 
@@ -361,6 +341,9 @@ function HarnessDetailSection({
   const [optimisticDefaultModel, setOptimisticDefaultModel] = useState<
     { baseline: string | undefined; value: string } | undefined
   >(undefined);
+  const [optimisticThinking, setOptimisticThinking] = useState<
+    { baseline: string; value: string } | undefined
+  >(undefined);
   const [optimisticHidden, setOptimisticHidden] = useState<
     { baseline: string; value: ReadonlySet<string> } | undefined
   >(undefined);
@@ -643,6 +626,13 @@ function HarnessDetailSection({
     optimisticDefaultModel !== undefined && optimisticDefaultModel.baseline === harness.defaultModel
       ? optimisticDefaultModel.value
       : harness.defaultModel;
+  const persistedThinking = config?.defaultThinkingLevel ?? "";
+  const effectiveThinking =
+    optimisticThinking !== undefined && optimisticThinking.baseline === persistedThinking
+      ? optimisticThinking.value
+      : persistedThinking;
+  const activeModelObj = harness.models.find((m) => m.id === effectiveDefaultModel);
+  const thinkingLevels = activeModelObj?.levels ?? [];
   const statusLabel = !effectiveEnabled ? "未启用" : (harness.unavailable ?? "已就绪");
   const statusTone = statusDotKind(harness, effectiveEnabled);
 
@@ -751,6 +741,7 @@ function HarnessDetailSection({
             <Input
               id={`harness-name-${harness.id}`}
               data-settings-action={toolGesture}
+              data-escape-clears={displayName !== persistedDisplayName ? "true" : undefined}
               placeholder={defaultDisplayName}
               value={displayName}
               disabled={disconnected}
@@ -761,9 +752,10 @@ function HarnessDetailSection({
                   e.preventDefault();
                   void saveDisplayName();
                   e.currentTarget.blur();
-                } else if (e.key === "Escape") {
+                } else if (e.key === "Escape" && displayName !== persistedDisplayName) {
+                  e.preventDefault();
+                  e.stopPropagation();
                   setDisplayName(persistedDisplayName);
-                  e.currentTarget.blur();
                 }
               }}
             />
@@ -786,6 +778,7 @@ function HarnessDetailSection({
             <Input
               id={`harness-cli-${harness.id}`}
               data-settings-action={toolGesture}
+              data-escape-clears={cliPath !== persistedCliPath ? "true" : undefined}
               placeholder={runtimeMeta.cliPlaceholder}
               value={cliPath}
               disabled={disconnected}
@@ -796,9 +789,10 @@ function HarnessDetailSection({
                   e.preventDefault();
                   void saveRuntime();
                   e.currentTarget.blur();
-                } else if (e.key === "Escape") {
+                } else if (e.key === "Escape" && cliPath !== persistedCliPath) {
+                  e.preventDefault();
+                  e.stopPropagation();
                   setCliPath(persistedCliPath);
-                  e.currentTarget.blur();
                 }
               }}
             />
@@ -979,6 +973,46 @@ function HarnessDetailSection({
 
       <h4>模型</h4>
       <div className="formGroup" data-setting-id="harness-models">
+        {(thinkingLevels.length > 0 || effectiveThinking) && (
+          <div className="row dailySettingsRow" data-setting-id="harness-thinking">
+            <span className="dailySettingsRowText">
+              <strong>默认思考深度</strong>
+              <small>新建会话或切换至此工具时默认使用的思考深度</small>
+            </span>
+            <div className="settingsPillGroup">
+              {[
+                { value: "", label: "默认" },
+                ...thinkingLevels.map((level) => ({
+                  value: level.value,
+                  label: thinkingLevelName(level.value, level.label),
+                })),
+              ].map((option) => (
+                <button
+                  key={option.value || "default"}
+                  type="button"
+                  className={`settingsPillBtn${effectiveThinking === option.value ? " active" : ""}`}
+                  aria-pressed={effectiveThinking === option.value}
+                  data-settings-action={toolGesture}
+                  disabled={disconnected}
+                  onClick={() => {
+                    if (effectiveThinking === option.value) return;
+                    const prev = optimisticThinking;
+                    setOptimisticThinking({ baseline: persistedThinking, value: option.value });
+                    void commitPatch(
+                      { harnessId, defaultThinkingLevel: option.value },
+                      {
+                        message: `已更新默认思考深度为「${option.label}」`,
+                        onFail: () => setOptimisticThinking(prev),
+                      },
+                    );
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="row harnessModelToolbar">
           <div className="harnessModelSearch">
             <Input

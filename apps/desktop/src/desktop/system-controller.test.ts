@@ -72,12 +72,12 @@ describe("computeMenuState", () => {
     expect(panelState.enabled).toEqual([]);
   });
 
-  it("keeps settings enabled when disconnected but disables refresh and workbench commands", () => {
+  it("keeps settings enabled when disconnected but disables refresh and workbench commands even with an active session", () => {
     const state = computeMenuState({
       connected: false,
       hasTargetKey: true,
-      hasWorkbenchTarget: false,
-      hasTerminals: false,
+      hasWorkbenchTarget: true,
+      hasTerminals: true,
       hasSettings: true,
       busy: false,
       modalOpen: false,
@@ -85,7 +85,7 @@ describe("computeMenuState", () => {
     });
     expect(state).toEqual({
       kind: "menu",
-      activeSession: false,
+      activeSession: true,
       modal: false,
       enabled: ["settings"],
     });

@@ -92,8 +92,8 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     id: "general-command-link",
     tab: "常规",
     group: "本机后台服务",
-    label: "命令链接（koto-machine）",
-    keywords: "常规 命令链接 koto-machine 安装链接 移除链接 命令行",
+    label: "命令链接",
+    keywords: "常规 命令链接 CLI 安装链接 移除链接 命令行",
     connectedOnly: true,
   },
   {

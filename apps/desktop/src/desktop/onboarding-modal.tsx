@@ -12,28 +12,7 @@ import {
   SystemPermissionsSection,
 } from "./daily-settings-panels.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
-
-const TERMINAL_ACTIONS: Record<
-  HarnessId,
-  readonly {
-    readonly intent: Extract<SystemIntent, { kind: "terminal" }>;
-    readonly label: string;
-  }[]
-> = {
-  codex: [
-    { intent: { kind: "terminal", harness: "codex", action: "install" }, label: "安装" },
-    { intent: { kind: "terminal", harness: "codex", action: "login" }, label: "登录" },
-  ],
-  claude: [
-    { intent: { kind: "terminal", harness: "claude", action: "install" }, label: "安装" },
-    { intent: { kind: "terminal", harness: "claude", action: "login" }, label: "登录" },
-  ],
-  antigravity: [
-    { intent: { kind: "terminal", harness: "antigravity", action: "check" }, label: "检查版本" },
-    { intent: { kind: "terminal", harness: "antigravity", action: "login" }, label: "登录" },
-  ],
-  acp: [{ intent: { kind: "terminal", harness: "acp", action: "start" }, label: "启动" }],
-};
+import { HARNESS_TERMINAL_ACTIONS } from "./system-controller.ts";
 
 export function OnboardingModal({
   bridge,
@@ -126,7 +105,14 @@ export function OnboardingModal({
           openerRef.current.focus({ preventScroll: true });
         }}
         onEscapeKeyDown={(event) => {
-          if (nativePanelOpen || composingRef.current || event.isComposing || busy || closing) {
+          if (
+            nativePanelOpen ||
+            composingRef.current ||
+            event.isComposing ||
+            event.keyCode === 229 ||
+            busy ||
+            closing
+          ) {
             event.preventDefault();
           }
         }}
@@ -134,7 +120,7 @@ export function OnboardingModal({
         <header className="onboardingHeader">
           <div className="onboardingHeaderTitle">
             <Dialog.Title>初始设置</Dialog.Title>
-            <Dialog.Description className="onboardingSubtitle">
+            <Dialog.Description className="onboardingSubtitle dailyNumeric">
               第 {step + 1} 步，共 3 步 · 随时可在「设置 → 常规」中重新打开
             </Dialog.Description>
           </div>
@@ -228,7 +214,7 @@ export function OnboardingModal({
                   ) : (
                     orderedHarnesses.map((h) => {
                       const harnessId = h.id as HarnessId;
-                      const actions = TERMINAL_ACTIONS[harnessId] ?? [];
+                      const actions = HARNESS_TERMINAL_ACTIONS[harnessId] ?? [];
                       return (
                         <div key={h.id} className="row dailySettingsRow">
                           <span className="dailySettingsRowText">
@@ -249,7 +235,7 @@ export function OnboardingModal({
                                   disabled={busy}
                                   onClick={() => onRunTerminalAction(item.intent)}
                                 >
-                                  {item.label}
+                                  {item.shortLabel}
                                 </Button>
                               ))}
                             </div>

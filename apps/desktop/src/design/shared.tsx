@@ -22,7 +22,14 @@ export function Modal({
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     function dismissTopDialog(event: KeyboardEvent) {
-      if (blocked || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (
+        blocked ||
+        event.key !== "Escape" ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented
+      )
+        return;
       if (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true") {
         return;
       }
@@ -49,6 +56,8 @@ export function Modal({
         onEscapeKeyDown={(event) => {
           if (
             blocked ||
+            event.isComposing ||
+            event.keyCode === 229 ||
             (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true")
           ) {
             event.preventDefault();

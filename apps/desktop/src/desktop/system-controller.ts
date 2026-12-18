@@ -1,5 +1,59 @@
+import type { HarnessId } from "@koto/protocol";
 import type { Intent, View } from "../access.ts";
 import type { DesktopCommand, SystemEvent, SystemIntent } from "../system-types.ts";
+
+export const HARNESS_TERMINAL_ACTIONS: Record<
+  HarnessId,
+  readonly {
+    readonly intent: Extract<SystemIntent, { kind: "terminal" }>;
+    readonly label: string;
+    readonly shortLabel: string;
+  }[]
+> = {
+  codex: [
+    {
+      intent: { kind: "terminal", harness: "codex", action: "install" },
+      label: "终端安装",
+      shortLabel: "安装",
+    },
+    {
+      intent: { kind: "terminal", harness: "codex", action: "login" },
+      label: "终端登录",
+      shortLabel: "登录",
+    },
+  ],
+  claude: [
+    {
+      intent: { kind: "terminal", harness: "claude", action: "install" },
+      label: "终端安装",
+      shortLabel: "安装",
+    },
+    {
+      intent: { kind: "terminal", harness: "claude", action: "login" },
+      label: "终端登录",
+      shortLabel: "登录",
+    },
+  ],
+  antigravity: [
+    {
+      intent: { kind: "terminal", harness: "antigravity", action: "check" },
+      label: "检查版本",
+      shortLabel: "检查版本",
+    },
+    {
+      intent: { kind: "terminal", harness: "antigravity", action: "login" },
+      label: "终端登录",
+      shortLabel: "登录",
+    },
+  ],
+  acp: [
+    {
+      intent: { kind: "terminal", harness: "acp", action: "start" },
+      label: "终端启动",
+      shortLabel: "启动",
+    },
+  ],
+};
 
 export interface MenuStateInput {
   readonly connected: boolean;
@@ -27,11 +81,11 @@ export function computeMenuState(input: MenuStateInput): Extract<SystemIntent, {
       if (input.hasTargetKey) {
         enabled.push("newSession", "search");
       }
-    }
-    if (input.hasWorkbenchTarget) {
-      enabled.push("info", "files", "diff");
-      if (input.hasTerminals && input.connected) {
-        enabled.push("terminal");
+      if (input.hasWorkbenchTarget) {
+        enabled.push("info", "files", "diff");
+        if (input.hasTerminals) {
+          enabled.push("terminal");
+        }
       }
     }
   }

@@ -228,30 +228,42 @@ export default function Desktop({
     setView((last) => (last && last.revision > next.revision ? last : next));
   }, []);
   const targetKey = view?.targetKey;
-  const runWithView = useCallback(
-    async (intent: Intent): Promise<View | undefined> => {
-      if (lock.current) return undefined;
+  const executeIntents = useCallback(
+    async (actions: readonly Intent[]): Promise<{ ok: boolean; last?: View | undefined }> => {
+      if (lock.current) return { ok: false };
       lock.current = true;
       if (
-        intent.kind === "openProject" ||
-        intent.kind === "newSession" ||
-        intent.kind === "startSession"
-      ) {
+        actions.some(
+          ({ kind }) => kind === "openProject" || kind === "newSession" || kind === "startSession",
+        )
+      )
         navigation.current = {};
-      }
       setBusy(true);
       setError("");
+      let last: View | undefined;
       try {
-        const next = await bridge.local(
-          intent.kind === "read" ? intent : { ...intent, ...(targetKey ? { targetKey } : {}) },
-        );
-        receive(next);
-        if (next.notice) pushToast({ message: next.notice });
-        if (next.error) setError(next.error);
-        return next;
+        for (const intent of actions) {
+          const next = await bridge.local(
+            intent.kind === "read" ? intent : { ...intent, ...(targetKey ? { targetKey } : {}) },
+          );
+          last = next;
+          receive(next);
+          if (next.notice) pushToast({ message: next.notice });
+          if (next.error) {
+            setError(next.error);
+            pushToast({ message: next.error, tone: "danger" });
+            return { ok: false, last };
+          }
+          if (next.failed && (intent.kind === "send" || intent.kind === "prompt")) {
+            return { ok: false, last };
+          }
+        }
+        return { ok: true, last };
       } catch {
-        setError("操作未确认，请刷新会话后再试。");
-        return undefined;
+        const msg = "操作未确认，请刷新会话后再试。";
+        setError(msg);
+        pushToast({ message: msg, tone: "danger" });
+        return { ok: false, last };
       } finally {
         const latest = navigation.current?.latest;
         navigation.current = null;
@@ -263,44 +275,14 @@ export default function Desktop({
     [bridge, pushToast, receive, targetKey],
   );
 
+  const runWithView = useCallback(
+    async (intent: Intent): Promise<View | undefined> => (await executeIntents([intent])).last,
+    [executeIntents],
+  );
+
   const run: Run = useCallback(
-    async (...actions: Intent[]) => {
-      if (lock.current) return false;
-      lock.current = true;
-      if (
-        actions.some(
-          ({ kind }) => kind === "openProject" || kind === "newSession" || kind === "startSession",
-        )
-      )
-        navigation.current = {};
-      setBusy(true);
-      setError("");
-      try {
-        for (const intent of actions) {
-          const next = await bridge.local(
-            intent.kind === "read" ? intent : { ...intent, ...(targetKey ? { targetKey } : {}) },
-          );
-          receive(next);
-          if (next.notice) pushToast({ message: next.notice });
-          if (next.error) {
-            setError(next.error);
-            return false;
-          }
-          if (next.failed && (intent.kind === "send" || intent.kind === "prompt")) return false;
-        }
-        return true;
-      } catch {
-        setError("操作未确认，请刷新会话后再试。");
-        return false;
-      } finally {
-        const latest = navigation.current?.latest;
-        navigation.current = null;
-        if (latest) receive(latest);
-        lock.current = false;
-        setBusy(false);
-      }
-    },
-    [bridge, pushToast, receive, targetKey],
+    async (...actions: Intent[]) => (await executeIntents(actions)).ok,
+    [executeIntents],
   );
 
   const saveDraftQuiet = useCallback(
@@ -619,6 +601,7 @@ export interface ConnectedDesktop {
   activeScope?: string | undefined;
   onCommand?: ((listener: (command: DesktopCommand) => void) => () => void) | undefined;
   nativePanelOpen?: boolean | undefined;
+  externalModalOpen?: boolean | undefined;
   onboardingOpen?: boolean | undefined;
   onOpenSearch?: (() => void) | undefined;
   onRefresh?: (() => void) | undefined;
@@ -2597,6 +2580,7 @@ function ConnectedWindow({
           activeScope: JSON.stringify([location.machineId, projectId, sessionId ?? "new"]),
           onCommand: subscribeCommands,
           nativePanelOpen,
+          externalModalOpen: showOnboarding || Boolean(removingWorktree || handoffModal),
           onboardingOpen: showOnboarding,
           onModalChange: setDesignModalOpen,
           onRefresh: () => {

@@ -1,5 +1,5 @@
 import type { ProjectSettingsData } from "@koto/client-core";
-import { Button, Icon, Input, Switch } from "@koto/design";
+import { Button, Icon, Switch, TextArea } from "@koto/design";
 import {
   type AuthorizationLevel,
   minAuthorizationLevel,
@@ -8,7 +8,7 @@ import {
   RUNTIME_MODES,
   type RuntimeMode,
 } from "@koto/protocol";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import type { DesktopBridge, ProjectSettingsRequest, View } from "../access.ts";
 import { runtimeNames } from "../session-actions.ts";
@@ -229,8 +229,10 @@ function ProjectAuthorizationCard({
           <small>新建 Worktree 后自动执行，仅填写你信任的命令</small>
         </span>
         <div className="projectSetupRow">
-          <Input
+          <TextArea
             aria-label={`${row.name} Worktree 初始化脚本`}
+            rows={2}
+            maxLength={65536}
             placeholder="例如：pnpm install"
             value={setupDraft}
             disabled={disabled}
@@ -348,20 +350,29 @@ export function ProjectsSettingsPanel({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const loadGenRef = useRef(0);
 
   const targetKey = view.targetKey;
+  const activeMachineOnline = activeMachine ? activeMachine.connected : view.connected;
   const loadProjects = useCallback(async () => {
-    if (!bridge.projects || !targetKey || !activeMachineId || !view.connected) return;
+    const reqId = ++loadGenRef.current;
+    if (!bridge.projects || !targetKey || !activeMachineId || !activeMachineOnline) {
+      setSettingsData(undefined);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const data = await bridge.projects({ kind: "read", targetKey, machineId: activeMachineId });
+      if (reqId !== loadGenRef.current) return;
       if (data) setSettingsData(data);
     } catch {
+      if (reqId !== loadGenRef.current) return;
       // Fall back gracefully to view.directory/view.projects when bridge.projects is unavailable.
     } finally {
-      setLoading(false);
+      if (reqId === loadGenRef.current) setLoading(false);
     }
-  }, [bridge, targetKey, activeMachineId, view.connected]);
+  }, [bridge, targetKey, activeMachineId, activeMachineOnline]);
 
   useEffect(() => {
     void loadProjects();
@@ -433,15 +444,12 @@ export function ProjectsSettingsPanel({
     setSavingId(projectId);
     try {
       const next = await bridge.projects(action);
-      if (!next) throw Error("保存项目设置失败，请重试");
+      if (!next) throw Error();
       setSettingsData(next);
       onToast({ message: successMessage });
-    } catch (err) {
+    } catch {
       onToast({
-        message:
-          err instanceof Error && err.message
-            ? err.message
-            : "操作失败，请核对设备连接和授权上限后重试",
+        message: "操作失败，请核对设备连接和授权上限后重试",
         tone: "danger",
       });
     } finally {
@@ -507,7 +515,7 @@ export function ProjectsSettingsPanel({
         </div>
       )}
 
-      <h4>已添加项目（{rows.length}）</h4>
+      <h4 className="dailyNumeric">已添加项目（{rows.length}）</h4>
       <div className="formGroup" data-setting-id="projects-list">
         {rows.length === 0 ? (
           <div className="settingsEmptyRow">
@@ -581,7 +589,7 @@ export function ProjectsSettingsPanel({
 
       {activeWorktrees.length > 0 && (
         <>
-          <h4>当前项目 Worktree（{activeWorktrees.length}）</h4>
+          <h4 className="dailyNumeric">当前项目 Worktree（{activeWorktrees.length}）</h4>
           <div className="formGroup" data-setting-id="projects-worktrees">
             {activeWorktrees.map((wt) => (
               <div key={wt.id} className="projectSettingsItem">
