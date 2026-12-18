@@ -1049,23 +1049,32 @@ export class LocalClient {
     this.sessions[index] = updated;
   }
   renameSession(sessionId: string, title: string) {
-    return this.changeSession("session.rename", sessionId, { title: title.trim() });
+    const trimmed = title.trim();
+    if (!trimmed) return Promise.reject(Error("invalid_title"));
+    if (
+      this.record?.session?.sessionId === sessionId &&
+      this.feed?.session.sessionId === sessionId
+    ) {
+      return this.changeSession("session.rename", sessionId, { title: trimmed });
+    }
+    return this.mutateListedSession("session.rename", sessionId, { title: trimmed });
   }
   settleSession(sessionId: string) {
-    return this.toggleListedSession("session.settle", sessionId);
+    return this.mutateListedSession("session.settle", sessionId);
   }
   reopenSession(sessionId: string) {
-    return this.toggleListedSession("session.reopen", sessionId);
+    return this.mutateListedSession("session.reopen", sessionId);
   }
-  private async toggleListedSession(
-    method: "session.settle" | "session.reopen",
+  private async mutateListedSession(
+    method: "session.settle" | "session.reopen" | "session.rename",
     sessionId: string,
+    params: Record<string, unknown> = {},
   ) {
     if (
       this.record?.session?.sessionId === sessionId &&
       this.feed?.session.sessionId === sessionId
     ) {
-      return this.changeSession(method, sessionId);
+      return this.changeSession(method, sessionId, params);
     }
     const connection = this.online();
     const target = this.sessions.find(
@@ -1075,7 +1084,7 @@ export class LocalClient {
     this.managing.add(sessionId);
     try {
       const result = sessionStrategyUpdateResultSchema.parse(
-        await connection.request(method, { sessionId }, this.newId()),
+        await connection.request(method, { sessionId, ...params }, this.newId()),
       );
       const next = result.session;
       if (
@@ -1236,11 +1245,26 @@ export class LocalClient {
     sessionId: string,
     confirmation: { confirmed: true; confirmedWorktreeId?: string },
   ) {
-    const { connection, session, record } = this.requireSession(sessionId);
     const worktree = confirmation.confirmedWorktreeId;
+    const isActive =
+      this.record?.session?.sessionId === sessionId && this.feed?.session.sessionId === sessionId;
+    let connection: LocalConnection;
+    let session: CodingSession;
+    if (isActive) {
+      const req = this.requireSession(sessionId);
+      connection = req.connection;
+      session = req.session;
+      if (req.record.failed) throw Error("wrong_session");
+    } else {
+      connection = this.online();
+      const target = this.sessions.find(
+        (s) => s.sessionId === sessionId && s.machineId === connection.machineId,
+      );
+      if (!target || this.managing.has(sessionId)) throw Error("wrong_session");
+      session = target;
+    }
     if (
       confirmation.confirmed !== true ||
-      record.failed ||
       (worktree !== undefined && (!worktree || session.worktreeId !== worktree))
     )
       throw Error("wrong_session");
@@ -1255,7 +1279,6 @@ export class LocalClient {
       );
       const current = this.record;
       if (
-        !current ||
         this.online() !== connection ||
         !result.deleted ||
         result.sessionId !== sessionId ||
@@ -1266,6 +1289,10 @@ export class LocalClient {
       this.directoryGeneration++;
       this.terminals.release(sessionId);
       this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
+      if (!current) {
+        this.publish();
+        return result;
+      }
       const selected = current.session?.sessionId === sessionId;
       const inactive =
         current.inactive?.filter((item) => item.session?.sessionId !== sessionId) ?? [];

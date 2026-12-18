@@ -100,6 +100,7 @@ import {
   wireFrameSchema,
 } from "./frames.ts";
 import {
+  harnessAccountInfoSchema,
   harnessCapabilitiesSchema,
   harnessCatalogEntrySchema,
   harnessCatalogGetParamsSchema,
@@ -110,6 +111,7 @@ import {
   harnessCatalogUpdatedPayloadSchema,
   harnessConfigPatchSchema,
   harnessConfigRecordSchema,
+  harnessCustomModelSchema,
   harnessIdSchema,
   harnessModelInfoSchema,
   harnessProbeStatusSchema,
@@ -534,6 +536,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(harnessProbeStatusSchema, { id: "HarnessProbeStatus" });
   registry.add(harnessThinkingOptionSchema, { id: "HarnessThinkingOption" });
   registry.add(harnessModelInfoSchema, { id: "HarnessModelInfo" });
+  registry.add(harnessAccountInfoSchema, { id: "HarnessAccountInfo" });
+  registry.add(harnessCustomModelSchema, { id: "HarnessCustomModel" });
   registry.add(harnessConfigRecordSchema, { id: "HarnessConfigRecord" });
   registry.add(harnessConfigPatchSchema, { id: "HarnessConfigPatch" });
   registry.add(harnessCatalogEntrySchema, { id: "HarnessCatalogEntry" });

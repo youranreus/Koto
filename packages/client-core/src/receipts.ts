@@ -71,7 +71,6 @@ export async function findReceipt(
         message.clientActionId !== pending.clientActionId ||
         message.sessionId !== candidate.sessionId ||
         message.text !== wirePrompt(pending) ||
-        message.steered ||
         attachments.length !== expected.length ||
         attachments.some((item, i) => item.attachmentId !== expected[i])
       )

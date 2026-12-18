@@ -4631,6 +4631,25 @@ public struct KotoHandoffWorkspaceSummary: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHarnessAccountInfo: Codable, Sendable, Equatable {
+    public let email: String?
+    public let plan: String?
+    public let authType: String?
+    public let organization: String?
+
+    public init(
+        email: String? = nil,
+        plan: String? = nil,
+        authType: String? = nil,
+        organization: String? = nil
+    ) {
+        self.email = email
+        self.plan = plan
+        self.authType = authType
+        self.organization = organization
+    }
+}
+
 public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
     public let resumeSession: Bool
     public let loadSession: Bool
@@ -4686,6 +4705,7 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
 public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
     public let harnessId: KotoHarnessId
     public let displayName: String
+    public let customDisplayName: String?
     public let enabled: Bool
     public let status: KotoHarnessProbeStatus
     public let statusMessage: String?
@@ -4693,11 +4713,16 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
     public let cliPath: String?
     public let cliArgs: [String]?
     public let resolvedCliPath: String?
+    public let homeDir: String?
+    public let detectedHomeDir: String?
     public let version: String?
+    public let account: KotoHarnessAccountInfo?
     public let defaultModel: String?
     public let defaultThinkingLevel: String?
     public let detectedDefaultModel: String?
     public let detectedDefaultThinkingLevel: String?
+    public let hiddenModels: [String]?
+    public let customModels: [KotoHarnessCustomModel]?
     public let models: [KotoHarnessModelInfo]
     public let capabilities: KotoHarnessCapabilities
     public let probedAt: String?
@@ -4706,6 +4731,7 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
     public init(
         harnessId: KotoHarnessId,
         displayName: String,
+        customDisplayName: String? = nil,
         enabled: Bool,
         status: KotoHarnessProbeStatus,
         statusMessage: String? = nil,
@@ -4713,11 +4739,16 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
         cliPath: String? = nil,
         cliArgs: [String]? = nil,
         resolvedCliPath: String? = nil,
+        homeDir: String? = nil,
+        detectedHomeDir: String? = nil,
         version: String? = nil,
+        account: KotoHarnessAccountInfo? = nil,
         defaultModel: String? = nil,
         defaultThinkingLevel: String? = nil,
         detectedDefaultModel: String? = nil,
         detectedDefaultThinkingLevel: String? = nil,
+        hiddenModels: [String]? = nil,
+        customModels: [KotoHarnessCustomModel]? = nil,
         models: [KotoHarnessModelInfo],
         capabilities: KotoHarnessCapabilities,
         probedAt: String? = nil,
@@ -4725,6 +4756,7 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
     ) {
         self.harnessId = harnessId
         self.displayName = displayName
+        self.customDisplayName = customDisplayName
         self.enabled = enabled
         self.status = status
         self.statusMessage = statusMessage
@@ -4732,11 +4764,16 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
         self.cliPath = cliPath
         self.cliArgs = cliArgs
         self.resolvedCliPath = resolvedCliPath
+        self.homeDir = homeDir
+        self.detectedHomeDir = detectedHomeDir
         self.version = version
+        self.account = account
         self.defaultModel = defaultModel
         self.defaultThinkingLevel = defaultThinkingLevel
         self.detectedDefaultModel = detectedDefaultModel
         self.detectedDefaultThinkingLevel = detectedDefaultThinkingLevel
+        self.hiddenModels = hiddenModels
+        self.customModels = customModels
         self.models = models
         self.capabilities = capabilities
         self.probedAt = probedAt
@@ -4825,50 +4862,93 @@ public struct KotoHarnessCatalogUpdatedPayload: Codable, Sendable, Equatable {
 public struct KotoHarnessConfigPatch: Codable, Sendable, Equatable {
     public let harnessId: KotoHarnessId
     public let enabled: Bool?
+    public let displayName: String?
     public let cliPath: String?
     public let cliArgs: [String]?
+    public let homeDir: String?
+    public let env: [String: String]?
     public let defaultModel: String?
     public let defaultThinkingLevel: String?
+    public let hiddenModels: [String]?
+    public let customModels: [KotoHarnessCustomModel]?
 
     public init(
         harnessId: KotoHarnessId,
         enabled: Bool? = nil,
+        displayName: String? = nil,
         cliPath: String? = nil,
         cliArgs: [String]? = nil,
+        homeDir: String? = nil,
+        env: [String: String]? = nil,
         defaultModel: String? = nil,
-        defaultThinkingLevel: String? = nil
+        defaultThinkingLevel: String? = nil,
+        hiddenModels: [String]? = nil,
+        customModels: [KotoHarnessCustomModel]? = nil
     ) {
         self.harnessId = harnessId
         self.enabled = enabled
+        self.displayName = displayName
         self.cliPath = cliPath
         self.cliArgs = cliArgs
+        self.homeDir = homeDir
+        self.env = env
         self.defaultModel = defaultModel
         self.defaultThinkingLevel = defaultThinkingLevel
+        self.hiddenModels = hiddenModels
+        self.customModels = customModels
     }
 }
 
 public struct KotoHarnessConfigRecord: Codable, Sendable, Equatable {
     public let harnessId: KotoHarnessId
     public let enabled: Bool
+    public let displayName: String?
     public let cliPath: String?
     public let cliArgs: [String]?
+    public let homeDir: String?
+    public let env: [String: String]?
     public let defaultModel: String?
     public let defaultThinkingLevel: String?
+    public let hiddenModels: [String]?
+    public let customModels: [KotoHarnessCustomModel]?
 
     public init(
         harnessId: KotoHarnessId,
         enabled: Bool,
+        displayName: String? = nil,
         cliPath: String? = nil,
         cliArgs: [String]? = nil,
+        homeDir: String? = nil,
+        env: [String: String]? = nil,
         defaultModel: String? = nil,
-        defaultThinkingLevel: String? = nil
+        defaultThinkingLevel: String? = nil,
+        hiddenModels: [String]? = nil,
+        customModels: [KotoHarnessCustomModel]? = nil
     ) {
         self.harnessId = harnessId
         self.enabled = enabled
+        self.displayName = displayName
         self.cliPath = cliPath
         self.cliArgs = cliArgs
+        self.homeDir = homeDir
+        self.env = env
         self.defaultModel = defaultModel
         self.defaultThinkingLevel = defaultThinkingLevel
+        self.hiddenModels = hiddenModels
+        self.customModels = customModels
+    }
+}
+
+public struct KotoHarnessCustomModel: Codable, Sendable, Equatable {
+    public let id: String
+    public let name: String?
+
+    public init(
+        id: String,
+        name: String? = nil
+    ) {
+        self.id = id
+        self.name = name
     }
 }
 

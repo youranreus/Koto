@@ -263,7 +263,7 @@ export function toolActivity(
       label: query,
       subLabel: query,
       ...(data?.path ? { path: data.path } : {}),
-      detail: output || title,
+      detail: output || formatJson(data?.result) || title,
     };
   }
   if (kind === "ls") {
@@ -282,7 +282,16 @@ export function toolActivity(
       kind: "fetch",
       label: title,
       subLabel: data?.query ?? title,
+      detail: output || formatJson(data?.result) || title,
+    };
+  }
+  if (kind === "thinking" || kind === "think") {
+    return {
+      ...common,
+      kind: "thinking",
+      label: title || "思考",
       detail: output || title,
+      parseHeaders: true,
     };
   }
   if (kind === "task") {

@@ -46,3 +46,409 @@
 .desktop[data-request-pending] .envTag:disabled {
   opacity: 1;
 }
+
+.sessionDialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sessionDialogForm label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.sessionDialogForm .deleteWorktreeOption {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.pendingReceiptBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-top: 12px;
+  border-radius: var(--koto-radius-xl);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-status-attention-tint);
+  color: var(--koto-status-attention-text);
+  font-size: 13px;
+}
+
+.pendingReceiptActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.historyLoadMore {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.harnessSettingsRoot {
+  display: flex;
+  flex-direction: column;
+}
+
+.harnessTabBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 20px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-fill-quaternary);
+  border: 1px solid var(--koto-border-tertiary);
+}
+
+.harnessTabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--koto-radius-base);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.harnessTabBtn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.harnessTabBtn.isSelected {
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  box-shadow: 0 1px 2px var(--koto-elevation-control-shadow);
+}
+
+.harnessTabLabel {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.harnessStatusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--koto-radius-full);
+  flex-shrink: 0;
+}
+
+.harnessStatusDot.is-ready {
+  background: var(--koto-status-online);
+}
+
+.harnessStatusDot.is-attention {
+  background: var(--koto-status-attention);
+}
+
+.harnessStatusDot.is-muted {
+  background: var(--koto-text-quaternary);
+}
+
+.harnessSection h4 {
+  margin: 24px 8px 10px;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--koto-text-secondary);
+}
+
+.harnessHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.harnessHeaderIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.harnessHeaderIdentity h3 {
+  margin: 0;
+}
+
+.harnessVersionPill {
+  font-family: var(--koto-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--koto-text-secondary);
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary);
+}
+
+.harnessHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.harnessFeedbackBanner {
+  margin: 8px 4px 0;
+  font-size: 12px;
+  color: var(--koto-status-online-text);
+}
+
+.harnessFeedbackBanner[data-invalid="true"] {
+  color: var(--koto-status-danger-text);
+}
+
+.harnessRowText {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.harnessRowText label {
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.harnessRowText code {
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+  padding: 1px 4px;
+  border-radius: var(--koto-radius-xs);
+  background: var(--koto-fill-inline-code);
+}
+
+.harnessStatusRow,
+.harnessFieldRow,
+.harnessEnvHeaderRow,
+.harnessCardActionsRow {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.harnessStatusHeadline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.harnessStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-full);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.harnessStatusBadge.is-ready {
+  background: var(--koto-status-online-tint);
+  color: var(--koto-status-online-text);
+}
+
+.harnessStatusBadge.is-attention {
+  background: var(--koto-status-attention-tint);
+  color: var(--koto-status-attention-text);
+}
+
+.harnessStatusBadge.is-muted {
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+}
+
+.harnessAccountSummary {
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.harnessMetaStat {
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.harnessFieldControl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 260px;
+  min-width: 180px;
+}
+
+.harnessFieldControl input {
+  width: 100%;
+}
+
+.harnessActionButtons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.harnessEnvRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.harnessEnvKeyInput {
+  flex: 1 1 160px;
+  font-family: var(--koto-font-mono);
+}
+
+.harnessEnvEquals {
+  color: var(--koto-text-tertiary);
+  font-family: var(--koto-font-mono);
+}
+
+.harnessEnvValInput {
+  flex: 1.4 1 200px;
+  font-family: var(--koto-font-mono);
+}
+
+.harnessModelToolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.harnessModelSearch {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
+
+.harnessModelSearch input {
+  width: 100%;
+}
+
+.harnessModelToolbarRight {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.harnessAddModelRow {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.harnessAddModelRow input {
+  flex: 1 1 150px;
+}
+
+.harnessModelRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.harnessModelRow.isHidden {
+  opacity: 0.6;
+}
+
+.harnessDefaultBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-icon-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.harnessDefaultBtn:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.harnessDefaultBtn.isActive {
+  background: var(--koto-accent-tint);
+  color: var(--koto-accent-text);
+  cursor: default;
+}
+
+.harnessModelMeta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.harnessModelName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.harnessModelId {
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+}
+
+.harnessModelTag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+}
+
+.harnessModelTag.isDefault {
+  background: var(--koto-accent-tint);
+  color: var(--koto-accent-text);
+}
+
+.harnessModelActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.harnessHiddenGroupLabel {
+  padding: 12px 0 6px;
+  border-top: 1px solid var(--koto-border-tertiary);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+}
+
+.harnessEmptyModels {
+  color: var(--koto-text-tertiary);
+  font-size: 13px;
+}

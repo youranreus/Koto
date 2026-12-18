@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import {
+  type HarnessAccountInfo,
   type HarnessCapabilities,
   type HarnessId,
   type HarnessModelInfo,
@@ -11,40 +12,46 @@ import {
   harnessThinkingOptionSchema,
   type JsonObject,
   type JsonValue,
+  type PlanStepStatus,
   type RuntimeMode,
   type RuntimeRequestDecision,
+  type SessionPlanStep,
+  type SessionTokenUsage,
   type ToolCallStatus,
   type ToolCallSummary,
   toolCallSummarySchema,
 } from "@koto/protocol";
 import { AcpJsonRpcClient, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
-import type {
-  HarnessAdapter,
-  HarnessCreateSessionInput,
-  HarnessExternalSessionInfo,
-  HarnessPermissionDecision,
-  HarnessPermissionHandler,
-  HarnessPermissionOption,
-  HarnessPermissionRequest,
-  HarnessProbeOptions,
-  HarnessProbeResult,
-  HarnessPromptCallbacks,
-  HarnessPromptInput,
-  HarnessPromptResult,
-  HarnessResumeSessionInput,
-  HarnessRuntimeConfigOverride,
-  HarnessSessionHandle,
-  HarnessSessionModelConfigState,
-  HarnessToolCallUpdate,
-  HarnessUpdateSessionConfigInput,
+import {
+  type HarnessAdapter,
+  type HarnessCreateSessionInput,
+  type HarnessExternalSessionInfo,
+  type HarnessPermissionDecision,
+  type HarnessPermissionHandler,
+  type HarnessPermissionOption,
+  type HarnessPermissionRequest,
+  type HarnessProbeOptions,
+  type HarnessProbeResult,
+  type HarnessPromptCallbacks,
+  type HarnessPromptInput,
+  type HarnessPromptResult,
+  type HarnessResumeSessionInput,
+  type HarnessRuntimeConfigOverride,
+  type HarnessSessionHandle,
+  type HarnessSessionModelConfigState,
+  type HarnessToolCallUpdate,
+  HarnessUnresumableContextError,
+  type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
 import {
   asRecord,
   formatAttachmentFallbackNote,
   formatThinkingLevelLabel,
   isAuthErrorMessage,
+  mergeRuntimeEnv,
   resolveExecutablePath,
 } from "./shared.ts";
+import { buildUnifiedDiffFromTexts } from "./unified-diff.ts";
 
 export interface AcpHarnessAdapterOptions {
   readonly harnessId?: HarnessId;
@@ -160,12 +167,233 @@ function normalizeToolCallStatus(raw: unknown): ToolCallStatus {
     case "failed":
     case "error":
       return "failed";
+    case "declined":
     case "cancelled":
     case "canceled":
       return "cancelled";
     default:
       return "in_progress";
   }
+}
+
+function normalizeAcpToolKind(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length === 0) return undefined;
+  switch (raw) {
+    case "move":
+      return "edit";
+    case "think":
+      return "thinking";
+    case "switch_mode":
+      return "other";
+    default:
+      return raw;
+  }
+}
+
+function extractAcpLocationsPath(locations: unknown): string | undefined {
+  if (!Array.isArray(locations)) return undefined;
+  for (const loc of locations) {
+    const rec = asRecord(loc);
+    if (rec && typeof rec.path === "string" && rec.path.length > 0) {
+      return rec.path;
+    }
+  }
+  return undefined;
+}
+
+function extractAcpContentDetails(content: unknown): {
+  readonly changes?: Array<Record<string, unknown>>;
+  readonly outputText?: string;
+} {
+  if (!Array.isArray(content) || content.length === 0) {
+    return {};
+  }
+  const changes: Array<Record<string, unknown>> = [];
+  const textParts: string[] = [];
+
+  for (const item of content) {
+    const rec = asRecord(item);
+    if (rec === null) continue;
+    if (rec.type === "diff" && typeof rec.path === "string" && rec.path.length > 0) {
+      const oldText = typeof rec.oldText === "string" ? rec.oldText : undefined;
+      const newText = typeof rec.newText === "string" ? rec.newText : undefined;
+      const diff = buildUnifiedDiffFromTexts(oldText, newText);
+      const kind =
+        oldText === undefined && newText !== undefined
+          ? "add"
+          : oldText !== undefined && newText === undefined
+            ? "delete"
+            : "update";
+      changes.push({
+        path: rec.path,
+        kind,
+        ...(diff !== undefined ? { diff } : {}),
+      });
+    } else if (rec.type === "content") {
+      const text = extractTextFromContent(rec.content);
+      if (text.length > 0) textParts.push(text);
+    } else if (rec.type === "text" && typeof rec.text === "string" && rec.text.length > 0) {
+      textParts.push(rec.text);
+    }
+  }
+
+  return {
+    ...(changes.length > 0 ? { changes } : {}),
+    ...(textParts.length > 0 ? { outputText: textParts.join("\n") } : {}),
+  };
+}
+
+function normalizeAcpRawInput(
+  rawInput: unknown,
+  locations: unknown,
+  contentChanges?: Array<Record<string, unknown>>,
+): JsonValue | undefined {
+  const inputRec = asRecord(rawInput);
+  const locPath = extractAcpLocationsPath(locations);
+  if (locPath === undefined && !contentChanges?.length) {
+    return rawInput !== undefined ? (rawInput as JsonValue) : undefined;
+  }
+
+  const out: Record<string, unknown> = inputRec ? { ...inputRec } : {};
+  if (
+    locPath !== undefined &&
+    typeof out.path !== "string" &&
+    typeof out.file_path !== "string" &&
+    typeof out.filePath !== "string" &&
+    typeof out.file !== "string"
+  ) {
+    out.path = locPath;
+  }
+  if (contentChanges && contentChanges.length > 0 && !Array.isArray(out.changes)) {
+    out.changes = contentChanges;
+  }
+  return Object.keys(out).length > 0 ? (out as JsonValue) : undefined;
+}
+
+function normalizeAcpRawOutput(
+  rawOutput: unknown,
+  contentOutputText?: string,
+  wasDeclined?: boolean,
+): JsonValue | undefined {
+  const out: Record<string, unknown> = {};
+  if (wasDeclined) {
+    out.declined = true;
+  }
+  if (typeof rawOutput === "string") {
+    if (rawOutput.length > 0) out.output = rawOutput;
+  } else if (Array.isArray(rawOutput)) {
+    const text = extractTextFromContent(rawOutput);
+    if (text.length > 0) out.output = text;
+    else out.result = rawOutput as JsonValue;
+  } else {
+    const rec = asRecord(rawOutput);
+    if (rec !== null) {
+      Object.assign(out, rec);
+      if (
+        typeof rec.output !== "string" &&
+        (typeof rec.stdout === "string" || typeof rec.stderr === "string")
+      ) {
+        const stdout = typeof rec.stdout === "string" ? rec.stdout : "";
+        const stderr = typeof rec.stderr === "string" ? rec.stderr : "";
+        const combined = [stdout, stderr]
+          .filter((s) => s.length > 0)
+          .join(stdout.endsWith("\n") ? "" : "\n");
+        if (combined.length > 0) out.output = combined;
+      }
+      if (typeof rec.error === "object" && rec.error !== null && !Array.isArray(rec.error)) {
+        const errRec = asRecord(rec.error);
+        if (typeof errRec?.message === "string") {
+          out.error = errRec.message;
+        }
+      }
+    }
+  }
+  if (
+    typeof out.output !== "string" &&
+    contentOutputText !== undefined &&
+    contentOutputText.length > 0
+  ) {
+    out.output = contentOutputText;
+  }
+  return Object.keys(out).length > 0 ? (out as JsonValue) : undefined;
+}
+
+function normalizeAcpPlanStatus(raw: unknown): PlanStepStatus {
+  switch (raw) {
+    case "completed":
+    case "done":
+      return "completed";
+    case "in_progress":
+    case "inProgress":
+    case "running":
+      return "in_progress";
+    default:
+      return "pending";
+  }
+}
+
+function extractAcpTokenUsage(raw: unknown): SessionTokenUsage | undefined {
+  const rec = asRecord(raw);
+  if (rec === null) return undefined;
+  const used =
+    typeof rec.used === "number"
+      ? rec.used
+      : typeof rec.contextTokens === "number"
+        ? rec.contextTokens
+        : typeof rec.context_tokens === "number"
+          ? rec.context_tokens
+          : undefined;
+  const size =
+    typeof rec.size === "number"
+      ? rec.size
+      : typeof rec.modelContextWindow === "number"
+        ? rec.modelContextWindow
+        : typeof rec.contextWindow === "number"
+          ? rec.contextWindow
+          : undefined;
+  const inputTokens =
+    typeof rec.inputTokens === "number"
+      ? rec.inputTokens
+      : typeof rec.input_tokens === "number"
+        ? rec.input_tokens
+        : undefined;
+  const outputTokens =
+    typeof rec.outputTokens === "number"
+      ? rec.outputTokens
+      : typeof rec.output_tokens === "number"
+        ? rec.output_tokens
+        : undefined;
+  const cachedInputTokens =
+    typeof rec.cachedReadTokens === "number"
+      ? rec.cachedReadTokens
+      : typeof rec.cachedInputTokens === "number"
+        ? rec.cachedInputTokens
+        : typeof rec.cached_input_tokens === "number"
+          ? rec.cached_input_tokens
+          : undefined;
+  const totalTokens =
+    typeof rec.totalTokens === "number"
+      ? rec.totalTokens
+      : typeof rec.total_tokens === "number"
+        ? rec.total_tokens
+        : inputTokens !== undefined || outputTokens !== undefined
+          ? (inputTokens ?? 0) + (outputTokens ?? 0)
+          : used;
+
+  if (totalTokens === undefined && used === undefined) {
+    return undefined;
+  }
+
+  return {
+    totalTokens: Math.max(0, Math.round(totalTokens ?? used ?? 0)),
+    ...(used !== undefined && used >= 0 ? { contextTokens: Math.round(used) } : {}),
+    inputTokens: Math.max(0, Math.round(inputTokens ?? used ?? 0)),
+    ...(cachedInputTokens !== undefined && cachedInputTokens >= 0
+      ? { cachedInputTokens: Math.round(cachedInputTokens) }
+      : {}),
+    outputTokens: Math.max(0, Math.round(outputTokens ?? 0)),
+    ...(size !== undefined && size > 0 ? { modelContextWindow: Math.round(size) } : {}),
+  };
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -208,10 +436,15 @@ function normalizeToolCallSummary(raw: Record<string, unknown>): ToolCallSummary
     return null;
   }
   const title = extractToolCallTitle(raw) ?? toolCallId;
-  const kind = typeof raw.kind === "string" && raw.kind.length > 0 ? raw.kind : undefined;
+  const kind = normalizeAcpToolKind(raw.kind);
   const status = normalizeToolCallStatus(raw.status);
-  const rawInput = raw.rawInput !== undefined ? (raw.rawInput as JsonValue) : undefined;
-  const rawOutput = raw.rawOutput !== undefined ? (raw.rawOutput as JsonValue) : undefined;
+  const contentDetails = extractAcpContentDetails(raw.content);
+  const rawInput = normalizeAcpRawInput(raw.rawInput, raw.locations, contentDetails.changes);
+  const rawOutput = normalizeAcpRawOutput(
+    raw.rawOutput,
+    contentDetails.outputText,
+    raw.status === "declined",
+  );
 
   return toolCallSummarySchema.parse({
     toolCallId,
@@ -229,10 +462,15 @@ function normalizeToolCallUpdate(raw: Record<string, unknown>): HarnessToolCallU
     return null;
   }
   const title = extractToolCallTitle(raw);
-  const kind = typeof raw.kind === "string" && raw.kind.length > 0 ? raw.kind : undefined;
+  const kind = normalizeAcpToolKind(raw.kind);
   const status = raw.status !== undefined ? normalizeToolCallStatus(raw.status) : undefined;
-  const rawInput = raw.rawInput !== undefined ? (raw.rawInput as JsonValue) : undefined;
-  const rawOutput = raw.rawOutput !== undefined ? (raw.rawOutput as JsonValue) : undefined;
+  const contentDetails = extractAcpContentDetails(raw.content);
+  const rawInput = normalizeAcpRawInput(raw.rawInput, raw.locations, contentDetails.changes);
+  const rawOutput = normalizeAcpRawOutput(
+    raw.rawOutput,
+    contentDetails.outputText,
+    raw.status === "declined",
+  );
 
   return {
     toolCallId,
@@ -528,6 +766,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   private readonly explicitCommandProvided: boolean;
   private command: string;
   private args: readonly string[];
+  private customEnv?: Readonly<Record<string, string>>;
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly clientName: string;
   private readonly clientVersion: string;
@@ -552,7 +791,28 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
   configureRuntime(config: HarnessRuntimeConfigOverride): void {
     this.command = config.cliPath ?? this.defaultCommand;
-    this.args = config.cliArgs !== undefined ? [...config.cliArgs] : [...this.defaultArgs];
+    if (config.cliArgs !== undefined && config.cliArgs.length > 0) {
+      if (this.harnessId === "antigravity" && config.cliArgs[0] !== "acp") {
+        this.args = [...this.defaultArgs, ...config.cliArgs];
+      } else {
+        this.args = [...config.cliArgs];
+      }
+    } else {
+      this.args = [...this.defaultArgs];
+    }
+    if (config.env !== undefined && Object.keys(config.env).length > 0) {
+      this.customEnv = { ...config.env };
+    } else {
+      delete this.customEnv;
+    }
+  }
+
+  private buildSpawnEnv(): NodeJS.ProcessEnv {
+    return mergeRuntimeEnv(sanitizeAcpSpawnEnv(this.getEnv()), this.customEnv);
+  }
+
+  protected readProbeAccount(_init: unknown, _session: unknown): HarnessAccountInfo | undefined {
+    return undefined;
   }
 
   getDefaultCapabilities(): HarnessCapabilities {
@@ -560,7 +820,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   }
 
   async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
-    const env = sanitizeAcpSpawnEnv(this.getEnv());
+    const env = this.buildSpawnEnv();
     const timeoutMs = options?.timeoutMs ?? Math.min(this.initTimeoutMs, 12_000);
     const defaultInstallHint = this.harnessId === "antigravity" ? "agy login" : undefined;
 
@@ -640,10 +900,13 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           .catch(() => {});
       }
 
+      const account = this.readProbeAccount(initResult, newSessionResult);
+
       return {
         status: "ready",
         resolvedCliPath,
         ...(version !== undefined ? { version } : {}),
+        ...(account !== undefined ? { account } : {}),
         models: parsed.models,
         ...(parsed.currentModel !== undefined ? { detectedDefaultModel: parsed.currentModel } : {}),
         ...(parsed.currentThinkingLevel !== undefined
@@ -722,13 +985,28 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   }
 
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
-    return this.attachExistingSession(input, (proc) =>
-      proc.capabilities.resumeSession ? "session/resume" : "session/load",
-    );
+    return this.attachExistingSession(input, (proc) => {
+      if (proc.capabilities.resumeSession) return "session/resume";
+      if (proc.capabilities.loadSession) return "session/load";
+      throw new HarnessUnresumableContextError(
+        this.harnessId,
+        input.harnessSessionId,
+        `ACP harness "${this.harnessId}" does not support resuming or loading existing sessions`,
+      );
+    });
   }
 
   async loadSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
-    return this.attachExistingSession(input, () => "session/load");
+    return this.attachExistingSession(input, (proc) => {
+      if (!proc.capabilities.loadSession) {
+        throw new HarnessUnresumableContextError(
+          this.harnessId,
+          input.harnessSessionId,
+          `ACP harness "${this.harnessId}" does not support session/load`,
+        );
+      }
+      return "session/load";
+    });
   }
 
   private async attachExistingSession(
@@ -754,7 +1032,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         this.initTimeoutMs,
       )) as Record<string, unknown> | undefined;
       if (typeof result?.sessionId === "string" && result.sessionId !== input.harnessSessionId) {
-        throw new Error("未能恢复原会话，请检查会话记录后重试");
+        throw new HarnessUnresumableContextError(
+          this.harnessId,
+          input.harnessSessionId,
+          "未能恢复原会话，请检查会话记录后重试",
+        );
       }
       proc.harnessSessionId = input.harnessSessionId;
       this.readCapabilities(proc.capabilities, undefined, result);
@@ -777,6 +1059,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     if (proc === undefined || !proc.client.isAlive()) {
       throw new Error(`ACP process for session "${input.sessionId}" is not loaded`);
     }
+    if (input.thinkingLevel === null) {
+      delete proc.currentThinkingLevel;
+    }
     await this.applyModelAndThinking(proc, input.model, input.thinkingLevel ?? undefined);
     return this.snapshotProcModelConfig(proc);
   }
@@ -791,7 +1076,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           command: this.command,
           args: this.args,
           cwd: cwd ?? process.cwd(),
-          env: sanitizeAcpSpawnEnv(this.getEnv()),
+          env: this.buildSpawnEnv(),
           requestTimeoutMs: this.initTimeoutMs,
         });
         await tempClient.request("initialize", this.buildInitializePayload(), this.initTimeoutMs);
@@ -932,6 +1217,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         this.promptTimeoutMs,
       );
       const rec = asRecord(rawResult);
+      const resultUsage = extractAcpTokenUsage(rec?.usage ?? rec?.tokenUsage);
+      if (resultUsage !== undefined) {
+        callbacks.onTelemetryUpdate?.({ tokenUsage: resultUsage });
+      }
       const stopReason =
         typeof rec?.stopReason === "string" && rec.stopReason.length > 0
           ? rec.stopReason
@@ -1158,7 +1447,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       command: this.command,
       args: this.args,
       cwd: params.cwd,
-      env: sanitizeAcpSpawnEnv(this.getEnv()),
+      env: this.buildSpawnEnv(),
       requestTimeoutMs: this.initTimeoutMs,
       onNotification: (method, notifParams) => {
         if (procRef !== null) {
@@ -1268,6 +1557,45 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         }
         break;
       }
+      case "plan": {
+        const rawEntries = Array.isArray(update.entries)
+          ? update.entries
+          : Array.isArray(update.steps)
+            ? update.steps
+            : [];
+        const steps: SessionPlanStep[] = [];
+        for (const entry of rawEntries) {
+          const rec = asRecord(entry);
+          if (!rec) continue;
+          const stepText =
+            typeof rec.content === "string" && rec.content.trim().length > 0
+              ? rec.content.trim()
+              : typeof rec.step === "string" && rec.step.trim().length > 0
+                ? rec.step.trim()
+                : undefined;
+          if (stepText !== undefined) {
+            steps.push({ step: stepText, status: normalizeAcpPlanStatus(rec.status) });
+          }
+        }
+        if (steps.length > 0) {
+          const explanation =
+            typeof update.explanation === "string" && update.explanation.trim().length > 0
+              ? update.explanation.trim()
+              : undefined;
+          callbacks.onPlanUpdate?.({
+            ...(explanation !== undefined ? { explanation } : {}),
+            steps,
+          });
+        }
+        break;
+      }
+      case "usage_update": {
+        const tokenUsage = extractAcpTokenUsage(update.usage ?? update);
+        if (tokenUsage !== undefined) {
+          callbacks.onTelemetryUpdate?.({ tokenUsage });
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1320,12 +1648,27 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       (handler !== undefined ? await handler(request) : selectFallbackPermissionDecision(options));
 
     if (decision.outcome === "selected") {
+      const declined = decision.decision === "decline" || decision.optionId === "decline";
+      if (declined && toolCall.toolCallId !== "unknown") {
+        proc.activeCallbacks?.onToolCallUpdate({
+          toolCallId: toolCall.toolCallId,
+          status: "cancelled",
+          rawOutput: { declined: true },
+        });
+      }
       return {
         outcome: {
           outcome: "selected",
           optionId: decision.optionId,
         },
       };
+    }
+    if (toolCall.toolCallId !== "unknown") {
+      proc.activeCallbacks?.onToolCallUpdate({
+        toolCallId: toolCall.toolCallId,
+        status: "cancelled",
+        rawOutput: { declined: true },
+      });
     }
     return {
       outcome: {
@@ -1348,7 +1691,18 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           : "Input Required";
     const requestedSchema = asRecord(root.requestedSchema) as JsonObject | null;
 
-    const options = normalizePermissionOptions(root.options, "choice");
+    const rawOptions = Array.isArray(root.options) ? root.options : [];
+    const options: HarnessPermissionOption[] = [];
+    for (const opt of rawOptions) {
+      const rec = asRecord(opt);
+      if (rec && typeof rec.optionId === "string") {
+        options.push({
+          optionId: rec.optionId,
+          name: typeof rec.name === "string" ? rec.name : rec.optionId,
+          kind: "choice",
+        });
+      }
+    }
 
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,

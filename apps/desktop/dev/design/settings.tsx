@@ -347,6 +347,7 @@ function VerifiedField({
 }
 export function Settings({
   connectedPermissions,
+  connectedHarnesses,
   prefs,
   patch,
   available,
@@ -361,6 +362,7 @@ export function Settings({
   offline: boolean;
   recover: (reason: "权限不足" | "离线") => void;
   connectedPermissions?: ReactNode;
+  connectedHarnesses?: ReactNode;
   start: string;
   narrow: boolean;
 }) {
@@ -369,7 +371,11 @@ export function Settings({
   const navRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const { local, shared } = prefs;
   const p = local ?? shared;
-  const groups = connectedPermissions ? [["执行权限"] as const] : sections;
+  const groups = connectedPermissions
+    ? ([
+        connectedHarnesses ? (["执行权限", "编码工具"] as const) : (["执行权限"] as const),
+      ] as const)
+    : sections;
   const allPages = groups.flat();
   return (
     <div className="settings">
@@ -428,177 +434,185 @@ export function Settings({
             </Button>
           )}
           <div className="settingsContent">
-            <h3>{page || "常规"}</h3>
-            {page !== "外观" && (
-              <h4>
-                {
-                  {
-                    常规: "应用",
-                    对话: "阅读",
-                    工作台: "文件显示",
-                    编码工具: "新建会话",
-                    助理: "显示",
-                    执行权限: "授权范围",
-                    设备: "连接状态",
-                    项目: "项目文件夹",
-                    服务连接: "服务器",
-                    快捷键: "会话操作",
-                    关于: "应用信息",
-                  }[page || "常规"]
-                }
-              </h4>
-            )}
-            <div className={page === "外观" ? "appearance" : "formGroup"}>
-              {(!page || page === "常规") && (
-                <>
-                  <Choice
-                    label="主题"
-                    items={["跟随系统", "浅色", "深色"] as const}
-                    value={prefs.theme}
-                    change={(theme) => patch({ theme })}
-                  />
-                  <Choice
-                    label="滚动条"
-                    items={["跟随系统", "滚动时显示", "始终显示"] as const}
-                    value={prefs.scrollbar}
-                    change={(scrollbar) => patch({ scrollbar })}
-                  />
-                  <Choice
-                    label="减少动态效果"
-                    items={["跟随系统", "始终减少", "从不减少"] as const}
-                    value={prefs.motion}
-                    change={(motion) => patch({ motion })}
-                  />
-                </>
-              )}
-              {page === "外观" && <Appearance prefs={prefs} patch={patch} />}
-              {page === "对话" && (
-                <>
-                  <label htmlFor="wide-chat">
-                    <span>
-                      宽对话<small>在大窗口中增加消息的显示宽度</small>
-                    </span>
-                    <Switch
-                      id="wide-chat"
-                      checked={prefs.wide}
-                      onCheckedChange={(checked) => patch({ wide: checked })}
-                    />
-                  </label>
-                  <Choice
-                    label="发送快捷键"
-                    items={["Enter 发送", "⌘/Ctrl+Enter 发送"] as const}
-                    value={prefs.sendShortcut}
-                    change={(sendShortcut) => patch({ sendShortcut })}
-                  />
-                  <label htmlFor="public-prose-always">
-                    <span>
-                      公开中间说明始终可见
-                      <small>完成后仍保留执行过程中的公开说明文字</small>
-                    </span>
-                    <Switch
-                      id="public-prose-always"
-                      checked={prefs.showPublicProseAlways}
-                      onCheckedChange={(checked) => patch({ showPublicProseAlways: checked })}
-                    />
-                  </label>
-                  <label htmlFor="collapse-long-code">
-                    <span>
-                      默认折叠长代码块
-                      <small>超过 14 行的代码块自动收起以保持正文连贯</small>
-                    </span>
-                    <Switch
-                      id="collapse-long-code"
-                      checked={prefs.collapseLongCode}
-                      onCheckedChange={(checked) => patch({ collapseLongCode: checked })}
-                    />
-                  </label>
-                </>
-              )}
-              {page === "工作台" && (
-                <NumberField
-                  label="代码字号"
-                  value={p.codeSize}
-                  min={10}
-                  max={22}
-                  reset={12}
-                  change={(codeSize) => patch({ [local ? "local" : "shared"]: { ...p, codeSize } })}
-                />
-              )}
-              {page === "编码工具" && (
-                <Choice
-                  label="默认工具"
-                  items={["Codex", "Claude"] as const}
-                  value={prefs.tool}
-                  change={(tool) => patch({ tool })}
-                />
-              )}
-              {page === "助理" && (
-                <label htmlFor="assistantName">
-                  <span>
-                    显示名称<small>在导航和对话标题中使用</small>
-                  </span>
-                  <Input
-                    id="assistantName"
-                    placeholder="助理"
-                    value={prefs.name}
-                    onChange={(e) => patch({ name: e.target.value })}
-                  />
-                </label>
-              )}
-              {page === "执行权限" &&
-                (connectedPermissions ?? (
-                  <Permissions prefs={prefs} patch={patch} recover={recover} />
-                ))}
-              {page === "设备" && (
-                <>
-                  {Array.from(new Set(projects.map((x) => x.device))).map((d) => (
-                    <p key={d}>
-                      <Icon name="laptop" />
-                      {d}
-                      <small className="deviceStatus">{offline ? "未连接" : "已连接"}</small>
-                    </p>
-                  ))}
-                  {offline && (
-                    <Button type="button" onClick={() => recover("离线")}>
-                      重新连接
-                    </Button>
+            {page === "编码工具" && connectedHarnesses ? (
+              connectedHarnesses
+            ) : (
+              <>
+                <h3>{page || "常规"}</h3>
+                {page !== "外观" && (
+                  <h4>
+                    {
+                      {
+                        常规: "应用",
+                        对话: "阅读",
+                        工作台: "文件显示",
+                        编码工具: "新建会话",
+                        助理: "显示",
+                        执行权限: "授权范围",
+                        设备: "连接状态",
+                        项目: "项目文件夹",
+                        服务连接: "服务器",
+                        快捷键: "会话操作",
+                        关于: "应用信息",
+                      }[page || "常规"]
+                    }
+                  </h4>
+                )}
+                <div className={page === "外观" ? "appearance" : "formGroup"}>
+                  {(!page || page === "常规") && (
+                    <>
+                      <Choice
+                        label="主题"
+                        items={["跟随系统", "浅色", "深色"] as const}
+                        value={prefs.theme}
+                        change={(theme) => patch({ theme })}
+                      />
+                      <Choice
+                        label="滚动条"
+                        items={["跟随系统", "滚动时显示", "始终显示"] as const}
+                        value={prefs.scrollbar}
+                        change={(scrollbar) => patch({ scrollbar })}
+                      />
+                      <Choice
+                        label="减少动态效果"
+                        items={["跟随系统", "始终减少", "从不减少"] as const}
+                        value={prefs.motion}
+                        change={(motion) => patch({ motion })}
+                      />
+                    </>
                   )}
-                </>
-              )}
-              {page === "项目" &&
-                (available.length
-                  ? available.map((x) => (
-                      <p key={x.root}>
-                        <Icon name="folder" />
+                  {page === "外观" && <Appearance prefs={prefs} patch={patch} />}
+                  {page === "对话" && (
+                    <>
+                      <label htmlFor="wide-chat">
                         <span>
-                          {x.name} · {x.device}
-                          <small>{x.root}</small>
+                          宽对话<small>在大窗口中增加消息的显示宽度</small>
+                        </span>
+                        <Switch
+                          id="wide-chat"
+                          checked={prefs.wide}
+                          onCheckedChange={(checked) => patch({ wide: checked })}
+                        />
+                      </label>
+                      <Choice
+                        label="发送快捷键"
+                        items={["Enter 发送", "⌘/Ctrl+Enter 发送"] as const}
+                        value={prefs.sendShortcut}
+                        change={(sendShortcut) => patch({ sendShortcut })}
+                      />
+                      <label htmlFor="public-prose-always">
+                        <span>
+                          公开中间说明始终可见
+                          <small>完成后仍保留执行过程中的公开说明文字</small>
+                        </span>
+                        <Switch
+                          id="public-prose-always"
+                          checked={prefs.showPublicProseAlways}
+                          onCheckedChange={(checked) => patch({ showPublicProseAlways: checked })}
+                        />
+                      </label>
+                      <label htmlFor="collapse-long-code">
+                        <span>
+                          默认折叠长代码块
+                          <small>超过 14 行的代码块自动收起以保持正文连贯</small>
+                        </span>
+                        <Switch
+                          id="collapse-long-code"
+                          checked={prefs.collapseLongCode}
+                          onCheckedChange={(checked) => patch({ collapseLongCode: checked })}
+                        />
+                      </label>
+                    </>
+                  )}
+                  {page === "工作台" && (
+                    <NumberField
+                      label="代码字号"
+                      value={p.codeSize}
+                      min={10}
+                      max={22}
+                      reset={12}
+                      change={(codeSize) =>
+                        patch({ [local ? "local" : "shared"]: { ...p, codeSize } })
+                      }
+                    />
+                  )}
+                  {page === "编码工具" && (
+                    <Choice
+                      label="默认工具"
+                      items={["Codex", "Claude", "Antigravity", "ACP"] as const}
+                      value={prefs.tool}
+                      change={(tool) => patch({ tool })}
+                    />
+                  )}
+                  {page === "助理" && (
+                    <label htmlFor="assistantName">
+                      <span>
+                        显示名称<small>在导航和对话标题中使用</small>
+                      </span>
+                      <Input
+                        id="assistantName"
+                        placeholder="助理"
+                        value={prefs.name}
+                        onChange={(e) => patch({ name: e.target.value })}
+                      />
+                    </label>
+                  )}
+                  {page === "执行权限" &&
+                    (connectedPermissions ?? (
+                      <Permissions prefs={prefs} patch={patch} recover={recover} />
+                    ))}
+                  {page === "设备" && (
+                    <>
+                      {Array.from(new Set(projects.map((x) => x.device))).map((d) => (
+                        <p key={d}>
+                          <Icon name="laptop" />
+                          {d}
+                          <small className="deviceStatus">{offline ? "未连接" : "已连接"}</small>
+                        </p>
+                      ))}
+                      {offline && (
+                        <Button type="button" onClick={() => recover("离线")}>
+                          重新连接
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {page === "项目" &&
+                    (available.length
+                      ? available.map((x) => (
+                          <p key={x.root}>
+                            <Icon name="folder" />
+                            <span>
+                              {x.name} · {x.device}
+                              <small>{x.root}</small>
+                            </span>
+                          </p>
+                        ))
+                      : "还没有项目，请从导航底部添加项目文件夹")}
+                  {["服务连接", "快捷键"].includes(page) && (
+                    <VerifiedField
+                      shortcut={page === "快捷键"}
+                      prefs={prefs}
+                      patch={patch}
+                      offline={offline}
+                    />
+                  )}
+                  {page === "关于" && (
+                    <>
+                      <p className="about">
+                        <img src={logo} width="44" height="44" alt="" />
+                        <span>
+                          Koto Design<small>桌面预览 · 所有设备与操作均为模拟</small>
                         </span>
                       </p>
-                    ))
-                  : "还没有项目，请从导航底部添加项目文件夹")}
-              {["服务连接", "快捷键"].includes(page) && (
-                <VerifiedField
-                  shortcut={page === "快捷键"}
-                  prefs={prefs}
-                  patch={patch}
-                  offline={offline}
-                />
-              )}
-              {page === "关于" && (
-                <>
-                  <p className="about">
-                    <img src={logo} width="44" height="44" alt="" />
-                    <span>
-                      Koto Design<small>桌面预览 · 所有设备与操作均为模拟</small>
-                    </span>
-                  </p>
-                  <p>
-                    演示控制<small className="deviceStatus">⌘ ⇧ D</small>
-                  </p>
-                </>
-              )}
-            </div>
+                      <p>
+                        演示控制<small className="deviceStatus">⌘ ⇧ D</small>
+                      </p>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </section>
       )}

@@ -38,21 +38,68 @@ const unavailable = {
   error: "暂时不可用",
 };
 
+const DEFAULT_HARNESS_NAMES: Readonly<Record<string, string>> = {
+  antigravity: "Antigravity",
+  codex: "Codex",
+  claude: "Claude Code",
+  acp: "Custom ACP",
+};
+
 function tools(catalog: Catalog) {
-  return catalog.map((entry) => ({
-    id: entry.harnessId,
-    name: entry.displayName,
-    unavailable: entry.enabled ? unavailable[entry.status] : "未启用",
-    defaultModel:
-      entry.defaultModel ?? entry.detectedDefaultModel ?? entry.models.find((m) => m.isDefault)?.id,
-    models: entry.models.map(({ id, name, supportedThinkingLevels }) => ({
-      id,
-      name,
-      ...(supportedThinkingLevels.length
-        ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
-        : {}),
-    })),
-  }));
+  return catalog.map((entry) => {
+    const hiddenSet = new Set(entry.hiddenModels ?? []);
+    const customIds = new Set((entry.customModels ?? []).map((item) => item.id));
+    const visibleModels = entry.models.filter((model) => !hiddenSet.has(model.id));
+    const fallbackPool = visibleModels.length > 0 ? visibleModels : entry.models;
+    const detectedDefault = entry.detectedDefaultModel ?? entry.models.find((m) => m.isDefault)?.id;
+    const effectiveDefaultModel =
+      entry.defaultModel ??
+      (detectedDefault && !hiddenSet.has(detectedDefault) ? detectedDefault : undefined) ??
+      fallbackPool.find((m) => m.isDefault)?.id ??
+      fallbackPool[0]?.id ??
+      detectedDefault;
+
+    return {
+      id: entry.harnessId,
+      name: entry.displayName,
+      ...(entry.customDisplayName ? { customDisplayName: entry.customDisplayName } : {}),
+      defaultDisplayName: DEFAULT_HARNESS_NAMES[entry.harnessId] ?? entry.displayName,
+      enabled: entry.enabled,
+      status: entry.status,
+      ...(entry.statusMessage ? { statusMessage: entry.statusMessage } : {}),
+      ...(entry.installHint ? { installHint: entry.installHint } : {}),
+      unavailable: !entry.enabled
+        ? "未启用"
+        : entry.status === "not_installed" && entry.statusMessage === "Not probed yet"
+          ? "尚未检查"
+          : unavailable[entry.status],
+      ...(entry.version ? { version: entry.version } : {}),
+      ...(entry.resolvedCliPath ? { resolvedCliPath: entry.resolvedCliPath } : {}),
+      ...(entry.detectedHomeDir ? { detectedHomeDir: entry.detectedHomeDir } : {}),
+      ...(entry.account ? { account: entry.account } : {}),
+      defaultModel: effectiveDefaultModel,
+      ...(entry.defaultModel ? { configuredDefaultModel: entry.defaultModel } : {}),
+      ...(detectedDefault ? { detectedDefaultModel: detectedDefault } : {}),
+      ...(entry.hiddenModels?.length ? { hiddenModels: entry.hiddenModels } : {}),
+      ...(entry.customModels?.length ? { customModels: entry.customModels } : {}),
+      capabilities: {
+        steerTurn: entry.capabilities.steerTurn,
+        planStream: entry.capabilities.planStream,
+        diffStream: entry.capabilities.diffStream,
+        ...(entry.capabilities.slashCommands
+          ? { slashCommands: entry.capabilities.slashCommands }
+          : {}),
+      },
+      models: entry.models.map(({ id, name, supportedThinkingLevels }) => ({
+        id,
+        name,
+        ...(customIds.has(id) ? { custom: true } : {}),
+        ...(supportedThinkingLevels.length
+          ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
+          : {}),
+      })),
+    };
+  });
 }
 
 // A model change invalidates the previous session's advertised levels until
@@ -79,6 +126,12 @@ function requestTitle(title: string) {
   )
     return "运行命令";
   if (title === "Tool Call") return "调用工具";
+  if (title === "Allow Bash" || title === "Allow PowerShell") return "允许运行命令";
+  if (title === "Allow Edit" || title === "Allow MultiEdit" || title === "Allow NotebookEdit")
+    return "允许编辑文件";
+  if (title === "Allow Write") return "允许写入文件";
+  if (title === "Allow Read") return "允许读取文件";
+  if (title.startsWith("Allow ")) return `允许调用 ${title.slice("Allow ".length)}`;
   return title
     .replace(/^Run command: /, "运行命令：")
     .replace(/^Modify files in /, "修改以下目录中的文件：");
@@ -158,11 +211,15 @@ function extractToolData(
   const next: LocalToolData = { ...(previous ?? {}) };
   if (input) {
     if (typeof input.command === "string" && input.command) next.command = input.command;
+    else if (typeof input.cmd === "string" && input.cmd) next.command = input.cmd;
     if (typeof input.cwd === "string" && input.cwd) next.cwd = input.cwd;
     if (typeof input.path === "string" && input.path) next.path = input.path;
     else if (typeof input.file_path === "string" && input.file_path) next.path = input.file_path;
+    else if (typeof input.filePath === "string" && input.filePath) next.path = input.filePath;
+    else if (typeof input.file === "string" && input.file) next.path = input.file;
     if (typeof input.query === "string" && input.query) next.query = input.query;
     else if (typeof input.pattern === "string" && input.pattern) next.query = input.pattern;
+    else if (typeof input.url === "string" && input.url) next.query = input.url;
     if (typeof input.grantRoot === "string" && input.grantRoot) next.grantRoot = input.grantRoot;
     if (typeof input.server === "string" && input.server) next.server = input.server;
     if (typeof input.tool === "string" && input.tool) next.tool = input.tool;
@@ -175,8 +232,14 @@ function extractToolData(
     if (changes) next.changes = changes;
   }
   if (output) {
-    if (typeof output.output === "string")
+    if (typeof output.output === "string") {
       next.output = clampTail(output.output, MAX_TOOL_OUTPUT_CHARS);
+    } else if (typeof output.stdout === "string" || typeof output.stderr === "string") {
+      const stdout = typeof output.stdout === "string" ? output.stdout : "";
+      const stderr = typeof output.stderr === "string" ? output.stderr : "";
+      const combined = [stdout, stderr].filter(Boolean).join(stdout.endsWith("\n") ? "" : "\n");
+      if (combined) next.output = clampTail(combined, MAX_TOOL_OUTPUT_CHARS);
+    }
     if (typeof output.exitCode === "number") next.exitCode = output.exitCode;
     if (typeof output.error === "string" && output.error) next.error = output.error;
     if (typeof output.progress === "string" && output.progress) next.progress = output.progress;
@@ -186,6 +249,8 @@ function extractToolData(
     if (typeof output.path === "string" && output.path && !next.path) next.path = output.path;
     if (output.result !== undefined) next.result = output.result;
     if (typeof output.success === "boolean") next.success = output.success;
+    const outputChanges = parseFileChanges(output.changes);
+    if (outputChanges) next.changes = outputChanges;
   }
   return Object.keys(next).length > 0 ? next : undefined;
 }
@@ -574,23 +639,29 @@ export function transcript({
       case "session.turn.failed": {
         const errPayload = frame.payload.error;
         const errMsg =
-          typeof errPayload === "string"
-            ? errPayload
-            : errPayload &&
-                typeof errPayload === "object" &&
-                !Array.isArray(errPayload) &&
-                typeof (errPayload as Record<string, unknown>).message === "string"
-              ? ((errPayload as Record<string, unknown>).message as string)
-              : typeof frame.payload.message === "string"
-                ? frame.payload.message
-                : undefined;
+          typeof frame.payload.errorMessage === "string" && frame.payload.errorMessage.trim()
+            ? frame.payload.errorMessage
+            : typeof errPayload === "string"
+              ? errPayload
+              : errPayload &&
+                  typeof errPayload === "object" &&
+                  !Array.isArray(errPayload) &&
+                  typeof (errPayload as Record<string, unknown>).message === "string"
+                ? ((errPayload as Record<string, unknown>).message as string)
+                : typeof frame.payload.message === "string"
+                  ? frame.payload.message
+                  : undefined;
         add(String(frame.seq), "step", "本次执行失败", undefined, undefined, undefined, undefined, {
           eventKind: "turn_failed",
           ...(errMsg ? { errorMessage: errMsg } : {}),
         });
         break;
       }
-      case "session.turn.interrupted":
+      case "session.turn.interrupted": {
+        const errMsg =
+          typeof frame.payload.errorMessage === "string" && frame.payload.errorMessage.trim()
+            ? frame.payload.errorMessage
+            : undefined;
         add(
           String(frame.seq),
           "step",
@@ -601,9 +672,11 @@ export function transcript({
           undefined,
           {
             eventKind: "turn_interrupted",
+            ...(errMsg ? { errorMessage: errMsg } : {}),
           },
         );
         break;
+      }
       case "session.turn.cancelled":
         add(
           String(frame.seq),
@@ -858,6 +931,11 @@ export class LocalDesktop {
           harnesses.find((h) => h.id === state.session?.harnessId),
         ),
         settled: state.session.status === "settled",
+        capabilities: {
+          steerTurn: state.session.capabilities.steerTurn,
+          planStream: state.session.capabilities.planStream,
+          diffStream: state.session.capabilities.diffStream,
+        },
       },
       sessionId: state.session?.sessionId,
       turnActive: !!state.session?.activeTurnId,
@@ -1066,18 +1144,18 @@ export class LocalDesktop {
           break;
         }
         case "renameSession":
-        case "strategy":
         case "deleteSession": {
           const state = this.client.snapshot();
-          if (
-            !state.session ||
-            state.session.projectId !== intent.projectId ||
-            state.session.sessionId !== intent.sessionId
-          )
-            throw Error("wrong_session");
-          if (intent.kind === "renameSession")
+          const matchesActive =
+            state.session?.projectId === intent.projectId &&
+            state.session?.sessionId === intent.sessionId;
+          const matchesListed = state.sessions.some(
+            (s) => s.projectId === intent.projectId && s.sessionId === intent.sessionId,
+          );
+          if (!matchesActive && !matchesListed) throw Error("wrong_session");
+          if (intent.kind === "renameSession") {
             await this.client.renameSession(intent.sessionId, intent.title);
-          else if (intent.kind === "deleteSession") {
+          } else {
             const result = await this.client.deleteSession(intent.sessionId, {
               confirmed: intent.confirmed,
               ...(intent.confirmedWorktreeId
@@ -1086,25 +1164,37 @@ export class LocalDesktop {
             });
             if (intent.confirmedWorktreeId && !result.worktreeRemoved)
               return { ...this.view(), notice: "会话已删除，Worktree 已保留。" };
-          } else {
-            const tool = tools(this.catalog).find((t) => t.id === state.session?.harnessId);
-            const model = tool?.models.find(
-              (m) => m.id === (intent.model ?? state.session?.model ?? tool.defaultModel),
-            );
-            if (
-              !tool ||
+          }
+          break;
+        }
+        case "strategy": {
+          const state = this.client.snapshot();
+          if (
+            !state.session ||
+            state.session.projectId !== intent.projectId ||
+            state.session.sessionId !== intent.sessionId
+          )
+            throw Error("wrong_session");
+          const tool = tools(this.catalog).find((t) => t.id === state.session?.harnessId);
+          const needsModelValidation =
+            intent.model !== undefined || intent.thinkingLevel !== undefined;
+          const model = tool?.models.find(
+            (m) => m.id === (intent.model ?? state.session?.model ?? tool.defaultModel),
+          );
+          if (
+            needsModelValidation &&
+            (!tool ||
               tool.unavailable ||
               (intent.model && !model) ||
               (intent.thinkingLevel &&
                 !strategyLevels(state.session, tool, intent.model).some(
                   (level) => level.value === intent.thinkingLevel,
-                ))
-            )
-              throw Error("invalid_strategy");
-            const { kind: _, projectId: __, ...patch } = intent;
-            strategyTitle = state.session.title;
-            await this.client.updateStrategy(patch);
-          }
+                )))
+          )
+            throw Error("invalid_strategy");
+          const { kind: _, projectId: __, ...patch } = intent;
+          strategyTitle = state.session.title;
+          await this.client.updateStrategy(patch);
           break;
         }
         case "returnToDraft":
@@ -1278,7 +1368,12 @@ export function latestUsage(state: Pick<LocalSnapshot, "session" | "events" | "h
     if (payload?.sessionId !== state.session.sessionId || !payload.tokenUsage) continue;
     const usage = payload.tokenUsage;
     if (!latest) {
-      if (usage.contextTokens !== undefined || state.session.harnessId !== "codex") return usage;
+      if (usage.contextTokens !== undefined) return usage;
+      if (state.session.harnessId !== "codex") {
+        return usage.inputTokens !== undefined
+          ? { ...usage, contextTokens: usage.inputTokens }
+          : usage;
+      }
       latest = usage;
     } else if (usage.totalTokens !== latest.totalTokens) {
       const delta = latest.totalTokens - usage.totalTokens;

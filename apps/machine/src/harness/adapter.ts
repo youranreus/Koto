@@ -1,5 +1,6 @@
 import type {
   AttachmentKind,
+  HarnessAccountInfo,
   HarnessCapabilities,
   HarnessId,
   HarnessModelInfo,
@@ -35,6 +36,18 @@ export class HarnessProcessCrashError extends Error {
     this.exitCode = exitCode;
     this.signal = signal;
     this.stderrTail = stderrTail;
+  }
+}
+
+export class HarnessUnresumableContextError extends Error {
+  readonly harnessId: HarnessId;
+  readonly harnessSessionId: string;
+
+  constructor(harnessId: HarnessId, harnessSessionId: string, message: string) {
+    super(message);
+    this.name = "HarnessUnresumableContextError";
+    this.harnessId = harnessId;
+    this.harnessSessionId = harnessSessionId;
   }
 }
 
@@ -97,6 +110,8 @@ export interface HarnessProbeResult {
   readonly installHint?: string;
   readonly resolvedCliPath?: string;
   readonly version?: string;
+  readonly account?: HarnessAccountInfo;
+  readonly detectedHomeDir?: string;
   readonly models: readonly HarnessModelInfo[];
   readonly detectedDefaultModel?: string;
   readonly detectedDefaultThinkingLevel?: string;
@@ -119,6 +134,8 @@ export interface HarnessUpdateSessionConfigInput {
 export interface HarnessRuntimeConfigOverride {
   readonly cliPath?: string;
   readonly cliArgs?: readonly string[];
+  readonly homeDir?: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface HarnessCreateSessionInput {

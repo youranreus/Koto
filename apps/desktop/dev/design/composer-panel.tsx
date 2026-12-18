@@ -9,6 +9,7 @@ import {
 } from "@koto/design";
 import { motion } from "motion/react";
 import {
+  Fragment,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -17,8 +18,6 @@ import {
   useRef,
   useState,
 } from "react";
-import claudeIcon from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-claude.png";
-import codexIcon from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-codex.png";
 import { ComposerInput, useComposerDock } from "./composer-input.tsx";
 import {
   COMPOSER_DEFAULT_SINGLE_LINE_PX,
@@ -29,6 +28,7 @@ import {
   type SendShortcutMode,
 } from "./composer-logic.ts";
 import type { ActivityTurnItem } from "./conversation-engine.ts";
+import { HarnessMark } from "./harness-meta.tsx";
 import type { Tool } from "./scenes.ts";
 
 export interface ComposerAttachment {
@@ -54,7 +54,8 @@ export interface SessionUsageTelemetry {
 export interface ModelCatalogEntry {
   id: string;
   name: string;
-  harness: "Codex" | "Claude Code";
+  harness: string;
+  harnessId?: string | undefined;
 }
 
 export const MODEL_CATALOG: readonly ModelCatalogEntry[] = [
@@ -222,7 +223,7 @@ export function CascadingModelPicker({
   tool?: Tool | undefined;
   model: string;
   effort: string;
-  onChangeModel: (next: string) => void;
+  onChangeModel: (next: string, harnessId?: string) => void;
   onChangeEffort: (next: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -287,12 +288,24 @@ export function CascadingModelPicker({
         m.harness.toLowerCase().includes(normalizedQuery),
     );
   }, [normalizedQuery, catalog]);
-  const modelLabel = catalog.find((m) => m.id === model)?.name ?? model;
+  const modelLabel =
+    catalog.find(
+      (m) => m.id === model && (!tool || m.harness.toLowerCase().includes(tool.toLowerCase())),
+    )?.name ??
+    catalog.find((m) => m.id === model)?.name ??
+    model;
   const options = levels ?? EFFORT_OPTIONS.map((value) => ({ value, label: value }));
   const effortLabel = options.find((o) => o.value === effort)?.label ?? effort;
 
-  const codexModels = filteredModels.filter((m) => m.harness === "Codex");
-  const claudeModels = filteredModels.filter((m) => m.harness === "Claude Code");
+  const groupedModels = useMemo(() => {
+    const groups = new Map<string, ModelCatalogEntry[]>();
+    for (const entry of filteredModels) {
+      const list = groups.get(entry.harness);
+      if (list) list.push(entry);
+      else groups.set(entry.harness, [entry]);
+    }
+    return [...groups.entries()];
+  }, [filteredModels]);
 
   return (
     <div ref={rootRef} className="modelPickerAnchor">
@@ -308,12 +321,7 @@ export function CascadingModelPicker({
       >
         {sessionKind === "coding" && tool && (
           <span className="composerToolBadge" title={`编码智能体：${tool}`}>
-            <img
-              src={tool === "Codex" ? codexIcon : claudeIcon}
-              alt={tool}
-              width="14"
-              height="14"
-            />
+            <HarnessMark tool={tool} size={14} />
           </span>
         )}
         <span className="modelTriggerPrimary">{modelLabel}</span>
@@ -416,70 +424,43 @@ export function CascadingModelPicker({
                 </div>
 
                 <div className="cascadeModelList koto-scroll-area">
-                  {codexModels.length > 0 && (
-                    <>
+                  {groupedModels.map(([harnessLabel, models], groupIdx) => (
+                    <Fragment key={harnessLabel}>
+                      {groupIdx > 0 && <hr className="cascadeDivider" />}
                       <div className="cascadeGroupHeader">
                         <span className="cascadeHarnessTitle">
-                          <img
-                            src={codexIcon}
-                            alt=""
-                            className="codexMark"
-                            width="13"
-                            height="13"
-                          />
-                          <span>Codex</span>
+                          <HarnessMark tool={harnessLabel} size={13} decorative />
+                          <span>{harnessLabel}</span>
                         </span>
                       </div>
-                      {codexModels.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={opt.id === model}
-                          className="cascadeRow"
-                          onClick={() => {
-                            onChangeModel(opt.id);
-                            setOpen(false);
-                          }}
-                        >
-                          <span className="cascadeModelName">
-                            <span>{opt.name}</span>
-                          </span>
-                          {opt.id === model && <Icon name="check" size="xs" />}
-                        </button>
-                      ))}
-                    </>
-                  )}
-
-                  {claudeModels.length > 0 && (
-                    <>
-                      {codexModels.length > 0 && <hr className="cascadeDivider" />}
-                      <div className="cascadeGroupHeader">
-                        <span className="cascadeHarnessTitle">
-                          <img src={claudeIcon} alt="" width="13" height="13" />
-                          <span>Claude Code</span>
-                        </span>
-                      </div>
-                      {claudeModels.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={opt.id === model}
-                          className="cascadeRow"
-                          onClick={() => {
-                            onChangeModel(opt.id);
-                            setOpen(false);
-                          }}
-                        >
-                          <span className="cascadeModelName">
-                            <span>{opt.name}</span>
-                          </span>
-                          {opt.id === model && <Icon name="check" size="xs" />}
-                        </button>
-                      ))}
-                    </>
-                  )}
+                      {models.map((opt) => {
+                        const isSelected =
+                          opt.id === model &&
+                          (!opt.harnessId ||
+                            !tool ||
+                            harnessLabel.toLowerCase().includes(tool.toLowerCase()) ||
+                            (opt.harnessId === "acp" && tool === "ACP"));
+                        return (
+                          <button
+                            key={`${opt.harnessId ?? harnessLabel}:${opt.id}`}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isSelected}
+                            className="cascadeRow"
+                            onClick={() => {
+                              onChangeModel(opt.id, opt.harnessId);
+                              setOpen(false);
+                            }}
+                          >
+                            <span className="cascadeModelName">
+                              <span>{opt.name}</span>
+                            </span>
+                            {isSelected && <Icon name="check" size="xs" />}
+                          </button>
+                        );
+                      })}
+                    </Fragment>
+                  ))}
 
                   {filteredModels.length === 0 && <p className="cascadeEmpty">没有匹配的模型</p>}
                 </div>

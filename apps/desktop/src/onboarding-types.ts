@@ -112,6 +112,11 @@ export interface LocalView {
         runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
         levels: { value: string; label: string }[];
         settled: boolean;
+        capabilities?: {
+          steerTurn?: boolean;
+          planStream?: boolean;
+          diffStream?: boolean;
+        };
       }
     | undefined;
   targetKey?: string | undefined;
@@ -127,9 +132,41 @@ export interface LocalView {
   harnesses: readonly {
     id: string;
     name: string;
+    customDisplayName?: string | undefined;
+    defaultDisplayName?: string | undefined;
+    enabled?: boolean;
+    status?: "ready" | "not_installed" | "not_authenticated" | "error";
+    statusMessage?: string | undefined;
+    installHint?: string | undefined;
     unavailable?: string | undefined;
+    version?: string | undefined;
+    resolvedCliPath?: string | undefined;
+    detectedHomeDir?: string | undefined;
+    account?:
+      | {
+          email?: string | undefined;
+          plan?: string | undefined;
+          authType?: string | undefined;
+          organization?: string | undefined;
+        }
+      | undefined;
     defaultModel?: string | undefined;
-    models: readonly { id: string; name: string; levels?: { value: string; label: string }[] }[];
+    configuredDefaultModel?: string | undefined;
+    detectedDefaultModel?: string | undefined;
+    hiddenModels?: readonly string[] | undefined;
+    customModels?: readonly { id: string; name?: string | undefined }[] | undefined;
+    capabilities?: {
+      steerTurn?: boolean;
+      planStream?: boolean;
+      diffStream?: boolean;
+      slashCommands?: readonly string[] | undefined;
+    };
+    models: readonly {
+      id: string;
+      name: string;
+      custom?: boolean;
+      levels?: { value: string; label: string }[];
+    }[];
   }[];
   session?:
     | {

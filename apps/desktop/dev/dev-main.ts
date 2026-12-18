@@ -340,12 +340,12 @@ function localWorkspace() {
             action,
             isCurrent,
           );
-          // Wait for the shell environment and Codex catalog before the first snapshot.
-          // A failed probe leaves the workspace available for a manual retry.
+          // Wait for the shell environment and full harness catalog (Codex, Claude, Antigravity, ACP)
+          // before the first snapshot. A failed probe leaves the workspace available for a manual retry.
           if (integrated && devConfig.harnessMode === "real") {
             await connection
-              .request("harness.catalog.refresh", { harnessIds: ["codex"] })
-              .catch(() => logger.log("warn", "main", "无法读取 Codex 模型列表"));
+              .request("harness.catalog.refresh", {})
+              .catch(() => logger.log("warn", "main", "无法读取智能体模型列表"));
           }
           lastDiscovery = discovery;
           lastMachineError = null;
@@ -550,7 +550,58 @@ function present() {
   };
   windowIpc.on(terminalConsumed, receiveTerminalReceipt);
   win.webContents.on("did-start-loading", () => terminalOutput.reset());
-  win.webContents.on("render-process-gone", () => terminalOutput.reset());
+  let recovering = false;
+  let readyAt = Number.POSITIVE_INFINITY;
+  let loadGeneration = 0;
+
+  function loadDevPage() {
+    const current = ++loadGeneration;
+    readyAt = Number.POSITIVE_INFINITY;
+    void win.loadURL(appUrl).then(
+      () => {
+        if (current === loadGeneration) readyAt = performance.now();
+      },
+      (err: unknown) => {
+        if (current !== loadGeneration || win.isDestroyed() || win.webContents.isCrashed()) return;
+        logger.log(
+          "warn",
+          "main",
+          `加载开发页面失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      },
+    );
+  }
+
+  win.webContents.on("render-process-gone", (_event, details) => {
+    terminalOutput.reset();
+    if (mainWindow !== win || win.isDestroyed() || details.reason === "clean-exit") return;
+    logger.log("warn", "main", `Renderer 进程异常退出（${details.reason}），准备重建工作台`);
+    // Only a stable page earns another automatic recovery. Never replay the last IPC call:
+    // the replacement page reads Main's existing live DesktopWorkspace.
+    if (recovering && performance.now() - readyAt < 30_000) {
+      logger.log("warn", "main", "Renderer 30 秒内连续异常退出，暂停自动恢复循环");
+      if (!headless) {
+        const choice = dialog.showMessageBoxSync(win, {
+          type: "warning",
+          message: "工作台连续意外关闭，已暂停自动恢复",
+          detail: "重新打开工作台不会重复发送消息，草稿与已保存会话记录仍保留。",
+          buttons: ["关闭窗口", "重新打开"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (choice !== 1) {
+          win.destroy();
+          return;
+        }
+      } else {
+        return;
+      }
+    }
+    recovering = true;
+    routes.reset();
+    menu.sync();
+    loadDevPage();
+  });
   placement.track(win);
 
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -583,7 +634,7 @@ function present() {
     pushDiagnosticsNow();
   });
 
-  void win.loadURL(appUrl);
+  loadDevPage();
 }
 
 function registerIpc() {

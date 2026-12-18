@@ -53,29 +53,54 @@ export const harnessModelInfoSchema = z.object({
 });
 export type HarnessModelInfo = z.infer<typeof harnessModelInfoSchema>;
 
+export const harnessAccountInfoSchema = z.object({
+  email: nonEmptyString.optional(),
+  plan: nonEmptyString.optional(),
+  authType: nonEmptyString.optional(),
+  organization: nonEmptyString.optional(),
+});
+export type HarnessAccountInfo = z.infer<typeof harnessAccountInfoSchema>;
+
+export const harnessCustomModelSchema = z.object({
+  id: nonEmptyString,
+  name: nonEmptyString.optional(),
+});
+export type HarnessCustomModel = z.infer<typeof harnessCustomModelSchema>;
+
 export const harnessConfigRecordSchema = z.object({
   harnessId: harnessIdSchema,
   enabled: z.boolean(),
+  displayName: nonEmptyString.optional(),
   cliPath: nonEmptyString.optional(),
   cliArgs: z.array(nonEmptyString).optional(),
+  homeDir: nonEmptyString.optional(),
+  env: z.record(z.string(), z.string()).optional(),
   defaultModel: nonEmptyString.optional(),
   defaultThinkingLevel: nonEmptyString.optional(),
+  hiddenModels: z.array(nonEmptyString).optional(),
+  customModels: z.array(harnessCustomModelSchema).optional(),
 });
 export type HarnessConfigRecord = z.infer<typeof harnessConfigRecordSchema>;
 
 export const harnessConfigPatchSchema = z.object({
   harnessId: harnessIdSchema,
   enabled: z.boolean().optional(),
+  displayName: z.string().optional(),
   cliPath: z.string().optional(),
   cliArgs: z.array(nonEmptyString).optional(),
+  homeDir: z.string().optional(),
+  env: z.record(z.string(), z.string()).optional(),
   defaultModel: z.string().optional(),
   defaultThinkingLevel: z.string().optional(),
+  hiddenModels: z.array(nonEmptyString).optional(),
+  customModels: z.array(harnessCustomModelSchema).optional(),
 });
 export type HarnessConfigPatch = z.infer<typeof harnessConfigPatchSchema>;
 
 export const harnessCatalogEntrySchema = z.object({
   harnessId: harnessIdSchema,
   displayName: nonEmptyString,
+  customDisplayName: nonEmptyString.optional(),
   enabled: z.boolean(),
   status: harnessProbeStatusSchema,
   statusMessage: z.string().optional(),
@@ -83,11 +108,16 @@ export const harnessCatalogEntrySchema = z.object({
   cliPath: nonEmptyString.optional(),
   cliArgs: z.array(nonEmptyString).optional(),
   resolvedCliPath: nonEmptyString.optional(),
+  homeDir: nonEmptyString.optional(),
+  detectedHomeDir: nonEmptyString.optional(),
   version: nonEmptyString.optional(),
+  account: harnessAccountInfoSchema.optional(),
   defaultModel: nonEmptyString.optional(),
   defaultThinkingLevel: nonEmptyString.optional(),
   detectedDefaultModel: nonEmptyString.optional(),
   detectedDefaultThinkingLevel: nonEmptyString.optional(),
+  hiddenModels: z.array(nonEmptyString).optional(),
+  customModels: z.array(harnessCustomModelSchema).optional(),
   models: z.array(harnessModelInfoSchema),
   capabilities: harnessCapabilitiesSchema,
   probedAt: isoTimestamp.optional(),

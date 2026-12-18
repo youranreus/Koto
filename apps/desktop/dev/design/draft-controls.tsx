@@ -1,8 +1,18 @@
 import { DropdownMenu, Icon } from "@koto/design";
 import type { ReactNode } from "react";
 import type { SessionLocation } from "../../src/session-directory.ts";
+import { HarnessMark } from "./harness-meta.tsx";
+import type { Tool } from "./scenes.ts";
 
 type Root = SessionLocation["projects"][number];
+
+export interface DraftToolOption {
+  readonly id: string;
+  readonly label: string;
+  readonly tool: Tool;
+  readonly disabled?: boolean | undefined;
+  readonly note?: string | undefined;
+}
 
 export function DraftControls({
   locations,
@@ -21,7 +31,11 @@ export function DraftControls({
   disabled?: boolean;
   choose: (machine: SessionLocation, root: Root) => void;
   add?: (() => void) | undefined;
-  tool?: { value: "Codex" | "Claude"; change: (value: "Codex" | "Claude") => void };
+  tool?: {
+    value: Tool;
+    change: (value: Tool) => void;
+    options?: readonly DraftToolOption[] | undefined;
+  };
 }) {
   const project = location.projects.find((p) => p.id === projectId);
   function projectItem(machine: SessionLocation, root: Root) {
@@ -112,15 +126,37 @@ export function DraftControls({
       {tool && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button className="envTag" type="button" aria-label="选择编码工具">
-              {tool.value}
+            <button
+              className="envTag"
+              type="button"
+              disabled={disabled}
+              aria-label="选择编码智能体"
+            >
+              <HarnessMark tool={tool.value} size={13} decorative />
+              <span>
+                {tool.options?.find((opt) => opt.tool === tool.value)?.label ?? tool.value}
+              </span>
               <Icon name="chevron-down" size="xs" />
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Content align="start">
-            {(["Codex", "Claude"] as const).map((name) => (
-              <DropdownMenu.Item key={name} onSelect={() => tool.change(name)}>
-                {name}
+            {(
+              tool.options ?? [
+                { id: "codex", label: "Codex", tool: "Codex" as Tool },
+                { id: "claude", label: "Claude Code", tool: "Claude" as Tool },
+                { id: "antigravity", label: "Antigravity", tool: "Antigravity" as Tool },
+                { id: "acp", label: "Custom ACP", tool: "ACP" as Tool },
+              ]
+            ).map((opt) => (
+              <DropdownMenu.Item
+                key={opt.id}
+                disabled={opt.disabled}
+                onSelect={() => tool.change(opt.tool)}
+              >
+                <HarnessMark tool={opt.tool} size={14} decorative />
+                <span className="draftLabel">{opt.label}</span>
+                {opt.note && <small className="deviceStatus">{opt.note}</small>}
+                {opt.tool === tool.value && <Icon name="check" size="xs" />}
               </DropdownMenu.Item>
             ))}
           </DropdownMenu.Content>

@@ -71,6 +71,7 @@ import {
   type HarnessPromptAttachment,
   type HarnessSessionModelConfigState,
   type HarnessToolCallUpdate,
+  HarnessUnresumableContextError,
 } from "./harness/adapter.ts";
 import type { HarnessCatalogManager } from "./harness/catalog-manager.ts";
 import {
@@ -2886,31 +2887,59 @@ export class SessionManager {
     }
 
     const callbacks = this.wireAdapterCallbacks(session.sessionId);
-    const handle =
-      session.harnessSessionId !== undefined
-        ? await adapter.resumeSession({
-            sessionId: session.sessionId,
-            harnessSessionId: session.harnessSessionId,
-            cwd: session.cwd,
-            runtimeMode: session.runtimeMode,
-            interactionMode: session.interactionMode,
-            ...(session.model !== undefined ? { model: session.model } : {}),
-            ...(session.thinkingLevel !== undefined
-              ? { thinkingLevel: session.thinkingLevel }
-              : {}),
-            ...callbacks,
-          })
-        : await adapter.createSession({
-            sessionId: session.sessionId,
-            cwd: session.cwd,
-            runtimeMode: session.runtimeMode,
-            interactionMode: session.interactionMode,
-            ...(session.model !== undefined ? { model: session.model } : {}),
-            ...(session.thinkingLevel !== undefined
-              ? { thinkingLevel: session.thinkingLevel }
-              : {}),
-            ...callbacks,
-          });
+    let handle: Awaited<ReturnType<HarnessAdapter["resumeSession"]>>;
+    if (session.harnessSessionId !== undefined) {
+      try {
+        handle = await adapter.resumeSession({
+          sessionId: session.sessionId,
+          harnessSessionId: session.harnessSessionId,
+          cwd: session.cwd,
+          runtimeMode: session.runtimeMode,
+          interactionMode: session.interactionMode,
+          ...(session.model !== undefined ? { model: session.model } : {}),
+          ...(session.thinkingLevel !== undefined ? { thinkingLevel: session.thinkingLevel } : {}),
+          ...callbacks,
+        });
+      } catch (err) {
+        if (
+          err instanceof HarnessUnresumableContextError ||
+          err instanceof HarnessProcessCrashError
+        ) {
+          throw err;
+        }
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new HarnessUnresumableContextError(
+          session.harnessId,
+          session.harnessSessionId,
+          `无法恢复原智能体上下文：${detail}`,
+        );
+      }
+      if (handle.harnessSessionId !== session.harnessSessionId) {
+        await adapter.unloadSession(session.sessionId).catch(() => {});
+        throw new HarnessUnresumableContextError(
+          session.harnessId,
+          session.harnessSessionId,
+          `原智能体上下文标识不一致（期望 ${session.harnessSessionId}，实际 ${handle.harnessSessionId}），已停止续聊`,
+        );
+      }
+    } else {
+      if (this.store.countTurnsForSession(session.sessionId) > 1) {
+        throw new HarnessUnresumableContextError(
+          session.harnessId,
+          session.sessionId,
+          "原会话缺少可恢复的智能体上下文标识，无法续聊，请新建会话继续。",
+        );
+      }
+      handle = await adapter.createSession({
+        sessionId: session.sessionId,
+        cwd: session.cwd,
+        runtimeMode: session.runtimeMode,
+        interactionMode: session.interactionMode,
+        ...(session.model !== undefined ? { model: session.model } : {}),
+        ...(session.thinkingLevel !== undefined ? { thinkingLevel: session.thinkingLevel } : {}),
+        ...callbacks,
+      });
+    }
 
     const resumedEv = this.store.appendSessionEvent(session.sessionId, "session.harness.resumed", {
       sessionId: session.sessionId,
@@ -3195,7 +3224,12 @@ export class SessionManager {
 
       const terminalStatus = isProcessCrash ? "interrupted" : "failed";
       const completedAt = new Date().toISOString();
-      const errorMessage = err instanceof Error ? err.message : String(err);
+      const errorMessage =
+        err instanceof HarnessUnresumableContextError
+          ? `无法恢复原智能体上下文，已停止续聊，请新建会话继续。（${err.message}）`
+          : err instanceof Error
+            ? err.message
+            : String(err);
 
       this.store.updateTurn(turn.turnId, {
         status: terminalStatus,

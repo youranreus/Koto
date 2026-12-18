@@ -2,8 +2,7 @@ import { Button, ContextMenu, Icon } from "@koto/design";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
-import claude from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-claude.png";
-import codex from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/harness-codex.png";
+import { HarnessMark } from "./harness-meta.tsx";
 import type { Session } from "./scenes.ts";
 
 export type SessionStatusAction = "settle" | "reopen";
@@ -80,6 +79,8 @@ export function Navigation({
   settings,
   openSearch,
   onToggleStatus,
+  onRenameSession,
+  onDeleteSession,
   pendingStatusIds,
   connected,
 }: {
@@ -94,6 +95,8 @@ export function Navigation({
   settings: (section?: string) => void;
   openSearch: () => void;
   onToggleStatus?: ((id: string, action: SessionStatusAction) => void) | undefined;
+  onRenameSession?: ((session: Session) => void) | undefined;
+  onDeleteSession?: ((session: Session) => void) | undefined;
   pendingStatusIds?: ReadonlySet<string> | undefined;
 }) {
   // In live Desktop mode, collapse "已完成" at the bottom above the footer (T3 Code layout).
@@ -116,9 +119,11 @@ export function Navigation({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const reducedMotion = useReducedMotion();
 
-  const attentionRows = sessions.filter((s) => s.group === "需要关注" && !s.running);
+  // Sessions needing approval, answer, or intervention always belong to "需要关注"
+  // even while their turn is actively waiting on user input.
+  const attentionRows = sessions.filter((s) => s.group === "需要关注");
   const activeRows = sessions.filter((s) => s.group === "进行中" && !s.running);
-  const workingRows = sessions.filter((s) => s.group !== "已完成" && s.running);
+  const workingRows = sessions.filter((s) => s.group === "进行中" && s.running);
   const settledRows = sessions.filter((s) => s.group === "已完成");
 
   const lockScrollbarsDuringGlide = useCallback(() => {
@@ -315,10 +320,13 @@ export function Navigation({
     const action: SessionStatusAction = isSettled ? "reopen" : "settle";
     // Structural capability (controls hover swap visibility; must NOT toggle on transient
     // `connected.busy` during session switch, otherwise the timestamp flashes on click).
-    const actionUnavailable = Boolean(s.online === false || (!isSettled && s.running));
+    const actionUnavailable = Boolean(
+      s.online === false || (!isSettled && (s.running || s.attention)),
+    );
     const actionBlocked = Boolean(actionUnavailable || connected?.busy || isPendingStatus);
     const actionTitle = isSettled ? "重新打开" : "标记为已完成";
     const canTransition = Boolean(onToggleStatus);
+    const hasContextMenu = Boolean(onToggleStatus || onRenameSession || onDeleteSession);
     const runningSince = s.running ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
     const isUnreadCompleted = !s.running && !isSettled && unreadCompletedIds.has(s.id);
     const dir = transitionDirRef.current.get(s.id);
@@ -371,13 +379,7 @@ export function Navigation({
                   title="需要关注"
                 />
               ) : null}
-              <img
-                src={s.tool === "Codex" ? codex : claude}
-                alt={s.tool}
-                title={s.tool}
-                width="15"
-                height="15"
-              />
+              <HarnessMark tool={s.tool} size={15} />
             </span>
           </small>
         </button>
@@ -388,7 +390,13 @@ export function Navigation({
             disabled={actionUnavailable}
             aria-disabled={actionBlocked || undefined}
             aria-label={`${actionTitle} ${s.title}`}
-            title={!isSettled && s.running ? "会话工作中，完成后可标记" : actionTitle}
+            title={
+              !isSettled && s.running
+                ? "会话工作中，完成后可标记"
+                : !isSettled && s.attention
+                  ? "请先处理待办或异常后再标记完成"
+                  : actionTitle
+            }
             onClick={(event) => {
               if (!actionBlocked) handleStatusClick(event, s.id, action);
             }}
@@ -399,25 +407,56 @@ export function Navigation({
       </div>
     );
 
-    const rowNode = canTransition ? (
+    const rowNode = hasContextMenu ? (
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>{rowInner}</ContextMenu.Trigger>
         <ContextMenu.Content>
-          <ContextMenu.Item
-            disabled={actionBlocked}
-            onSelect={() => {
-              if (!actionBlocked) {
-                transitionDirRef.current.set(s.id, action === "settle" ? "down" : "up");
-                lockScrollbarsDuringGlide();
-                setSuppressHover(true);
-                lastPointerRef.current = null;
-                onToggleStatus?.(s.id, action);
-              }
-            }}
-          >
-            <Icon name={isSettled ? "undo-2" : "check"} size="sm" />
-            {actionTitle}
-          </ContextMenu.Item>
+          {onRenameSession && (
+            <ContextMenu.Item
+              disabled={Boolean(s.online === false || connected?.busy || isPendingStatus)}
+              onSelect={() => {
+                if (s.online !== false && !connected?.busy && !isPendingStatus) {
+                  onRenameSession(s);
+                }
+              }}
+            >
+              <Icon name="pencil" size="sm" />
+              重命名
+            </ContextMenu.Item>
+          )}
+          {canTransition && (
+            <ContextMenu.Item
+              disabled={actionBlocked}
+              onSelect={() => {
+                if (!actionBlocked) {
+                  transitionDirRef.current.set(s.id, action === "settle" ? "down" : "up");
+                  lockScrollbarsDuringGlide();
+                  setSuppressHover(true);
+                  lastPointerRef.current = null;
+                  onToggleStatus?.(s.id, action);
+                }
+              }}
+            >
+              <Icon name={isSettled ? "undo-2" : "check"} size="sm" />
+              {actionTitle}
+            </ContextMenu.Item>
+          )}
+          {onDeleteSession && (
+            <>
+              <ContextMenu.Separator />
+              <ContextMenu.Item
+                disabled={Boolean(s.online === false || connected?.busy || isPendingStatus)}
+                onSelect={() => {
+                  if (s.online !== false && !connected?.busy && !isPendingStatus) {
+                    onDeleteSession(s);
+                  }
+                }}
+              >
+                <Icon name="trash" size="sm" />
+                删除会话…
+              </ContextMenu.Item>
+            </>
+          )}
         </ContextMenu.Content>
       </ContextMenu.Root>
     ) : (

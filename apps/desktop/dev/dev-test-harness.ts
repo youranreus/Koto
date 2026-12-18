@@ -2,22 +2,60 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type {
-  HarnessAdapter,
-  HarnessPermissionHandler,
-  HarnessPromptCallbacks,
-  HarnessPromptInput,
-  HarnessSessionHandle,
+import type { HarnessCapabilities, HarnessId } from "@koto/protocol";
+import { createDefaultAcpCapabilities } from "../../machine/src/harness/acp-adapter.ts";
+import {
+  type HarnessAdapter,
+  type HarnessPermissionHandler,
+  type HarnessPromptCallbacks,
+  type HarnessPromptInput,
+  type HarnessSessionHandle,
+  HarnessUnresumableContextError,
 } from "../../machine/src/harness/adapter.ts";
+import { createDefaultClaudeCapabilities } from "../../machine/src/harness/claude-adapter.ts";
 import { createDefaultCodexCapabilities } from "../../machine/src/harness/codex-adapter.ts";
 import { buildStandardApprovalOptions } from "../../machine/src/harness/shared.ts";
+
+export interface DevTestHarnessOptions {
+  readonly harnessId?: HarnessId;
+  readonly modelId?: string;
+  readonly modelName?: string;
+  readonly capabilities?: HarnessCapabilities;
+  readonly rejectResumeIds?: ReadonlySet<string>;
+}
 
 interface DevTestSession {
   readonly sessionId: string;
   readonly harnessSessionId: string;
   readonly cwd: string;
+  readonly history: string[];
   readonly onPermissionRequest?: HarnessPermissionHandler | undefined;
   activeAbort?: AbortController | undefined;
+}
+
+function defaultCapabilitiesFor(harnessId: HarnessId): HarnessCapabilities {
+  switch (harnessId) {
+    case "claude":
+      return createDefaultClaudeCapabilities();
+    case "antigravity":
+    case "acp":
+      return createDefaultAcpCapabilities();
+    default:
+      return createDefaultCodexCapabilities();
+  }
+}
+
+function defaultModelFor(harnessId: HarnessId): { id: string; name: string } {
+  switch (harnessId) {
+    case "claude":
+      return { id: "dev-claude-model", name: "Claude 测试模型" };
+    case "antigravity":
+      return { id: "dev-antigravity-model", name: "Antigravity 测试模型" };
+    case "acp":
+      return { id: "dev-acp-model", name: "ACP 测试模型" };
+    default:
+      return { id: "dev-test-model", name: "开发测试模型" };
+  }
 }
 
 function appendDemoNote(cwd: string, prompt: string): string {
@@ -33,58 +71,73 @@ function appendDemoNote(cwd: string, prompt: string): string {
   return relPath;
 }
 
-export function createDevTestHarnessAdapter(): HarnessAdapter {
+export function createDevTestHarnessAdapter(options: DevTestHarnessOptions = {}): HarnessAdapter {
+  const harnessId: HarnessId = options.harnessId ?? "codex";
+  const defaults = defaultModelFor(harnessId);
+  const modelId = options.modelId ?? defaults.id;
+  const modelName = options.modelName ?? defaults.name;
+  const getCapabilities = () => options.capabilities ?? defaultCapabilitiesFor(harnessId);
   const sessions = new Map<string, DevTestSession>();
 
   return {
-    harnessId: "codex",
-    getDefaultCapabilities: createDefaultCodexCapabilities,
+    harnessId,
+    getDefaultCapabilities: getCapabilities,
     async probe() {
       return {
         status: "ready",
         version: "dev-test-1",
         models: [
           {
-            id: "dev-test-model",
-            name: "开发测试模型",
+            id: modelId,
+            name: modelName,
             supportedThinkingLevels: [
               { value: "medium", label: "中" },
               { value: "high", label: "高" },
             ],
           },
         ],
-        detectedDefaultModel: "dev-test-model",
-        capabilities: createDefaultCodexCapabilities(),
+        detectedDefaultModel: modelId,
+        capabilities: getCapabilities(),
       };
     },
     async createSession(input): Promise<HarnessSessionHandle> {
-      const harnessSessionId = `dev-test-${randomUUID().slice(0, 8)}`;
+      const harnessSessionId = `dev-${harnessId}-${randomUUID().slice(0, 8)}`;
       sessions.set(input.sessionId, {
         sessionId: input.sessionId,
         harnessSessionId,
         cwd: input.cwd,
+        history: [],
         onPermissionRequest: input.onPermissionRequest,
       });
       return {
-        harnessId: "codex",
+        harnessId,
         harnessSessionId,
-        capabilities: createDefaultCodexCapabilities(),
-        model: input.model ?? "dev-test-model",
+        capabilities: getCapabilities(),
+        model: input.model ?? modelId,
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
       };
     },
     async resumeSession(input): Promise<HarnessSessionHandle> {
+      if (options.rejectResumeIds?.has(input.harnessSessionId)) {
+        throw new HarnessUnresumableContextError(
+          harnessId,
+          input.harnessSessionId,
+          `Test harness "${harnessId}" cannot resume "${input.harnessSessionId}"`,
+        );
+      }
+      const existing = sessions.get(input.sessionId);
       sessions.set(input.sessionId, {
         sessionId: input.sessionId,
         harnessSessionId: input.harnessSessionId,
         cwd: input.cwd,
+        history: existing?.history ?? [],
         onPermissionRequest: input.onPermissionRequest,
       });
       return {
-        harnessId: "codex",
+        harnessId,
         harnessSessionId: input.harnessSessionId,
-        capabilities: createDefaultCodexCapabilities(),
-        model: input.model ?? "dev-test-model",
+        capabilities: getCapabilities(),
+        model: input.model ?? modelId,
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
       };
     },
@@ -148,6 +201,7 @@ export function createDevTestHarnessAdapter(): HarnessAdapter {
           }
         }
 
+        session.history.push(input.prompt);
         const edited = appendDemoNote(session.cwd, input.prompt);
         callbacks.onToolCallUpdate({
           toolCallId,
@@ -155,6 +209,15 @@ export function createDevTestHarnessAdapter(): HarnessAdapter {
           kind: "edit",
           status: "completed",
           rawOutput: { path: edited, cwd: session.cwd },
+        });
+        callbacks.onTelemetryUpdate?.({
+          tokenUsage: {
+            totalTokens: session.history.length * 120,
+            contextTokens: session.history.length * 90,
+            inputTokens: session.history.length * 70,
+            outputTokens: session.history.length * 50,
+            modelContextWindow: 200_000,
+          },
         });
 
         await delay(20, undefined, { signal: abort.signal });

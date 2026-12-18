@@ -35,10 +35,26 @@ test("Hub settings expose presence only, clear an explicit provider and never re
 test("settings IPC rejects unknown fields, unsafe values, and key updates without explicit service", () => {
   const request = { kind: "tool", targetKey: "mac", patch: { harnessId: "codex", enabled: true } };
   expect(parseSettings([request])).toEqual(request);
+  const richTool = {
+    kind: "tool",
+    targetKey: "mac",
+    patch: {
+      harnessId: "codex",
+      displayName: "工作 Codex",
+      homeDir: "~/.codex-work",
+      env: { OPENAI_BASE_URL: "https://api.example.test" },
+      hiddenModels: ["gpt-old"],
+      customModels: [{ id: "my-model", name: "自定义" }],
+    },
+  };
+  expect(parseSettings([richTool])).toEqual(richTool);
   for (const value of [
     { ...request, machineId: "remote" },
     { ...request, patch: { ...request.patch, allowRemoteTerminal: true } },
     { ...request, patch: { ...request.patch, cliArgs: ["a\0b"] } },
+    { ...request, patch: { ...request.patch, env: { "123BAD": "1" } } },
+    { ...request, patch: { ...request.patch, env: { "A=B": "1" } } },
+    { ...request, patch: { ...request.patch, customModels: [{ id: "" }] } },
     { kind: "updateAssistant", targetKey: "mac", patch: { apiKey: "oops" } },
     {
       kind: "updateAssistant",

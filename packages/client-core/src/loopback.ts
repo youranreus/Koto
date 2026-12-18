@@ -80,7 +80,11 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       async request(method, params, clientActionId) {
         return mux.request(method, jsonObjectSchema.parse(params), {
           ...(clientActionId ? { clientActionId } : {}),
-          ...(params.createWorktree ? { timeoutMs: 65000 } : {}),
+          ...(params.createWorktree
+            ? { timeoutMs: 65000 }
+            : method === "harness.catalog.refresh"
+              ? { timeoutMs: 30000 }
+              : {}),
         });
       },
       subscribe: subscriptions(mux, machineId, epochId),

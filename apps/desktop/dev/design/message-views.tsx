@@ -59,7 +59,9 @@ export interface CodingTurn {
   pendingQuestionTitle?: string | undefined;
   diffFileChanges?: readonly FileChangeEntry[] | undefined;
   stoppedByUser?: boolean | undefined;
-  errorKind?: "business" | "technical" | undefined;
+  interruptedBySystem?: boolean | undefined;
+  interruptionMessage?: string | undefined;
+  errorKind?: "business" | "technical" | "unresumable" | undefined;
   errorMessage?: string | undefined;
   completedAtMs?: number | undefined;
 }
@@ -1275,9 +1277,16 @@ export function CodingTurnView({
           ))}
 
         {turn.stoppedByUser && (
-          <div className="turnStatusTag stopped" role="status">
+          <div className="turnStatusTag stopped" role="status" data-turn-status="stopped">
             <Icon name="circle-stop" size="xs" />
             <span>已主动停止生成，保留已输出内容</span>
+          </div>
+        )}
+
+        {turn.interruptedBySystem && (
+          <div className="turnStatusTag business" role="status" data-turn-status="interrupted">
+            <Icon name="circle-alert" size="xs" />
+            <span>{turn.interruptionMessage ?? "后台服务重启，执行已中断，已保留已输出内容"}</span>
           </div>
         )}
 
@@ -1285,11 +1294,15 @@ export function CodingTurnView({
           <div
             className={`turnStatusTag ${turn.errorKind === "business" ? "business" : "technical"}`}
             role="alert"
+            data-turn-status={turn.errorKind}
           >
             <Icon name="circle-alert" size="xs" />
             <span>
-              {turn.errorKind === "business" ? "业务校验未通过" : "技术异常中断"}：
-              {turn.errorMessage}
+              {turn.errorKind === "business"
+                ? `业务校验未通过：${turn.errorMessage}`
+                : turn.errorKind === "unresumable"
+                  ? turn.errorMessage
+                  : `技术异常中断：${turn.errorMessage}`}
             </span>
             {onRetry && (
               <Button size="sm" variant="secondary" onClick={onRetry}>

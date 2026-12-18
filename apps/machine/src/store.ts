@@ -3010,6 +3010,35 @@ export class MachineStore {
         );
       }
 
+      // Mark any queued turns orphaned by a prior daemon crash/restart as interrupted
+      const queuedTurns = this.db
+        .prepare("SELECT * FROM session_turns WHERE status = 'queued' ORDER BY queue_order ASC")
+        .all() as unknown as SessionTurnRow[];
+
+      for (const turn of queuedTurns) {
+        const errorMessage = "Machine daemon restarted while turn was queued";
+        this.db
+          .prepare(
+            `UPDATE session_turns
+             SET status = 'interrupted', error_message = ?, completed_at = ?
+             WHERE turn_id = ?`,
+          )
+          .run(errorMessage, nowIso, turn.turn_id);
+
+        this.insertSessionEventInTx(
+          turn.session_id,
+          "session.turn.interrupted",
+          {
+            sessionId: turn.session_id,
+            turnId: turn.turn_id,
+            status: "interrupted",
+            errorMessage,
+            completedAt: nowIso,
+          },
+          nowMs,
+        );
+      }
+
       // Reset any remaining stale harness_loaded flags or running statuses without active turns
       this.db
         .prepare(
@@ -3017,9 +3046,10 @@ export class MachineStore {
            SET harness_loaded = 0,
                status = CASE WHEN status IN ('running', 'awaiting_approval') THEN 'interrupted' ELSE status END,
                active_turn_id = NULL,
+               queued_turn_count = 0,
                pending_runtime_request_count = 0,
                updated_at = ?
-           WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval') OR pending_runtime_request_count > 0`,
+           WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval') OR pending_runtime_request_count > 0 OR queued_turn_count > 0`,
         )
         .run(nowIso);
 

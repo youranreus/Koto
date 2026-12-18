@@ -44,27 +44,66 @@ function fields(value: unknown, allowed: string[]) {
     Object.keys(value).every((key) => allowed.includes(key))
   );
 }
+const envKeyPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function envRecord(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > 128) return false;
+  return entries.every(
+    ([key, val]) =>
+      key.length > 0 && key.length <= 256 && envKeyPattern.test(key) && text(val, 8192),
+  );
+}
+
+function customModelList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > 128) return false;
+  return value.every((entry) => {
+    if (!fields(entry, ["id", "name"])) return false;
+    const rec = entry as { id?: unknown; name?: unknown };
+    if (!text(rec.id, 256) || !rec.id.trim()) return false;
+    if (rec.name !== undefined && (!text(rec.name, 256) || !rec.name.trim())) return false;
+    return true;
+  });
+}
+
 function tool(patch: HarnessConfigPatch) {
   return (
     fields(patch, [
       "harnessId",
       "enabled",
+      "displayName",
       "cliPath",
       "cliArgs",
+      "homeDir",
+      "env",
       "defaultModel",
       "defaultThinkingLevel",
+      "hiddenModels",
+      "customModels",
     ]) &&
     ["antigravity", "codex", "claude", "acp"].includes(patch.harnessId) &&
     Object.keys(patch).length > 1 &&
-    Object.entries(patch).every(([key, v]) =>
-      key === "enabled"
-        ? typeof v === "boolean"
-        : key === "cliArgs"
-          ? Array.isArray(v) &&
-            v.length <= 128 &&
-            Array.from(v).every((arg) => text(arg) && !!arg.trim())
-          : text(v),
-    )
+    Object.entries(patch).every(([key, v]) => {
+      if (key === "enabled") return typeof v === "boolean";
+      if (key === "cliArgs")
+        return (
+          Array.isArray(v) &&
+          v.length <= 128 &&
+          (v as readonly unknown[]).every((arg) => text(arg) && !!arg.trim())
+        );
+      if (key === "env") return envRecord(v);
+      if (key === "hiddenModels")
+        return (
+          Array.isArray(v) &&
+          v.length <= 512 &&
+          (v as readonly unknown[]).every((id) => text(id, 256) && !!id.trim())
+        );
+      if (key === "customModels") return customModelList(v);
+      if (key === "displayName") return text(v, 128);
+      if (key === "homeDir") return text(v, 4096);
+      return text(v);
+    })
   );
 }
 export function validKeyTarget(patch: MindSettingsUpdateParams) {

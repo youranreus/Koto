@@ -447,4 +447,258 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
     expect(stoppedView.strategy?.settled).toBe(false);
     expect(stoppedView.rows.some((r) => r.eventKind === "turn_cancelled")).toBe(true);
   }, 30_000);
+
+  it("supports multi-harness sessions (claude/antigravity/acp), non-active rename/delete, mid-turn Machine restart interruption, and explicit unresumable failure", async () => {
+    const base = makeTempDir("koto-m3-multi-");
+    const cfg = resolveDevInstanceConfig({ instance: "multi", instancesBaseDir: base }, {});
+    prepareDevInstanceDirectories(cfg);
+    ensureIsolatedWorkspace(cfg.workspaceDir);
+
+    const machine = await startDevMachine(cfg, { port: 0 });
+    handles.push(machine);
+
+    function openWs() {
+      const profile = new DesktopProfile(join(cfg.desktopUserDataDir, "connections"), noopCipher);
+      if (!profile.current.mode) profile.save({ ...profile.current, mode: "cli" });
+      const ws = new DesktopWorkspace(
+        cfg.desktopUserDataDir,
+        profile,
+        {
+          terminalData() {},
+          async connect(mode, action, _offer, isCurrent) {
+            const { connection } = await connectDevMachine(cfg, mode, action, isCurrent);
+            return connection;
+          },
+          open: async () => {
+            throw Error("Hub not used");
+          },
+          enroll: async () => {
+            throw Error("Hub not used");
+          },
+          pick: async () => cfg.workspaceDir,
+          confirm: () => false,
+          clipboard: () => "",
+        },
+        () => {},
+      );
+      ws.start();
+      workspaces.push(ws);
+      return ws;
+    }
+
+    const ws = openWs();
+    const readyView = await waitFor("all 4 harnesses ready", () => {
+      const v = ws.currentView();
+      const ids = v.harnesses.filter((h) => !h.unavailable && h.models.length > 0).map((h) => h.id);
+      return v.connected &&
+        ids.includes("codex") &&
+        ids.includes("claude") &&
+        ids.includes("antigravity") &&
+        ids.includes("acp")
+        ? v
+        : false;
+    });
+
+    const tk0 = must(readyView.targetKey, "tk0");
+    await ws.run({ kind: "finishSetup", targetKey: tk0 });
+    await ws.run({ kind: "pick", targetKey: tk0 });
+    const projView = await waitFor("project registered", () => {
+      const v = ws.currentView();
+      return v.projects.length === 1 ? v : false;
+    });
+    const project = must(projView.projects[0], "project");
+    const tk = must(projView.targetKey, "tk");
+
+    // 1. Create a Claude session
+    await ws.run({
+      kind: "draft",
+      targetKey: tk,
+      projectId: project.id,
+      prompt: "Claude 测试回合",
+      harnessId: "claude",
+      model: "dev-claude-model",
+      runtimeMode: "full-access",
+    });
+    await ws.run({
+      kind: "send",
+      targetKey: tk,
+      projectId: project.id,
+      harnessId: "claude",
+      model: "dev-claude-model",
+      prompt: "Claude 测试回合",
+    });
+    const claudeDone = await waitFor("claude session finished", () => {
+      const v = ws.currentView();
+      return v.sessionId && !v.turnActive && v.strategy?.harnessId === "claude" ? v : false;
+    });
+    const claudeSessionId = must(claudeDone.sessionId, "claudeSessionId");
+    expect(claudeDone.tokenUsage?.contextTokens).toBeGreaterThan(0);
+
+    // Save an unsent draft on Claude session before creating an Antigravity session
+    await ws.run({
+      kind: "draft",
+      targetKey: must(claudeDone.targetKey, "claudeDone.targetKey"),
+      projectId: project.id,
+      sessionId: claudeSessionId,
+      prompt: "Claude 专属未发草稿",
+    });
+
+    // 2. Create an Antigravity session in the same project
+    await ws.run({
+      kind: "newSession",
+      targetKey: must(ws.currentView().targetKey, "newSession.tk"),
+      projectId: project.id,
+    });
+    const draftTk = must(ws.currentView().targetKey, "draftTk");
+    await ws.run({
+      kind: "draft",
+      targetKey: draftTk,
+      projectId: project.id,
+      prompt: "Antigravity 需审批回合",
+      harnessId: "antigravity",
+      model: "dev-antigravity-model",
+      runtimeMode: "approval-required",
+    });
+    await ws.run({
+      kind: "send",
+      targetKey: draftTk,
+      projectId: project.id,
+      harnessId: "antigravity",
+      model: "dev-antigravity-model",
+      prompt: "Antigravity 需审批回合",
+    });
+    const agyWaiting = await waitFor("antigravity awaiting approval", () => {
+      const v = ws.currentView();
+      return v.sessionId && v.strategy?.harnessId === "antigravity" && v.requests?.length
+        ? v
+        : false;
+    });
+    const agySessionId = must(agyWaiting.sessionId, "agySessionId");
+
+    // 3. Rename & delete non-active Claude session while Antigravity is active
+    await ws.run({
+      kind: "renameSession",
+      targetKey: must(agyWaiting.targetKey, "rename.tk"),
+      projectId: project.id,
+      sessionId: claudeSessionId,
+      title: "重命名后的 Claude 会话",
+    });
+    const renamedRow = await waitFor("claude renamed in directory", () =>
+      ws
+        .currentView()
+        .directory?.items.find(
+          (i) => i.sessionId === claudeSessionId && i.title === "重命名后的 Claude 会话",
+        ),
+    );
+    expect(renamedRow.tool).toBe("Claude");
+
+    // Switch back to Claude to verify its isolated draft survived, then switch back to Antigravity
+    await ws.run({
+      kind: "openProject",
+      targetKey: must(ws.currentView().targetKey, "openClaude.tk"),
+      machineId: must(ws.currentView().machineId, "machineId"),
+      projectId: project.id,
+      sessionId: claudeSessionId,
+    });
+    const claudeRestored = await waitFor("claude draft restored", () => {
+      const v = ws.currentView();
+      return v.sessionId === claudeSessionId && v.detail === "ready" ? v : false;
+    });
+    expect(claudeRestored.composer?.prompt).toBe("Claude 专属未发草稿");
+
+    // Switch back to Antigravity (still awaiting approval!) and delete non-active Claude session
+    await ws.run({
+      kind: "openProject",
+      targetKey: must(ws.currentView().targetKey, "openAgy.tk"),
+      machineId: must(ws.currentView().machineId, "machineId"),
+      projectId: project.id,
+      sessionId: agySessionId,
+    });
+    await waitFor("antigravity active again", () => {
+      const v = ws.currentView();
+      return v.sessionId === agySessionId && v.detail === "ready" ? v : false;
+    });
+    await ws.run({
+      kind: "deleteSession",
+      targetKey: must(ws.currentView().targetKey, "deleteClaude.tk"),
+      projectId: project.id,
+      sessionId: claudeSessionId,
+      confirmed: true,
+    });
+    await waitFor("claude removed from directory", () =>
+      Boolean(ws.currentView().directory?.items.every((i) => i.sessionId !== claudeSessionId)),
+    );
+    // Project workspace must remain intact on disk after delete
+    expect(existsSync(join(cfg.workspaceDir, "src", "demo.ts"))).toBe(true);
+
+    // 4. Independent Machine restart while Antigravity turn is awaiting approval -> marks interrupted!
+    const storedAgy = machine.daemon.getStore().getSession(agySessionId);
+    const agyHarnessSessionId = must(storedAgy?.harnessSessionId, "agyHarnessSessionId");
+    await machine.stop();
+    handles.splice(handles.indexOf(machine), 1);
+
+    // Restart Machine with an Antigravity adapter that refuses resuming the old harnessSessionId
+    const { MachineDaemon } = await import("../../machine/src/daemon.ts");
+    const { createDevTestHarnessAdapter } = await import("./dev-test-harness.ts");
+    const restartedDaemon = new MachineDaemon({
+      baseDir: cfg.machineBaseDir,
+      managedBy: "cli",
+      port: 0,
+      autoConnectHub: false,
+      autoProbeHarnessesOnStart: false,
+      streamThrottleMaxBytes: 1,
+      harnessAdapters: new Map([
+        [
+          "antigravity",
+          createDevTestHarnessAdapter({
+            harnessId: "antigravity",
+            rejectResumeIds: new Set([agyHarnessSessionId]),
+          }),
+        ],
+      ]),
+    });
+    const restartedDiscovery = await restartedDaemon.start();
+    await restartedDaemon.getHarnessCatalogManager().refreshCatalog(["antigravity"]);
+    handles.push({
+      config: cfg,
+      daemon: restartedDaemon,
+      discovery: restartedDiscovery,
+      logger: machine.logger,
+      async stop() {
+        await restartedDaemon.shutdown({ drainTimeoutMs: 1500, reason: "test_stop" });
+      },
+    });
+
+    // Wait for DesktopWorkspace to reconnect & see the interrupted turn event
+    const interruptedView = await waitFor("interrupted turn after Machine restart", () => {
+      const v = ws.currentView();
+      return v.connected &&
+        v.sessionId === agySessionId &&
+        !v.turnActive &&
+        v.rows.some((r) => r.eventKind === "turn_interrupted")
+        ? v
+        : false;
+    });
+    const interruptedRow = interruptedView.rows.find((r) => r.eventKind === "turn_interrupted");
+    expect(interruptedRow?.errorMessage).toContain("restarted");
+
+    // 5. Follow-up on unresumable context must FAIL EXPLICITLY with unresumable message (NEVER fake continuation)
+    await ws.run({
+      kind: "prompt",
+      targetKey: must(interruptedView.targetKey, "unresumable.tk"),
+      sessionId: agySessionId,
+      prompt: "尝试继续原上下文",
+    });
+    const unresumableView = await waitFor("unresumable turn_failed", () => {
+      const v = ws.currentView();
+      return !v.turnActive && v.rows.some((r) => r.eventKind === "turn_failed") ? v : false;
+    });
+    const failedRow = unresumableView.rows.find((r) => r.eventKind === "turn_failed");
+    expect(failedRow?.errorMessage).toContain("无法恢复原智能体上下文");
+    expect(
+      unresumableView.rows.some(
+        (r) => r.kind === "assistant" && r.text.includes("尝试继续原上下文"),
+      ),
+    ).toBe(false);
+  }, 30_000);
 });

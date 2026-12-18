@@ -103,7 +103,7 @@ describe("DesignProvider theme control", () => {
   });
 
   it("exports all manifest Kubai Line icon names", () => {
-    expect(ICON_NAMES.length).toBe(132);
+    expect(ICON_NAMES.length).toBe(133);
     expect(ICON_NAMES).toContain("copy");
     expect(ICON_NAMES).toContain("check");
     expect(ICON_NAMES).toContain("search");

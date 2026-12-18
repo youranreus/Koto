@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import {
+  type HarnessAccountInfo,
   type HarnessCapabilities,
   type HarnessId,
   type HarnessModelInfo,
@@ -38,6 +39,7 @@ import {
   type HarnessRuntimeConfigOverride,
   type HarnessSessionHandle,
   type HarnessSessionModelConfigState,
+  HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
 import type {
@@ -79,6 +81,7 @@ import {
   formatAttachmentFallbackNote,
   formatThinkingLevelLabel,
   isAuthErrorMessage,
+  mergeRuntimeEnv,
   resolveExecutablePath,
 } from "./shared.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
@@ -402,6 +405,11 @@ function normalizeThreadItemToToolCall(
     }
   }
 
+  if (item.status === "declined") {
+    const existingOutput = asRecord(rawOutput);
+    rawOutput = { ...(existingOutput ?? {}), declined: true };
+  }
+
   return toolCallSummarySchema.parse({
     toolCallId,
     title,
@@ -488,6 +496,57 @@ function extractCodexVersionFromUserAgent(userAgent: unknown): string | undefine
   return match?.[1];
 }
 
+function formatCodexPlanType(planType: string): string {
+  switch (planType.trim().toLowerCase()) {
+    case "prolite":
+      return "ChatGPT Pro 100";
+    case "pro":
+      return "ChatGPT Pro";
+    case "plus":
+      return "ChatGPT Plus";
+    case "team":
+      return "ChatGPT Team";
+    case "enterprise":
+      return "ChatGPT Enterprise";
+    case "edu":
+      return "ChatGPT Edu";
+    case "free":
+      return "ChatGPT Free";
+    default:
+      return planType.trim();
+  }
+}
+
+function parseCodexAccountInfo(
+  account: CodexAccountReadResponse["account"],
+): HarnessAccountInfo | undefined {
+  if (account === undefined || account === null) {
+    return undefined;
+  }
+  const email =
+    typeof account.email === "string" && account.email.trim().length > 0
+      ? account.email.trim()
+      : undefined;
+  const authType =
+    typeof account.type === "string" && account.type.trim().length > 0
+      ? account.type.trim()
+      : undefined;
+  let plan: string | undefined;
+  if (typeof account.planType === "string" && account.planType.trim().length > 0) {
+    plan = formatCodexPlanType(account.planType);
+  } else if (authType === "apiKey") {
+    plan = "API Key";
+  }
+  if (email === undefined && plan === undefined && authType === undefined) {
+    return undefined;
+  }
+  return {
+    ...(email !== undefined ? { email } : {}),
+    ...(plan !== undefined ? { plan } : {}),
+    ...(authType !== undefined ? { authType } : {}),
+  };
+}
+
 /**
  * Native Codex HarnessAdapter speaking `codex app-server` JSON-RPC 2.0 over stdio (NDJSON).
  * Supports native mid-turn `turn/steer`, `turn/diff/updated`, `turn/plan/updated`,
@@ -500,6 +559,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   private readonly defaultArgs: readonly string[];
   private command: string;
   private args: readonly string[];
+  private homeDir?: string;
+  private customEnv?: Readonly<Record<string, string>>;
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly clientName: string;
   private readonly clientTitle: string;
@@ -525,7 +586,28 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
   configureRuntime(config: HarnessRuntimeConfigOverride): void {
     this.command = config.cliPath ?? this.defaultCommand;
-    this.args = config.cliArgs !== undefined ? [...config.cliArgs] : [...this.defaultArgs];
+    if (config.cliArgs !== undefined && config.cliArgs.length > 0) {
+      this.args =
+        config.cliArgs[0] === "app-server"
+          ? [...config.cliArgs]
+          : [...this.defaultArgs, ...config.cliArgs];
+    } else {
+      this.args = [...this.defaultArgs];
+    }
+    if (config.homeDir !== undefined && config.homeDir.trim().length > 0) {
+      this.homeDir = config.homeDir.trim();
+    } else {
+      delete this.homeDir;
+    }
+    if (config.env !== undefined && Object.keys(config.env).length > 0) {
+      this.customEnv = { ...config.env };
+    } else {
+      delete this.customEnv;
+    }
+  }
+
+  private buildSpawnEnv(): NodeJS.ProcessEnv {
+    return mergeRuntimeEnv(this.getEnv(), this.customEnv, "CODEX_HOME", this.homeDir);
   }
 
   getDefaultCapabilities(): HarnessCapabilities {
@@ -533,7 +615,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   }
 
   async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
-    const env = this.getEnv();
+    const env = this.buildSpawnEnv();
     const timeoutMs = options?.timeoutMs ?? Math.min(this.initTimeoutMs, 12_000);
     const capabilities = this.getDefaultCapabilities();
 
@@ -550,6 +632,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     let tempClient: AcpJsonRpcClient | null = null;
     let version: string | undefined;
+    let detectedHomeDir: string | undefined;
+    let account: HarnessAccountInfo | undefined;
 
     try {
       tempClient = new AcpJsonRpcClient({
@@ -566,6 +650,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         timeoutMs,
       );
       version = extractCodexVersionFromUserAgent(initRes?.userAgent);
+      if (typeof initRes?.codexHome === "string" && initRes.codexHome.trim().length > 0) {
+        detectedHomeDir = initRes.codexHome.trim();
+      }
       tempClient.notify("initialized");
 
       // Best-effort account readiness check
@@ -582,10 +669,12 @@ export class CodexHarnessAdapter implements HarnessAdapter {
             installHint: "codex login",
             resolvedCliPath,
             ...(version !== undefined ? { version } : {}),
+            ...(detectedHomeDir !== undefined ? { detectedHomeDir } : {}),
             models: [],
             capabilities,
           };
         }
+        account = parseCodexAccountInfo(accountRes?.account);
       } catch (accountErr) {
         const msg = accountErr instanceof Error ? accountErr.message : String(accountErr);
         if (isAuthErrorMessage(msg)) {
@@ -595,6 +684,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
             installHint: "codex login",
             resolvedCliPath,
             ...(version !== undefined ? { version } : {}),
+            ...(detectedHomeDir !== undefined ? { detectedHomeDir } : {}),
             models: [],
             capabilities,
           };
@@ -631,6 +721,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         status: "ready",
         resolvedCliPath,
         ...(version !== undefined ? { version } : {}),
+        ...(account !== undefined ? { account } : {}),
+        ...(detectedHomeDir !== undefined ? { detectedHomeDir } : {}),
         models,
         ...(defaultEntry !== undefined ? { detectedDefaultModel: defaultEntry.id } : {}),
         ...(defaultEntry?.defaultThinkingLevel !== undefined
@@ -647,6 +739,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           installHint: "codex login",
           resolvedCliPath,
           ...(version !== undefined ? { version } : {}),
+          ...(detectedHomeDir !== undefined ? { detectedHomeDir } : {}),
           models: [],
           capabilities,
         };
@@ -656,6 +749,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         statusMessage: message,
         resolvedCliPath,
         ...(version !== undefined ? { version } : {}),
+        ...(detectedHomeDir !== undefined ? { detectedHomeDir } : {}),
         models: [],
         capabilities,
       };
@@ -721,7 +815,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
     }
 
-    const env = this.getEnv();
+    const env = this.buildSpawnEnv();
     const resolvedCliPath = resolveExecutablePath(this.command, env);
     if (resolvedCliPath === undefined) {
       return [];
@@ -798,9 +892,24 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         },
         this.initTimeoutMs,
       );
-      const threadId = response?.thread?.id ?? input.harnessSessionId;
+      const returnedThreadId = response?.thread?.id;
+      if (
+        returnedThreadId !== undefined &&
+        (typeof returnedThreadId !== "string" || returnedThreadId !== input.harnessSessionId)
+      ) {
+        throw new HarnessUnresumableContextError(
+          this.harnessId,
+          input.harnessSessionId,
+          `Codex thread/resume returned unexpected thread "${String(returnedThreadId)}" instead of "${input.harnessSessionId}"`,
+        );
+      }
+      const threadId = returnedThreadId ?? input.harnessSessionId;
       if (typeof threadId !== "string" || threadId.length === 0) {
-        throw new Error("Codex thread/resume response did not include a valid thread.id");
+        throw new HarnessUnresumableContextError(
+          this.harnessId,
+          input.harnessSessionId,
+          "Codex thread/resume response did not include a valid thread.id",
+        );
       }
       const effectiveModel = input.model ?? response.model;
       if (effectiveModel !== undefined && effectiveModel.length > 0) {
@@ -844,7 +953,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           command: this.command,
           args: this.args,
           cwd: cwd ?? process.cwd(),
-          env: this.getEnv(),
+          env: this.buildSpawnEnv(),
           requestTimeoutMs: this.initTimeoutMs,
         });
         await tempClient.request("initialize", this.buildInitializePayload(), this.initTimeoutMs);
@@ -1176,7 +1285,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       command: this.command,
       args: this.args,
       cwd: input.cwd,
-      env: this.getEnv(),
+      env: this.buildSpawnEnv(),
       requestTimeoutMs: this.initTimeoutMs,
       onNotification: (method, params) => {
         if (procRef !== null) {

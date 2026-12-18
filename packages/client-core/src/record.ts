@@ -184,7 +184,7 @@ export interface LocalStorage {
 // Event payloads are open records. Cache only the transcript projection,
 // never provider metadata, tool inputs, runtime answers or attachment URLs.
 export function transcriptEvent(frame: EventFrame): EventFrame {
-  const { sessionId, turnId, text, attachments, request, toolCall } = frame.payload;
+  const { sessionId, turnId, text, attachments, request, toolCall, errorMessage } = frame.payload;
   const payload: EventFrame["payload"] = {};
   if (typeof sessionId === "string") payload.sessionId = sessionId;
   if (typeof turnId === "string") payload.turnId = turnId;
@@ -195,6 +195,12 @@ export function transcriptEvent(frame: EventFrame): EventFrame {
     typeof text === "string"
   )
     payload.text = text;
+  if (
+    ["session.turn.failed", "session.turn.interrupted"].includes(frame.event) &&
+    typeof errorMessage === "string" &&
+    errorMessage.length > 0
+  )
+    payload.errorMessage = errorMessage;
   if (frame.event === "session.user_message" && Array.isArray(attachments) && attachments.length)
     payload.attachments = [{}];
   if (request && typeof request === "object" && !Array.isArray(request)) {

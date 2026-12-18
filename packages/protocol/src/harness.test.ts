@@ -159,11 +159,57 @@ describe("@koto/protocol Harness catalog, local config, and session model/thinki
     const record = harnessConfigRecordSchema.parse({
       harnessId: "codex",
       enabled: true,
+      displayName: "我的 Codex",
       cliPath: "/usr/local/bin/codex",
+      homeDir: "~/.codex-work",
+      env: { OPENAI_BASE_URL: "https://example.test/v1" },
       defaultModel: "gpt-6-luna",
       defaultThinkingLevel: "high",
+      hiddenModels: ["gpt-6-mini"],
+      customModels: [{ id: "gpt-custom-1", name: "自定义模型" }],
     });
     expect(record.defaultModel).toBe("gpt-6-luna");
+    expect(record.displayName).toBe("我的 Codex");
+    expect(record.homeDir).toBe("~/.codex-work");
+    expect(record.env).toEqual({ OPENAI_BASE_URL: "https://example.test/v1" });
+    expect(record.hiddenModels).toEqual(["gpt-6-mini"]);
+    expect(record.customModels).toEqual([{ id: "gpt-custom-1", name: "自定义模型" }]);
+
+    const catalogEntry = harnessCatalogEntrySchema.parse({
+      harnessId: "codex",
+      displayName: "我的 Codex",
+      customDisplayName: "我的 Codex",
+      enabled: true,
+      status: "ready",
+      version: "0.178.0",
+      homeDir: "~/.codex-work",
+      detectedHomeDir: "/Users/dev/.codex",
+      account: {
+        email: "dev@example.com",
+        plan: "ChatGPT Pro 100",
+        authType: "chatgpt",
+      },
+      hiddenModels: ["gpt-6-mini"],
+      customModels: [{ id: "gpt-custom-1", name: "自定义模型" }],
+      models: [],
+      capabilities: {
+        resumeSession: true,
+        loadSession: false,
+        listSessions: true,
+        cancelTurn: true,
+        steerTurn: true,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: true,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      },
+    });
+    expect(catalogEntry.account?.email).toBe("dev@example.com");
+    expect(catalogEntry.account?.plan).toBe("ChatGPT Pro 100");
+    expect(catalogEntry.detectedHomeDir).toBe("/Users/dev/.codex");
 
     const configView = machineConfigViewSchema.parse({
       name: "Dev Mac",

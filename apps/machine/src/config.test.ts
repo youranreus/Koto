@@ -183,6 +183,49 @@ describe("machine directories, config isolation, and disk guard", () => {
         harnesses: [{ harnessId: "claude", maxRuntimeMode: "full-access" }],
       }),
     ).toThrow();
+
+    // Rich per-harness preferences: displayName, homeDir, env, hiddenModels, customModels
+    const enriched = applyRpcConfigPatch(paths.configPath, cleared, {
+      harnesses: [
+        {
+          harnessId: "codex",
+          displayName: "工作 Codex",
+          homeDir: "~/.codex-work",
+          env: { OPENAI_BASE_URL: "https://api.example.test/v1", CUSTOM_FLAG: "1" },
+          hiddenModels: ["gpt-legacy", "gpt-legacy"],
+          customModels: [
+            { id: "my-custom-model", name: "内部模型" },
+            { id: "my-custom-model", name: "重复忽略" },
+          ],
+        },
+      ],
+    });
+    expect(enriched.harnesses.codex).toEqual({
+      harnessId: "codex",
+      enabled: true,
+      displayName: "工作 Codex",
+      homeDir: "~/.codex-work",
+      env: { OPENAI_BASE_URL: "https://api.example.test/v1", CUSTOM_FLAG: "1" },
+      hiddenModels: ["gpt-legacy"],
+      customModels: [{ id: "my-custom-model", name: "内部模型" }],
+    });
+
+    const clearedRich = applyRpcConfigPatch(paths.configPath, enriched, {
+      harnesses: [
+        {
+          harnessId: "codex",
+          displayName: "",
+          homeDir: "  ",
+          env: {},
+          hiddenModels: [],
+          customModels: [],
+        },
+      ],
+    });
+    expect(clearedRich.harnesses.codex).toEqual({
+      harnessId: "codex",
+      enabled: true,
+    });
   });
 
   it("creates cold-start secrets exclusively without overwriting existing content", () => {

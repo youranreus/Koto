@@ -1,7 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type CanUseTool,
+  type AccountInfo as ClaudeSdkAccountInfo,
   type EffortLevel as ClaudeSdkEffortLevel,
   type ModelInfo as ClaudeSdkModelInfo,
   type Options as ClaudeSdkOptions,
@@ -16,6 +20,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
+  type HarnessAccountInfo,
   type HarnessCapabilities,
   type HarnessId,
   type HarnessModelInfo,
@@ -47,6 +52,7 @@ import {
   type HarnessRuntimeConfigOverride,
   type HarnessSessionHandle,
   type HarnessSessionModelConfigState,
+  HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
 import {
@@ -56,8 +62,10 @@ import {
   formatThinkingLevelLabel,
   isAuthErrorMessage,
   isDisabledThinkingLevel,
+  mergeRuntimeEnv,
   resolveExecutablePath,
 } from "./shared.ts";
+import { buildUnifiedDiffFromTexts, formatStructuredPatchHunks } from "./unified-diff.ts";
 
 export type ClaudeQueryFn = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
@@ -212,6 +220,8 @@ interface ActiveClaudeTurn {
   readonly callbacks: HarnessPromptCallbacks;
   readonly emittedToolCalls: Set<string>;
   readonly activeToolBlocks: Map<number, StreamToolBlockState>;
+  readonly toolNames: Map<string, string>;
+  readonly declinedToolIds: Set<string>;
   streamedTextInCurrentMessage: boolean;
   streamedThinkingInCurrentMessage: boolean;
   emittedAnyText: boolean;
@@ -224,6 +234,7 @@ interface ActiveClaudeTurn {
 interface ActiveClaudeSession {
   readonly sessionId: string;
   harnessSessionId: string;
+  readonly expectedResumedSessionId?: string;
   readonly cwd: string;
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
@@ -319,6 +330,21 @@ function toJsonValue(value: unknown): JsonValue | undefined {
   }
 }
 
+function parseClaudeMcpToolName(
+  toolName: string,
+): { readonly server: string; readonly tool: string } | null {
+  const normalized = toolName.trim();
+  if (!normalized.startsWith("mcp__")) {
+    return null;
+  }
+  const rest = normalized.slice("mcp__".length);
+  const sepIdx = rest.indexOf("__");
+  if (sepIdx > 0 && sepIdx < rest.length - 2) {
+    return { server: rest.slice(0, sepIdx), tool: rest.slice(sepIdx + 2) };
+  }
+  return { server: "mcp", tool: rest || normalized };
+}
+
 function inferClaudeToolKind(toolName: string): string {
   const normalized = toolName.trim();
   if (normalized.startsWith("mcp__")) {
@@ -328,6 +354,7 @@ function inferClaudeToolKind(toolName: string): string {
     case "Bash":
     case "BashOutput":
     case "KillShell":
+    case "PowerShell":
       return "execute";
     case "Edit":
     case "MultiEdit":
@@ -335,32 +362,337 @@ function inferClaudeToolKind(toolName: string): string {
     case "NotebookEdit":
       return "edit";
     case "Read":
+      return "read";
+    case "LS":
+      return "ls";
     case "Glob":
     case "Grep":
-    case "LS":
-      return "read";
-    case "WebFetch":
     case "WebSearch":
       return "search";
+    case "WebFetch":
+      return "fetch";
+    case "Agent":
+    case "Task":
+      return "task";
     default:
       return "tool";
   }
 }
 
 function formatClaudeToolTitle(toolName: string, input: Record<string, unknown> | null): string {
+  const mcp = parseClaudeMcpToolName(toolName);
+  if (mcp !== null) {
+    return `${mcp.server}/${mcp.tool}`;
+  }
   if (input !== null) {
-    if (toolName === "Bash" && typeof input.command === "string" && input.command.length > 0) {
+    if (
+      (toolName === "Bash" || toolName === "PowerShell") &&
+      typeof input.command === "string" &&
+      input.command.length > 0
+    ) {
       return input.command;
     }
     if (
-      (toolName === "Read" || toolName === "Edit" || toolName === "Write") &&
-      typeof input.file_path === "string" &&
-      input.file_path.length > 0
+      (toolName === "Read" ||
+        toolName === "Edit" ||
+        toolName === "MultiEdit" ||
+        toolName === "Write" ||
+        toolName === "NotebookEdit") &&
+      typeof (input.file_path ?? input.notebook_path ?? input.path) === "string"
     ) {
-      return `${toolName} ${input.file_path}`;
+      const targetPath = String(input.file_path ?? input.notebook_path ?? input.path);
+      if (targetPath.length > 0) {
+        return `${toolName} ${targetPath}`;
+      }
+    }
+    if (
+      (toolName === "Grep" || toolName === "Glob") &&
+      typeof input.pattern === "string" &&
+      input.pattern.length > 0
+    ) {
+      return input.pattern;
+    }
+    if (toolName === "LS" && typeof input.path === "string" && input.path.length > 0) {
+      return input.path;
+    }
+    if (toolName === "WebSearch" && typeof input.query === "string" && input.query.length > 0) {
+      return input.query;
+    }
+    if (toolName === "WebFetch" && typeof input.url === "string" && input.url.length > 0) {
+      return input.url;
+    }
+    if (toolName === "Agent" || toolName === "Task") {
+      if (typeof input.description === "string" && input.description.trim().length > 0) {
+        return input.description.trim();
+      }
+      if (typeof input.prompt === "string" && input.prompt.trim().length > 0) {
+        return input.prompt.trim().slice(0, 96);
+      }
     }
   }
   return toolName.length > 0 ? toolName : "Tool call";
+}
+
+function buildClaudeEditChanges(
+  toolName: string,
+  input: Record<string, unknown>,
+): Array<Record<string, unknown>> | undefined {
+  const targetPath =
+    typeof input.file_path === "string" && input.file_path.length > 0
+      ? input.file_path
+      : typeof input.notebook_path === "string" && input.notebook_path.length > 0
+        ? input.notebook_path
+        : typeof input.path === "string" && input.path.length > 0
+          ? input.path
+          : undefined;
+  if (!targetPath) return undefined;
+
+  if (toolName === "Write") {
+    const content = typeof input.content === "string" ? input.content : undefined;
+    const diff = content !== undefined ? buildUnifiedDiffFromTexts(undefined, content) : undefined;
+    return [
+      {
+        path: targetPath,
+        kind: "add",
+        ...(diff !== undefined ? { diff } : {}),
+      },
+    ];
+  }
+
+  if (toolName === "Edit") {
+    const oldStr = typeof input.old_string === "string" ? input.old_string : undefined;
+    const newStr = typeof input.new_string === "string" ? input.new_string : undefined;
+    const diff = buildUnifiedDiffFromTexts(oldStr, newStr);
+    return [
+      {
+        path: targetPath,
+        kind: "update",
+        ...(diff !== undefined ? { diff } : {}),
+      },
+    ];
+  }
+
+  if (toolName === "MultiEdit" && Array.isArray(input.edits)) {
+    const diffs: string[] = [];
+    for (const entry of input.edits) {
+      const rec = asRecord(entry);
+      if (!rec) continue;
+      const d = buildUnifiedDiffFromTexts(
+        typeof rec.old_string === "string" ? rec.old_string : undefined,
+        typeof rec.new_string === "string" ? rec.new_string : undefined,
+      );
+      if (d) diffs.push(d.trimEnd());
+    }
+    return [
+      {
+        path: targetPath,
+        kind: "update",
+        ...(diffs.length > 0 ? { diff: `${diffs.join("\n")}\n` } : {}),
+      },
+    ];
+  }
+
+  return [{ path: targetPath, kind: "update" }];
+}
+
+function normalizeClaudeToolInput(toolName: string, rawInput: unknown): JsonValue | undefined {
+  const input = asRecord(rawInput);
+  if (input === null) {
+    return toJsonValue(rawInput);
+  }
+  const mcp = parseClaudeMcpToolName(toolName);
+  if (mcp !== null) {
+    return {
+      server: mcp.server,
+      tool: mcp.tool,
+      arguments: (toJsonValue(input) ?? {}) as JsonValue,
+    };
+  }
+  const normalized: Record<string, unknown> = {
+    ...(toJsonValue(input) as Record<string, unknown>),
+  };
+  if (
+    toolName === "Edit" ||
+    toolName === "MultiEdit" ||
+    toolName === "Write" ||
+    toolName === "NotebookEdit"
+  ) {
+    const changes = buildClaudeEditChanges(toolName, input);
+    if (changes !== undefined) {
+      normalized.changes = changes;
+    }
+    if (typeof input.file_path === "string" && !normalized.path) {
+      normalized.path = input.file_path;
+    }
+  } else if (toolName === "WebFetch" && typeof input.url === "string") {
+    normalized.query = input.url;
+  } else if ((toolName === "Grep" || toolName === "Glob") && typeof input.pattern === "string") {
+    normalized.query = input.pattern;
+  } else if (toolName === "Agent" || toolName === "Task") {
+    const prompt =
+      typeof input.description === "string" && input.description.trim().length > 0
+        ? input.description.trim()
+        : typeof input.prompt === "string"
+          ? input.prompt
+          : undefined;
+    if (prompt !== undefined) {
+      normalized.prompt = prompt;
+    }
+  }
+  return toJsonValue(normalized);
+}
+
+function extractTextFromClaudeContent(content: unknown): string | undefined {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const entry of content) {
+      if (typeof entry === "string") {
+        parts.push(entry);
+        continue;
+      }
+      const rec = asRecord(entry);
+      if (rec !== null && typeof rec.text === "string") {
+        parts.push(rec.text);
+      }
+    }
+    return parts.length > 0 ? parts.join("\n") : undefined;
+  }
+  const rec = asRecord(content);
+  if (rec !== null && typeof rec.text === "string") {
+    return rec.text;
+  }
+  return undefined;
+}
+
+function normalizeClaudeToolOutput(
+  toolName: string | undefined,
+  toolUseResult: unknown,
+  blockContent: unknown,
+  isError: boolean,
+  wasDeclined: boolean,
+): { readonly rawOutput?: JsonValue; readonly rawInputPatch?: JsonValue } {
+  const out: Record<string, unknown> = {};
+  let rawInputPatch: JsonValue | undefined;
+  if (wasDeclined) {
+    out.declined = true;
+  }
+
+  const resRec = asRecord(toolUseResult);
+  const fallbackText = extractTextFromClaudeContent(blockContent);
+
+  if (resRec !== null) {
+    if (typeof resRec.durationMs === "number") {
+      out.durationMs = resRec.durationMs;
+    } else if (typeof resRec.totalDurationMs === "number") {
+      out.durationMs = resRec.totalDurationMs;
+    } else if (typeof resRec.durationSeconds === "number") {
+      out.durationMs = Math.round(resRec.durationSeconds * 1000);
+    }
+
+    // Bash / shell output
+    if (typeof resRec.stdout === "string" || typeof resRec.stderr === "string") {
+      const stdout = typeof resRec.stdout === "string" ? resRec.stdout : "";
+      const stderr = typeof resRec.stderr === "string" ? resRec.stderr : "";
+      const combined = [stdout, stderr]
+        .filter((s) => s.length > 0)
+        .join(stdout.endsWith("\n") ? "" : "\n");
+      if (combined.length > 0) out.output = combined;
+      if (typeof resRec.exitCode === "number") out.exitCode = resRec.exitCode;
+    }
+
+    // File edit / write output with structuredPatch
+    if (
+      typeof resRec.filePath === "string" &&
+      (Array.isArray(resRec.structuredPatch) || typeof resRec.gitDiff === "string")
+    ) {
+      const diff =
+        formatStructuredPatchHunks(resRec.structuredPatch) ??
+        (typeof resRec.gitDiff === "string" && resRec.gitDiff.length > 0
+          ? resRec.gitDiff
+          : undefined);
+      const kind = resRec.type === "create" ? "add" : "update";
+      const changes = [{ path: resRec.filePath, kind, ...(diff !== undefined ? { diff } : {}) }];
+      out.path = resRec.filePath;
+      out.changes = changes;
+      rawInputPatch = { path: resRec.filePath, changes };
+    }
+
+    // File read output
+    const fileObj = asRecord(resRec.file);
+    if (fileObj !== null) {
+      if (typeof fileObj.filePath === "string") out.path = fileObj.filePath;
+      if (typeof fileObj.content === "string") out.output = fileObj.content;
+    }
+
+    // Glob / Grep output
+    if (typeof resRec.content === "string" && out.output === undefined) {
+      out.output = resRec.content;
+    } else if (Array.isArray(resRec.filenames) && out.output === undefined) {
+      const names = resRec.filenames.filter((f): f is string => typeof f === "string");
+      if (names.length > 0) out.output = names.join("\n");
+    }
+
+    // Agent / Task output
+    if (Array.isArray(resRec.content) && out.output === undefined) {
+      const text = extractTextFromClaudeContent(resRec.content);
+      if (text !== undefined) out.output = text;
+    }
+
+    // WebFetch / WebSearch / MCP structured result
+    if (resRec.result !== undefined) {
+      out.result = toJsonValue(resRec.result);
+      if (typeof resRec.result === "string" && out.output === undefined) {
+        out.output = resRec.result;
+      }
+    } else if (Array.isArray(resRec.results)) {
+      out.result = toJsonValue(resRec.results);
+      if (out.output === undefined) {
+        const summary = resRec.results
+          .map((item) => {
+            const rec = asRecord(item);
+            if (!rec) return typeof item === "string" ? item : "";
+            const title = typeof rec.title === "string" ? rec.title : "";
+            const url = typeof rec.url === "string" ? rec.url : "";
+            return [title, url].filter(Boolean).join(" — ");
+          })
+          .filter(Boolean)
+          .join("\n");
+        if (summary.length > 0) out.output = summary;
+      }
+    }
+
+    if (toolName?.startsWith("mcp__") && out.result === undefined) {
+      out.result = toJsonValue(resRec);
+    }
+  } else if (toolUseResult !== undefined) {
+    const text = extractTextFromClaudeContent(toolUseResult);
+    if (text !== undefined) {
+      out.output = text;
+    } else {
+      out.result = toJsonValue(toolUseResult);
+    }
+  }
+
+  if (out.output === undefined && fallbackText !== undefined && fallbackText.length > 0) {
+    out.output = fallbackText;
+  }
+
+  if (isError && !wasDeclined && out.error === undefined) {
+    const errText =
+      typeof out.output === "string" && out.output.length > 0
+        ? out.output
+        : (fallbackText ?? "Tool execution failed");
+    out.error = errText;
+  }
+
+  const rawOutput = Object.keys(out).length > 0 ? toJsonValue(out) : undefined;
+  return {
+    ...(rawOutput !== undefined ? { rawOutput } : {}),
+    ...(rawInputPatch !== undefined ? { rawInputPatch } : {}),
+  };
 }
 
 function buildClaudePermissionResult(
@@ -476,6 +808,7 @@ function extractTokenUsageFromResult(
 
   return {
     totalTokens: Math.round(totalTokens),
+    contextTokens: Math.round(totalInput),
     inputTokens: Math.round(totalInput),
     ...(cacheRead > 0 ? { cachedInputTokens: Math.round(cacheRead) } : {}),
     outputTokens: Math.round(outputTokens),
@@ -554,6 +887,105 @@ function normalizeClaudeModelInfo(raw: ClaudeSdkModelInfo, index: number): Harne
   });
 }
 
+function formatClaudePlan(info: ClaudeSdkAccountInfo): string | undefined {
+  if (typeof info.subscriptionType === "string" && info.subscriptionType.trim().length > 0) {
+    const raw = info.subscriptionType.trim();
+    switch (raw.toLowerCase()) {
+      case "max":
+        return "Claude Max";
+      case "pro":
+        return "Claude Pro";
+      case "team":
+        return "Claude Team";
+      case "enterprise":
+        return "Claude Enterprise";
+      case "free":
+        return "Claude Free";
+      default:
+        return raw;
+    }
+  }
+  if (typeof info.apiKeySource === "string" && info.apiKeySource.trim().length > 0) {
+    return `API Key (${info.apiKeySource.trim()})`;
+  }
+  return undefined;
+}
+
+function parseClaudeAccountInfo(
+  info: ClaudeSdkAccountInfo | undefined,
+): HarnessAccountInfo | undefined {
+  if (info === undefined || info === null || typeof info !== "object") {
+    return undefined;
+  }
+  const email =
+    typeof info.email === "string" && info.email.trim().length > 0 ? info.email.trim() : undefined;
+  const plan = formatClaudePlan(info);
+  const organization =
+    typeof info.organization === "string" && info.organization.trim().length > 0
+      ? info.organization.trim()
+      : undefined;
+  const authType =
+    typeof info.apiProvider === "string" && info.apiProvider.trim().length > 0
+      ? info.apiProvider.trim()
+      : typeof info.tokenSource === "string" && info.tokenSource.trim().length > 0
+        ? info.tokenSource.trim()
+        : undefined;
+  if (
+    email === undefined &&
+    plan === undefined &&
+    organization === undefined &&
+    authType === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(email !== undefined ? { email } : {}),
+    ...(plan !== undefined ? { plan } : {}),
+    ...(organization !== undefined ? { organization } : {}),
+    ...(authType !== undefined ? { authType } : {}),
+  };
+}
+
+function parseClaudeExtraArgs(
+  cliArgs?: readonly string[],
+): Record<string, string | null> | undefined {
+  if (!cliArgs || cliArgs.length === 0) return undefined;
+  const extra: Record<string, string | null> = {};
+  for (let i = 0; i < cliArgs.length; i += 1) {
+    const token = cliArgs[i]?.trim();
+    if (!token?.startsWith("-")) continue;
+    const stripped = token.replace(/^--?/, "");
+    const eqIdx = stripped.indexOf("=");
+    if (eqIdx > 0) {
+      extra[stripped.slice(0, eqIdx)] = stripped.slice(eqIdx + 1);
+    } else {
+      const next = cliArgs[i + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        extra[stripped] = next;
+        i += 1;
+      } else {
+        extra[stripped] = null;
+      }
+    }
+  }
+  return Object.keys(extra).length > 0 ? extra : undefined;
+}
+
+function probeClaudeCliVersion(cliPath: string, env: NodeJS.ProcessEnv): string | undefined {
+  try {
+    const out = execFileSync(cliPath, ["--version"], {
+      env,
+      encoding: "utf8",
+      timeout: 2_500,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const match = out.match(/([0-9]+\.[0-9]+\.[0-9A-Za-z.-]+)/);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Native Claude Code HarnessAdapter powered by `@anthropic-ai/claude-agent-sdk`
  * using streaming input mode so a single session keeps one live CLI subprocess
@@ -568,6 +1000,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   private readonly model?: string;
   private readonly defaultCliPath?: string;
   private cliPath?: string;
+  private cliArgs?: readonly string[];
+  private homeDir?: string;
+  private customEnv?: Readonly<Record<string, string>>;
   private readonly promptTimeoutMs: number;
   private readonly listSkillsFn?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
 
@@ -597,6 +1032,25 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     } else {
       delete this.cliPath;
     }
+    if (config.cliArgs !== undefined && config.cliArgs.length > 0) {
+      this.cliArgs = [...config.cliArgs];
+    } else {
+      delete this.cliArgs;
+    }
+    if (config.homeDir !== undefined && config.homeDir.trim().length > 0) {
+      this.homeDir = config.homeDir.trim();
+    } else {
+      delete this.homeDir;
+    }
+    if (config.env !== undefined && Object.keys(config.env).length > 0) {
+      this.customEnv = { ...config.env };
+    } else {
+      delete this.customEnv;
+    }
+  }
+
+  private buildSpawnEnv(): NodeJS.ProcessEnv {
+    return mergeRuntimeEnv(this.getEnv(), this.customEnv, "CLAUDE_CONFIG_DIR", this.homeDir);
   }
 
   getDefaultCapabilities(): HarnessCapabilities {
@@ -604,9 +1058,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   }
 
   async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
-    const env = this.getEnv();
+    const env = this.buildSpawnEnv();
     const timeoutMs = options?.timeoutMs ?? 12_000;
     const capabilities = this.getDefaultCapabilities();
+    const detectedHomeDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
 
     let resolvedCliPath: string | undefined;
     if (this.cliPath !== undefined) {
@@ -640,12 +1095,14 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     try {
+      const extraArgs = parseClaudeExtraArgs(this.cliArgs);
       const sdkOptions: ClaudeSdkOptions = {
         cwd: options?.cwd ?? tmpdir(),
         env,
         persistSession: false,
         abortController,
         ...(this.cliPath !== undefined ? { pathToClaudeCodeExecutable: this.cliPath } : {}),
+        ...(extraArgs !== undefined ? { extraArgs } : {}),
         stderr: (chunk: string) => {
           stderrTail += chunk;
           if (stderrTail.length > MAX_STDERR_TAIL_BYTES) {
@@ -669,6 +1126,27 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         }),
       ]);
 
+      let account: HarnessAccountInfo | undefined;
+      if (typeof sdkQuery.accountInfo === "function") {
+        try {
+          const rawAccount = await Promise.race([
+            sdkQuery.accountInfo(),
+            new Promise<undefined>((resolve) => {
+              const t = setTimeout(() => resolve(undefined), Math.min(timeoutMs, 3_000));
+              t.unref();
+            }),
+          ]);
+          account = parseClaudeAccountInfo(rawAccount);
+        } catch {
+          // Best-effort account inspection
+        }
+      }
+
+      const version =
+        resolvedCliPath !== undefined && this.queryFn === defaultClaudeQuery
+          ? probeClaudeCliVersion(resolvedCliPath, env)
+          : undefined;
+
       const models: HarnessModelInfo[] = [];
       for (let i = 0; i < rawModels.length; i += 1) {
         const entry = rawModels[i];
@@ -685,6 +1163,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       return {
         status: "ready",
         ...(resolvedCliPath !== undefined ? { resolvedCliPath } : {}),
+        ...(version !== undefined ? { version } : {}),
+        ...(account !== undefined ? { account } : {}),
+        detectedHomeDir,
         models,
         ...(defaultEntry !== undefined ? { detectedDefaultModel: defaultEntry.id } : {}),
         ...(defaultEntry?.defaultThinkingLevel !== undefined
@@ -857,6 +1338,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         callbacks,
         emittedToolCalls: new Set(),
         activeToolBlocks: new Map(),
+        toolNames: new Map(),
+        declinedToolIds: new Set(),
         streamedTextInCurrentMessage: false,
         streamedThinkingInCurrentMessage: false,
         emittedAnyText: false,
@@ -889,16 +1372,45 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       }
     }
 
-    const attachmentNotes = (input.attachments ?? []).map(formatAttachmentFallbackNote);
-    const combinedPrompt = [effectivePrompt, ...attachmentNotes]
+    const imageBlocks: Array<Record<string, unknown>> = [];
+    const fallbackNotes: string[] = [];
+    for (const attachment of input.attachments ?? []) {
+      if (attachment.kind === "image" && session.capabilities.imageInput) {
+        try {
+          const data = readFileSync(attachment.filePath).toString("base64");
+          imageBlocks.push({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: attachment.mimeType || "image/png",
+              data,
+            },
+          });
+          continue;
+        } catch {
+          // Fall back to text note if image file cannot be read
+        }
+      }
+      fallbackNotes.push(formatAttachmentFallbackNote(attachment));
+    }
+
+    const combinedPrompt = [effectivePrompt, ...fallbackNotes]
       .filter((s) => s.length > 0)
       .join("\n\n");
+
+    const messageContent =
+      imageBlocks.length > 0
+        ? [
+            ...(combinedPrompt.length > 0 ? [{ type: "text", text: combinedPrompt }] : []),
+            ...imageBlocks,
+          ]
+        : combinedPrompt;
 
     const userMessage: SDKUserMessage = {
       type: "user",
       message: {
         role: "user",
-        content: combinedPrompt,
+        content: messageContent as SDKUserMessage["message"]["content"],
       },
       parent_tool_use_id: null,
       session_id: session.harnessSessionId,
@@ -1034,12 +1546,14 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       }
 
       const toolCallId = toolOptions.toolUseID ?? `claude-perm-${randomUUID()}`;
+      const isAskUserQuestion = toolName === "AskUserQuestion";
+      const normalizedInput = normalizeClaudeToolInput(toolName, toolInput) ?? {};
       const toolCall: ToolCallSummary = toolCallSummarySchema.parse({
         toolCallId,
         title: formatClaudeToolTitle(toolName, toolInput),
         kind: inferClaudeToolKind(toolName),
         status: "pending",
-        rawInput: toJsonValue(toolInput) ?? {},
+        rawInput: normalizedInput,
       });
 
       const messageParts: string[] = [];
@@ -1055,14 +1569,78 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         messageParts.push(`Path: ${toolOptions.blockedPath}`);
       }
 
-      const request: HarnessPermissionRequest = {
-        harnessSessionId: current.harnessSessionId,
-        kind: "permission",
-        title: toolOptions.title ?? toolOptions.displayName ?? `Allow ${toolName}`,
-        ...(messageParts.length > 0 ? { message: messageParts.join(" — ") } : {}),
-        toolCall,
-        options: buildStandardApprovalOptions(),
-      };
+      let request: HarnessPermissionRequest;
+      if (isAskUserQuestion && Array.isArray(toolInput.questions)) {
+        const questions = toolInput.questions
+          .map((rawQ, idx) => {
+            const q = asRecord(rawQ);
+            if (!q) return null;
+            const questionText =
+              typeof q.question === "string" && q.question.trim().length > 0
+                ? q.question.trim()
+                : undefined;
+            if (!questionText) return null;
+            const id =
+              typeof q.id === "string" && q.id.trim().length > 0
+                ? q.id.trim()
+                : typeof q.header === "string" && q.header.trim().length > 0
+                  ? q.header.trim()
+                  : `q_${idx + 1}`;
+            const rawOpts = Array.isArray(q.options) ? q.options : [];
+            const opts = rawOpts.flatMap((rawOpt, optIdx) => {
+              const opt = asRecord(rawOpt);
+              if (!opt) return [];
+              const label =
+                typeof opt.label === "string" && opt.label.trim().length > 0
+                  ? opt.label.trim()
+                  : undefined;
+              if (!label) return [];
+              return [
+                {
+                  id:
+                    typeof opt.id === "string" && opt.id.trim().length > 0
+                      ? opt.id.trim()
+                      : `opt_${optIdx + 1}`,
+                  label,
+                  ...(typeof opt.description === "string" && opt.description.trim().length > 0
+                    ? { description: opt.description.trim() }
+                    : {}),
+                },
+              ];
+            });
+            return {
+              id,
+              ...(typeof q.header === "string" && q.header.trim().length > 0
+                ? { header: q.header.trim() }
+                : {}),
+              question: questionText,
+              ...(opts.length > 0 ? { options: opts } : {}),
+            };
+          })
+          .filter((q): q is NonNullable<typeof q> => q !== null);
+        const firstQuestion = questions[0];
+        request = {
+          harnessSessionId: current.harnessSessionId,
+          kind: "elicitation",
+          title: firstQuestion?.header ?? "Input required",
+          ...(firstQuestion?.question ? { message: firstQuestion.question } : {}),
+          toolCall,
+          options: [],
+          requestedSchema: {
+            type: "object",
+            questions: questions as unknown as JsonValue,
+          },
+        };
+      } else {
+        request = {
+          harnessSessionId: current.harnessSessionId,
+          kind: "permission",
+          title: toolOptions.title ?? toolOptions.displayName ?? `Allow ${toolName}`,
+          ...(messageParts.length > 0 ? { message: messageParts.join(" — ") } : {}),
+          toolCall,
+          options: buildStandardApprovalOptions(),
+        };
+      }
 
       const signal = toolOptions.signal;
       if (signal.aborted || current.activeTurn?.cancelRequested === true) {
@@ -1105,6 +1683,57 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         }
       });
 
+      const isDeclined =
+        (decision.outcome === "selected" &&
+          (decision.decision === "decline" || decision.optionId === "decline")) ||
+        (decision.outcome === "elicitation_response" && decision.action === "decline");
+      if (isDeclined && toolOptions.toolUseID !== undefined) {
+        current.activeTurn?.declinedToolIds.add(toolOptions.toolUseID);
+      }
+
+      if (
+        isAskUserQuestion &&
+        decision.outcome === "elicitation_response" &&
+        decision.action === "accept"
+      ) {
+        const answersPayload = asRecord(decision.content);
+        const mappedAnswers: Record<string, string> = {};
+        if (answersPayload !== null) {
+          const rawAnswers = asRecord(answersPayload.answers) ?? answersPayload;
+          const questionList = Array.isArray(toolInput.questions) ? toolInput.questions : [];
+          for (let i = 0; i < questionList.length; i += 1) {
+            const q = asRecord(questionList[i]);
+            if (!q || typeof q.question !== "string") continue;
+            const qId =
+              typeof q.id === "string" && q.id.trim().length > 0
+                ? q.id.trim()
+                : typeof q.header === "string" && q.header.trim().length > 0
+                  ? q.header.trim()
+                  : `q_${i + 1}`;
+            const rawVal = rawAnswers[qId] ?? rawAnswers[q.question];
+            const valRec = asRecord(rawVal);
+            if (typeof rawVal === "string" && rawVal.length > 0) {
+              mappedAnswers[q.question] = rawVal;
+            } else if (valRec !== null && Array.isArray(valRec.answers)) {
+              const joined = valRec.answers
+                .filter((a): a is string => typeof a === "string" && a.length > 0)
+                .join(", ");
+              if (joined.length > 0) mappedAnswers[q.question] = joined;
+            }
+          }
+          if (Object.keys(mappedAnswers).length === 0) {
+            for (const [k, v] of Object.entries(rawAnswers)) {
+              if (typeof v === "string" && v.length > 0) mappedAnswers[k] = v;
+            }
+          }
+        }
+        return {
+          behavior: "allow",
+          updatedInput: { ...toolInput, answers: mappedAnswers },
+          ...(toolOptions.toolUseID !== undefined ? { toolUseID: toolOptions.toolUseID } : {}),
+        };
+      }
+
       return mapDecisionToClaudePermissionResult(
         decision,
         toolInput,
@@ -1116,9 +1745,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     const effectiveModel = input.model ?? this.model;
     const thinkingOpts = deriveClaudeThinkingOptions(input.thinkingLevel);
 
+    const extraArgs = parseClaudeExtraArgs(this.cliArgs);
     const sdkOptions: ClaudeSdkOptions = {
       cwd: input.cwd,
-      env: this.getEnv(),
+      env: this.buildSpawnEnv(),
       includePartialMessages: true,
       persistSession: true,
       permissionMode: policy.permissionMode,
@@ -1127,6 +1757,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       ...(thinkingOpts.thinking !== undefined ? { thinking: thinkingOpts.thinking } : {}),
       ...(thinkingOpts.effort !== undefined ? { effort: thinkingOpts.effort } : {}),
       ...(this.cliPath !== undefined ? { pathToClaudeCodeExecutable: this.cliPath } : {}),
+      ...(extraArgs !== undefined ? { extraArgs } : {}),
       canUseTool,
       abortController,
       stderr: appendStderr,
@@ -1141,6 +1772,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     const session: ActiveClaudeSession = {
       sessionId: input.sessionId,
       harnessSessionId,
+      ...(isResume ? { expectedResumedSessionId: harnessSessionId } : {}),
       cwd: input.cwd,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
@@ -1238,19 +1870,98 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   }
 
   private handleSdkMessage(session: ActiveClaudeSession, msg: SDKMessage): void {
+    const rawMsg = asRecord(msg);
     if (msg.type === "system") {
+      if (msg.subtype === "init") {
+        if (typeof msg.session_id === "string" && msg.session_id.length > 0) {
+          if (
+            session.expectedResumedSessionId !== undefined &&
+            msg.session_id !== session.expectedResumedSessionId
+          ) {
+            const unresumableErr = new HarnessUnresumableContextError(
+              this.harnessId,
+              session.expectedResumedSessionId,
+              `Claude Code returned new session "${msg.session_id}" instead of resuming "${session.expectedResumedSessionId}"`,
+            );
+            const activeTurn = session.activeTurn;
+            if (activeTurn !== null && !activeTurn.settled) {
+              activeTurn.settled = true;
+              activeTurn.reject(unresumableErr);
+            }
+            session.activeTurn = null;
+            void this.unloadSession(session.sessionId);
+            return;
+          }
+          session.harnessSessionId = msg.session_id;
+        }
+        const rawSlash = rawMsg?.slash_commands;
+        if (Array.isArray(rawSlash)) {
+          session.capabilities.slashCommands = [
+            ...new Set(
+              rawSlash
+                .filter(
+                  (item): item is string => typeof item === "string" && item.trim().length > 0,
+                )
+                .map((item) => item.trim().replace(/^\//, "")),
+            ),
+          ].slice(0, 512);
+        }
+        return;
+      }
       if (
-        msg.subtype === "init" &&
-        typeof msg.session_id === "string" &&
-        msg.session_id.length > 0
+        session.activeTurn !== null &&
+        !session.activeTurn.settled &&
+        (msg.subtype === "task_started" ||
+          msg.subtype === "task_progress" ||
+          msg.subtype === "task_updated" ||
+          msg.subtype === "task_notification")
       ) {
-        session.harnessSessionId = msg.session_id;
+        const toolUseId =
+          typeof rawMsg?.tool_use_id === "string" && rawMsg.tool_use_id.length > 0
+            ? rawMsg.tool_use_id
+            : undefined;
+        const progressText =
+          typeof rawMsg?.description === "string" && rawMsg.description.length > 0
+            ? rawMsg.description
+            : typeof rawMsg?.summary === "string" && rawMsg.summary.length > 0
+              ? rawMsg.summary
+              : undefined;
+        if (toolUseId !== undefined && progressText !== undefined) {
+          session.activeTurn.callbacks.onToolCallUpdate({
+            toolCallId: toolUseId,
+            status: msg.subtype === "task_notification" ? "completed" : "in_progress",
+            rawOutput: { progress: progressText },
+          });
+        }
       }
       return;
     }
 
     const turn = session.activeTurn;
     if (turn === null || turn.settled) {
+      return;
+    }
+
+    if (rawMsg?.type === "tool_progress") {
+      const toolCallId =
+        typeof rawMsg.tool_use_id === "string" && rawMsg.tool_use_id.length > 0
+          ? rawMsg.tool_use_id
+          : undefined;
+      if (toolCallId !== undefined) {
+        const elapsed =
+          typeof rawMsg.elapsed_time_seconds === "number"
+            ? `${Math.max(1, Math.round(rawMsg.elapsed_time_seconds))}s`
+            : undefined;
+        const label =
+          typeof rawMsg.tool_name === "string" && rawMsg.tool_name.length > 0
+            ? rawMsg.tool_name
+            : "Tool";
+        turn.callbacks.onToolCallUpdate({
+          toolCallId,
+          status: "in_progress",
+          rawOutput: { progress: elapsed ? `${label} · ${elapsed}` : label },
+        });
+      }
       return;
     }
 
@@ -1280,12 +1991,13 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           if (index >= 0) {
             turn.activeToolBlocks.set(index, { toolCallId, name, inputJson: "" });
           }
+          turn.toolNames.set(toolCallId, name);
           if (!turn.emittedToolCalls.has(toolCallId)) {
             turn.emittedToolCalls.add(toolCallId);
             turn.callbacks.onToolCall(
               toolCallSummarySchema.parse({
                 toolCallId,
-                title: name,
+                title: formatClaudeToolTitle(name, null),
                 kind: inferClaudeToolKind(name),
                 status: "in_progress",
               }),
@@ -1338,10 +2050,11 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
             try {
               const parsed = JSON.parse(blockState.inputJson) as unknown;
               const inputRec = asRecord(parsed);
-              const jsonInput = toJsonValue(parsed);
+              const jsonInput = normalizeClaudeToolInput(blockState.name, parsed);
               turn.callbacks.onToolCallUpdate({
                 toolCallId: blockState.toolCallId,
                 title: formatClaudeToolTitle(blockState.name, inputRec),
+                kind: inferClaudeToolKind(blockState.name),
                 ...(jsonInput !== undefined ? { rawInput: jsonInput } : {}),
               });
             } catch {
@@ -1397,9 +2110,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
               : `claude-tool-${randomUUID()}`;
           const name = typeof block.name === "string" ? block.name : "Tool";
           const inputRec = asRecord(block.input);
-          const rawInput = toJsonValue(block.input);
+          const rawInput = normalizeClaudeToolInput(name, block.input);
           const title = formatClaudeToolTitle(name, inputRec);
           const kind = inferClaudeToolKind(name);
+          turn.toolNames.set(toolCallId, name);
 
           if (!turn.emittedToolCalls.has(toolCallId)) {
             turn.emittedToolCalls.add(toolCallId);
@@ -1450,14 +2164,23 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         if (toolCallId === null) {
           continue;
         }
-        const status: ToolCallStatus = block.is_error === true ? "failed" : "completed";
-        const rawOutput =
-          msg.tool_use_result !== undefined
-            ? toJsonValue(msg.tool_use_result)
-            : toJsonValue(block.content);
+        const wasDeclined = turn.declinedToolIds.has(toolCallId);
+        const status: ToolCallStatus = wasDeclined
+          ? "cancelled"
+          : block.is_error === true
+            ? "failed"
+            : "completed";
+        const { rawOutput, rawInputPatch } = normalizeClaudeToolOutput(
+          turn.toolNames.get(toolCallId),
+          msg.tool_use_result,
+          block.content,
+          block.is_error === true,
+          wasDeclined,
+        );
         turn.callbacks.onToolCallUpdate({
           toolCallId,
           status,
+          ...(rawInputPatch !== undefined ? { rawInput: rawInputPatch } : {}),
           ...(rawOutput !== undefined ? { rawOutput } : {}),
         });
       }

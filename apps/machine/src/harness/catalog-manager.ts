@@ -5,6 +5,7 @@ import {
   type HarnessCatalogEntry,
   type HarnessCatalogSnapshot,
   type HarnessConfigRecord,
+  type HarnessCustomModel,
   type HarnessId,
   type HarnessModelInfo,
   type HarnessThinkingOption,
@@ -41,6 +42,35 @@ function createEmptyHarnessCapabilities(): HarnessCapabilities {
   };
 }
 
+function mergeCustomModels(
+  baseModels: readonly HarnessModelInfo[],
+  customModels?: readonly HarnessCustomModel[],
+): HarnessModelInfo[] {
+  if (customModels === undefined || customModels.length === 0) {
+    return [...baseModels];
+  }
+  const existingIds = new Set(baseModels.map((model) => model.id));
+  const merged: HarnessModelInfo[] = [...baseModels];
+  for (const custom of customModels) {
+    if (existingIds.has(custom.id)) {
+      continue;
+    }
+    existingIds.add(custom.id);
+    merged.push({
+      id: custom.id,
+      name: custom.name ?? custom.id,
+      supportedThinkingLevels: [],
+    });
+  }
+  return merged;
+}
+
+function stableEnvSignature(env?: Readonly<Record<string, string>>): string {
+  if (env === undefined) return "{}";
+  const entries = Object.entries(env).sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
 interface PersistedHarnessCacheFile {
   readonly version: 1;
   readonly updatedAt: string;
@@ -71,6 +101,8 @@ export class HarnessCatalogManager {
   private readonly onCatalogUpdated?: (catalog: HarnessCatalogSnapshot) => void;
 
   private readonly entries = new Map<HarnessId, HarnessCatalogEntry>();
+  private readonly probedModels = new Map<HarnessId, readonly HarnessModelInfo[]>();
+  private readonly lastAppliedEnv = new Map<HarnessId, string>();
   private readonly inFlightProbes = new Map<HarnessId, Promise<HarnessCatalogEntry>>();
   private updatedAt: string = new Date().toISOString();
   private loadedFromCache = false;
@@ -98,29 +130,29 @@ export class HarnessCatalogManager {
       const adapter = this.adapters.get(harnessId);
       const capabilities = adapter?.getDefaultCapabilities() ?? createEmptyHarnessCapabilities();
       this.applyRuntimeConfigToAdapter(harnessId, cfg);
+      this.probedModels.set(harnessId, []);
       this.entries.set(
         harnessId,
-        harnessCatalogEntrySchema.parse({
-          harnessId,
-          displayName: HARNESS_DISPLAY_NAMES[harnessId],
-          enabled: cfg.enabled,
-          status: "not_installed",
-          statusMessage: "Not probed yet",
-          ...(cfg.cliPath !== undefined ? { cliPath: cfg.cliPath } : {}),
-          ...(cfg.cliArgs !== undefined ? { cliArgs: cfg.cliArgs } : {}),
-          ...(cfg.defaultModel !== undefined ? { defaultModel: cfg.defaultModel } : {}),
-          ...(cfg.defaultThinkingLevel !== undefined
-            ? { defaultThinkingLevel: cfg.defaultThinkingLevel }
-            : {}),
-          models: [],
-          capabilities,
-          fromCache: true,
-        }),
+        this.overlayConfig(
+          harnessCatalogEntrySchema.parse({
+            harnessId,
+            displayName: HARNESS_DISPLAY_NAMES[harnessId],
+            enabled: cfg.enabled,
+            status: "not_installed",
+            statusMessage: "Not probed yet",
+            models: [],
+            capabilities,
+            fromCache: true,
+          }),
+          cfg,
+          true,
+        ),
       );
     }
   }
 
   private applyRuntimeConfigToAdapter(harnessId: HarnessId, cfg: HarnessConfigRecord): void {
+    this.lastAppliedEnv.set(harnessId, stableEnvSignature(cfg.env));
     const adapter = this.adapters.get(harnessId);
     if (adapter?.configureRuntime === undefined) {
       return;
@@ -128,6 +160,8 @@ export class HarnessCatalogManager {
     adapter.configureRuntime({
       ...(cfg.cliPath !== undefined ? { cliPath: cfg.cliPath } : {}),
       ...(cfg.cliArgs !== undefined ? { cliArgs: cfg.cliArgs } : {}),
+      ...(cfg.homeDir !== undefined ? { homeDir: cfg.homeDir } : {}),
+      ...(cfg.env !== undefined ? { env: cfg.env } : {}),
     });
   }
 
@@ -155,6 +189,15 @@ export class HarnessCatalogManager {
             if (!parsed.success) {
               continue;
             }
+            const cachedCustomIds = new Set(
+              (parsed.data.customModels ?? []).map((item) => item.id),
+            );
+            this.probedModels.set(
+              harnessId,
+              cachedCustomIds.size > 0
+                ? parsed.data.models.filter((model) => !cachedCustomIds.has(model.id))
+                : parsed.data.models,
+            );
             const merged = this.overlayConfig(parsed.data, configs[harnessId], true);
             this.entries.set(harnessId, merged);
             loadedAny = true;
@@ -291,12 +334,19 @@ export class HarnessCatalogManager {
   applyConfig(configs: MachineHarnessConfigs): HarnessCatalogSnapshot {
     for (const harnessId of HARNESS_IDS) {
       const cfg = configs[harnessId];
+      const prevEnvSig = this.lastAppliedEnv.get(harnessId) ?? "{}";
+      const nextEnvSig = stableEnvSignature(cfg.env);
       this.applyRuntimeConfigToAdapter(harnessId, cfg);
       const current = this.entries.get(harnessId);
       if (current !== undefined) {
         const cliChanged =
           current.cliPath !== cfg.cliPath ||
-          JSON.stringify(current.cliArgs ?? []) !== JSON.stringify(cfg.cliArgs ?? []);
+          JSON.stringify(current.cliArgs ?? []) !== JSON.stringify(cfg.cliArgs ?? []) ||
+          current.homeDir !== cfg.homeDir ||
+          prevEnvSig !== nextEnvSig;
+        if (cliChanged) {
+          this.probedModels.set(harnessId, []);
+        }
         const nextEntry = this.overlayConfig(
           cliChanged
             ? harnessCatalogEntrySchema.parse({
@@ -382,23 +432,22 @@ export class HarnessCatalogManager {
     const nowIso = new Date().toISOString();
 
     if (adapter === undefined || adapter.probe === undefined) {
-      const fallback = harnessCatalogEntrySchema.parse({
-        harnessId,
-        displayName: HARNESS_DISPLAY_NAMES[harnessId],
-        enabled: cfg.enabled,
-        status: "not_installed",
-        statusMessage: `Adapter "${harnessId}" does not support probing`,
-        ...(cfg.cliPath !== undefined ? { cliPath: cfg.cliPath } : {}),
-        ...(cfg.cliArgs !== undefined ? { cliArgs: cfg.cliArgs } : {}),
-        ...(cfg.defaultModel !== undefined ? { defaultModel: cfg.defaultModel } : {}),
-        ...(cfg.defaultThinkingLevel !== undefined
-          ? { defaultThinkingLevel: cfg.defaultThinkingLevel }
-          : {}),
-        models: [],
-        capabilities: adapter?.getDefaultCapabilities() ?? createEmptyHarnessCapabilities(),
-        probedAt: nowIso,
-        fromCache: false,
-      });
+      this.probedModels.set(harnessId, []);
+      const fallback = this.overlayConfig(
+        harnessCatalogEntrySchema.parse({
+          harnessId,
+          displayName: HARNESS_DISPLAY_NAMES[harnessId],
+          enabled: cfg.enabled,
+          status: "not_installed",
+          statusMessage: `Adapter "${harnessId}" does not support probing`,
+          models: [],
+          capabilities: adapter?.getDefaultCapabilities() ?? createEmptyHarnessCapabilities(),
+          probedAt: nowIso,
+          fromCache: false,
+        }),
+        cfg,
+        false,
+      );
       this.entries.set(harnessId, fallback);
       return fallback;
     }
@@ -416,14 +465,16 @@ export class HarnessCatalogManager {
     }
 
     // Graceful degradation: on transient "error", keep previously cached models for the same CLI path
+    const previousProbedModels = this.probedModels.get(harnessId) ?? previous?.models ?? [];
     const canRetainCachedModels =
       result.status === "error" &&
       result.models.length === 0 &&
       previous !== undefined &&
-      previous.models.length > 0 &&
+      previousProbedModels.length > 0 &&
       previous.cliPath === cfg.cliPath;
 
-    const effectiveModels = canRetainCachedModels ? previous.models : result.models;
+    const effectiveModels = canRetainCachedModels ? previousProbedModels : result.models;
+    this.probedModels.set(harnessId, effectiveModels);
     const detectedDefaultModel = canRetainCachedModels
       ? previous.detectedDefaultModel
       : result.detectedDefaultModel;
@@ -431,29 +482,33 @@ export class HarnessCatalogManager {
       ? previous.detectedDefaultThinkingLevel
       : result.detectedDefaultThinkingLevel;
 
-    const nextEntry = harnessCatalogEntrySchema.parse({
+    const probedEntry = harnessCatalogEntrySchema.parse({
       harnessId,
       displayName: HARNESS_DISPLAY_NAMES[harnessId],
       enabled: cfg.enabled,
       status: result.status,
       ...(result.statusMessage !== undefined ? { statusMessage: result.statusMessage } : {}),
       ...(result.installHint !== undefined ? { installHint: result.installHint } : {}),
-      ...(cfg.cliPath !== undefined ? { cliPath: cfg.cliPath } : {}),
-      ...(cfg.cliArgs !== undefined ? { cliArgs: cfg.cliArgs } : {}),
       ...(result.resolvedCliPath !== undefined
         ? { resolvedCliPath: result.resolvedCliPath }
         : previous?.resolvedCliPath !== undefined && canRetainCachedModels
           ? { resolvedCliPath: previous.resolvedCliPath }
+          : {}),
+      ...(result.detectedHomeDir !== undefined
+        ? { detectedHomeDir: result.detectedHomeDir }
+        : previous?.detectedHomeDir !== undefined && canRetainCachedModels
+          ? { detectedHomeDir: previous.detectedHomeDir }
           : {}),
       ...(result.version !== undefined
         ? { version: result.version }
         : previous?.version !== undefined && canRetainCachedModels
           ? { version: previous.version }
           : {}),
-      ...(cfg.defaultModel !== undefined ? { defaultModel: cfg.defaultModel } : {}),
-      ...(cfg.defaultThinkingLevel !== undefined
-        ? { defaultThinkingLevel: cfg.defaultThinkingLevel }
-        : {}),
+      ...(result.account !== undefined
+        ? { account: result.account }
+        : previous?.account !== undefined && canRetainCachedModels
+          ? { account: previous.account }
+          : {}),
       ...(detectedDefaultModel !== undefined ? { detectedDefaultModel } : {}),
       ...(detectedDefaultThinkingLevel !== undefined ? { detectedDefaultThinkingLevel } : {}),
       models: effectiveModels,
@@ -462,6 +517,7 @@ export class HarnessCatalogManager {
       fromCache: canRetainCachedModels,
     });
 
+    const nextEntry = this.overlayConfig(probedEntry, cfg, canRetainCachedModels);
     this.entries.set(harnessId, nextEntry);
     return nextEntry;
   }
@@ -471,15 +527,19 @@ export class HarnessCatalogManager {
     cfg: HarnessConfigRecord,
     fromCache: boolean,
   ): HarnessCatalogEntry {
+    const baseModels = this.probedModels.get(entry.harnessId) ?? entry.models;
     const next: Record<string, unknown> = {
       harnessId: entry.harnessId,
-      displayName: HARNESS_DISPLAY_NAMES[entry.harnessId],
+      displayName: cfg.displayName ?? HARNESS_DISPLAY_NAMES[entry.harnessId],
       enabled: cfg.enabled,
       status: entry.status,
-      models: entry.models,
+      models: mergeCustomModels(baseModels, cfg.customModels),
       capabilities: entry.capabilities,
       fromCache,
     };
+    if (cfg.displayName !== undefined) {
+      next.customDisplayName = cfg.displayName;
+    }
     if (entry.statusMessage !== undefined) {
       next.statusMessage = entry.statusMessage;
     }
@@ -495,8 +555,17 @@ export class HarnessCatalogManager {
     if (entry.resolvedCliPath !== undefined) {
       next.resolvedCliPath = entry.resolvedCliPath;
     }
+    if (cfg.homeDir !== undefined) {
+      next.homeDir = cfg.homeDir;
+    }
+    if (entry.detectedHomeDir !== undefined) {
+      next.detectedHomeDir = entry.detectedHomeDir;
+    }
     if (entry.version !== undefined) {
       next.version = entry.version;
+    }
+    if (entry.account !== undefined) {
+      next.account = entry.account;
     }
     if (cfg.defaultModel !== undefined) {
       next.defaultModel = cfg.defaultModel;
@@ -509,6 +578,12 @@ export class HarnessCatalogManager {
     }
     if (entry.detectedDefaultThinkingLevel !== undefined) {
       next.detectedDefaultThinkingLevel = entry.detectedDefaultThinkingLevel;
+    }
+    if (cfg.hiddenModels !== undefined && cfg.hiddenModels.length > 0) {
+      next.hiddenModels = cfg.hiddenModels;
+    }
+    if (cfg.customModels !== undefined && cfg.customModels.length > 0) {
+      next.customModels = cfg.customModels;
     }
     if (entry.probedAt !== undefined) {
       next.probedAt = entry.probedAt;

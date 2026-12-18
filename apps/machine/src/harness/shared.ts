@@ -1,4 +1,5 @@
 import { accessSync, constants, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import type { HarnessPermissionOption, HarnessPromptAttachment } from "./adapter.ts";
 
@@ -47,6 +48,35 @@ function isExecutableFile(filePath: string): boolean {
 /**
  * Resolves a command name or path to an executable file on disk using the provided env PATH.
  */
+export function expandHomePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === "~") {
+    return homedir();
+  }
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return join(homedir(), trimmed.slice(2));
+  }
+  return trimmed;
+}
+
+export function mergeRuntimeEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  customEnv?: Readonly<Record<string, string>>,
+  homeEnvKey?: string,
+  homeDir?: string,
+): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...baseEnv };
+  if (homeEnvKey !== undefined && homeDir !== undefined && homeDir.trim().length > 0) {
+    merged[homeEnvKey] = expandHomePath(homeDir);
+  }
+  if (customEnv !== undefined) {
+    for (const [key, value] of Object.entries(customEnv)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
 export function resolveExecutablePath(
   command: string,
   env?: NodeJS.ProcessEnv,

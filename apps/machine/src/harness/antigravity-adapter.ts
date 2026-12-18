@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessCapabilities, InteractionMode, RuntimeMode } from "@koto/protocol";
+import type {
+  HarnessAccountInfo,
+  HarnessCapabilities,
+  InteractionMode,
+  RuntimeMode,
+} from "@koto/protocol";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./acp-adapter.ts";
 import type { AcpJsonRpcClient } from "./acp-jsonrpc.ts";
 import type {
@@ -40,6 +45,34 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
         const id = asRecord(item)?.id ?? asRecord(item)?.value;
         return typeof id === "string" && id.length > 0 ? [id] : [];
       });
+  }
+
+  protected override readProbeAccount(
+    _init: unknown,
+    session: unknown,
+  ): HarnessAccountInfo | undefined {
+    const agyMeta = asRecord(asRecord(asRecord(session)?._meta)?.antigravity);
+    if (!agyMeta) return undefined;
+    const tier = asRecord(agyMeta.tier);
+    const plan =
+      typeof tier?.name === "string" && tier.name.trim().length > 0
+        ? tier.name.trim()
+        : typeof tier?.id === "string" && tier.id.trim().length > 0
+          ? tier.id.trim()
+          : undefined;
+    const acct = asRecord(agyMeta.account);
+    const email =
+      typeof acct?.email === "string" && acct.email.trim().length > 0
+        ? acct.email.trim()
+        : undefined;
+    if (plan === undefined && email === undefined) {
+      return undefined;
+    }
+    return {
+      ...(email !== undefined ? { email } : {}),
+      ...(plan !== undefined ? { plan } : {}),
+      authType: "oauth-personal",
+    };
   }
 
   private readonly commandWaiters = new WeakMap<HarnessCapabilities, () => void>();
@@ -140,9 +173,18 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
         return { outcome: "cancelled" };
     }
     if (input.runtimeMode !== "full-access") return undefined;
-    const allow = request.options.find((option) => option.kind === "allow_once");
+    const allow =
+      request.options.find((option) => option.kind === "allow_once") ??
+      request.options.find(
+        (option) => option.kind === "allow_session" || option.kind === "allow_for_session",
+      ) ??
+      request.options.find((option) => option.kind === "allow_always");
     return allow
-      ? { outcome: "selected", optionId: allow.optionId, decision: "accept" }
+      ? {
+          outcome: "selected",
+          optionId: allow.optionId,
+          decision: allow.decision ?? "accept",
+        }
       : undefined;
   }
 }

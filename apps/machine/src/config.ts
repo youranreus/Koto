@@ -6,6 +6,7 @@ import {
   HARNESS_IDS,
   type HarnessConfigPatch,
   type HarnessConfigRecord,
+  type HarnessCustomModel,
   type HarnessId,
   harnessConfigPatchSchema,
   harnessConfigRecordSchema,
@@ -31,11 +32,18 @@ const ALLOWED_TOP_LEVEL_RPC_PATCH_KEYS = new Set<string>(["name", "harnesses"]);
 const ALLOWED_HARNESS_PATCH_KEYS = new Set<string>([
   "harnessId",
   "enabled",
+  "displayName",
   "cliPath",
   "cliArgs",
+  "homeDir",
+  "env",
   "defaultModel",
   "defaultThinkingLevel",
+  "hiddenModels",
+  "customModels",
 ]);
+
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export type MachineHarnessConfigs = Readonly<Record<HarnessId, HarnessConfigRecord>>;
 
@@ -56,17 +64,27 @@ export function createDefaultHarnessConfigs(
   const result = {} as Record<HarnessId, HarnessConfigRecord>;
   for (const harnessId of HARNESS_IDS) {
     const raw = overrides?.[harnessId];
+    const displayName = normalizeOptionalString(raw?.displayName);
     const cliPath = normalizeOptionalString(raw?.cliPath);
     const cliArgs = normalizeOptionalArgs(raw?.cliArgs);
+    const homeDir = normalizeOptionalString(raw?.homeDir);
+    const env = normalizeOptionalEnv(raw?.env);
     const defaultModel = normalizeOptionalString(raw?.defaultModel);
     const defaultThinkingLevel = normalizeOptionalString(raw?.defaultThinkingLevel);
+    const hiddenModels = normalizeOptionalUniqueIds(raw?.hiddenModels);
+    const customModels = normalizeOptionalCustomModels(raw?.customModels);
     result[harnessId] = harnessConfigRecordSchema.parse({
       harnessId,
       enabled: typeof raw?.enabled === "boolean" ? raw.enabled : true,
+      ...(displayName !== undefined ? { displayName } : {}),
       ...(cliPath !== undefined ? { cliPath } : {}),
       ...(cliArgs !== undefined ? { cliArgs } : {}),
+      ...(homeDir !== undefined ? { homeDir } : {}),
+      ...(env !== undefined ? { env } : {}),
       ...(defaultModel !== undefined ? { defaultModel } : {}),
       ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
+      ...(hiddenModels !== undefined ? { hiddenModels } : {}),
+      ...(customModels !== undefined ? { customModels } : {}),
     });
   }
   return result;
@@ -89,6 +107,55 @@ function normalizeOptionalArgs(value: unknown): string[] | undefined {
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
   return filtered.length > 0 ? filtered : undefined;
+}
+
+function normalizeOptionalEnv(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(value as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!ENV_KEY_PATTERN.test(key) || typeof rawVal !== "string") {
+      continue;
+    }
+    out[key] = rawVal;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeOptionalUniqueIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeOptionalCustomModels(value: unknown): HarnessCustomModel[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const out: HarnessCustomModel[] = [];
+  for (const entry of value) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const id = normalizeOptionalString(rec.id);
+    if (id === undefined || seen.has(id)) continue;
+    seen.add(id);
+    const name = normalizeOptionalString(rec.name);
+    out.push({ id, ...(name !== undefined ? { name } : {}) });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function parseHarnessConfigs(raw: unknown): MachineHarnessConfigs {
@@ -229,10 +296,17 @@ function mergeHarnessConfigPatch(
   patch: HarnessConfigPatch,
 ): HarnessConfigRecord {
   const nextEnabled = patch.enabled !== undefined ? patch.enabled : current.enabled;
+  const nextDisplayName =
+    patch.displayName !== undefined
+      ? normalizeOptionalString(patch.displayName)
+      : current.displayName;
   const nextCliPath =
     patch.cliPath !== undefined ? normalizeOptionalString(patch.cliPath) : current.cliPath;
   const nextCliArgs =
     patch.cliArgs !== undefined ? normalizeOptionalArgs(patch.cliArgs) : current.cliArgs;
+  const nextHomeDir =
+    patch.homeDir !== undefined ? normalizeOptionalString(patch.homeDir) : current.homeDir;
+  const nextEnv = patch.env !== undefined ? normalizeOptionalEnv(patch.env) : current.env;
   const nextDefaultModel =
     patch.defaultModel !== undefined
       ? normalizeOptionalString(patch.defaultModel)
@@ -241,16 +315,29 @@ function mergeHarnessConfigPatch(
     patch.defaultThinkingLevel !== undefined
       ? normalizeOptionalString(patch.defaultThinkingLevel)
       : current.defaultThinkingLevel;
+  const nextHiddenModels =
+    patch.hiddenModels !== undefined
+      ? normalizeOptionalUniqueIds(patch.hiddenModels)
+      : current.hiddenModels;
+  const nextCustomModels =
+    patch.customModels !== undefined
+      ? normalizeOptionalCustomModels(patch.customModels)
+      : current.customModels;
 
   return harnessConfigRecordSchema.parse({
     harnessId: current.harnessId,
     enabled: nextEnabled,
+    ...(nextDisplayName !== undefined ? { displayName: nextDisplayName } : {}),
     ...(nextCliPath !== undefined ? { cliPath: nextCliPath } : {}),
     ...(nextCliArgs !== undefined ? { cliArgs: nextCliArgs } : {}),
+    ...(nextHomeDir !== undefined ? { homeDir: nextHomeDir } : {}),
+    ...(nextEnv !== undefined ? { env: nextEnv } : {}),
     ...(nextDefaultModel !== undefined ? { defaultModel: nextDefaultModel } : {}),
     ...(nextDefaultThinkingLevel !== undefined
       ? { defaultThinkingLevel: nextDefaultThinkingLevel }
       : {}),
+    ...(nextHiddenModels !== undefined ? { hiddenModels: nextHiddenModels } : {}),
+    ...(nextCustomModels !== undefined ? { customModels: nextCustomModels } : {}),
   });
 }
 

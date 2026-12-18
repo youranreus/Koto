@@ -1,5 +1,5 @@
 import "./style.css";
-import { Button, DesignProvider, Icon } from "@koto/design";
+import { Button, DesignProvider, Icon, Input } from "@koto/design";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
@@ -488,7 +488,15 @@ export function Desktop({
   const [fault, fail] = useState<Fault>("正常");
   const [speed, pace] = useState("1×");
   const [modal, show] = useState<
-    "" | "搜索会话" | "会话导航" | "添加项目文件夹" | "会话信息" | "设置" | "演示控制"
+    | ""
+    | "搜索会话"
+    | "会话导航"
+    | "添加项目文件夹"
+    | "会话信息"
+    | "重命名会话"
+    | "删除会话"
+    | "设置"
+    | "演示控制"
   >("");
   const [section, category] = useState("");
   const [width, measure] = useState(window.innerWidth);
@@ -644,6 +652,19 @@ export function Desktop({
     [active, sessions],
   );
 
+  const [renameTarget, setRenameTarget] = useState<Session | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
+  const [deleteRemoveWorktree, setDeleteRemoveWorktree] = useState(false);
+
+  const focusComposer = useCallback(() => {
+    if (draftRef.current) {
+      draftRef.current.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>(".composer [role=textbox], .composer textarea")?.focus();
+  }, []);
+
   function close() {
     show("");
   }
@@ -653,15 +674,60 @@ export function Desktop({
     show("设置");
   }
 
-  function select(id: string) {
-    if (connected) {
-      close();
-      connected.select(id);
-      return;
+  function openRenameModal(target: Session) {
+    setRenameTarget(target);
+    setRenameDraft(target.title);
+    show("重命名会话");
+  }
+
+  function openDeleteModal(target: Session) {
+    setDeleteTarget(target);
+    setDeleteRemoveWorktree(false);
+    show("删除会话");
+  }
+
+  function submitRename() {
+    if (!renameTarget) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) return;
+    if (connected?.renameSession) {
+      void connected.renameSession(renameTarget.id, trimmed);
+    } else {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === renameTarget.id ? { ...s, title: trimmed } : s)),
+      );
     }
+    setRenameTarget(null);
+    close();
+  }
+
+  function confirmDelete() {
+    if (!deleteTarget) return;
+    const confirmedWorktreeId =
+      deleteRemoveWorktree && deleteTarget.worktreeId ? deleteTarget.worktreeId : undefined;
+    if (connected?.deleteSession) {
+      void connected.deleteSession(deleteTarget.id, confirmedWorktreeId);
+    } else {
+      setSessions((prev) => prev.filter((s) => s.id !== deleteTarget.id));
+    }
+    setDeleteTarget(null);
+    setDeleteRemoveWorktree(false);
+    close();
+  }
+
+  function select(id: string) {
     const scroller = scrollRef.current;
     if (scroller) {
       scrollPositionsRef.current[active] = captureScrollSnapshot(scroller);
+    }
+    if (connected) {
+      const fromModal = Boolean(modal);
+      close();
+      connected.select(id);
+      if (fromModal) {
+        requestAnimationFrame(() => focusComposer());
+      }
+      return;
     }
     activate(id);
     setSendError("");
@@ -676,7 +742,7 @@ export function Desktop({
       focusAfterSelection.current = true;
       close();
     } else {
-      requestAnimationFrame(() => draftRef.current?.focus());
+      requestAnimationFrame(() => focusComposer());
     }
   }
 
@@ -1356,16 +1422,27 @@ export function Desktop({
     };
   }, [active]);
 
-  // Restore saved conversation reading scroll position when switching back to a session
+  // Restore saved conversation reading scroll position when switching back to a session,
+  // or pin to bottom when opening an unvisited session in live mode.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const saved = scrollPositionsRef.current[active];
-    if (!saved) {
-      if (live) setScrollState({ distanceFromBottom: 0, caughtUp: true });
-      return;
-    }
     const switchStartedAt = Date.now();
+    if (!saved) {
+      if (!live) return;
+      const pinBottom = () => {
+        if (lastUserScrollInputRef.current >= switchStartedAt) return;
+        programmaticFollowUntilRef.current = Date.now() + 80;
+        el.scrollTop = el.scrollHeight;
+        setScrollState({ distanceFromBottom: 0, caughtUp: true });
+      };
+      pinBottom();
+      const raf = requestAnimationFrame(pinBottom);
+      return () => {
+        cancelAnimationFrame(raf);
+      };
+    }
     const applySaved = () => {
       if (lastUserScrollInputRef.current >= switchStartedAt) return;
       programmaticFollowUntilRef.current = Date.now() + 80;
@@ -1554,6 +1631,8 @@ export function Desktop({
       {...{ sessions, active, name, select, offline, settings }}
       {...(connected ? { connected } : {})}
       onToggleStatus={togglePreviewStatus}
+      onRenameSession={openRenameModal}
+      onDeleteSession={openDeleteModal}
       pendingStatusIds={connected?.pendingStatusIds}
       create={create}
       add={connected ? connected.add : () => show("添加项目文件夹")}
@@ -1771,6 +1850,7 @@ export function Desktop({
                         </div>
                       ) : current ? (
                         <div className="codingTranscript" data-transcript-kind="coding">
+                          {connected?.historyNotice}
                           {w.codingTurns.map((turn, idx) => (
                             <CodingTurnView
                               key={turn.id}
@@ -1846,9 +1926,16 @@ export function Desktop({
             onScrollToBottom={() => {
               const el = scrollRef.current;
               if (!el) return;
-              programmaticFollowUntilRef.current = Date.now() + 350;
-              el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+              const distance = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+              const useSmooth = distance <= el.clientHeight * 2;
+              programmaticFollowUntilRef.current = Date.now() + (useSmooth ? 700 : 80);
+              el.scrollTo({ top: el.scrollHeight, behavior: useSmooth ? "smooth" : "auto" });
               setScrollState({ distanceFromBottom: 0, caughtUp: true });
+              scrollPositionsRef.current[active] = {
+                scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
+                distanceFromBottom: 0,
+                caughtUp: true,
+              };
             }}
             draftRef={draftRef}
             onChangeDraft={(text, selectionStart, selectionEnd) => {
@@ -1873,7 +1960,7 @@ export function Desktop({
             onChangeEffort={(effort) => change({ effort })}
             onSend={send}
             onQueue={queueDraft}
-            onSteer={steerWith}
+            onSteer={connected ? () => connected.send() : steerWith}
             onStop={connected?.stop ?? stopGeneration}
             onEditQueued={(qId, text) =>
               change({
@@ -1997,12 +2084,68 @@ export function Desktop({
           restoreFocus={() => {
             if (!focusAfterSelection.current) return false;
             focusAfterSelection.current = false;
-            draftRef.current?.focus();
+            focusComposer();
             return true;
           }}
         >
           {modal === "搜索会话" && <ConversationSearch {...{ sessions, spaces, name, select }} />}
           {modal === "会话导航" && navigation}
+          {modal === "重命名会话" && renameTarget && (
+            <form
+              className="sessionDialogForm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitRename();
+              }}
+            >
+              <label htmlFor="rename-session-input">
+                <span>会话标题</span>
+                <Input
+                  id="rename-session-input"
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  placeholder="输入新的会话标题"
+                />
+              </label>
+              <div className="dialogActions">
+                <Button type="button" onClick={close}>
+                  取消
+                </Button>
+                <Button type="submit" variant="primary" disabled={!renameDraft.trim()}>
+                  保存名称
+                </Button>
+              </div>
+            </form>
+          )}
+          {modal === "删除会话" && deleteTarget && (
+            <div className="sessionDialogForm" data-delete-session-dialog="true">
+              <p>
+                确定要删除会话「<strong>{deleteTarget.title}</strong>
+                」吗？删除后将无法恢复对话记录。
+              </p>
+              {deleteTarget.worktreeId ? (
+                <label className="deleteWorktreeOption">
+                  <input
+                    type="checkbox"
+                    checked={deleteRemoveWorktree}
+                    onChange={(e) => setDeleteRemoveWorktree(e.target.checked)}
+                  />
+                  <span>同时移除关联的 Git Worktree（默认保留）</span>
+                </label>
+              ) : (
+                <p className="note">默认保留本地项目目录与工作树文件，仅删除此会话记录。</p>
+              )}
+              <div className="dialogActions">
+                <Button type="button" onClick={close}>
+                  取消
+                </Button>
+                <Button type="button" variant="danger" onClick={confirmDelete}>
+                  确认删除
+                </Button>
+              </div>
+            </div>
+          )}
           {modal === "会话信息" && current && (
             <>
               <h3>{current.title}</h3>
@@ -2010,7 +2153,7 @@ export function Desktop({
                 {[
                   ["项目", current.project.name],
                   ["设备", current.project.device],
-                  ["编码工具", current.tool],
+                  ["编码智能体", current.tool],
                   ["分支", current.branch],
                   ["工作目录", current.directory],
                   ...(connected?.sessionId ? [["会话标识", connected.sessionId]] : []),
@@ -2021,6 +2164,14 @@ export function Desktop({
                   </div>
                 ))}
               </dl>
+              <div className="dialogActions">
+                <Button type="button" onClick={() => openRenameModal(current)}>
+                  重命名
+                </Button>
+                <Button type="button" variant="danger" onClick={() => openDeleteModal(current)}>
+                  删除会话…
+                </Button>
+              </div>
             </>
           )}
           {modal === "演示控制" && (
@@ -2129,6 +2280,7 @@ export function Desktop({
             <Settings
               {...{ prefs, patch, available, offline }}
               connectedPermissions={connected?.permissions}
+              connectedHarnesses={connected?.harnesses}
               start={connected ? "执行权限" : section}
               narrow={width < 700}
               recover={(reason) => {

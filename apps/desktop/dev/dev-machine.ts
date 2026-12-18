@@ -120,14 +120,21 @@ export async function startDevMachine(
             LANG: process.env.LANG ?? "en_US.UTF-8",
           }),
           streamThrottleMaxBytes: 1,
-          harnessAdapters: new Map([["codex", createDevTestHarnessAdapter()]]),
+          harnessAdapters: new Map([
+            ["codex", createDevTestHarnessAdapter({ harnessId: "codex" })],
+            ["claude", createDevTestHarnessAdapter({ harnessId: "claude" })],
+            ["antigravity", createDevTestHarnessAdapter({ harnessId: "antigravity" })],
+            ["acp", createDevTestHarnessAdapter({ harnessId: "acp" })],
+          ]),
         }
       : {}),
   });
 
   const discovery = await daemon.start();
   if (isTestHarness) {
-    await daemon.getHarnessCatalogManager().refreshCatalog(["codex"]);
+    await daemon
+      .getHarnessCatalogManager()
+      .refreshCatalog(["codex", "claude", "antigravity", "acp"]);
   }
 
   logger.log(

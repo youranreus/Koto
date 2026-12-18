@@ -15,7 +15,7 @@ export const projects = [
   { device: "工作室 Mac mini", name: "岛屿手记", root: "/Users/studio/islands" },
 ] as const;
 export type Project = { device: string; name: string; root: string };
-export type Tool = "Codex" | "Claude";
+export type Tool = "Codex" | "Claude" | "Antigravity" | "ACP";
 
 export function session(
   project: Project,
@@ -90,6 +90,8 @@ export type Session = ReturnType<typeof session> & {
   runningSinceMs?: number | undefined;
   attention?: boolean | undefined;
   online?: boolean | undefined;
+  worktreeId?: string | undefined;
+  harnessId?: string | undefined;
 };
 
 export function openingMessage(id: string) {

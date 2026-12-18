@@ -1762,3 +1762,642 @@ test("后台运行完成显示绿色已生成并在点击后已读，重新打�
   expect(Math.max(...widths)).toBe(initialHistoryWidth);
   await expect(activeGroup.locator(".sessionRow[data-session-id='s2']")).toBeVisible();
 });
+
+test("M3 会话重命名、删除默认保留工作树、待审批归入需要关注、中断/不可恢复提示、丢回执恢复与多智能体切换", async ({
+  page,
+}) => {
+  const intents: Intent[] = [];
+  await page.exposeFunction("recordM3Intent", (intent: Intent) => intents.push(intent));
+  await page.addInitScript(() => {
+    let listener: ((v: View) => void) | undefined;
+    let rev = 1;
+    let activeId: string | undefined = "s-attn";
+    let pendingState = false;
+    let returnableId: string | undefined;
+    const titles: Record<string, string> = {
+      "s-attn": "待审批 Codex 会话",
+      "s-claude": "Claude 后台重构",
+      "s-agy": "Antigravity 调试",
+      "s-acp": "Custom ACP 会话",
+    };
+    const deleted = new Set<string>();
+    const drafts: Record<string, string> = {
+      "s-attn": "",
+      "s-claude": "Claude 已保存草稿",
+    };
+
+    const buildView = (): View => {
+      rev += 1;
+      const items = [
+        {
+          sessionId: "s-attn",
+          title: titles["s-attn"] ?? "待审批 Codex 会话",
+          tool: "Codex",
+          project: "潮汐",
+          projectId: "p1",
+          projectPath: "/repo/tide",
+          path: "/repo/tide",
+          branch: "feat/m3",
+          worktreeId: "wt-1",
+          machine: "本机",
+          machineId: "local",
+          updatedAt: "2026-12-18T01:00:00.000Z",
+          running: true,
+          attention: true,
+          settled: false,
+          online: true,
+        },
+        {
+          sessionId: "s-claude",
+          title: titles["s-claude"] ?? "Claude 后台重构",
+          tool: "Claude",
+          project: "潮汐",
+          projectId: "p1",
+          projectPath: "/repo/tide",
+          path: "/repo/tide",
+          branch: "main",
+          machine: "本机",
+          machineId: "local",
+          updatedAt: "2026-12-18T00:50:00.000Z",
+          running: false,
+          attention: false,
+          settled: false,
+          online: true,
+        },
+        {
+          sessionId: "s-agy",
+          title: titles["s-agy"] ?? "Antigravity 调试",
+          tool: "Antigravity",
+          project: "潮汐",
+          projectId: "p1",
+          projectPath: "/repo/tide",
+          path: "/repo/tide",
+          branch: "main",
+          machine: "本机",
+          machineId: "local",
+          updatedAt: "2026-12-18T00:40:00.000Z",
+          running: false,
+          attention: false,
+          settled: false,
+          online: true,
+        },
+        {
+          sessionId: "s-acp",
+          title: titles["s-acp"] ?? "Custom ACP 会话",
+          tool: "ACP",
+          project: "潮汐",
+          projectId: "p1",
+          projectPath: "/repo/tide",
+          path: "/repo/tide",
+          branch: "main",
+          machine: "本机",
+          machineId: "local",
+          updatedAt: "2026-12-18T00:30:00.000Z",
+          running: false,
+          attention: false,
+          settled: false,
+          online: true,
+        },
+      ].filter((item) => !deleted.has(item.sessionId));
+
+      const activeItem = activeId ? items.find((i) => i.sessionId === activeId) : undefined;
+      const harnessId =
+        activeItem?.tool === "Claude"
+          ? "claude"
+          : activeItem?.tool === "Antigravity"
+            ? "antigravity"
+            : activeItem?.tool === "ACP"
+              ? "acp"
+              : "codex";
+
+      const rows: View["rows"] =
+        activeId === "s-attn"
+          ? [
+              { id: "u1", kind: "user", text: "执行构建", timestamp: 1700000001000 },
+              {
+                id: "int1",
+                kind: "step",
+                text: "本次执行已中断",
+                eventKind: "turn_interrupted",
+                errorMessage: "Machine daemon restarted while turn was in progress",
+                timestamp: 1700000002000,
+              },
+              { id: "u2", kind: "user", text: "继续上一轮", timestamp: 1700000003000 },
+              {
+                id: "fail1",
+                kind: "step",
+                text: "本次执行失败",
+                eventKind: "turn_failed",
+                errorMessage: "无法恢复原智能体上下文，已停止续聊，请新建会话继续。",
+                timestamp: 1700000004000,
+              },
+            ]
+          : activeId === "s-claude"
+            ? [{ id: "uc1", kind: "user", text: "分析模块", timestamp: 1700000001000 }]
+            : [];
+
+      return {
+        revision: rev,
+        connected: true,
+        targetKey: "local",
+        machineId: "local",
+        projects: [{ id: "p1", name: "潮汐", path: "/repo/tide" }],
+        projectId: "p1",
+        directory: {
+          items,
+          locations: [
+            {
+              machineId: "local",
+              machine: "本机",
+              online: true,
+              projects: [{ id: "p1", name: "潮汐", path: "/repo/tide" }],
+            },
+          ],
+        },
+        ...(activeItem
+          ? {
+              sessionId: activeItem.sessionId,
+              session: {
+                title: activeItem.title,
+                cwd: activeItem.path,
+                branch: activeItem.branch,
+                ...(activeItem.worktreeId ? { worktreeId: activeItem.worktreeId } : {}),
+              },
+              strategy: {
+                harnessId,
+                model: `${harnessId}-m1`,
+                runtimeMode: "approval-required",
+                levels: [{ value: "high", label: "高" }],
+                settled: false,
+                capabilities: { steerTurn: harnessId === "codex" },
+              },
+              turnActive: activeItem.sessionId === "s-attn",
+              requests:
+                activeItem.sessionId === "s-attn"
+                  ? [
+                      {
+                        sessionId: "s-attn",
+                        turnId: "t-1",
+                        requestId: "r-1",
+                        kind: "permission",
+                        title: "运行命令",
+                        decisions: ["accept", "decline"],
+                      },
+                    ]
+                  : [],
+              composerTarget: { projectId: "p1", sessionId: activeItem.sessionId },
+              composer: {
+                projectId: "p1",
+                sessionId: activeItem.sessionId,
+                prompt: drafts[activeItem.sessionId] ?? "",
+              },
+              detail: "ready" as const,
+            }
+          : {
+              composerTarget: { projectId: "p1" },
+              composer: { projectId: "p1", prompt: "" },
+              detail: "idle" as const,
+            }),
+        rows,
+        pending: pendingState,
+        ...(returnableId ? { returnableId } : {}),
+        harnesses: [
+          {
+            id: "codex",
+            name: "Codex",
+            models: [
+              { id: "codex-m1", name: "GPT-5.3 Codex", levels: [{ value: "high", label: "高" }] },
+            ],
+          },
+          {
+            id: "claude",
+            name: "Claude Code",
+            models: [
+              {
+                id: "claude-m1",
+                name: "Claude Sonnet 4.6",
+                levels: [{ value: "high", label: "高" }],
+              },
+            ],
+          },
+          {
+            id: "antigravity",
+            name: "Antigravity",
+            models: [
+              {
+                id: "antigravity-m1",
+                name: "Gemini 4 Neon",
+                levels: [{ value: "high", label: "高" }],
+              },
+            ],
+          },
+          {
+            id: "acp",
+            name: "Custom ACP",
+            models: [{ id: "acp-m1", name: "Local ACP", levels: [] }],
+          },
+        ],
+      };
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      simulatePendingReceipt: () => {
+        pendingState = true;
+        returnableId = "act-lost-1";
+        listener?.(buildView());
+      },
+      koto: {
+        listen(fn: (v: View) => void) {
+          listener = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          await (
+            window as unknown as { recordM3Intent: (i: Intent) => Promise<void> }
+          ).recordM3Intent(intent);
+          if (intent.kind === "draft" && intent.sessionId) {
+            drafts[intent.sessionId] = intent.prompt;
+          }
+          if (intent.kind === "openProject" && intent.sessionId) {
+            activeId = intent.sessionId;
+          }
+          if (intent.kind === "newSession") {
+            activeId = undefined;
+          }
+          if (intent.kind === "renameSession") {
+            titles[intent.sessionId] = intent.title;
+          }
+          if (intent.kind === "deleteSession") {
+            deleted.add(intent.sessionId);
+            if (activeId === intent.sessionId) activeId = undefined;
+          }
+          if (intent.kind === "returnToDraft") {
+            pendingState = false;
+            returnableId = undefined;
+          }
+          const next = buildView();
+          listener?.(next);
+          return next;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Active session awaiting approval MUST be in "需要关注" (not "工作中") & all 4 harnesses visible
+  const attentionGroup = page.locator("section[data-session-group='需要关注']");
+  await expect(attentionGroup.locator(".sessionRow[data-session-id='s-attn']")).toBeVisible();
+  await expect(page.locator("section[data-session-group='工作中']")).toHaveCount(0);
+  await expect(page.locator(".sessionRow[data-session-id='s-claude']")).toBeVisible();
+  await expect(page.locator(".sessionRow[data-session-id='s-agy']")).toBeVisible();
+  await expect(page.locator(".sessionRow[data-session-id='s-acp']")).toBeVisible();
+
+  // 2. Interrupted turn & unresumable context failure render distinct Chinese messages
+  await expect(page.locator("[data-turn-status='interrupted']")).toContainText(
+    "后台服务重启，执行已中断",
+  );
+  await expect(page.locator("[data-turn-status='stopped']")).toHaveCount(0);
+  await expect(page.locator("[data-turn-status='unresumable']")).toContainText(
+    "无法恢复原智能体上下文",
+  );
+
+  // 3. Rename non-active Claude session via context menu
+  await page.locator(".sessionRow[data-session-id='s-claude'] .session").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "重命名" }).click();
+  await page.locator("#rename-session-input").fill("已重命名 Claude");
+  await page.getByRole("button", { name: "保存名称" }).click();
+  await expect(page.locator(".sessionRow[data-session-id='s-claude']")).toContainText(
+    "已重命名 Claude",
+  );
+
+  // 4. Delete session with worktree defaults to preserving worktree (unchecked!)
+  await page.locator(".sessionRow[data-session-id='s-attn'] .session").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除会话…" }).click();
+  const wtCheckbox = page.locator("[data-delete-session-dialog] input[type='checkbox']");
+  await expect(wtCheckbox).toBeVisible();
+  await expect(wtCheckbox).not.toBeChecked();
+  await page.getByRole("button", { name: "确认删除" }).click();
+  await expect
+    .poll(() => intents.find((i) => i.kind === "deleteSession"))
+    .toMatchObject({ kind: "deleteSession", sessionId: "s-attn", confirmed: true });
+  expect(
+    (intents.find((i) => i.kind === "deleteSession") as { confirmedWorktreeId?: string })
+      ?.confirmedWorktreeId,
+  ).toBeUndefined();
+
+  // 5. Switch to Claude session -> restored saved draft; simulate dropped receipt -> sidebar stays usable & returnToDraft needs confirm
+  await page.locator(".sessionRow[data-session-id='s-claude'] .session").click();
+  const input = page.getByRole("textbox", { name: "消息" });
+  await expect(input).toHaveText("Claude 已保存草稿");
+
+  await page.evaluate(() =>
+    (window as unknown as { simulatePendingReceipt: () => void }).simulatePendingReceipt(),
+  );
+  await expect(page.locator("[data-pending-receipt='true']")).toContainText("请勿重复发送");
+  await page.getByRole("button", { name: "核对发送结果" }).click();
+  await expect.poll(() => intents.some((i) => i.kind === "refresh")).toBe(true);
+  await page.getByRole("button", { name: "退回编辑" }).click();
+  await page.getByRole("button", { name: "确认退回编辑" }).click();
+  await expect
+    .poll(() => intents.find((i) => i.kind === "returnToDraft"))
+    .toMatchObject({ kind: "returnToDraft", pendingId: "act-lost-1" });
+
+  // 6. New session DraftControls switches harness to Antigravity and sends with harnessId: "antigravity"
+  await page.locator(".navTools [aria-label=新建会话]").click();
+  await page.getByLabel("选择编码智能体").click();
+  await page.getByRole("menuitem", { name: /Antigravity/ }).click();
+  await input.fill("你好 Antigravity");
+  await input.press("Enter");
+  await expect
+    .poll(() => intents.find((i) => i.kind === "send"))
+    .toMatchObject({
+      kind: "send",
+      harnessId: "antigravity",
+      model: "antigravity-m1",
+      prompt: "你好 Antigravity",
+    });
+});
+
+test("编码工具设置：账号套餐与版本、自定义名称、差异化 Home 目录、环境变量与模型显隐和默认设置", async ({
+  page,
+}) => {
+  const settingsCalls: unknown[] = [];
+  await page.exposeFunction("recordSettingsCall", (call: unknown) => {
+    settingsCalls.push(call);
+  });
+
+  await page.addInitScript(() => {
+    let listener: ((v: unknown) => void) | undefined;
+    let rev = 1;
+    const configs: Record<
+      string,
+      {
+        harnessId: string;
+        enabled: boolean;
+        displayName?: string;
+        cliPath?: string;
+        cliArgs?: string[];
+        homeDir?: string;
+        env?: Record<string, string>;
+        defaultModel?: string;
+        hiddenModels?: string[];
+        customModels?: Array<{ id: string; name?: string }>;
+      }
+    > = {
+      codex: { harnessId: "codex", enabled: true },
+      antigravity: { harnessId: "antigravity", enabled: true },
+      claude: { harnessId: "claude", enabled: true },
+      acp: { harnessId: "acp", enabled: true },
+    };
+
+    const buildHarnesses = () => {
+      const codexCfg = configs.codex ?? { harnessId: "codex", enabled: true };
+      const codexBaseModels = [
+        { id: "gpt-6.3-astra", name: "GPT-6.3-Astra", levels: [{ value: "high", label: "高" }] },
+        { id: "gpt-6.2-sol", name: "GPT-6.2-Sol", levels: [{ value: "medium", label: "中" }] },
+        { id: "gpt-6.1-terra", name: "GPT-6.1-Terra", levels: [{ value: "low", label: "低" }] },
+      ];
+      const codexCustom = (codexCfg.customModels ?? []).map((m) => ({
+        id: m.id,
+        name: m.name ?? m.id,
+        custom: true,
+      }));
+      const codexAll = [...codexBaseModels, ...codexCustom];
+      const codexHidden = new Set(codexCfg.hiddenModels ?? []);
+      const codexVisible = codexAll.filter((m) => !codexHidden.has(m.id));
+      const codexDefault =
+        codexCfg.defaultModel ?? codexVisible[0]?.id ?? codexAll[0]?.id ?? "gpt-6.3-astra";
+
+      const agyCfg = configs.antigravity ?? { harnessId: "antigravity", enabled: true };
+      return [
+        {
+          id: "codex",
+          name: codexCfg.displayName ?? "Codex",
+          ...(codexCfg.displayName ? { customDisplayName: codexCfg.displayName } : {}),
+          defaultDisplayName: "Codex",
+          enabled: codexCfg.enabled,
+          status: "ready",
+          version: "0.178.0",
+          resolvedCliPath: "/Users/dev/.local/bin/codex",
+          ...(codexCfg.cliPath ? { cliPath: codexCfg.cliPath } : {}),
+          ...(codexCfg.cliArgs ? { cliArgs: codexCfg.cliArgs } : {}),
+          ...(codexCfg.homeDir ? { homeDir: codexCfg.homeDir } : {}),
+          detectedHomeDir: "/Users/dev/.codex",
+          account: {
+            email: "dev@example.com",
+            plan: "ChatGPT Pro 100",
+            authType: "chatgpt",
+          },
+          defaultModel: codexDefault,
+          ...(codexCfg.defaultModel ? { configuredDefaultModel: codexCfg.defaultModel } : {}),
+          detectedDefaultModel: "gpt-6.3-astra",
+          ...(codexCfg.hiddenModels?.length ? { hiddenModels: codexCfg.hiddenModels } : {}),
+          ...(codexCfg.customModels?.length ? { customModels: codexCfg.customModels } : {}),
+          models: codexAll,
+        },
+        {
+          id: "antigravity",
+          name: agyCfg.displayName ?? "Antigravity",
+          defaultDisplayName: "Antigravity",
+          enabled: agyCfg.enabled,
+          status: "ready",
+          version: "1.6.0",
+          resolvedCliPath: "/Users/dev/.local/bin/agy",
+          account: {
+            plan: "Google AI Ultra",
+            authType: "oauth-personal",
+          },
+          defaultModel: "gemini-4-neon",
+          detectedDefaultModel: "gemini-4-neon",
+          models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
+        },
+        {
+          id: "claude",
+          name: "Claude Code",
+          defaultDisplayName: "Claude Code",
+          enabled: true,
+          status: "not_installed",
+          unavailable: "尚未安装",
+          installHint: "npm install -g @anthropic-ai/claude-code",
+          models: [],
+        },
+        {
+          id: "acp",
+          name: "Custom ACP",
+          defaultDisplayName: "Custom ACP",
+          enabled: true,
+          status: "not_installed",
+          unavailable: "尚未安装",
+          models: [],
+        },
+      ];
+    };
+
+    const buildView = () => ({
+      revision: rev++,
+      targetKey: "local",
+      connected: true,
+      machineId: "m1",
+      projectId: "p1",
+      projects: [{ id: "p1", name: "Koto", path: "/repo" }],
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "Koto", path: "/repo" }],
+          },
+        ],
+        items: [],
+      },
+      harnesses: buildHarnesses(),
+      rows: [],
+      detail: "ready",
+    });
+
+    const emit = () => listener?.(buildView());
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen(fn: (v: unknown) => void) {
+          listener = fn;
+          return () => {
+            listener = undefined;
+          };
+        },
+        async local() {
+          return buildView();
+        },
+        async settings(req: { kind: string; patch?: Record<string, unknown> }) {
+          (window as unknown as { recordSettingsCall: (c: unknown) => void }).recordSettingsCall(
+            req,
+          );
+          if (req.kind === "tool" && req.patch && typeof req.patch.harnessId === "string") {
+            const id = req.patch.harnessId;
+            const prev = configs[id] ?? { harnessId: id, enabled: true };
+            const next = { ...prev };
+            if (typeof req.patch.enabled === "boolean") next.enabled = req.patch.enabled;
+            if (typeof req.patch.displayName === "string") {
+              const trimmed = req.patch.displayName.trim();
+              if (trimmed) next.displayName = trimmed;
+              else delete next.displayName;
+            }
+            if (typeof req.patch.cliPath === "string") {
+              const trimmed = req.patch.cliPath.trim();
+              if (trimmed) next.cliPath = trimmed;
+              else delete next.cliPath;
+            }
+            if (Array.isArray(req.patch.cliArgs)) {
+              next.cliArgs = req.patch.cliArgs as string[];
+            }
+            if (typeof req.patch.homeDir === "string") {
+              const trimmed = req.patch.homeDir.trim();
+              if (trimmed) next.homeDir = trimmed;
+              else delete next.homeDir;
+            }
+            if (req.patch.env && typeof req.patch.env === "object") {
+              next.env = req.patch.env as Record<string, string>;
+            }
+            if (typeof req.patch.defaultModel === "string") {
+              const trimmed = req.patch.defaultModel.trim();
+              if (trimmed) next.defaultModel = trimmed;
+              else delete next.defaultModel;
+            }
+            if (Array.isArray(req.patch.hiddenModels)) {
+              next.hiddenModels = req.patch.hiddenModels as string[];
+            }
+            if (Array.isArray(req.patch.customModels)) {
+              next.customModels = req.patch.customModels as Array<{ id: string; name?: string }>;
+            }
+            configs[id] = next;
+            emit();
+          }
+          if (req.kind === "probe") {
+            emit();
+          }
+          return { tools: Object.values(configs) };
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // Open Settings -> 编码工具
+  await page.getByRole("button", { name: "设置" }).click();
+  await page.locator("#settings-编码工具").click();
+
+  // 1. Codex shows version, authenticated account + plan, and CODEX_HOME path
+  const codexSection = page.locator("[data-harness-section='codex']");
+  await expect(codexSection).toBeVisible();
+  await expect(codexSection.locator("[data-harness-version='0.178.0']")).toHaveText("v0.178.0");
+  await expect(codexSection.locator("[data-harness-account='true']")).toContainText(
+    "dev@example.com · ChatGPT Pro 100",
+  );
+  await expect(codexSection.locator("[data-harness-home-field='true']")).toContainText(
+    "CODEX_HOME 路径",
+  );
+
+  // 2. Switch to Antigravity: shows version & Google AI Ultra, and does NOT show a custom home path
+  await page.locator("[data-harness-tab='antigravity']").click();
+  const agySection = page.locator("[data-harness-section='antigravity']");
+  await expect(agySection.locator("[data-harness-version='1.6.0']")).toHaveText("v1.6.0");
+  await expect(agySection.locator("[data-harness-account='true']")).toContainText(
+    "Google AI Ultra",
+  );
+  await expect(agySection.locator("[data-harness-home-field='true']")).toHaveCount(0);
+
+  // 3. Switch back to Codex: edit custom display name, CODEX_HOME, env var, hide model, set default model
+  await page.locator("[data-harness-tab='codex']").click();
+  await codexSection.locator("#harness-name-codex").fill("我的 Codex");
+  await codexSection.locator("#harness-name-codex").press("Enter");
+  await expect(codexSection.locator("h3")).toHaveText("我的 Codex");
+
+  await codexSection.getByRole("button", { name: "添加变量" }).click();
+  await codexSection.getByLabel("变量名").fill("OPENAI_BASE_URL");
+  await codexSection.getByLabel("变量值").fill("https://proxy.example.test/v1");
+  await codexSection.getByRole("button", { name: "保存变量" }).click();
+  await expect
+    .poll(() =>
+      settingsCalls.some(
+        (c) =>
+          typeof c === "object" &&
+          c !== null &&
+          (c as { kind?: string; patch?: { env?: Record<string, string> } }).kind === "tool" &&
+          (c as { patch?: { env?: Record<string, string> } }).patch?.env?.OPENAI_BASE_URL ===
+            "https://proxy.example.test/v1",
+      ),
+    )
+    .toBe(true);
+
+  // Hide GPT-6.3-Astra -> moves to "已在选择器中隐藏"
+  await codexSection.getByRole("switch", { name: "在选择器中显示 GPT-6.3-Astra" }).click();
+  await expect(codexSection.locator("[data-harness-hidden-group='true']")).toBeVisible();
+  await expect(
+    codexSection.locator(
+      "[data-harness-model-id='gpt-6.3-astra'][data-harness-model-hidden='true']",
+    ),
+  ).toBeVisible();
+  await expect(codexSection.locator("[data-harness-model-summary='true']")).toContainText(
+    "3 个模型 · 1 已隐藏",
+  );
+
+  // Set GPT-6.1-Terra as default explicitly
+  await codexSection.getByRole("button", { name: "将 GPT-6.1-Terra 设为默认模型" }).click();
+  await expect(
+    codexSection.locator("[data-harness-model-id='gpt-6.1-terra'] .harnessModelTag.isDefault"),
+  ).toHaveText("默认");
+
+  // Close settings and verify DraftControls shows custom name and Composer model picker hides GPT-6.3-Astra
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("选择编码智能体")).toContainText("我的 Codex");
+  const modelTrigger = page.locator(".composerModelTrigger");
+  await expect(modelTrigger).toContainText("GPT-6.1-Terra");
+  await modelTrigger.click();
+  await page.getByRole("menuitem", { name: /模型/ }).hover();
+  await expect(page.getByText("GPT-6.2-Sol")).toBeVisible();
+  await expect(page.getByText("GPT-6.3-Astra")).toHaveCount(0);
+});
