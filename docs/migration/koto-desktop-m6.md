@@ -54,12 +54,12 @@
   - `pnpm lint`（`biome check .`，663 文件）：**0 错误**。
 - **真实 macOS Developer ID 签名包构建与校验（`fnm exec --using=26 pnpm build:koto`）**：
   - 签名身份：`Developer ID Application: zhongfang zeng (UT6A2M8G3J)`，`flags=0x10000(runtime)`，全部 Framework / Helper / `koto-native.node` / 内嵌 Node `v26.15.0` / `koto-machine-launcher` 均通过 `codesign --verify --deep --strict -R=<requirement>`。
-  - `minos` 核验全部 `<= 13.5`：
-    - `KotoMac`：`f591a37d89f44e8b0f32d82227df6e8e84764ecaf82a5431e9aab8d02eb63793`（`minos 13.0`）
-    - `Electron Framework`：`75e2a83e3cb1ab8054e50ff28f8c000c416de032ee1da28773b50153f1adca7f`（`minos 13.0`）
-    - `koto-native.node`：`ef8b3117fd7fa4a845ae2cc050953578a071e4c78e34ea6feecfc3ad8a1d8c51`（`minos 13.0`）
-    - `koto-machine/bin/node`：`c9e570c612ec2896651ab6a96dbab19091c7a29fd3601534c7eafc164f0c101d`（`minos 13.5`）
-    - `koto-machine-launcher`：`0435fe343edf3f766bcbb3162eeee87eecbfa238969769c70a7fbc2931d78c30`（`minos 13.5`）
+  - `minos` 核验全部 `<= 13.5`（最新签名包 `f6c7d1a`）：
+    - `KotoMac`：`5b154534897706e0299e463e8d5b5b83bce947ace90f29c3acf1e92d9b483e5f`（`minos 13.0`）
+    - `Electron Framework`：`a4248af38ba0872e9a90faf290c175dc7265005d9a9f50e4b8b8500bfebd7513`（`minos 13.0`）
+    - `koto-native.node`：`77d147f6f42bed158783b4b0af88bcb11a577d46a915f149c82285f6a9bfee1d`（`minos 13.0`）
+    - `koto-machine/bin/node`：`c27241384b34f33fddb27011feb71dc503ee1b60a9b47db9b93c8a70ce92e9c7`（`minos 13.5`）
+    - `koto-machine-launcher`：`049331a97c8eb30aa1f7c46e67031e045a239dd1d50ba38683b58a11006ef3d2`（`minos 13.5`）
   - 内嵌 Node 26 加载原生 N-API 校验：`N-API load and browser enumeration OK 3`。
   - 签名包直接执行 `--koto-test-sandbox`：`Koto sandbox passed: IPC, credentials, Node, file, network, integrated desktop`。
 - **打包态完整冒烟（`fnm exec --using=26 pnpm --filter @koto/desktop run smoke:package`）**：
@@ -73,18 +73,24 @@
 ### 2. 模拟桥接 / 浏览器 Playwright E2E 验证
 
 - **新版桌面 M5 + M6 专项 E2E（`browser/koto.spec.ts -g "M5：|M6："`，4/4 通过）**：
-  - M6 用例 1：首次引导 3 步流（下一步 / 重新探测 / 上一步 / 跳过提交 `finishSetup`）、菜单命令打开新版设置、默认网页浏览器切换、命令链接安装（校验 `data-settings-action` 手势）、关闭服务排空等待与取消等待（`cancelDrain`）、系统授权刷新、系统面板打开期间拦截 `Esc`、服务连接（Hub 与多机）、快捷键同步、从常规重新打开初始引导、以及 `session` 深链触发 `openProject`。
-  - M6 用例 2：本机安全上限（`ceiling` + `allowRemoteTerminal` 开关 + `data-projects-action`）、切换远程设备自动隐藏本机安全上限且禁用越界授权档位、项目展开编辑 Worktree 初始化脚本与主目录派发开关（`allowMainWorkspaceDispatch`）以及项目授权策略保存。
+  - M6 用例 1：首次引导 4 步流（欢迎 → 环境与权限 → 智能体探测 → 项目与多机，含上一步 / 跳过提交 `finishSetup`）、菜单命令打开新版设置、默认网页浏览器切换、命令链接安装（校验 `data-settings-action` 手势）、关闭服务排空等待与取消等待（`cancelDrain`）、系统授权状态列胶囊刷新（`已授权`）、系统面板打开期间拦截 `Esc`、服务连接（Hub 与多机）、快捷键同步、从常规重新打开初始引导、以及 `session` 深链触发 `openProject`。
+  - M6 用例 2：本机安全上限（`<Select>` + `allowRemoteTerminal` 开关 + `data-projects-action`）、切换远程设备自动隐藏本机安全上限且在 `<Select>` 下拉内禁用越界授权档位、项目列表确认已移除「新建会话」、项目展开编辑 Worktree 初始化脚本与主目录派发开关（`allowMainWorkspaceDispatch`）、项目授权 `<Select>` 策略保存，以及服务连接未配对态展示配对链接输入框与右侧「校验配对」按钮。
 - **设计系统与工作台交互回归（`design-app.spec.ts` + `design-workbench.spec.ts` + `design-conversation.spec.ts`）**：**19/19 全部通过**。
 
-## 用户亲验清单（待本机实机确认）
+## 用户亲验记录与反馈收口（2026-12-19 已验收通过）
 
-请运行 `open "apps/desktop/dist/KotoMac.app"`（保留 `/Applications/KotoMac.app` 原 Swift 客户端）完成以下日常自用全流程亲验：
+1. [x] 首次启动完成或跳过 4 步沉浸式初始引导，核对系统授权、默认编辑器/浏览器、快捷键、本机服务状态及窗口菜单（`⌘,`、`⌘N`、`⌘K`、`⌘I`、`⇧⌘E`、`⇧⌘D`、`⌘J`、`⌘R`）。
+2. [x] 核对连接至日常 `koto-machine` 实例且工作区/项目列表正常，同时验证 `pnpm dev:koto` 开发数据目录（`.koto-dev/`）与日常数据目录（`~/Library/Application Support/Koto Desktop`、`~/.koto`）及 Swift 客户端（`~/Library/Application Support/Koto`）三者严格隔离。
+3. [x] 在真实日常项目中完成一次完整编码工作：选择项目与智能体 → 发起对话与真实文件修改 → 处理审批/拒绝或停止 → 在右侧工作台查看文件与变更审阅（暂存/提交）→ 在终端运行验证命令。
+4. [x] 退出并重开 Electron（核对退出确认弹窗、本机后台服务常驻不断连、重启后原会话历史/草稿/工作台恢复并可继续续聊）。
 
-1. [ ] 首次启动完成或跳过 3 步初始引导，核对系统授权、默认编辑器/浏览器、快捷键、本机服务状态及窗口菜单（`⌘,`、`⌘N`、`⌘K`、`⌘I`、`⇧⌘E`、`⇧⌘D`、`⌘J`、`⌘R`）。
-2. [ ] 核对连接至日常 `koto-machine` 实例且工作区/项目列表正常，同时验证 `pnpm dev:koto` 开发数据目录（`.koto-dev/`）与日常数据目录（`~/Library/Application Support/Koto Desktop`、`~/.koto`）及 Swift 客户端（`~/Library/Application Support/Koto`）三者严格隔离。
-3. [ ] 在真实日常项目中完成一次完整编码工作：选择项目与智能体 → 发起对话与真实文件修改 → 处理审批/拒绝或停止 → 在右侧工作台查看文件与变更审阅（暂存/提交）→ 在终端运行验证命令。
-4. [ ] 退出并重开 Electron（核对退出确认弹窗、本机后台服务常驻不断连、重启后原会话历史/草稿/工作台恢复并可继续续聊）。
+### 本机实机反馈与打磨项（均已落地并验收通过，`3d3dfb6` / `f6c7d1a`）
+
+- 迁移原 Swift 客户端沉浸式全屏引导页（吉祥物水印、径向氛围光、底部 4px 发光胶囊进度条），核实新架构无需独立钥匙串步骤后收敛为 4 步并补齐方向性滑动淡入淡出切页过渡动画。
+- 未探测到（`not_installed`）的编码智能体在探测完成后自动关闭并展示「未安装」中文状态与本地化说明，不再默认开启。
+- 「设置 → 执行权限」与「设置 → 项目」的所有策略配置项统一替换为标准 `.field` + `@koto/design` `<Select>` 下拉选择，移除设置项目行内冗余「新建会话」按钮。
+- 「设置 → 服务连接」补齐一次性客户端配对链接输入框与等高「校验配对」按钮。
+- 「设置 → 常规 → 系统授权」改为独立状态列 + 语义色胶囊标签（`已授权 / 未授权 / 检测失败`），消除纯文本「未确定」。
 
 ## 遗留问题与备注
 
