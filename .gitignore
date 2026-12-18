@@ -17,6 +17,7 @@ apple/**/*.xcuserdata/
 apple/**/xcuserdata/
 apple/**/*.xcscmblueprint
 apple/**/*.xccheckout
+/apple/Koto.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 # Hermes local runtime state
 hermes/.venv/
