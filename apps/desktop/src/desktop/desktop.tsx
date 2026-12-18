@@ -1,6 +1,14 @@
 import "../design/style.css";
 import "./desktop.css";
-import { Button, Icon, Popover, skillDisplayName, type ToastItem, ToastStack } from "@koto/design";
+import {
+  Button,
+  Icon,
+  Popover,
+  skillDisplayName,
+  type ToastInput,
+  ToastStack,
+  useToastQueue,
+} from "@koto/design";
 import type {
   HarnessConfigPatch,
   HarnessConfigRecord,
@@ -188,7 +196,13 @@ export default function Desktop({
   const live = runtime !== "mock";
   const [view, setView] = useState<View>();
   const [error, setError] = useState("");
-  const [infoNotice, setInfoNotice] = useState("");
+  const toastQueue = useToastQueue();
+  const pushToast = useCallback(
+    (input: HarnessToastMessage | ToastInput) => {
+      toastQueue.push(input);
+    },
+    [toastQueue.push],
+  );
   const [busy, setBusy] = useState(false);
   const [pendingStatusIds, setPendingStatusIds] = useState<ReadonlySet<string>>(() => new Set());
   const [mode, setMode] = useState(control ? "正在连接" : live ? "本机" : "模拟");
@@ -218,14 +232,13 @@ export default function Desktop({
         navigation.current = {};
       setBusy(true);
       setError("");
-      setInfoNotice("");
       try {
         for (const intent of actions) {
           const next = await bridge.local(
             intent.kind === "read" ? intent : { ...intent, ...(targetKey ? { targetKey } : {}) },
           );
           receive(next);
-          if (next.notice) setInfoNotice(next.notice);
+          if (next.notice) pushToast({ message: next.notice });
           if (next.error) {
             setError(next.error);
             return false;
@@ -244,7 +257,7 @@ export default function Desktop({
         setBusy(false);
       }
     },
-    [bridge, receive, targetKey],
+    [bridge, pushToast, receive, targetKey],
   );
 
   const saveDraftQuiet = useCallback(
@@ -313,14 +326,13 @@ export default function Desktop({
     async (sessionIdToMark: string, intent: Intent) => {
       setPendingStatusIds((prev) => new Set(prev).add(sessionIdToMark));
       setError("");
-      setInfoNotice("");
       try {
         const next = await bridge.local({
           ...intent,
           ...(targetKey ? { targetKey } : {}),
         });
         receive(next);
-        if (next.notice) setInfoNotice(next.notice);
+        if (next.notice) pushToast({ message: next.notice });
         if (next.error) {
           setError(next.error);
           return false;
@@ -337,7 +349,7 @@ export default function Desktop({
         });
       }
     },
-    [bridge, receive, targetKey],
+    [bridge, pushToast, receive, targetKey],
   );
 
   useEffect(() => {
@@ -359,40 +371,6 @@ export default function Desktop({
   }, [run, needsExample, targetKey]);
 
   const [toolConfigs, setToolConfigs] = useState<HarnessConfigRecord[] | undefined>();
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const toastSeqRef = useRef(1);
-  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-
-  const dismissToast = useCallback((id: string) => {
-    const timer = toastTimersRef.current.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      toastTimersRef.current.delete(id);
-    }
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const pushToast = useCallback((input: HarnessToastMessage) => {
-    const id = `toast-${toastSeqRef.current++}`;
-    const duration = input.tone === "danger" ? 4200 : 2600;
-    setToasts((prev) => [
-      ...prev.slice(-2),
-      { id, message: input.message, ...(input.tone ? { tone: input.tone } : {}) },
-    ]);
-    const timer = setTimeout(() => {
-      toastTimersRef.current.delete(id);
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, duration);
-    toastTimersRef.current.set(id, timer);
-  }, []);
-
-  useEffect(() => {
-    const timers = toastTimersRef.current;
-    return () => {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-    };
-  }, []);
 
   const loadToolConfigs = useCallback(async () => {
     if (!bridge.settings || !targetKey) return;
@@ -463,14 +441,6 @@ export default function Desktop({
 
   const notice = (
     <>
-      {infoNotice && (
-        <div role="status" className="warning">
-          {infoNotice}
-          <Button disabled={busy} onClick={() => setInfoNotice("")}>
-            知道了
-          </Button>
-        </div>
-      )}
       {error && (
         <div role="alert" className="warning">
           {error}
@@ -590,7 +560,13 @@ export default function Desktop({
           view.detail === "loading"
         }
       />
-      <ToastStack items={toasts} floating onDismiss={dismissToast} />
+      <ToastStack
+        items={toastQueue.items}
+        floating
+        onDismiss={toastQueue.dismiss}
+        onPause={toastQueue.pause}
+        onResume={toastQueue.resume}
+      />
     </>
   );
 }
@@ -604,6 +580,7 @@ export interface ConnectedDesktop {
   onOpenSearch?: (() => void) | undefined;
   onRefresh?: (() => void) | undefined;
   onModalChange?: ((open: boolean) => void) | undefined;
+  onToast?: ((toast: ToastInput) => void) | undefined;
   workbench?: {
     available: boolean;
     open: boolean;
@@ -1088,7 +1065,7 @@ function ConnectedWindow({
   toolConfigs: HarnessConfigRecord[] | undefined;
   loadToolConfigs: () => Promise<void>;
   saveToolConfig: (patch: HarnessConfigPatch) => Promise<boolean>;
-  pushToast: (toast: HarnessToastMessage) => void;
+  pushToast: (toast: HarnessToastMessage | ToastInput) => void;
   pendingStatusIds: ReadonlySet<string>;
   complete: DesktopBridge["complete"];
   path: string;
@@ -2627,6 +2604,7 @@ function ConnectedWindow({
           current,
           workspace,
           openLink,
+          onToast: pushToast,
           revision: view.revision,
           requestPending: busy,
           sessionId,

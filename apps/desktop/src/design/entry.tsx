@@ -1,5 +1,13 @@
 import "./style.css";
-import { Button, DesignProvider, Icon, Input } from "@koto/design";
+import {
+  Button,
+  DesignProvider,
+  Icon,
+  Input,
+  type ToastInput,
+  ToastStack,
+  useToastQueue,
+} from "@koto/design";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
@@ -9,6 +17,11 @@ import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
 import { DraftControls } from "./draft-controls.tsx";
+import {
+  buildAssistantRailItems,
+  buildCodingRailItems,
+  MessageScrollerRail,
+} from "./message-scroller-rail.tsx";
 import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
 import { buildCrossPreviewHref } from "./preview-links.ts";
@@ -558,16 +571,32 @@ export function Desktop({
   const [assistantHtml, setAssistantHtml] = useState<HtmlPreviewPayload | null>(null);
   const [lastCopy, setLastCopy] = useState<CopyRecord | null>(null);
   const [sendError, setSendError] = useState<string>("");
-  const [linkToast, setLinkToast] = useState<string>("");
+  const previewToasts = useToastQueue();
+  const notify = useCallback(
+    (input: string | ToastInput) => {
+      const payload: ToastInput = typeof input === "string" ? { message: input } : input;
+      if (connected?.onToast) {
+        connected.onToast(payload);
+        return;
+      }
+      previewToasts.push(payload);
+    },
+    [connected?.onToast, previewToasts.push],
+  );
 
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
   // The outgoing scroller unmounts after the new one is already attached.
   const bindScroll = useCallback((node: HTMLDivElement | null) => {
     if (!node) return;
     scrollRef.current = node;
+    setScrollNode(node);
     return () => {
-      if (scrollRef.current === node) scrollRef.current = null;
+      if (scrollRef.current === node) {
+        scrollRef.current = null;
+        setScrollNode((cur) => (cur === node ? null : cur));
+      }
     };
   }, []);
   const focusAfterSelection = useRef(false);
@@ -886,7 +915,6 @@ export function Desktop({
     scrollPositionsRef.current = {};
     setZoomPayload(null);
     setAssistantHtml(null);
-    setLinkToast("");
     setLastCopy(null);
     setScene(next);
     fail("正常");
@@ -1818,12 +1846,6 @@ export function Desktop({
   });
 
   useEffect(() => {
-    if (!linkToast) return;
-    const timer = setTimeout(() => setLinkToast(""), 2600);
-    return () => clearTimeout(timer);
-  }, [linkToast]);
-
-  useEffect(() => {
     const el = chatRef.current;
     if (!el) return;
     const sync = () => setChatWidth(Math.round(el.getBoundingClientRect().width));
@@ -1853,13 +1875,13 @@ export function Desktop({
             connected.workbench.openFile({ path: href });
             return;
           }
-          void connected.openLink(href).then(setLinkToast);
+          void connected.openLink(href).then(notify);
         },
         onOpenFile: ({ path, line }) => {
           if (connected.workbench?.available) {
             connected.workbench.openFile({ path, ...(line ? { line } : {}) });
           } else {
-            void connected.openLink(line ? `${path}:${line}` : path).then(setLinkToast);
+            void connected.openLink(line ? `${path}:${line}` : path).then(notify);
           }
         },
         onOpenHtml: connected.workbench?.available
@@ -1878,7 +1900,7 @@ export function Desktop({
         offline,
         onOpenFile: openFileRequest,
         onOpenHtml: openHtmlRequest,
-        onOpenLink: (url, title) => setLinkToast(`已模拟打开链接：${title}（${url}）`),
+        onOpenLink: (url, title) => notify(`已模拟打开链接：${title}（${url}）`),
         onQuoteReference: (refStr) => {
           change({ references: Array.from(new Set([...w.references, refStr])) });
           requestAnimationFrame(() => draftRef.current?.focus());
@@ -1938,6 +1960,50 @@ export function Desktop({
     isObstructed: Boolean(modal || zoomPayload || assistantHtml),
     hasNewMessageBanner: false,
   });
+
+  const railItems = useMemo(
+    () =>
+      current ? buildCodingRailItems(w.codingTurns) : buildAssistantRailItems(w.assistantMessages),
+    [current, w.codingTurns, w.assistantMessages],
+  );
+  const showMessageRail =
+    !starting && !connected?.loading && railItems.length >= 2 && chatWidth >= 380;
+  const railInset = showMessageRail && chatWidth < (prefs.wide ? 1200 : 780) + 76;
+  const reduceMotion =
+    motions[prefs.motion] === "always" || (motions[prefs.motion] === "user" && Boolean(reduced));
+
+  const handleJumpToRailItem = useCallback(
+    (_id: string, element: HTMLElement, isLast: boolean) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      const behavior: ScrollBehavior = reduceMotion ? "auto" : "smooth";
+      if (isLast) {
+        programmaticFollowUntilRef.current = Date.now() + (reduceMotion ? 80 : 700);
+        el.scrollTo({ top: el.scrollHeight, behavior });
+        caughtUpRef.current = true;
+        setScrollState({ distanceFromBottom: 0, caughtUp: true });
+        scrollPositionsRef.current[active] = {
+          scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
+          distanceFromBottom: 0,
+          caughtUp: true,
+        };
+        return;
+      }
+      lastUserScrollInputRef.current = Date.now();
+      programmaticFollowUntilRef.current = 0;
+      settleUntilRef.current = 0;
+      const viewportRect = el.getBoundingClientRect();
+      const targetRect = element.getBoundingClientRect();
+      const topClearance = 72;
+      const centeredTop =
+        el.scrollTop +
+        targetRect.top -
+        viewportRect.top -
+        Math.max(topClearance, (el.clientHeight - targetRect.height) / 3);
+      el.scrollTo({ top: Math.max(0, centeredTop), behavior });
+    },
+    [active, reduceMotion],
+  );
 
   return (
     <DesignProvider
@@ -2048,7 +2114,7 @@ export function Desktop({
               session={current}
               live={live}
               info={connected?.sessionInfo}
-              onNotify={(msg) => setLinkToast(msg)}
+              onNotify={notify}
             />
           )}
 
@@ -2082,14 +2148,11 @@ export function Desktop({
             </div>
           )}
 
-          {linkToast && (
-            <div className="inlineToast" role="status">
-              <Icon name="link" size="xs" />
-              <span>{linkToast}</span>
-            </div>
-          )}
-
-          <div className="transcriptViewport">
+          <div
+            className="transcriptViewport"
+            data-has-rail={showMessageRail ? "true" : undefined}
+            data-rail-inset={railInset ? "true" : undefined}
+          >
             <AnimatePresence initial={false} key={fade ? "fade" : active}>
               {!starting && (
                 <motion.div
@@ -2215,6 +2278,13 @@ export function Desktop({
                 </motion.div>
               )}
             </AnimatePresence>
+            {showMessageRail && (
+              <MessageScrollerRail
+                items={railItems}
+                scrollContainer={scrollNode}
+                onJumpToItem={handleJumpToRailItem}
+              />
+            )}
           </div>
 
           <ComposerPanel
@@ -2350,7 +2420,7 @@ export function Desktop({
                 panelWidth: panel,
                 overlay,
                 theme: resolvedTheme,
-                onNotify: setLinkToast,
+                onNotify: notify,
                 onQuoteToDraft: (refStr, snippet) => {
                   connected?.quoteReference?.(refStr, snippet);
                   requestAnimationFrame(focusComposer);
@@ -2383,7 +2453,7 @@ export function Desktop({
                     requestAnimationFrame(() => draftRef.current?.focus());
                   }}
                   onQuoteToDraft={quoteFromWorkbench}
-                  onNotify={setLinkToast}
+                  onNotify={notify}
                 />
               )}
         </aside>
@@ -2652,6 +2722,15 @@ export function Desktop({
               </button>
             ))}
         </Modal>
+      )}
+      {!connected?.onToast && (
+        <ToastStack
+          items={previewToasts.items}
+          floating
+          onDismiss={previewToasts.dismiss}
+          onPause={previewToasts.pause}
+          onResume={previewToasts.resume}
+        />
       )}
     </DesignProvider>
   );

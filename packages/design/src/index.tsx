@@ -83,10 +83,12 @@ export {
   type HoverTipProps,
   StatusBanner,
   type StatusBannerProps,
+  type ToastInput,
   type ToastItem,
   ToastStack,
   TooltipGroup,
   type TooltipTimingEvent,
+  useToastQueue,
 } from "./feedback.tsx";
 export { FileIcon } from "./file-icon.tsx";
 export {

@@ -326,6 +326,48 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
     expect(view.host.querySelector('[role="status"]')).toBeNull();
   });
 
+  it("ToastStack collapses multiple toasts with downward back layers and expands on hover", () => {
+    vi.useFakeTimers();
+    const onDismiss = vi.fn();
+    const onPause = vi.fn();
+    const onResume = vi.fn();
+    const view = mount(
+      createElement(ToastStack, {
+        items: [
+          { id: "t1", message: "第一条通知" },
+          { id: "t2", message: "第二条通知" },
+          { id: "t3", message: "第三条通知" },
+        ],
+        onDismiss,
+        onPause,
+        onResume,
+      }),
+    );
+    cleanups.push(view.unmount);
+
+    const stack = view.host.querySelector<HTMLElement>('[aria-label="通知提示"]');
+    expect(stack?.dataset.toastCount).toBe("3");
+    expect(stack?.dataset.expanded).toBe("false");
+    expect(view.host.querySelectorAll('[role="status"]').length).toBe(1);
+    expect(view.host.querySelector('[role="status"]')?.textContent).toContain("第三条通知");
+
+    act(() => {
+      stack?.dispatchEvent(
+        new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
+      );
+    });
+    expect(stack?.dataset.expanded).toBe("true");
+    expect(onPause).toHaveBeenCalledTimes(1);
+    expect(view.host.querySelectorAll('[role="status"]').length).toBe(3);
+
+    act(() => {
+      stack?.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse" }));
+      vi.advanceTimersByTime(200);
+    });
+    expect(stack?.dataset.expanded).toBe("false");
+    expect(onResume).toHaveBeenCalled();
+  });
+
   it("StatusBanner renders persistent offline status with action button", () => {
     const onAction = vi.fn();
     const view = mount(

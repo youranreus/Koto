@@ -410,7 +410,7 @@ export function AssistantTranscriptView({
 
         if (msg.role === "user") {
           return (
-            <div key={msg.id} className="assistantRowGroup">
+            <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
               {showSep && (
                 <div className="timeSeparator">
                   <span>{formatDayDivider(msg.timestampMs, nowMs)}</span>
@@ -439,7 +439,7 @@ export function AssistantTranscriptView({
         }`;
 
         return (
-          <div key={msg.id} className="assistantRowGroup">
+          <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
             {showSep && (
               <div className="timeSeparator">
                 <span>{formatDayDivider(msg.timestampMs, nowMs)}</span>
@@ -1241,6 +1241,7 @@ export function CodingTurnView({
     <section
       className="codingTurn"
       data-coding-turn={turn.id}
+      data-rail-item={turn.id}
       data-generating={turn.isGenerating ? "true" : "false"}
     >
       <UserMessageBubble

@@ -1,3 +1,4 @@
+import { AnimatePresence, motion, type PanInfo, useReducedMotion } from "motion/react";
 import {
   createContext,
   type ReactNode,
@@ -441,71 +442,395 @@ export interface ToastItem {
   id: string;
   message: string;
   detail?: string | undefined;
-  tone?: "default" | "danger" | undefined;
+  tone?: "default" | "danger" | "info" | undefined;
   undoLabel?: string | undefined;
   onUndo?: (() => void) | undefined;
+}
+
+export interface ToastInput {
+  message: string;
+  detail?: string | undefined;
+  tone?: "default" | "danger" | "info" | undefined;
+  undoLabel?: string | undefined;
+  onUndo?: (() => void) | undefined;
+  durationMs?: number | undefined;
+}
+
+interface ToastTimerEntry {
+  timer?: ReturnType<typeof setTimeout> | undefined;
+  remainingMs: number;
+  startedAt: number;
+}
+
+export function useToastQueue(options?: { maxItems?: number | undefined }) {
+  const maxItems = options?.maxItems ?? 5;
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const seqRef = useRef(1);
+  const pausedRef = useRef(false);
+  const timersRef = useRef<Map<string, ToastTimerEntry>>(new Map());
+
+  const dismiss = useCallback((id: string) => {
+    const entry = timersRef.current.get(id);
+    if (entry?.timer !== undefined) clearTimeout(entry.timer);
+    timersRef.current.delete(id);
+    setItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const scheduleTimer = useCallback((id: string, durationMs: number) => {
+    const entry: ToastTimerEntry = {
+      remainingMs: durationMs,
+      startedAt: Date.now(),
+    };
+    if (!pausedRef.current) {
+      entry.timer = setTimeout(() => {
+        timersRef.current.delete(id);
+        setItems((prev) => prev.filter((item) => item.id !== id));
+      }, durationMs);
+    }
+    timersRef.current.set(id, entry);
+  }, []);
+
+  const push = useCallback(
+    (input: ToastInput) => {
+      const message = input.message.trim();
+      if (!message) return "";
+      const id = `toast-${seqRef.current++}`;
+      const durationMs =
+        input.durationMs ?? (input.tone === "danger" ? 4200 : input.onUndo ? 4500 : 2800);
+      setItems((prev) => {
+        const next: ToastItem = {
+          id,
+          message,
+          ...(input.detail ? { detail: input.detail } : {}),
+          ...(input.tone ? { tone: input.tone } : {}),
+          ...(input.undoLabel ? { undoLabel: input.undoLabel } : {}),
+          ...(input.onUndo ? { onUndo: input.onUndo } : {}),
+        };
+        const kept = prev.slice(-(Math.max(1, maxItems) - 1));
+        const dropped = prev.slice(0, Math.max(0, prev.length - kept.length));
+        for (const item of dropped) {
+          const old = timersRef.current.get(item.id);
+          if (old?.timer !== undefined) clearTimeout(old.timer);
+          timersRef.current.delete(item.id);
+        }
+        return [...kept, next];
+      });
+      scheduleTimer(id, durationMs);
+      return id;
+    },
+    [maxItems, scheduleTimer],
+  );
+
+  const pause = useCallback(() => {
+    if (pausedRef.current) return;
+    pausedRef.current = true;
+    const now = Date.now();
+    for (const entry of timersRef.current.values()) {
+      if (entry.timer !== undefined) {
+        clearTimeout(entry.timer);
+        entry.timer = undefined;
+      }
+      entry.remainingMs = Math.max(500, entry.remainingMs - (now - entry.startedAt));
+    }
+  }, []);
+
+  const resume = useCallback(() => {
+    if (!pausedRef.current) return;
+    pausedRef.current = false;
+    const now = Date.now();
+    for (const [id, entry] of timersRef.current.entries()) {
+      entry.startedAt = now;
+      entry.timer = setTimeout(() => {
+        timersRef.current.delete(id);
+        setItems((prev) => prev.filter((item) => item.id !== id));
+      }, entry.remainingMs);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const entry of timers.values()) {
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  return { items, push, dismiss, pause, resume };
+}
+
+const TOAST_EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const TOAST_ENTER = { duration: 0.24, ease: TOAST_EASE_OUT } as const;
+const TOAST_EXIT = { duration: 0.16, ease: TOAST_EASE_OUT } as const;
+const TOAST_FADE = { duration: 0.08 } as const;
+const TOAST_BACK_LAYERS = 2;
+const TOAST_TUCK_PX = 7;
+const TOAST_SHRINK = 0.05;
+const TOAST_RISE_PX = 14;
+const TOAST_SWIPE_DISTANCE = 44;
+const TOAST_SWIPE_SPEED = 360;
+const TOAST_COLLAPSE_DELAY_MS = 160;
+
+function ToastSurfaceBody({
+  item,
+  onDismiss,
+}: {
+  item: ToastItem;
+  onDismiss: (id: string) => void;
+}) {
+  const isCard = Boolean(item.detail);
+  const tone = item.tone ?? "default";
+  const iconName: IconName =
+    tone === "danger" ? "circle-alert" : tone === "info" ? "info" : "circle-check";
+
+  return (
+    <div
+      role={tone === "danger" ? "alert" : "status"}
+      className={styles.toast}
+      data-tone={tone}
+      data-shape={isCard ? "card" : "pill"}
+    >
+      <div className={styles.toastLead}>
+        <span className={styles.toastIcon} aria-hidden="true">
+          <Icon name={iconName} size="sm" />
+        </span>
+        <div className={styles.toastText}>
+          <span className={styles.toastMessage}>{item.message}</span>
+          {item.detail && <span className={styles.toastDetail}>{item.detail}</span>}
+        </div>
+      </div>
+      <div className={styles.toastActions}>
+        {item.onUndo && (
+          <button
+            type="button"
+            className={styles.toastUndo}
+            onClick={() => {
+              item.onUndo?.();
+              onDismiss(item.id);
+            }}
+          >
+            {item.undoLabel ?? "撤销"}
+          </button>
+        )}
+        <button
+          type="button"
+          className={styles.toastDismiss}
+          aria-label="关闭提示"
+          onClick={() => onDismiss(item.id)}
+        >
+          <Icon name="x" size="xs" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ToastRow({
+  item,
+  depth,
+  fresh,
+  backLayers,
+  ids,
+  reduce,
+  onDismiss,
+}: {
+  item: ToastItem;
+  depth: number;
+  fresh: boolean;
+  backLayers: number;
+  ids: Set<string>;
+  reduce: boolean;
+  onDismiss: (id: string) => void;
+}) {
+  const [flung, setFlung] = useState<{ x: number; y: number } | null>(null);
+  const isCard = Boolean(item.detail);
+  const tucked = { opacity: 0, y: TOAST_TUCK_PX, scale: 1 - TOAST_SHRINK };
+
+  const initial = reduce
+    ? { opacity: 0 }
+    : fresh && depth === 0
+      ? { opacity: 0, y: -TOAST_RISE_PX, scale: 0.96 }
+      : depth === 0
+        ? tucked
+        : { opacity: 0, y: -TOAST_RISE_PX * 1.2, scale: 1 - TOAST_SHRINK };
+
+  const exit = (() => {
+    if (reduce) return { opacity: 0, transition: TOAST_FADE };
+    if (flung) return { opacity: 0, ...flung, transition: TOAST_EXIT };
+    if (ids.has(item.id)) {
+      return depth === 0
+        ? { ...tucked, transition: TOAST_EXIT }
+        : { opacity: 0, y: -TOAST_RISE_PX, scale: 1 - TOAST_SHRINK, transition: TOAST_EXIT };
+    }
+    return { opacity: 0, y: -TOAST_RISE_PX, scale: 0.96, transition: TOAST_EXIT };
+  })();
+
+  const onDragEnd = (_: unknown, info: PanInfo) => {
+    const { x, y } = info.offset;
+    const alongX = Math.abs(x) >= Math.abs(y);
+    const distance = alongX ? Math.abs(x) : Math.abs(y);
+    const speed = Math.abs(alongX ? info.velocity.x : info.velocity.y);
+    const validDirection = alongX || y < 0;
+    if (!validDirection || (distance < TOAST_SWIPE_DISTANCE && speed < TOAST_SWIPE_SPEED)) return;
+    setFlung(alongX ? { x: (x < 0 ? -1 : 1) * 120, y: 0 } : { x: 0, y: -48 });
+    onDismiss(item.id);
+  };
+
+  return (
+    <motion.li
+      layout={reduce ? false : "position"}
+      initial={initial}
+      animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+      exit={exit}
+      transition={reduce ? TOAST_FADE : TOAST_ENTER}
+      drag={!reduce}
+      dragDirectionLock={!reduce}
+      dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
+      dragElastic={{ left: 0.35, right: 0.35, top: 0.35, bottom: 0.04 }}
+      onDragEnd={onDragEnd}
+      style={{ transformOrigin: "top center" }}
+      className={styles.toastRow}
+    >
+      <AnimatePresence initial={false}>
+        {Array.from({ length: backLayers }, (_, index) => {
+          const level = backLayers - index;
+          return (
+            <motion.div
+              key={level}
+              aria-hidden="true"
+              initial={{ opacity: 0, y: 0, scale: 1 }}
+              animate={{
+                opacity: level === 1 ? 0.92 : 0.55,
+                y: TOAST_TUCK_PX * level,
+                scale: 1 - TOAST_SHRINK * level,
+              }}
+              exit={{ opacity: 0, y: 0, scale: 1, transition: TOAST_EXIT }}
+              transition={reduce ? { duration: 0 } : TOAST_ENTER}
+              style={{ transformOrigin: "bottom center" }}
+              className={styles.toastBackLayer}
+              data-shape={isCard ? "card" : "pill"}
+            />
+          );
+        })}
+      </AnimatePresence>
+      <div className={styles.toastFrontWrap}>
+        <ToastSurfaceBody item={item} onDismiss={onDismiss} />
+      </div>
+    </motion.li>
+  );
 }
 
 export function ToastStack({
   items,
   floating = false,
+  maxVisible = 3,
   className = "",
   onDismiss,
+  onPause,
+  onResume,
 }: {
   items: readonly ToastItem[];
   floating?: boolean | undefined;
+  maxVisible?: number | undefined;
   className?: string | undefined;
   onDismiss: (id: string) => void;
+  onPause?: (() => void) | undefined;
+  onResume?: (() => void) | undefined;
 }) {
-  if (items.length === 0) return null;
-  return (
-    <div
+  const prefersReduced = useReducedMotion() ?? false;
+  const reduce = prefersReduced || isReducedMotionActive();
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const knownRef = useRef<Set<string>>(new Set());
+
+  const visible = items.slice(-Math.max(1, maxVisible));
+  const reading = (hovered || focused) && visible.length > 0;
+  const newest = visible[visible.length - 1];
+  const shown = reading ? [...visible].reverse() : newest ? [newest] : [];
+  const backLayers = reading ? 0 : Math.min(Math.max(0, visible.length - 1), TOAST_BACK_LAYERS);
+  const ids = new Set(visible.map((t) => t.id));
+
+  useEffect(() => {
+    knownRef.current = new Set(visible.map((t) => t.id));
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible.length === 0) {
+      setHovered(false);
+      setFocused(false);
+    }
+  }, [visible.length]);
+
+  useEffect(() => {
+    if (reading) onPause?.();
+    else onResume?.();
+  }, [reading, onPause, onResume]);
+
+  useEffect(
+    () => () => {
+      if (collapseTimerRef.current !== undefined) clearTimeout(collapseTimerRef.current);
+    },
+    [],
+  );
+
+  if (visible.length === 0) return null;
+
+  const content = (
+    <section
       className={`${styles.toastStack} ${className}`}
       data-floating={floating ? "true" : undefined}
+      data-expanded={reading ? "true" : "false"}
+      data-toast-count={visible.length}
+      aria-label="通知提示"
       aria-live="polite"
+      onPointerOver={(event) => {
+        if (event.pointerType === "touch") return;
+        if (collapseTimerRef.current !== undefined) {
+          clearTimeout(collapseTimerRef.current);
+          collapseTimerRef.current = undefined;
+        }
+        setHovered(true);
+      }}
+      onPointerOut={(event) => {
+        if (event.pointerType === "touch") return;
+        if (collapseTimerRef.current !== undefined) clearTimeout(collapseTimerRef.current);
+        collapseTimerRef.current = setTimeout(() => {
+          collapseTimerRef.current = undefined;
+          setHovered(false);
+        }, TOAST_COLLAPSE_DELAY_MS);
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused(false);
+        }
+      }}
     >
-      {items.map((item) => (
-        <div
-          key={item.id}
-          role={item.tone === "danger" ? "alert" : "status"}
-          className={styles.toast}
-          data-tone={item.tone ?? "default"}
-        >
-          <div className={styles.toastLead}>
-            <span className={styles.toastIcon} aria-hidden="true">
-              <Icon name={item.tone === "danger" ? "circle-alert" : "circle-check"} size="sm" />
-            </span>
-            <div className={styles.toastText}>
-              <span>{item.message}</span>
-              {item.detail && <span className={styles.toastDetail}>{item.detail}</span>}
-            </div>
-          </div>
-          <div className={styles.toastActions}>
-            {item.onUndo && (
-              <button
-                type="button"
-                className={styles.toastUndo}
-                onClick={() => {
-                  item.onUndo?.();
-                  onDismiss(item.id);
-                }}
-              >
-                {item.undoLabel ?? "撤销"}
-              </button>
-            )}
-            <button
-              type="button"
-              className={styles.toastDismiss}
-              aria-label="关闭提示"
-              onClick={() => onDismiss(item.id)}
-            >
-              <Icon name="x" size="xs" />
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
+      <ol className={styles.toastList}>
+        <AnimatePresence initial={false} mode="popLayout">
+          {shown.map((item, depth) => (
+            <ToastRow
+              key={item.id}
+              item={item}
+              depth={depth}
+              fresh={!knownRef.current.has(item.id)}
+              backLayers={depth === 0 ? backLayers : 0}
+              ids={ids}
+              reduce={reduce}
+              onDismiss={onDismiss}
+            />
+          ))}
+        </AnimatePresence>
+      </ol>
+    </section>
   );
+
+  if (floating && typeof document !== "undefined") {
+    return createPortal(content, document.body);
+  }
+  return content;
 }
 
 export interface StatusBannerProps {

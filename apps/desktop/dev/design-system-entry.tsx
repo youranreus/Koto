@@ -8,11 +8,12 @@ import {
   SegmentedControl,
   Select,
   Switch,
-  type ToastItem,
   ToastStack,
+  useToastQueue,
 } from "@koto/design";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { buildCrossPreviewHref } from "../src/design/preview-links.ts";
 import { ControlsSection } from "./design-system/controls-section.tsx";
 import styles from "./design-system/design-system.module.css";
 import { FoundationsSection } from "./design-system/foundations-section.tsx";
@@ -20,7 +21,6 @@ import { MotionFeedbackSection } from "./design-system/motion-feedback-section.t
 import { OverlaysSection } from "./design-system/overlays-section.tsx";
 import { ToolApprovalPrototypeSection } from "./design-system/tool-approval-prototype.tsx";
 import type { ShowcaseToastAction } from "./design-system/types.ts";
-import { buildCrossPreviewHref } from "../src/design/preview-links.ts";
 
 function readQueryTheme(): "light" | "dark" {
   try {
@@ -67,11 +67,10 @@ function DesignSystemApp() {
   );
   const [reducedMotion, setReducedMotion] = useState<ReducedMotionPreference>("user");
   const [scrollbarMode, setScrollbarMode] = useState<ScrollbarMode>("system");
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastQueue = useToastQueue();
   const [viewport, setViewport] = useState(() =>
     typeof window !== "undefined" ? `${window.innerWidth}×${window.innerHeight}` : "1280×800",
   );
-  const toastSeq = useRef(1);
 
   useEffect(() => {
     const onResize = () => setViewport(`${window.innerWidth}×${window.innerHeight}`);
@@ -79,23 +78,17 @@ function DesignSystemApp() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const pushToast = useCallback((input: ShowcaseToastAction) => {
-    const id = `toast-${toastSeq.current++}`;
-    setToasts((prev) => [
-      {
-        id,
+  const pushToast = useCallback(
+    (input: ShowcaseToastAction) => {
+      toastQueue.push({
         message: input.message,
         detail: input.detail,
         undoLabel: input.onUndo ? "撤销" : undefined,
         onUndo: input.onUndo,
-      },
-      ...prev.slice(0, 3),
-    ]);
-  }, []);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+      });
+    },
+    [toastQueue.push],
+  );
 
   const resetDefaults = () => {
     setTheme("light");
@@ -329,7 +322,13 @@ function DesignSystemApp() {
           <ToolApprovalPrototypeSection onToast={pushToast} />
         </div>
 
-        <ToastStack items={toasts} floating onDismiss={dismissToast} />
+        <ToastStack
+          items={toastQueue.items}
+          floating
+          onDismiss={toastQueue.dismiss}
+          onPause={toastQueue.pause}
+          onResume={toastQueue.resume}
+        />
       </div>
     </DesignProvider>
   );
