@@ -441,3 +441,400 @@
   color: var(--koto-text-tertiary);
   font-size: 13px;
 }
+
+/* M4: Workspace target, Worktree management, permissions, paste errors, search & handoff */
+.permissionPicker,
+.workspaceTargetTrigger {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.permissionPicker:hover,
+.workspaceTargetTrigger:hover {
+  color: var(--koto-accent-text);
+}
+
+.composerRealPath {
+  max-width: 240px;
+}
+
+.composerRealPath span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--koto-font-mono);
+  font-size: 11px;
+}
+
+.composerPasteError {
+  margin: 0 2px 6px;
+  padding: 6px 10px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-status-danger-tint);
+  color: var(--koto-status-danger-text);
+  font-size: 12px;
+}
+
+.workspacePopover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 4px 2px;
+}
+
+.workspacePopoverSection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.workspacePopoverTitle {
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--koto-text-tertiary);
+}
+
+.workspaceWorktreeRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.workspaceOptionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  color: var(--koto-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspaceOptionRow:hover,
+.workspaceOptionRow.selected {
+  background: var(--koto-fill-hover);
+}
+
+.workspaceOptionText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.workspaceOptionText strong {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspaceOptionText small {
+  font-family: var(--koto-font-mono);
+  font-size: 11px;
+  color: var(--koto-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspaceRemoveBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.workspaceRemoveBtn:hover {
+  background: var(--koto-status-danger-tint);
+  color: var(--koto-status-danger-text);
+}
+
+.workspaceNonGitNote {
+  margin: 2px 8px 0;
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+}
+
+.workspaceNewForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  margin-top: 2px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-pane-background);
+  border: 1px solid var(--koto-border-tertiary);
+}
+
+.workspaceModeToggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-fill-quaternary);
+}
+
+.workspaceModeToggle button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--koto-radius-md);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workspaceModeToggle button.active {
+  background: var(--koto-surface-elevated);
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.workspaceField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--koto-text-secondary);
+}
+
+.workspaceField select {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-canvas-background);
+  color: var(--koto-text-primary);
+  font: inherit;
+}
+
+.workspacePathMono {
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.searchOfflineTag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-status-attention-tint);
+  color: var(--koto-status-attention-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.searchPathLine {
+  display: block;
+  font-family: var(--koto-font-mono);
+  font-size: 11px;
+  color: var(--koto-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.handoffLineageCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--koto-radius-lg);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-pane-background);
+  font-size: 13px;
+}
+
+.handoffLineageRow,
+.handoffDownstreamRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.handoffDownstreamRow {
+  justify-content: flex-start;
+}
+
+.handoffBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--koto-status-handoff);
+  font-weight: 500;
+}
+
+.handoffLineageActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.handoffDownstreamLabel {
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+}
+
+.handoffBriefBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--koto-border-tertiary);
+}
+
+.handoffBriefMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--koto-text-secondary);
+}
+
+.handoffBriefNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--koto-text-primary);
+}
+
+.handoffBriefPrompt {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-canvas-background);
+  border: 1px solid var(--koto-border-tertiary);
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.handoffDialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.handoffModeTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-fill-quaternary);
+}
+
+.handoffModeTab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--koto-radius-base);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.handoffModeTab.active {
+  background: var(--koto-surface-elevated);
+  color: var(--koto-text-primary);
+  font-weight: 600;
+}
+
+.handoffFormGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.handoffPreviewBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-pane-background);
+  border: 1px solid var(--koto-border-tertiary);
+}
+
+.handoffPreviewHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.handoffPreviewHead strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.sessionInfoWorktreeBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-pane-background);
+  border: 1px solid var(--koto-border-tertiary);
+  font-size: 12px;
+}
+
+.changeFileItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.changeFileItem .changeFileRow {
+  flex: 1;
+  min-width: 0;
+}
+
+.changeFileQuoteBtn {
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.changeFileItem:hover .changeFileQuoteBtn,
+.changeFileQuoteBtn:focus-visible {
+  opacity: 1;
+}

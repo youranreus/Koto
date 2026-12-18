@@ -143,7 +143,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   const input = page.getByRole("textbox", { name: "消息" });
   await expect(page.locator("nav .mind")).toContainText("助理");
   await expect(page.locator("nav footer")).toContainText("本机");
-  await expect(page.locator(".navTools [aria-label=搜索会话]")).toBeDisabled();
+  await expect(page.locator(".navTools [aria-label=搜索会话]")).toBeEnabled();
   await expect(page.locator(".chatBar .actions")).toHaveCount(0);
   await expect(page.locator(".composerPlusBtn")).toBeEnabled();
   await expect(page.locator(".composerExpandedStack")).toBeVisible();
@@ -166,15 +166,18 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await page.getByRole("menuitem", { name: "本机" }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/test/example");
   expect(calls.some((i) => i.kind === "send")).toBe(false);
-  await expect(page.locator(".composer").getByText("完全访问")).toHaveCount(0);
+  await expect(page.locator("[data-permission-picker='true']")).toContainText("完全访问");
   await page.getByLabel("选择项目").click();
   await page.getByRole("menuitem", { name: "使用现有项目…" }).hover();
   await expect(page.getByRole("menuitem", { name: "添加现有文件夹" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await page.locator(".branchPicker").click();
-  await page.getByRole("menuitem", { name: "feature" }).click();
-  await expect(page.locator(".branchPicker")).toHaveText("feature");
+  await page.locator("[data-workspace-target-trigger='true']").click();
+  await page.locator("[data-workspace-option='new']").click();
+  await page.getByRole("button", { name: "检出已有分支", exact: true }).click();
+  await page.getByLabel("目标分支").selectOption("feature");
+  await page.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(page.locator("[data-workspace-target-trigger='true']")).toContainText("feature");
   expect(calls.some((i) => i.kind === "checkoutBranch")).toBe(false);
   await page.getByLabel("设置", { exact: true }).click();
   await expect(page.getByLabel("新会话默认权限")).toContainText("完全访问");
@@ -202,7 +205,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await page.getByRole("button", { name: "重新加载" }).click();
   await expect(page.locator(".richMarkdown strong")).toContainText("收到");
   await expect(page.locator(".richMarkdown")).toContainText("let a = 1");
-  expect(calls.find((i) => i.kind === "draft")).toMatchObject({
+  expect(calls.filter((i) => i.kind === "draft").at(-1)).toMatchObject({
     runtimeMode: "full-access",
     thinkingLevel: "high",
     createWorktree: { branch: "feature", createBranch: false },
@@ -211,7 +214,10 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   expect(await page.locator(".composerFooter").evaluate((el) => el.clientHeight)).toBe(
     footerHeight,
   );
-  await expect(page.locator(".composerFooter")).not.toContainText("/test/example");
+  await expect(page.locator(".composerFooter [data-workspace-path]")).toHaveAttribute(
+    "data-workspace-path",
+    "/test/example",
+  );
   await page.locator(".branchPicker").click();
   await page.getByRole("menuitem", { name: "feature" }).click();
   await expect
@@ -527,7 +533,8 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await input.press("ArrowRight");
   await expect(skill).toHaveAttribute("data-selected", "false");
   await expect(page.getByRole("button", { name: "停止生成" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "立即补充", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "加入队列", exact: true })).toBeEnabled();
   await input.press("Enter");
   await expect
     .poll(() => calls.at(-1))
@@ -2759,4 +2766,601 @@ test("工具栏实时预览在步骤间隙不反复折叠、新消息渐显、�
     )
     .toBeLessThanOrEqual(4);
   await expect(page.locator(".scrollToBottomBtn")).toHaveCount(0);
+});
+
+test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段粘贴文本、消息/代码引用与生成中追加/排队/编辑/撤回草稿", async ({
+  page,
+}) => {
+  const calls: Intent[] = [];
+  await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
+  await page.addInitScript(() => {
+    let publish: ((next: View) => void) | undefined;
+    let view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "local",
+      projects: [{ id: "p1", name: "Koto", path: "/repo/koto" }],
+      projectId: "p1",
+      sessionId: "s1",
+      session: { title: "输入框验收", cwd: "/repo/koto", branch: "main" },
+      composerTarget: { projectId: "p1", sessionId: "s1" },
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          models: [{ id: "m1", name: "Codex 模型" }],
+        },
+      ],
+      strategy: {
+        harnessId: "codex",
+        model: "m1",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+      },
+      turnActive: true,
+      queuedTurns: [
+        {
+          turnId: "q1",
+          prompt: "待发消息一",
+          createdAt: "2026-12-18T05:00:00.000Z",
+        },
+        {
+          turnId: "q2",
+          prompt: "待发消息二",
+          createdAt: "2026-12-18T05:00:01.000Z",
+        },
+      ],
+      rows: [
+        { id: "u1", seq: 1, kind: "user", text: "请检查路由实现" },
+        {
+          id: "a1",
+          seq: 2,
+          kind: "assistant",
+          text: "这是路由代码：\n\n```ts\nexport const route = '/api';\n```",
+          changes: ["src/router.ts"],
+        },
+      ],
+      detail: "ready",
+      pending: false,
+    };
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen(fn: (v: View) => void) {
+          publish = fn;
+          return () => {};
+        },
+        async complete(query: { kind: string; query: string }) {
+          if (query.kind === "file") {
+            return [
+              { kind: "directory", label: "src/", token: "[src/](src/)", detail: "src/" },
+              {
+                kind: "file",
+                label: "router.ts",
+                token: "[router.ts](src/router.ts)",
+                detail: "src",
+              },
+            ];
+          }
+          if (query.kind === "skill") {
+            return [{ kind: "skill", label: "Code Review", token: "$review", detail: "审查改动" }];
+          }
+          return [{ kind: "command", label: "/compact", token: "/compact", detail: "压缩上下文" }];
+        },
+        async local(intent: Intent) {
+          await (
+            window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
+          ).recordIntent(intent);
+          if (intent.kind === "editQueued") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              queuedTurns: (view.queuedTurns ?? []).map((item) =>
+                item.turnId === intent.turnId ? { ...item, prompt: intent.prompt } : item,
+              ),
+            };
+          } else if (intent.kind === "cancelQueued") {
+            const removed = (view.queuedTurns ?? []).find((item) => item.turnId === intent.turnId);
+            view = {
+              ...view,
+              revision: ++view.revision,
+              queuedTurns: (view.queuedTurns ?? []).filter((item) => item.turnId !== intent.turnId),
+              ...(intent.returnToDraft && removed
+                ? {
+                    composer: {
+                      projectId: "p1",
+                      sessionId: "s1",
+                      prompt: removed.prompt,
+                    },
+                  }
+                : {}),
+            };
+          } else if (intent.kind === "quoteMessage") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              composer: {
+                projectId: "p1",
+                sessionId: "s1",
+                prompt: view.composer?.prompt ?? "",
+                references: [
+                  ...(view.composer?.references ?? []),
+                  { sessionId: "s1", seq: intent.seq, text: "请检查路由实现" },
+                ],
+              },
+            };
+          } else if (intent.kind === "removeReference") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              composer: {
+                projectId: "p1",
+                sessionId: "s1",
+                prompt: view.composer?.prompt ?? "",
+                references: (view.composer?.references ?? []).filter((r) => r.seq !== intent.seq),
+              },
+            };
+          } else if (intent.kind === "prompt" && intent.deliveryMode === "queue") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              queuedTurns: [
+                ...(view.queuedTurns ?? []),
+                {
+                  turnId: `q-${Date.now()}`,
+                  prompt: intent.prompt,
+                  createdAt: new Date().toISOString(),
+                },
+              ],
+            };
+          }
+          publish?.(view);
+          return view;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  const input = page.getByRole("textbox", { name: "消息" });
+
+  // 1. @ directory completion, $ skill completion, / command completion
+  await input.click();
+  await page.keyboard.insertText("@");
+  await page.getByRole("option", { name: /src\// }).click();
+  await expect(input.locator('[data-chip="src/"]')).toHaveAttribute(
+    "data-mention-kind",
+    "directory",
+  );
+  await page.keyboard.insertText(" $rev");
+  await page.getByRole("option", { name: /Code Review/ }).click();
+  await expect(input.locator('[data-chip="Code Review"]')).toHaveAttribute(
+    "data-mention-kind",
+    "skill",
+  );
+
+  // 2. Large pasted text (> 32 KiB) turns into pastedTexts chip
+  const bigText = "line-content-".repeat(3000);
+  await input.evaluate((node, text) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", text);
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: dt, cancelable: true, bubbles: true }),
+    );
+  }, bigText);
+  await expect(page.getByRole("button", { name: "移除粘贴的文本-1.txt" })).toBeVisible();
+  await page.getByRole("button", { name: "移除粘贴的文本-1.txt" }).click();
+  await expect(page.getByRole("button", { name: "移除粘贴的文本-1.txt" })).toHaveCount(0);
+
+  // 3. Quote code block & quote user message
+  await page.locator(".codeBlock").first().getByRole("button", { name: /引用/ }).click();
+  await expect(input).toContainText("export const route");
+  await page.locator(".userBubble").first().hover();
+  await page.getByRole("button", { name: "引用此消息" }).click();
+  await expect(page.locator("[data-composer-message-refs='true']")).toContainText("请检查路由实现");
+  await page.locator("[data-composer-message-refs='true'] button").click();
+  await expect(page.locator("[data-composer-message-refs='true']")).toHaveCount(0);
+
+  // 4. Mid-turn steer vs explicit queue
+  await input.fill("立即补充方向");
+  await page
+    .locator(".composerActionBtns")
+    .getByRole("button", { name: "立即补充", exact: true })
+    .click();
+  await expect
+    .poll(() => calls.find((i) => i.kind === "prompt" && i.deliveryMode === "steer"))
+    .toMatchObject({
+      kind: "prompt",
+      sessionId: "s1",
+      prompt: "立即补充方向",
+      deliveryMode: "steer",
+    });
+
+  await input.fill("明确排队消息");
+  await page.getByRole("button", { name: "加入队列", exact: true }).click();
+  await expect
+    .poll(() => calls.find((i) => i.kind === "prompt" && i.deliveryMode === "queue"))
+    .toMatchObject({
+      kind: "prompt",
+      sessionId: "s1",
+      prompt: "明确排队消息",
+      deliveryMode: "queue",
+    });
+
+  // 5. Queue tray: edit queued item & pull queued item back to draft
+  const queueTray = page.locator("[data-queue-tray='true']");
+  await expect(queueTray).toContainText("待发消息一");
+  await queueTray.getByRole("button", { name: "编辑第 1 条排队消息" }).click();
+  await queueTray.getByRole("textbox", { name: "编辑排队消息" }).fill("已修改排队消息一");
+  await queueTray.getByRole("button", { name: "保存", exact: true }).click();
+  await expect
+    .poll(() => calls.find((i) => i.kind === "editQueued"))
+    .toMatchObject({ kind: "editQueued", turnId: "q1", prompt: "已修改排队消息一" });
+  await expect(queueTray).toContainText("已修改排队消息一");
+
+  await queueTray.getByRole("button", { name: "撤回第 2 条排队消息到草稿" }).click();
+  await expect
+    .poll(() => calls.find((i) => i.kind === "cancelQueued" && i.returnToDraft === true))
+    .toMatchObject({ kind: "cancelQueued", turnId: "q2", returnToDraft: true });
+  await expect(input).toHaveText("待发消息二");
+});
+
+test("M4：⌘K 会话搜索支持多字段过滤、分组、离线标记、空态、键盘导航与 ⌘1-9 直达", async ({
+  page,
+}) => {
+  const calls: Intent[] = [];
+  await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
+  await page.addInitScript(() => {
+    const view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "m-local",
+      projects: [{ id: "p1", name: "Koto", path: "/Users/dev/koto" }],
+      projectId: "p1",
+      composerTarget: { projectId: "p1" },
+      directory: {
+        locations: [
+          {
+            machineId: "m-local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p1", name: "Koto", path: "/Users/dev/koto" }],
+          },
+          {
+            machineId: "m-studio",
+            machine: "工作室 Mac",
+            online: false,
+            projects: [{ id: "p2", name: "Tide", path: "/srv/studio/tide" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m-local",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/Users/dev/koto",
+            path: "/Users/dev/koto",
+            sessionId: "s-attn",
+            title: "审批发布脚本",
+            branch: "feat/release",
+            tool: "Codex",
+            running: true,
+            settled: false,
+            attention: true,
+            updatedAt: "2026-12-18T05:10:00.000Z",
+          },
+          {
+            machineId: "m-studio",
+            machine: "工作室 Mac",
+            online: false,
+            projectId: "p2",
+            project: "Tide",
+            projectPath: "/srv/studio/tide",
+            path: "/srv/studio/tide-wt",
+            sessionId: "s-off",
+            title: "修复鉴权中间件",
+            branch: "fix/auth-token",
+            tool: "Claude",
+            running: false,
+            settled: false,
+            attention: false,
+            updatedAt: "2026-12-18T05:05:00.000Z",
+          },
+          {
+            machineId: "m-local",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/Users/dev/koto",
+            path: "/Users/dev/koto",
+            sessionId: "s-done",
+            title: "历史回归清理",
+            branch: "main",
+            tool: "Antigravity",
+            running: false,
+            settled: true,
+            attention: false,
+            updatedAt: "2026-12-18T04:00:00.000Z",
+          },
+        ],
+      },
+      rows: [],
+      detail: "idle",
+      pending: false,
+      harnesses: [{ id: "codex", name: "Codex", models: [{ id: "m1", name: "测试模型" }] }],
+    };
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen: () => () => {},
+        async local(intent: Intent) {
+          await (
+            window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
+          ).recordIntent(intent);
+          return view;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".navTools [aria-label=搜索会话]")).toBeEnabled();
+  await page.keyboard.press("Meta+k");
+  const dialog = page.getByRole("dialog", { name: "搜索会话" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("需要关注");
+  await expect(dialog).toContainText("进行中");
+  await expect(dialog).toContainText("已完成");
+  await expect(dialog).toContainText("离线");
+  await expect(dialog).toContainText("/srv/studio/tide-wt");
+
+  // Multi-field search: device + branch + tool
+  const searchInput = dialog.getByRole("combobox", { name: "搜索会话" });
+  await searchInput.fill("工作室 fix/auth Claude");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await expect(dialog.getByRole("option")).toContainText("修复鉴权中间件");
+
+  // Empty state
+  await searchInput.fill("根本不存在的关键词");
+  await expect(dialog).toContainText("没有匹配的会话");
+
+  // Clear and quick jump with ⌘1
+  await searchInput.fill("审批发布");
+  await expect(dialog.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Meta+1");
+  await expect
+    .poll(() => calls.find((i) => i.kind === "openProject" && i.sessionId === "s-attn"))
+    .toMatchObject({
+      kind: "openProject",
+      machineId: "m-local",
+      projectId: "p1",
+      sessionId: "s-attn",
+    });
+});
+
+test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限上限约束与智能体切换交接血缘", async ({
+  page,
+}) => {
+  const calls: Intent[] = [];
+  await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
+  await page.addInitScript(() => {
+    let publish: ((next: View) => void) | undefined;
+    let view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "m1",
+      maxRuntimeMode: "approval-required",
+      projects: [
+        { id: "p-git", name: "Koto", path: "/repo/koto" },
+        { id: "p-plain", name: "Notes", path: "/docs/notes" },
+      ],
+      projectId: "p-git",
+      composerTarget: { projectId: "p-git" },
+      workspaceOptions: {
+        git: true,
+        projectId: "p-git",
+        path: "/repo/koto",
+        currentBranch: "main",
+        localBranches: ["main", "develop"],
+        branches: ["main", "develop"],
+        worktrees: [{ id: "wt-1", branch: "feat/existing", path: "/repo/koto/.wt/existing" }],
+      },
+      directory: {
+        locations: [
+          {
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projects: [
+              { id: "p-git", name: "Koto", path: "/repo/koto" },
+              { id: "p-plain", name: "Notes", path: "/docs/notes" },
+            ],
+          },
+        ],
+        items: [],
+      },
+      rows: [],
+      detail: "idle",
+      pending: false,
+      harnesses: [
+        { id: "codex", name: "Codex", models: [{ id: "codex-1", name: "Codex 标准" }] },
+        { id: "claude", name: "Claude", models: [{ id: "claude-1", name: "Claude Sonnet" }] },
+      ],
+    };
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen(fn: (v: View) => void) {
+          publish = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          await (
+            window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
+          ).recordIntent(intent);
+          if (intent.kind === "removeWorktree") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              workspaceOptions: view.workspaceOptions
+                ? { ...view.workspaceOptions, worktrees: [] }
+                : undefined,
+            };
+          } else if (intent.kind === "send") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              sessionId: "s-codex",
+              session: { title: "Codex 源会话", cwd: "/repo/koto", branch: "main" },
+              composerTarget: { projectId: "p-git", sessionId: "s-codex" },
+              strategy: {
+                harnessId: "codex",
+                model: "codex-1",
+                runtimeMode: "approval-required",
+                levels: [],
+                settled: false,
+              },
+              rows: [{ id: "u1", seq: 1, kind: "user", text: intent.prompt }],
+              detail: "ready",
+            };
+          } else if (intent.kind === "previewHandoff") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              handoffPreview: {
+                sourceSessionId: intent.sessionId,
+                targetHarnessId: intent.targetHarnessId,
+                brief: {
+                  sourceSessionId: intent.sessionId,
+                  sourceHarnessId: "codex",
+                  sourceTitle: "Codex 源会话",
+                  sourceProjectId: "p-git",
+                  sourceCwd: "/repo/koto",
+                  sourceBranch: "main",
+                  workspace: {
+                    cwd: "/repo/koto",
+                    isGitRepository: true,
+                    isDirty: false,
+                    changedFilesCount: 0,
+                  },
+                  recentTranscript: [{ role: "user", text: "开始分析架构" }],
+                  renderedPrompt: "## 交接摘要\n已完成初步架构分析，请继续实现。",
+                  generatedAt: "2026-12-18T05:20:00.000Z",
+                },
+              },
+            };
+          } else if (intent.kind === "handoffSession") {
+            view = {
+              ...view,
+              revision: ++view.revision,
+              sessionId: "s-claude",
+              session: {
+                title: "Claude 交接会话",
+                cwd: "/repo/koto",
+                branch: "main",
+                handoffFromSessionId: "s-codex",
+                handoffSource: {
+                  sessionId: "s-codex",
+                  projectId: "p-git",
+                  title: "Codex 源会话",
+                  harnessId: "codex",
+                },
+                handoffBrief: view.handoffPreview?.brief,
+              },
+              composerTarget: { projectId: "p-git", sessionId: "s-claude" },
+              strategy: {
+                harnessId: "claude",
+                model: "claude-1",
+                runtimeMode: "approval-required",
+                levels: [],
+                settled: false,
+              },
+              rows: [{ id: "a-h", seq: 1, kind: "assistant", text: "已承接上下文继续开发" }],
+              detail: "ready",
+            };
+          }
+          publish?.(view);
+          return view;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+
+  // 1. Permission ceiling disables 完全访问
+  const permBtn = page.locator("[data-permission-picker='true']");
+  await expect(permBtn).toContainText("需审批");
+  await permBtn.click();
+  await expect(page.getByRole("menuitem", { name: /完全访问/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+
+  // 2. Standalone Worktree deletion confirmation
+  await page.locator("[data-workspace-target-trigger='true']").click();
+  await page.getByRole("button", { name: "移除 Worktree feat/existing" }).click();
+  const rmDialog = page.locator("[data-remove-worktree-dialog='true']");
+  await expect(rmDialog).toBeVisible();
+  await expect(rmDialog).toContainText("/repo/koto/.wt/existing");
+  await rmDialog.getByRole("checkbox").check();
+  const confirmRm = rmDialog.locator("[data-remove-worktree='wt-1']");
+  await expect(confirmRm).toHaveAttribute("data-force-remove-worktree", "true");
+  await confirmRm.click();
+  await expect
+    .poll(() => calls.find((i) => i.kind === "removeWorktree"))
+    .toMatchObject({
+      kind: "removeWorktree",
+      projectId: "p-git",
+      worktreeId: "wt-1",
+      confirmed: true,
+      force: true,
+    });
+
+  // 3. Start Codex session, then switch model to Claude -> opens HarnessSwitchHandoffModal with brief preview!
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("开始分析架构");
+  await input.press("Enter");
+  await expect(page.locator(".userBubble")).toContainText("开始分析架构");
+
+  await page.getByLabel("选择模型与思考深度").click();
+  await page.getByRole("menuitem", { name: /模型/ }).hover();
+  await page.getByRole("menuitemradio", { name: "Claude Sonnet" }).click();
+
+  const handoffDialog = page.locator("[data-handoff-dialog='true']");
+  await expect(handoffDialog).toBeVisible();
+  await expect(handoffDialog.locator("[data-handoff-preview='true']")).toContainText(
+    "已完成初步架构分析，请继续实现",
+  );
+  await handoffDialog.locator("[data-confirm-handoff='true']").click();
+
+  await expect
+    .poll(() => calls.find((i) => i.kind === "handoffSession"))
+    .toMatchObject({
+      kind: "handoffSession",
+      sessionId: "s-codex",
+      targetHarnessId: "claude",
+      model: "claude-1",
+    });
+
+  // 4. Lineage banner visible with expandable brief and source jump link
+  const banner = page.locator("[data-handoff-lineage='true']");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("Codex 源会话");
+  await banner.getByRole("button", { name: "核对交接摘要" }).click();
+  await expect(banner.locator("[data-handoff-brief-body='true']")).toContainText(
+    "已完成初步架构分析",
+  );
+  await banner.locator("[data-handoff-jump-source='s-codex']").click();
+  await expect
+    .poll(() => calls.find((i) => i.kind === "openProject" && i.sessionId === "s-codex"))
+    .toMatchObject({ kind: "openProject", sessionId: "s-codex" });
 });

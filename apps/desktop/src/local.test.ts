@@ -1127,3 +1127,102 @@ test("latestUsage backfills Antigravity modelContextWindow from prior usage_upda
     modelContextWindow: 1048576,
   });
 });
+
+test("transcript hides pending or cancelled queued turns and applies edited prompt once started", () => {
+  const base = {
+    type: "event" as const,
+    epochId: "e",
+    channel: "session:s",
+  };
+  const rows = transcript({
+    events: [
+      {
+        ...base,
+        seq: 1,
+        timestamp: "2026-12-18T10:00:00.000Z",
+        event: "session.user_message",
+        payload: { sessionId: "s", turnId: "t1", text: "第一轮" },
+      },
+      {
+        ...base,
+        seq: 2,
+        timestamp: "2026-12-18T10:00:00.100Z",
+        event: "session.turn.started",
+        payload: { sessionId: "s", turnId: "t1", startedAt: "2026-12-18T10:00:00.100Z" },
+      },
+      // Queued turn t2: cancelled before starting -> must NOT appear in transcript
+      {
+        ...base,
+        seq: 3,
+        timestamp: "2026-12-18T10:00:01.000Z",
+        event: "session.user_message",
+        payload: { sessionId: "s", turnId: "t2", text: "被撤回的排队消息" },
+      },
+      {
+        ...base,
+        seq: 4,
+        timestamp: "2026-12-18T10:00:01.050Z",
+        event: "session.turn.queued",
+        payload: { sessionId: "s", turn: { turnId: "t2", prompt: "被撤回的排队消息" } },
+      },
+      {
+        ...base,
+        seq: 5,
+        timestamp: "2026-12-18T10:00:02.000Z",
+        event: "session.turn.cancelled",
+        payload: { sessionId: "s", turnId: "t2", status: "cancelled" },
+      },
+      // Queued turn t3: edited then started -> must appear with edited text
+      {
+        ...base,
+        seq: 6,
+        timestamp: "2026-12-18T10:00:03.000Z",
+        event: "session.user_message",
+        payload: { sessionId: "s", turnId: "t3", text: "编辑前" },
+      },
+      {
+        ...base,
+        seq: 7,
+        timestamp: "2026-12-18T10:00:03.050Z",
+        event: "session.turn.queued",
+        payload: { sessionId: "s", turn: { turnId: "t3", prompt: "编辑前" } },
+      },
+      {
+        ...base,
+        seq: 8,
+        timestamp: "2026-12-18T10:00:04.000Z",
+        event: "session.turn.updated",
+        payload: { sessionId: "s", turn: { turnId: "t3", prompt: "编辑后的内容" } },
+      },
+      {
+        ...base,
+        seq: 9,
+        timestamp: "2026-12-18T10:00:05.000Z",
+        event: "session.turn.started",
+        payload: { sessionId: "s", turnId: "t3", startedAt: "2026-12-18T10:00:05.000Z" },
+      },
+      // Queued turn t4: still queued -> must NOT appear yet
+      {
+        ...base,
+        seq: 10,
+        timestamp: "2026-12-18T10:00:06.000Z",
+        event: "session.user_message",
+        payload: { sessionId: "s", turnId: "t4", text: "仍在队列中" },
+      },
+      {
+        ...base,
+        seq: 11,
+        timestamp: "2026-12-18T10:00:06.050Z",
+        event: "session.turn.queued",
+        payload: { sessionId: "s", turn: { turnId: "t4", prompt: "仍在队列中" } },
+      },
+    ],
+    draft: undefined,
+    pending: undefined,
+  });
+
+  expect(rows.map((r) => ({ kind: r.kind, text: r.text }))).toEqual([
+    { kind: "user", text: "第一轮" },
+    { kind: "user", text: "编辑后的内容" },
+  ]);
+});

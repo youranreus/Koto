@@ -2802,6 +2802,42 @@ public enum KotoPlanStepStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoPromptDeliveryMode: Codable, Sendable, Equatable {
+    case auto
+    case steer
+    case queue
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "auto":
+            self = .auto
+        case "steer":
+            self = .steer
+        case "queue":
+            self = .queue
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .auto:
+            try container.encode("auto")
+        case .steer:
+            try container.encode("steer")
+        case .queue:
+            try container.encode("queue")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoProtocolRole: Codable, Sendable, Equatable {
     case client
     case machine
@@ -3179,6 +3215,7 @@ public enum KotoSessionEphemeralEventType: Codable, Sendable, Equatable {
 
 public enum KotoSessionEventType: Codable, Sendable, Equatable {
     case sessionTurnQueued
+    case sessionTurnUpdated
     case sessionTurnStarted
     case sessionUserMessage
     case sessionAssistantMessage
@@ -3206,6 +3243,8 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
         switch rawValue {
         case "session.turn.queued":
             self = .sessionTurnQueued
+        case "session.turn.updated":
+            self = .sessionTurnUpdated
         case "session.turn.started":
             self = .sessionTurnStarted
         case "session.user_message":
@@ -3254,6 +3293,8 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
         switch self {
         case .sessionTurnQueued:
             try container.encode("session.turn.queued")
+        case .sessionTurnUpdated:
+            try container.encode("session.turn.updated")
         case .sessionTurnStarted:
             try container.encode("session.turn.started")
         case .sessionUserMessage:
@@ -8622,6 +8663,7 @@ public struct KotoProjectFileSearchEntry: Codable, Sendable, Equatable {
     public let basename: String
     public let directory: String
     public let isImage: Bool
+    public let isDirectory: Bool?
     public let fileExtension: String?
 
     public init(
@@ -8629,12 +8671,14 @@ public struct KotoProjectFileSearchEntry: Codable, Sendable, Equatable {
         basename: String,
         directory: String,
         isImage: Bool,
+        isDirectory: Bool? = nil,
         fileExtension: String? = nil
     ) {
         self.relativePath = relativePath
         self.basename = basename
         self.directory = directory
         self.isImage = isImage
+        self.isDirectory = isDirectory
         self.fileExtension = fileExtension
     }
 }
@@ -8643,15 +8687,18 @@ public struct KotoProjectFilesSearchParams: Codable, Sendable, Equatable {
     public let cwd: String
     public let query: String
     public let limit: Int?
+    public let includeDirectories: Bool?
 
     public init(
         cwd: String,
         query: String,
-        limit: Int? = nil
+        limit: Int? = nil,
+        includeDirectories: Bool? = nil
     ) {
         self.cwd = cwd
         self.query = query
         self.limit = limit
+        self.includeDirectories = includeDirectories
     }
 }
 
@@ -10327,6 +10374,47 @@ public struct KotoSessionHandoffParams: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionHandoffPreviewParams: Codable, Sendable, Equatable {
+    public let sourceSessionId: String
+    public let targetHarnessId: KotoHarnessId
+    public let targetProjectId: String?
+    public let worktreeId: String?
+    public let createWorktree: KotoSessionCreateWorktreeSpec?
+    public let useMainWorkspace: Bool?
+    public let note: String?
+
+    public init(
+        sourceSessionId: String,
+        targetHarnessId: KotoHarnessId,
+        targetProjectId: String? = nil,
+        worktreeId: String? = nil,
+        createWorktree: KotoSessionCreateWorktreeSpec? = nil,
+        useMainWorkspace: Bool? = nil,
+        note: String? = nil
+    ) {
+        self.sourceSessionId = sourceSessionId
+        self.targetHarnessId = targetHarnessId
+        self.targetProjectId = targetProjectId
+        self.worktreeId = worktreeId
+        self.createWorktree = createWorktree
+        self.useMainWorkspace = useMainWorkspace
+        self.note = note
+    }
+}
+
+public struct KotoSessionHandoffPreviewResult: Codable, Sendable, Equatable {
+    public let brief: KotoHandoffBrief
+    public let epochId: String
+
+    public init(
+        brief: KotoHandoffBrief,
+        epochId: String
+    ) {
+        self.brief = brief
+        self.epochId = epochId
+    }
+}
+
 public struct KotoSessionHandoffReceiveParams: Codable, Sendable, Equatable {
     public let targetProjectId: String
     public let targetHarnessId: KotoHarnessId
@@ -10511,6 +10599,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
     public let interactionMode: KotoInteractionMode?
     public let model: String?
     public let thinkingLevel: String?
+    public let deliveryMode: KotoPromptDeliveryMode?
     public let mindDispatch: KotoMindDispatchMetadata?
 
     public init(
@@ -10521,6 +10610,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
         thinkingLevel: String? = nil,
+        deliveryMode: KotoPromptDeliveryMode? = nil,
         mindDispatch: KotoMindDispatchMetadata? = nil
     ) {
         self.sessionId = sessionId
@@ -10530,6 +10620,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
         self.interactionMode = interactionMode
         self.model = model
         self.thinkingLevel = thinkingLevel
+        self.deliveryMode = deliveryMode
         self.mindDispatch = mindDispatch
     }
 }
@@ -11140,6 +11231,54 @@ public struct KotoSessionTurnStartedPayload: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.turnId = turnId
         self.startedAt = startedAt
+    }
+}
+
+public struct KotoSessionTurnUpdateParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turnId: String
+    public let prompt: String
+
+    public init(
+        sessionId: String,
+        turnId: String,
+        prompt: String
+    ) {
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.prompt = prompt
+    }
+}
+
+public struct KotoSessionTurnUpdateResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turn: KotoSessionTurn
+    public let epochId: String
+    public let sessionSeq: Int
+
+    public init(
+        sessionId: String,
+        turn: KotoSessionTurn,
+        epochId: String,
+        sessionSeq: Int
+    ) {
+        self.sessionId = sessionId
+        self.turn = turn
+        self.epochId = epochId
+        self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionTurnUpdatedPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let turn: KotoSessionTurn
+
+    public init(
+        sessionId: String,
+        turn: KotoSessionTurn
+    ) {
+        self.sessionId = sessionId
+        self.turn = turn
     }
 }
 

@@ -106,6 +106,7 @@ export interface ProjectFileManagerOptions {
 interface CachedWorkspaceIndex {
   readonly cachedAtMs: number;
   readonly entries: readonly ProjectFileSearchEntry[];
+  readonly directoryEntries: readonly ProjectFileSearchEntry[];
 }
 
 function isOutsideRoot(realRoot: string, targetPath: string): boolean {
@@ -134,6 +135,29 @@ function buildSearchEntry(relativePathPosix: string): ProjectFileSearchEntry {
     isImage,
     ...(fileExtension !== undefined ? { fileExtension } : {}),
   };
+}
+
+function buildDirectoryEntries(files: readonly ProjectFileSearchEntry[]): ProjectFileSearchEntry[] {
+  const seen = new Set<string>();
+  const dirs: ProjectFileSearchEntry[] = [];
+  for (const file of files) {
+    let dir = file.directory;
+    while (dir.length > 0 && !seen.has(dir)) {
+      seen.add(dir);
+      const base = basename(dir);
+      const parent = dirname(dir);
+      dirs.push({
+        relativePath: dir,
+        basename: base,
+        directory: parent === "." ? "" : parent,
+        isImage: false,
+        isDirectory: true,
+      });
+      dir = parent === "." ? "" : parent;
+    }
+  }
+  dirs.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+  return dirs;
 }
 
 function isWordBoundary(text: string, idx: number): boolean {
@@ -327,26 +351,32 @@ export class ProjectFileManager {
     return entries;
   }
 
-  private async getWorkspaceEntries(realRoot: string): Promise<readonly ProjectFileSearchEntry[]> {
+  private async getWorkspaceEntries(realRoot: string): Promise<CachedWorkspaceIndex> {
     const nowMs = this.now();
     const cached = this.indexCache.get(realRoot);
     if (cached !== undefined && nowMs - cached.cachedAtMs < this.cacheTtlMs) {
-      return cached.entries;
+      return cached;
     }
 
     const gitEntries = await this.indexViaGit(realRoot);
     const entries = gitEntries ?? this.indexViaFallbackWalk(realRoot);
-
-    this.indexCache.set(realRoot, {
+    const directoryEntries = buildDirectoryEntries(entries);
+    const index: CachedWorkspaceIndex = {
       cachedAtMs: nowMs,
       entries,
-    });
-    return entries;
+      directoryEntries,
+    };
+
+    this.indexCache.set(realRoot, index);
+    return index;
   }
 
   async searchFiles(params: ProjectFilesSearchParams): Promise<ProjectFilesSearchResult> {
     const realRoot = this.resolveProjectRoot(params.cwd);
-    const entries = await this.getWorkspaceEntries(realRoot);
+    const index = await this.getWorkspaceEntries(realRoot);
+    const entries = params.includeDirectories
+      ? [...index.directoryEntries, ...index.entries]
+      : index.entries;
     const limit = Math.min(
       Math.max(1, params.limit ?? DEFAULT_PROJECT_FILE_SEARCH_LIMIT),
       MAX_PROJECT_FILE_SEARCH_LIMIT,
@@ -354,12 +384,15 @@ export class ProjectFileManager {
     const trimmedQuery = params.query.trim();
 
     if (trimmedQuery.length === 0) {
-      const files = entries.slice(0, limit);
+      const ordered = params.includeDirectories
+        ? [...entries].sort((a, b) => a.relativePath.localeCompare(b.relativePath))
+        : entries;
+      const files = ordered.slice(0, limit);
       return projectFilesSearchResultSchema.parse({
         cwd: params.cwd,
         query: params.query,
         files,
-        truncated: entries.length > limit,
+        truncated: ordered.length > limit,
       });
     }
 

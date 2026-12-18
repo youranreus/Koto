@@ -86,8 +86,13 @@ export const RUNTIME_REQUEST_DECISIONS = [
 export const runtimeRequestDecisionSchema = z.enum(RUNTIME_REQUEST_DECISIONS);
 export type RuntimeRequestDecision = z.infer<typeof runtimeRequestDecisionSchema>;
 
+export const PROMPT_DELIVERY_MODES = ["auto", "steer", "queue"] as const;
+export const promptDeliveryModeSchema = z.enum(PROMPT_DELIVERY_MODES);
+export type PromptDeliveryMode = z.infer<typeof promptDeliveryModeSchema>;
+
 export const SESSION_EVENT_TYPES = [
   "session.turn.queued",
+  "session.turn.updated",
   "session.turn.started",
   "session.user_message",
   "session.assistant_message",
@@ -287,6 +292,12 @@ export const sessionTurnQueuedPayloadSchema = z.object({
   turn: sessionTurnSchema,
 });
 export type SessionTurnQueuedPayload = z.infer<typeof sessionTurnQueuedPayloadSchema>;
+
+export const sessionTurnUpdatedPayloadSchema = z.object({
+  sessionId: nonEmptyString,
+  turn: sessionTurnSchema,
+});
+export type SessionTurnUpdatedPayload = z.infer<typeof sessionTurnUpdatedPayloadSchema>;
 
 export const sessionTurnStartedPayloadSchema = z.object({
   sessionId: nonEmptyString,
@@ -591,9 +602,25 @@ export const sessionPromptParamsSchema = z.object({
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
+  deliveryMode: promptDeliveryModeSchema.optional(),
   mindDispatch: mindDispatchMetadataSchema.optional(),
 });
 export type SessionPromptParams = z.infer<typeof sessionPromptParamsSchema>;
+
+export const sessionTurnUpdateParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  prompt: nonEmptyString,
+});
+export type SessionTurnUpdateParams = z.infer<typeof sessionTurnUpdateParamsSchema>;
+
+export const sessionTurnUpdateResultSchema = z.object({
+  sessionId: nonEmptyString,
+  turn: sessionTurnSchema,
+  epochId: nonEmptyString,
+  sessionSeq: nonNegativeInt,
+});
+export type SessionTurnUpdateResult = z.infer<typeof sessionTurnUpdateResultSchema>;
 
 export const sessionPromptResultSchema = z.object({
   sessionId: nonEmptyString,
@@ -679,6 +706,23 @@ export const sessionStrategyUpdateResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionStrategyUpdateResult = z.infer<typeof sessionStrategyUpdateResultSchema>;
+
+export const sessionHandoffPreviewParamsSchema = z.object({
+  sourceSessionId: nonEmptyString,
+  targetHarnessId: harnessIdSchema,
+  targetProjectId: nonEmptyString.optional(),
+  worktreeId: nonEmptyString.optional(),
+  createWorktree: sessionCreateWorktreeSpecSchema.optional(),
+  useMainWorkspace: z.boolean().optional(),
+  note: z.string().optional(),
+});
+export type SessionHandoffPreviewParams = z.infer<typeof sessionHandoffPreviewParamsSchema>;
+
+export const sessionHandoffPreviewResultSchema = z.object({
+  brief: handoffBriefSchema,
+  epochId: nonEmptyString,
+});
+export type SessionHandoffPreviewResult = z.infer<typeof sessionHandoffPreviewResultSchema>;
 
 export const sessionHandoffParamsSchema = z.object({
   sourceSessionId: nonEmptyString,

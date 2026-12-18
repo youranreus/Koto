@@ -489,6 +489,7 @@ export const projectFileSearchEntrySchema = z.object({
   basename: nonEmptyString,
   directory: z.string(),
   isImage: z.boolean(),
+  isDirectory: z.boolean().optional(),
   fileExtension: z.string().optional(),
 });
 export type ProjectFileSearchEntry = z.infer<typeof projectFileSearchEntrySchema>;
@@ -497,6 +498,7 @@ export const projectFilesSearchParamsSchema = z.object({
   cwd: nonEmptyString,
   query: z.string(),
   limit: z.number().int().min(1).max(200).optional(),
+  includeDirectories: z.boolean().optional(),
 });
 export type ProjectFilesSearchParams = z.infer<typeof projectFilesSearchParamsSchema>;
 

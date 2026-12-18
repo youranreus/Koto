@@ -1639,6 +1639,12 @@ export function Desktop({
           settings();
           return;
         }
+        if (!modal && !connected.busy && (e.metaKey || e.ctrlKey) && e.code === "KeyK") {
+          e.preventDefault();
+          connected.onOpenSearch?.();
+          show("搜索会话");
+          return;
+        }
         if (
           !modal &&
           !connected.busy &&
@@ -1717,6 +1723,12 @@ export function Desktop({
         onOpenLink: (href) => void connected.openLink(href).then(setLinkToast),
         onOpenFile: ({ path, line }) =>
           void connected.openLink(line ? `${path}:${line}` : path).then(setLinkToast),
+        onQuoteReference: connected.quoteReference
+          ? (refStr, snippet) => {
+              connected.quoteReference?.(refStr, snippet);
+              requestAnimationFrame(() => focusComposer());
+            }
+          : undefined,
       }
     : {
         sessionKind: current ? "coding" : "assistant",
@@ -1760,10 +1772,16 @@ export function Desktop({
       onToggleStatus={togglePreviewStatus}
       onRenameSession={renameSessionInline}
       onDeleteSession={openDeleteModal}
+      onHandoffSession={
+        connected?.openHandoff ? (target) => connected.openHandoff?.(target.id) : undefined
+      }
       pendingStatusIds={connected?.pendingStatusIds}
       create={create}
       add={connected ? connected.add : () => show("添加项目文件夹")}
-      openSearch={() => show("搜索会话")}
+      openSearch={() => {
+        connected?.onOpenSearch?.();
+        show("搜索会话");
+      }}
     />
   );
 
@@ -1977,12 +1995,16 @@ export function Desktop({
                           </Button>
                         </>
                       ) : current && w.codingTurns.length === 0 ? (
-                        <div className="empty">
-                          <Icon name="message-square-plus" size="hero" />
-                          输入消息，开始新会话
+                        <div className="codingTranscript" data-transcript-kind="coding">
+                          {connected?.handoffBanner}
+                          <div className="empty">
+                            <Icon name="message-square-plus" size="hero" />
+                            输入消息，开始新会话
+                          </div>
                         </div>
                       ) : current ? (
                         <div className="codingTranscript" data-transcript-kind="coding">
+                          {connected?.handoffBanner}
                           {connected?.historyNotice}
                           {w.codingTurns.map((turn, idx) => (
                             <CodingTurnView
@@ -2010,6 +2032,7 @@ export function Desktop({
                                   : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
                               }
                               onRetry={live ? undefined : retryLatestTurn}
+                              onQuoteMessage={connected?.quoteMessage}
                               isLatestTurn={idx === w.codingTurns.length - 1}
                               animateEnter={animatedTurnIdsRef.current.ids.has(turn.id)}
                             />
@@ -2094,15 +2117,25 @@ export function Desktop({
             onChangeModel={(model) => change({ model })}
             onChangeEffort={(effort) => change({ effort })}
             onSend={send}
-            onQueue={queueDraft}
-            onSteer={connected ? () => connected.send() : steerWith}
+            onQueue={connected?.queueDraft ?? queueDraft}
+            onSteer={connected ? () => (connected.steerDraft ?? connected.send)() : steerWith}
             onStop={connected?.stop ?? stopGeneration}
-            onEditQueued={(qId, text) =>
+            onEditQueued={(qId, text) => {
+              if (connected?.editQueued) {
+                connected.editQueued(qId, text);
+                return;
+              }
               change({
                 queue: w.queue.map((item) => (item.id === qId ? { ...item, text } : item)),
-              })
-            }
-            onDeleteQueued={(qId) => change({ queue: w.queue.filter((item) => item.id !== qId) })}
+              });
+            }}
+            onDeleteQueued={(qId) => {
+              if (connected?.deleteQueued) {
+                connected.deleteQueued(qId);
+                return;
+              }
+              change({ queue: w.queue.filter((item) => item.id !== qId) });
+            }}
             onMoveQueued={(qId, dir) => {
               const idx = w.queue.findIndex((item) => item.id === qId);
               if (idx < 0) return;
@@ -2114,6 +2147,10 @@ export function Desktop({
               change({ queue: next });
             }}
             onSteerQueued={(qId) => {
+              if (connected?.steerQueued) {
+                connected.steerQueued(qId);
+                return;
+              }
               const found = w.queue.find((item) => item.id === qId);
               if (!found) return;
               change({ queue: w.queue.filter((item) => item.id !== qId) });
@@ -2223,7 +2260,16 @@ export function Desktop({
             return true;
           }}
         >
-          {modal === "搜索会话" && <ConversationSearch {...{ sessions, spaces, name, select }} />}
+          {modal === "搜索会话" && (
+            <ConversationSearch
+              {...{ sessions, spaces, name, select }}
+              live={live}
+              searchItems={connected?.searchItems}
+              activeScope={connected?.activeScope}
+              busy={connected?.busy}
+              onClose={close}
+            />
+          )}
           {modal === "会话导航" && navigation}
           {modal === "重命名会话" && renameTarget && (
             <form
@@ -2275,7 +2321,19 @@ export function Desktop({
                 <Button type="button" onClick={close}>
                   取消
                 </Button>
-                <Button type="button" variant="danger" onClick={confirmDelete}>
+                <Button
+                  type="button"
+                  variant="danger"
+                  data-delete-session={deleteTarget.id}
+                  data-project-id={connected?.sessionProjectId?.(deleteTarget.id)}
+                  data-target-key={connected?.targetKey}
+                  data-confirmed-worktree-id={
+                    deleteRemoveWorktree && deleteTarget.worktreeId
+                      ? deleteTarget.worktreeId
+                      : undefined
+                  }
+                  onClick={confirmDelete}
+                >
                   确认删除
                 </Button>
               </div>
@@ -2299,7 +2357,19 @@ export function Desktop({
                   </div>
                 ))}
               </dl>
+              {connected?.sessionInfoExtra}
               <div className="dialogActions">
+                {connected?.openHandoff && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      close();
+                      connected.openHandoff?.(current.id);
+                    }}
+                  >
+                    切换智能体 / 交接…
+                  </Button>
+                )}
                 <Button type="button" onClick={() => openRenameModal(current)}>
                   重命名
                 </Button>

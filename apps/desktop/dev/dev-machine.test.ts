@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -701,4 +709,411 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
       ),
     ).toBe(false);
   }, 30_000);
+
+  it("supports M4 non-Git/Worktree lifecycle, directory completion, mid-turn steer/queue/edit/pull-back, next-turn model/thinking, permission ceiling, and cross-harness handoff", async () => {
+    const base = makeTempDir("koto-m4-e2e-");
+    const nonGitDir = makeTempDir("koto-m4-nongit-");
+    writeFileSync(join(nonGitDir, "notes.md"), "# Plain Folder\n", "utf8");
+
+    const cfg = resolveDevInstanceConfig({ instance: "m4", instancesBaseDir: base }, {});
+    prepareDevInstanceDirectories(cfg);
+    ensureIsolatedWorkspace(cfg.workspaceDir);
+    mkdirSync(join(cfg.workspaceDir, "docs"), { recursive: true });
+    writeFileSync(join(cfg.workspaceDir, "docs", "guide.md"), "# Guide\n", "utf8");
+
+    const machine = await startDevMachine(cfg, { port: 0 });
+    handles.push(machine);
+
+    let nextPickDir = nonGitDir;
+    const profile = new DesktopProfile(join(cfg.desktopUserDataDir, "connections"), noopCipher);
+    profile.save({ ...profile.current, mode: "cli" });
+    const ws = new DesktopWorkspace(
+      cfg.desktopUserDataDir,
+      profile,
+      {
+        terminalData() {},
+        async connect(mode, action, _offer, isCurrent) {
+          const { connection } = await connectDevMachine(cfg, mode, action, isCurrent);
+          return connection;
+        },
+        open: async () => {
+          throw Error("Hub not used");
+        },
+        enroll: async () => {
+          throw Error("Hub not used");
+        },
+        pick: async () => nextPickDir,
+        confirm: () => false,
+        clipboard: () => "",
+      },
+      () => {},
+    );
+    ws.start();
+    workspaces.push(ws);
+
+    const connectedView = await waitFor("m4 machine connected", () => {
+      const v = ws.currentView();
+      return v.connected &&
+        v.harnesses.some((h) => h.id === "codex" && !h.unavailable) &&
+        v.harnesses.some((h) => h.id === "claude" && !h.unavailable)
+        ? v
+        : false;
+    });
+
+    // 1. Register non-Git project and verify default main directory works normally.
+    await ws.run({ kind: "finishSetup", targetKey: must(connectedView.targetKey, "tk0") });
+    await ws.run({ kind: "pick", targetKey: must(ws.currentView().targetKey, "tk-nongit") });
+    const nonGitView = await waitFor("non-Git project registered", () => {
+      const v = ws.currentView();
+      return v.projects.length === 1 && v.workspaceOptions?.projectId === v.projects[0]?.id
+        ? v
+        : false;
+    });
+    const nonGitProject = must(nonGitView.projects[0], "nonGitProject");
+    expect(nonGitView.workspaceOptions?.git).toBe(false);
+    expect(realpathSync(must(nonGitView.workspaceOptions?.path, "nonGit path"))).toBe(
+      realpathSync(nonGitDir),
+    );
+
+    await ws.run({
+      kind: "draft",
+      targetKey: must(nonGitView.targetKey, "nonGit-draft.tk"),
+      projectId: nonGitProject.id,
+      prompt: "非 Git 目录测试",
+      harnessId: "codex",
+      model: "dev-test-model",
+      runtimeMode: "full-access",
+    });
+    await ws.run({
+      kind: "send",
+      targetKey: must(nonGitView.targetKey, "nonGit.tk"),
+      projectId: nonGitProject.id,
+      harnessId: "codex",
+      model: "dev-test-model",
+      prompt: "非 Git 目录测试",
+    });
+    const nonGitDone = await waitFor("non-Git session done", () => {
+      const v = ws.currentView();
+      return v.sessionId && !v.turnActive && v.session ? v : false;
+    });
+    expect(realpathSync(must(nonGitDone.session, "nonGit session").cwd)).toBe(
+      realpathSync(nonGitDir),
+    );
+
+    // 2. Register Git project and verify @ directory & file completion.
+    nextPickDir = cfg.workspaceDir;
+    await ws.run({ kind: "pick", targetKey: must(ws.currentView().targetKey, "tk-git") });
+    const gitProjView = await waitFor("git project registered", () => {
+      const v = ws.currentView();
+      const gitProject = v.projects.find(
+        (p) => realpathSync(p.path) === realpathSync(cfg.workspaceDir),
+      );
+      return gitProject && v.projectId === gitProject.id && v.workspaceOptions?.git ? v : false;
+    });
+    const gitProject = must(
+      gitProjView.projects.find((p) => realpathSync(p.path) === realpathSync(cfg.workspaceDir)),
+      "gitProject",
+    );
+    expect(gitProjView.workspaceOptions?.git).toBe(true);
+    expect(gitProjView.workspaceOptions?.localBranches?.length).toBeGreaterThan(0);
+    const baseBranch = must(gitProjView.workspaceOptions?.currentBranch, "baseBranch");
+
+    const fileCompletions = await ws.complete({
+      kind: "file",
+      query: "",
+      targetKey: must(gitProjView.targetKey, "complete.tk"),
+      projectId: gitProject.id,
+    });
+    expect(fileCompletions.some((c) => c.kind === "directory" && c.path === "src")).toBe(true);
+    expect(fileCompletions.some((c) => c.kind === "directory" && c.path === "docs")).toBe(true);
+    expect(fileCompletions.some((c) => c.kind === "file" && c.path === "src/demo.ts")).toBe(true);
+
+    // 3. Create a new Worktree from baseBranch, verify real cwd, reuse it in another session, then remove it.
+    await ws.run({
+      kind: "draft",
+      targetKey: must(ws.currentView().targetKey, "wt-draft.tk"),
+      projectId: gitProject.id,
+      prompt: "在新建 Worktree 中执行",
+      harnessId: "codex",
+      model: "dev-test-model",
+      runtimeMode: "approval-required",
+      createWorktree: {
+        branch: "feat/m4-worktree",
+        createBranch: true,
+        baseBranch,
+      },
+    });
+    await ws.run({
+      kind: "send",
+      targetKey: must(ws.currentView().targetKey, "wt-send.tk"),
+      projectId: gitProject.id,
+      harnessId: "codex",
+      model: "dev-test-model",
+      prompt: "在新建 Worktree 中执行",
+    });
+    const wtApproval = await waitFor("worktree turn awaiting approval", () => {
+      const v = ws.currentView();
+      const req = v.requests?.find((r) => r.kind === "permission");
+      return req && v.session ? { view: v, req } : false;
+    });
+    const wtSessionId = must(wtApproval.view.sessionId, "wtSessionId");
+    const wtCwd = realpathSync(must(wtApproval.view.session, "wtSession").cwd);
+    expect(wtCwd).not.toBe(realpathSync(cfg.workspaceDir));
+    expect(existsSync(wtCwd)).toBe(true);
+
+    // 4. While turn is active (awaiting approval), verify explicit queue, editQueued, cancelQueued (pull back to draft), and steer!
+    const activeTk = must(wtApproval.view.targetKey, "activeTk");
+    await ws.run({
+      kind: "prompt",
+      targetKey: activeTk,
+      sessionId: wtSessionId,
+      prompt: "待发排队一",
+      deliveryMode: "queue",
+    });
+    await ws.run({
+      kind: "prompt",
+      targetKey: activeTk,
+      sessionId: wtSessionId,
+      prompt: "待发排队二",
+      deliveryMode: "queue",
+    });
+    const queuedView = await waitFor("2 turns queued", () => {
+      const v = ws.currentView();
+      return v.queuedTurns?.length === 2 ? v : false;
+    });
+    const firstQueued = must(queuedView.queuedTurns?.[0], "firstQueued");
+    const secondQueued = must(queuedView.queuedTurns?.[1], "secondQueued");
+    expect(firstQueued.prompt).toBe("待发排队一");
+    expect(secondQueued.prompt).toBe("待发排队二");
+    // Unstarted queued turns must NOT appear as completed/active transcript bubbles yet.
+    expect(queuedView.rows.some((r) => r.kind === "user" && r.text === "待发排队一")).toBe(false);
+
+    // Edit first queued turn
+    await ws.run({
+      kind: "editQueued",
+      targetKey: must(queuedView.targetKey, "editQueued.tk"),
+      projectId: gitProject.id,
+      sessionId: wtSessionId,
+      turnId: firstQueued.turnId,
+      prompt: "编辑后的待发一",
+    });
+    await waitFor("first queued turn edited", () =>
+      ws
+        .currentView()
+        .queuedTurns?.some((t) => t.turnId === firstQueued.turnId && t.prompt === "编辑后的待发一"),
+    );
+
+    // Pull second queued turn back into draft
+    await ws.run({
+      kind: "cancelQueued",
+      targetKey: must(ws.currentView().targetKey, "cancelQueued.tk"),
+      projectId: gitProject.id,
+      sessionId: wtSessionId,
+      turnId: secondQueued.turnId,
+      returnToDraft: true,
+    });
+    const pulledBackView = await waitFor("second queued turn pulled back to draft", () => {
+      const v = ws.currentView();
+      return v.queuedTurns?.length === 1 && v.composer?.prompt === "待发排队二" ? v : false;
+    });
+    expect(pulledBackView.queuedTurns?.[0]?.prompt).toBe("编辑后的待发一");
+
+    // Steer the active turn in place (must NOT add to queuedTurns)
+    await ws.run({
+      kind: "prompt",
+      targetKey: must(pulledBackView.targetKey, "steer.tk"),
+      sessionId: wtSessionId,
+      prompt: "顺便补充日志检查",
+      deliveryMode: "steer",
+    });
+    await waitFor("steer reflected in active turn", () => {
+      const v = ws.currentView();
+      return v.rows.some((r) => r.kind === "assistant" && r.text.includes("顺便补充日志检查"))
+        ? v
+        : false;
+    });
+    expect(ws.currentView().queuedTurns).toHaveLength(1);
+
+    // Approve active turn -> active turn finishes with steer, then queued turn "编辑后的待发一" starts automatically!
+    await ws.run({
+      kind: "answer",
+      targetKey: must(ws.currentView().targetKey, "answer1.tk"),
+      sessionId: wtApproval.req.sessionId,
+      turnId: wtApproval.req.turnId,
+      requestId: wtApproval.req.requestId,
+      decision: "accept",
+    });
+    const queuedTurnApproval = await waitFor("queued turn started and awaiting approval", () => {
+      const v = ws.currentView();
+      const req = v.requests?.find(
+        (r) => r.kind === "permission" && r.turnId === firstQueued.turnId,
+      );
+      return req ? { view: v, req } : false;
+    });
+    await ws.run({
+      kind: "answer",
+      targetKey: must(queuedTurnApproval.view.targetKey, "answer2.tk"),
+      sessionId: queuedTurnApproval.req.sessionId,
+      turnId: queuedTurnApproval.req.turnId,
+      requestId: queuedTurnApproval.req.requestId,
+      decision: "accept",
+    });
+    const bothDoneView = await waitFor("edited queued turn completed", () => {
+      const v = ws.currentView();
+      return !v.turnActive &&
+        (v.queuedTurns?.length ?? 0) === 0 &&
+        v.rows.some((r) => r.kind === "assistant" && r.text.includes("编辑后的待发一"))
+        ? v
+        : false;
+    });
+    expect(bothDoneView.rows.some((r) => r.kind === "user" && r.text === "编辑后的待发一")).toBe(
+      true,
+    );
+    expect(bothDoneView.rows.some((r) => r.kind === "user" && r.text === "待发排队二")).toBe(false);
+
+    // 5. Model & thinking level change takes effect on next turn + backend maxRuntimeMode ceiling enforced.
+    await ws.run({
+      kind: "strategy",
+      targetKey: must(bothDoneView.targetKey, "strategy.tk"),
+      projectId: gitProject.id,
+      sessionId: wtSessionId,
+      model: "dev-test-model-pro",
+      thinkingLevel: "high",
+      runtimeMode: "full-access",
+    });
+    await ws.run({
+      kind: "prompt",
+      targetKey: must(ws.currentView().targetKey, "nextTurn.tk"),
+      sessionId: wtSessionId,
+      prompt: "验证模型与思考深度生效",
+    });
+    const nextTurnDone = await waitFor("next turn reflected new model & thinkingLevel", () => {
+      const v = ws.currentView();
+      return !v.turnActive &&
+        v.rows.some(
+          (r) =>
+            r.kind === "assistant" &&
+            r.text.includes("模型：dev-test-model-pro") &&
+            r.text.includes("思考深度：high"),
+        )
+        ? v
+        : false;
+    });
+    expect(nextTurnDone.strategy?.model).toBe("dev-test-model-pro");
+    expect(nextTurnDone.strategy?.thinkingLevel).toBe("high");
+
+    // Enforce machine maxRuntimeMode ceiling ("approval-required") via real local RPC and verify UI receives ceiling.
+    const adminConn = await connectDevMachine(cfg, "cli", "connect");
+    try {
+      await adminConn.connection.request("machine.config.update", {
+        maxRuntimeMode: "approval-required",
+      });
+    } finally {
+      adminConn.connection.close();
+    }
+    await ws.run({
+      kind: "workspaceOptions",
+      targetKey: must(ws.currentView().targetKey, "reloadCeiling.tk"),
+      projectId: gitProject.id,
+    });
+    const ceilingView = await waitFor("maxRuntimeMode ceiling projected", () => {
+      const v = ws.currentView();
+      return v.maxRuntimeMode === "approval-required" ? v : false;
+    });
+    expect(ceilingView.maxRuntimeMode).toBe("approval-required");
+
+    // 6. Preview & execute cross-harness Handoff (codex -> claude) and verify lineage + untouched original session.
+    await ws.run({
+      kind: "previewHandoff",
+      targetKey: must(ws.currentView().targetKey, "previewHandoff.tk"),
+      projectId: gitProject.id,
+      sessionId: wtSessionId,
+      targetHarnessId: "claude",
+    });
+    const previewedView = await waitFor("handoff preview ready", () => {
+      const v = ws.currentView();
+      return v.handoffPreview?.sourceSessionId === wtSessionId ? v : false;
+    });
+    expect(previewedView.handoffPreview?.brief.renderedPrompt.length).toBeGreaterThan(20);
+    expect(previewedView.handoffPreview?.brief.recentTranscript.length).toBeGreaterThan(0);
+
+    await ws.run({
+      kind: "handoffSession",
+      targetKey: must(previewedView.targetKey, "handoff.tk"),
+      projectId: gitProject.id,
+      sessionId: wtSessionId,
+      targetHarnessId: "claude",
+      model: "dev-claude-model",
+      runtimeMode: "approval-required",
+    });
+    const handoffDoneView = await waitFor("handoff session opened", () => {
+      const v = ws.currentView();
+      return v.sessionId &&
+        v.sessionId !== wtSessionId &&
+        v.strategy?.harnessId === "claude" &&
+        v.session?.handoffFromSessionId === wtSessionId
+        ? v
+        : false;
+    });
+    const claudeHandoffId = must(handoffDoneView.sessionId, "claudeHandoffId");
+    expect(handoffDoneView.session?.handoffSource?.sessionId).toBe(wtSessionId);
+    expect(handoffDoneView.session?.handoffBrief).toBeTruthy();
+
+    // Jump back to original Codex session and confirm its history is completely preserved.
+    await ws.run({
+      kind: "openProject",
+      targetKey: must(handoffDoneView.targetKey, "jumpOrigin.tk"),
+      machineId: must(handoffDoneView.machineId, "machineId"),
+      projectId: gitProject.id,
+      sessionId: wtSessionId,
+    });
+    const originRestored = await waitFor("original session restored untouched", () => {
+      const v = ws.currentView();
+      return v.sessionId === wtSessionId && v.detail === "ready" ? v : false;
+    });
+    expect(originRestored.strategy?.harnessId).toBe("codex");
+    expect(
+      originRestored.rows.some(
+        (r) => r.kind === "assistant" && r.text.includes("验证模型与思考深度生效"),
+      ),
+    ).toBe(true);
+    expect(originRestored.directory?.items.some((i) => i.sessionId === claudeHandoffId)).toBe(true);
+
+    // 7. Remove the created Worktree via dedicated removeWorktree intent (dirty worktree requires force: true).
+    const wtListView = await ws.run({
+      kind: "workspaceOptions",
+      targetKey: must(originRestored.targetKey, "wtList.tk"),
+      projectId: gitProject.id,
+    });
+    const createdWt = must(
+      wtListView.workspaceOptions?.worktrees.find((w) => realpathSync(w.path) === wtCwd),
+      "createdWt",
+    );
+    // Worktree has modified src/demo.ts so non-force removal should report error without deleting directory.
+    const dirtyRemoveView = await ws.run({
+      kind: "removeWorktree",
+      targetKey: must(wtListView.targetKey, "rmWtDirty.tk"),
+      projectId: gitProject.id,
+      worktreeId: createdWt.id,
+      confirmed: true,
+      force: false,
+    });
+    expect(dirtyRemoveView.error).toBeTruthy();
+    expect(existsSync(wtCwd)).toBe(true);
+
+    // Force removal removes the worktree from disk and workspaceOptions.
+    const forceRemoveView = await ws.run({
+      kind: "removeWorktree",
+      targetKey: must(ws.currentView().targetKey, "rmWtForce.tk"),
+      projectId: gitProject.id,
+      worktreeId: createdWt.id,
+      confirmed: true,
+      force: true,
+    });
+    expect(forceRemoveView.error).toBeUndefined();
+    expect(existsSync(wtCwd)).toBe(false);
+    expect(forceRemoveView.workspaceOptions?.worktrees.some((w) => w.id === createdWt.id)).toBe(
+      false,
+    );
+  }, 45_000);
 });

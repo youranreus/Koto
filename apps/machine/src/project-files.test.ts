@@ -112,6 +112,35 @@ describe("ProjectFileManager", () => {
     expect(capped.files).toHaveLength(1);
   });
 
+  it("includes matching workspace directories when includeDirectories is true while keeping default file-only behavior", async () => {
+    const repoDir = makeTempDir("koto-ws-dirs-");
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
+    writeFileSync(join(repoDir, ".gitignore"), "build/\n", "utf8");
+    mkdirSync(join(repoDir, "src/components"), { recursive: true });
+    mkdirSync(join(repoDir, "build/assets"), { recursive: true });
+    writeFileSync(join(repoDir, "src/components/Button.tsx"), "export {};\n", "utf8");
+    writeFileSync(join(repoDir, "build/assets/out.js"), "console.log(1);\n", "utf8");
+
+    const manager = new ProjectFileManager({ getEnv: () => process.env });
+
+    const defaultRes = await manager.searchFiles({ cwd: repoDir, query: "components" });
+    expect(defaultRes.files.some((f) => f.isDirectory)).toBe(false);
+
+    const dirRes = await manager.searchFiles({
+      cwd: repoDir,
+      query: "components",
+      includeDirectories: true,
+    });
+    expect(dirRes.files).toContainEqual({
+      relativePath: "src/components",
+      basename: "components",
+      directory: "src",
+      isImage: false,
+      isDirectory: true,
+    });
+    expect(dirRes.files.some((f) => f.relativePath.startsWith("build"))).toBe(false);
+  });
+
   it("reads valid image thumbnails and strictly rejects traversal, symlink escapes, non-images, and oversized files", async () => {
     const projectDir = makeTempDir("koto-thumb-proj-");
     const outsideDir = makeTempDir("koto-thumb-outside-");

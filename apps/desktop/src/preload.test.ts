@@ -75,6 +75,15 @@ it("does not accept an unprompted destructive confirmation from renderer code", 
       confirmed: true,
     }),
   ).rejects.toThrow("拒绝访问");
+  await expect(
+    bridge.local({
+      kind: "removeWorktree",
+      projectId: "p",
+      worktreeId: "wt-1",
+      targetKey: "k",
+      confirmed: true,
+    }),
+  ).rejects.toThrow("拒绝访问");
 });
 it("does not grant assistant paste and destructive task access to scripts", async () => {
   vi.resetModules();

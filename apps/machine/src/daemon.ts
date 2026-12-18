@@ -95,6 +95,7 @@ import {
   sessionGitCommitPushParamsSchema,
   sessionGitFileActionParamsSchema,
   sessionHandoffParamsSchema,
+  sessionHandoffPreviewParamsSchema,
   sessionHandoffReceiveParamsSchema,
   sessionListParamsSchema,
   sessionListResultSchema,
@@ -109,6 +110,7 @@ import {
   sessionSnapshotParamsSchema,
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
+  sessionTurnUpdateParamsSchema,
   type UnsubFrame,
   worktreeCreateParamsSchema,
   worktreeListParamsSchema,
@@ -2585,6 +2587,21 @@ export class MachineDaemon {
           )) as unknown as JsonObject;
         }
 
+        case "session.handoff.preview": {
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionHandoffPreviewParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.previewHandoffSession(parsed.data)) as unknown as JsonObject;
+        }
+
         case "session.handoff": {
           this.assertAcceptingMutations();
           const clientActionId = this.requireClientActionId(req);
@@ -2826,6 +2843,26 @@ export class MachineDaemon {
                 ? { deviceId: parsed.data.mindDispatch.approvedByDeviceId }
                 : {}),
             }),
+          )) as unknown as JsonObject;
+        }
+
+        case "session.turn.update": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionTurnUpdateParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return (await this.sessions.updateQueuedTurn(
+            parsed.data,
+            clientActionId,
           )) as unknown as JsonObject;
         }
 

@@ -5,7 +5,11 @@ import styles from "./composer.module.css";
 import { FileIcon } from "./file-icon.tsx";
 import { Icon } from "./widgets.tsx";
 
-export type MentionData = { kind: "skill" | "file" | "command"; label: string; token: string };
+export type MentionData = {
+  kind: "skill" | "file" | "directory" | "command";
+  label: string;
+  token: string;
+};
 type SerializedMention = SerializedLexicalNode & { mention: MentionData };
 
 function Mention({ nodeKey, mention }: { nodeKey: NodeKey; mention: MentionData }) {
@@ -16,6 +20,7 @@ function Mention({ nodeKey, mention }: { nodeKey: NodeKey; mention: MentionData 
       tabIndex={-1}
       aria-pressed={selected}
       data-chip={mention.label}
+      data-mention-kind={mention.kind}
       className={styles.chip}
       data-selected={selected}
       title={mention.token}
@@ -27,6 +32,8 @@ function Mention({ nodeKey, mention }: { nodeKey: NodeKey; mention: MentionData 
     >
       {mention.kind === "file" ? (
         <FileIcon path={mention.label} />
+      ) : mention.kind === "directory" ? (
+        <Icon name="folder" size="sm" />
       ) : (
         <Icon name={mention.kind === "skill" ? "zap" : "terminal"} size="sm" />
       )}

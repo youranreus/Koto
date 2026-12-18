@@ -1,4 +1,4 @@
-import { Button, FileIcon, Icon, skillDisplayName } from "@koto/design";
+import { Button, ContextMenu, FileIcon, Icon, skillDisplayName } from "@koto/design";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
@@ -43,6 +43,8 @@ import { isSimpleLsCommand, ShellCommandLine } from "./shell-highlight.tsx";
 
 export interface CodingTurn {
   id: string;
+  userSeq?: number | undefined;
+  assistantSeq?: number | undefined;
   userText: string;
   skillLabels?: ReadonlyMap<string, string>;
   steered?: boolean;
@@ -193,6 +195,7 @@ export function UserMessageBubble({
   animateEnter = false,
   onCopyRecord,
   onOpenFile,
+  onQuote,
 }: {
   text: string;
   timestampMs: number;
@@ -205,6 +208,7 @@ export function UserMessageBubble({
   animateEnter?: boolean | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
+  onQuote?: (() => void) | undefined;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
@@ -278,15 +282,16 @@ export function UserMessageBubble({
         >
           {segments.map(({ seg, key }) => {
             if (seg.kind === "file") {
+              const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");
               return (
                 <button
                   key={key}
                   type="button"
                   className="inlineMentionTag"
-                  data-mention-kind="file"
+                  data-mention-kind={isDir ? "directory" : "file"}
                   onClick={() => onOpenFile?.({ path: seg.path, line: seg.line, label: seg.label })}
                 >
-                  <FileIcon path={seg.path} />
+                  {isDir ? <Icon name="folder" size="sm" /> : <FileIcon path={seg.path} />}
                   <span>{seg.label}</span>
                 </button>
               );
@@ -317,6 +322,17 @@ export function UserMessageBubble({
           </button>
         )}
         <div className="userBubbleHoverAction">
+          {onQuote && (
+            <button
+              type="button"
+              className="richIconBtn msgCopyBtn"
+              aria-label="引用此消息"
+              title="引用此消息"
+              onClick={onQuote}
+            >
+              <Icon name="undo-2" size="sm" />
+            </button>
+          )}
           <TimedCopyIconButton
             label="复制用户消息"
             className="msgCopyBtn"
@@ -1102,6 +1118,7 @@ export function CodingTurnView({
   callbacks,
   onOpenReview,
   onRetry,
+  onQuoteMessage,
   isLatestTurn,
   animateEnter = false,
 }: {
@@ -1114,6 +1131,7 @@ export function CodingTurnView({
   callbacks: RichContentCallbacks;
   onOpenReview?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
+  onQuoteMessage?: ((seq: number) => void) | undefined;
   isLatestTurn: boolean;
   animateEnter?: boolean | undefined;
 }) {
@@ -1181,6 +1199,9 @@ export function CodingTurnView({
   const visibleChanges = showAllChanges ? fileChanges : fileChanges.slice(0, 5);
   const turnEndMs = turn.completedAtMs ?? turn.userTimestampMs;
 
+  const userSeq = turn.userSeq;
+  const assistantSeq = turn.assistantSeq;
+
   return (
     <section
       className="codingTurn"
@@ -1197,6 +1218,9 @@ export function CodingTurnView({
         animateEnter={animateEnter}
         onCopyRecord={callbacks.onCopyRecord}
         onOpenFile={callbacks.onOpenFile}
+        onQuote={
+          onQuoteMessage && userSeq !== undefined ? () => onQuoteMessage(userSeq) : undefined
+        }
       />
 
       <div className="codingReplyLane">
@@ -1345,7 +1369,7 @@ export function CodingTurnView({
             </div>
             <ul className="changeFileList">
               {visibleChanges.map((fc) => (
-                <li key={fc.path}>
+                <li key={fc.path} className="changeFileItem">
                   <button
                     type="button"
                     className="changeFileRow"
@@ -1360,6 +1384,22 @@ export function CodingTurnView({
                       {fc.removed > 0 && <span className="statDel">-{fc.removed}</span>}
                     </span>
                   </button>
+                  {callbacks.onQuoteReference && (
+                    <button
+                      type="button"
+                      className="richIconBtn changeFileQuoteBtn"
+                      aria-label={`引用文件 ${fc.path}`}
+                      title="引用文件到输入框"
+                      onClick={() => {
+                        const base = fc.path.split("/").pop() ?? fc.path;
+                        callbacks.onQuoteReference?.(
+                          `[${base.replaceAll("]", "\\]")}](${fc.path.replaceAll(" ", "%20")})`,
+                        );
+                      }}
+                    >
+                      <Icon name="undo-2" size="xs" />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -1379,18 +1419,30 @@ export function CodingTurnView({
         )}
 
         {!turn.isGenerating && finalCopyText.trim().length > 0 && (
-          <div className={`turnFooter ${isLatestTurn ? "alwaysVisible" : ""}`}>
-            <TimedCopyIconButton
-              label="复制本轮回复"
-              className="msgCopyBtn turnFooterCopy"
-              onCopy={() => writeClipboardText(finalCopyText, "text", callbacks.onCopyRecord)}
-            />
-            <TimestampWithTooltip
-              timestampMs={turnEndMs}
-              className="turnFooterTime"
-              workDurationLabel={workDurationLabel || undefined}
-            />
-          </div>
+          <ContextMenu.Root>
+            <ContextMenu.Trigger asChild>
+              <div className={`turnFooter ${isLatestTurn ? "alwaysVisible" : ""}`}>
+                <TimedCopyIconButton
+                  label="复制本轮回复"
+                  className="msgCopyBtn turnFooterCopy"
+                  onCopy={() => writeClipboardText(finalCopyText, "text", callbacks.onCopyRecord)}
+                />
+                <TimestampWithTooltip
+                  timestampMs={turnEndMs}
+                  className="turnFooterTime"
+                  workDurationLabel={workDurationLabel || undefined}
+                />
+              </div>
+            </ContextMenu.Trigger>
+            {onQuoteMessage && assistantSeq !== undefined && (
+              <ContextMenu.Content>
+                <ContextMenu.Item onSelect={() => onQuoteMessage(assistantSeq)}>
+                  <Icon name="undo-2" size="sm" />
+                  <span>引用此回复</span>
+                </ContextMenu.Item>
+              </ContextMenu.Content>
+            )}
+          </ContextMenu.Root>
         )}
       </div>
     </section>

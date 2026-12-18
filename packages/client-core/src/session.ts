@@ -5,11 +5,14 @@ import {
   type RuntimeRequest,
   runtimeRequestSchema,
   type SessionSnapshot,
+  type SessionTurn,
   sessionRuntimeRequestCreatedPayloadSchema,
   sessionRuntimeRequestResolvedPayloadSchema,
   sessionToolCallPayloadSchema,
   sessionTurnEndedPayloadSchema,
+  sessionTurnQueuedPayloadSchema,
   sessionTurnStartedPayloadSchema,
+  sessionTurnUpdatedPayloadSchema,
   type TurnDraftSnapshotPayload,
   turnDraftSnapshotPayloadSchema,
   turnStreamDeltaPayloadSchema,
@@ -21,6 +24,7 @@ export class SessionFeed {
   readonly runtime = new Map<string, RuntimeRequest>();
   readonly events: EventFrame[];
   readonly session: CodingSession;
+  readonly queued: SessionTurn[];
   private readonly channel: string;
   private readonly cursor: CursorTracker;
   private readonly durableSteps = new Set<string>();
@@ -87,6 +91,7 @@ export class SessionFeed {
     });
     this.events = [...recentEvents];
     this.session = { ...session };
+    this.queued = [...snapshot.queuedTurns];
     for (const raw of snapshot.pendingRuntimeRequests) {
       const request = runtimeRequestSchema.parse(raw);
       if (
@@ -139,14 +144,38 @@ export class SessionFeed {
     if (result.status === "duplicate") return false;
     if (result.status !== "accepted") throw new Error("session_resync_required");
     try {
-      if (frame.event === "session.turn.started") {
-        this.session.activeTurnId = sessionTurnStartedPayloadSchema.parse(frame.payload).turnId;
+      if (frame.event === "session.turn.queued") {
+        const { turn } = sessionTurnQueuedPayloadSchema.parse(frame.payload);
+        const existingIdx = this.queued.findIndex((t) => t.turnId === turn.turnId);
+        if (existingIdx >= 0) this.queued[existingIdx] = turn;
+        else this.queued.push(turn);
+        this.session.queuedTurnCount = this.queued.length;
+      } else if (frame.event === "session.turn.updated") {
+        const { turn } = sessionTurnUpdatedPayloadSchema.parse(frame.payload);
+        const existingIdx = this.queued.findIndex((t) => t.turnId === turn.turnId);
+        if (existingIdx >= 0) this.queued[existingIdx] = turn;
+      } else if (frame.event === "session.turn.started") {
+        const { turnId } = sessionTurnStartedPayloadSchema.parse(frame.payload);
+        const queuedIdx = this.queued.findIndex((t) => t.turnId === turnId);
+        if (queuedIdx >= 0) this.queued.splice(queuedIdx, 1);
+        this.session.queuedTurnCount = this.queued.length;
+        this.session.activeTurnId = turnId;
         this.session.status = "running";
         this.clearDraft();
         this.runtime.clear();
         this.durableSteps.clear();
         this.finalized = false;
         this.thinkingFinal = false;
+      } else if (
+        frame.event === "session.turn.cancelled" &&
+        frame.payload.turnId !== this.session.activeTurnId
+      ) {
+        const { turnId } = sessionTurnEndedPayloadSchema.parse(frame.payload);
+        const queuedIdx = this.queued.findIndex((t) => t.turnId === turnId);
+        if (queuedIdx >= 0) {
+          this.queued.splice(queuedIdx, 1);
+          this.session.queuedTurnCount = this.queued.length;
+        }
       } else if (
         frame.event === "session.runtime_request.created" ||
         frame.event === "session.runtime_request.resolved"

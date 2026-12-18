@@ -81,6 +81,7 @@ export function Navigation({
   onToggleStatus,
   onRenameSession,
   onDeleteSession,
+  onHandoffSession,
   pendingStatusIds,
   connected,
 }: {
@@ -97,6 +98,7 @@ export function Navigation({
   onToggleStatus?: ((id: string, action: SessionStatusAction) => void) | undefined;
   onRenameSession?: ((id: string, title: string) => void | Promise<void>) | undefined;
   onDeleteSession?: ((session: Session) => void) | undefined;
+  onHandoffSession?: ((session: Session) => void) | undefined;
   pendingStatusIds?: ReadonlySet<string> | undefined;
 }) {
   // In live Desktop mode, collapse "已完成" at the bottom above the footer (T3 Code layout).
@@ -542,6 +544,19 @@ export function Navigation({
               <span>{actionTitle}</span>
             </ContextMenu.Item>
           )}
+          {onHandoffSession && (
+            <ContextMenu.Item
+              disabled={Boolean(s.online === false || connected?.busy || isPendingStatus)}
+              onSelect={() => {
+                if (s.online !== false && !connected?.busy && !isPendingStatus) {
+                  onHandoffSession(s);
+                }
+              }}
+            >
+              <Icon name="arrow-left-right" size="sm" />
+              <span>切换智能体 / 交接…</span>
+            </ContextMenu.Item>
+          )}
           {onDeleteSession && (
             <>
               <ContextMenu.Separator />
@@ -592,7 +607,13 @@ export function Navigation({
   return (
     <nav aria-label="会话导航">
       <div className="navTools">
-        <Button shape="circle" disabled={!!connected} aria-label="搜索会话" onClick={openSearch}>
+        <Button
+          shape="circle"
+          disabled={connected?.busy && !connected.requestPending}
+          aria-label="搜索会话"
+          title="搜索会话（⌘K）"
+          onClick={openSearch}
+        >
           <Icon name="search" />
         </Button>
         <Button

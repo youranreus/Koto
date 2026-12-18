@@ -42,7 +42,7 @@ export interface RichContentCallbacks {
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;
   onOpenLink?: ((url: string, title: string) => void) | undefined;
-  onQuoteReference?: ((refStr: string) => void) | undefined;
+  onQuoteReference?: ((refStr: string, snippet?: string) => void) | undefined;
   onZoom?: ((payload: ZoomPayload) => void) | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }
@@ -533,13 +533,18 @@ export function CodeBlockView({
             <span>预览 HTML</span>
           </button>
         )}
-        {callbacks.onQuoteReference && quoteLabel && (
+        {callbacks.onQuoteReference && (quoteLabel || copySource.trim()) && (
           <button
             type="button"
             className="richIconBtn codePillIconBtn"
             aria-label="引用此代码块"
             title="引用到对话"
-            onClick={() => callbacks.onQuoteReference?.(quoteLabel)}
+            onClick={() =>
+              callbacks.onQuoteReference?.(
+                quoteLabel || (lang ? `${lang} 代码片段` : "代码片段"),
+                copySource,
+              )
+            }
           >
             <Icon name="undo-2" size="sm" />
           </button>

@@ -38,7 +38,7 @@ export type Completion = {
   label: string;
   detail?: string;
   token: string;
-  kind?: "file" | "skill" | "command" | undefined;
+  kind?: "file" | "directory" | "skill" | "command" | undefined;
   prefix?: string | undefined;
   directory?: string | undefined;
   scope?: "project" | "user" | undefined;
@@ -104,11 +104,18 @@ function $projectMentions(
       continue;
     }
     const token = part.getTextContent();
-    const file = token.startsWith("[");
-    const label = file
+    const isWorkspaceRef = token.startsWith("[");
+    const label = isWorkspaceRef
       ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]")
       : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
-    part.replace(new MentionNode({ kind: file ? "file" : "skill", token, label }));
+    const isDir = isWorkspaceRef && label.endsWith("/");
+    part.replace(
+      new MentionNode({
+        kind: isWorkspaceRef ? (isDir ? "directory" : "file") : "skill",
+        token,
+        label,
+      }),
+    );
   }
 }
 
@@ -132,9 +139,9 @@ function $trigger(inline = false) {
   if (!$isTextNode(node) || node.isToken()) return;
   const offset = selection.anchor.offset;
   const prefix = node.getTextContent().slice(0, offset);
-  const match = (inline ? /([@/])([^\s@]*)$/u : /(?:^|[^\w./\\@\-$])([@$/])([^\s@$]*)$/u).exec(
-    prefix,
-  );
+  const match = inline
+    ? (/([@/])([^\s@]*)$/u.exec(prefix) ?? /(?:^|[^\w./\\@\-$])(\$)([^\s@$]*)$/u.exec(prefix))
+    : /(?:^|[^\w./\\@\-$])([@$/])([^\s@$]*)$/u.exec(prefix);
   if (!match) return;
   const query = match[2] ?? "";
   const kind: Trigger["kind"] = match[1] === "@" ? "file" : match[1] === "$" ? "skill" : "slash";
@@ -416,8 +423,10 @@ function Editor({
             {results?.target !== trigger
               ? "正在查找…"
               : trigger.kind === "file"
-                ? "未找到文件"
-                : "未找到命令或技能"}
+                ? "未找到文件或目录"
+                : trigger.kind === "skill"
+                  ? "未找到技能"
+                  : "未找到命令或技能"}
           </span>
         </div>
       )}
@@ -442,6 +451,14 @@ function Editor({
               {item.kind === "file" ? (
                 <>
                   <FileIcon path={item.path ?? item.label} />
+                  <span className={styles.name}>{item.label}</span>
+                  {(item.directory || (item.detail && item.detail !== item.label)) && (
+                    <span className={styles.dir}>{item.directory ?? item.detail}</span>
+                  )}
+                </>
+              ) : item.kind === "directory" ? (
+                <>
+                  <Icon name="folder" size="sm" />
                   <span className={styles.name}>{item.label}</span>
                   {(item.directory || (item.detail && item.detail !== item.label)) && (
                     <span className={styles.dir}>{item.directory ?? item.detail}</span>

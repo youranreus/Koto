@@ -8334,6 +8334,9 @@
         "fileExtension": {
           "type": "string"
         },
+        "isDirectory": {
+          "type": "boolean"
+        },
         "isImage": {
           "type": "boolean"
         },
@@ -8357,6 +8360,9 @@
         "cwd": {
           "minLength": 1,
           "type": "string"
+        },
+        "includeDirectories": {
+          "type": "boolean"
         },
         "limit": {
           "maximum": 200,
@@ -9252,6 +9258,15 @@
         "project"
       ],
       "type": "object"
+    },
+    "PromptDeliveryMode": {
+      "$id": "#/$defs/PromptDeliveryMode",
+      "enum": [
+        "auto",
+        "steer",
+        "queue"
+      ],
+      "type": "string"
     },
     "ProtocolRole": {
       "$id": "#/$defs/ProtocolRole",
@@ -10553,6 +10568,7 @@
       "$id": "#/$defs/SessionEventType",
       "enum": [
         "session.turn.queued",
+        "session.turn.updated",
         "session.turn.started",
         "session.user_message",
         "session.assistant_message",
@@ -10945,6 +10961,59 @@
       ],
       "type": "object"
     },
+    "SessionHandoffPreviewParams": {
+      "$id": "#/$defs/SessionHandoffPreviewParams",
+      "additionalProperties": false,
+      "properties": {
+        "createWorktree": {
+          "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "note": {
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetHarnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "targetProjectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "useMainWorkspace": {
+          "type": "boolean"
+        },
+        "worktreeId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceSessionId",
+        "targetHarnessId"
+      ],
+      "type": "object"
+    },
+    "SessionHandoffPreviewResult": {
+      "$id": "#/$defs/SessionHandoffPreviewResult",
+      "additionalProperties": false,
+      "properties": {
+        "brief": {
+          "$ref": "#/$defs/HandoffBrief"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "brief",
+        "epochId"
+      ],
+      "type": "object"
+    },
     "SessionHandoffReceiveParams": {
       "$id": "#/$defs/SessionHandoffReceiveParams",
       "additionalProperties": false,
@@ -11208,6 +11277,9 @@
           },
           "maxItems": 5,
           "type": "array"
+        },
+        "deliveryMode": {
+          "$ref": "#/$defs/PromptDeliveryMode"
         },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
@@ -12137,6 +12209,77 @@
         "sessionId",
         "turnId",
         "startedAt"
+      ],
+      "type": "object"
+    },
+    "SessionTurnUpdateParams": {
+      "$id": "#/$defs/SessionTurnUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turnId",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "SessionTurnUpdateResult": {
+      "$id": "#/$defs/SessionTurnUpdateResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turn",
+        "epochId",
+        "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionTurnUpdatedPayload": {
+      "$id": "#/$defs/SessionTurnUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turn": {
+          "$ref": "#/$defs/SessionTurn"
+        }
+      },
+      "required": [
+        "sessionId",
+        "turn"
       ],
       "type": "object"
     },

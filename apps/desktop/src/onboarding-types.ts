@@ -88,10 +88,27 @@ export interface Followup {
   pastedTexts?: string[];
   attachmentIds?: string[];
   referenceSeqs?: number[];
+  deliveryMode?: import("@koto/protocol").PromptDeliveryMode;
 }
 type DisplayAttachments = readonly { id: string; filename: string; sizeBytes: number }[];
 
 export interface LocalView {
+  maxRuntimeMode?: import("@koto/protocol").RuntimeMode | undefined;
+  queuedTurns?:
+    | readonly {
+        turnId: string;
+        prompt: string;
+        attachments?: DisplayAttachments | undefined;
+        createdAt: string;
+      }[]
+    | undefined;
+  handoffPreview?:
+    | {
+        sourceSessionId: string;
+        targetHarnessId: import("@koto/protocol").HarnessId;
+        brief: import("@koto/protocol").HandoffBrief;
+      }
+    | undefined;
   tokenUsage?: import("@koto/protocol").SessionTokenUsage | undefined;
   workspaceOptions?:
     | {
@@ -174,6 +191,9 @@ export interface LocalView {
         cwd: string;
         branch?: string | undefined;
         worktreeId?: string | undefined;
+        handoffFromSessionId?: string | undefined;
+        handoffSource?: import("@koto/protocol").HandoffSourceSummary | undefined;
+        handoffBrief?: import("@koto/protocol").HandoffBrief | undefined;
       }
     | undefined;
   rows: readonly {

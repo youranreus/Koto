@@ -580,4 +580,80 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
       await client.close();
     }
   }, 15_000);
+
+  it("previews local same-machine handoff brief without mutating sessions or worktrees", async () => {
+    const baseDir = createTempDir("koto-handoff-preview-base-");
+    const repoDir = createTempDir("koto-handoff-preview-repo-");
+    initGitRepo(repoDir, "main");
+
+    const { daemon } = startThreeTrackDaemon(baseDir);
+    await daemon.start();
+
+    const store = daemon.getStore();
+    const client = await connectLoopback(daemon);
+    try {
+      const regRes = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          { rootPath: repoDir, name: "PreviewRepo" },
+          { clientActionId: "act-prev-reg-1" },
+        ),
+      );
+      const projectId = regRes.project.projectId;
+
+      const srcRes = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "codex",
+            title: "Codex Preview Source",
+            runtimeMode: "approval-required",
+            prompt: "Summarize project layout",
+          },
+          { clientActionId: "act-prev-src-1" },
+        ),
+      );
+
+      await waitFor(
+        () => store.getSession(srcRes.session.sessionId)?.activeTurnId === undefined,
+        5_000,
+      );
+
+      writeFileSync(join(repoDir, "dirty.txt"), "uncommitted change\n", "utf8");
+
+      const previewRes = (await client.mux.request("session.handoff.preview", {
+        sourceSessionId: srcRes.session.sessionId,
+        targetHarnessId: "claude",
+        createWorktree: {
+          branch: "feat/preview-branch",
+          createBranch: true,
+          baseBranch: "main",
+        },
+        note: "Please review dirty.txt next",
+      })) as {
+        epochId: string;
+        brief: {
+          sourceSessionId: string;
+          sourceTitle: string;
+          renderedPrompt: string;
+          workspace: { isDirty: boolean; changedFilesCount: number };
+        };
+      };
+
+      expect(previewRes.epochId).toBeTruthy();
+      expect(previewRes.brief.sourceSessionId).toBe(srcRes.session.sessionId);
+      expect(previewRes.brief.sourceTitle).toBe("Codex Preview Source");
+      expect(previewRes.brief.workspace.isDirty).toBe(true);
+      expect(previewRes.brief.workspace.changedFilesCount).toBeGreaterThanOrEqual(1);
+      expect(previewRes.brief.renderedPrompt).toContain("Please review dirty.txt next");
+      expect(previewRes.brief.renderedPrompt).toContain("feat/preview-branch");
+
+      // Read-only preview must not create sessions or worktrees
+      expect(store.listSessions(projectId)).toHaveLength(1);
+      expect(store.listWorktrees(projectId)).toHaveLength(0);
+    } finally {
+      await client.close();
+    }
+  }, 15_000);
 });

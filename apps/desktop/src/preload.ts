@@ -230,6 +230,24 @@ contextBridge.exposeInMainWorld("koto", {
       )
         throw Error("拒绝访问");
     }
+    if (intent.kind === "removeWorktree") {
+      const current = activation?.event;
+      activation = undefined;
+      const button =
+        current?.target instanceof Element
+          ? current.target.closest<HTMLElement>("[data-remove-worktree]")
+          : null;
+      if (
+        current?.type !== "click" ||
+        current.eventPhase === Event.NONE ||
+        !button ||
+        button.dataset.removeWorktree !== intent.worktreeId ||
+        button.dataset.projectId !== intent.projectId ||
+        button.dataset.targetKey !== intent.targetKey ||
+        (intent.force === true) !== (button.dataset.forceRemoveWorktree === "true")
+      )
+        throw Error("拒绝访问");
+    }
     if (
       (intent.kind === "dispatch" &&
         !["refresh", "prepare", "options"].includes(intent.action.kind)) ||

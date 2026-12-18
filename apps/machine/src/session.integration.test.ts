@@ -1312,4 +1312,159 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
 
     await client.conn.close();
   });
+
+  it("supports explicit deliveryMode=queue on steer-capable harness and edits queued turn prompts before execution", async () => {
+    const baseDir = makeTempDir("koto-queue-edit-daemon-");
+    const steerCaps = harnessCapabilitiesSchema.parse({
+      resumeSession: false,
+      loadSession: false,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: true,
+      requestPermission: false,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    });
+
+    let releaseTurn1: (() => void) | undefined;
+    const promptsExecuted: string[] = [];
+    const steeredPrompts: string[] = [];
+    const loaded = new Set<string>();
+    const steerAdapter: HarnessAdapter = {
+      harnessId: "codex",
+      getDefaultCapabilities: () => steerCaps,
+      async createSession(input) {
+        loaded.add(input.sessionId);
+        return {
+          harnessId: "codex",
+          harnessSessionId: `steer-${input.sessionId}`,
+          capabilities: steerCaps,
+          model: input.model ?? "gpt-5",
+        };
+      },
+      async resumeSession(input) {
+        loaded.add(input.sessionId);
+        return {
+          harnessId: "codex",
+          harnessSessionId: input.harnessSessionId,
+          capabilities: steerCaps,
+          model: input.model ?? "gpt-5",
+        };
+      },
+      async prompt(input, callbacks) {
+        promptsExecuted.push(input.prompt);
+        if (input.prompt === "HOLD_TURN_1") {
+          await new Promise<void>((resolve) => {
+            releaseTurn1 = resolve;
+          });
+        }
+        callbacks.onTextDelta(`ECHO:${input.prompt}`);
+        return { stopReason: "end_turn" };
+      },
+      async steerTurn(_sessionId, _harnessSessionId, prompt) {
+        steeredPrompts.push(prompt);
+      },
+      async cancel() {},
+      async unloadSession(sessionId) {
+        loaded.delete(sessionId);
+      },
+      isSessionLoaded(sessionId) {
+        return loaded.has(sessionId);
+      },
+      async dispose() {
+        loaded.clear();
+      },
+    };
+
+    const { projectDir, discovery } = await startFakeAcpDaemon({
+      baseDir,
+      harnessAdapters: new Map([["codex", steerAdapter]]),
+    });
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const regRes = (await client.mux.request("project.register", {
+      rootPath: projectDir,
+    })) as { project: { projectId: string } };
+    const created = (await client.mux.request(
+      "session.create",
+      {
+        projectId: regRes.project.projectId,
+        harnessId: "codex",
+        runtimeMode: "full-access",
+      },
+      { clientActionId: "qedit-create-1" },
+    )) as SessionCreateResult;
+    const sessionId = created.session.sessionId;
+
+    const events: EventFrame[] = [];
+    client.mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) events.push(ev);
+    });
+    await subscribeSession(client.mux, {
+      id: "sub-qedit",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    // Turn 1 starts and holds
+    const turn1 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "HOLD_TURN_1" },
+      { clientActionId: "qedit-turn-1" },
+    )) as SessionPromptResult;
+    expect(turn1.queued).toBe(false);
+    await waitFor(() => releaseTurn1 !== undefined);
+
+    // Explicit deliveryMode: "queue" must queue instead of steering even on steer-capable Codex
+    const turn2 = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "ORIGINAL_QUEUED_TEXT", deliveryMode: "queue" },
+      { clientActionId: "qedit-turn-2" },
+    )) as SessionPromptResult;
+    expect(turn2.queued).toBe(true);
+    expect(steeredPrompts).toEqual([]);
+
+    // Edit queued turn prompt atomically
+    const updated = (await client.mux.request(
+      "session.turn.update",
+      { sessionId, turnId: turn2.turn.turnId, prompt: "EDITED_QUEUED_TEXT" },
+      { clientActionId: "qedit-update-2" },
+    )) as { turn: { turnId: string; prompt: string; status: string } };
+    expect(updated.turn.turnId).toBe(turn2.turn.turnId);
+    expect(updated.turn.prompt).toBe("EDITED_QUEUED_TEXT");
+    expect(updated.turn.status).toBe("queued");
+
+    expect(
+      events.some(
+        (e) =>
+          e.event === "session.turn.updated" &&
+          (e.payload.turn as { prompt?: string } | undefined)?.prompt === "EDITED_QUEUED_TEXT",
+      ),
+    ).toBe(true);
+
+    // Release turn 1 -> turn 2 executes with edited prompt
+    releaseTurn1?.();
+    await waitFor(() =>
+      events.some(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === turn2.turn.turnId,
+      ),
+    );
+    expect(promptsExecuted).toEqual(["HOLD_TURN_1", "EDITED_QUEUED_TEXT"]);
+
+    // Updating a completed turn must fail
+    await expect(
+      client.mux.request(
+        "session.turn.update",
+        { sessionId, turnId: turn2.turn.turnId, prompt: "TOO_LATE" },
+        { clientActionId: "qedit-update-late" },
+      ),
+    ).rejects.toSatisfy((err: unknown) => isKotoTransportError(err));
+
+    await client.conn.close();
+  });
 });

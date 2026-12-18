@@ -297,13 +297,26 @@ function parsePayload(request: Record<string, unknown>): Intent {
         return { kind, projectId, sessionId, seq };
       break;
     }
-    case "prompt":
+    case "prompt": {
+      const deliveryMode = request.deliveryMode;
+      const validDelivery =
+        deliveryMode === undefined ||
+        deliveryMode === "auto" ||
+        deliveryMode === "steer" ||
+        deliveryMode === "queue";
       if (
         keys.every((key) =>
-          ["kind", "sessionId", "prompt", "pastedTexts", "attachmentIds", "referenceSeqs"].includes(
-            key,
-          ),
+          [
+            "kind",
+            "sessionId",
+            "prompt",
+            "pastedTexts",
+            "attachmentIds",
+            "referenceSeqs",
+            "deliveryMode",
+          ].includes(key),
         ) &&
+        validDelivery &&
         nonempty(sessionId) &&
         typeof prompt === "string" &&
         (pastedTexts === undefined || validPastes(pastedTexts)) &&
@@ -316,8 +329,10 @@ function parsePayload(request: Record<string, unknown>): Intent {
           ...(attachmentIds ? { attachmentIds } : {}),
           ...(referenceSeqs ? { referenceSeqs } : {}),
           ...(pastedTexts ? { pastedTexts } : {}),
+          ...(deliveryMode ? { deliveryMode } : {}),
         };
       break;
+    }
     case "stop":
       if (keys.length === 3 && nonempty(sessionId) && nonempty(turnId))
         return { kind, sessionId, turnId };

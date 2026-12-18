@@ -10,20 +10,30 @@ import {
   machineConfigUpdateResultSchema,
   machineEnrollResultSchema,
   type Project,
+  type PromptDeliveryMode,
   projectBranchesListResultSchema,
   projectFilesSearchResultSchema,
   projectListResultSchema,
   projectRegisterResultSchema,
+  RUNTIME_MODES,
+  type RuntimeMode,
+  type SessionHandoffParams,
+  type SessionHandoffPreviewParams,
   type SessionStrategyUpdateParams,
+  sessionCancelResultSchema,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
   sessionGitCheckoutResultSchema,
+  sessionHandoffPreviewResultSchema,
+  sessionHandoffResultSchema,
   sessionListResultSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
   sessionStrategyUpdateParamsSchema,
   sessionStrategyUpdateResultSchema,
+  sessionTurnUpdateResultSchema,
   worktreeListResultSchema,
+  worktreeRemoveResultSchema,
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
 import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachments.ts";
@@ -162,6 +172,7 @@ export class LocalClient {
   private directoryGeneration = 0;
   private syncedDirectory = false;
   private projects: Project[] = [];
+  private machineMaxRuntimeMode: RuntimeMode | undefined;
   private record: LocalRecord | undefined;
   private savedHistory: History | undefined;
   private readonly sending = new Map<string, LocalConnection>();
@@ -289,6 +300,15 @@ export class LocalClient {
       return undefined;
     return JSON.stringify([record.pending.clientActionId, record.epochId, connection.epochId]);
   }
+  private effectiveMaxRuntimeMode(): RuntimeMode | undefined {
+    const machineMode = this.machineMaxRuntimeMode;
+    const projectMode = this.record?.project.maxRuntimeMode;
+    if (!machineMode) return projectMode;
+    if (!projectMode) return machineMode;
+    return RUNTIME_MODES.indexOf(machineMode) <= RUNTIME_MODES.indexOf(projectMode)
+      ? machineMode
+      : projectMode;
+  }
   snapshot() {
     const events = this.feed?.events ?? this.savedHistory?.events ?? [];
     const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
@@ -298,6 +318,7 @@ export class LocalClient {
         this.record?.project.machineId ??
         this.directoryIdentity?.machineId,
       connected: this.connected,
+      maxRuntimeMode: this.effectiveMaxRuntimeMode(),
       projects:
         this.projects.length || !this.record || this.ready ? this.projects : [this.record.project],
       sessions: this.sessions,
@@ -312,6 +333,7 @@ export class LocalClient {
       )?.value,
       project: this.record?.project,
       session: session ? this.strategies.visible(session) : undefined,
+      queuedTurns: [...(this.feed?.queued ?? [])],
       pending: this.record?.pending,
       manualReturnId: this.manualReturnId(),
       returnableId:
@@ -355,6 +377,17 @@ export class LocalClient {
     );
     this.projects = projects;
     this.directoryIdentity = { machineId: connection.machineId, epochId: connection.epochId };
+  }
+  async requestMachineConfig() {
+    const connection = this.online();
+    const cfg = machineConfigGetResultSchema.parse(
+      await connection.request("machine.config.get", {}),
+    );
+    if (this.online() === connection) {
+      this.machineMaxRuntimeMode = cfg.config.maxRuntimeMode;
+      this.publish();
+    }
+    return cfg.config;
   }
   async refreshWorkspace() {
     const connection = this.online();
@@ -589,7 +622,7 @@ export class LocalClient {
       displayName?: string;
       detail: string;
       token: string;
-      kind?: "file" | "skill" | "command" | undefined;
+      kind?: "file" | "directory" | "skill" | "command" | undefined;
       path?: string | undefined;
       directory?: string | undefined;
       prefix?: string | undefined;
@@ -626,7 +659,12 @@ export class LocalClient {
     const { query } = input;
     if (input.kind === "file") {
       const result = projectFilesSearchResultSchema.parse(
-        await connection.request("project.files.search", { cwd, query, limit: 50 }),
+        await connection.request("project.files.search", {
+          cwd,
+          query,
+          limit: 50,
+          includeDirectories: true,
+        }),
       );
       current();
       if (result.cwd !== cwd || result.query !== query) throw Error("wrong_directory");
@@ -638,23 +676,21 @@ export class LocalClient {
             !/[\r\n]/.test(f.relativePath),
         )
         .slice(0, 50)
-        .map(({ basename, relativePath }) => {
+        .map(({ basename, relativePath, isDirectory }) => {
           const slash = relativePath.lastIndexOf("/");
           const directory = slash > 0 ? relativePath.slice(0, slash) : undefined;
+          const displayLabel = isDirectory ? `${basename}/` : basename;
+          const displayDetail = isDirectory ? `${relativePath}/` : relativePath;
+          const encodedPath = displayDetail
+            .replaceAll("%", "%25")
+            .replaceAll(" ", "%20")
+            .replaceAll("(", "%28")
+            .replaceAll(")", "%29");
           return {
-            label: basename,
-            detail: relativePath,
-            token:
-              "[" +
-              basename.replaceAll("]", "\\]") +
-              "](" +
-              relativePath
-                .replaceAll("%", "%25")
-                .replaceAll(" ", "%20")
-                .replaceAll("(", "%28")
-                .replaceAll(")", "%29") +
-              ")",
-            kind: "file" as const,
+            label: displayLabel,
+            detail: displayDetail,
+            token: `[${displayLabel.replaceAll("]", "\\]")}](${encodedPath})`,
+            kind: isDirectory ? ("directory" as const) : ("file" as const),
             path: relativePath,
             ...(directory ? { directory } : {}),
           };
@@ -1330,7 +1366,7 @@ export class LocalClient {
     input: Pick<
       LocalCreate,
       "prompt" | "runtimeMode" | "interactionMode" | "model" | "thinkingLevel"
-    > & { sessionId: string },
+    > & { sessionId: string; deliveryMode?: PromptDeliveryMode },
     pastedTexts?: readonly string[],
   ) {
     if (this.strategies.saving(input.sessionId)) {
@@ -1365,7 +1401,85 @@ export class LocalClient {
       },
       pastedTexts,
       session.sessionId,
+      undefined,
+      input.deliveryMode,
     );
+  }
+  async updateQueuedTurn(sessionId: string, turnId: string, prompt: string) {
+    const connection = this.online();
+    const feed = this.feed;
+    if (
+      this.detail !== "ready" ||
+      !feed ||
+      feed.session.sessionId !== sessionId ||
+      !feed.queued.some((t) => t.turnId === turnId)
+    )
+      throw Error("expired_turn");
+    const result = sessionTurnUpdateResultSchema.parse(
+      await connection.request("session.turn.update", { sessionId, turnId, prompt }, this.newId()),
+    );
+    if (this.feed === feed && this.connection === connection) {
+      const idx = feed.queued.findIndex((t) => t.turnId === turnId);
+      if (idx >= 0) feed.queued[idx] = result.turn;
+      this.publish();
+    }
+    return result.turn;
+  }
+  async cancelQueuedTurn(sessionId: string, turnId: string) {
+    const connection = this.online();
+    const feed = this.feed;
+    if (
+      this.detail !== "ready" ||
+      !feed ||
+      feed.session.sessionId !== sessionId ||
+      !feed.queued.some((t) => t.turnId === turnId)
+    )
+      throw Error("expired_turn");
+    const existing = feed.queued.find((t) => t.turnId === turnId);
+    const result = sessionCancelResultSchema.parse(
+      await connection.request("session.cancel", { sessionId, turnId }, this.newId()),
+    );
+    if (this.feed === feed && this.connection === connection) {
+      const idx = feed.queued.findIndex((t) => t.turnId === turnId);
+      if (idx >= 0) {
+        feed.queued.splice(idx, 1);
+        feed.session.queuedTurnCount = feed.queued.length;
+      }
+      this.publish();
+    }
+    return { result, cancelledTurn: existing };
+  }
+  async removeWorktree(projectId: string, worktreeId: string, force = false) {
+    const connection = this.online();
+    if (!this.projects.some((p) => p.projectId === projectId)) throw Error("wrong_project");
+    const result = worktreeRemoveResultSchema.parse(
+      await connection.request("worktree.remove", { worktreeId, force }, this.newId()),
+    );
+    if (result.epochId !== connection.epochId) throw Error("wrong_project");
+    return result;
+  }
+  async previewHandoff(params: SessionHandoffPreviewParams) {
+    const connection = this.online();
+    const result = sessionHandoffPreviewResultSchema.parse(
+      await connection.request("session.handoff.preview", params),
+    );
+    if (result.epochId !== connection.epochId) throw Error("wrong_session");
+    return result;
+  }
+  async handoffSession(params: SessionHandoffParams) {
+    const connection = this.online();
+    const result = sessionHandoffResultSchema.parse(
+      await connection.request("session.handoff", params, this.newId()),
+    );
+    if (this.online() !== connection || result.epochId !== connection.epochId)
+      throw Error("wrong_session");
+    this.remember(result.session);
+    const targetProject =
+      this.projects.find((p) => p.projectId === result.session.projectId) ?? this.record?.project;
+    if (targetProject) {
+      await this.selectSession(result.session.sessionId);
+    }
+    return result;
   }
   async createSession(input: LocalCreate, pastedTexts?: readonly string[]) {
     if (this.record?.session) throw Error("cannot_create");
@@ -1446,6 +1560,7 @@ export class LocalClient {
     pastedTexts?: readonly string[],
     followUp?: string,
     failed?: PendingCreate,
+    deliveryMode?: PromptDeliveryMode,
   ) {
     const connection = this.online();
     if (input.worktreeId && input.createWorktree) throw Error("ambiguous_worktree");
@@ -1561,7 +1676,11 @@ export class LocalClient {
       if (retry) {
         if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
         const session = this.feed.session;
-        const params = sessionPromptParamsSchema.parse({ ...wire, sessionId: retry });
+        const params = sessionPromptParamsSchema.parse({
+          ...wire,
+          sessionId: retry,
+          ...(deliveryMode ? { deliveryMode } : {}),
+        });
         const result = sessionPromptResultSchema.parse(
           await connection.request("session.prompt", params, pending.clientActionId),
         );

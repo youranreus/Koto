@@ -63,3 +63,31 @@ test("目录就绪后粘贴 Markdown 文件和技能，不用重开就能整体�
   await input.press("Backspace");
   await expect(input).toHaveText("请看 ");
 });
+
+test("inline 模式支持 @ 目录引用、$ 技能与 / 命令内联补全", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--inline-mentions&viewMode=story");
+  const input = page.getByRole("textbox", { name: "内联输入" });
+  await input.click();
+  await page.keyboard.insertText("检查 @");
+  const dirOpt = page.getByRole("option", { name: /src\// });
+  await expect(dirOpt).toBeVisible();
+  await dirOpt.click();
+  await expect(input.locator('[data-chip="src/"]')).toHaveAttribute(
+    "data-mention-kind",
+    "directory",
+  );
+  await page.keyboard.insertText(" $rev");
+  const skillOpt = page.getByRole("option", { name: /Code Review/ });
+  await expect(skillOpt).toBeVisible();
+  await skillOpt.click();
+  await expect(input.locator('[data-chip="Code Review"]')).toHaveAttribute(
+    "data-mention-kind",
+    "skill",
+  );
+  await page.keyboard.insertText(" /comp");
+  const cmdOpt = page.getByRole("option", { name: /\/compact/ });
+  await expect(cmdOpt).toBeVisible();
+  await cmdOpt.click();
+  await input.press("Meta+Enter");
+  await expect(page.getByTestId("inline-sent")).toHaveText("检查 [src/](src/)  $review  /compact ");
+});

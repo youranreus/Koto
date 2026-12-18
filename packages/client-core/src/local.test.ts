@@ -2300,3 +2300,235 @@ test("live turn events immediately sync active session status into the directory
   expect(client.snapshot().sessions[0]?.activeTurnId).toBe("t2");
   expect(client.sessionDirectory().sessions[0]?.status).toBe("running");
 });
+
+test("tracks queuedTurns lifecycle, supports edit/cancel queued turns, directory completion, worktree removal, and local handoff", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let deliver: Parameters<LocalConnection["subscribe"]>[1] | undefined;
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const queuedTurn = {
+    turnId: "t-q1",
+    sessionId: session.sessionId,
+    status: "queued" as const,
+    prompt: "排队原始消息",
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    createdAt: timestamp,
+  };
+  const handoffSessionRecord = {
+    ...session,
+    sessionId: "s-handoff",
+    harnessId: "claude" as const,
+    title: "测试 → claude",
+    activeTurnId: undefined,
+    status: "idle" as const,
+    handoffFromSessionId: session.sessionId,
+    handoffSource: {
+      sessionId: session.sessionId,
+      machineId: "m",
+      harnessId: "codex" as const,
+      title: session.title,
+      projectId: "p",
+    },
+    sessionSeq: 1,
+  };
+  const sampleBrief = {
+    sourceSessionId: session.sessionId,
+    sourceHarnessId: "codex" as const,
+    sourceTitle: session.title,
+    sourceProjectId: "p",
+    sourceCwd: "/repo",
+    workspace: {
+      cwd: "/repo",
+      isGitRepository: true,
+      isDirty: false,
+      changedFilesCount: 0,
+    },
+    recentTranscript: [],
+    renderedPrompt: "# Structured Handoff Brief",
+    generatedAt: timestamp,
+  };
+
+  await client.connect(
+    connection({
+      request: async (method, params) => {
+        calls.push({ method, params });
+        if (method === "machine.config.get") {
+          return {
+            config: {
+              name: "Mac",
+              localCeiling: "auto-dispatch",
+              maxRuntimeMode: "auto-accept-edits",
+              mindMaxRuntimeMode: "approval-required",
+              allowRemoteTerminal: false,
+            },
+          };
+        }
+        if (method === "project.list") return directory;
+        if (method === "session.list") return { ...directory, sessions: [session] };
+        if (method === "project.files.search") {
+          return {
+            cwd: "/repo",
+            query: "src",
+            files: [
+              {
+                relativePath: "src/components",
+                basename: "components",
+                directory: "src",
+                isImage: false,
+                isDirectory: true,
+              },
+            ],
+            truncated: false,
+          };
+        }
+        if (method === "session.turn.update") {
+          return {
+            sessionId: session.sessionId,
+            turn: { ...queuedTurn, prompt: "已编辑排队消息" },
+            epochId: "epoch",
+            sessionSeq: 4,
+          };
+        }
+        if (method === "session.cancel") {
+          return {
+            sessionId: session.sessionId,
+            turnId: "t-q1",
+            cancelled: true,
+            epochId: "epoch",
+            sessionSeq: 5,
+          };
+        }
+        if (method === "worktree.remove") {
+          return {
+            worktreeId: "wt-1",
+            projectId: "p",
+            removed: true,
+            forced: false,
+            epochId: "epoch",
+            machineSeq: 3,
+          };
+        }
+        if (method === "session.handoff.preview") {
+          return { brief: sampleBrief, epochId: "epoch" };
+        }
+        if (method === "session.handoff") {
+          return {
+            session: handoffSessionRecord,
+            brief: sampleBrief,
+            epochId: "epoch",
+            machineSeq: 4,
+            sessionSeq: 1,
+          };
+        }
+        throw Error(method);
+      },
+      subscribe: async (id, onFrame, receive) => {
+        deliver = onFrame;
+        if (id === "s-handoff") {
+          receive({
+            epochId: "epoch",
+            sessionSeq: 1,
+            session: handoffSessionRecord,
+            queuedTurns: [],
+            pendingRuntimeRequests: [],
+            recentEvents: [],
+            generatedAt: timestamp,
+          });
+        } else {
+          receive(snapshot);
+        }
+        return () => {};
+      },
+    }),
+  );
+
+  await client.requestMachineConfig();
+  expect(client.snapshot().maxRuntimeMode).toBe("auto-accept-edits");
+
+  await client.requestSessions();
+  await client.selectSession(session.sessionId);
+
+  // Directory completion
+  const completions = await client.complete({
+    projectId: "p",
+    sessionId: session.sessionId,
+    harnessId: "codex",
+    kind: "file",
+    query: "src",
+  });
+  expect(completions).toEqual([
+    {
+      label: "components/",
+      detail: "src/components/",
+      token: "[components/](src/components/)",
+      kind: "directory",
+      path: "src/components",
+      directory: "src",
+    },
+  ]);
+
+  // Queued turn events
+  deliver?.({
+    type: "event",
+    channel: `session:${session.sessionId}`,
+    seq: 3,
+    event: "session.turn.queued",
+    timestamp,
+    epochId: "epoch",
+    payload: { sessionId: session.sessionId, turn: queuedTurn },
+  });
+  expect(client.snapshot().queuedTurns).toHaveLength(1);
+  expect(client.snapshot().queuedTurns[0]?.prompt).toBe("排队原始消息");
+
+  await client.updateQueuedTurn(session.sessionId, "t-q1", "已编辑排队消息");
+  deliver?.({
+    type: "event",
+    channel: `session:${session.sessionId}`,
+    seq: 4,
+    event: "session.turn.updated",
+    timestamp,
+    epochId: "epoch",
+    payload: { sessionId: session.sessionId, turn: { ...queuedTurn, prompt: "已编辑排队消息" } },
+  });
+  expect(client.snapshot().queuedTurns[0]?.prompt).toBe("已编辑排队消息");
+
+  await client.cancelQueuedTurn(session.sessionId, "t-q1");
+  deliver?.({
+    type: "event",
+    channel: `session:${session.sessionId}`,
+    seq: 5,
+    event: "session.turn.cancelled",
+    timestamp,
+    epochId: "epoch",
+    payload: {
+      sessionId: session.sessionId,
+      turnId: "t-q1",
+      status: "cancelled",
+      completedAt: timestamp,
+    },
+  });
+  expect(client.snapshot().queuedTurns).toEqual([]);
+  // Cancelling a queued turn must NOT terminate the active running turn
+  expect(client.snapshot().session?.activeTurnId).toBe("t");
+
+  // Standalone worktree removal
+  const removed = await client.removeWorktree("p", "wt-1", false);
+  expect(removed.removed).toBe(true);
+  expect(calls.some((c) => c.method === "worktree.remove")).toBe(true);
+
+  // Local handoff preview & execution
+  const preview = await client.previewHandoff({
+    sourceSessionId: session.sessionId,
+    targetHarnessId: "claude",
+  });
+  expect(preview.brief.renderedPrompt).toContain("Structured Handoff Brief");
+
+  const handedOff = await client.handoffSession({
+    sourceSessionId: session.sessionId,
+    targetHarnessId: "claude",
+    autoStartTurn: false,
+  });
+  expect(handedOff.session.sessionId).toBe("s-handoff");
+  expect(client.snapshot().session?.sessionId).toBe("s-handoff");
+  expect(client.snapshot().session?.handoffFromSessionId).toBe(session.sessionId);
+});

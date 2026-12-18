@@ -24,6 +24,8 @@ import {
   type SessionDeleteResult,
   type SessionEventType,
   type SessionHandoffParams,
+  type SessionHandoffPreviewParams,
+  type SessionHandoffPreviewResult,
   type SessionHandoffReceiveParams,
   type SessionHandoffResult,
   type SessionOrigin,
@@ -41,10 +43,13 @@ import {
   type SessionStrategyUpdateParams,
   type SessionStrategyUpdateResult,
   type SessionTurn,
+  type SessionTurnUpdateParams,
+  type SessionTurnUpdateResult,
   sessionCancelResultSchema,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
   sessionDiffUpdatedPayloadSchema,
+  sessionHandoffPreviewResultSchema,
   sessionHandoffResultSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionPromptResultSchema,
@@ -54,6 +59,7 @@ import {
   sessionSnapshotSchema,
   sessionStrategyUpdateResultSchema,
   sessionTelemetryUpdatedPayloadSchema,
+  sessionTurnUpdateResultSchema,
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
   toolCallSummarySchema,
@@ -357,6 +363,7 @@ export class SessionManager {
       | "session.create"
       | "session.handoff"
       | "session.handoff.receive"
+      | "session.turn.update"
       | "session.prompt"
       | "session.cancel"
       | "session.strategy.update"
@@ -971,6 +978,121 @@ export class SessionManager {
     }
 
     return result;
+  }
+
+  async previewHandoffSession(
+    params: SessionHandoffPreviewParams,
+  ): Promise<SessionHandoffPreviewResult> {
+    const sourceSession = this.store.getSession(params.sourceSessionId);
+    if (sourceSession === undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "not_found",
+          `Source Coding Session "${params.sourceSessionId}" not found`,
+          false,
+          { sessionId: params.sourceSessionId },
+        ),
+      );
+    }
+
+    const targetProjectId = params.targetProjectId ?? sourceSession.projectId;
+    const project = this.store.getProject(targetProjectId);
+    if (project === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Project "${targetProjectId}" not found`, false, {
+          projectId: targetProjectId,
+        }),
+      );
+    }
+
+    if (params.worktreeId !== undefined && params.createWorktree !== undefined) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Cannot specify both worktreeId and createWorktree when previewing handoff",
+          false,
+        ),
+      );
+    }
+
+    if (
+      params.useMainWorkspace === true &&
+      (params.worktreeId !== undefined || params.createWorktree !== undefined)
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "Cannot specify useMainWorkspace together with worktreeId or createWorktree",
+          false,
+        ),
+      );
+    }
+
+    this.assertHarnessEnabled(params.targetHarnessId);
+
+    const inheritWorktreeId =
+      params.useMainWorkspace !== true &&
+      project.projectId === sourceSession.projectId &&
+      sourceSession.worktreeId !== undefined
+        ? sourceSession.worktreeId
+        : undefined;
+    const requestedWorktreeId = params.worktreeId ?? inheritWorktreeId;
+
+    let targetCwd = project.rootPath;
+    let targetBranch: string | undefined;
+    if (params.createWorktree !== undefined) {
+      targetBranch =
+        params.createWorktree.branch?.trim() ||
+        params.createWorktree.baseBranch?.trim() ||
+        undefined;
+      targetCwd = `${project.rootPath} (new worktree${targetBranch ? `: ${targetBranch}` : ""})`;
+    } else if (requestedWorktreeId !== undefined) {
+      const worktree = this.store.getWorktree(requestedWorktreeId);
+      if (worktree === undefined || worktree.projectId !== project.projectId) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Worktree "${requestedWorktreeId}" not found`, false, {
+            worktreeId: requestedWorktreeId,
+          }),
+        );
+      }
+      targetCwd = worktree.path;
+      targetBranch = worktree.branch;
+    } else if (project.projectId === sourceSession.projectId && !sourceSession.worktreeId) {
+      targetBranch = sourceSession.branch;
+    }
+
+    const sourceEvents = this.store.getRecentSessionEvents(sourceSession.sessionId, 200);
+    const workspaceSummary =
+      this.worktrees !== undefined
+        ? await this.worktrees.inspectWorkspaceSummary(sourceSession.cwd)
+        : {
+            cwd: sourceSession.cwd,
+            ...(sourceSession.branch !== undefined ? { branch: sourceSession.branch } : {}),
+            isGitRepository: false,
+            isDirty: false,
+            changedFilesCount: 0,
+          };
+
+    const brief = buildHandoffBrief({
+      sourceSession,
+      sourceEvents,
+      workspace: {
+        ...workspaceSummary,
+        sourceMachineOnline: true,
+        workspaceVerified: true,
+      },
+      targetHarnessId: params.targetHarnessId,
+      targetCwd,
+      ...(targetBranch !== undefined ? { targetBranch } : {}),
+      sourceMachineId: sourceSession.machineId,
+      targetMachineId: sourceSession.machineId,
+      ...(params.note !== undefined ? { note: params.note } : {}),
+    });
+
+    return sessionHandoffPreviewResultSchema.parse({
+      brief,
+      epochId: this.store.getEpochId(),
+    });
   }
 
   async handoffSession(
@@ -1599,6 +1721,7 @@ export class SessionManager {
     // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn (text-only)
     if (
       action === "session.prompt" &&
+      params.deliveryMode !== "queue" &&
       hasActiveTurn &&
       attachmentIds.length === 0 &&
       session.capabilities.steerTurn &&
@@ -1712,6 +1835,44 @@ export class SessionManager {
       epochId: outcome.epochId,
       sessionSeq: outcome.sessionSeq,
     });
+  }
+
+  async updateQueuedTurn(
+    params: SessionTurnUpdateParams,
+    clientActionId?: string,
+  ): Promise<SessionTurnUpdateResult> {
+    return this.runWithClientActionIdempotency(
+      "session.turn.update",
+      clientActionId,
+      (cached) => sessionTurnUpdateResultSchema.parse(cached),
+      async () => {
+        const session = this.store.getSession(params.sessionId);
+        if (session === undefined) {
+          throw new KotoTransportError(
+            createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+              sessionId: params.sessionId,
+            }),
+          );
+        }
+        const { turn, sessionEvent } = this.store.updateQueuedTurnPrompt({
+          sessionId: params.sessionId,
+          turnId: params.turnId,
+          prompt: params.prompt,
+          ...(clientActionId !== undefined ? { clientActionId } : {}),
+        });
+        this.onSessionEvent(params.sessionId, sessionEvent);
+        const result = sessionTurnUpdateResultSchema.parse({
+          sessionId: params.sessionId,
+          turn,
+          epochId: this.store.getEpochId(),
+          sessionSeq: sessionEvent.seq,
+        });
+        if (clientActionId !== undefined) {
+          this.store.saveClientAction(clientActionId, "session.turn.update", result);
+        }
+        return result;
+      },
+    );
   }
 
   async cancelSession(

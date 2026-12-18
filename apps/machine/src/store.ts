@@ -2425,6 +2425,65 @@ export class MachineStore {
     });
   }
 
+  updateQueuedTurnPrompt(
+    input: {
+      readonly sessionId: string;
+      readonly turnId: string;
+      readonly prompt: string;
+      readonly clientActionId?: string;
+    },
+    nowMs: number = Date.now(),
+  ): {
+    readonly turn: SessionTurn;
+    readonly sessionEvent: EventFrame;
+  } {
+    this.assertOpen();
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM session_turns WHERE turn_id = ? AND session_id = ?")
+        .get(input.turnId, input.sessionId) as unknown as SessionTurnRow | undefined;
+      if (existing === undefined) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Queued turn "${input.turnId}" not found`, false, {
+            sessionId: input.sessionId,
+            turnId: input.turnId,
+          }),
+        );
+      }
+      if (existing.status !== "queued") {
+        throw new KotoTransportError(
+          createKotoError(
+            "invalid_request",
+            `Turn "${input.turnId}" is no longer queued (status: ${existing.status})`,
+            false,
+            { sessionId: input.sessionId, turnId: input.turnId, status: existing.status },
+          ),
+        );
+      }
+
+      this.db
+        .prepare("UPDATE session_turns SET prompt = ? WHERE turn_id = ? AND status = 'queued'")
+        .run(input.prompt, input.turnId);
+
+      const updatedRow = this.db
+        .prepare("SELECT * FROM session_turns WHERE turn_id = ?")
+        .get(input.turnId) as unknown as SessionTurnRow;
+      const turn = this.rowToSessionTurn(updatedRow);
+      const sessionEvent = this.insertSessionEventInTx(
+        input.sessionId,
+        "session.turn.updated",
+        {
+          sessionId: input.sessionId,
+          turn: turn as unknown as JsonObject,
+        },
+        nowMs,
+        input.clientActionId,
+      );
+      this.pruneInTx(nowMs);
+      return { turn, sessionEvent };
+    });
+  }
+
   appendSessionEvent(
     sessionId: string,
     eventName: SessionEventType,

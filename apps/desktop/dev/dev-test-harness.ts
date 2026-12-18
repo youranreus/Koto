@@ -31,6 +31,7 @@ interface DevTestSession {
   readonly history: string[];
   readonly onPermissionRequest?: HarnessPermissionHandler | undefined;
   activeAbort?: AbortController | undefined;
+  activeSteer?: ((prompt: string) => void) | undefined;
 }
 
 function defaultCapabilitiesFor(harnessId: HarnessId): HarnessCapabilities {
@@ -78,6 +79,7 @@ export function createDevTestHarnessAdapter(options: DevTestHarnessOptions = {})
   const modelName = options.modelName ?? defaults.name;
   const getCapabilities = () => options.capabilities ?? defaultCapabilitiesFor(harnessId);
   const sessions = new Map<string, DevTestSession>();
+  const supportsSteer = getCapabilities().steerTurn;
 
   return {
     harnessId,
@@ -90,6 +92,15 @@ export function createDevTestHarnessAdapter(options: DevTestHarnessOptions = {})
           {
             id: modelId,
             name: modelName,
+            supportedThinkingLevels: [
+              { value: "low", label: "低" },
+              { value: "medium", label: "中" },
+              { value: "high", label: "高" },
+            ],
+          },
+          {
+            id: `${modelId}-pro`,
+            name: `${modelName} Pro`,
             supportedThinkingLevels: [
               { value: "medium", label: "中" },
               { value: "high", label: "高" },
@@ -148,6 +159,12 @@ export function createDevTestHarnessAdapter(options: DevTestHarnessOptions = {})
       }
       const abort = new AbortController();
       session.activeAbort = abort;
+      const steeredPrompts: string[] = [];
+      session.activeSteer = (steerPrompt: string) => {
+        steeredPrompts.push(steerPrompt);
+        session.history.push(steerPrompt);
+        callbacks.onTextDelta(`\n[实时追加] ${steerPrompt}\n`);
+      };
 
       try {
         const toolCallId = `tool-${randomUUID().slice(0, 8)}`;
@@ -221,13 +238,16 @@ export function createDevTestHarnessAdapter(options: DevTestHarnessOptions = {})
         });
 
         await delay(20, undefined, { signal: abort.signal });
+        const metaLine = `模型：${input.model ?? modelId}，思考深度：${input.thinkingLevel ?? "默认"}，权限：${input.runtimeMode}`;
+        const steerLine =
+          steeredPrompts.length > 0 ? `\n已融合实时追加：${steeredPrompts.join(" / ")}` : "";
         if (needsApproval) {
           callbacks.onTextDelta(
-            `已按审批完成写入：${edited}（工作目录：${session.cwd}）。\n指令：${input.prompt}`,
+            `已按审批完成写入：${edited}（工作目录：${session.cwd}，${metaLine}）。\n指令：${input.prompt}${steerLine}`,
           );
         } else {
           callbacks.onTextDelta(
-            `已完成测试智能体响应（工作目录：${session.cwd}）。\n已更新 ${edited}，记录指令：${input.prompt}`,
+            `已完成测试智能体响应（工作目录：${session.cwd}，${metaLine}）。\n已更新 ${edited}，记录指令：${input.prompt}${steerLine}`,
           );
         }
         return { stopReason: "end_turn" };
@@ -239,9 +259,21 @@ export function createDevTestHarnessAdapter(options: DevTestHarnessOptions = {})
       } finally {
         if (session.activeAbort === abort) {
           session.activeAbort = undefined;
+          session.activeSteer = undefined;
         }
       }
     },
+    ...(supportsSteer
+      ? {
+          async steerTurn(sessionId: string, _harnessSessionId: string, prompt: string) {
+            const session = sessions.get(sessionId);
+            if (!session?.activeSteer) {
+              throw Error(`测试智能体当前无进行中的回复：${sessionId}`);
+            }
+            session.activeSteer(prompt);
+          },
+        }
+      : {}),
     async cancel(sessionId) {
       sessions.get(sessionId)?.activeAbort?.abort();
     },

@@ -8,7 +8,10 @@ import {
   type RuntimeRequest,
   runtimeQuestions,
 } from "@koto/client-core";
-import { sessionTelemetryUpdatedPayloadSchema } from "@koto/protocol";
+import {
+  sessionHandoffReceivedPayloadSchema,
+  sessionTelemetryUpdatedPayloadSchema,
+} from "@koto/protocol";
 import type { Intent, View } from "./access.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -324,9 +327,25 @@ export function transcript({
   const turnStart = new Map<unknown, number>();
   const turnEnd = new Map<unknown, number>();
   const turnDuration = new Map<unknown, number>();
+  const queuedTurnIds = new Set<unknown>();
+  const startedTurnIds = new Set<unknown>();
+  const updatedQueuedPrompts = new Map<unknown, string>();
   for (const frame of events) {
     const { event, payload } = frame;
     const ts = Date.parse(frame.timestamp);
+    if (event === "session.turn.queued") {
+      const turn = asPlainObject(payload.turn);
+      if (typeof turn?.turnId === "string") queuedTurnIds.add(turn.turnId);
+    }
+    if (event === "session.turn.updated") {
+      const turn = asPlainObject(payload.turn);
+      if (typeof turn?.turnId === "string" && typeof turn.prompt === "string") {
+        updatedQueuedPrompts.set(turn.turnId, turn.prompt);
+      }
+    }
+    if (event === "session.turn.started" && typeof payload.turnId === "string") {
+      startedTurnIds.add(payload.turnId);
+    }
     if (payload.turnId !== undefined && Number.isFinite(ts) && !turnStart.has(payload.turnId))
       turnStart.set(payload.turnId, ts);
     if (event === "session.turn.completed") {
@@ -478,6 +497,9 @@ export function transcript({
         break;
       }
       case "session.user_message": {
+        if (turnId !== undefined && queuedTurnIds.has(turnId) && !startedTurnIds.has(turnId)) {
+          break;
+        }
         const files = frame.payload.attachments;
         const labels = Array.isArray(files)
           ? files.map((file) => {
@@ -489,12 +511,13 @@ export function transcript({
               return file.status === "expired" ? `${name}（已过期）` : name;
             })
           : [];
-        const body = typeof text === "string" ? text : "";
+        const editedPrompt = turnId !== undefined ? updatedQueuedPrompts.get(turnId) : undefined;
+        const rawBody = editedPrompt ?? (typeof text === "string" ? text : "");
         add(
           String(frame.seq),
           "user",
-          [body, ...labels].filter(Boolean).join("\n"),
-          body.trim() ? frame.seq : undefined,
+          [rawBody, ...labels].filter(Boolean).join("\n"),
+          rawBody.trim() ? frame.seq : undefined,
         );
         const message = rows.get(String(frame.seq));
         if (message && frame.payload.steered === true) message.steered = true;
@@ -678,6 +701,9 @@ export function transcript({
         break;
       }
       case "session.turn.cancelled":
+        if (turnId !== undefined && queuedTurnIds.has(turnId) && !startedTurnIds.has(turnId)) {
+          break;
+        }
         add(
           String(frame.seq),
           "step",
@@ -826,6 +852,7 @@ export class LocalDesktop {
   private generation = 0;
   private revision = 0;
   private workspaceOptions: LocalView["workspaceOptions"];
+  private handoffPreview: LocalView["handoffPreview"];
   private catalog: Catalog = [];
   private busy: Intent | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -876,6 +903,7 @@ export class LocalDesktop {
       this.workspaceOptions = undefined;
     }
     const { branches, worktrees } = await this.client.requestWorkspaceOptions(projectId);
+    await this.client.requestMachineConfig().catch(() => {});
     const latest = this.client.snapshot();
     if (
       !latest.connected ||
@@ -919,10 +947,14 @@ export class LocalDesktop {
   }
   view(state = this.client.snapshot()): View {
     const harnesses = tools(this.catalog);
+    const handoffBrief = state.session
+      ? latestHandoffBrief(state.events, state.session.sessionId)
+      : undefined;
     return {
       revision: ++this.revision,
       machineId: state.machineId,
       connected: state.connected,
+      maxRuntimeMode: state.maxRuntimeMode,
       projects: state.projects.map((p) => ({ id: p.projectId, name: p.name, path: p.rootPath })),
       projectId: state.projects.find(
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
@@ -934,6 +966,12 @@ export class LocalDesktop {
         this.workspaceOptions.projectId === state.project?.projectId &&
         this.workspaceOptions.path === state.project.rootPath
           ? this.workspaceOptions
+          : undefined,
+      handoffPreview:
+        state.connected &&
+        this.handoffPreview &&
+        this.handoffPreview.sourceSessionId === state.session?.sessionId
+          ? this.handoffPreview
           : undefined,
       strategy: state.session && {
         harnessId: state.session.harnessId,
@@ -953,12 +991,31 @@ export class LocalDesktop {
       },
       sessionId: state.session?.sessionId,
       turnActive: !!state.session?.activeTurnId,
+      queuedTurns: state.queuedTurns.map((turn) => ({
+        turnId: turn.turnId,
+        prompt: turn.prompt,
+        ...(turn.attachments?.length
+          ? {
+              attachments: turn.attachments.map(({ attachmentId, filename, sizeBytes }) => ({
+                id: attachmentId,
+                filename,
+                sizeBytes,
+              })),
+            }
+          : {}),
+        createdAt: turn.createdAt,
+      })),
       session: state.session
         ? {
             title: state.session.title,
             cwd: state.session.cwd,
             ...(state.session.branch ? { branch: state.session.branch } : {}),
             ...(state.session.worktreeId ? { worktreeId: state.session.worktreeId } : {}),
+            ...(state.session.handoffFromSessionId
+              ? { handoffFromSessionId: state.session.handoffFromSessionId }
+              : {}),
+            ...(state.session.handoffSource ? { handoffSource: state.session.handoffSource } : {}),
+            ...(handoffBrief ? { handoffBrief } : {}),
           }
         : undefined,
       tokenUsage: latestUsage(state),
@@ -1259,6 +1316,101 @@ export class LocalDesktop {
           await this.client.respondRuntime(answer);
           break;
         }
+        case "removeWorktree": {
+          await this.client.removeWorktree(intent.projectId, intent.worktreeId, intent.force);
+          await this.loadWorkspaceOptions(intent.projectId).catch(() => {});
+          return { ...this.view(), notice: "已移除该 Worktree。" };
+        }
+        case "editQueued": {
+          const state = this.client.snapshot();
+          if (
+            !state.session ||
+            state.session.projectId !== intent.projectId ||
+            state.session.sessionId !== intent.sessionId
+          )
+            throw Error("wrong_session");
+          await this.client.updateQueuedTurn(intent.sessionId, intent.turnId, intent.prompt);
+          break;
+        }
+        case "cancelQueued": {
+          const state = this.client.snapshot();
+          if (
+            !state.session ||
+            state.session.projectId !== intent.projectId ||
+            state.session.sessionId !== intent.sessionId
+          )
+            throw Error("wrong_session");
+          const { cancelledTurn } = await this.client.cancelQueuedTurn(
+            intent.sessionId,
+            intent.turnId,
+          );
+          if (intent.returnToDraft && cancelledTurn) {
+            const existing = this.client.snapshot().composer;
+            const mergedPrompt = existing?.prompt?.trim()
+              ? `${cancelledTurn.prompt}\n${existing.prompt}`
+              : cancelledTurn.prompt;
+            this.client.saveDraft({
+              projectId: intent.projectId,
+              sessionId: intent.sessionId,
+              prompt: mergedPrompt,
+              ...(existing?.pastedTexts?.length ? { pastedTexts: existing.pastedTexts } : {}),
+            });
+          }
+          break;
+        }
+        case "previewHandoff": {
+          const state = this.client.snapshot();
+          if (
+            !state.session ||
+            state.session.projectId !== intent.projectId ||
+            state.session.sessionId !== intent.sessionId
+          )
+            throw Error("wrong_session");
+          const result = await this.client.previewHandoff({
+            sourceSessionId: intent.sessionId,
+            targetHarnessId: intent.targetHarnessId,
+            targetProjectId: intent.projectId,
+            ...(intent.worktreeId ? { worktreeId: intent.worktreeId } : {}),
+            ...(intent.createWorktree ? { createWorktree: intent.createWorktree } : {}),
+            ...(intent.useMainWorkspace !== undefined
+              ? { useMainWorkspace: intent.useMainWorkspace }
+              : {}),
+            ...(intent.note !== undefined ? { note: intent.note } : {}),
+          });
+          this.handoffPreview = {
+            sourceSessionId: intent.sessionId,
+            targetHarnessId: intent.targetHarnessId,
+            brief: result.brief,
+          };
+          break;
+        }
+        case "handoffSession": {
+          const state = this.client.snapshot();
+          if (
+            !state.session ||
+            state.session.projectId !== intent.projectId ||
+            state.session.sessionId !== intent.sessionId
+          )
+            throw Error("wrong_session");
+          this.handoffPreview = undefined;
+          await this.client.handoffSession({
+            sourceSessionId: intent.sessionId,
+            targetHarnessId: intent.targetHarnessId,
+            targetProjectId: intent.projectId,
+            ...(intent.model ? { model: intent.model } : {}),
+            ...(intent.thinkingLevel ? { thinkingLevel: intent.thinkingLevel } : {}),
+            ...(intent.runtimeMode ? { runtimeMode: intent.runtimeMode } : {}),
+            ...(intent.worktreeId ? { worktreeId: intent.worktreeId } : {}),
+            ...(intent.createWorktree ? { createWorktree: intent.createWorktree } : {}),
+            ...(intent.useMainWorkspace !== undefined
+              ? { useMainWorkspace: intent.useMainWorkspace }
+              : {}),
+            ...(intent.note !== undefined ? { note: intent.note } : {}),
+            ...(intent.autoStartTurn !== undefined ? { autoStartTurn: intent.autoStartTurn } : {}),
+          });
+          await this.loadWorkspaceOptions(intent.projectId).catch(() => {});
+          break;
+        }
         case "prompt": {
           const draft = checkedSelection(this.client.snapshot(), intent);
           await this.client.promptSession(
@@ -1267,6 +1419,7 @@ export class LocalDesktop {
               prompt: intent.prompt,
               ...options(draft),
               ...(draft?.model ? { model: draft.model } : {}),
+              ...(intent.deliveryMode ? { deliveryMode: intent.deliveryMode } : {}),
             },
             intent.pastedTexts,
           );
@@ -1344,6 +1497,30 @@ export class LocalDesktop {
       }
       if (cause instanceof Error && cause.message === "receipt_unavailable")
         return { ...view, error: "暂时无法核对发送结果。消息已保留，请稍后再核对。" };
+      if (intent.kind === "removeWorktree") {
+        if (cause instanceof Error && "code" in cause && cause.code === "conflict") {
+          return {
+            ...view,
+            error: "该 Worktree 存在未提交更改或仍被活跃会话占用，请确认后再强制移除。",
+          };
+        }
+        return { ...view, error: "移除 Worktree 失败，请检查工作区状态后重试。" };
+      }
+      if (intent.kind === "previewHandoff") {
+        return { ...view, error: "无法生成交接摘要预览，请检查目标智能体和设备连接后重试。" };
+      }
+      if (intent.kind === "handoffSession") {
+        if (cause instanceof Error && "code" in cause && cause.code === "forbidden") {
+          return { ...view, error: "所选执行权限超出当前设备或项目的权限上限，请调整后重试。" };
+        }
+        return { ...view, error: "交接会话失败，请检查目标智能体状态后重试。" };
+      }
+      if (
+        (intent.kind === "editQueued" || intent.kind === "cancelQueued") &&
+        cause instanceof Error &&
+        cause.message === "expired_turn"
+      )
+        return { ...view, error: "该排队消息已开始执行或已取消。" };
       if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
         return { ...view, error: "本次执行已结束或无法停止。" };
       if (cause instanceof Error) {
@@ -1373,6 +1550,21 @@ export class LocalDesktop {
       if (this.busy === intent) this.busy = previous;
     }
   }
+}
+
+function latestHandoffBrief(
+  events: LocalSnapshot["events"],
+  sessionId: string,
+): import("@koto/protocol").HandoffBrief | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event?.event !== "session.handoff.received") continue;
+    const parsed = sessionHandoffReceivedPayloadSchema.safeParse(event.payload);
+    if (parsed.success && parsed.data.sessionId === sessionId) {
+      return parsed.data.brief;
+    }
+  }
+  return undefined;
 }
 
 // Older Codex events only recorded cumulative totals. Their positive delta

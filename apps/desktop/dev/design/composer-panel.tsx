@@ -9,6 +9,7 @@ import {
 } from "@koto/design";
 import { motion } from "motion/react";
 import {
+  type ClipboardEventHandler,
   Fragment,
   type ReactNode,
   type RefObject,
@@ -96,14 +97,28 @@ export interface ComposerPanelProps {
   draftControls?: ReactNode;
   connected?:
     | {
+        targetKey?: string | undefined;
+        projectId?: string | undefined;
+        sessionId?: string | undefined;
         attach: () => void;
+        pasteAttachment?: (() => void) | undefined;
+        onPaste?: ClipboardEventHandler<HTMLDivElement> | undefined;
+        pastedTexts?: readonly string[] | undefined;
+        removePastedText?: ((index: number) => void) | undefined;
+        pasteError?: string | undefined;
+        messageReferences?: readonly { seq: number; text: string }[] | undefined;
+        removeMessageReference?: ((seq: number) => void) | undefined;
+        maxAttachments?: number | undefined;
         removeAttachment: (id: string) => void;
         skillLabels: ReadonlyMap<string, string>;
         complete: Complete;
         controls: ReactNode;
+        permissionControl?: ReactNode;
         branchControl: ReactNode;
         path: string;
+        isWorktree?: boolean | undefined;
         canStop: boolean;
+        onPullBackQueued?: ((id: string) => void) | undefined;
       }
     | undefined;
   sessionId: string;
@@ -663,12 +678,18 @@ export function ComposerPanel(props: ComposerPanelProps) {
     if (document.activeElement === document.body || document.activeElement?.closest(".navTools"))
       editor?.focus();
   }, [starting, disabled]);
+  const pastedTexts = connected?.pastedTexts ?? [];
+  const messageReferences = connected?.messageReferences ?? [];
+  const totalAttachmentCount = attachments.length + pastedTexts.length;
+  const attachmentLimitReached =
+    connected?.maxAttachments !== undefined && totalAttachmentCount >= connected.maxAttachments;
+
   const isCompact =
     !starting &&
     evaluateComposerCompact({
       componentWidthPx: boxWidth,
       text: draft,
-      attachmentCount: attachments.length,
+      attachmentCount: totalAttachmentCount + messageReferences.length,
       hasCodeBlock: draft.includes("```"),
       wasExpanded: expanded,
       contentHeightPx: measured.contentHeight,
@@ -733,7 +754,18 @@ export function ComposerPanel(props: ComposerPanelProps) {
     };
   }, [draftRef, onChangeSelection]);
 
-  const hasContent = draft.trim().length > 0 || attachments.length > 0 || references.length > 0;
+  const hasContent =
+    draft.trim().length > 0 ||
+    attachments.length > 0 ||
+    pastedTexts.length > 0 ||
+    references.length > 0 ||
+    messageReferences.length > 0;
+  const canSteerDraft = Boolean(
+    canSteer &&
+      attachments.length === 0 &&
+      pastedTexts.length === 0 &&
+      messageReferences.length === 0,
+  );
   const usageSummary = computeContextUsage({
     reportedTotal: usage.reportedTotal,
     capacity: usage.capacity,
@@ -781,10 +813,11 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const plusMenu = connected ? (
     <button
       type="button"
-      disabled={disabled}
+      disabled={disabled || attachmentLimitReached}
       className="composerPlusBtn"
+      data-attach-button=""
       aria-label="添加附件"
-      title="添加附件"
+      title="添加图片或文件（也支持粘贴或拖拽）"
       onClick={connected.attach}
     >
       <Icon name="plus" size="base" />
@@ -855,7 +888,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
   const primaryActions = (
     <div className="composerActionBtns">
-      {!connected && isRunning && hasContent && canSteer && (
+      {isRunning && hasContent && canSteerDraft && (
         <Button
           type="button"
           size="sm"
@@ -866,7 +899,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
           立即补充
         </Button>
       )}
-      {!connected && isRunning && hasContent && (
+      {isRunning && hasContent && (
         <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={onQueue}>
           加入队列
         </Button>
@@ -884,8 +917,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
         >
           <Icon name="stop" size="sm" />
         </Button>
-      ) : null}
-      {(!isRunning || (connected && hasContent)) && (
+      ) : (
         <Button
           type="button"
           variant="primary"
@@ -1001,7 +1033,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                           <span>{item.text}</span>
                         </span>
                         <div className="queueItemActions">
-                          {canSteer && isRunning && (
+                          {canSteer && isRunning && item.attachments.length === 0 && (
                             <button
                               type="button"
                               className="queueMiniBtn"
@@ -1010,24 +1042,39 @@ export function ComposerPanel(props: ComposerPanelProps) {
                               立即补充
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="queueMiniBtn"
-                            aria-label={`上移第 ${idx + 1} 条排队消息`}
-                            disabled={idx === 0}
-                            onClick={() => onMoveQueued(item.id, "up")}
-                          >
-                            <Icon name="chevron-up" size="xs" />
-                          </button>
-                          <button
-                            type="button"
-                            className="queueMiniBtn"
-                            aria-label={`下移第 ${idx + 1} 条排队消息`}
-                            disabled={idx === queue.length - 1}
-                            onClick={() => onMoveQueued(item.id, "down")}
-                          >
-                            <Icon name="chevron-down" size="xs" />
-                          </button>
+                          {connected?.onPullBackQueued && (
+                            <button
+                              type="button"
+                              className="queueMiniBtn"
+                              aria-label={`撤回第 ${idx + 1} 条排队消息到草稿`}
+                              title="撤回草稿"
+                              onClick={() => connected.onPullBackQueued?.(item.id)}
+                            >
+                              <Icon name="undo-2" size="xs" />
+                            </button>
+                          )}
+                          {!connected && (
+                            <>
+                              <button
+                                type="button"
+                                className="queueMiniBtn"
+                                aria-label={`上移第 ${idx + 1} 条排队消息`}
+                                disabled={idx === 0}
+                                onClick={() => onMoveQueued(item.id, "up")}
+                              >
+                                <Icon name="chevron-up" size="xs" />
+                              </button>
+                              <button
+                                type="button"
+                                className="queueMiniBtn"
+                                aria-label={`下移第 ${idx + 1} 条排队消息`}
+                                disabled={idx === queue.length - 1}
+                                onClick={() => onMoveQueued(item.id, "down")}
+                              >
+                                <Icon name="chevron-down" size="xs" />
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             className="queueMiniBtn"
@@ -1084,6 +1131,10 @@ export function ComposerPanel(props: ComposerPanelProps) {
             transition={composerTransition}
             ref={boxRef}
             className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
+            data-composer={connected ? "" : undefined}
+            data-target-key={connected?.targetKey}
+            data-project-id={connected?.projectId}
+            data-session-id={connected?.sessionId}
             data-composer-box="true"
             data-compact={isCompact ? "true" : "false"}
             data-width-px={boxWidth}
@@ -1117,8 +1168,28 @@ export function ComposerPanel(props: ComposerPanelProps) {
               </div>
             )}
 
-            {/* Uploaded file / image attachments */}
-            {attachments.length > 0 && (
+            {/* Quoted prior messages */}
+            {messageReferences.length > 0 && (
+              <div className="composerAttachments" data-composer-message-refs="true">
+                {messageReferences.map((refItem) => (
+                  <button
+                    type="button"
+                    key={refItem.seq}
+                    className="composerAttachPill"
+                    aria-label={`移除引用 ${refItem.text}`}
+                    disabled={disabled}
+                    onClick={() => connected?.removeMessageReference?.(refItem.seq)}
+                  >
+                    <Icon name="undo-2" size="xs" />
+                    <span>{refItem.text.slice(0, 40)}</span>
+                    <Icon name="x" size="xs" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Uploaded file / image attachments & large pasted text chips */}
+            {(attachments.length > 0 || pastedTexts.length > 0) && (
               <div className="composerAttachments" data-composer-attachments="true">
                 {attachments.map((att) => (
                   <button
@@ -1138,6 +1209,29 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     <Icon name="x" size="xs" />
                   </button>
                 ))}
+                {pastedTexts.map((text, index) => {
+                  const filename = `粘贴的文本-${index + 1}.txt`;
+                  return (
+                    <button
+                      type="button"
+                      key={`${filename}-${text.length}`}
+                      className="composerAttachPill"
+                      aria-label={`移除${filename}`}
+                      disabled={disabled}
+                      onClick={() => connected?.removePastedText?.(index)}
+                    >
+                      <FileIcon path={filename} />
+                      <span>{filename}</span>
+                      <Icon name="x" size="xs" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {connected?.pasteError && (
+              <div className="composerPasteError" role="alert">
+                {connected.pasteError}
               </div>
             )}
 
@@ -1185,8 +1279,17 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     inlineSkills={connected.skillLabels}
                     skillNames={skillNames}
                     complete={connected.complete}
+                    {...(connected.onPaste ? { onPaste: connected.onPaste } : {})}
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}
-                    onSubmit={onSend}
+                    onSubmit={() => {
+                      if (!hasContent || disabled) return;
+                      if (isRunning) {
+                        if (canSteerDraft) onSteer();
+                        else onQueue();
+                      } else {
+                        onSend();
+                      }
+                    }}
                     modEnter={sendShortcut === "mod-enter"}
                     inline
                   />
@@ -1219,7 +1322,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
             </div>
           </motion.div>
         </motion.div>
-        {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
+        {/* Footer status bar below composer: branch, permission, real path, device, minimal ring-only usage */}
         <div className="composerFooter" data-composer-footer="true">
           <div className="composerEnvMeta">
             {connected
@@ -1231,6 +1334,17 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     <span>{branch}</span>
                   </span>
                 )}
+            {connected?.permissionControl}
+            {connected?.path && (
+              <span
+                className="envTag composerRealPath"
+                data-workspace-path={connected.path}
+                title={connected.path}
+              >
+                <Icon name={connected.isWorktree ? "git-fork" : "folder"} size="xs" />
+                <span>{connected.path}</span>
+              </span>
+            )}
             <span className="envTag" title={connected?.path}>
               <Icon name="laptop" size="xs" />
               <span>{device}</span>

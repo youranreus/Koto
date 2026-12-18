@@ -2717,6 +2717,14 @@ public final class KotoStore {
                 detail.queuedTurns.append(payload.turn)
             }
 
+        case .sessionTurnUpdated:
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionTurnUpdatedPayload.self, from: frame.payload) else {
+                return
+            }
+            if let existingIndex = detail.queuedTurns.firstIndex(where: { $0.turnId == payload.turn.turnId }) {
+                detail.queuedTurns[existingIndex] = payload.turn
+            }
+
         case .sessionHandoffReceived:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionHandoffReceivedPayload.self, from: frame.payload) else {
                 return

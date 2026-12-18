@@ -3,6 +3,7 @@ export type SessionItem = {
   projectId: string;
   sessionId: string;
   sourceMindSessionId?: string;
+  handoffFromSessionId?: string;
   title: string;
   machine: string;
   project: string;

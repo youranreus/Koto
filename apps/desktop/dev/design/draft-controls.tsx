@@ -19,6 +19,7 @@ export function DraftControls({
   location,
   projectId,
   branch,
+  extra,
   disabled,
   choose,
   add,
@@ -28,6 +29,7 @@ export function DraftControls({
   location: SessionLocation;
   projectId: string;
   branch?: ReactNode;
+  extra?: ReactNode;
   disabled?: boolean;
   choose: (machine: SessionLocation, root: Root) => void;
   add?: (() => void) | undefined;
@@ -163,6 +165,7 @@ export function DraftControls({
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       )}
+      {extra}
     </div>
   );
 }

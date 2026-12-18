@@ -45,6 +45,7 @@ export function sessionDirectory(
         path: row.cwd,
         sessionId: row.sessionId,
         ...(row.sourceMindSessionId ? { sourceMindSessionId: row.sourceMindSessionId } : {}),
+        ...(row.handoffFromSessionId ? { handoffFromSessionId: row.handoffFromSessionId } : {}),
         title: row.title,
         ...(row.worktreeId ? { worktreeId: row.worktreeId } : {}),
         ...(row.branch ? { branch: row.branch } : {}),
