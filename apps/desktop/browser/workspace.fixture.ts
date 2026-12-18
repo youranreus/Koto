@@ -34,7 +34,11 @@ export async function serveWorkspace(page: import("@playwright/test").Page) {
     const url = new URL(route.request().url());
     if (url.origin !== "https://desktop.invalid") return route.abort();
     const response = await serveAsset(new Request(`koto-app://desktop${url.pathname}`), (name) =>
-      readFile(`dist/app/renderer/${name}`),
+      readFile(
+        name === "app.js" || name === "app.css"
+          ? `dist/legacy/${name}`
+          : `dist/app/renderer/${name}`,
+      ),
     );
     await route.fulfill({
       status: response.status,

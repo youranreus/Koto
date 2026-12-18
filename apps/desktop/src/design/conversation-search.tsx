@@ -1,7 +1,7 @@
 import { Button, Icon, Input, Keycap } from "@koto/design";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
-import { type SessionItem, searchSessions, sessionKey } from "../../src/session-search.ts";
+import { type SessionItem, searchSessions, sessionKey } from "../session-search.ts";
 import { HarnessMark } from "./harness-meta.tsx";
 import { openingMessage, type Session, type Workspace } from "./scenes.ts";
 

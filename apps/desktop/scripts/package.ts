@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { FuseV1Options, FuseVersion, flipFuses } from "@electron/fuses";
@@ -14,7 +15,8 @@ await writeMacIcns(icnsPath);
 const [folder] = await packager({
   dir: "dist/app",
   out: "dist",
-  name: "KotoMac",
+  name: "Koto",
+  executableName: "KotoMac",
   appBundleId: "dev.koto.mac",
   icon: icnsPath,
   electronVersion: manifest.devDependencies.electron,
@@ -26,15 +28,21 @@ const [folder] = await packager({
   protocols: [{ name: "Koto", schemes: ["koto"] }],
 
   extendInfo: {
-    CFBundleDisplayName: "Koto",
-    CFBundleName: "Koto",
     LSMinimumSystemVersion: "13.5",
     NSAppleEventsUsageDescription: "Koto 需要在你选择的终端中打开会话。",
   },
 });
 if (!folder) throw Error("未生成桌面应用");
 await rm("dist/KotoMac.app", { recursive: true, force: true });
-await rename(join(folder, "KotoMac.app"), "dist/KotoMac.app");
+await rename(join(folder, "Koto.app"), "dist/KotoMac.app");
+// Packager derives the display name from the updater's fixed executable name.
+execFileSync("plutil", [
+  "-replace",
+  "CFBundleDisplayName",
+  "-string",
+  "Koto",
+  "dist/KotoMac.app/Contents/Info.plist",
+]);
 await flipFuses("dist/KotoMac.app", {
   version: FuseVersion.V1,
   resetAdHocDarwinSignature: true,

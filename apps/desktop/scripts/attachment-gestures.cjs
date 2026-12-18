@@ -18,7 +18,7 @@ function runIsolated() {
       outfile: join(profile, "preload.cjs"),
     });
     buildSync({
-      entryPoints: ["src/app.tsx"],
+      entryPoints: ["src/legacy-app.tsx"],
       bundle: true,
       platform: "browser",
       outfile: join(profile, "app.js"),

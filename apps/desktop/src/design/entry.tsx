@@ -4,7 +4,6 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import type { ConnectedDesktop } from "../desktop/desktop.tsx";
-import { buildCrossPreviewHref } from "../preview-links.ts";
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
 import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
@@ -12,6 +11,7 @@ import { ConversationSearch } from "./conversation-search.tsx";
 import { DraftControls } from "./draft-controls.tsx";
 import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
+import { buildCrossPreviewHref } from "./preview-links.ts";
 import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
@@ -1758,9 +1758,19 @@ export function Desktop({
         show("搜索会话");
       }
     }
+    const unsubscribe = connected?.onSystem?.((event) => {
+      if (event.kind !== "command" || modal || connected.busy) return;
+      if (event.command === "newSession") create();
+      if (event.command === "info") show("会话信息");
+      if (event.command === "search") {
+        connected.onOpenSearch?.();
+        show("搜索会话");
+      }
+    });
     window.addEventListener("resize", resize);
     window.addEventListener("keydown", key);
     return () => {
+      unsubscribe?.();
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", key);
     };

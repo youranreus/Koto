@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "../../src/access.ts";
+import type { DesktopBridge } from "../access.ts";
 
 // Main validates the active target and handles browser choice and loopback checks.
 export async function openTranscriptLink(

@@ -1,8 +1,8 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
 import type { HarnessConfigPatch, HarnessConfigRecord, HarnessId } from "@koto/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LocalView } from "../../src/onboarding-types.ts";
-import { settingsGesture } from "../../src/settings-access.ts";
+import type { LocalView } from "../onboarding-types.ts";
+import { settingsGesture } from "../settings-access.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
 
 export type HarnessCatalogViewItem = LocalView["harnesses"][number];

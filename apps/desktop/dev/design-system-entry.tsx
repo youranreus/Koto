@@ -20,7 +20,7 @@ import { MotionFeedbackSection } from "./design-system/motion-feedback-section.t
 import { OverlaysSection } from "./design-system/overlays-section.tsx";
 import { ToolApprovalPrototypeSection } from "./design-system/tool-approval-prototype.tsx";
 import type { ShowcaseToastAction } from "./design-system/types.ts";
-import { buildCrossPreviewHref } from "./preview-links.ts";
+import { buildCrossPreviewHref } from "../src/design/preview-links.ts";
 
 function readQueryTheme(): "light" | "dark" {
   try {

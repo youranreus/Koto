@@ -46,7 +46,9 @@ describe("production build isolation", () => {
   });
 
   it("uses design tokens exclusively in dev stylesheets", () => {
-    const devCss = walkFiles(join(desktopDir, "dev"), [".css"]);
+    const devCss = ["dev", "src/desktop", "src/design"].flatMap((dir) =>
+      walkFiles(join(desktopDir, dir), [".css"]),
+    );
     expect(devCss.length).toBeGreaterThan(0);
 
     const colorPattern = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/g;

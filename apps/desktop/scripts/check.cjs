@@ -73,8 +73,8 @@ async function checkRemoteMode(content) {
       next.hubStatus,
       next.targetKey !== previous.targetKey,
       await window.koto.local({kind:"refresh",targetKey:previous.targetKey}).then(()=>false,()=>true),
-      document.body.innerText.includes("Hub 与多机"),
-      document.body.innerText.includes("连接本机")
+      Boolean(document.querySelector(".desktop[data-connected]")),
+      document.body.innerText.includes("尚未连接本机后台服务")
     ];
   })()`);
   assert.deepEqual(result, ["remote", "unpaired", true, true, true, false]);
@@ -142,10 +142,10 @@ app.once("browser-window-created", (_event, window) => {
           return failed && await violation;
         };
         const status=await window.koto.readStatus();
-        if(!document.querySelector("[data-welcome-card]")){
+        if(!document.querySelector(".desktop[data-connected]")){
           await new Promise(resolve=>{
             const observer=new MutationObserver(()=>{
-              if(document.querySelector("[data-welcome-card]")){observer.disconnect();resolve()}
+              if(document.querySelector(".desktop[data-connected]")){observer.disconnect();resolve()}
             });
             observer.observe(document.body,{subtree:true,childList:true});
           });
@@ -194,7 +194,7 @@ app.once("browser-window-created", (_event, window) => {
       });
       assert.equal(
         await content.executeJavaScript(
-          'Boolean(document.querySelector("[data-welcome-card]")) && document.body.innerText.includes("在这台 Mac 上开始")',
+          'Boolean(document.querySelector(".desktop[data-connected]")) && !window.kotoDevRuntime && !window.kotoDevMock',
         ),
         true,
       );
@@ -206,21 +206,25 @@ app.once("browser-window-created", (_event, window) => {
           });
           observer.observe(document.body, { subtree: true, childList: true, attributes: true });
         });
-        const openSettings = async () => {
-          const settingsBtn = document.querySelector('button[aria-label="设置"]') ||
-            Array.from(document.querySelectorAll("button")).find(b => b.textContent === "设置");
-          if (!settingsBtn) throw Error("Missing settings button");
-          settingsBtn.click();
-          await waitFor(() => Boolean(document.querySelector('[role="dialog"]')));
-        };
-        await openSettings();
+        await waitFor(() => Boolean(document.querySelector('[role="dialog"]')));
         const skip = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === "跳过");
-        if (skip) {
-          skip.click();
-          await waitFor(() => !document.querySelector('[role="dialog"]') && document.body.style.pointerEvents !== "none");
-          await new Promise(resolve => setTimeout(resolve, 60));
-          await openSettings();
-        }
+        if (!skip) throw Error("Missing first-run setup");
+        skip.click();
+        await waitFor(() => !document.querySelector('[role="dialog"]') && document.body.style.pointerEvents !== "none");
+      })()`);
+      const settings = Menu.getApplicationMenu().getMenuItemById("settings");
+      for (let i = 0; i < 50 && !settings.enabled; i++)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.ok(settings.enabled);
+      settings.click();
+      await content.executeJavaScript(`(async()=>{
+        const waitFor = async (fn) => {
+          for(let i=0; i<100; i++) {
+            if(fn()) return;
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          throw Error("Missing system settings");
+        };
         await waitFor(() =>
           Array.from(document.querySelectorAll('[role="dialog"] button')).some(
             b => b.textContent === "重新检查" && !b.disabled,

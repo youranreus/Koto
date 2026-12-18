@@ -45,8 +45,20 @@ await build({
 });
 await build({
   entryPoints: ["src/app.tsx"],
+  loader: { ".png": "dataurl" },
   outdir: `${out}/renderer`,
   bundle: true,
   platform: "browser",
   minify: true,
 });
+
+// Keep regression fixtures for the previous workspace outside the packaged app.
+if (process.argv.includes("--legacy-fixture")) {
+  await build({
+    entryPoints: ["src/legacy-app.tsx"],
+    outfile: "dist/legacy/app.js",
+    bundle: true,
+    platform: "browser",
+    minify: true,
+  });
+}

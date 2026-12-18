@@ -86,8 +86,8 @@ prepareDevInstanceDirectories(devConfig, {
   writeConfigFile: Boolean(process.env.KOTO_DEV_HARNESS),
 });
 
-app.setName("Koto");
-app.setAboutPanelOptions({ applicationName: "Koto" });
+app.setName("Koto Dev");
+app.setAboutPanelOptions({ applicationName: "Koto Dev" });
 app.setPath("userData", devConfig.desktopUserDataDir);
 app.setPath("sessionData", devConfig.desktopUserDataDir);
 app.enableSandbox();
@@ -510,7 +510,7 @@ function present() {
       screen.getPrimaryDisplay().workArea,
       ...screen.getAllDisplays().map((d) => d.workArea),
     ]),
-    title: "Koto",
+    title: "Koto Dev",
     ...(!appIcon.isEmpty() ? { icon: appIcon } : {}),
     titleBarStyle: integrated ? "hidden" : "hiddenInset",
     ...(integrated && process.platform === "darwin"

@@ -16,13 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { DesktopBridge, Intent, View } from "../../src/access.ts";
-import { Failure } from "../../src/onboarding.tsx";
-import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../../src/paste.ts";
-import { runtimeNames } from "../../src/session-actions.ts";
-import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../../src/session-options.tsx";
-import type { SessionItem } from "../../src/session-search.ts";
-import { type Editor, editors, settingsGesture } from "../../src/settings-access.ts";
+import type { DesktopBridge, Intent, View } from "../access.ts";
 import {
   CascadingModelPicker,
   type ComposerPanelProps,
@@ -42,7 +36,13 @@ import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
-import type { DevRuntimeControl, DevRuntimeMeta } from "../dev-ipc.ts";
+import { Failure } from "../onboarding.tsx";
+import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
+import { runtimeNames } from "../session-actions.ts";
+import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
+import type { SessionItem } from "../session-search.ts";
+import { type Editor, editors, settingsGesture } from "../settings-access.ts";
+import { SystemSettings } from "../system-settings.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
 import {
   allowedRuntimeModes,
@@ -56,6 +56,7 @@ import {
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
+import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
 
@@ -151,17 +152,19 @@ function writeStoredDefaultHarness(id: string): void {
 
 export default function Desktop({
   bridge,
-  control,
+  runtime,
 }: {
   bridge: DesktopBridge;
-  control: DevRuntimeControl | undefined;
+  runtime: DevRuntimeControl | "mock" | "production";
 }) {
+  const control = typeof runtime === "object" ? runtime : undefined;
+  const live = runtime !== "mock";
   const [view, setView] = useState<View>();
   const [error, setError] = useState("");
   const [infoNotice, setInfoNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [pendingStatusIds, setPendingStatusIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [mode, setMode] = useState(control ? "正在连接" : "模拟");
+  const [mode, setMode] = useState(control ? "正在连接" : live ? "本机" : "模拟");
   const [devRuntime, setDevRuntime] = useState<DevRuntimeMeta | undefined>(undefined);
   const lock = useRef(false);
   // Selecting a session publishes an empty feed before its detail arrives.
@@ -258,7 +261,7 @@ export default function Desktop({
       ),
   );
   useEffect(() => {
-    if (!hasBackgroundRunning || !control) return;
+    if (!hasBackgroundRunning || !live) return;
     let cancelled = false;
     const poll = () => {
       if (cancelled || lock.current) return;
@@ -277,7 +280,7 @@ export default function Desktop({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bridge, control, hasBackgroundRunning, receive, targetKey]);
+  }, [bridge, live, hasBackgroundRunning, receive, targetKey]);
 
   const runQuiet = useCallback(
     async (sessionIdToMark: string, intent: Intent) => {
@@ -454,7 +457,7 @@ export default function Desktop({
       )}
       {!view?.connected ? (
         <div className="warning">
-          尚未连接本机后台服务
+          {view?.remote ? "尚未连接远程设备" : "尚未连接本机后台服务"}
           <Button
             disabled={busy}
             onClick={() => run(view ? { kind: "connect" } : { kind: "read" })}
@@ -519,6 +522,9 @@ export default function Desktop({
   if (!view) return notice;
   return (
     <>
+      {runtime === "production" && view.targetKey && (
+        <SystemSettings bridge={bridge} view={view} busy={busy} receive={receive} />
+      )}
       <ConnectedWindow
         {...{
           view,
@@ -533,7 +539,7 @@ export default function Desktop({
           pushToast,
           pendingStatusIds,
           notice,
-          mode,
+          mode: runtime === "production" && view.remote ? "远程设备" : mode,
           blocked,
           busy,
           bridge,
@@ -542,8 +548,8 @@ export default function Desktop({
         complete={bridge.complete}
         path={path ?? ""}
         projectId={project?.id ?? ""}
-        openLink={(href) => openTranscriptLink(control ? bridge : undefined, targetKey, href)}
-        canAdd={!!control}
+        openLink={(href) => openTranscriptLink(live ? bridge : undefined, targetKey, href)}
+        canAdd={live}
         disabled={
           !project ||
           !view.connected ||
@@ -567,6 +573,7 @@ export interface ConnectedDesktop {
   sessionProjectId?: ((sessionId: string) => string | undefined) | undefined;
   searchItems?: readonly SessionItem[] | undefined;
   activeScope?: string | undefined;
+  onSystem?: DesktopBridge["onSystem"];
   onOpenSearch?: (() => void) | undefined;
   projects: Project[];
   sessions: Session[];
@@ -2187,6 +2194,7 @@ function ConnectedWindow({
             (id === sessionId ? projectId : undefined),
           searchItems: view.directory?.items ?? [],
           activeScope: JSON.stringify([location.machineId, projectId, sessionId ?? "new"]),
+          onSystem: bridge.onSystem,
           onOpenSearch: () => {
             if (view.connected && !busy) {
               void run({ kind: "loadSessions" });

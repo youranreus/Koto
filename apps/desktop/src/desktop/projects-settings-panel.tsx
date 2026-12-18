@@ -3,9 +3,9 @@ import { Button, Icon, Input } from "@koto/design";
 import { minRuntimeMode, PROTOCOL_VERSION, RUNTIME_MODES, type RuntimeMode } from "@koto/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
-import type { DesktopBridge, ProjectSettingsRequest, View } from "../../src/access.ts";
-import { runtimeNames } from "../../src/session-actions.ts";
-import type { DevRuntimeMeta } from "../dev-ipc.ts";
+import type { DesktopBridge, ProjectSettingsRequest, View } from "../access.ts";
+import { runtimeNames } from "../session-actions.ts";
+import type { DevRuntimeMeta } from "./runtime.ts";
 
 export interface SettingsToastPayload {
   readonly message: string;

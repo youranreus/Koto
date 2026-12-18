@@ -7,10 +7,10 @@ import {
   type RuntimeMode,
 } from "@koto/protocol";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { LocalView } from "../../src/onboarding-types.ts";
-import { runtimeNames, type SessionOptions } from "../../src/session-actions.ts";
 import { HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
 import { Modal } from "../design/shared.tsx";
+import type { LocalView } from "../onboarding-types.ts";
+import { runtimeNames, type SessionOptions } from "../session-actions.ts";
 
 export type DraftWorkspaceChoice =
   | { kind: "main" }

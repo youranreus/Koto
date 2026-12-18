@@ -19,7 +19,12 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
       };
       const snapshot = await window.koto.readStatus();
       const illegal = await window.koto.readStatus({ path: "credentials" }).then(() => false, () => true);
+      for (let i = 0; i < 100 && !document.querySelector(".desktop[data-connected]"); i++)
+        await new Promise(resolve => setTimeout(resolve, 50));
+      const desktop = document.querySelector(".desktop[data-connected]");
       return [
+        !!desktop && desktop.clientWidth > 0 && desktop.clientHeight > 0 &&
+          !window.kotoDevRuntime && !window.kotoDevMock,
         illegal,
         await window.koto.system({kind:"terminal",harness:"codex",action:"login"}).then(()=>false,()=>true),
         Object.keys(window.koto).sort().join() === "complete,diff,files,listen,local,onSystem,onTerminal,projects,readStatus,settings,system,terminal",
@@ -37,12 +42,12 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
     })()`);
     if (
       !Array.isArray(result) ||
-      result.length !== 13 ||
+      result.length !== 14 ||
       !result.every((value) => value === true) ||
       !rejectedByMain()
     )
       throw Error();
-    console.info("Koto sandbox passed: IPC, credentials, Node, file, network");
+    console.info("Koto sandbox passed: IPC, credentials, Node, file, network, integrated desktop");
     app.exit(0);
   } catch {
     console.error("Koto sandbox failed");

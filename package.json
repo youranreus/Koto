@@ -7,6 +7,7 @@
   },
   "packageManager": "pnpm@12.29.0",
   "scripts": {
+    "build:koto": "bash deploy/scripts/build-koto.sh",
     "dev:koto": "pnpm --filter @koto/desktop dev:koto",
     "dev:desktop": "pnpm --filter @koto/desktop dev",
     "dev:web": "pnpm --filter @koto/desktop dev:web",

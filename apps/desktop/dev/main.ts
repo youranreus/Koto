@@ -39,8 +39,8 @@ const initialScenario = parseScenarioId(new URL(appUrl).searchParams.get("scenar
 
 // Never touch the daily Koto Desktop profile or daily Machine.
 const isolatedProfile = mkdtempSync(join(tmpdir(), "koto-dev-mock-"));
-app.setName("Koto");
-app.setAboutPanelOptions({ applicationName: "Koto" });
+app.setName("Koto Dev");
+app.setAboutPanelOptions({ applicationName: "Koto Dev" });
 app.setPath("userData", isolatedProfile);
 app.setPath("sessionData", isolatedProfile);
 app.enableSandbox();
@@ -333,7 +333,7 @@ function registerDevIpc() {
 
 function createDevWindow() {
   const win = new BrowserWindow({
-    title: "Koto",
+    title: "Koto Dev",
     ...(!appIcon.isEmpty() ? { icon: appIcon } : {}),
     width: 1280,
     height: 820,

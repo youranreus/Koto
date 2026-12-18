@@ -1,6 +1,6 @@
 import { DropdownMenu, Icon } from "@koto/design";
 import type { ReactNode } from "react";
-import type { SessionLocation } from "../../src/session-directory.ts";
+import type { SessionLocation } from "../session-directory.ts";
 import { HarnessMark } from "./harness-meta.tsx";
 import type { Tool } from "./scenes.ts";
 

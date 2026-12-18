@@ -1,4 +1,4 @@
-import type { View } from "../../src/access.ts";
+import type { View } from "../access.ts";
 import {
   type ActivityStatus,
   type ActivityTurnItem,

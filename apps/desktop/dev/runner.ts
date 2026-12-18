@@ -1,12 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ThemeMode } from "@koto/design";
 import { type BuildContext, context as esbuildContext } from "esbuild";
 import { writeDockIconPng } from "../scripts/app-icon.ts";
 import { type DevHarnessMode, isDevHarnessMode, resolveDevInstanceConfig } from "./dev-instance.ts";
+import { devElectronBinary } from "./electron-binary.ts";
 import { buildScenarioUrl, isScenarioId, type MockScenarioId } from "./mock-scenarios.ts";
 import { isThemeMode } from "./theme.ts";
 import { type DevServerHandle, startDevServer } from "./vite-server.ts";
@@ -255,8 +255,9 @@ function printBanner(url: string, options: RunnerOptions) {
 
 export async function runDev(options: RunnerOptions) {
   const desktopDir = resolve(import.meta.dirname, "..");
+  const electronBinary =
+    options.mode === "web" ? "" : await devElectronBinary(resolve(desktopDir, "dist/dev"));
   const devDistDir = resolve(desktopDir, "dist/dev");
-  const electronBinary: string = createRequire(import.meta.url)("electron");
 
   let server: DevServerHandle | undefined;
   let serverUrl: string;
@@ -396,7 +397,7 @@ export async function runDev(options: RunnerOptions) {
     await Promise.all([
       writeFile(
         resolve(devDistDir, "package.json"),
-        JSON.stringify({ name: "Koto", productName: "Koto", main: mainEntry }),
+        JSON.stringify({ name: "koto-dev", productName: "Koto Dev", main: mainEntry }),
       ),
       writeDockIconPng(resolve(devDistDir, "app-icon.png")).catch(() => {}),
     ]);

@@ -92,7 +92,7 @@ function createRuntime(): AppRuntime | undefined {
 }
 
 const desktop = new URLSearchParams(location.search).get("desktop");
-const loadDesktop = () => lazy(() => import("./desktop/desktop.tsx"));
+const loadDesktop = () => lazy(() => import("../src/desktop/desktop.tsx"));
 // Keep one bridge subscription source and React root across Vite entry updates.
 const hot = (
   import.meta as ImportMeta & {
@@ -409,7 +409,7 @@ if (main) {
       <Suspense fallback="正在打开项目…">
         <IntegratedDesktop
           bridge={runtime.bridge}
-          control={runtime.kind === "dev" ? runtime.runtimeControl : undefined}
+          runtime={runtime.kind === "dev" ? runtime.runtimeControl : "mock"}
         />
       </Suspense>
     ) : runtime.kind === "dev" ? (

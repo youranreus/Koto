@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCrossPreviewHref } from "./preview-links.ts";
+import { buildCrossPreviewHref } from "../src/design/preview-links.ts";
 
 describe("buildCrossPreviewHref", () => {
   it("builds HTTP preview links carrying theme and typography params", () => {

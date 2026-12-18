@@ -36,7 +36,13 @@ async function follow(view: View, route: Route, run: Run) {
     return "会话尚未同步，请刷新后重试。";
 }
 
-export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: boolean, run: Run) {
+export function useWorkspaceCommands(
+  bridge: DesktopBridge,
+  view: View,
+  busy: boolean,
+  run: Run,
+  integrated = false,
+) {
   const [pageRequest, requestPage] = useState<{
     id: string;
     scope: string;
@@ -164,6 +170,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
         return;
       case "command":
         if (modal) return;
+        if (integrated && event.command !== "settings" && event.command !== "refresh") return;
         if (event.command === "settings") showSettings();
         if (event.command === "newSession" || event.command === "search") show(event.command);
         if (event.command === "info" && active) setInfo(!info);
@@ -229,7 +236,11 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     void bridge
       .system?.({
         kind: "menu",
-        enabled,
+        enabled: integrated
+          ? enabled.filter((id) =>
+              ["settings", "refresh", "newSession", "search", "info"].includes(id),
+            )
+          : enabled,
         activeSession: active,
         modal,
         ...(view.assistantName ? { assistantName: view.assistantName } : {}),
@@ -246,6 +257,7 @@ export function useWorkspaceCommands(bridge: DesktopBridge, view: View, busy: bo
     view.assistantName,
     busy,
     paired,
+    integrated,
   ]);
   return {
     settings,

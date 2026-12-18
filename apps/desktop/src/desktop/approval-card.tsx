@@ -1,7 +1,6 @@
 import type { RuntimeAnswer } from "@koto/client-core";
 import { FileIcon, Icon } from "@koto/design";
 import { useState } from "react";
-import type { RequestCard } from "../../src/onboarding-types.ts";
 import { parseUnifiedDiffLines } from "../design/conversation-engine.ts";
 import { InlineDiffView } from "../design/message-views.tsx";
 import {
@@ -9,6 +8,7 @@ import {
   ShellCommandLine,
   stripShellWrapper,
 } from "../design/shell-highlight.tsx";
+import type { RequestCard } from "../onboarding-types.ts";
 
 export interface HoistedRequestsProps {
   requests: readonly RequestCard[];

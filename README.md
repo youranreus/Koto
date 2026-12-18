@@ -26,3 +26,12 @@ One mind across all your machines.
 | `pnpm dev:electron` | 单独启动 Electron 模拟窗口（若本地开发服务已在运行则自动附着） |
 
 默认地址为 `http://127.0.0.1:5173/`（可通过 `KOTO_DEV_PORT` 或 `-- --port=<端口>` 指定，传入 `-- --no-open` 可跳过自动打开浏览器）。停止命令（`Ctrl+C`）后会正常退出本次启动的全部开发进程。参见 [M1 开发环境交付记录](docs/migration/electron-m1.md)。
+
+## 在 Mac 上试用 Koto
+
+- `pnpm dev:koto` 启动支持热更新的 **Koto Dev** 和隔离的本机后台服务。首次启动会在 `apps/desktop/dist/dev` 缓存专用 Electron 副本。使用 `pnpm dev:koto --harness=test --instance=demo` 可体验测试智能体。
+- `pnpm build:koto` 生成本机签名的 **Koto**，内含原生模块、Node 26 和本机后台服务。需要 Xcode 工具链和 Koto 团队的 Developer ID Application 签名身份。若有多个匹配项，请设置 `DEVELOPER_ID_APPLICATION`。构建结束会自动验证签名和沙盒，不会公证、安装或注册服务。
+- 在仓库根目录执行 `open apps/desktop/dist/KotoMac.app` 即可脱离开发服务器运行。打包版会连接日常本机服务，使用真实项目和会话。首次启用应用托管需要安装至 `/Applications/KotoMac.app`。已有旧版时，试用期间请保留原安装与服务。
+- 若只需验证桌面界面，可用 `pnpm --filter @koto/desktop package:mac` 生成临时签名包。该命令会覆盖同一构建目录中的完整应用，不包含原生模块和后台服务。
+
+开发版与独立版共用 `apps/desktop/src/desktop/desktop.tsx`。独立版首次启动可能先显示初始设置，可从 macOS 菜单「Koto → 设置…」重新配置服务。构建会在隔离环境检查新版桌面是否实际渲染。旧界面仅供回归测试使用。

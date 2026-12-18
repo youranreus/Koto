@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { View } from "../../src/access.ts";
+import type { View } from "../access.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 
 type Row = View["rows"][number];
