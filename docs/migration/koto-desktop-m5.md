@@ -11,18 +11,23 @@
    - 建立 `workbench-controller.ts` 纯函数状态适配层，直接持久化至 `LayoutStore`（`bridge.local({ kind: "layout", targetKey, scope, layout })`）：重启后按会话 `scope`（含 `machineId / projectId / sessionId / cwd` 摘要）恢复固定页签顺序、选中项、宽度、目录展开状态、阅读位置与审阅进度，自动丢弃未固定的临时斜体预览与 HTML 临时页签，不破坏 `parseLayout()` 严格校验。
    - 补齐真实模式快捷键（`⇧⌘E` 文件、`⇧⌘D` / `⇧⌘G` 变更审阅、`⌘J` 终端、`Esc` 收起工作台且终端聚焦时不误关）与 macOS 原生菜单同步（`bridge.system({ kind: "menu" })`，联动 `files` / `diff` / `terminal` / `refresh` / `settings` / `info` / `search` / `newSession`）。
    - 贯通对话流联动：消息中的文件路径链接（`path:line`、`file:`、`codeBlock` 文件头、工具活动行）直接定位打开工作台文件页签；回合变更摘要卡启用「变更审阅」直达 Diff 页签；HTML 代码块在真实模式启用「预览 HTML」（右侧独立 `<iframe sandbox="allow-scripts">` 隔离页签，支持刷新/停止/源码切换）。
-2. **文件树、检索、全文阅读与隔离预览（`apps/desktop/src/desktop/live-workbench-files.tsx`、`source-view.ts`、`file-reader.tsx`）**：
-   - 接入 `bridge.files`：`list` 懒加载目录树、`search` 支持文件名与区分大小写内容检索、`read` 自动经 `koto-preview://` + `decodeSource` 解码超 256 KiB 分块全文并支持切换/卸载时 `cancelRead` 取消。
-   - 复用并增强 `FileReaderPane`（CodeMirror 6 Shadow DOM 只读源码视图，新增 `Compartment` 实时切换 `行号` 与 `自动换行`、`转到行…`、`⌘F` 全文查找、保留原换行符的选区引用）、`MarkdownWindow`（16 KiB 分段预览与滚动位置恢复）、`StaticVector`（被动 SVG 白名单净化）与 `BinaryReader`（图片与沙箱 PDF 画布）。
+2. **文件树、检索、全文阅读与隔离预览（`apps/desktop/src/desktop/live-workbench-files.tsx`、`source-view.ts`、`file-reader.tsx`、`apps/machine/src/project-reader.ts`）**：
+   - 接入 `bridge.files`：`list` 懒加载目录树（默认过滤 `.git`、`.svn`、`.hg`、`.DS_Store`、`Thumbs.db` 等 VCS/系统元数据项）、`search` 支持文件名与区分大小写内容检索、`read` 自动经 `koto-preview://` + `decodeSource` 解码超 256 KiB 分块全文并支持切换/卸载时 `cancelRead` 取消。
+   - 复用并增强 `FileReaderPane`（CodeMirror 6 Shadow DOM 只读源码视图，新增 `Compartment` 实时切换 `行号` 与 `自动换行`、`转到行…`、`⌘F` 全文查找、保留原换行符的选区引用）、Markdown 预览统一接入对话同款 `RichMarkdown` 并移除多余外框、`StaticVector`（被动 SVG 白名单净化）与 `BinaryReader`（图片与沙箱 PDF 画布）。
    - 保留 479/480px 浮层/停靠目录边界与 `...` 选项菜单（`添加到对话`、`复制路径`、`复制相对路径`、本地已加载文件的 `在 Finder 中显示` / `用外部编辑器打开`、`行号`、`自动换行`、`转到行…`）；选区引用与路径引用均保留原输入框草稿。
 3. **连续差异审阅与安全 Git 操作（`apps/desktop/src/desktop/live-workbench-diff.tsx`、`live-workbench-panel.tsx`）**：
    - 以 1:1 对齐 `#134` 已验收视觉规格的方式重建真实差异审阅组件（44px 极简工具栏：`[± 未提交 +N -M ⌄]` + `[分支 ⌄]` + `[...]` + `[sidebar]`；36px 吸顶文件头仅保留悬停折叠/路径/统计/复制/已创建/丢弃/暂存复选；右侧变更文件树仅保留搜索框、统计、目录分组、暂存复选与状态徽章，去除历史原型多余次级工具栏与图标按钮），底层完整接入 `bridge.diff`（`summary` / `patch` / `validate` / `file` / `commit` / `close`）与 `@pierre/diffs` 连续虚拟化审阅引擎。
    - 全部写入操作（暂存、取消暂存、确认丢弃、提交与推送）严格以真实 `<button>` 携带 `data-git-action={gitGesture(...)}` 通过 `preload.ts` 信任点击手势校验；只读分支比较、无有效 `git-review-v2` 版本、确认期间文件改版与子模块丢弃均禁止写入；审阅进度按 `{ path, scope, version }` 持久化并在版本变化时自动失效。
    - 选区引用统一回写至输入框并保留原草稿，旧侧行引用附带 `(old)` 标记。
 4. **右侧多终端、Run Actions 与会话恢复（`apps/desktop/src/desktop/live-workbench-terminal.tsx`、`live-workbench-panel.tsx`、`terminal-dock.tsx`、`desktop.tsx`）**：
-   - 在 `ConnectedWindow` 外层挂载 `TerminalProvider`，以右侧工作台多页签承载真实 PTY（严格遵循 `#134` 无底部抽屉设计与 44px 极简终端工具栏：`[● 状态] 终端名 ... [修复输出] [重命名] [清屏] [运行操作]`，工作目录以 `data-terminal-cwd` 与提示承载不挤占顶栏），复用 `TerminalEmulator`（xterm.js v6 + 后台常驻宿主池 + 流控回执 `desktop:terminal-consumed`）。
-   - 全部终端控制与输入严格携带 `data-terminal-action` / `data-terminal-aux-action` / `data-terminal-input` 手势鉴权属性；集成 `TerminalRunActionsPopover`（项目脚本与自定义运行操作）、支持行内重命名、清屏、报错路径跳转文件页签、选中输出请求修复、断线重连/进程退出手动重启（不自动重跑旧命令）。
+   - 在 `ConnectedWindow` 外层挂载 `TerminalProvider`，以右侧工作台多页签承载真实 PTY（严格遵循 `#134` 无底部抽屉设计与极简终端工具栏：仅保留 `[重命名] [清屏] [运行操作]`，工作目录以 `data-terminal-cwd` 与提示承载不挤占顶栏），复用 `TerminalEmulator`（xterm.js v6 + 后台常驻宿主池 + 流控回执 `desktop:terminal-consumed`）。
+   - 全部终端控制与输入严格携带 `data-terminal-action` / `data-terminal-aux-action` / `data-terminal-input` 手势鉴权属性；集成 `TerminalRunActionsPopover`（项目脚本与自定义运行操作）、支持行内重命名、清屏、报错路径跳转文件页签、断线重连/进程退出手动重启（不自动重跑旧命令）。
    - 文件页签批量关闭始终保留存活终端；重启恢复原终端实例；会话标记完成后按 `#113` 规则释放终端资源。
+5. **实机验收精修与全局交互补齐（`session-info-popover.tsx`、`message-scroller-rail.tsx`、`packages/design/src/feedback.tsx`、`form-controls.module.css`、`style.css`）**：
+   - **细节抛光**：修复全仓 `Switch` 开关开启态滑块行程与右对齐、页签关闭按钮固定占位防 hover 宽度抖动、文件启动器「文件名 / 内容」切换不换行、默认文件图标统一替换为 `file-text`。
+   - **会话信息浮层面板**：点击顶栏 `i` 打开贴右侧浮层，严格聚焦 3 项核心信息（运行机器名、带真实编辑器 Logo 与独立浮窗下拉的外部打开按钮、本机实时 CPU / 内存 / 磁盘条），单像素清晰外环；窗口留白充足时常驻不因点外部消失，空间不足或遮挡正文时自动切换为可点击外部关闭模式；主进程补齐 `kind: "directory"` 目录打开与 `kind: "metrics"` 指标采样。
+   - **全应用统一顶部悬浮 Toast 栈**：重构 `@koto/design` `ToastStack` 并新增 `useToastQueue`，以顶部居中向下堆叠的紧凑胶囊/卡片浮层（悬停向下展开并暂停自动消失、支持滑动关闭）统一替代工作台、外链、会话信息面板、设置与系统通知（移除所有占文档流的 `.inlineToast` 与 `infoNotice`）。
+   - **消息列表左侧导航条**：新增 `MessageScrollerRail`，在编码与助理会话（≥2 轮）左侧提供波浪放大刻度、滚动位置同步、悬停浮层预览卡与点击平滑跳转，并在打开右侧工作台收窄时自动留出安全内边距避免与正文重叠。
 
 ## 规格边界与明确决策
 
@@ -71,12 +76,9 @@
 | 多终端与恢复（#113 / #115） | 右侧多 PTY 独立输入输出、Run Actions、报错跳转、重启仅连原实例、批关文件不杀终端、会话完成释放 | 双进程真实 PTY 重启恢复测试 + `terminal-preload`/`terminal-dock` 鉴权测试 + Playwright E2E 全过 |
 | 打包沙箱与跨端回归 | Electron 14 项沙箱隔离、样式零裸色值、`KotoDesign`/`KotoProtocol` Swift 套件 | `pnpm --filter @koto/desktop run smoke`、`styles-and-copy.test.ts` 与 Swift 测试全过 |
 
-## 用户实机验收待确认项与遗留说明
+## 实机验收结论与后续方向
 
-- **待用户实机亲验（`pnpm dev:koto`）**：
-  1. 在真实 Git 项目与 Worktree 会话中打开文件树、搜索、阅读大文件/Markdown/PDF/SVG 并从选区引用回输入框。
-  2. 在真实仓库中审阅差异、切换只读分支比较、执行暂存/丢弃/提交并核对真实 `git status`。
-  3. 在右侧打开两个真实终端核对 `pwd` 目录与输出、体验 Run Actions 与重连，并重启窗口核对固定页签、阅读位置、审阅进度与原终端实例恢复。
+- **用户实机验收**：已通过。
 - **既有基线说明（非 M5 引入）**：
   - `browser/koto.spec.ts:2824`（M4 某旧按钮断言 `立即补充`，已在 M4 验收后按用户反馈合并至圆形发送/回复按钮）与历史 jsdom 用例（`onboarding.test.ts`、`shell.test.ts`、`system-main.test.ts`、`update-macos.test.ts`）为本次改动前基线即存在的已知状态。
-- **后续方向**：待用户实机亲验 M5 并确认后，即可推进 M6 日常自用（[#142](https://github.com/youranreus/Koto/issues/142)）。
+- **后续方向**：按 `#136` 阶段交付约定，所有提交保留在 `feat/koto-desktop-integration` 分支，暂不合入 `master`，继续推进 M6 日常自用（[#142](https://github.com/youranreus/Koto/issues/142)）。
