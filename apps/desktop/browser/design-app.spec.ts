@@ -108,8 +108,8 @@ test("设置分类、覆盖、失焦回滚、验证和确认", async ({ page }) 
   await size.fill("1");
   await size.blur();
   await expect(size).toHaveValue("18");
-  await dialog.getByRole("button", { name: "重置" }).nth(1).click();
-  await expect(size).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "重置", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "恢复默认排版" }).click();
   await expect(size).toHaveValue("15");
   await button(page, "快捷键").click();
   await dialog.getByRole("textbox").fill("J");

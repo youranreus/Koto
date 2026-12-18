@@ -811,8 +811,8 @@ textarea:focus-visible,
   border-radius: var(--koto-radius-base);
   font-size: var(--koto-font-size-base);
   line-height: var(--koto-line-height-base);
-  font-weight: 400;
-  color: var(--koto-text-secondary);
+  font-weight: 500;
+  color: var(--koto-text-primary);
   transition:
     color var(--koto-motion-fast),
     background-color var(--koto-motion-fast);
@@ -828,10 +828,67 @@ textarea:focus-visible,
 .settings nav button[aria-current="true"] {
   color: var(--koto-text-primary);
   background: var(--koto-fill-active);
-  font-weight: 500;
+  font-weight: 600;
 }
 .settings nav button[aria-current="true"] svg {
   color: var(--koto-icon-primary);
+}
+.settingsSearchResults {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.settingsSearchOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--koto-radius-base);
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  font-size: var(--koto-font-size-sm);
+  line-height: 19px;
+  color: var(--koto-text-primary);
+  transition:
+    background-color var(--koto-motion-fast),
+    border-color var(--koto-motion-fast),
+    box-shadow var(--koto-motion-fast);
+}
+.settingsSearchOption > svg {
+  margin-top: 2px;
+  color: var(--koto-icon-secondary);
+  flex: none;
+}
+.settingsSearchOption:hover {
+  background: var(--koto-fill-hover);
+}
+.settingsSearchOption.isActive {
+  background: var(--koto-fill-active);
+  border-color: var(--koto-border-focus);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--koto-border-focus) 28%, transparent);
+}
+.settingsSearchOption.isActive > svg {
+  color: var(--koto-icon-primary);
+}
+.settingsSearchBreadcrumb {
+  display: inline;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settingsSearchTrail {
+  color: var(--koto-text-secondary);
+  font-weight: 400;
+}
+.settingsSearchSep {
+  margin: 0 3px;
+  color: var(--koto-text-tertiary);
+}
+.settingsSearchLabel {
+  color: var(--koto-text-primary);
+  font-weight: 500;
 }
 .settingsNavEmpty {
   margin: 12px 10px;
@@ -858,8 +915,8 @@ textarea:focus-visible,
 .settings h4 {
   margin: 22px 0 8px 2px;
   font-size: var(--koto-font-size-sm);
-  line-height: 18px;
-  font-weight: 400;
+  line-height: var(--koto-line-height-sm);
+  font-weight: 500;
   color: var(--koto-text-secondary);
 }
 .settings h3 + h4,
@@ -886,7 +943,7 @@ textarea:focus-visible,
   padding: 11px 0;
   font-size: var(--koto-font-size-base);
   line-height: var(--koto-line-height-base);
-  font-weight: 400;
+  font-weight: 500;
   color: var(--koto-text-primary);
 }
 .formGroup > :is(.row, .field, label, p) + :is(.row, .field, label, p) {
@@ -906,12 +963,132 @@ textarea:focus-visible,
 }
 .formGroup > button,
 .appearance > button {
-  margin: 10px 0;
+  margin: 12px 0 4px;
 }
 
+/* Search jump highlight: refined accent surface + crisp left bar + gentle glow fade */
+.settings [data-setting-id] {
+  position: relative;
+}
+@keyframes koto-setting-highlight {
+  0% {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  65% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+.settings [data-setting-highlighted="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 3px -10px;
+  border-radius: var(--koto-radius-base);
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--koto-accent-fill) 14%, transparent) 0%,
+    color-mix(in srgb, var(--koto-accent-fill) 7%, transparent) 60%,
+    color-mix(in srgb, var(--koto-accent-fill) 3%, transparent) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--koto-border-focus) 32%, transparent);
+  box-shadow:
+    inset 3px 0 0 var(--koto-accent-fill),
+    0 0 0 3px color-mix(in srgb, var(--koto-accent-fill) 8%, transparent);
+}
+.settings .formGroup[data-setting-highlighted="true"]::before,
+.settings .sample[data-setting-highlighted="true"]::before {
+  inset: -1px;
+  border-radius: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="reduce"]) .settings [data-setting-highlighted="true"]::before {
+    animation: koto-setting-highlight 2.1s var(--koto-ease-out) forwards;
+  }
+}
+
+/* Appearance live preview: faithfully mirrors Koto's real coding conversation style */
 .settings .sample {
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
   margin: 0;
+  background: var(--koto-bg-canvas);
+}
+.sampleUserRow {
+  display: flex;
+  justify-content: flex-end;
+}
+.sampleUserBubble {
+  max-width: 82%;
+}
+.sampleAgentTurn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.sampleStepRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--koto-text-secondary);
+  line-height: 1.45;
+  font-weight: 400;
+}
+.sampleStepRow svg {
+  color: var(--koto-icon-secondary);
+}
+.sampleStepPath {
+  font-family: var(--koto-font-mono);
+  font-size: 0.92em;
+  color: var(--koto-text-tertiary);
+}
+.settings .sample .sampleAssistant.assistant {
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  width: auto;
+  max-width: 100%;
+  color: var(--koto-text-primary);
+  font-weight: 400;
+}
+.sampleCodeBlock {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-tertiary);
+  overflow-x: auto;
+}
+.sampleCodeBlock code {
+  white-space: pre;
+  color: var(--koto-text-primary);
+}
+.sampleTerminalLine {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-fill-quaternary);
+  border: 1px solid var(--koto-border-quaternary);
+  color: var(--koto-text-primary);
+  line-height: 1.45;
+}
+.sampleTerminalPrompt {
+  color: var(--koto-accent-text);
+  font-weight: 600;
 }
 @media (max-width: 699px) {
   aside {

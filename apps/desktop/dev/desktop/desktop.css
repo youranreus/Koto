@@ -561,6 +561,7 @@
 .projectDetailLabel {
   font-size: var(--koto-font-size-base);
   line-height: var(--koto-line-height-base);
+  font-weight: 500;
   color: var(--koto-text-primary);
 }
 
@@ -634,6 +635,7 @@
 
 .aboutValue {
   margin: 0 0 0 auto;
+  font-weight: 400;
   color: var(--koto-text-secondary);
   text-align: right;
   max-width: 340px;
@@ -658,139 +660,202 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workspacePopover {
+/* Grok Build-aligned Branch Switcher popover */
+[data-koto-layer].branchMenuPopover {
+  padding: 0;
+  width: 312px;
+  max-width: calc(100vw - 24px);
+  border-radius: var(--koto-radius-xl);
+  overflow: hidden;
+}
+
+.branchMenu {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  width: 340px;
-  max-width: calc(100vw - 32px);
-  padding: 4px 2px;
+  width: 100%;
 }
 
-.workspacePopoverSection {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.workspacePopoverTitle {
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--koto-text-tertiary);
-}
-
-.workspaceWorktreeRow {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.workspaceOptionRow {
+.branchMenuSearch {
   display: flex;
   align-items: center;
   gap: 8px;
+  height: 42px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--koto-border-tertiary);
+  color: var(--koto-icon-secondary);
+}
+
+.branchMenuSearch input {
   flex: 1;
   min-width: 0;
-  width: 100%;
-  padding: 7px 8px;
   border: 0;
-  border-radius: var(--koto-radius-menu-row);
   background: transparent;
+  outline: none;
   color: var(--koto-text-primary);
-  text-align: left;
-  cursor: pointer;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
 }
 
-.workspaceOptionRow:hover,
-.workspaceOptionRow.selected {
-  background: var(--koto-fill-hover);
-}
-
-.workspaceOptionText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-  gap: 1px;
-}
-
-.workspaceOptionText strong {
-  font-size: 13px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspaceOptionText small {
-  font-family: var(--koto-font-mono);
-  font-size: 11px;
+.branchMenuSearch input::placeholder {
   color: var(--koto-text-tertiary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.workspaceRemoveBtn {
+.branchMenuSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.branchMenuSearchClear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  padding: 2px;
   border: 0;
-  border-radius: var(--koto-radius-md);
+  border-radius: var(--koto-radius-sm);
   background: transparent;
-  color: var(--koto-text-tertiary);
+  color: var(--koto-icon-tertiary);
   cursor: pointer;
-  flex-shrink: 0;
 }
 
-.workspaceRemoveBtn:hover {
-  background: var(--koto-status-danger-tint);
-  color: var(--koto-status-danger-text);
+.branchMenuSearchClear:hover {
+  color: var(--koto-icon-primary);
 }
 
-.workspaceNonGitNote {
-  margin: 2px 8px 0;
-  font-size: 12px;
-  color: var(--koto-text-tertiary);
-}
-
-.workspaceNewForm {
+.branchMenuList {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-  margin-top: 2px;
-  border-radius: var(--koto-radius-lg);
-  background: var(--koto-pane-background);
-  border: 1px solid var(--koto-border-tertiary);
+  gap: 2px;
+  max-height: 292px;
+  padding: 6px;
 }
 
-.workspaceModeToggle {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 2px;
+.branchMenuEmpty {
+  margin: 14px 10px;
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-tertiary);
+}
+
+.branchMenuRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
   border-radius: var(--koto-radius-base);
-  background: var(--koto-fill-quaternary);
+  transition: background-color var(--koto-motion-fast);
 }
 
-.workspaceModeToggle button {
-  padding: 5px 8px;
-  border: 0;
-  border-radius: var(--koto-radius-md);
-  background: transparent;
-  color: var(--koto-text-secondary);
-  font-size: 12px;
-  cursor: pointer;
+.branchMenuRow:hover,
+.branchMenuRow.isActive {
+  background: var(--koto-fill-hover);
 }
 
-.workspaceModeToggle button.active {
-  background: var(--koto-surface-elevated);
+.branchMenuRow.isCurrent {
+  background: var(--koto-fill-active);
+}
+
+.branchMenuOption {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--koto-radius-base);
+  justify-content: flex-start;
+  text-align: left;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  font-weight: 400;
   color: var(--koto-text-primary);
+  background: transparent;
+}
+
+.branchMenuOption:hover {
+  background: transparent;
+}
+
+.branchMenuName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branchMatchHighlight {
+  background: var(--koto-accent-tint);
+  color: var(--koto-accent-text);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.branchMenuCopyBtn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--koto-radius-md);
+  color: var(--koto-icon-secondary);
+  opacity: 0;
+  transition:
+    opacity var(--koto-motion-fast),
+    background-color var(--koto-motion-fast),
+    color var(--koto-motion-fast);
+}
+
+.branchMenuRow.isCurrent .branchMenuCopyBtn,
+.branchMenuRow:hover .branchMenuCopyBtn,
+.branchMenuCopyBtn:focus-visible,
+.branchMenuCopyBtn.isCopied {
+  opacity: 1;
+}
+
+.branchMenuCopyBtn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-icon-primary);
+}
+
+.branchMenuCopyBtn.isCopied {
+  color: var(--koto-status-online-text);
+}
+
+.branchMenuFooter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-top: 1px solid var(--koto-border-tertiary);
+}
+
+.branchMenuFooterBtn {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  justify-content: flex-start;
+  gap: 8px;
+  border-radius: var(--koto-radius-base);
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
   font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.branchMenuFooterBtn.isMuted {
+  color: var(--koto-text-secondary);
+  font-weight: 400;
+}
+
+.branchMenuFooterBtn:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+}
+
+.branchCreateForm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+
+.branchCreateForm input {
+  flex: 1;
+  min-width: 0;
 }
 
 .workspaceField {

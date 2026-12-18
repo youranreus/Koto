@@ -1,13 +1,6 @@
 import "../design/style.css";
 import "./desktop.css";
-import {
-  Button,
-  DropdownMenu,
-  Icon,
-  skillDisplayName,
-  type ToastItem,
-  ToastStack,
-} from "@koto/design";
+import { Button, Icon, skillDisplayName, type ToastItem, ToastStack } from "@koto/design";
 import type {
   HarnessConfigPatch,
   HarnessConfigRecord,
@@ -53,12 +46,12 @@ import type { DevRuntimeControl, DevRuntimeMeta } from "../dev-ipc.ts";
 import { HoistedRequests } from "./approval-card.tsx";
 import {
   allowedRuntimeModes,
+  BranchSwitcher,
   clampRuntimeMode,
   type DraftWorkspaceChoice,
   HandoffLineageBanner,
   HarnessSwitchHandoffModal,
   RemoveWorktreeModal,
-  WorkspaceTargetPicker,
   workspaceChoiceFromDraft,
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
@@ -1345,52 +1338,58 @@ function ConnectedWindow({
     }
   };
 
-  const activeSessionBranchControl =
-    sessionId && options?.git && options.projectId === projectId && branch ? (
-      <DropdownMenu.Root
-        onOpenChange={(open) => {
-          if (open) refreshWorkspaceOptionsQuiet(projectId);
-        }}
-      >
-        <DropdownMenu.Trigger asChild>
-          <button
-            type="button"
-            className="envTag branchPicker"
-            aria-label={`切换分支，当前为${branch}`}
-            disabled={blocked || !!strategy?.settled}
-          >
-            <Icon name="git-branch" size="xs" />
-            <span>{branch}</span>
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="start" side="top">
-          {Array.from(new Set([branch, ...(options.localBranches ?? [])])).map((name) => (
-            <DropdownMenu.Item
-              key={name}
-              disabled={busy || name === branch}
-              onSelect={() =>
-                void run({ kind: "checkoutBranch", projectId, sessionId, branch: name })
-              }
-            >
-              <span>{name}</span>
-              {name === branch && <Icon name="check" size="xs" />}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Root>
-    ) : null;
+  const activeBranches =
+    options?.projectId === projectId
+      ? [...(options.localBranches ?? []), ...(options.branches ?? [])]
+      : [];
 
-  const draftWorkspaceControl = !sessionId ? (
-    <WorkspaceTargetPicker
-      projectPath={path}
-      options={options?.projectId === projectId ? options : undefined}
-      value={workspaceChoice}
-      disabled={blocked || !!view.composer?.attachments?.length}
-      onRefresh={() => refreshWorkspaceOptionsQuiet(projectId)}
-      onChange={updateDraftWorkspace}
-      onRequestRemoveWorktree={(wt) => setRemovingWorktree(wt)}
-    />
-  ) : null;
+  const branchControl =
+    options?.git && options.projectId === projectId && branch ? (
+      <BranchSwitcher
+        branch={branch}
+        branches={activeBranches}
+        side={sessionId ? "top" : "bottom"}
+        busy={busy}
+        disabled={
+          blocked || !!strategy?.settled || (!sessionId && !!view.composer?.attachments?.length)
+        }
+        onRefresh={() => refreshWorkspaceOptionsQuiet(projectId)}
+        onSelectBranch={(name) => {
+          if (sessionId) {
+            void run({ kind: "checkoutBranch", projectId, sessionId, branch: name });
+            return;
+          }
+          if (name === options.currentBranch) {
+            updateDraftWorkspace({ kind: "main" });
+            return;
+          }
+          const matchingWt = options.worktrees.find((w) => w.branch === name);
+          if (matchingWt) {
+            updateDraftWorkspace({ kind: "existing", worktreeId: matchingWt.id });
+          } else {
+            updateDraftWorkspace({
+              kind: "new",
+              createBranch: false,
+              branch: name,
+              runSetupCommand: true,
+            });
+          }
+        }}
+        onCreateBranch={
+          !sessionId
+            ? (name) => {
+                updateDraftWorkspace({
+                  kind: "new",
+                  createBranch: true,
+                  branch: name,
+                  baseBranch: options.currentBranch,
+                  runSetupCommand: true,
+                });
+              }
+            : undefined
+        }
+      />
+    ) : null;
 
   const [skillLabels, setSkillLabels] = useState(new Map<string, string>());
   // Reset only session-local state before rendering a new target. The shell,
@@ -1854,7 +1853,7 @@ function ConnectedWindow({
       <>
         <h4>外部工具</h4>
         <div className="formGroup">
-          <div className="projectDetailCol settingsGeneralEditor">
+          <div className="projectDetailCol settingsGeneralEditor" data-setting-id="general-editor">
             <span className="projectDetailLabel">
               默认编辑器
               <small>点击文件路径或打开项目目录时优先唤起的本地编辑器</small>
@@ -1907,8 +1906,6 @@ function ConnectedWindow({
       bridge={bridge}
       view={view}
       busy={busy}
-      canAdd={canAdd}
-      onAddProject={() => void run({ kind: "pick" })}
       onStartSession={(machineId, nextProjectId, projectPath) => {
         dirtyDraftRef.current = null;
         void run(
@@ -2023,6 +2020,7 @@ function ConnectedWindow({
           permissions: (
             <>
               <Choice
+                settingId="permissions-default"
                 label="新会话默认权限"
                 items={allowedPermissions.map((id) => runtimeNames[id])}
                 value={runtimeNames[effectiveDraftPermission]}
@@ -2043,7 +2041,7 @@ function ConnectedWindow({
                 <p>完全访问允许智能体直接修改文件和执行命令。</p>
               )}
               {strategy && (
-                <div className="field">
+                <div className="field" data-setting-id="permissions-current">
                   <span>当前会话</span>
                   <RuntimeModeSelect
                     view={view}
@@ -2138,7 +2136,7 @@ function ConnectedWindow({
             },
             path: effectivePath,
             isWorktree: effectiveIsWorktree,
-            branchControl: sessionId ? activeSessionBranchControl : null,
+            branchControl: sessionId ? branchControl : null,
             controls: (
               <CascadingModelPicker
                 sessionKind="coding"
@@ -2234,7 +2232,7 @@ function ConnectedWindow({
                 location={location}
                 projectId={projectId}
                 disabled={blocked || files.length > 0}
-                branch={draftWorkspaceControl}
+                branch={!sessionId ? branchControl : null}
                 add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
                 choose={(machine, root) => {
                   if (machine.machineId === location.machineId && root.id === projectId) return;

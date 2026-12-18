@@ -26,8 +26,6 @@ export function ProjectsSettingsPanel({
   bridge,
   view,
   busy,
-  canAdd,
-  onAddProject,
   onStartSession,
   onRequestRemoveWorktree,
   onToast,
@@ -35,8 +33,6 @@ export function ProjectsSettingsPanel({
   bridge: DesktopBridge;
   view: View;
   busy: boolean;
-  canAdd: boolean;
-  onAddProject: () => void;
   onStartSession: (machineId: string, projectId: string, projectPath: string) => void;
   onRequestRemoveWorktree: (wt: { id: string; branch: string; path: string }) => void;
   onToast: (toast: SettingsToastPayload) => void;
@@ -131,21 +127,13 @@ export function ProjectsSettingsPanel({
 
   return (
     <div className="projectsSettings" data-settings-projects="true">
-      <div className="settingsPageHead">
-        <h3>项目</h3>
-        {canAdd && !view.remote && (
-          <Button size="sm" variant="secondary" disabled={busy} onClick={onAddProject}>
-            <Icon name="folder-plus" size="xs" />
-            添加项目文件夹
-          </Button>
-        )}
-      </div>
+      <h3>项目</h3>
 
       <h4>已注册项目（{rows.length}）</h4>
-      <div className="formGroup">
+      <div className="formGroup" data-setting-id="projects-list">
         {rows.length === 0 ? (
           <div className="settingsEmptyRow">
-            <span>还没有项目文件夹，点击上方「添加项目文件夹」添加本地目录</span>
+            <span>还没有项目文件夹，请在左侧边栏底部点击「添加项目文件夹」添加本地目录</span>
           </div>
         ) : (
           rows.map((row) => {
@@ -351,7 +339,7 @@ export function ProjectsSettingsPanel({
       {activeWorktrees.length > 0 && (
         <>
           <h4>当前项目 Worktree（{activeWorktrees.length}）</h4>
-          <div className="formGroup">
+          <div className="formGroup" data-setting-id="projects-worktrees">
             {activeWorktrees.map((wt) => (
               <div key={wt.id} className="projectSettingsItem">
                 <div className="projectSettingsHeader">
@@ -421,7 +409,7 @@ export function AboutSettingsPanel({
       <h3>关于</h3>
       <h4>应用信息</h4>
       <div className="formGroup">
-        <p className="about">
+        <p className="about" data-setting-id="about-version">
           <img src={logo} width="44" height="44" alt="" />
           <span>
             Koto Desktop
@@ -430,17 +418,17 @@ export function AboutSettingsPanel({
             </small>
           </span>
         </p>
-        <div className="row aboutKvRow">
+        <div className="row aboutKvRow" data-setting-id="about-mode">
           <span>运行模式</span>
           <small className="aboutValue">{modeLabel}</small>
         </div>
-        <div className="row aboutKvRow">
+        <div className="row aboutKvRow" data-setting-id="about-machines">
           <span>在线设备</span>
           <small className="aboutValue aboutNumeric">
             {onlineMachines} / {totalMachines}
           </small>
         </div>
-        <div className="row aboutKvRow">
+        <div className="row aboutKvRow" data-setting-id="about-harnesses">
           <span>可用编码工具</span>
           <small className="aboutValue aboutNumeric">
             {readyHarnesses.length} 个
@@ -448,7 +436,7 @@ export function AboutSettingsPanel({
           </small>
         </div>
         {devRuntime && (
-          <div className="row aboutKvRow">
+          <div className="row aboutKvRow" data-setting-id="about-workspace">
             <span>隔离工作目录</span>
             <small className="aboutValue aboutMono" title={devRuntime.workspaceDir}>
               {devRuntime.workspaceDir}
@@ -459,7 +447,7 @@ export function AboutSettingsPanel({
 
       <h4>诊断</h4>
       <div className="formGroup">
-        <div className="row aboutKvRow">
+        <div className="row aboutKvRow" data-setting-id="about-diagnostics">
           <span>
             诊断摘要
             <small>复制协议版本、连接状态与已就绪智能体清单，便于排查问题</small>

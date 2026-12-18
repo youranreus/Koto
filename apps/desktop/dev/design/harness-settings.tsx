@@ -666,7 +666,7 @@ function HarnessDetailSection({
 
       <h4>状态</h4>
       <div className="formGroup">
-        <div className="row harnessStatusRow">
+        <div className="row harnessStatusRow" data-setting-id="harness-status">
           <div className="harnessRowText">
             <div className="harnessStatusHeadline">
               <span className={`harnessStatusBadge is-${statusTone}`}>{statusLabel}</span>
@@ -695,7 +695,7 @@ function HarnessDetailSection({
           )}
         </div>
 
-        <div className="row harnessFieldRow">
+        <div className="row harnessFieldRow" data-setting-id="harness-display-name">
           <div className="harnessRowText">
             <label htmlFor={`harness-name-${harness.id}`}>显示名称</label>
             <small>在设置与模型选择器中展示的名称，留空则恢复默认</small>
@@ -725,7 +725,7 @@ function HarnessDetailSection({
       </div>
 
       <h4>运行环境</h4>
-      <div className="formGroup">
+      <div className="formGroup" data-setting-id="harness-runtime">
         <div className="row harnessFieldRow">
           <div className="harnessRowText">
             <label htmlFor={`harness-cli-${harness.id}`}>可执行文件路径</label>
@@ -821,7 +821,7 @@ function HarnessDetailSection({
       </div>
 
       <h4>环境变量</h4>
-      <div className="formGroup">
+      <div className="formGroup" data-setting-id="harness-env">
         <div className="row harnessEnvHeaderRow">
           <div className="harnessRowText">
             <span>自定义变量</span>
@@ -931,7 +931,7 @@ function HarnessDetailSection({
       </div>
 
       <h4>模型</h4>
-      <div className="formGroup">
+      <div className="formGroup" data-setting-id="harness-models">
         <div className="row harnessModelToolbar">
           <div className="harnessModelSearch">
             <Input

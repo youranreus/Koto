@@ -136,289 +136,302 @@ export function PermissionPicker({
   );
 }
 
-export function WorkspaceTargetPicker({
-  projectPath,
-  options,
-  value,
+const BRANCH_PAGE_SIZE = 10;
+
+function isValidNewBranchName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.startsWith("-") || trimmed.endsWith("/") || trimmed.endsWith(".")) {
+    return false;
+  }
+  return !/[\s~^:?*[\]\\]|\.\.|@\{/.test(trimmed);
+}
+
+function renderHighlightedBranch(name: string, query: string) {
+  const trimmed = query.trim();
+  if (!trimmed) return name;
+  const idx = name.toLowerCase().indexOf(trimmed.toLowerCase());
+  if (idx < 0) return name;
+  return (
+    <>
+      {name.slice(0, idx)}
+      <mark className="branchMatchHighlight">{name.slice(idx, idx + trimmed.length)}</mark>
+      {name.slice(idx + trimmed.length)}
+    </>
+  );
+}
+
+export function BranchSwitcher({
+  branch,
+  branches,
+  side = "bottom",
   disabled,
+  busy,
   onRefresh,
-  onChange,
-  onRequestRemoveWorktree,
+  onSelectBranch,
+  onCreateBranch,
 }: {
-  projectPath: string;
-  options: LocalView["workspaceOptions"];
-  value: DraftWorkspaceChoice;
+  branch: string;
+  branches: readonly string[];
+  side?: "top" | "bottom";
   disabled?: boolean | undefined;
+  busy?: boolean | undefined;
   onRefresh: () => void;
-  onChange: (next: DraftWorkspaceChoice) => void;
-  onRequestRemoveWorktree?:
-    | ((wt: { id: string; branch: string; path: string }) => void)
-    | undefined;
+  onSelectBranch: (name: string) => void;
+  onCreateBranch?: ((name: string) => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
-  const newBranchInputId = useId();
-  const isGit = options?.git ?? false;
-  const worktrees = options?.worktrees ?? [];
-  const branches = options?.branches ?? [];
-  const existingWt =
-    value.kind === "existing" ? worktrees.find((w) => w.id === value.worktreeId) : undefined;
+  const [query, setQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(BRANCH_PAGE_SIZE);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [copiedBranch, setCopiedBranch] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newBranchName, setNewBranchName] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const createInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const triggerLabel =
-    value.kind === "existing" && existingWt
-      ? `Worktree · ${existingWt.branch || "已选"}`
-      : value.kind === "new"
-        ? value.branch?.trim()
-          ? `新建 Worktree · ${value.branch.trim()}`
-          : value.baseBranch
-            ? `新建 Worktree（基于 ${value.baseBranch}）`
-            : "新建 Worktree"
-        : isGit && options?.currentBranch
-          ? `原目录 · ${options.currentBranch}`
-          : "原目录";
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
-  const resolvedPathTitle =
-    value.kind === "existing" && existingWt
-      ? existingWt.path
-      : value.kind === "new"
-        ? `将在 ${projectPath} 的新 Worktree 中执行`
-        : projectPath;
+  const allBranches = useMemo(
+    () => Array.from(new Set([branch, ...branches].filter((b) => b.trim().length > 0))),
+    [branch, branches],
+  );
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredBranches = useMemo(() => {
+    if (!normalizedQuery) return allBranches;
+    return allBranches.filter((name) => name.toLowerCase().includes(normalizedQuery));
+  }, [allBranches, normalizedQuery]);
+
+  const visibleBranches = filteredBranches.slice(0, visibleCount);
+  const hasMore = filteredBranches.length > visibleBranches.length;
+  const clampedIndex =
+    visibleBranches.length > 0 ? Math.min(activeIndex, visibleBranches.length - 1) : -1;
+
+  const trimmedQuery = query.trim();
+  const canQuickCreateFromQuery =
+    Boolean(onCreateBranch) &&
+    trimmedQuery.length > 0 &&
+    isValidNewBranchName(trimmedQuery) &&
+    !allBranches.some((b) => b.toLowerCase() === trimmedQuery.toLowerCase());
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) {
+      setQuery("");
+      setVisibleCount(BRANCH_PAGE_SIZE);
+      setActiveIndex(0);
+      setCreating(false);
+      setNewBranchName("");
+      onRefresh();
+      requestAnimationFrame(() => searchRef.current?.focus());
+    }
+  };
+
+  const handleCopyBranch = (name: string) => {
+    void navigator.clipboard?.writeText(name).catch(() => {});
+    setCopiedBranch(name);
+    if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedBranch(null), 1600);
+  };
+
+  const commitCreateBranch = (rawName: string) => {
+    const trimmed = rawName.trim();
+    if (!onCreateBranch || !isValidNewBranchName(trimmed)) return;
+    onCreateBranch(trimmed);
+    setOpen(false);
+  };
 
   return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) onRefresh();
-      }}
-    >
+    <Popover.Root open={open} onOpenChange={handleOpenChange}>
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="envTag workspaceTargetTrigger"
-          data-workspace-target-trigger="true"
-          data-workspace-kind={value.kind}
+          className="envTag branchPicker"
+          data-branch-picker="true"
+          aria-label={`切换分支，当前为${branch}`}
+          title={branch}
           disabled={disabled}
-          aria-label={`选择工作目录，当前为${triggerLabel}`}
-          title={resolvedPathTitle}
         >
-          <Icon name={value.kind === "main" ? "folder" : "git-fork"} size="xs" />
-          <span>{triggerLabel}</span>
+          <Icon name="git-branch" size="xs" />
+          <span>{branch}</span>
           <Icon name="chevron-down" size="xs" />
         </button>
       </Popover.Trigger>
-      <Popover.Content align="start" side="bottom">
-        <div className="workspacePopover" data-workspace-popover="true">
-          <div className="workspacePopoverSection">
-            <span className="workspacePopoverTitle">工作目录</span>
-            <button
-              type="button"
-              className={`workspaceOptionRow ${value.kind === "main" ? "selected" : ""}`}
-              data-workspace-option="main"
-              onClick={() => {
-                onChange({ kind: "main" });
-                setOpen(false);
+      <Popover.Content align="start" side={side} className="branchMenuPopover">
+        <div className="branchMenu" data-branch-menu="true">
+          <div className="branchMenuSearch">
+            <Icon name="search" size="xs" />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="搜索分支"
+              placeholder="搜索分支..."
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setVisibleCount(BRANCH_PAGE_SIZE);
+                setActiveIndex(0);
               }}
-            >
-              <Icon name="folder" size="sm" />
-              <div className="workspaceOptionText">
-                <strong>
-                  项目原目录{isGit && options?.currentBranch ? ` · ${options.currentBranch}` : ""}
-                </strong>
-                <small>{projectPath}</small>
-              </div>
-              {value.kind === "main" && <Icon name="check" size="xs" />}
-            </button>
-            {options && !isGit && (
-              <p className="workspaceNonGitNote" role="status">
-                当前项目不是 Git 仓库，将直接使用项目原目录发起会话。
-              </p>
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" && visibleBranches.length > 0) {
+                  e.preventDefault();
+                  setActiveIndex((idx) => (idx + 1) % visibleBranches.length);
+                } else if (e.key === "ArrowUp" && visibleBranches.length > 0) {
+                  e.preventDefault();
+                  setActiveIndex(
+                    (idx) => (idx - 1 + visibleBranches.length) % visibleBranches.length,
+                  );
+                } else if (e.key === "Enter") {
+                  if (clampedIndex >= 0) {
+                    const target = visibleBranches[clampedIndex];
+                    if (target && !busy) {
+                      e.preventDefault();
+                      if (target !== branch) onSelectBranch(target);
+                      setOpen(false);
+                    }
+                  } else if (canQuickCreateFromQuery && !busy) {
+                    e.preventDefault();
+                    commitCreateBranch(trimmedQuery);
+                  }
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="branchMenuSearchClear"
+                aria-label="清除分支搜索"
+                onClick={() => {
+                  setQuery("");
+                  setVisibleCount(BRANCH_PAGE_SIZE);
+                  setActiveIndex(0);
+                  searchRef.current?.focus();
+                }}
+              >
+                <Icon name="x" size="xs" />
+              </button>
             )}
           </div>
 
-          {isGit && (
-            <>
-              {worktrees.length > 0 && (
-                <div className="workspacePopoverSection">
-                  <span className="workspacePopoverTitle">已有 Worktree</span>
-                  {worktrees.map((wt) => {
-                    const selected = value.kind === "existing" && value.worktreeId === wt.id;
-                    return (
-                      <div key={wt.id} className="workspaceWorktreeRow">
-                        <button
-                          type="button"
-                          className={`workspaceOptionRow ${selected ? "selected" : ""}`}
-                          data-workspace-option={`existing:${wt.id}`}
-                          onClick={() => {
-                            onChange({ kind: "existing", worktreeId: wt.id });
-                            setOpen(false);
-                          }}
-                        >
-                          <Icon name="git-fork" size="sm" />
-                          <div className="workspaceOptionText">
-                            <strong>{wt.branch || "Worktree"}</strong>
-                            <small>{wt.path}</small>
-                          </div>
-                          {selected && <Icon name="check" size="xs" />}
-                        </button>
-                        {onRequestRemoveWorktree && (
-                          <button
-                            type="button"
-                            className="workspaceRemoveBtn"
-                            aria-label={`移除 Worktree ${wt.branch || wt.id}`}
-                            title="移除此 Worktree…"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setOpen(false);
-                              onRequestRemoveWorktree(wt);
-                            }}
-                          >
-                            <Icon name="trash" size="xs" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+          <div className="branchMenuList koto-scroll-area" role="listbox" aria-label="分支列表">
+            {visibleBranches.length === 0 ? (
+              <p className="branchMenuEmpty" role="status">
+                无匹配分支
+              </p>
+            ) : (
+              visibleBranches.map((name, idx) => {
+                const isCurrent = name === branch;
+                const isActive = idx === clampedIndex;
+                return (
+                  <div
+                    key={name}
+                    className={`branchMenuRow${isCurrent ? " isCurrent" : ""}${isActive ? " isActive" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isCurrent}
+                      className="branchMenuOption"
+                      disabled={busy}
+                      title={name}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => {
+                        if (name !== branch) onSelectBranch(name);
+                        setOpen(false);
+                      }}
+                    >
+                      <span className="branchMenuName">{renderHighlightedBranch(name, query)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`branchMenuCopyBtn${copiedBranch === name ? " isCopied" : ""}`}
+                      aria-label={`复制分支名 ${name}`}
+                      title={copiedBranch === name ? "已复制" : "复制分支名"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCopyBranch(name);
+                      }}
+                    >
+                      <Icon name={copiedBranch === name ? "check" : "copy"} size="xs" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
 
-              <div className="workspacePopoverSection">
-                <span className="workspacePopoverTitle">新建 Worktree</span>
+          {(hasMore || onCreateBranch) && (
+            <div className="branchMenuFooter">
+              {hasMore && (
                 <button
                   type="button"
-                  className={`workspaceOptionRow ${value.kind === "new" ? "selected" : ""}`}
-                  data-workspace-option="new"
-                  onClick={() => {
-                    if (value.kind !== "new") {
-                      onChange({
-                        kind: "new",
-                        createBranch: true,
-                        baseBranch: options?.currentBranch ?? branches[0],
-                        runSetupCommand: true,
-                      });
-                    }
-                  }}
+                  className="branchMenuFooterBtn isMuted"
+                  onClick={() => setVisibleCount((n) => n + BRANCH_PAGE_SIZE)}
                 >
-                  <Icon name="git-branch" size="sm" />
-                  <div className="workspaceOptionText">
-                    <strong>从指定分支新建独立 Worktree</strong>
-                    <small>隔离改动，不影响项目原目录</small>
-                  </div>
-                  {value.kind === "new" && <Icon name="check" size="xs" />}
+                  <span>加载更多</span>
                 </button>
-
-                {value.kind === "new" && (
-                  <div className="workspaceNewForm" data-new-worktree-form="true">
-                    <div className="workspaceModeToggle">
-                      <button
-                        type="button"
-                        aria-pressed={value.createBranch}
-                        className={value.createBranch ? "active" : ""}
-                        onClick={() =>
-                          onChange({
-                            ...value,
-                            createBranch: true,
-                            baseBranch: value.baseBranch ?? options?.currentBranch ?? branches[0],
-                          })
+              )}
+              {onCreateBranch &&
+                (creating ? (
+                  <form
+                    className="branchCreateForm"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      commitCreateBranch(newBranchName);
+                    }}
+                  >
+                    <Input
+                      ref={createInputRef}
+                      aria-label="新分支名"
+                      placeholder="输入新分支名…"
+                      value={newBranchName}
+                      disabled={busy}
+                      onChange={(e) => setNewBranchName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setCreating(false);
+                          setNewBranchName("");
+                          searchRef.current?.focus();
                         }
-                      >
-                        新建分支
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={!value.createBranch}
-                        className={!value.createBranch ? "active" : ""}
-                        onClick={() =>
-                          onChange({
-                            ...value,
-                            createBranch: false,
-                            branch: value.branch ?? branches[0],
-                            baseBranch: undefined,
-                          })
-                        }
-                      >
-                        检出已有分支
-                      </button>
-                    </div>
-
-                    {value.createBranch ? (
-                      <>
-                        {branches.length > 0 && (
-                          <label className="workspaceField">
-                            <span>基础分支</span>
-                            <select
-                              aria-label="基础分支"
-                              value={
-                                value.baseBranch ?? options?.currentBranch ?? branches[0] ?? ""
-                              }
-                              onChange={(e) =>
-                                onChange({ ...value, baseBranch: e.currentTarget.value })
-                              }
-                            >
-                              {branches.map((b) => (
-                                <option key={b} value={b}>
-                                  {b}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-                        <label className="workspaceField" htmlFor={newBranchInputId}>
-                          <span>新分支名</span>
-                          <Input
-                            id={newBranchInputId}
-                            aria-label="新分支名"
-                            placeholder="留空自动命名"
-                            value={value.branch ?? ""}
-                            onChange={(e) =>
-                              onChange({
-                                ...value,
-                                branch: e.currentTarget.value || undefined,
-                              })
-                            }
-                          />
-                        </label>
-                      </>
-                    ) : (
-                      <label className="workspaceField">
-                        <span>目标分支</span>
-                        <select
-                          aria-label="目标分支"
-                          value={value.branch ?? branches[0] ?? ""}
-                          onChange={(e) => onChange({ ...value, branch: e.currentTarget.value })}
-                        >
-                          {branches.map((b) => (
-                            <option key={b} value={b}>
-                              {b}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-
-                    <label className="deleteWorktreeOption">
-                      <input
-                        type="checkbox"
-                        checked={value.runSetupCommand}
-                        onChange={(e) =>
-                          onChange({ ...value, runSetupCommand: e.currentTarget.checked })
-                        }
-                      />
-                      <span>创建后运行项目初始化命令</span>
-                    </label>
-                    <div className="dialogActions">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setOpen(false)}
-                      >
-                        完成
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
+                      }}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      disabled={busy || !isValidNewBranchName(newBranchName)}
+                    >
+                      创建
+                    </Button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="branchMenuFooterBtn"
+                    disabled={busy}
+                    onClick={() => {
+                      if (canQuickCreateFromQuery) {
+                        commitCreateBranch(trimmedQuery);
+                      } else {
+                        setCreating(true);
+                        setNewBranchName(trimmedQuery);
+                        requestAnimationFrame(() => createInputRef.current?.focus());
+                      }
+                    }}
+                  >
+                    <Icon name="plus" size="xs" />
+                    <span>
+                      {canQuickCreateFromQuery ? `创建分支 “${trimmedQuery}”` : "创建分支"}
+                    </span>
+                  </button>
+                ))}
+            </div>
           )}
         </div>
       </Popover.Content>

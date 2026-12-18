@@ -21,6 +21,9 @@ export function Modal({
   useLayoutEffect(() => {
     function dismissTopDialog(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true") {
+        return;
+      }
       const layers = document.querySelectorAll('[data-koto-layer]:not([data-state="closed"])');
       if (layers[layers.length - 1] !== panel.current) return;
       event.preventDefault();
@@ -41,6 +44,11 @@ export function Modal({
         ref={panel}
         className={search ? "sheet searchPanel" : wide ? "sheet wide" : "sheet"}
         aria-describedby={undefined}
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof HTMLElement && event.target.dataset.escapeClears === "true") {
+            event.preventDefault();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (restoreFocus?.()) return;
@@ -75,14 +83,16 @@ export function Choice<T extends string>({
   items,
   value,
   change,
+  settingId,
 }: {
   label: string;
   items: readonly T[];
   value: T;
   change: (next: T) => void;
+  settingId?: string | undefined;
 }) {
   return (
-    <div className="field">
+    <div className="field" data-setting-id={settingId}>
       <span>{label}</span>
       <Select.Root
         value={value}

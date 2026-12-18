@@ -172,12 +172,13 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.getByRole("menuitem", { name: "添加现有文件夹" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await page.locator("[data-workspace-target-trigger='true']").click();
-  await page.locator("[data-workspace-option='new']").click();
-  await page.getByRole("button", { name: "检出已有分支", exact: true }).click();
-  await page.getByLabel("目标分支").selectOption("feature");
-  await page.getByRole("button", { name: "完成", exact: true }).click();
-  await expect(page.locator("[data-workspace-target-trigger='true']")).toContainText("feature");
+  await page.locator("[data-branch-picker='true']").click();
+  const branchMenu = page.locator("[data-branch-menu='true']");
+  await expect(branchMenu).toBeVisible();
+  await expect(branchMenu.getByRole("button", { name: "创建分支" })).toBeVisible();
+  await branchMenu.getByLabel("搜索分支").fill("feat");
+  await branchMenu.getByRole("option", { name: "feature" }).click();
+  await expect(page.locator("[data-branch-picker='true']")).toContainText("feature");
   expect(calls.some((i) => i.kind === "checkoutBranch")).toBe(false);
   await page.getByLabel("设置", { exact: true }).click();
   await page.locator("#settings-执行权限").click();
@@ -218,7 +219,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.locator(".composerFooter")).not.toContainText("/test/example");
   await expect(page.locator(".composerFooter")).not.toContainText("完全访问");
   await page.locator(".branchPicker").click();
-  await page.getByRole("menuitem", { name: "feature" }).click();
+  await page.locator("[data-branch-menu='true']").getByRole("option", { name: "feature" }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({ kind: "checkoutBranch", branch: "feature", sessionId: "s" });
@@ -3301,9 +3302,13 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
   await expect(page.getByRole("dialog")).toContainText("当前设备或项目权限上限为「需审批」");
   await page.keyboard.press("Escape");
 
-  // 2. Standalone Worktree deletion confirmation
-  await page.locator("[data-workspace-target-trigger='true']").click();
-  await page.getByRole("button", { name: "移除 Worktree feat/existing" }).click();
+  // 2. Standalone Worktree deletion confirmation (via Settings -> 项目 -> 当前项目 Worktree)
+  await page.getByLabel("设置", { exact: true }).click();
+  await page.locator("#settings-项目").click();
+  await page
+    .locator("[data-settings-projects='true']")
+    .getByRole("button", { name: "移除…" })
+    .click();
   const rmDialog = page.locator("[data-remove-worktree-dialog='true']");
   await expect(rmDialog).toBeVisible();
   await expect(rmDialog).toContainText("/repo/koto/.wt/existing");
@@ -3320,6 +3325,9 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
       confirmed: true,
       force: true,
     });
+  await expect(rmDialog).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "设置" })).toBeHidden();
 
   // 3. Start Codex session, then switch model to Claude -> opens HarnessSwitchHandoffModal with brief preview!
   const input = page.getByRole("textbox", { name: "消息" });
@@ -3511,9 +3519,10 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   const appearanceTab = dialog.locator("#settings-外观");
   await expect(generalTab).toHaveAttribute("aria-current", "true");
   await expect(generalTab).toHaveCSS("font-size", "14px");
-  await expect(generalTab).toHaveCSS("font-weight", "500");
+  await expect(generalTab).toHaveCSS("font-weight", "600");
   await expect(appearanceTab).toHaveCSS("font-size", "14px");
-  await expect(appearanceTab).toHaveCSS("font-weight", "400");
+  await expect(appearanceTab).toHaveCSS("font-weight", "500");
+  await expect(dialog.locator("h4").first()).toHaveCSS("font-weight", "500");
 
   // 4. 常规 tab: external editor pill updates via bridge.settings with data-settings-action
   const cursorBtn = dialog
@@ -3525,9 +3534,23 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
     .poll(() => settingsCalls.find((c) => (c as { kind?: string }).kind === "editor"))
     .toMatchObject({ kind: "editor", targetKey: "local", editor: "cursor" });
 
-  // 5. 外观 tab: adjust typography and preview
+  // 5. 外观 tab: no per-row 重置 buttons, real conversation style in 实时预览 (right user bubble + bubbleless assistant)
   await appearanceTab.click();
   await expect(dialog.getByText("实时预览")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "重置", exact: true })).toHaveCount(0);
+  const sampleBox = await dialog.locator(".sample").boundingBox();
+  const userBubbleBox = await dialog.locator(".sampleUserBubble").boundingBox();
+  expect(sampleBox && userBubbleBox).toBeTruthy();
+  if (sampleBox && userBubbleBox) {
+    // Right-aligned user bubble ends near the right side of the preview card
+    expect(userBubbleBox.x + userBubbleBox.width).toBeGreaterThan(
+      sampleBox.x + sampleBox.width * 0.75,
+    );
+  }
+  await expect(dialog.locator(".sampleAssistant")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   const msgSizeInput = dialog.getByLabel("消息字号", { exact: true });
   await msgSizeInput.fill("17");
   await msgSizeInput.blur();
@@ -3538,9 +3561,10 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await dialog.locator("#wide-chat").click();
   await expect(dialog.locator("#wide-chat")).toHaveAttribute("aria-checked", "true");
 
-  // 7. 项目 tab: lists projects, manages Worktree setup script with data-projects-action, shows Worktrees
+  // 7. 项目 tab: no redundant 添加项目文件夹 button, manages Worktree setup script, shows Worktrees
   await dialog.locator("#settings-项目").click();
   const projectsPane = dialog.locator("[data-settings-projects='true']");
+  await expect(projectsPane.getByRole("button", { name: /添加项目文件夹/ })).toHaveCount(0);
   await expect(projectsPane).toContainText("Koto");
   await expect(projectsPane).toContainText("/repo/koto");
   await expect(projectsPane).toContainText("feat/ui");
@@ -3566,9 +3590,24 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(aboutPane).toContainText("隔离开发模式（实例：m4-ui · 真实智能体）");
   await expect(aboutPane).toContainText("2 个（Codex、Antigravity）");
 
-  // 9. Settings search filters tabs live
+  // 9. Settings search: lists Tab › Group › Item, supports Escape clear without closing modal,
+  //    and ArrowDown/Enter jumps to target, restores tabs + empty input, and highlights target row
   const searchInput = dialog.getByLabel("搜索设置");
-  await searchInput.fill("Worktree");
-  await expect(dialog.locator("#settings-项目")).toBeVisible();
-  await expect(dialog.locator("#settings-关于")).toHaveCount(0);
+  await searchInput.fill("字号");
+  await expect(dialog.getByRole("listbox", { name: "设置搜索结果" })).toBeVisible();
+  await searchInput.press("Escape");
+  await expect(dialog).toBeVisible();
+  await expect(searchInput).toHaveValue("");
+  await expect(dialog.locator("#settings-常规")).toBeVisible();
+
+  await searchInput.fill("诊断");
+  const diagOption = dialog.getByRole("option", { name: /关于.*诊断.*诊断摘要/ });
+  await expect(diagOption).toBeVisible();
+  await searchInput.press("Enter");
+  await expect(searchInput).toHaveValue("");
+  await expect(dialog.locator("#settings-关于")).toHaveAttribute("aria-current", "true");
+  await expect(dialog.locator("[data-setting-id='about-diagnostics']")).toHaveAttribute(
+    "data-setting-highlighted",
+    "true",
+  );
 });
