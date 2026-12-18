@@ -51,12 +51,29 @@
   - `apps/desktop/browser/design-app.spec.ts`、`design-conversation.spec.ts`、`session-picker.spec.ts`：**19/19 通过**。
   - 注：仓库基线 `fc1fd41` 上存在既有未更新的 6 项无关测试（`design-system.spec.ts` 图标数 132 vs 133、`design-acceptance.spec.ts:217` 已在 `fc1fd41` 移除的旧顶栏工具选择器、`workspace.spec.ts` 3 项旧面板用例），本里程碑未改动这些页面。
 
-## 待用户亲验项与遗留说明
+## 用户实机验收反馈与整改记录
 
-- **实机亲验清单（建议运行 `pnpm dev:koto`）**：
-  1. 在中文输入法下验证多行换行、组词确认不误发、`@` 选择目录/文件、`/` 命令、`$` 技能、拖拽文件与 `⌘V` 粘贴图片及大段文本。
-  2. 在真实 Codex / Antigravity 生成过程中验证「立即补充」「加入队列」、编辑排队内容与「撤回草稿」。
-  3. 使用 `⌘K` 按标题、项目、路径、设备、分支、智能体搜索并使用 `⌘1–9` 直达，确认空态与离线标记。
-  4. 分别在非 Git 文件夹与 Git 仓库中新建会话，验证新建 Worktree、真实路径展示、单独确认删除 Worktree，以及调整 Machine `maxRuntimeMode` 后前端禁用越权权限。
-  5. 在已有会话中切换到另一智能体，验证「新建空白会话」与「携带上下文交接」（摘要预览、来源/下游跳转与原会话历史保留）。
-- **后续项**：本机未安装 `claude` CLI 时，跨 Codex ↔ Claude Code 真实模型交接需在已安装 Claude Code 的环境补充真机亲验；移动端 / 远端同步与通知类能力留待后续里程碑推进。
+用户已完成本机实机多轮验收（`pnpm dev:koto`），以下反馈项已全部整改并验收通过：
+
+1. **视觉与设置弹窗对齐（`fb0ba34`、`faebcf4`、`9823d10`）**：
+   - 恢复侧栏顶部 Grok Bot 规格双圆形按钮（搜索 / 新建会话），精简底部状态栏；工作区底栏分支选择还原为 Grok Build 风格的 `BranchSwitcher`。
+   - 补齐并按 Grok Build 规格重排设置弹窗（常规 / 外观 / 对话 / 编码工具 / 权限 / 项目 / 关于），调整弹窗尺寸、字号与字重，移除逐行重置按钮与项目页冗余添加按钮，对齐实时预览与真实对话气泡样式。
+   - 设置搜索改为 `Tab › 分组 › 项` 下拉候选项，支持键盘上下导航、回车/点击跳转滚动并高亮目标设置项后自动重置搜索框。
+   - 「默认外部编辑器」改为与其他选项一致的横排选择器并将说明置于下方；「编码工具」标签改为扁平色块 Tab。
+2. **输入补全、引用、附件与技能（`9823d10`、`79f796d`、`bdc3dea`、`c5c39fe`、`52b08ed`）**：
+   - `/` 补全暂隐藏内置命令仅展示技能，并收紧 `/` 触发边界（仅行首或空白后触发，避免正文斜杠误唤起）。
+   - 修复 Antigravity / ACP 调用 `disable-model-invocation: true` 技能时 Agent 报找不到技能的问题（`translateAcpSkillPrompt` 结合 `listSkills` 显式注入 `SKILL.md` 路径与内容指令）。
+   - 消息引用改为输入框内联引用标签（与文件/技能标签统一），不再占用输入框顶部独立栏。
+   - 修复 Lexical 编辑器内嵌套文本节点粘贴图片的剪贴板手势鉴权，以及 macOS 窗口未聚焦时从 Finder 拖入文件/文件夹的响应与拖拽态反馈。
+   - 本机文件与文件夹（含工作区外路径）拖拽、粘贴或 `+` 选取后均以内联真实路径标签进入输入框，不再生成 `#att-xxx` 占位符；本机图片同时写入附件库以供多模态读取；未落盘截图与超长粘贴文本维持内联标签并在发送前剥离内部占位符。
+   - 去掉文件夹内联标签末尾斜杠，修复发送粘贴图片后气泡退化为纯文本与输入框残留文字的问题。
+   - 移除独立的「加入队列」文字按钮，生成中输入内容时直接复用最右侧圆形发送按钮并将图标切换为 reply（`undo-2`），其左侧保留次级圆形停止按钮以便带草稿中断当前轮次。
+
+## 最终验证与验收结论
+
+- **状态**：**已验收通过（2026-12-18）**，按 #136 阶段交付约定推送至 `feat/koto-desktop-integration`，暂不合入 `master`。
+- **最终回归验证**：
+  - `pnpm lint`（0 错误）、`pnpm typecheck`（全仓通过）、`pnpm --filter @koto/desktop build`（通过）。
+  - Vitest（`local.test.ts`、`attachment-input.test.ts`、`preload.test.ts`、`workspace.test.ts` 等核心套件）：74/74 通过。
+  - Playwright（`browser/koto.spec.ts` 核心用例 7/7 + `browser/design-conversation.spec.ts` 5/5）：全部通过。
+- **后续项**：本机未安装 `claude` CLI 时，跨 Codex ↔ Claude Code 真实模型交接可在已安装 Claude Code 的环境补充真机亲验；M5 编码工作台（#141）及后续里程碑继续在 `feat/koto-desktop-integration` 推进。
