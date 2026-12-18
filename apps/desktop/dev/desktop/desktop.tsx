@@ -915,17 +915,34 @@ function stripInlineAttachmentToken(prompt: string, id: string): string {
   );
 }
 
-function extractDirectoryTokens(prompt: string): string[] {
+function extractPathLinkTokens(prompt: string): string[] {
   const tokens: string[] = [];
-  for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+\/)\)/gu)) {
-    if (match[0]) tokens.push(match[0]);
+  for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+)\)/gu)) {
+    const href = match[1] ?? "";
+    if (!href.startsWith("#")) tokens.push(match[0]);
   }
   return tokens;
 }
 
+function hasRealPathTokenForFile(prompt: string, filename: string): boolean {
+  const escaped = filename.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+  for (const match of prompt.matchAll(/\[((?:\\.|[^\]\\\r\n])+)\]\(([^)\r\n]+)\)/gu)) {
+    const label = match[1] ?? "";
+    const href = match[2] ?? "";
+    if (!href.startsWith("#") && (label === escaped || label === filename)) return true;
+  }
+  return false;
+}
+
+function stripInternalComposerTokens(prompt: string): string {
+  return prompt
+    .replaceAll(/\[(?:\\.|[^\]\\\r\n])+\]\((?:#att-[^)\r\n]+|#paste-\d+)\) ?/gu, "")
+    .trim();
+}
+
 function focusComposerEnd() {
   const editorEl = document.querySelector<HTMLElement>("[data-composer] [data-lexical-editor]");
-  if (!editorEl) return;
+  if (!editorEl || document.activeElement === editorEl) return;
   editorEl.focus();
   const sel = window.getSelection();
   if (sel) {
@@ -1573,7 +1590,44 @@ function ConnectedWindow({
         : "",
   });
 
-  // Project newly attached / pasted / dropped files into inline [filename](#att-id) file chips inside the composer.
+  const serverDraftPrompt =
+    view.composer?.projectId === projectId && view.composer?.sessionId === sessionId
+      ? view.composer.prompt
+      : "";
+
+  // Project newly inserted local file/folder path tokens from main/local into the composer
+  // without clobbering any unsent local typing.
+  useEffect(() => {
+    if (lastServerPromptRef.current.scope !== composerKey) {
+      lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
+      return;
+    }
+    const prevServerPrompt = lastServerPromptRef.current.prompt;
+    lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
+    if (serverDraftPrompt === prevServerPrompt) return;
+    const prevTokens = new Set(extractPathLinkTokens(prevServerPrompt));
+    const newlyAddedTokens = extractPathLinkTokens(serverDraftPrompt).filter(
+      (tok) => !prevTokens.has(tok),
+    );
+    if (newlyAddedTokens.length === 0) return;
+    update((curr) => {
+      let nextPrompt = curr.prompt;
+      let changed = false;
+      for (const tok of newlyAddedTokens) {
+        if (!nextPrompt.includes(tok)) {
+          const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
+          nextPrompt = `${nextPrompt}${sepStr}${tok} `;
+          changed = true;
+        }
+      }
+      if (!changed) return curr;
+      requestAnimationFrame(focusComposerEnd);
+      return { ...curr, prompt: nextPrompt };
+    });
+  }, [composerKey, serverDraftPrompt]);
+
+  // Project unpersisted clipboard screenshots / remote attachments into inline composer chips.
+  // Local image files that already received a real path token in serverDraftPrompt are not duplicated.
   useEffect(() => {
     if (syncedAttachmentsRef.current.scope !== composerKey) {
       syncedAttachmentsRef.current = { scope: composerKey, ids: new Set() };
@@ -1592,7 +1646,11 @@ function ConnectedWindow({
       }
       let appended = false;
       for (const att of added) {
-        if (!nextPrompt.includes(`(#att-${att.id})`)) {
+        const alreadyRepresented =
+          nextPrompt.includes(`(#att-${att.id})`) ||
+          hasRealPathTokenForFile(nextPrompt, att.filename) ||
+          hasRealPathTokenForFile(serverDraftPrompt, att.filename);
+        if (!alreadyRepresented) {
           const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
           nextPrompt = `${nextPrompt}${sepStr}${formatInlineAttachmentToken(att.id, att.filename)} `;
           appended = true;
@@ -1602,41 +1660,7 @@ function ConnectedWindow({
       if (appended) requestAnimationFrame(focusComposerEnd);
       return { ...curr, prompt: nextPrompt };
     });
-  }, [composerKey, files]);
-
-  // Project newly dropped folder tokens saved by main/local into inline folder chips without clobbering unsent typing.
-  const serverDraftPrompt =
-    view.composer?.projectId === projectId && view.composer?.sessionId === sessionId
-      ? view.composer.prompt
-      : "";
-  useEffect(() => {
-    if (lastServerPromptRef.current.scope !== composerKey) {
-      lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
-      return;
-    }
-    const prevServerPrompt = lastServerPromptRef.current.prompt;
-    lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
-    if (serverDraftPrompt === prevServerPrompt) return;
-    const prevDirTokens = new Set(extractDirectoryTokens(prevServerPrompt));
-    const newlyDroppedDirs = extractDirectoryTokens(serverDraftPrompt).filter(
-      (tok) => !prevDirTokens.has(tok),
-    );
-    if (newlyDroppedDirs.length === 0) return;
-    update((curr) => {
-      let nextPrompt = curr.prompt;
-      let changed = false;
-      for (const tok of newlyDroppedDirs) {
-        if (!nextPrompt.includes(tok)) {
-          const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
-          nextPrompt = `${nextPrompt}${sepStr}${tok} `;
-          changed = true;
-        }
-      }
-      if (!changed) return curr;
-      requestAnimationFrame(focusComposerEnd);
-      return { ...curr, prompt: nextPrompt };
-    });
-  }, [composerKey, serverDraftPrompt]);
+  }, [composerKey, files, serverDraftPrompt]);
 
   const messageReferences = view.composer?.references ?? [];
   const inlineReferenceSeqs = useMemo(() => extractInlineQuoteSeqs(prompt), [prompt]);
@@ -1763,7 +1787,8 @@ function ConnectedWindow({
       draftTimerRef.current = undefined;
     }
     dirtyDraftRef.current = null;
-    const first = { projectId, harnessId: tool.id, model: model.id, prompt };
+    const outboundPrompt = stripInternalComposerTokens(prompt);
+    const first = { projectId, harnessId: tool.id, model: model.id, prompt: outboundPrompt };
     const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
     const pendingStrategyForQueue =
       sessionId && deliveryMode === "queue" && nextStrategy ? nextStrategy : undefined;
@@ -1778,7 +1803,7 @@ function ConnectedWindow({
           {
             kind: "prompt",
             sessionId,
-            prompt,
+            prompt: outboundPrompt,
             ...selectedFollowup,
             ...(deliveryMode ? { deliveryMode } : {}),
           },
@@ -2417,9 +2442,13 @@ function ConnectedWindow({
             if (nextPrompt !== undefined) {
               const prevAttIds = extractInlineAttachmentIds(prompt);
               const nextAttIds = extractInlineAttachmentIds(nextPrompt);
-              for (const id of prevAttIds) {
-                if (!nextAttIds.has(id) && files.some((f) => f.id === id)) {
-                  void run({ kind: "removeAttachment", ...target, attachmentId: id });
+              for (const f of files) {
+                const removedByPlaceholder = prevAttIds.has(f.id) && !nextAttIds.has(f.id);
+                const removedByRealPath =
+                  hasRealPathTokenForFile(prompt, f.filename) &&
+                  !hasRealPathTokenForFile(nextPrompt, f.filename);
+                if (removedByPlaceholder || removedByRealPath) {
+                  void run({ kind: "removeAttachment", ...target, attachmentId: f.id });
                 }
               }
               const nextPasteIds = extractInlinePasteIds(nextPrompt);

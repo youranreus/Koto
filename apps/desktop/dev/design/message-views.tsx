@@ -259,7 +259,17 @@ export function UserMessageBubble({
       )
       .map((item) => item.seg.id),
   );
-  const separateAttachments = attachments?.filter((att) => !inlineAttachmentIds.has(att.id));
+  const inlineFileLabels = new Set(
+    segments
+      .filter(
+        (item): item is { seg: { kind: "file"; path: string; label: string }; key: string } =>
+          item.seg.kind === "file",
+      )
+      .map((item) => item.seg.label.split("/").at(-1) ?? item.seg.label),
+  );
+  const separateAttachments = attachments?.filter(
+    (att) => !inlineAttachmentIds.has(att.id) && !inlineFileLabels.has(att.name),
+  );
 
   return (
     <div
@@ -271,25 +281,21 @@ export function UserMessageBubble({
         className={`userBubble message ${cornerClasses} ${overflows ? "isLong" : ""}`}
         data-collapsed={isCollapsed ? "true" : "false"}
       >
-        {separateAttachments && separateAttachments.length > 0 && (
-          <div className="userAttachRow">
-            {separateAttachments.map((att) => (
-              <span key={att.id} className="userAttachChip">
-                {att.kind === "image" ? (
-                  <Icon name="image" size="xs" />
-                ) : (
-                  <FileIcon path={att.name} />
-                )}
-                <span>{att.name}</span>
-              </span>
-            ))}
-          </div>
-        )}
         <div
           ref={bodyRef}
           className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
           style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
         >
+          {separateAttachments &&
+            separateAttachments.length > 0 &&
+            separateAttachments.map((att) => (
+              <Fragment key={att.id}>
+                <span className="inlineMentionTag" data-mention-kind="file">
+                  <FileIcon path={att.name} />
+                  <span>{att.name}</span>
+                </span>{" "}
+              </Fragment>
+            ))}
           {segments.map(({ seg, key }) => {
             if (seg.kind === "file") {
               const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");

@@ -227,6 +227,7 @@ export class DesktopWorkspace {
     this.active = new LocalDesktop(
       client,
       {
+        localPaths: !this.remote,
         attachment: async (kind, current) => {
           const active = () => !this.closed && this.key === key && current();
           if (!active()) return;

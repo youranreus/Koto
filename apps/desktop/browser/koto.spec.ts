@@ -647,7 +647,7 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
     .toMatchObject({
       kind: "prompt",
       sessionId: "s",
-      prompt: "[说明.md](#att-attachment) ",
+      prompt: "",
       attachmentIds: ["attachment"],
     });
   await expect(inlineChip).toHaveCount(0);

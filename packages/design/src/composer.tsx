@@ -63,8 +63,8 @@ type Props = {
   inlineSkills?: ReadonlyMap<string, string> | undefined;
 };
 const noSkills: readonly string[] = [];
-function isExternalDirectoryHref(href: string): boolean {
-  return /^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+\/$/.test(href);
+function isExternalPathHref(href: string): boolean {
+  return /^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+$/.test(href);
 }
 
 function mentions(text: string, names: readonly string[]) {
@@ -73,7 +73,7 @@ function mentions(text: string, names: readonly string[]) {
     const href = match[1] ?? "";
     if (
       workspacePath(href) ||
-      isExternalDirectoryHref(href) ||
+      isExternalPathHref(href) ||
       /^#msg-\d+$/.test(href) ||
       /^#att-[^)\r\n]+$/.test(href) ||
       /^#paste-\d+$/.test(href)
@@ -127,7 +127,7 @@ function $projectMentions(
       isLinkToken &&
       !isQuoteRef &&
       !isAttachmentRef &&
-      (label.endsWith("/") || isExternalDirectoryHref(linkHref));
+      (label.endsWith("/") || linkHref.endsWith("/"));
     part.replace(
       new MentionNode({
         kind: isQuoteRef ? "quote" : isLinkToken ? (isDir ? "directory" : "file") : "skill",
@@ -224,15 +224,19 @@ function Editor({
   useLayoutEffect(() => {
     // Identical drafts in two sessions must not share undo history or completions.
     if (current.current === value && previousContext.current === context) return;
-    if (previousContext.current !== context) {
+    const contextChanged = previousContext.current !== context;
+    if (contextChanged) {
       previousContext.current = context;
       composing.current = false;
       setResults(undefined);
     }
     current.current = value;
     setTrigger(undefined);
+    const rootElement = editor.getRootElement();
+    const isFocused =
+      !contextChanged && rootElement !== null && document.activeElement === rootElement;
     editor.update(() => $load(value, skillNames, inlineSkills), {
-      tag: SKIP_DOM_SELECTION_TAG,
+      ...(isFocused ? {} : { tag: SKIP_DOM_SELECTION_TAG }),
       discrete: true,
     });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);

@@ -37,22 +37,33 @@ function isDirectoryPath(path: string): boolean {
   }
 }
 
-function formatDroppedDirectoryToken(droppedPath: string, projectRoot?: string): string {
+function isImagePath(path: string): boolean {
+  return /\.(?:png|jpe?g|webp|gif)$/i.test(path);
+}
+
+function formatLocalPathToken(
+  filePath: string,
+  projectRoot: string | undefined,
+  isDirectory: boolean,
+): string {
+  const suffix = isDirectory ? "/" : "";
   if (projectRoot) {
-    const rel = relative(projectRoot, droppedPath);
+    const rel = relative(projectRoot, filePath);
     if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
       const normRel = rel.split(sep).join("/").replace(/\/+$/, "");
-      const escapedLabel = `${normRel}/`.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
-      return `[${escapedLabel}](${normRel}/)`;
+      const display = isDirectory ? `${normRel}/` : basename(filePath) || normRel;
+      const escapedLabel = display.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+      return `[${escapedLabel}](${normRel}${suffix})`;
     }
   }
-  const normAbs = droppedPath.split(sep).join("/").replace(/\/+$/, "");
-  const name = basename(droppedPath) || normAbs;
-  const escapedLabel = `${name}/`.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
-  return `[${escapedLabel}](${normAbs}/)`;
+  const normAbs = filePath.split(sep).join("/").replace(/\/+$/, "");
+  const name = basename(filePath) || normAbs;
+  const escapedLabel = `${name}${suffix}`.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+  return `[${escapedLabel}](${normAbs}${suffix})`;
 }
 
 interface Services extends AttachmentServices {
+  readonly localPaths?: boolean | undefined;
   connect?(): Promise<LocalConnection>;
   enable?(): string;
   pick(): Promise<string | undefined>;
@@ -1131,7 +1142,7 @@ export class LocalDesktop {
     try {
       composerTarget(this.client.snapshot(), intent);
       if (dropped === "") throw Error("single_attachment");
-      if (dropped !== undefined && isDirectoryPath(dropped)) {
+      const appendDraftToken = (token: string) => {
         const snapshot = this.client.snapshot();
         const target = composerTarget(snapshot, intent);
         const currentDraft =
@@ -1144,7 +1155,6 @@ export class LocalDesktop {
                 ...(target.sessionId ? { sessionId: target.sessionId } : {}),
                 prompt: "",
               };
-        const token = formatDroppedDirectoryToken(dropped, snapshot.project?.rootPath);
         if (!currentDraft.prompt.includes(token)) {
           const { attachments: _attachments, references: _references, ...editable } = currentDraft;
           const sepStr =
@@ -1154,6 +1164,11 @@ export class LocalDesktop {
             prompt: `${currentDraft.prompt}${sepStr}${token} `,
           });
         }
+      };
+
+      if (dropped !== undefined && isDirectoryPath(dropped)) {
+        const snapshot = this.client.snapshot();
+        appendDraftToken(formatLocalPathToken(dropped, snapshot.project?.rootPath, true));
         return this.view();
       }
       const attachment =
@@ -1161,9 +1176,28 @@ export class LocalDesktop {
           ? { path: dropped }
           : await this.services.attachment?.(intent.kind, current);
       if (!attachment || !current()) return this.view();
-      const target = composerTarget(this.client.snapshot(), intent);
-      if ("path" in attachment) this.client.attachFile(target, attachment.path);
-      else this.client.attachBytes(target, attachment);
+      const snapshot = this.client.snapshot();
+      const target = composerTarget(snapshot, intent);
+      if ("path" in attachment) {
+        if (isDirectoryPath(attachment.path)) {
+          appendDraftToken(formatLocalPathToken(attachment.path, snapshot.project?.rootPath, true));
+          return this.view();
+        }
+        if (this.services.localPaths) {
+          // Local machine session: reference real local file path directly (no #att placeholder).
+          // For local images, also import into AttachmentVault so multimodal models receive image bytes.
+          if (isImagePath(attachment.path)) {
+            this.client.attachFile(target, attachment.path);
+          }
+          appendDraftToken(
+            formatLocalPathToken(attachment.path, snapshot.project?.rootPath, false),
+          );
+          return this.view();
+        }
+        this.client.attachFile(target, attachment.path);
+      } else {
+        this.client.attachBytes(target, attachment);
+      }
       return this.view();
     } catch (error) {
       if (!current()) return this.view();

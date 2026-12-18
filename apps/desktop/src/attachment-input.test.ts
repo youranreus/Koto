@@ -243,13 +243,21 @@ test("dropping a directory (inside or outside workspace) inserts an inline folde
     });
   }
   const freshClient = new LocalClient({ storage });
-  const freshDesktop = new LocalDesktop(freshClient, { pick: async () => undefined }, vi.fn());
+  const freshDesktop = new LocalDesktop(
+    freshClient,
+    { localPaths: true, pick: async () => undefined },
+    vi.fn(),
+  );
   onTestFinished(() => freshDesktop.close());
   void desktop;
   void client;
 
   const insideDir = join(realRoot, "packages", "ui");
   mkdirSync(insideDir, { recursive: true });
+  const outsideText = join(outsideDir, "notes.md");
+  writeFileSync(outsideText, "hello");
+  const outsideImage = join(outsideDir, "shot.png");
+  writeFileSync(outsideImage, Buffer.from([137, 80, 78, 71]));
 
   const first = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, insideDir);
   expect(first.error).toBeUndefined();
@@ -258,4 +266,16 @@ test("dropping a directory (inside or outside workspace) inserts an inline folde
   const second = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideDir);
   expect(second.error).toBeUndefined();
   expect(second.composer?.prompt).toContain(`(${outsideDir}/)`);
+
+  // External non-image file: uses real local path token directly without #att or vault copy
+  const third = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideText);
+  expect(third.error).toBeUndefined();
+  expect(third.composer?.prompt).toContain(`[notes.md](${outsideText})`);
+  expect(third.composer?.attachments ?? []).toHaveLength(0);
+
+  // External image file: uses real local path token AND attaches image bytes for multimodal models
+  const fourth = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideImage);
+  expect(fourth.error).toBeUndefined();
+  expect(fourth.composer?.prompt).toContain(`[shot.png](${outsideImage})`);
+  expect(fourth.composer?.attachments).toHaveLength(1);
 });

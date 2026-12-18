@@ -172,7 +172,7 @@ export function parseInlineMentions(
           id: attMatch ? (attMatch[1] ?? "") : `paste-${pasteMatch?.[1] ?? ""}`,
           label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
         });
-      } else if (/^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+\/$/.test(match[2])) {
+      } else if (/^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+$/.test(match[2])) {
         segments.push({
           kind: "file",
           path: match[2],
