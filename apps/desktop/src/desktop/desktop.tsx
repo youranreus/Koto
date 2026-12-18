@@ -591,7 +591,9 @@ export default function Desktop({
         complete={bridge.complete}
         path={path ?? ""}
         projectId={project?.id ?? ""}
-        openLink={(href) => openTranscriptLink(live ? bridge : undefined, targetKey, href)}
+        openLink={(href, options) =>
+          openTranscriptLink(live ? bridge : undefined, targetKey, href, options)
+        }
         canAdd={live}
         disabled={
           !project ||
@@ -628,8 +630,8 @@ export interface ConnectedDesktop {
   assistantHeaderActions?: ReactNode;
   assistantTopSlot?: ReactNode;
   assistantBottomSlot?: ReactNode;
-  assistantEmptySlot?: ReactNode;
   assistantDrawer?: ReactNode;
+  onCloseAssistantDrawer?: (() => void) | undefined;
   kanbanView?: ReactNode;
   renderAssistantComposer?:
     | ((ctx: { sendShortcut: "enter" | "mod-enter" }) => ReactNode)
@@ -681,7 +683,7 @@ export interface ConnectedDesktop {
   disabled: boolean;
   offline: boolean;
   label: string;
-  openLink: (href: string) => Promise<string>;
+  openLink: (href: string, options?: { assistant?: boolean }) => Promise<string>;
   canAdd: boolean;
   permissions: ReactNode;
   harnesses?: ReactNode;
@@ -1156,7 +1158,7 @@ function ConnectedWindow({
   blocked: boolean;
   bridge: DesktopBridge;
   devRuntime?: DevRuntimeMeta | undefined;
-  openLink: (href: string) => Promise<string>;
+  openLink: (href: string, options?: { assistant?: boolean }) => Promise<string>;
   canAdd: boolean;
 }) {
   const { sessionId } = view;
@@ -1546,10 +1548,6 @@ function ConnectedWindow({
           pushToast({ message: next.assistantError, tone: "danger" });
           return false;
         }
-        if (next.error) {
-          pushToast({ message: next.error, tone: "danger" });
-          return false;
-        }
         return true;
       } catch {
         pushToast({ message: "操作未确认，请刷新后重试。", tone: "danger" });
@@ -1565,6 +1563,25 @@ function ConnectedWindow({
     setActiveSurface("kanban");
   }, []);
 
+  const openKanbanGuarded = useCallback(
+    (uri?: string) => {
+      if (!assistantSidebar.paired) {
+        pushToast({ message: `请先连接 Hub 以使用任务看板与${assistantName}。`, tone: "danger" });
+        return;
+      }
+      openKanbanView(uri);
+    },
+    [assistantName, assistantSidebar.paired, openKanbanView, pushToast],
+  );
+
+  const runTaskAction = useCallback(
+    async (action: Extract<CollaborationIntent, { kind: "task" }>["action"]) => {
+      const ok = await runCollaboration({ kind: "task", action });
+      if (!ok) throw Error("task_action_failed");
+    },
+    [runCollaboration],
+  );
+
   const openAssistantView = useCallback(() => {
     setActiveSurface("assistant");
   }, []);
@@ -1572,7 +1589,6 @@ function ConnectedWindow({
   const openSessionRoute = useCallback(
     (targetMachineId: string, targetProjectId: string, targetSessionId: string) => {
       flushDirtyDraft();
-      setActiveSurface("coding");
       void followDesktopRoute(
         view,
         {
@@ -1583,7 +1599,11 @@ function ConnectedWindow({
         },
         { blocked: false, run: runWithView },
       ).then((res) => {
-        if (!res.ok) pushToast({ message: res.message, tone: "danger" });
+        if (!res.ok) {
+          pushToast({ message: res.message, tone: "danger" });
+          return;
+        }
+        setActiveSurface("coding");
       });
     },
     [flushDirtyDraft, pushToast, runWithView, view],
@@ -1601,12 +1621,15 @@ function ConnectedWindow({
         return;
       }
       flushDirtyDraft();
-      setActiveSurface("coding");
       void followDesktopRoute(view, source.route, {
         blocked: false,
         run: runWithView,
       }).then((res) => {
-        if (!res.ok) pushToast({ message: res.message, tone: "danger" });
+        if (!res.ok) {
+          pushToast({ message: res.message, tone: "danger" });
+          return;
+        }
+        setActiveSurface("coding");
       });
     },
     [collaborationSources, flushDirtyDraft, openKanbanView, pushToast, runWithView, view],
@@ -2392,11 +2415,7 @@ function ConnectedWindow({
           pushToast({ message: "请完成当前操作后再打开链接。", tone: "danger" });
           return;
         }
-        if (!assistantSidebar.paired) {
-          pushToast({ message: `请先连接 Hub 以使用任务看板与${assistantName}。`, tone: "danger" });
-          return;
-        }
-        openKanbanView(`koto://kanban/${encodeURIComponent(event.taskId)}`);
+        openKanbanGuarded(`koto://kanban/${encodeURIComponent(event.taskId)}`);
         return;
       case "command":
         if (anyModalOpen || nativePanelOpen || composingRef.current || busy) return;
@@ -2723,6 +2742,7 @@ function ConnectedWindow({
   }) => (
     <ShortcutsSettingsPanel
       sendShortcut={sendShortcut}
+      assistantName={assistantName}
       onChangeSendShortcut={onChangeSendShortcut}
     />
   );
@@ -2759,16 +2779,8 @@ function ConnectedWindow({
           assistantName,
           assistantSidebar,
           onSelectAssistant: openAssistantView,
-          onSelectKanban: () => {
-            if (!assistantSidebar.paired) {
-              pushToast({
-                message: `请先连接 Hub 以使用任务看板与${assistantName}。`,
-                tone: "danger",
-              });
-              return;
-            }
-            openKanbanView(undefined);
-          },
+          onSelectKanban: () => openKanbanGuarded(undefined),
+          onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
           onOpenCrossHandoff:
             sessionId && view.assistant?.dispatch.connected
               ? () => setCrossHandoffModal({ machineId: location.machineId, sessionId })
@@ -2826,10 +2838,7 @@ function ConnectedWindow({
                     setTaskDrawerOpen(false);
                     openAssistantView();
                   }}
-                  run={async (action) => {
-                    const ok = await runCollaboration({ kind: "task", action });
-                    if (!ok) throw Error("task_action_failed");
-                  }}
+                  run={runTaskAction}
                 />
               </div>
             ) : null,
@@ -2839,10 +2848,7 @@ function ConnectedWindow({
               assistantName={assistantName}
               focusUri={kanbanFocusUri}
               onBackToAssistant={openAssistantView}
-              onTask={async (action) => {
-                const ok = await runCollaboration({ kind: "task", action });
-                if (!ok) throw Error("task_action_failed");
-              }}
+              onTask={runTaskAction}
             />
           ) : null,
           renderAssistantComposer: view.assistant
@@ -2896,6 +2902,14 @@ function ConnectedWindow({
           onboardingOpen: showOnboarding,
           onModalChange: setDesignModalOpen,
           onRefresh: () => {
+            if (activeSurface === "assistant") {
+              void runCollaboration({ kind: "assistant", action: { kind: "refresh" } });
+              return;
+            }
+            if (activeSurface === "kanban") {
+              void runCollaboration({ kind: "task", action: { kind: "refresh" } });
+              return;
+            }
             if (view.connected && !busy) {
               void run({ kind: "refreshWorkspace" });
             }
@@ -3410,14 +3424,7 @@ function ConnectedWindow({
               return;
             }
             if (id === "kanban") {
-              if (!assistantSidebar.paired) {
-                pushToast({
-                  message: `请先连接 Hub 以使用任务看板与${assistantName}。`,
-                  tone: "danger",
-                });
-                return;
-              }
-              openKanbanView(undefined);
+              openKanbanGuarded(undefined);
               return;
             }
             const row = view.directory?.items.find((item) => item.sessionId === id);

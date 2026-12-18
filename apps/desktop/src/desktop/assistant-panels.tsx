@@ -780,7 +780,7 @@ export function AssistantComposerPanel({
     <div className="composerArea m7ComposerArea">
       <div className="composerShell">
         <section
-          className="composerBox expanded m7ComposerBox"
+          className="composer composerBox expanded m7ComposerBox"
           data-composer=""
           data-assistant=""
           data-target-key={targetKey}
@@ -921,6 +921,9 @@ export function AssistantComposerPanel({
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       data-paste-attachment=""
+                      data-composer=""
+                      data-assistant=""
+                      data-target-key={targetKey}
                       onSelect={() => fire({ kind: "pasteAttachment" })}
                     >
                       <Icon name="clipboard-paste" size="sm" />
@@ -1585,7 +1588,7 @@ function AssistantSettingsForm({
           </span>
           <Input
             id={`${id}-name`}
-            aria-label="助理显示名"
+            aria-label={`${assistantName}显示名`}
             placeholder="助理"
             disabled={saving}
             value={draft.displayName}
@@ -1620,7 +1623,7 @@ function AssistantSettingsForm({
           </span>
           <Input
             id={`${id}-model`}
-            aria-label="助理模型"
+            aria-label={`${assistantName}模型`}
             disabled={saving}
             value={draft.model}
             onChange={(e) => edit({ model: e.target.value })}

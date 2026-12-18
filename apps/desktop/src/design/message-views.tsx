@@ -184,6 +184,33 @@ export function ThreeDotsIndicator({
   );
 }
 
+function MessageSourceChips({
+  uris,
+  onOpenSource,
+  resolveSourceLabel,
+}: {
+  uris: readonly string[];
+  onOpenSource?: ((uri: string) => void) | undefined;
+  resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
+}) {
+  if (uris.length === 0) return null;
+  return (
+    <div className="m7MessageSources">
+      {uris.map((uri) => (
+        <button
+          key={uri}
+          type="button"
+          className="m7MessageSourcePill"
+          onClick={() => onOpenSource?.(uri)}
+        >
+          <Icon name="link" size="xs" />
+          <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function UserMessageBubble({
   skillLabels,
   steered,
@@ -348,21 +375,11 @@ export function UserMessageBubble({
             }
             return <Fragment key={key}>{seg.text}</Fragment>;
           })}
-          {kotoSources.length > 0 && (
-            <div className="m7MessageSources">
-              {kotoSources.map((uri) => (
-                <button
-                  key={uri}
-                  type="button"
-                  className="m7MessageSourcePill"
-                  onClick={() => onOpenSource?.(uri)}
-                >
-                  <Icon name="link" size="xs" />
-                  <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <MessageSourceChips
+            uris={kotoSources}
+            onOpenSource={onOpenSource}
+            resolveSourceLabel={resolveSourceLabel}
+          />
         </div>
         {overflows && (
           <button
@@ -560,19 +577,11 @@ export function AssistantTranscriptView({
                     </div>
                   )}
                   {msg.references && msg.references.length > 0 && (
-                    <div className="m7MessageSources">
-                      {msg.references.map((uri) => (
-                        <button
-                          key={uri}
-                          type="button"
-                          className="m7MessageSourcePill"
-                          onClick={() => onOpenSource?.(uri)}
-                        >
-                          <Icon name="link" size="xs" />
-                          <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
-                        </button>
-                      ))}
-                    </div>
+                    <MessageSourceChips
+                      uris={msg.references}
+                      onOpenSource={onOpenSource}
+                      resolveSourceLabel={resolveSourceLabel}
+                    />
                   )}
                   {msg.stopped && (
                     <div className="turnStatusTag stopped" role="status">

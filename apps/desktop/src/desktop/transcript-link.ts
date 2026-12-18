@@ -5,13 +5,19 @@ export async function openTranscriptLink(
   bridge: DesktopBridge | undefined,
   targetKey: string | undefined,
   href: string,
+  options?: { assistant?: boolean },
 ): Promise<string> {
   const target = href.trim();
   if (!target || /\p{Cc}/u.test(target)) return "链接不可用";
   const web = /^https?:\/\//i.test(target);
   if (web && bridge?.system && targetKey) {
     try {
-      const result = await bridge.system({ kind: "web", url: target, targetKey });
+      const result = await bridge.system({
+        kind: "web",
+        url: target,
+        targetKey,
+        ...(options?.assistant ? { assistant: true } : {}),
+      });
       return result.message ?? "";
     } catch {
       return "无法打开链接，请检查连接后重试。";

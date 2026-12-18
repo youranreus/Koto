@@ -45,7 +45,7 @@ export function ConversationSearch({
   const liveShortcuts = useMemo(() => {
     if (!live) return [];
     const items: { id: "mind" | "kanban"; title: string; detail: string }[] = [
-      { id: "mind", title: name, detail: "主对话" },
+      { id: "mind", title: name, detail: `${name}会话` },
       ...(hasAssistant
         ? [{ id: "kanban" as const, title: "任务看板", detail: "跨设备任务管理" }]
         : []),

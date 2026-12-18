@@ -262,8 +262,16 @@ it("enforces trusted button gestures on dispatch approval, panic stop, handoff, 
     spy.mockRestore();
   }
   const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
-  const clickAuthorize = clickListeners.at(-1);
-  expect(clickAuthorize).toBeTypeOf("function");
+  expect(clickListeners.length).toBeGreaterThan(0);
+  const fireTrustedClick = (target: Element) => {
+    const event = {
+      type: "click",
+      isTrusted: true,
+      target,
+      eventPhase: Event.CAPTURING_PHASE,
+    } as unknown as Event;
+    for (const listener of clickListeners) listener(event);
+  };
 
   const approveAction = {
     kind: "approve" as const,
@@ -305,12 +313,7 @@ it("enforces trusted button gestures on dispatch approval, panic stop, handoff, 
   retryBtn.dataset.assistantAction = JSON.stringify(retryAction);
   document.body.append(approveBtn, retryBtn);
   try {
-    clickAuthorize?.({
-      type: "click",
-      isTrusted: true,
-      target: approveBtn,
-      eventPhase: Event.CAPTURING_PHASE,
-    } as unknown as Event);
+    fireTrustedClick(approveBtn);
     await expect(
       bridge.local({
         kind: "dispatch",
@@ -319,25 +322,31 @@ it("enforces trusted button gestures on dispatch approval, panic stop, handoff, 
       }),
     ).rejects.toThrow("拒绝访问");
 
-    clickAuthorize?.({
-      type: "click",
-      isTrusted: true,
-      target: approveBtn,
-      eventPhase: Event.CAPTURING_PHASE,
-    } as unknown as Event);
+    fireTrustedClick(approveBtn);
     await expect(
       bridge.local({ kind: "dispatch", targetKey: "tk-1", action: approveAction }),
     ).resolves.toEqual({ revision: 2 });
 
-    clickAuthorize?.({
-      type: "click",
-      isTrusted: true,
-      target: retryBtn,
-      eventPhase: Event.CAPTURING_PHASE,
-    } as unknown as Event);
+    fireTrustedClick(retryBtn);
     await expect(
       bridge.local({ kind: "assistant", targetKey: "tk-1", action: retryAction }),
     ).resolves.toEqual({ revision: 2 });
+
+    // Portaled assistant dropdown menu item ("粘贴剪贴板图片") must authorize when carrying composer/assistant metadata
+    const portaledPasteItem = document.createElement("div");
+    portaledPasteItem.dataset.pasteAttachment = "";
+    portaledPasteItem.dataset.composer = "";
+    portaledPasteItem.dataset.assistant = "";
+    portaledPasteItem.dataset.targetKey = "tk-1";
+    document.body.append(portaledPasteItem);
+    try {
+      fireTrustedClick(portaledPasteItem);
+      await expect(
+        bridge.local({ kind: "assistant", targetKey: "tk-1", action: { kind: "pasteAttachment" } }),
+      ).resolves.toEqual({ revision: 2 });
+    } finally {
+      portaledPasteItem.remove();
+    }
   } finally {
     approveBtn.remove();
     retryBtn.remove();

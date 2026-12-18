@@ -1786,7 +1786,8 @@ export function Desktop({
         }
         if (
           !modal &&
-          !connected.busy &&
+          !connected.requestPending &&
+          (!connected.busy || connected.assistantSidebar?.paired) &&
           (e.metaKey || e.ctrlKey) &&
           !e.shiftKey &&
           e.code === "KeyK"
@@ -1804,7 +1805,11 @@ export function Desktop({
             Boolean(activeEl.closest("[data-terminal-viewport], .xterm"));
           if (!inTerminal) {
             e.preventDefault();
-            connected.workbench?.close();
+            if (isAssistantDrawerOpen) {
+              connected.onCloseAssistantDrawer?.();
+            } else {
+              connected.workbench?.close();
+            }
             requestAnimationFrame(focusComposer);
           }
           return;
@@ -1895,17 +1900,21 @@ export function Desktop({
         connected.onSelectKanban?.();
         return;
       }
+      if (command === "refresh" && (!connected.busy || connected.assistantSidebar?.paired)) {
+        connected.onRefresh?.();
+        return;
+      }
+      if (command === "search" && (!connected.busy || connected.assistantSidebar?.paired)) {
+        connected.onOpenSearch?.();
+        show("搜索会话");
+        return;
+      }
       if (connected.busy) return;
       if (command === "newSession") create();
       if (command === "info") setSessionInfoOpen((v) => !v);
-      if (command === "search") {
-        connected.onOpenSearch?.();
-        show("搜索会话");
-      }
       if (command === "files") connected.workbench?.openFiles();
       if (command === "diff") connected.workbench?.openDiff();
       if (command === "terminal") connected.workbench?.openTerminal("menu");
-      if (command === "refresh") connected.onRefresh?.();
     });
     window.addEventListener("resize", resize);
     window.addEventListener("keydown", key);
@@ -1956,7 +1965,7 @@ export function Desktop({
             connected.workbench.openFile({ path: href });
             return;
           }
-          void connected.openLink(href).then(notify);
+          void connected.openLink(href, !current ? { assistant: true } : undefined).then(notify);
         },
         onOpenFile: ({ path, line }) => {
           if (current && connected.workbench?.available) {
@@ -2307,13 +2316,11 @@ export function Desktop({
                         <>
                           {connected?.assistantTopSlot}
                           {w.assistantMessages.length === 0 && w.assistantWaiting === "none" ? (
-                            (connected?.assistantEmptySlot ?? (
-                              <div className="empty">
-                                <Icon name="sparkles" size="hero" />
-                                <h2>{name}</h2>
-                                <p>输入消息开始与{name}对话，或使用 @ 引用跨设备项目、会话与任务</p>
-                              </div>
-                            ))
+                            <div className="empty">
+                              <Icon name="sparkles" size="hero" />
+                              <h2>{name}</h2>
+                              <p>输入消息开始与{name}对话，或使用 @ 引用跨设备项目、会话与任务</p>
+                            </div>
                           ) : (
                             <AssistantTranscriptView
                               messages={w.assistantMessages}

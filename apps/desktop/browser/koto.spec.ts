@@ -5295,9 +5295,13 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     "继续同步远端日志",
   );
 
-  // Task Drawer toggle & "转入小琴"
+  // Task Drawer toggle, Esc closes drawer & returns focus to Assistant composer, then reopen & "转入小琴"
   await page.locator("[data-task-drawer-toggle='true']").click();
   const drawer = page.locator("[data-task-drawer='true']");
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await page.locator("[data-task-drawer-toggle='true']").click();
   await expect(drawer).toBeVisible();
   await drawer.getByRole("button", { name: /验证跨机派发同步/ }).click();
   await page.getByRole("button", { name: "转入小琴" }).click();
@@ -5678,7 +5682,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(settingsDialog.locator("[data-settings-service='true']")).toBeVisible();
   await page.locator("#settings-助理").click();
   await expect(settingsDialog.locator("[data-settings-assistant='true']")).toBeVisible();
-  await settingsDialog.getByLabel("助理显示名").fill("阿琴");
+  await settingsDialog.getByLabel("小琴显示名").fill("阿琴");
   const saveAssistant = settingsDialog.getByRole("button", { name: "保存设置" });
   await expect(saveAssistant).toHaveAttribute("data-settings-action", /updateAssistant/);
   await saveAssistant.click();

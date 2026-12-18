@@ -123,6 +123,8 @@ describe("computeMenuState", () => {
     });
     expect(paired.enabled).toContain("assistant");
     expect(paired.enabled).toContain("kanban");
+    expect(paired.enabled).toContain("refresh");
+    expect(paired.enabled).toContain("search");
     expect(paired.enabled).toContain("settings");
     expect(paired.assistantName).toBe("小琴");
 

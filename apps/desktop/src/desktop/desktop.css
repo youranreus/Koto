@@ -2534,7 +2534,7 @@
   padding: 3px 8px;
   border-radius: var(--koto-radius-md, 8px);
   border: 1px solid var(--koto-border-tertiary);
-  background: var(--koto-surface-elevated);
+  background: var(--koto-bg-elevated);
   color: var(--koto-text-primary);
   font-size: 12px;
   line-height: 1.4;
@@ -2622,6 +2622,7 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--koto-text-secondary);
 }
 
@@ -2633,7 +2634,7 @@
   border-radius: var(--koto-radius-xl, 14px);
   border: 1px solid
     color-mix(in srgb, var(--koto-status-attention) 36%, var(--koto-border-secondary));
-  background: var(--koto-surface-elevated);
+  background: var(--koto-bg-elevated);
 }
 
 .m7DispatchCardHead {
@@ -2710,6 +2711,7 @@
 .m7DispatchResolved summary {
   cursor: pointer;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .m7DispatchResolvedList {
@@ -2743,7 +2745,7 @@
   border-radius: var(--koto-radius-xl, 12px);
   border: 1px solid
     color-mix(in srgb, var(--koto-status-attention) 35%, var(--koto-border-secondary));
-  background: var(--koto-surface-elevated);
+  background: var(--koto-bg-elevated);
 }
 
 .m7RecoveryBody strong {

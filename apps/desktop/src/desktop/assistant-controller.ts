@@ -7,8 +7,12 @@ import type {
 } from "../design/assistant-bubble.ts";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 
+import type { HandoffLineageTarget } from "./dev-env-controls.tsx";
+
 type AssistantData = NonNullable<View["assistant"]>;
 type DispatchLink = AssistantData["dispatch"]["links"][number];
+
+export type MergedHandoffEntry = HandoffLineageTarget;
 
 export type CollaborationRoute =
   | { kind: "machine"; machineId: string }
@@ -21,15 +25,6 @@ export interface CollaborationSource {
   readonly title: string;
   readonly route: CollaborationRoute;
   readonly aliases?: readonly string[];
-}
-
-export interface MergedHandoffEntry {
-  readonly machineId: string;
-  readonly projectId?: string | undefined;
-  readonly sessionId: string;
-  readonly title: string;
-  readonly tool?: string | undefined;
-  readonly machineName?: string | undefined;
 }
 
 export interface AssistantSidebarSummary {
@@ -143,6 +138,18 @@ function isImageMimeOrName(mimeType?: string, filename?: string): boolean {
   return false;
 }
 
+function mapMindAttachments(
+  messageId: string,
+  attachments: readonly { filename: string; mimeType?: string | undefined }[],
+): AssistantMessage["attachments"] {
+  if (attachments.length === 0) return undefined;
+  return attachments.map((file, idx) => ({
+    id: `${messageId}:att:${idx}`,
+    name: file.filename,
+    kind: isImageMimeOrName(file.mimeType, file.filename) ? "image" : "file",
+  }));
+}
+
 export function mapAssistantTranscript(assistant: AssistantData): {
   messages: AssistantMessage[];
   waitingVariant: AssistantWaitingVariant;
@@ -153,20 +160,13 @@ export function mapAssistantTranscript(assistant: AssistantData): {
     if (group.role === "user") {
       for (const message of group.messages) {
         const ts = Date.parse(message.createdAt) || Date.now();
+        const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
         messages.push({
           id: `msg:${message.messageId}`,
           role: "user",
           text: message.text,
           timestampMs: ts,
-          ...(message.attachments.length > 0
-            ? {
-                attachments: message.attachments.map((file, idx) => ({
-                  id: `${message.messageId}:att:${idx}`,
-                  name: file.filename,
-                  kind: isImageMimeOrName(file.mimeType, file.filename) ? "image" : "file",
-                })),
-              }
-            : {}),
+          ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
           ...(message.references.length > 0 ? { references: message.references } : {}),
         });
       }
@@ -227,6 +227,7 @@ export function mapAssistantTranscript(assistant: AssistantData): {
       const isFailed = message.status === "error" || message.status === "unknown_outcome";
       const isStopped = message.status === "interrupted";
 
+      const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
       messages.push({
         id: `msg:${message.messageId}`,
         role: "assistant",
@@ -244,15 +245,7 @@ export function mapAssistantTranscript(assistant: AssistantData): {
             }
           : {}),
         ...(pendingSteps.length > 0 ? { steps: [...pendingSteps] } : {}),
-        ...(message.attachments.length > 0
-          ? {
-              attachments: message.attachments.map((file, idx) => ({
-                id: `${message.messageId}:att:${idx}`,
-                name: file.filename,
-                kind: isImageMimeOrName(file.mimeType, file.filename) ? "image" : "file",
-              })),
-            }
-          : {}),
+        ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
         ...(message.references.length > 0 ? { references: message.references } : {}),
       });
       pendingSteps.length = 0;

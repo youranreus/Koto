@@ -1544,7 +1544,7 @@ export function HubAndDevicesSettingsPanel({
   );
 }
 
-const SHORTCUT_GROUPS: readonly {
+function buildShortcutGroups(assistantName: string): readonly {
   readonly title: string;
   readonly items: readonly {
     readonly id: string;
@@ -1552,92 +1552,97 @@ const SHORTCUT_GROUPS: readonly {
     readonly desc: string;
     readonly keys: readonly string[];
   }[];
-}[] = [
-  {
-    title: "会话与窗口",
-    items: [
-      {
-        id: "shortcut-assistant",
-        label: "切换到助理主对话",
-        desc: "直达跨设备个人助理会话",
-        keys: ["⌘", "1"],
-      },
-      {
-        id: "shortcut-kanban",
-        label: "切换全屏任务看板",
-        desc: "在三列任务看板中筛选和管理任务",
-        keys: ["⇧", "⌘", "K"],
-      },
-      {
-        id: "shortcut-new-session",
-        label: "新建会话",
-        desc: "在当前项目发起新会话",
-        keys: ["⌘", "N"],
-      },
-      {
-        id: "shortcut-search",
-        label: "搜索会话",
-        desc: "按标题或项目快速切换会话",
-        keys: ["⌘", "K"],
-      },
-      {
-        id: "shortcut-settings",
-        label: "打开设置",
-        desc: "打开应用与本机服务设置",
-        keys: ["⌘", ","],
-      },
-      {
-        id: "shortcut-info",
-        label: "项目与会话信息",
-        desc: "展开或收起右侧会话信息面板",
-        keys: ["⌘", "I"],
-      },
-      {
-        id: "shortcut-refresh",
-        label: "刷新工作台",
-        desc: "重新同步项目、会话与工具状态",
-        keys: ["⌘", "R"],
-      },
-    ],
-  },
-  {
-    title: "编码工作台",
-    items: [
-      {
-        id: "shortcut-files",
-        label: "打开文件视图",
-        desc: "在右侧工作台浏览或检索项目文件",
-        keys: ["⇧", "⌘", "E"],
-      },
-      {
-        id: "shortcut-diff",
-        label: "打开变更审阅",
-        desc: "查看未提交更改与分支差异",
-        keys: ["⇧", "⌘", "D"],
-      },
-      {
-        id: "shortcut-terminal",
-        label: "打开终端",
-        desc: "聚焦或切换当前会话的终端页签",
-        keys: ["⌘", "J"],
-      },
-      {
-        id: "shortcut-esc",
-        label: "关闭浮层 / 收起工作台",
-        desc: "终端聚焦与中文组词期间不触发",
-        keys: ["Esc"],
-      },
-    ],
-  },
-];
+}[] {
+  return [
+    {
+      title: "会话与窗口",
+      items: [
+        {
+          id: "shortcut-assistant",
+          label: `切换到${assistantName}会话`,
+          desc: `直达跨设备${assistantName}会话`,
+          keys: ["⌘", "1"],
+        },
+        {
+          id: "shortcut-kanban",
+          label: "切换全屏任务看板",
+          desc: "在三列任务看板中筛选和管理任务",
+          keys: ["⇧", "⌘", "K"],
+        },
+        {
+          id: "shortcut-new-session",
+          label: "新建会话",
+          desc: "在当前项目发起新会话",
+          keys: ["⌘", "N"],
+        },
+        {
+          id: "shortcut-search",
+          label: "搜索会话",
+          desc: "按标题或项目快速切换会话",
+          keys: ["⌘", "K"],
+        },
+        {
+          id: "shortcut-settings",
+          label: "打开设置",
+          desc: "打开应用与本机服务设置",
+          keys: ["⌘", ","],
+        },
+        {
+          id: "shortcut-info",
+          label: "项目与会话信息",
+          desc: "展开或收起右侧会话信息面板",
+          keys: ["⌘", "I"],
+        },
+        {
+          id: "shortcut-refresh",
+          label: "刷新工作台",
+          desc: "重新同步项目、会话与工具状态",
+          keys: ["⌘", "R"],
+        },
+      ],
+    },
+    {
+      title: "编码工作台",
+      items: [
+        {
+          id: "shortcut-files",
+          label: "打开文件视图",
+          desc: "在右侧工作台浏览或检索项目文件",
+          keys: ["⇧", "⌘", "E"],
+        },
+        {
+          id: "shortcut-diff",
+          label: "打开变更审阅",
+          desc: "查看未提交更改与分支差异",
+          keys: ["⇧", "⌘", "D"],
+        },
+        {
+          id: "shortcut-terminal",
+          label: "打开终端",
+          desc: "聚焦或切换当前会话的终端页签",
+          keys: ["⌘", "J"],
+        },
+        {
+          id: "shortcut-esc",
+          label: "关闭浮层 / 收起工作台",
+          desc: "终端聚焦与中文组词期间不触发",
+          keys: ["Esc"],
+        },
+      ],
+    },
+  ];
+}
 
 export function ShortcutsSettingsPanel({
   sendShortcut,
+  assistantName = "助理",
   onChangeSendShortcut,
 }: {
   sendShortcut: "Enter 发送" | "⌘/Ctrl+Enter 发送";
+  assistantName?: string | undefined;
   onChangeSendShortcut: (next: "Enter 发送" | "⌘/Ctrl+Enter 发送") => void;
 }) {
+  const shortcutGroups = buildShortcutGroups(assistantName.trim() || "助理");
   return (
     <div className="dailyShortcutsPanel" data-settings-shortcuts="true">
       <h3>快捷键</h3>
@@ -1664,7 +1669,7 @@ export function ShortcutsSettingsPanel({
         </div>
       </div>
 
-      {SHORTCUT_GROUPS.map((group) => (
+      {shortcutGroups.map((group) => (
         <div key={group.title}>
           <h4>{group.title}</h4>
           <div className="formGroup">

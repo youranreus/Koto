@@ -79,6 +79,12 @@ export function computeMenuState(input: MenuStateInput): Extract<SystemIntent, {
     }
     if (input.hasAssistant) {
       enabled.push("assistant", "kanban");
+      if (!input.connected) {
+        enabled.push("refresh");
+        if (input.hasTargetKey) {
+          enabled.push("search");
+        }
+      }
     }
     if (input.connected) {
       enabled.push("refresh");
