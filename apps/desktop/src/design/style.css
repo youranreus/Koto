@@ -4741,9 +4741,11 @@ body {
   z-index: 2;
   display: grid;
   align-content: center;
+  gap: 0;
   width: 32px;
   height: 100%;
   padding: 0 0 0 12px;
+  background: transparent;
   pointer-events: auto;
 }
 
