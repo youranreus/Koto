@@ -36,7 +36,14 @@ export class AssistantDesktop {
     ];
   }
   connect(services: HubServices) {
-    if (this.services === services) return;
+    if (this.services === services) {
+      const pending: Promise<unknown>[] = [];
+      if (!this.mind.snapshot().connected) pending.push(this.mind.connect(services));
+      if (!this.tasks.snapshot().connected) pending.push(this.tasks.connect(services));
+      if (!this.dispatch.snapshot().connected) pending.push(this.dispatch.connect(services));
+      if (pending.length > 0) void Promise.allSettled(pending);
+      return;
+    }
     this.services = services;
     void Promise.allSettled([
       this.mind.connect(services),

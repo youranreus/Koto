@@ -1557,6 +1557,18 @@ const SHORTCUT_GROUPS: readonly {
     title: "会话与窗口",
     items: [
       {
+        id: "shortcut-assistant",
+        label: "切换到助理主对话",
+        desc: "直达跨设备个人助理会话",
+        keys: ["⌘", "1"],
+      },
+      {
+        id: "shortcut-kanban",
+        label: "切换全屏任务看板",
+        desc: "在三列任务看板中筛选和管理任务",
+        keys: ["⇧", "⌘", "K"],
+      },
+      {
         id: "shortcut-new-session",
         label: "新建会话",
         desc: "在当前项目发起新会话",

@@ -4899,3 +4899,796 @@ test("M6：本机安全上限、远程上限隔离与项目授权（主目录策
   await pairInput.fill("koto://enroll?hub=https%3A%2F%2Fhub.example&code=OTC-123456&role=client");
   await expect(dialog.getByRole("button", { name: "校验配对" })).toBeEnabled();
 });
+
+test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重试、任务抽屉与全屏看板、深链与快捷键", async ({
+  page,
+}) => {
+  const intents: unknown[] = [];
+  const menuStates: unknown[] = [];
+
+  await page.exposeFunction("recordM7Intent", (intent: unknown) => {
+    intents.push(intent);
+  });
+  await page.exposeFunction("recordM7Menu", (state: unknown) => {
+    menuStates.push(state);
+  });
+
+  await page.addInitScript(() => {
+    let revision = 1;
+    let systemListener: ((event: unknown) => void) | undefined;
+    const listeners = new Set<(view: unknown) => void>();
+
+    const assistant = {
+      connected: true,
+      busy: false,
+      checked: true,
+      status: "idle",
+      sessionId: "mind-primary",
+      draft: {
+        text: "",
+        references: [{ uri: "koto://machine/m-remote/project/p-remote" }],
+        attachments: [{ id: "att-1", filename: "trace.log", sizeBytes: 512 }],
+      },
+      pending: {
+        clientActionId: "act-unknown-1",
+        input: {
+          text: "请核对远端构建结果",
+          references: [{ uri: "koto://kanban/task-1" }],
+          attachments: [{ id: "att-2", filename: "build.txt", sizeBytes: 256 }],
+        },
+      },
+      failed: undefined,
+      pinnedFocus: [{ uri: "koto://machine/m-local/project/p-local" }],
+      groups: [
+        {
+          role: "user",
+          messages: [
+            {
+              messageId: "m-u-1",
+              sessionId: "mind-primary",
+              role: "user",
+              text: "请帮我追踪远端 API 回归问题",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:00.000Z",
+              references: ["koto://kanban/task-1", "koto://kanban/deleted-task"],
+              attachments: [{ filename: "spec.md", mimeType: "text/markdown", sizeBytes: 1024 }],
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          finalReplyId: "m-a-2",
+          messages: [
+            {
+              messageId: "m-a-1",
+              sessionId: "mind-primary",
+              turnId: "turn-1",
+              role: "tool",
+              text: "检查 Mac Studio / API 最新提交",
+              reasoning: "先核对远端设备在线状态和权限上限",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:04.000Z",
+              references: [],
+              attachments: [],
+            },
+            {
+              messageId: "m-a-2",
+              sessionId: "mind-primary",
+              turnId: "turn-1",
+              role: "assistant",
+              text: "已整理排查步骤并提交派发请求，请在上方确认。",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:10.000Z",
+              references: ["koto://kanban/task-1"],
+              attachments: [],
+            },
+          ],
+        },
+      ],
+      stream: undefined,
+      unknown: undefined,
+      tasks: {
+        scope: "hub-m7",
+        connected: true,
+        busy: false,
+        stale: false,
+        tasks: [
+          {
+            taskId: "task-1",
+            uri: "koto://kanban/task-1",
+            title: "验证跨机派发同步",
+            description: "核对双端审批只生效一次",
+            status: "in_progress",
+            priority: "high",
+            labels: ["M7"],
+            comments: [],
+            updatedAt: "2026-12-19T01:00:00.000Z",
+          },
+          {
+            taskId: "task-2",
+            uri: "koto://kanban/task-2",
+            title: "已完成归档任务",
+            description: "",
+            status: "done",
+            priority: "normal",
+            labels: [],
+            comments: [],
+            updatedAt: "2026-12-19T00:30:00.000Z",
+          },
+        ],
+      },
+      dispatch: {
+        token: "disp-tok-1",
+        connected: true,
+        pending: [],
+        notice: "",
+        machines: [
+          { machineId: "m-local", name: "本机", online: true, locked: false },
+          { machineId: "m-remote", name: "Mac Studio", online: true, locked: false },
+        ],
+        globalLocked: false,
+        links: [],
+        proposals: [
+          {
+            proposalId: "prop-1",
+            sourceMindSessionId: "mind-primary",
+            status: "pending",
+            action: "create_coding_session",
+            targetMachineId: "m-remote",
+            targetMachineName: "Mac Studio",
+            targetProjectId: "p-remote",
+            targetProjectName: "API",
+            title: "排查远端测试",
+            branch: "main",
+            dirty: false,
+            prompt: "运行 pnpm test 并汇报失败用例",
+            requestedRuntimeMode: "approval-required",
+            mindMaxRuntimeMode: "auto-accept-edits",
+            workspace: "main",
+            targetHarnessId: "codex",
+            dispatchedSessionId: undefined as string | undefined,
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          },
+        ],
+      },
+    };
+
+    const view = {
+      revision: ++revision,
+      connected: true,
+      targetKey: "tk-m7-1",
+      mode: "embedded",
+      hubStatus: "connected",
+      machineId: "m-local",
+      projectId: "p-local",
+      sessionId: "s-local-1",
+      detail: "ready",
+      assistantName: "小琴",
+      maxRuntimeMode: "full-access",
+      machines: [
+        { machineId: "m-local", name: "本机", local: true, connected: true },
+        { machineId: "m-remote", name: "Mac Studio", local: false, connected: true },
+      ],
+      projects: [{ id: "p-local", name: "Koto", path: "/workspace/koto" }],
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          status: "ready",
+          enabled: true,
+          defaultModel: "gpt-5.3-codex",
+          models: [{ id: "gpt-5.3-codex", name: "gpt-5.3-codex", levels: [] }],
+        },
+      ],
+      rows: [],
+      session: {
+        title: "本机会话",
+        cwd: "/workspace/koto",
+      },
+      directory: {
+        locations: [
+          {
+            machineId: "m-local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p-local", name: "Koto", path: "/workspace/koto" }],
+          },
+          {
+            machineId: "m-remote",
+            machine: "Mac Studio",
+            online: true,
+            projects: [{ id: "p-remote", name: "API", path: "/srv/api" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m-local",
+            machine: "本机",
+            online: true,
+            projectId: "p-local",
+            project: "Koto",
+            projectPath: "/workspace/koto",
+            path: "/workspace/koto",
+            sessionId: "s-local-1",
+            title: "本机会话",
+            tool: "Codex",
+            running: false,
+            settled: false,
+            attention: false,
+            updatedAt: "2026-12-19T01:00:00.000Z",
+          },
+        ],
+      },
+      assistant,
+    };
+
+    const emit = () => {
+      view.revision = ++revision;
+      const snap = structuredClone(view);
+      for (const listener of listeners) listener(snap);
+      return snap;
+    };
+
+    Object.assign(window, {
+      __emitM7System: (event: unknown) => systemListener?.(event),
+      kotoDevRuntime: {
+        getInfo: () => Promise.reject(new Error("simulate-daily-instance")),
+      },
+      koto: {
+        listen(listener: (v: unknown) => void) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        async readStatus() {
+          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 1 };
+        },
+        async local(intent: {
+          kind: string;
+          action?: { kind?: string; text?: string; uri?: string; title?: string; taskId?: string };
+        }) {
+          await (
+            window as unknown as { recordM7Intent: (i: unknown) => Promise<void> }
+          ).recordM7Intent(intent);
+          if (intent.kind === "assistant" && intent.action) {
+            if (intent.action.kind === "draft" && typeof intent.action.text === "string") {
+              assistant.draft.text = intent.action.text;
+            }
+            if (intent.action.kind === "pin" && intent.action.uri) {
+              assistant.pinnedFocus.push({ uri: intent.action.uri });
+              assistant.draft.references = assistant.draft.references.filter(
+                (r) => r.uri !== intent.action?.uri,
+              );
+            }
+            if (intent.action.kind === "unpin" && intent.action.uri) {
+              assistant.pinnedFocus = assistant.pinnedFocus.filter(
+                (r) => r.uri !== intent.action?.uri,
+              );
+            }
+            if (intent.action.kind === "retry" || intent.action.kind === "discard") {
+              assistant.pending = undefined as unknown as typeof assistant.pending;
+            }
+            if (intent.action.kind === "send") {
+              assistant.groups.push({
+                role: "user",
+                messages: [
+                  {
+                    messageId: `m-u-${Date.now()}`,
+                    sessionId: "mind-primary",
+                    role: "user",
+                    text: assistant.draft.text,
+                    status: "complete",
+                    createdAt: new Date().toISOString(),
+                    references: assistant.draft.references.map((r) => r.uri),
+                    attachments: [],
+                  },
+                ],
+              });
+              assistant.draft.text = "";
+            }
+          }
+          if (intent.kind === "task" && intent.action?.kind === "attach" && intent.action.taskId) {
+            const uri = `koto://kanban/${intent.action.taskId}`;
+            if (!assistant.draft.references.some((r) => r.uri === uri)) {
+              assistant.draft.references.push({ uri });
+            }
+          }
+          return emit();
+        },
+        async settings() {
+          return { tools: [] };
+        },
+        async projects() {
+          return undefined;
+        },
+        async system(intent: { kind?: string }) {
+          if (intent.kind === "menu") {
+            await (
+              window as unknown as { recordM7Menu: (s: unknown) => Promise<void> }
+            ).recordM7Menu(intent);
+          }
+          return {};
+        },
+        onSystem(listener: (e: unknown) => void) {
+          systemListener = listener;
+          return () => {
+            systemListener = undefined;
+          };
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".desktop[data-connected]")).toBeVisible();
+
+  // Sidebar Mind button is enabled, displays dynamic assistantName & pending dispatch count,
+  // and sidebar footer displays connected machine count & opens "服务连接"
+  const mindBtn = page.locator("[data-sidebar-mind='true']");
+  await expect(mindBtn).toBeEnabled();
+  await expect(mindBtn).toContainText("小琴");
+  await expect(mindBtn).toContainText("1");
+  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("2 台设备已连接");
+
+  // Menu state includes assistant & kanban when paired
+  await expect
+    .poll(() =>
+      menuStates.some((m) => {
+        const enabled = (m as { enabled?: string[] }).enabled ?? [];
+        return enabled.includes("assistant") && enabled.includes("kanban");
+      }),
+    )
+    .toBe(true);
+
+  // Switch to Assistant via sidebar click
+  await mindBtn.click();
+  await expect(page.locator("[data-transcript-kind='assistant']")).toBeVisible();
+  await expect(page.locator("[data-transcript-kind='assistant']")).toContainText(
+    "已整理排查步骤并提交派发请求",
+  );
+
+  // Completed reasoning/tool steps are folded by default and expand on click
+  const stepsToggle = page.locator("[data-assistant-steps='true'] button");
+  await expect(stepsToggle).toHaveAttribute("aria-expanded", "false");
+  await stepsToggle.click();
+  await expect(stepsToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("[data-assistant-steps='true']")).toContainText(
+    "先核对远端设备在线状态和权限上限",
+  );
+
+  // Clicking an invalid/deleted source pill reports localized stale error toast
+  await page.getByRole("button", { name: "来源不可用" }).first().click();
+  await expect(page.getByText("来源已失效或尚未同步，请刷新后重试。")).toBeVisible();
+
+  // Pinned context bar + pinning a draft reference
+  await expect(page.locator("[data-pinned-focus-bar='true']")).toContainText("本机 / Koto");
+  await page.locator("[data-assistant-composer-chips='true'] [aria-label='固定为上下文']").click();
+  await expect(page.locator("[data-pinned-focus-bar='true']")).toContainText("Mac Studio / API");
+
+  // Recovery banner: 2-step confirm for unknown pending send with trusted gesture attrs
+  const recovery = page.locator("[data-assistant-send-recovery='true']");
+  await expect(recovery).toContainText("发送结果未知");
+  await recovery.getByRole("button", { name: "核对记录" }).click();
+  await recovery.getByRole("button", { name: "重新发送" }).click();
+  const confirmRetry = recovery.getByRole("button", { name: "确认重发" });
+  await expect(confirmRetry).toHaveAttribute("data-collaboration-target", "tk-m7-1");
+  await expect(confirmRetry).toHaveAttribute("data-assistant-action", /"kind":"retry"/);
+  await confirmRetry.click();
+  await expect(recovery).toHaveCount(0);
+
+  // Shared Lexical composer in Assistant mode: type and send with Enter
+  const editor = page.locator("[data-composer][data-assistant] [data-lexical-editor]");
+  await editor.click();
+  await editor.pressSequentially("继续同步远端日志");
+  await expect
+    .poll(() =>
+      intents.some(
+        (i) =>
+          (i as { kind?: string; action?: { kind?: string; text?: string } }).kind ===
+            "assistant" &&
+          (i as { action?: { kind?: string; text?: string } }).action?.kind === "draft" &&
+          (i as { action?: { text?: string } }).action?.text === "继续同步远端日志",
+      ),
+    )
+    .toBe(true);
+  await page.locator("[data-assistant] [data-send-button]").click();
+  await expect(page.locator("[data-transcript-kind='assistant']")).toContainText(
+    "继续同步远端日志",
+  );
+
+  // Task Drawer toggle & "转入小琴"
+  await page.locator("[data-task-drawer-toggle='true']").click();
+  const drawer = page.locator("[data-task-drawer='true']");
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: /验证跨机派发同步/ }).click();
+  await page.getByRole("button", { name: "转入小琴" }).click();
+  await expect
+    .poll(() =>
+      intents.some(
+        (i) =>
+          (i as { kind?: string; action?: { kind?: string } }).kind === "task" &&
+          (i as { action?: { kind?: string } }).action?.kind === "attach",
+      ),
+    )
+    .toBe(true);
+
+  // Full-page Kanban via deep-link koto://kanban/task-1 opens task editor focused on task-1
+  await page.evaluate(() => {
+    (window as unknown as { __emitM7System: (e: unknown) => void }).__emitM7System({
+      kind: "kanban",
+      taskId: "task-1",
+    });
+  });
+  await expect(page.locator("[data-kanban-page='true']")).toBeVisible();
+  const taskDialog = page.getByRole("dialog", { name: "任务详情" });
+  await expect(taskDialog).toBeVisible();
+  await taskDialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("button", { name: "返回小琴" }).click();
+  await expect(page.locator("[data-transcript-kind='assistant']")).toBeVisible();
+
+  // ⌘K search in live mode includes Assistant and Kanban entries
+  await page.keyboard.press("Meta+k");
+  const searchDialog = page.getByRole("dialog", { name: "搜索会话" });
+  await expect(searchDialog).toBeVisible();
+  await expect(searchDialog.locator("[data-search-session-id='mind']")).toContainText("小琴");
+  await expect(searchDialog.locator("[data-search-session-id='kanban']")).toContainText("任务看板");
+  await searchDialog.locator("[data-search-session-id='kanban']").click();
+  await expect(page.locator("[data-kanban-page='true']")).toBeVisible();
+});
+
+test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助理设置与纯远程零项目场景", async ({
+  page,
+}) => {
+  const intents: unknown[] = [];
+  const settingsCalls: unknown[] = [];
+
+  await page.exposeFunction("recordM7bIntent", (intent: unknown) => {
+    intents.push(intent);
+  });
+  await page.exposeFunction("recordM7bSettings", (req: unknown) => {
+    settingsCalls.push(req);
+  });
+
+  await page.addInitScript(() => {
+    let revision = 1;
+    const listeners = new Set<(v: unknown) => void>();
+
+    const assistant = {
+      connected: true,
+      busy: false,
+      checked: false,
+      status: "idle",
+      sessionId: "mind-primary",
+      draft: { text: "", references: [], attachments: [] },
+      pending: undefined,
+      failed: undefined,
+      pinnedFocus: [],
+      groups: [],
+      stream: undefined,
+      unknown: undefined,
+      tasks: { scope: "hub-m7", connected: true, busy: false, stale: false, tasks: [] },
+      dispatch: {
+        token: "disp-tok-2",
+        connected: true,
+        pending: [],
+        notice: "",
+        machines: [
+          { machineId: "m-local", name: "本机", online: true, locked: false },
+          { machineId: "m-remote", name: "Mac Studio", online: true, locked: false },
+        ],
+        globalLocked: false,
+        preview: undefined as unknown,
+        prepared: undefined as unknown,
+        options: undefined as unknown,
+        links: [
+          {
+            parent: {
+              machineId: "m-local",
+              projectId: "p-local",
+              sessionId: "s-origin",
+              title: "本机原始排查",
+            },
+            child: {
+              machineId: "m-remote",
+              projectId: "p-remote",
+              sessionId: "s-remote-1",
+              title: "远端派发会话",
+            },
+          },
+        ],
+        proposals: [
+          {
+            proposalId: "prop-2",
+            sourceMindSessionId: "mind-primary",
+            status: "pending",
+            action: "create_coding_session",
+            targetMachineId: "m-remote",
+            targetMachineName: "Mac Studio",
+            targetProjectId: "p-remote",
+            targetProjectName: "API",
+            title: "修复构建脚本",
+            branch: "main",
+            dirty: false,
+            prompt: "检查 CI 失败原因",
+            requestedRuntimeMode: "approval-required",
+            mindMaxRuntimeMode: "auto-accept-edits",
+            workspace: "main",
+            targetHarnessId: "codex",
+            dispatchedSessionId: undefined as string | undefined,
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          },
+        ],
+      },
+    };
+
+    const view = {
+      revision: ++revision,
+      connected: true,
+      targetKey: "tk-m7-2",
+      mode: "remote",
+      remote: true,
+      hubStatus: "connected",
+      machineId: "m-remote",
+      projectId: "p-remote",
+      sessionId: "s-remote-1",
+      detail: "ready",
+      assistantName: "小琴",
+      maxRuntimeMode: "auto",
+      machines: [{ machineId: "m-remote", name: "Mac Studio", local: false, connected: true }],
+      projects: [{ id: "p-remote", name: "API", path: "/srv/api" }],
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          status: "ready",
+          enabled: true,
+          defaultModel: "gpt-5.3-codex",
+          models: [{ id: "gpt-5.3-codex", name: "gpt-5.3-codex", levels: [] }],
+        },
+      ],
+      rows: [
+        {
+          id: "r-1",
+          seq: 1,
+          kind: "user",
+          text: "开始排查",
+          timestamp: Date.now(),
+        },
+      ],
+      session: {
+        title: "远端派发会话",
+        cwd: "/srv/api",
+        branch: "main",
+      },
+      directory: {
+        locations: [
+          {
+            machineId: "m-remote",
+            machine: "Mac Studio",
+            online: true,
+            projects: [{ id: "p-remote", name: "API", path: "/srv/api" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m-remote",
+            machine: "Mac Studio",
+            online: true,
+            projectId: "p-remote",
+            project: "API",
+            projectPath: "/srv/api",
+            path: "/srv/api",
+            sessionId: "s-remote-1",
+            sourceMindSessionId: "mind-primary",
+            title: "远端派发会话",
+            tool: "Codex",
+            running: false,
+            settled: false,
+            attention: false,
+            updatedAt: "2026-12-19T01:00:00.000Z",
+          },
+        ],
+      },
+      assistant,
+    };
+
+    const emit = () => {
+      view.revision = ++revision;
+      const snap = structuredClone(view);
+      for (const listener of listeners) listener(snap);
+      return snap;
+    };
+
+    Object.assign(window, {
+      kotoDevRuntime: {
+        getInfo: () => Promise.reject(new Error("simulate-daily-instance")),
+      },
+      koto: {
+        listen(listener: (v: unknown) => void) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        async readStatus() {
+          return { service: "disabled", disk: "granted", automation: "granted", browserCount: 1 };
+        },
+        async local(intent: {
+          kind: string;
+          action?: {
+            kind?: string;
+            proposalId?: string;
+            lock?: boolean;
+            prompt?: string;
+            note?: string;
+          };
+        }) {
+          await (
+            window as unknown as { recordM7bIntent: (i: unknown) => Promise<void> }
+          ).recordM7bIntent(intent);
+          if (intent.kind === "dispatch" && intent.action) {
+            if (intent.action.kind === "panic") {
+              assistant.dispatch.globalLocked = Boolean(intent.action.lock);
+            }
+            if (intent.action.kind === "approve") {
+              const p = assistant.dispatch.proposals.find(
+                (item) => item.proposalId === intent.action?.proposalId,
+              );
+              if (p) {
+                p.status = "approved";
+                p.dispatchedSessionId = "s-remote-1";
+              }
+            }
+            if (intent.action.kind === "preview") {
+              assistant.dispatch.preview = {
+                previewId: "prev-1",
+                machineId: "m-remote",
+                sessionId: "s-remote-1",
+                title: "远端派发会话",
+                branch: "main",
+                verified: true,
+                hasUncommittedChanges: true,
+                changedFilesCount: 2,
+                hasUnpushedCommits: true,
+                unpushedCommitCount: 1,
+                targets: [
+                  {
+                    machineId: "m-local",
+                    projectId: "p-local",
+                    name: "Koto",
+                    path: "/workspace/koto",
+                  },
+                ],
+              };
+            }
+            if (intent.action.kind === "prepare") {
+              assistant.dispatch.prepared = {
+                confirmationId: "conf-1",
+                renderedPrompt: "【交接简报】继续排查远端 CI 失败，已定位 2 处改动。",
+                action: { previewId: "prev-1" },
+              };
+            }
+          }
+          return emit();
+        },
+        async settings(req: { kind: string; patch?: { displayName?: string } }) {
+          await (
+            window as unknown as { recordM7bSettings: (r: unknown) => Promise<void> }
+          ).recordM7bSettings(req);
+          if (req.kind === "assistant") {
+            return {
+              assistant: {
+                status: "ready",
+                displayName: "小琴",
+                provider: "openai",
+                model: "gpt-5.3",
+                reasoningEffort: "medium",
+                soulMarkdown: "简洁、诚实、先核对事实。",
+                configured: true,
+                providers: [{ provider: "openai", configured: true }],
+              },
+            };
+          }
+          if (req.kind === "updateAssistant") {
+            view.assistantName = req.patch?.displayName ?? view.assistantName;
+            emit();
+            return {
+              assistant: {
+                status: "ready",
+                displayName: req.patch?.displayName ?? "小琴",
+                provider: "openai",
+                model: "gpt-5.3",
+                reasoningEffort: "high",
+                soulMarkdown: "简洁、诚实、先核对事实。",
+                configured: true,
+                providers: [{ provider: "openai", configured: true }],
+              },
+            };
+          }
+          return { tools: [] };
+        },
+        async projects() {
+          return undefined;
+        },
+        async system() {
+          return {};
+        },
+        onSystem() {
+          return () => {};
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".desktop[data-connected]")).toBeVisible();
+
+  // Remote-only footer label & dispatched session lineage banner
+  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("仅远程 · 1 台设备");
+  await expect(page.locator("[data-dispatched-origin='true']")).toContainText("小琴派发");
+  await expect(page.locator("[data-handoff-lineage='true']")).toContainText("本机原始排查");
+
+  // Cross-machine handoff modal: preview warnings -> select target -> prepare brief -> confirm with trusted gesture
+  await page.locator("[data-cross-handoff-trigger='true']").click();
+  const handoffDialog = page.locator("[data-cross-handoff-modal='true']");
+  await expect(handoffDialog).toBeVisible();
+  await handoffDialog.getByRole("button", { name: "读取交接目标" }).click();
+  await expect(handoffDialog).toContainText("有 2 个文件未提交");
+  await expect(handoffDialog).toContainText("有 1 次提交未推送");
+  await handoffDialog.getByRole("combobox", { name: "目标设备与项目" }).click();
+  await page.getByRole("option", { name: /本机 · Koto/ }).click();
+  await handoffDialog.getByRole("button", { name: "预览简报" }).click();
+  await expect(handoffDialog).toContainText("【交接简报】继续排查远端 CI 失败");
+  const confirmHandoff = handoffDialog.getByRole("button", { name: "确认交接" });
+  await expect(confirmHandoff).toHaveAttribute("data-collaboration-target", "tk-m7-2");
+  await expect(confirmHandoff).toHaveAttribute("data-dispatch-action", /"kind":"handoff"/);
+  await confirmHandoff.click();
+  await expect(handoffDialog).toHaveCount(0);
+
+  // Jump from dispatched coding session back to Assistant via "前往小琴会话"
+  await page.locator("[data-jump-assistant-origin='true']").click();
+  await expect(page.locator("[data-dispatch-proposal='prop-2']")).toBeVisible();
+
+  // Emergency global panic stop locks approval, then unlock re-enables and approves dispatch
+  await page.locator("[data-emergency-trigger='true']").click();
+  await page.getByRole("button", { name: "全局紧急停止" }).click();
+  const confirmPanic = page.getByRole("button", { name: "确认停止" });
+  await expect(confirmPanic).toHaveAttribute("data-collaboration-target", "tk-m7-2");
+  await expect(confirmPanic).toHaveAttribute("data-dispatch-action", /"kind":"panic"/);
+  await confirmPanic.click();
+  await expect(page.getByText("已全局紧急停止")).toBeVisible();
+  await expect(
+    page.locator("[data-dispatch-proposal='prop-2']").getByRole("button", { name: "批准" }),
+  ).toBeDisabled();
+
+  // Unlock global panic stop
+  await page.locator("[data-emergency-trigger='true']").click();
+  await page.getByRole("button", { name: "解除全局锁定" }).click();
+  await page.getByRole("button", { name: "确认解除" }).click();
+  const approveBtn = page
+    .locator("[data-dispatch-proposal='prop-2']")
+    .getByRole("button", { name: "批准" });
+  await expect(approveBtn).toBeEnabled();
+  await expect(approveBtn).toHaveAttribute("data-collaboration-target", "tk-m7-2");
+  await expect(approveBtn).toHaveAttribute("data-dispatch-action", /"kind":"approve"/);
+  await approveBtn.click();
+  await expect(page.locator("[data-dispatch-proposal='prop-2']")).toHaveCount(0);
+  await expect(page.getByText("近期派发（1）")).toBeVisible();
+
+  // Sidebar footer device button jumps directly to Settings -> 服务连接; 助理 tab saves settings with trusted gesture
+  await page.locator("[data-sidebar-devices='true']").click();
+  const settingsDialog = page.getByRole("dialog", { name: "设置" });
+  await expect(settingsDialog.locator("[data-settings-service='true']")).toBeVisible();
+  await page.locator("#settings-助理").click();
+  await expect(settingsDialog.locator("[data-settings-assistant='true']")).toBeVisible();
+  await settingsDialog.getByLabel("助理显示名").fill("阿琴");
+  const saveAssistant = settingsDialog.getByRole("button", { name: "保存设置" });
+  await expect(saveAssistant).toHaveAttribute("data-settings-action", /updateAssistant/);
+  await saveAssistant.click();
+  await expect
+    .poll(() =>
+      settingsCalls.some(
+        (c) =>
+          (c as { kind?: string; patch?: { displayName?: string } }).kind === "updateAssistant",
+      ),
+    )
+    .toBe(true);
+  await expect(page.locator("[data-sidebar-mind='true']")).toContainText("阿琴");
+});

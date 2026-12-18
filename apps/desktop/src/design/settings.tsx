@@ -13,13 +13,13 @@ const sections = [
 ] as const;
 const connectedSectionsFull = [
   ["常规", "外观", "对话"],
-  ["编码工具", "执行权限"],
+  ["编码工具", "助理", "执行权限"],
   ["项目", "服务连接"],
   ["快捷键", "关于"],
 ] as const;
 const connectedSectionsNoHarness = [
   ["常规", "外观", "对话"],
-  ["执行权限"],
+  ["助理", "执行权限"],
   ["项目", "服务连接"],
   ["快捷键", "关于"],
 ] as const;
@@ -285,14 +285,29 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     keywords: "编码工具 默认工具 Codex Claude Antigravity",
     previewOnly: true,
   },
-  // 助理 (preview)
+  // 助理
   {
     id: "assistant-name",
     tab: "助理",
-    group: "显示",
+    group: "基础与模型",
     label: "显示名称",
-    keywords: "助理 显示名称 名称",
-    previewOnly: true,
+    keywords: "助理 显示名 显示名称 名称 模型 服务 API Key 思考深度",
+  },
+  {
+    id: "assistant-provider",
+    tab: "助理",
+    group: "基础与模型",
+    label: "模型服务与模型",
+    keywords: "助理 模型服务 模型 API Key 思考深度 Hub",
+    connectedOnly: true,
+  },
+  {
+    id: "assistant-principles",
+    tab: "助理",
+    group: "人格与长期原则",
+    label: "人格与长期原则",
+    keywords: "助理 人格 长期原则 提示词 偏好",
+    connectedOnly: true,
   },
   // 执行权限
   {
@@ -776,6 +791,7 @@ function VerifiedField({
 export function Settings({
   connectedPermissions,
   connectedHarnesses,
+  connectedAssistant,
   connectedGeneral,
   connectedProjects,
   connectedService,
@@ -796,6 +812,7 @@ export function Settings({
   recover: (reason: "权限不足" | "离线") => void;
   connectedPermissions?: ReactNode;
   connectedHarnesses?: ReactNode;
+  connectedAssistant?: ReactNode;
   connectedGeneral?: ReactNode;
   connectedProjects?: ReactNode;
   connectedService?: ReactNode;
@@ -1083,6 +1100,8 @@ export function Settings({
           <div className="settingsContent">
             {activePage === "编码工具" && connectedHarnesses ? (
               connectedHarnesses
+            ) : activePage === "助理" && connectedAssistant ? (
+              connectedAssistant
             ) : activePage === "项目" && connectedProjects ? (
               connectedProjects
             ) : activePage === "服务连接" && connectedService ? (

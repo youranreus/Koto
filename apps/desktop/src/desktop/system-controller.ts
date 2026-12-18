@@ -61,6 +61,7 @@ export interface MenuStateInput {
   readonly hasWorkbenchTarget: boolean;
   readonly hasTerminals: boolean;
   readonly hasSettings: boolean;
+  readonly hasAssistant?: boolean | undefined;
   readonly busy: boolean;
   readonly modalOpen: boolean;
   readonly nativePanelOpen: boolean;
@@ -75,6 +76,9 @@ export function computeMenuState(input: MenuStateInput): Extract<SystemIntent, {
   if (!input.busy && !modal) {
     if (input.hasSettings) {
       enabled.push("settings");
+    }
+    if (input.hasAssistant) {
+      enabled.push("assistant", "kanban");
     }
     if (input.connected) {
       enabled.push("refresh");

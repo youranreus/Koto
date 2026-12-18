@@ -14,6 +14,7 @@ export function ConversationSearch({
   searchItems,
   activeScope,
   busy,
+  hasAssistant,
   onClose,
 }: {
   name: string;
@@ -24,6 +25,7 @@ export function ConversationSearch({
   searchItems?: readonly SessionItem[] | undefined;
   activeScope?: string | undefined;
   busy?: boolean | undefined;
+  hasAssistant?: boolean | undefined;
   onClose?: (() => void) | undefined;
 }) {
   const [query, setQuery] = useState("");
@@ -39,13 +41,27 @@ export function ConversationSearch({
     }
   }, [live, originScope, activeScope, onClose]);
 
+  const term = query.trim().toLowerCase();
+  const liveShortcuts = useMemo(() => {
+    if (!live) return [];
+    const items: { id: "mind" | "kanban"; title: string; detail: string }[] = [
+      { id: "mind", title: name, detail: "主对话" },
+      ...(hasAssistant
+        ? [{ id: "kanban" as const, title: "任务看板", detail: "跨设备任务管理" }]
+        : []),
+    ];
+    return items.filter(
+      (item) =>
+        !term ||
+        item.title.toLowerCase().includes(term) ||
+        item.detail.toLowerCase().includes(term),
+    );
+  }, [live, name, hasAssistant, term]);
   const liveGroups = useMemo(
     () => (live && searchItems ? searchSessions(searchItems, query) : []),
     [live, searchItems, query],
   );
   const liveFlat = useMemo(() => liveGroups.flatMap((group) => group.rows), [liveGroups]);
-
-  const term = query.trim().toLowerCase();
   const previewResults = useMemo(() => {
     if (live) return [];
     return [
@@ -72,7 +88,7 @@ export function ConversationSearch({
     });
   }, [live, name, sessions, spaces, term]);
 
-  const totalCount = live ? liveFlat.length : previewResults.length;
+  const totalCount = live ? liveShortcuts.length + liveFlat.length : previewResults.length;
   const clampedIndex = totalCount > 0 ? Math.min(index, totalCount - 1) : 0;
 
   function update(value: string) {
@@ -87,7 +103,12 @@ export function ConversationSearch({
   function chooseAt(targetIdx: number) {
     if (live) {
       if (busy || originScope !== activeScope) return;
-      const item = liveFlat[targetIdx];
+      if (targetIdx < liveShortcuts.length) {
+        const shortcut = liveShortcuts[targetIdx];
+        if (shortcut) select(shortcut.id);
+        return;
+      }
+      const item = liveFlat[targetIdx - liveShortcuts.length];
       if (!item) return;
       select(item.sessionId);
       return;
@@ -152,52 +173,90 @@ export function ConversationSearch({
         data-session-search-list="true"
       >
         {live ? (
-          liveGroups.map((group) => (
-            <div key={group.id} data-search-group={group.title}>
-              <h4>
-                {group.title}（{group.rows.length}）
-              </h4>
-              {group.rows.map((item) => {
-                const flatIdx = liveRowCursor++;
-                const subtitle = [item.project, item.machine, item.branch, item.tool]
-                  .filter(Boolean)
-                  .join(" · ");
-                return (
-                  <div
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={clampedIndex === flatIdx}
-                    aria-disabled={busy || undefined}
-                    key={sessionKey(item)}
-                    id={`${listId}-${flatIdx}`}
-                    data-search-session-id={item.sessionId}
-                    data-offline={!item.online ? "true" : undefined}
-                    title={[item.title, subtitle, item.path].filter(Boolean).join("\n")}
-                    onMouseMove={() => setIndex(flatIdx)}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => chooseAt(flatIdx)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") chooseAt(flatIdx);
-                    }}
-                  >
-                    <HarnessMark tool={item.tool} size={20} decorative />
-                    <div>
-                      <strong>
-                        {item.title || "未命名会话"}
-                        {!item.online && <span className="searchOfflineTag">离线</span>}
-                      </strong>
-                      <small>
-                        {item.running ? "工作中 · " : ""}
-                        {subtitle}
-                      </small>
-                      <small className="searchPathLine">{item.path}</small>
+          <>
+            {liveShortcuts.length > 0 && (
+              <div data-search-group="快捷入口">
+                <h4>快捷入口（{liveShortcuts.length}）</h4>
+                {liveShortcuts.map((shortcut) => {
+                  const flatIdx = liveRowCursor++;
+                  return (
+                    <div
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={clampedIndex === flatIdx}
+                      aria-disabled={busy || undefined}
+                      key={shortcut.id}
+                      id={`${listId}-${flatIdx}`}
+                      data-search-session-id={shortcut.id}
+                      onMouseMove={() => setIndex(flatIdx)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => chooseAt(flatIdx)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") chooseAt(flatIdx);
+                      }}
+                    >
+                      {shortcut.id === "mind" ? (
+                        <img src={logo} width="20" height="20" alt="" />
+                      ) : (
+                        <Icon name="columns-2" size="base" />
+                      )}
+                      <div>
+                        <strong>{shortcut.title}</strong>
+                        <small>{shortcut.detail}</small>
+                      </div>
+                      {shortcut.id === "mind" ? <Keycap>⌘1</Keycap> : <Keycap>⇧⌘K</Keycap>}
                     </div>
-                    {flatIdx < 9 && <Keycap>⌘{flatIdx + 1}</Keycap>}
-                  </div>
-                );
-              })}
-            </div>
-          ))
+                  );
+                })}
+              </div>
+            )}
+            {liveGroups.map((group) => (
+              <div key={group.id} data-search-group={group.title}>
+                <h4>
+                  {group.title}（{group.rows.length}）
+                </h4>
+                {group.rows.map((item) => {
+                  const flatIdx = liveRowCursor++;
+                  const subtitle = [item.project, item.machine, item.branch, item.tool]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <div
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={clampedIndex === flatIdx}
+                      aria-disabled={busy || undefined}
+                      key={sessionKey(item)}
+                      id={`${listId}-${flatIdx}`}
+                      data-search-session-id={item.sessionId}
+                      data-offline={!item.online ? "true" : undefined}
+                      title={[item.title, subtitle, item.path].filter(Boolean).join("\n")}
+                      onMouseMove={() => setIndex(flatIdx)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => chooseAt(flatIdx)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") chooseAt(flatIdx);
+                      }}
+                    >
+                      <HarnessMark tool={item.tool} size={20} decorative />
+                      <div>
+                        <strong>
+                          {item.title || "未命名会话"}
+                          {!item.online && <span className="searchOfflineTag">离线</span>}
+                        </strong>
+                        <small>
+                          {item.running ? "工作中 · " : ""}
+                          {subtitle}
+                        </small>
+                        <small className="searchPathLine">{item.path}</small>
+                      </div>
+                      {flatIdx < 9 && <Keycap>⌘{flatIdx + 1}</Keycap>}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </>
         ) : (
           <>
             <h4>对话</h4>

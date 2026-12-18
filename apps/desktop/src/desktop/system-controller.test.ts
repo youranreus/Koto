@@ -107,6 +107,38 @@ describe("computeMenuState", () => {
     expect(state.enabled).toContain("diff");
     expect(state.enabled).toContain("info");
   });
+
+  it("enables assistant and kanban menu commands when paired even if coding session is offline", () => {
+    const paired = computeMenuState({
+      connected: false,
+      hasTargetKey: true,
+      hasWorkbenchTarget: false,
+      hasTerminals: false,
+      hasSettings: true,
+      hasAssistant: true,
+      busy: false,
+      modalOpen: false,
+      nativePanelOpen: false,
+      assistantName: "小琴",
+    });
+    expect(paired.enabled).toContain("assistant");
+    expect(paired.enabled).toContain("kanban");
+    expect(paired.enabled).toContain("settings");
+    expect(paired.assistantName).toBe("小琴");
+
+    const busyPaired = computeMenuState({
+      connected: true,
+      hasTargetKey: true,
+      hasWorkbenchTarget: true,
+      hasTerminals: true,
+      hasSettings: true,
+      hasAssistant: true,
+      busy: true,
+      modalOpen: false,
+      nativePanelOpen: false,
+    });
+    expect(busyPaired.enabled).toEqual([]);
+  });
 });
 
 describe("followDesktopRoute", () => {

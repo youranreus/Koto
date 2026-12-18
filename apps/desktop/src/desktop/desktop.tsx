@@ -26,6 +26,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { DesktopBridge, Intent, View } from "../access.ts";
+import type { CollaborationIntent } from "../assistant-actions.ts";
 import {
   CascadingModelPicker,
   type ComposerPanelProps,
@@ -55,8 +56,29 @@ import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-opt
 import type { SessionItem } from "../session-search.ts";
 import { settingsGesture } from "../settings-access.ts";
 import type { DesktopCommand, SystemEvent, SystemIntent } from "../system-types.ts";
+import { TaskBoard } from "../task-board.tsx";
 import { type TerminalCommands, TerminalProvider } from "../terminal-dock.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
+import {
+  type AssistantSidebarSummary,
+  buildCollaborationSources,
+  computeDeviceFooterLabel,
+  mapAssistantTranscript,
+  mergeHandoffLineage,
+  resolveCollaborationSource,
+  summarizeAssistantSidebar,
+} from "./assistant-controller.ts";
+import {
+  AssistantComposerPanel,
+  AssistantDispatchSection,
+  AssistantHeaderActions,
+  AssistantKanbanView,
+  AssistantPinnedFocusBar,
+  AssistantRecoveryBanners,
+  AssistantSettingsPanel,
+  AssistantUnpairedView,
+  CrossMachineHandoffModal,
+} from "./assistant-panels.tsx";
 import {
   GeneralSystemSettings,
   HubAndDevicesSettingsPanel,
@@ -547,6 +569,7 @@ export default function Desktop({
       <ConnectedWindow
         {...{
           view,
+          receive,
           run,
           runWithView,
           runQuiet,
@@ -596,6 +619,25 @@ export default function Desktop({
 
 export interface ConnectedDesktop {
   targetKey?: string | undefined;
+  activeSurface?: "coding" | "assistant" | "kanban" | undefined;
+  assistantName?: string | undefined;
+  assistantSidebar?: AssistantSidebarSummary | undefined;
+  onSelectAssistant?: (() => void) | undefined;
+  onSelectKanban?: (() => void) | undefined;
+  onOpenCrossHandoff?: (() => void) | undefined;
+  assistantHeaderActions?: ReactNode;
+  assistantTopSlot?: ReactNode;
+  assistantBottomSlot?: ReactNode;
+  assistantEmptySlot?: ReactNode;
+  assistantDrawer?: ReactNode;
+  kanbanView?: ReactNode;
+  renderAssistantComposer?:
+    | ((ctx: { sendShortcut: "enter" | "mod-enter" }) => ReactNode)
+    | undefined;
+  renderAssistantUnpaired?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
+  renderAssistantSettings?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
+  onOpenSource?: ((uri: string) => void) | undefined;
+  resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
   sessionProjectId?: ((sessionId: string) => string | undefined) | undefined;
   searchItems?: readonly SessionItem[] | undefined;
   activeScope?: string | undefined;
@@ -1067,6 +1109,7 @@ function extractInlineQuoteSeqs(prompt: string): number[] {
 function ConnectedWindow({
   complete,
   view,
+  receive,
   run,
   runWithView,
   runQuiet,
@@ -1091,6 +1134,7 @@ function ConnectedWindow({
   canAdd,
 }: {
   view: View;
+  receive: (next: View) => void;
   run: Run;
   runWithView: (intent: Intent) => Promise<View | undefined>;
   runQuiet: (sessionId: string, intent: Intent) => Promise<boolean>;
@@ -1470,6 +1514,108 @@ function ConnectedWindow({
     targetHarnessId?: HarnessId | undefined;
     modelId?: string | undefined;
   } | null>(null);
+  const [crossHandoffModal, setCrossHandoffModal] = useState<{
+    machineId: string;
+    sessionId: string;
+  } | null>(null);
+  const [activeSurface, setActiveSurface] = useState<"coding" | "assistant" | "kanban">("coding");
+  const [kanbanFocusUri, setKanbanFocusUri] = useState<string | undefined>(undefined);
+  const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
+
+  const assistantName = view.assistantName?.trim() || "助理";
+  const assistantSidebar = useMemo(() => summarizeAssistantSidebar(view), [view]);
+  const collaborationSources = useMemo(() => buildCollaborationSources(view), [view]);
+  const assistantTranscript = useMemo(
+    () =>
+      view.assistant
+        ? mapAssistantTranscript(view.assistant)
+        : { messages: [], waitingVariant: "none" as const },
+    [view.assistant],
+  );
+
+  const runCollaboration = useCallback(
+    async (intent: CollaborationIntent): Promise<boolean> => {
+      try {
+        const next = await bridge.local({
+          ...intent,
+          ...(view.targetKey ? { targetKey: view.targetKey } : {}),
+        });
+        receive(next);
+        if (next.notice) pushToast({ message: next.notice });
+        if (next.assistantError) {
+          pushToast({ message: next.assistantError, tone: "danger" });
+          return false;
+        }
+        if (next.error) {
+          pushToast({ message: next.error, tone: "danger" });
+          return false;
+        }
+        return true;
+      } catch {
+        pushToast({ message: "操作未确认，请刷新后重试。", tone: "danger" });
+        return false;
+      }
+    },
+    [bridge, pushToast, receive, view.targetKey],
+  );
+
+  const openKanbanView = useCallback((uri?: string) => {
+    setTaskDrawerOpen(false);
+    setKanbanFocusUri(uri);
+    setActiveSurface("kanban");
+  }, []);
+
+  const openAssistantView = useCallback(() => {
+    setActiveSurface("assistant");
+  }, []);
+
+  const openSessionRoute = useCallback(
+    (targetMachineId: string, targetProjectId: string, targetSessionId: string) => {
+      flushDirtyDraft();
+      setActiveSurface("coding");
+      void followDesktopRoute(
+        view,
+        {
+          kind: "session",
+          machineId: targetMachineId,
+          projectId: targetProjectId,
+          sessionId: targetSessionId,
+        },
+        { blocked: false, run: runWithView },
+      ).then((res) => {
+        if (!res.ok) pushToast({ message: res.message, tone: "danger" });
+      });
+    },
+    [flushDirtyDraft, pushToast, runWithView, view],
+  );
+
+  const openCollaborationSource = useCallback(
+    (uri: string) => {
+      const source = resolveCollaborationSource(collaborationSources, uri);
+      if (!source) {
+        pushToast({ message: "来源已失效或尚未同步，请刷新后重试。", tone: "danger" });
+        return;
+      }
+      if (source.route.kind === "kanban") {
+        openKanbanView(source.route.uri);
+        return;
+      }
+      flushDirtyDraft();
+      setActiveSurface("coding");
+      void followDesktopRoute(view, source.route, {
+        blocked: false,
+        run: runWithView,
+      }).then((res) => {
+        if (!res.ok) pushToast({ message: res.message, tone: "danger" });
+      });
+    },
+    [collaborationSources, flushDirtyDraft, openKanbanView, pushToast, runWithView, view],
+  );
+
+  const resolveSourceLabel = useCallback(
+    (uri: string) => resolveCollaborationSource(collaborationSources, uri)?.title,
+    [collaborationSources],
+  );
   const draftTarget = JSON.stringify([view.targetKey, location.machineId, projectId, path]);
   const workspaceChoice: DraftWorkspaceChoice =
     workspaceSelection?.target === draftTarget
@@ -1844,8 +1990,8 @@ function ConnectedWindow({
       isStopping,
       startingLabel,
     }),
-    assistantMessages: [],
-    assistantWaiting: "none",
+    assistantMessages: assistantTranscript.messages,
+    assistantWaiting: assistantTranscript.waitingVariant,
     usage: {
       categories: [],
       reportedTotal: view.tokenUsage?.contextTokens,
@@ -2212,7 +2358,9 @@ function ConnectedWindow({
   const showOnboarding = Boolean(reopenSetup || view.needsSetup);
   // Sync native macOS application menu accelerators (⇧⌘E files, ⇧⌘D diff, ⌘J terminal, ⌘R refresh, etc.)
   const anyModalOpen =
-    designModalOpen || showOnboarding || Boolean(removingWorktree || handoffModal);
+    designModalOpen ||
+    showOnboarding ||
+    Boolean(removingWorktree || handoffModal || crossHandoffModal);
 
   useEffect(() => {
     const start = () => {
@@ -2240,7 +2388,15 @@ function ConnectedWindow({
         pushToast({ message: event.message });
         return;
       case "kanban":
-        pushToast({ message: "任务看板将在后续跨端协作版本开放。" });
+        if (anyModalOpen || nativePanelOpen || busy) {
+          pushToast({ message: "请完成当前操作后再打开链接。", tone: "danger" });
+          return;
+        }
+        if (!assistantSidebar.paired) {
+          pushToast({ message: `请先连接 Hub 以使用任务看板与${assistantName}。`, tone: "danger" });
+          return;
+        }
+        openKanbanView(`koto://kanban/${encodeURIComponent(event.taskId)}`);
         return;
       case "command":
         if (anyModalOpen || nativePanelOpen || composingRef.current || busy) return;
@@ -2259,6 +2415,7 @@ function ConnectedWindow({
             pushToast({ message: res.message, tone: "danger" });
             return;
           }
+          setActiveSurface("coding");
           if (effectiveLayout.right.mode === "maximized") {
             persistLayout(setWorkbenchMaximized(effectiveLayout, false));
           }
@@ -2279,13 +2436,14 @@ function ConnectedWindow({
     const menuState = computeMenuState({
       connected: view.connected,
       hasTargetKey: Boolean(view.targetKey),
-      hasWorkbenchTarget: Boolean(workbenchTarget),
-      hasTerminals: Boolean(view.terminals),
+      hasWorkbenchTarget: Boolean(workbenchTarget && activeSurface === "coding"),
+      hasTerminals: Boolean(view.terminals && activeSurface === "coding"),
       hasSettings: Boolean(bridge.settings),
+      hasAssistant: assistantSidebar.paired,
       busy,
       modalOpen: anyModalOpen,
       nativePanelOpen,
-      assistantName: view.assistantName,
+      assistantName,
     });
     void bridge.system(menuState).catch(() => {});
   }, [
@@ -2296,7 +2454,9 @@ function ConnectedWindow({
     view.connected,
     view.targetKey,
     view.terminals,
-    view.assistantName,
+    assistantName,
+    assistantSidebar.paired,
+    activeSurface,
     workbenchTarget,
   ]);
 
@@ -2318,22 +2478,57 @@ function ConnectedWindow({
     return matched ?? { id: wtId, branch: view.session?.branch ?? "", path };
   }, [view.session?.worktreeId, view.session?.branch, options?.worktrees, path]);
 
+  const mergedLineage = useMemo(
+    () =>
+      sessionId
+        ? mergeHandoffLineage({
+            machineId: location.machineId,
+            sessionId,
+            localSource: view.session?.handoffSource,
+            localDownstream: downstreamHandoffs,
+            dispatchLinks: view.assistant?.dispatch.links,
+            machines: view.machines,
+          })
+        : { parent: undefined, downstream: [] },
+    [
+      location.machineId,
+      sessionId,
+      view.session?.handoffSource,
+      downstreamHandoffs,
+      view.assistant?.dispatch.links,
+      view.machines,
+    ],
+  );
+  const isDispatchedSession = Boolean(activeDirectoryRow?.sourceMindSessionId);
+
   const handoffBanner =
     sessionId &&
-    (view.session?.handoffSource || view.session?.handoffBrief || downstreamHandoffs.length > 0) ? (
+    (mergedLineage.parent ||
+      view.session?.handoffBrief ||
+      mergedLineage.downstream.length > 0 ||
+      isDispatchedSession) ? (
       <HandoffLineageBanner
         source={view.session?.handoffSource}
         brief={view.session?.handoffBrief}
-        downstream={downstreamHandoffs}
+        parentEntry={mergedLineage.parent}
+        downstreamEntries={mergedLineage.downstream}
+        dispatchedAssistantName={isDispatchedSession ? assistantName : undefined}
+        onJumpAssistant={isDispatchedSession ? openAssistantView : undefined}
+        onJumpTarget={(target) => {
+          const row = view.directory?.items.find((item) => item.sessionId === target.sessionId);
+          openSessionRoute(
+            target.machineId || row?.machineId || location.machineId,
+            target.projectId ?? row?.projectId ?? projectId,
+            target.sessionId,
+          );
+        }}
         onJumpSession={(targetSessionId) => {
           const row = view.directory?.items.find((item) => item.sessionId === targetSessionId);
-          flushDirtyDraft();
-          void run({
-            kind: "openProject",
-            projectId: row?.projectId ?? projectId,
-            machineId: row?.machineId ?? location.machineId,
-            sessionId: targetSessionId,
-          });
+          openSessionRoute(
+            row?.machineId ?? location.machineId,
+            row?.projectId ?? projectId,
+            targetSessionId,
+          );
         }}
       />
     ) : null;
@@ -2560,14 +2755,144 @@ function ConnectedWindow({
       <DesignDesktop
         connected={{
           targetKey: view.targetKey,
+          activeSurface,
+          assistantName,
+          assistantSidebar,
+          onSelectAssistant: openAssistantView,
+          onSelectKanban: () => {
+            if (!assistantSidebar.paired) {
+              pushToast({
+                message: `请先连接 Hub 以使用任务看板与${assistantName}。`,
+                tone: "danger",
+              });
+              return;
+            }
+            openKanbanView(undefined);
+          },
+          onOpenCrossHandoff:
+            sessionId && view.assistant?.dispatch.connected
+              ? () => setCrossHandoffModal({ machineId: location.machineId, sessionId })
+              : undefined,
+          onOpenSource: openCollaborationSource,
+          resolveSourceLabel,
+          assistantHeaderActions: (
+            <AssistantHeaderActions
+              assistant={view.assistant}
+              targetKey={view.targetKey}
+              drawerOpen={taskDrawerOpen}
+              onToggleDrawer={() => setTaskDrawerOpen((v) => !v)}
+              onOpenKanban={() => openKanbanView(undefined)}
+              onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
+            />
+          ),
+          assistantTopSlot: view.assistant ? (
+            <>
+              <AssistantPinnedFocusBar
+                assistant={view.assistant}
+                sources={collaborationSources}
+                disabled={!view.assistant.connected || view.assistant.busy}
+                onOpenSource={openCollaborationSource}
+                onUnpin={(uri) =>
+                  void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
+                }
+              />
+              <AssistantDispatchSection
+                view={view.assistant.dispatch}
+                assistantName={assistantName}
+                targetKey={view.targetKey}
+                run={(action) => runCollaboration({ kind: "dispatch", action })}
+                onOpenSession={openSessionRoute}
+              />
+            </>
+          ) : null,
+          assistantBottomSlot: view.assistant ? (
+            <AssistantRecoveryBanners
+              assistant={view.assistant}
+              assistantError={view.assistantError}
+              targetKey={view.targetKey}
+              sources={collaborationSources}
+              onOpenSource={openCollaborationSource}
+              onAssistant={(action) => void runCollaboration({ kind: "assistant", action })}
+            />
+          ) : null,
+          assistantDrawer:
+            taskDrawerOpen && view.assistant ? (
+              <div className="m7TaskDrawer koto-scroll-area" data-task-drawer="true">
+                <TaskBoard
+                  view={view.assistant.tasks}
+                  assistantName={assistantName}
+                  compact
+                  onAssistant={() => {
+                    setTaskDrawerOpen(false);
+                    openAssistantView();
+                  }}
+                  run={async (action) => {
+                    const ok = await runCollaboration({ kind: "task", action });
+                    if (!ok) throw Error("task_action_failed");
+                  }}
+                />
+              </div>
+            ) : null,
+          kanbanView: view.assistant ? (
+            <AssistantKanbanView
+              assistant={view.assistant}
+              assistantName={assistantName}
+              focusUri={kanbanFocusUri}
+              onBackToAssistant={openAssistantView}
+              onTask={async (action) => {
+                const ok = await runCollaboration({ kind: "task", action });
+                if (!ok) throw Error("task_action_failed");
+              }}
+            />
+          ) : null,
+          renderAssistantComposer: view.assistant
+            ? ({ sendShortcut }) =>
+                view.assistant ? (
+                  <AssistantComposerPanel
+                    assistant={view.assistant}
+                    assistantName={assistantName}
+                    targetKey={view.targetKey}
+                    sources={collaborationSources}
+                    nativePanelOpen={nativePanelOpen}
+                    sendShortcut={sendShortcut}
+                    onOpenSource={openCollaborationSource}
+                    onAssistant={(action) => runCollaboration({ kind: "assistant", action })}
+                  />
+                ) : null
+            : undefined,
+          renderAssistantUnpaired: !view.assistant
+            ? (openTab) => (
+                <AssistantUnpairedView
+                  assistantName={assistantName}
+                  hubStatus={view.hubStatus}
+                  busy={busy}
+                  onOpenServiceSettings={() => openTab("服务连接")}
+                  onReconnectHub={() => void run({ kind: "reconnectHub" })}
+                />
+              )
+            : undefined,
+          renderAssistantSettings: (openTab) => (
+            <AssistantSettingsPanel
+              bridge={bridge}
+              view={view}
+              onToast={pushToast}
+              onOpenServiceSettings={() => openTab("服务连接")}
+            />
+          ),
           sessionProjectId: (id) =>
             view.directory?.items.find((item) => item.sessionId === id)?.projectId ??
             (id === sessionId ? projectId : undefined),
           searchItems: view.directory?.items ?? [],
-          activeScope: JSON.stringify([location.machineId, projectId, sessionId ?? "new"]),
+          activeScope: JSON.stringify([
+            location.machineId,
+            projectId,
+            sessionId ?? "new",
+            activeSurface,
+          ]),
           onCommand: subscribeCommands,
           nativePanelOpen,
-          externalModalOpen: showOnboarding || Boolean(removingWorktree || handoffModal),
+          externalModalOpen:
+            showOnboarding || Boolean(removingWorktree || handoffModal || crossHandoffModal),
           onboardingOpen: showOnboarding,
           onModalChange: setDesignModalOpen,
           onRefresh: () => {
@@ -2683,8 +3008,8 @@ function ConnectedWindow({
           // Navigation must remain usable while a send receipt is pending so users can inspect other
           // sessions or projects without being deadlocked.
           busy: busy || !view.connected,
-          offline: !view.connected,
-          label: mode,
+          offline: !view.connected && !assistantSidebar.online,
+          label: computeDeviceFooterLabel(view, mode),
           canAdd: canAdd && !view.turnActive,
           disabled,
           notice,
@@ -3039,6 +3364,7 @@ function ConnectedWindow({
           },
           create: () => {
             flushDirtyDraft();
+            setActiveSurface("coding");
             const id = projectId || view.projects[0]?.id;
             if (id) void run({ kind: "newSession", projectId: id });
           },
@@ -3079,8 +3405,24 @@ function ConnectedWindow({
               />
             ) : null,
           select: (id) => {
+            if (id === "mind") {
+              openAssistantView();
+              return;
+            }
+            if (id === "kanban") {
+              if (!assistantSidebar.paired) {
+                pushToast({
+                  message: `请先连接 Hub 以使用任务看板与${assistantName}。`,
+                  tone: "danger",
+                });
+                return;
+              }
+              openKanbanView(undefined);
+              return;
+            }
             const row = view.directory?.items.find((item) => item.sessionId === id);
             if (!row) return;
+            setActiveSurface("coding");
             if (
               id === sessionId &&
               row.projectId === projectId &&
@@ -3282,6 +3624,19 @@ function ConnectedWindow({
               }
             });
           }}
+        />
+      )}
+      {crossHandoffModal && view.assistant && (
+        <CrossMachineHandoffModal
+          key={`${view.assistant.dispatch.token}:${crossHandoffModal.machineId}:${crossHandoffModal.sessionId}`}
+          open
+          view={view.assistant.dispatch}
+          machineId={crossHandoffModal.machineId}
+          sessionId={crossHandoffModal.sessionId}
+          targetKey={view.targetKey}
+          onClose={() => setCrossHandoffModal(null)}
+          onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
+          onOpenSession={openSessionRoute}
         />
       )}
       {showOnboarding && (

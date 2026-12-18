@@ -1,0 +1,447 @@
+import { describe, expect, it } from "vitest";
+import type { View } from "../access.ts";
+import {
+  buildCollaborationSources,
+  computeDeviceFooterLabel,
+  mapAssistantTranscript,
+  mergeHandoffLineage,
+  resolveCollaborationSource,
+  summarizeAssistantSidebar,
+} from "./assistant-controller.ts";
+
+type AssistantData = NonNullable<View["assistant"]>;
+
+function makeAssistant(overrides: Partial<AssistantData> = {}): AssistantData {
+  return {
+    connected: true,
+    busy: false,
+    checked: false,
+    status: "idle",
+    sessionId: "mind-1",
+    draft: { text: "", references: [], attachments: [] },
+    pending: undefined,
+    failed: undefined,
+    pinnedFocus: [],
+    groups: [],
+    stream: undefined,
+    unknown: undefined,
+    tasks: { scope: "hub-1", connected: true, busy: false, stale: false, tasks: [] },
+    dispatch: {
+      token: "tok-1",
+      connected: true,
+      pending: [],
+      notice: "",
+      machines: [],
+      globalLocked: false,
+      links: [],
+      proposals: [],
+    },
+    ...overrides,
+  };
+}
+
+function makeView(overrides: Partial<View> = {}): View {
+  return {
+    revision: 1,
+    connected: true,
+    detail: "ready",
+    targetKey: "target-1",
+    mode: "embedded",
+    hubStatus: "connected",
+    machineId: "m-local",
+    projectId: "p-1",
+    sessionId: "s-1",
+    projects: [{ id: "p-1", name: "Koto", path: "/tmp/koto" }],
+    harnesses: [],
+    rows: [],
+    machines: [
+      { machineId: "m-local", name: "本机", local: true, connected: true },
+      { machineId: "m-remote", name: "Mac Studio", local: false, connected: true },
+    ],
+    directory: {
+      locations: [
+        {
+          machineId: "m-local",
+          machine: "本机",
+          online: true,
+          projects: [{ id: "p-1", name: "Koto", path: "/tmp/koto" }],
+        },
+        {
+          machineId: "m-remote",
+          machine: "Mac Studio",
+          online: true,
+          projects: [{ id: "p-2", name: "API", path: "/srv/api" }],
+        },
+      ],
+      items: [
+        {
+          machineId: "m-local",
+          machine: "本机",
+          online: true,
+          projectId: "p-1",
+          project: "Koto",
+          projectPath: "/tmp/koto",
+          path: "/tmp/koto",
+          sessionId: "s-1",
+          title: "修复构建",
+          tool: "Codex",
+          running: false,
+          settled: false,
+          attention: false,
+          updatedAt: "2026-12-19T01:00:00.000Z",
+        },
+      ],
+    },
+    assistantName: "小琴",
+    assistant: makeAssistant({
+      tasks: {
+        scope: "hub-1",
+        connected: true,
+        busy: false,
+        stale: false,
+        tasks: [
+          {
+            taskId: "t-1",
+            uri: "koto://kanban/t-1",
+            title: "核对多机同步",
+            description: "",
+            status: "todo",
+            priority: "high",
+            labels: ["M7"],
+            comments: [],
+            updatedAt: "2026-12-19T01:00:00.000Z",
+          },
+        ],
+      },
+    }),
+    ...overrides,
+  } as View;
+}
+
+describe("computeDeviceFooterLabel", () => {
+  it("counts connected machines in hybrid mode", () => {
+    expect(computeDeviceFooterLabel(makeView(), "本机")).toBe("2 台设备已连接");
+  });
+
+  it("shows single machine name when only local machine is connected", () => {
+    expect(
+      computeDeviceFooterLabel(
+        makeView({
+          hubStatus: "unpaired",
+          machines: [{ machineId: "m-local", name: "本机", local: true, connected: true }],
+        }),
+        "本机",
+      ),
+    ).toBe("本机");
+  });
+
+  it("shows remote-only label when in remote mode", () => {
+    expect(
+      computeDeviceFooterLabel(
+        makeView({
+          mode: "remote",
+          machines: [{ machineId: "m-remote", name: "Mac Studio", local: false, connected: true }],
+        }),
+        "本机",
+      ),
+    ).toBe("仅远程 · 1 台设备");
+    expect(
+      computeDeviceFooterLabel(
+        makeView({
+          mode: "remote",
+          connected: false,
+          hubStatus: "offline",
+          machines: [{ machineId: "m-remote", name: "Mac Studio", local: false, connected: false }],
+        }),
+        "本机",
+      ),
+    ).toBe("仅远程 · 未连接");
+  });
+});
+
+describe("buildCollaborationSources & resolveCollaborationSource", () => {
+  it("builds machine, project, session, and task sources and resolves aliases", () => {
+    const sources = buildCollaborationSources(makeView());
+    expect(sources.map((s) => s.uri)).toEqual([
+      "koto://machine/m-local",
+      "koto://machine/m-local/project/p-1",
+      "koto://machine/m-remote",
+      "koto://machine/m-remote/project/p-2",
+      "koto://machine/m-local/project/p-1/session/s-1",
+      "koto://kanban/t-1",
+    ]);
+
+    expect(resolveCollaborationSource(sources, "koto://kanban/t-1")?.title).toBe("核对多机同步");
+    expect(resolveCollaborationSource(sources, "koto://project/p-2")?.title).toBe(
+      "Mac Studio / API",
+    );
+    expect(resolveCollaborationSource(sources, "koto://session/s-1")?.route).toEqual({
+      kind: "session",
+      machineId: "m-local",
+      projectId: "p-1",
+      sessionId: "s-1",
+    });
+    expect(resolveCollaborationSource(sources, "koto://kanban/missing")).toBeUndefined();
+  });
+});
+
+describe("mapAssistantTranscript", () => {
+  it("maps grouped Mind messages, reasoning/tool steps, and active stream", () => {
+    const assistant = makeAssistant({
+      status: "running",
+      groups: [
+        {
+          role: "user",
+          messages: [
+            {
+              messageId: "u-1",
+              sessionId: "mind-1",
+              role: "user",
+              text: "帮我检查 API 仓库",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:00.000Z",
+              references: ["koto://machine/m-remote/project/p-2"],
+              attachments: [{ filename: "log.txt", mimeType: "text/plain", sizeBytes: 128 }],
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          finalReplyId: "a-2",
+          messages: [
+            {
+              messageId: "a-1",
+              sessionId: "mind-1",
+              turnId: "turn-1",
+              role: "tool",
+              text: "读取远程项目列表",
+              reasoning: "先核对目标设备在线状态",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:05.000Z",
+              references: [],
+              attachments: [],
+            },
+            {
+              messageId: "a-2",
+              sessionId: "mind-1",
+              turnId: "turn-1",
+              role: "assistant",
+              text: "已发起派发请求，请在下方确认。",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:10.000Z",
+              references: ["koto://kanban/t-1"],
+              attachments: [],
+            },
+          ],
+        },
+      ],
+      stream: {
+        turnId: "turn-2",
+        reasoning: "整理下一次派发建议",
+        text: "正在同步最新结果…",
+      },
+    });
+
+    const mapped = mapAssistantTranscript(assistant);
+    expect(mapped.waitingVariant).toBe("none");
+    expect(mapped.messages).toHaveLength(3);
+    expect(mapped.messages[0]).toMatchObject({
+      role: "user",
+      text: "帮我检查 API 仓库",
+      references: ["koto://machine/m-remote/project/p-2"],
+    });
+    expect(mapped.messages[0]?.attachments?.[0]).toMatchObject({ name: "log.txt", kind: "file" });
+    expect(mapped.messages[1]).toMatchObject({
+      role: "assistant",
+      text: "已发起派发请求，请在下方确认。",
+      references: ["koto://kanban/t-1"],
+    });
+    expect(mapped.messages[1]?.steps).toEqual([
+      {
+        id: "reason:a-1",
+        title: "思考过程",
+        text: "先核对目标设备在线状态",
+        status: "done",
+      },
+      {
+        id: "step:a-1",
+        title: "工具操作",
+        text: "读取远程项目列表",
+        status: "done",
+      },
+    ]);
+    expect(mapped.messages[2]).toMatchObject({
+      id: "stream:turn-2",
+      role: "assistant",
+      text: "正在同步最新结果…",
+      streaming: true,
+    });
+    expect(mapped.messages[2]?.steps).toEqual([
+      {
+        id: "stream-reason:turn-2",
+        title: "思考过程",
+        text: "整理下一次派发建议",
+        status: "running",
+      },
+    ]);
+  });
+
+  it("shows working waiting indicator when Mind is running without streamed text yet", () => {
+    const mapped = mapAssistantTranscript(
+      makeAssistant({
+        status: "running",
+        stream: undefined,
+      }),
+    );
+    expect(mapped.waitingVariant).toBe("working");
+    expect(mapped.messages).toEqual([]);
+  });
+});
+
+describe("mergeHandoffLineage & summarizeAssistantSidebar", () => {
+  it("merges cross-machine Hub handoff links with local lineage without duplicates", () => {
+    const lineage = mergeHandoffLineage({
+      machineId: "m-local",
+      sessionId: "s-2",
+      localSource: {
+        sessionId: "s-1",
+        projectId: "p-1",
+        title: "原始会话",
+        harnessId: "codex",
+      },
+      localDownstream: [{ sessionId: "s-3", title: "本地下游", tool: "Claude" }],
+      dispatchLinks: [
+        {
+          parent: {
+            machineId: "m-local",
+            projectId: "p-1",
+            sessionId: "s-1",
+            title: "原始会话",
+          },
+          child: {
+            machineId: "m-local",
+            projectId: "p-1",
+            sessionId: "s-2",
+            title: "当前会话",
+          },
+        },
+        {
+          parent: {
+            machineId: "m-local",
+            projectId: "p-1",
+            sessionId: "s-2",
+            title: "当前会话",
+          },
+          child: {
+            machineId: "m-remote",
+            projectId: "p-2",
+            sessionId: "s-remote-1",
+            title: "远端继续排查",
+          },
+        },
+      ],
+      machines: [
+        { machineId: "m-local", name: "本机", local: true, connected: true },
+        { machineId: "m-remote", name: "Mac Studio", local: false, connected: true },
+      ],
+    });
+
+    expect(lineage.parent).toEqual({
+      machineId: "m-local",
+      projectId: "p-1",
+      sessionId: "s-1",
+      title: "原始会话",
+      tool: "Codex",
+      machineName: undefined,
+    });
+    expect(lineage.downstream).toEqual([
+      {
+        machineId: "m-local",
+        projectId: undefined,
+        sessionId: "s-3",
+        title: "本地下游",
+        tool: "Claude",
+        machineName: undefined,
+      },
+      {
+        machineId: "m-remote",
+        projectId: "p-2",
+        sessionId: "s-remote-1",
+        title: "远端继续排查",
+        tool: undefined,
+        machineName: "Mac Studio",
+      },
+    ]);
+  });
+
+  it("summarizes pending proposals and global lock for sidebar Mind button", () => {
+    const summary = summarizeAssistantSidebar(
+      makeView({
+        assistant: makeAssistant({
+          dispatch: {
+            token: "tok-1",
+            connected: true,
+            pending: [],
+            notice: "",
+            machines: [],
+            globalLocked: true,
+            links: [],
+            proposals: [
+              {
+                proposalId: "prop-1",
+                sourceMindSessionId: "mind-1",
+                status: "pending",
+                action: "create_coding_session",
+                targetMachineId: "m-remote",
+                targetMachineName: "Mac Studio",
+                targetProjectId: "p-2",
+                targetProjectName: "API",
+                title: "检查日志",
+                branch: "main",
+                dirty: false,
+                prompt: "检查日志",
+                requestedRuntimeMode: "approval-required",
+                mindMaxRuntimeMode: "auto-accept-edits",
+                workspace: "main",
+                targetHarnessId: "codex",
+                targetSessionId: undefined,
+                dispatchedSessionId: undefined,
+                expiresAt: "2026-12-19T02:00:00.000Z",
+              },
+              {
+                proposalId: "prop-2",
+                sourceMindSessionId: "mind-1",
+                status: "approved",
+                action: "continue_coding_session",
+                targetMachineId: "m-remote",
+                targetMachineName: "Mac Studio",
+                targetProjectId: "p-2",
+                targetProjectName: "API",
+                title: "继续排查",
+                branch: "main",
+                dirty: false,
+                prompt: "继续",
+                requestedRuntimeMode: "approval-required",
+                mindMaxRuntimeMode: "auto-accept-edits",
+                workspace: "main",
+                targetHarnessId: "codex",
+                targetSessionId: "s-9",
+                dispatchedSessionId: "s-9",
+                expiresAt: "2026-12-19T02:00:00.000Z",
+              },
+            ],
+          },
+        }),
+      }),
+    );
+
+    expect(summary).toEqual({
+      paired: true,
+      online: true,
+      pendingProposals: 1,
+      globalLocked: true,
+      running: false,
+      attention: true,
+    });
+  });
+});

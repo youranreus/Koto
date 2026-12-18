@@ -244,3 +244,102 @@ it("authorizes pasteAttachment when paste fires on a nested node inside [data-le
     area.remove();
   }
 });
+
+it("enforces trusted button gestures on dispatch approval, panic stop, handoff, and assistant recovery", async () => {
+  vi.resetModules();
+  electron.contextBridge.exposeInMainWorld.mockClear();
+  electron.ipcRenderer.invoke.mockClear();
+  electron.ipcRenderer.invoke.mockResolvedValue({ revision: 2 });
+  const clickListeners: EventListener[] = [];
+  const origAdd = window.addEventListener.bind(window);
+  const spy = vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+    if (type === "click" && typeof listener === "function") clickListeners.push(listener);
+    origAdd(type, listener, options);
+  });
+  try {
+    await import("./preload.ts");
+  } finally {
+    spy.mockRestore();
+  }
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  const clickAuthorize = clickListeners.at(-1);
+  expect(clickAuthorize).toBeTypeOf("function");
+
+  const approveAction = {
+    kind: "approve" as const,
+    token: "tok-1",
+    proposalId: "prop-1",
+    prompt: "检查远程构建",
+    runtimeMode: "approval-required" as const,
+  };
+  const panicAction = {
+    kind: "panic" as const,
+    token: "tok-1",
+    target: { scope: "global" as const },
+    lock: true,
+    confirmed: true as const,
+  };
+  const retryAction = {
+    kind: "retry" as const,
+    id: "act-1",
+    confirmUnknown: true,
+  };
+
+  // Unprompted calls must be rejected
+  await expect(
+    bridge.local({ kind: "dispatch", targetKey: "tk-1", action: approveAction }),
+  ).rejects.toThrow("拒绝访问");
+  await expect(
+    bridge.local({ kind: "dispatch", targetKey: "tk-1", action: panicAction }),
+  ).rejects.toThrow("拒绝访问");
+  await expect(
+    bridge.local({ kind: "assistant", targetKey: "tk-1", action: retryAction }),
+  ).rejects.toThrow("拒绝访问");
+
+  // Trusted click on matching button authorizes exact intent and rejects tampered action/target
+  const approveBtn = document.createElement("button");
+  approveBtn.dataset.collaborationTarget = "tk-1";
+  approveBtn.dataset.dispatchAction = JSON.stringify(approveAction);
+  const retryBtn = document.createElement("button");
+  retryBtn.dataset.collaborationTarget = "tk-1";
+  retryBtn.dataset.assistantAction = JSON.stringify(retryAction);
+  document.body.append(approveBtn, retryBtn);
+  try {
+    clickAuthorize?.({
+      type: "click",
+      isTrusted: true,
+      target: approveBtn,
+      eventPhase: Event.CAPTURING_PHASE,
+    } as unknown as Event);
+    await expect(
+      bridge.local({
+        kind: "dispatch",
+        targetKey: "tk-1",
+        action: { ...approveAction, prompt: "篡改内容" },
+      }),
+    ).rejects.toThrow("拒绝访问");
+
+    clickAuthorize?.({
+      type: "click",
+      isTrusted: true,
+      target: approveBtn,
+      eventPhase: Event.CAPTURING_PHASE,
+    } as unknown as Event);
+    await expect(
+      bridge.local({ kind: "dispatch", targetKey: "tk-1", action: approveAction }),
+    ).resolves.toEqual({ revision: 2 });
+
+    clickAuthorize?.({
+      type: "click",
+      isTrusted: true,
+      target: retryBtn,
+      eventPhase: Event.CAPTURING_PHASE,
+    } as unknown as Event);
+    await expect(
+      bridge.local({ kind: "assistant", targetKey: "tk-1", action: retryAction }),
+    ).resolves.toEqual({ revision: 2 });
+  } finally {
+    approveBtn.remove();
+    retryBtn.remove();
+  }
+});

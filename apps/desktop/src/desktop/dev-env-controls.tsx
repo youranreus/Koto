@@ -501,36 +501,110 @@ export function RemoveWorktreeModal({
   );
 }
 
+export interface HandoffLineageTarget {
+  readonly machineId: string;
+  readonly projectId?: string | undefined;
+  readonly sessionId: string;
+  readonly title: string;
+  readonly tool?: string | undefined;
+  readonly machineName?: string | undefined;
+}
+
 export function HandoffLineageBanner({
   source,
   brief,
   downstream,
+  parentEntry,
+  downstreamEntries,
+  dispatchedAssistantName,
   onJumpSession,
+  onJumpTarget,
+  onJumpAssistant,
 }: {
   source?: HandoffSourceSummary | undefined;
   brief?: HandoffBrief | undefined;
   downstream?: readonly { sessionId: string; title: string; tool: string }[] | undefined;
+  parentEntry?: HandoffLineageTarget | undefined;
+  downstreamEntries?: readonly HandoffLineageTarget[] | undefined;
+  dispatchedAssistantName?: string | undefined;
   onJumpSession: (sessionId: string) => void;
+  onJumpTarget?: ((target: HandoffLineageTarget) => void) | undefined;
+  onJumpAssistant?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
-  if (!source && !brief && (!downstream || downstream.length === 0)) return null;
+  const resolvedParent: HandoffLineageTarget | undefined =
+    parentEntry ??
+    (source
+      ? {
+          machineId: source.machineId ?? "",
+          projectId: source.projectId,
+          sessionId: source.sessionId,
+          title: source.title,
+          tool: toolForHarnessId(source.harnessId),
+          machineName: source.machineName,
+        }
+      : undefined);
+  const resolvedDownstream: readonly HandoffLineageTarget[] =
+    downstreamEntries ??
+    downstream?.map((child) => ({
+      machineId: "",
+      sessionId: child.sessionId,
+      title: child.title,
+      tool: child.tool,
+    })) ??
+    [];
+
+  if (!resolvedParent && !brief && resolvedDownstream.length === 0 && !dispatchedAssistantName) {
+    return null;
+  }
+
+  function jump(target: HandoffLineageTarget) {
+    if (onJumpTarget && target.machineId) onJumpTarget(target);
+    else onJumpSession(target.sessionId);
+  }
 
   return (
-    <section className="handoffLineageCard" data-handoff-lineage="true" aria-label="交接来源与摘要">
-      {source && (
+    <section
+      className="handoffLineageCard"
+      data-handoff-lineage="true"
+      aria-label="会话来源与交接摘要"
+    >
+      {dispatchedAssistantName && (
+        <div className="handoffLineageRow" data-dispatched-origin="true">
+          <span className="handoffBadge">
+            <Icon name="sparkles" size="xs" />
+            <span>{dispatchedAssistantName}派发</span>
+          </span>
+          {onJumpAssistant && (
+            <div className="handoffLineageActions">
+              <Button
+                size="sm"
+                variant="quiet"
+                data-jump-assistant-origin="true"
+                onClick={onJumpAssistant}
+              >
+                前往{dispatchedAssistantName}会话
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {resolvedParent && (
         <div className="handoffLineageRow">
           <span className="handoffBadge">
             <Icon name="arrow-left-right" size="xs" />
             <span>
-              交接自 · {source.title}（{toolForHarnessId(source.harnessId)}）
+              交接自 · {resolvedParent.machineName ? `${resolvedParent.machineName} / ` : ""}
+              {resolvedParent.title}
+              {resolvedParent.tool ? `（${resolvedParent.tool}）` : ""}
             </span>
           </span>
           <div className="handoffLineageActions">
             <Button
               size="sm"
               variant="quiet"
-              data-handoff-jump-source={source.sessionId}
-              onClick={() => onJumpSession(source.sessionId)}
+              data-handoff-jump-source={resolvedParent.sessionId}
+              onClick={() => jump(resolvedParent)}
             >
               查看原历史
             </Button>
@@ -563,18 +637,20 @@ export function HandoffLineageBanner({
           <pre className="handoffBriefPrompt koto-scroll-area">{brief.renderedPrompt}</pre>
         </div>
       )}
-      {downstream && downstream.length > 0 && (
+      {resolvedDownstream.length > 0 && (
         <div className="handoffDownstreamRow">
           <span className="handoffDownstreamLabel">下游交接：</span>
-          {downstream.map((child) => (
+          {resolvedDownstream.map((child) => (
             <Button
-              key={child.sessionId}
+              key={`${child.machineId}:${child.sessionId}`}
               size="sm"
               variant="quiet"
               data-handoff-jump-child={child.sessionId}
-              onClick={() => onJumpSession(child.sessionId)}
+              onClick={() => jump(child)}
             >
-              {child.title}（{child.tool}）
+              {child.machineName ? `${child.machineName} / ` : ""}
+              {child.title}
+              {child.tool ? `（${child.tool}）` : ""}
             </Button>
           ))}
         </div>

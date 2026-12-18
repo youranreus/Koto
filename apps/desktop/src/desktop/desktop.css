@@ -2426,3 +2426,618 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+ * M7: Assistant, Task Board, Dispatch Approval, Panic Stop & Cross-Machine Handoff
+ * ───────────────────────────────────────────────────────────────────────────── */
+
+.mind .mindName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.mindStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--koto-radius-full);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mindStatusBadge.attention {
+  background: color-mix(in srgb, var(--koto-status-attention) 18%, transparent);
+  color: var(--koto-status-attention);
+}
+
+.mindStatusBadge.danger {
+  background: color-mix(in srgb, var(--koto-status-danger) 18%, transparent);
+  color: var(--koto-status-danger);
+}
+
+.m7HeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m7HeaderCount {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+}
+
+.m7StatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--koto-radius-full);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.m7StatusPill.offline {
+  border-color: color-mix(in srgb, var(--koto-status-attention) 35%, transparent);
+  background: color-mix(in srgb, var(--koto-status-attention) 12%, transparent);
+  color: var(--koto-status-attention);
+}
+
+.m7PinnedBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--koto-radius-xl, 12px);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+}
+
+.m7PinnedLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--koto-text-secondary);
+}
+
+.m7PinnedList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.m7SourceChip,
+.m7AttachmentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--koto-radius-md, 8px);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-surface-elevated);
+  color: var(--koto-text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.m7SourceChip.pinned {
+  border-color: color-mix(in srgb, var(--koto-accent-fill) 32%, transparent);
+  background: var(--koto-accent-tint);
+}
+
+.m7SourceChipLink {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.m7SourceChipLink:hover {
+  text-decoration: underline;
+}
+
+.m7SourceChipAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--koto-radius-sm, 4px);
+  background: transparent;
+  color: var(--koto-icon-secondary);
+  cursor: pointer;
+}
+
+.m7SourceChipAction:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.m7AttachmentChipName {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m7DispatchSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.m7GlobalLockBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--koto-radius-xl, 12px);
+  border: 1px solid color-mix(in srgb, var(--koto-status-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--koto-status-danger) 12%, transparent);
+  color: var(--koto-status-danger);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.m7DispatchNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--koto-radius-lg, 10px);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-secondary);
+  font-size: 13px;
+}
+
+.m7DispatchPendingHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.m7DispatchCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--koto-radius-xl, 14px);
+  border: 1px solid
+    color-mix(in srgb, var(--koto-status-attention) 36%, var(--koto-border-secondary));
+  background: var(--koto-surface-elevated);
+}
+
+.m7DispatchCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.m7DispatchCardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: var(--koto-text-primary);
+}
+
+.m7DispatchMeta {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--koto-text-secondary);
+}
+
+.m7DispatchCountdown {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--koto-status-attention);
+  font-weight: 500;
+}
+
+.m7DispatchCountdown.expired {
+  color: var(--koto-text-tertiary);
+}
+
+.m7DispatchSubmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--koto-text-tertiary);
+}
+
+.m7DispatchFields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m7DispatchPermissionRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.m7DispatchActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.m7DispatchResolved {
+  border-radius: var(--koto-radius-lg, 10px);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.m7DispatchResolved summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.m7DispatchResolvedList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.m7DispatchResolvedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--koto-border-tertiary);
+}
+
+.m7RecoveryStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.m7RecoveryCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--koto-radius-xl, 12px);
+  border: 1px solid
+    color-mix(in srgb, var(--koto-status-attention) 35%, var(--koto-border-secondary));
+  background: var(--koto-surface-elevated);
+}
+
+.m7RecoveryBody strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--koto-text-primary);
+}
+
+.m7RecoveryBody p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.m7RecoveryText {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.m7RecoveryMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.m7RecoveryAttachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--koto-text-secondary);
+}
+
+.m7RecoveryWarn {
+  color: var(--koto-status-attention);
+}
+
+.m7RecoveryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.m7InlineAlert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--koto-radius-md, 8px);
+  border: 1px solid color-mix(in srgb, var(--koto-status-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--koto-status-danger) 10%, transparent);
+  color: var(--koto-status-danger);
+  font-size: 12.5px;
+}
+
+.m7ComposerChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.m7RefPickerTrigger {
+  height: 30px;
+  min-width: 78px;
+  font-size: 12.5px;
+}
+
+.m7UnpairedEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 16px;
+  gap: 16px;
+}
+
+.m7UnpairedActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.m7KanbanPage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.m7KanbanPageHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.m7KanbanPageBody {
+  width: 100%;
+}
+
+.m7TaskDrawer {
+  height: 100%;
+  padding: 14px;
+  overflow-y: auto;
+  background: var(--koto-bg-canvas);
+  border-left: 1px solid var(--koto-border-tertiary);
+  box-sizing: border-box;
+}
+
+.m7AssistantSteps {
+  margin-bottom: 8px;
+}
+
+.m7AssistantStepsToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: var(--koto-radius-sm, 6px);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.m7AssistantStepsToggle:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.m7AssistantStepsToggle.isFailed {
+  color: var(--koto-status-danger);
+}
+
+.m7AssistantStepsList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--koto-radius-md, 8px);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+}
+
+.m7AssistantStepRow strong {
+  display: block;
+  font-size: 12px;
+  color: var(--koto-text-secondary);
+}
+
+.m7AssistantStepRow p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--koto-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.m7AssistantStepRow.status-failed strong {
+  color: var(--koto-status-danger);
+}
+
+.m7MessageSources,
+.m7MessageAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.m7MessageSourcePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-full);
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.m7MessageSourcePill:hover {
+  background: var(--koto-fill-hover);
+}
+
+.m7SystemNote {
+  margin: 6px auto;
+  padding: 4px 12px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-tertiary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.m7DialogStack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.m7DialogFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.m7ConfirmScope {
+  font-size: 13.5px;
+  color: var(--koto-text-primary);
+}
+
+.m7CrossHandoffDialog {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.m7HandoffLoadRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.m7HandoffSourceSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m7HandoffForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.m7Field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--koto-text-secondary);
+}
+
+.m7CheckRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--koto-text-primary);
+  cursor: pointer;
+}
+
+.m7HandoffPreviewBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m7HandoffBriefPre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: var(--koto-radius-md, 8px);
+  border: 1px solid var(--koto-border-tertiary);
+  background: var(--koto-bg-pane);
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.m7HandoffPreviewMeta {
+  font-size: 12.5px;
+  color: var(--koto-text-secondary);
+}
+
+.dailyAssistantForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

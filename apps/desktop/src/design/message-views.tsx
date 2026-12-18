@@ -2,6 +2,7 @@ import { Button, ContextMenu, FileIcon, Icon, skillDisplayName } from "@koto/des
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
+  type AssistantStepItem,
   type AssistantWaitingVariant,
   computeAssistantBubbleLayout,
   formatDayDivider,
@@ -195,6 +196,8 @@ export function UserMessageBubble({
   animateEnter = false,
   onCopyRecord,
   onOpenFile,
+  onOpenSource,
+  resolveSourceLabel,
   onQuote,
 }: {
   text: string;
@@ -208,6 +211,8 @@ export function UserMessageBubble({
   animateEnter?: boolean | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
+  onOpenSource?: ((uri: string) => void) | undefined;
+  resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
   onQuote?: (() => void) | undefined;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -241,9 +246,11 @@ export function UserMessageBubble({
   const cornerClasses = compactCorners
     ? `${compactCorners.prev ? "contPrev" : ""} ${compactCorners.next ? "contNext" : ""}`
     : "";
+  const kotoSources = references?.filter((uri) => uri.startsWith("koto://")) ?? [];
+  const nonKotoReferences = references?.filter((uri) => !uri.startsWith("koto://"));
   const segments = (() => {
     let offset = 0;
-    return parseInlineMentions(text, references).map((seg) => {
+    return parseInlineMentions(text, nonKotoReferences).map((seg) => {
       const len = seg.kind === "text" ? seg.text.length : seg.label.length;
       const key = `${offset}:${seg.kind}:${seg.kind === "text" ? seg.text.slice(0, 10) : seg.label}`;
       offset += len;
@@ -341,6 +348,21 @@ export function UserMessageBubble({
             }
             return <Fragment key={key}>{seg.text}</Fragment>;
           })}
+          {kotoSources.length > 0 && (
+            <div className="m7MessageSources">
+              {kotoSources.map((uri) => (
+                <button
+                  key={uri}
+                  type="button"
+                  className="m7MessageSourcePill"
+                  onClick={() => onOpenSource?.(uri)}
+                >
+                  <Icon name="link" size="xs" />
+                  <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         {overflows && (
           <button
@@ -383,12 +405,48 @@ export function UserMessageBubble({
   );
 }
 
+function AssistantStepsBlock({ steps }: { steps: readonly AssistantStepItem[] }) {
+  const defaultOpen = steps.some((s) => s.status === "running" || s.status === "failed");
+  const [manualOpen, setManualOpen] = useState<boolean | undefined>(undefined);
+  const open = manualOpen ?? defaultOpen;
+  const hasRunning = steps.some((s) => s.status === "running");
+  const hasFailed = steps.some((s) => s.status === "failed");
+  const summaryLabel =
+    steps.length === 1 ? (steps[0]?.title ?? "处理过程") : `${steps.length} 个处理步骤`;
+
+  return (
+    <div className="m7AssistantSteps" data-assistant-steps="true">
+      <button
+        type="button"
+        className={`m7AssistantStepsToggle${hasRunning ? " isRunning" : ""}${hasFailed ? " isFailed" : ""}`}
+        aria-expanded={open}
+        onClick={() => setManualOpen((prev) => !(prev ?? defaultOpen))}
+      >
+        <Icon name={open ? "chevron-down" : "chevron-right"} size="xs" />
+        <span>{hasRunning ? `${summaryLabel}…` : summaryLabel}</span>
+      </button>
+      {open && (
+        <div className="m7AssistantStepsList">
+          {steps.map((step) => (
+            <div key={step.id} className={`m7AssistantStepRow status-${step.status}`}>
+              <strong>{step.title}</strong>
+              <p>{step.text}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AssistantTranscriptView({
   messages,
   waitingVariant,
   assistantName = "助理",
   callbacks,
   onRetry,
+  onOpenSource,
+  resolveSourceLabel,
   nowMs = Date.now(),
 }: {
   messages: readonly AssistantMessage[];
@@ -396,6 +454,8 @@ export function AssistantTranscriptView({
   assistantName?: string;
   callbacks: RichContentCallbacks;
   onRetry?: (() => void) | undefined;
+  onOpenSource?: ((uri: string) => void) | undefined;
+  resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
   nowMs?: number | undefined;
 }) {
   const layout = computeAssistantBubbleLayout(messages, {
@@ -428,7 +488,24 @@ export function AssistantTranscriptView({
                 extraTopMarginPx={meta?.extraTopMarginPx ?? 0}
                 onCopyRecord={callbacks.onCopyRecord}
                 onOpenFile={callbacks.onOpenFile}
+                onOpenSource={onOpenSource}
+                resolveSourceLabel={resolveSourceLabel}
               />
+            </div>
+          );
+        }
+
+        if (msg.systemNote) {
+          return (
+            <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
+              {showSep && (
+                <div className="timeSeparator">
+                  <span>{formatDayDivider(msg.timestampMs, nowMs)}</span>
+                </div>
+              )}
+              <div className="m7SystemNote" role="status">
+                <span>{msg.text}</span>
+              </div>
             </div>
           );
         }
@@ -468,7 +545,35 @@ export function AssistantTranscriptView({
                 </div>
               ) : (
                 <div className={`assistantBubble message assistant ${cornerClasses}`}>
-                  <RichMarkdown text={msg.text} streaming={msg.streaming} callbacks={callbacks} />
+                  {msg.steps && msg.steps.length > 0 && <AssistantStepsBlock steps={msg.steps} />}
+                  {msg.text.trim() && (
+                    <RichMarkdown text={msg.text} streaming={msg.streaming} callbacks={callbacks} />
+                  )}
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <div className="m7MessageAttachments">
+                      {msg.attachments.map((att) => (
+                        <span key={att.id} className="inlineMentionTag" data-mention-kind="file">
+                          <FileIcon path={att.name} />
+                          <span>{att.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {msg.references && msg.references.length > 0 && (
+                    <div className="m7MessageSources">
+                      {msg.references.map((uri) => (
+                        <button
+                          key={uri}
+                          type="button"
+                          className="m7MessageSourcePill"
+                          onClick={() => onOpenSource?.(uri)}
+                        >
+                          <Icon name="link" size="xs" />
+                          <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {msg.stopped && (
                     <div className="turnStatusTag stopped" role="status">
                       <Icon name="circle-stop" size="xs" />

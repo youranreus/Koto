@@ -624,16 +624,37 @@ export function Desktop({
 
   const available = connected?.projects ?? previewProjects;
   const sessions = connected?.sessions ?? previewSessions;
-  const active = connected?.current.id ?? previewActive;
-  const current =
-    connected?.current ?? (fresh?.id === active ? fresh : sessions.find((s) => s.id === active));
+  const connectedSurface = connected?.activeSurface ?? "coding";
+  const active = connected
+    ? connectedSurface === "kanban"
+      ? "kanban"
+      : connectedSurface === "assistant"
+        ? "mind"
+        : (connected.current?.id ?? "mind")
+    : previewActive;
+  const current = connected
+    ? connectedSurface === "coding"
+      ? connected.current
+      : undefined
+    : fresh?.id === active
+      ? fresh
+      : sessions.find((s) => s.id === active);
   const w = connected?.workspace ?? spaces[active] ?? workspace(active, current);
-  const name = prefs.name.trim() || "助理";
+  const name = connected ? connected.assistantName?.trim() || "助理" : prefs.name.trim() || "助理";
   const p = prefs.local ?? prefs.shared;
   const offline = connected?.offline ?? (fault === "离线" || fault === "连接中断");
   const wb = w.workbench;
   const liveWb = live ? connected?.workbench : undefined;
-  const opened = live ? Boolean(current && liveWb?.available && liveWb.open) : !!current && wb.open;
+  const isKanban = Boolean(connected && connectedSurface === "kanban");
+  const isAssistantDrawerOpen = Boolean(
+    connected && connectedSurface === "assistant" && connected.assistantDrawer,
+  );
+  const opened = live
+    ? Boolean(
+        (current && liveWb?.available && liveWb.open) ||
+          (connectedSurface === "assistant" && connected?.assistantDrawer),
+      )
+    : !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
@@ -675,7 +696,12 @@ export function Desktop({
     savePersisted({ drafts, foldOverrides, workbenches });
   }, [spaces, foldOverrides, live]);
 
-  const identity = current ? (
+  const identity = isKanban ? (
+    <>
+      <Icon name="columns-2" size="sm" />
+      <strong>任务看板</strong>
+    </>
+  ) : current ? (
     <>
       <span className="projectName" title={current.project.name}>
         {current.project.name}
@@ -907,7 +933,11 @@ export function Desktop({
       )
     );
   }
-  const draftControls = connected ? connected.draftControls : previewControls();
+  const draftControls = connected
+    ? connectedSurface === "coding"
+      ? connected.draftControls
+      : null
+    : previewControls();
   const starting = Boolean(draftControls);
 
   function start(next: Scene) {
@@ -1732,7 +1762,35 @@ export function Desktop({
           settings();
           return;
         }
-        if (!modal && !connected.busy && (e.metaKey || e.ctrlKey) && e.code === "KeyK") {
+        if (
+          !modal &&
+          !connected.requestPending &&
+          (e.metaKey || e.ctrlKey) &&
+          !e.shiftKey &&
+          e.code === "Digit1"
+        ) {
+          e.preventDefault();
+          connected.onSelectAssistant?.();
+          return;
+        }
+        if (
+          !modal &&
+          !connected.requestPending &&
+          (e.metaKey || e.ctrlKey) &&
+          e.shiftKey &&
+          e.code === "KeyK"
+        ) {
+          e.preventDefault();
+          connected.onSelectKanban?.();
+          return;
+        }
+        if (
+          !modal &&
+          !connected.busy &&
+          (e.metaKey || e.ctrlKey) &&
+          !e.shiftKey &&
+          e.code === "KeyK"
+        ) {
           e.preventDefault();
           connected.onOpenSearch?.();
           show("搜索会话");
@@ -1829,6 +1887,14 @@ export function Desktop({
         settings();
         return;
       }
+      if (command === "assistant") {
+        connected.onSelectAssistant?.();
+        return;
+      }
+      if (command === "kanban") {
+        connected.onSelectKanban?.();
+        return;
+      }
       if (connected.busy) return;
       if (command === "newSession") create();
       if (command === "info") setSessionInfoOpen((v) => !v);
@@ -1878,32 +1944,39 @@ export function Desktop({
 
   const richCallbacks: RichContentCallbacks = connected
     ? {
-        sessionKind: "coding",
+        sessionKind: current ? "coding" : "assistant",
         collapseLongCode: prefs.collapseLongCode,
         onZoom: setZoomPayload,
         onOpenLink: (href) => {
-          if (connected.workbench?.available && !/^https?:\/\//i.test(href)) {
+          if (href.startsWith("koto://") && connected.onOpenSource) {
+            connected.onOpenSource(href);
+            return;
+          }
+          if (current && connected.workbench?.available && !/^https?:\/\//i.test(href)) {
             connected.workbench.openFile({ path: href });
             return;
           }
           void connected.openLink(href).then(notify);
         },
         onOpenFile: ({ path, line }) => {
-          if (connected.workbench?.available) {
+          if (current && connected.workbench?.available) {
             connected.workbench.openFile({ path, ...(line ? { line } : {}) });
           } else {
             void connected.openLink(line ? `${path}:${line}` : path).then(notify);
           }
         },
-        onOpenHtml: connected.workbench?.available
-          ? (payload) => connected.workbench?.openHtml(payload)
-          : undefined,
-        onQuoteReference: connected.quoteReference
-          ? (refStr, snippet) => {
-              connected.quoteReference?.(refStr, snippet);
-              requestAnimationFrame(() => focusComposer());
-            }
-          : undefined,
+        onOpenHtml: current
+          ? connected.workbench?.available
+            ? (payload) => connected.workbench?.openHtml(payload)
+            : undefined
+          : (payload) => setAssistantHtml(payload),
+        onQuoteReference:
+          current && connected.quoteReference
+            ? (refStr, snippet) => {
+                connected.quoteReference?.(refStr, snippet);
+                requestAnimationFrame(() => focusComposer());
+              }
+            : undefined,
       }
     : {
         sessionKind: current ? "coding" : "assistant",
@@ -2083,6 +2156,17 @@ export function Desktop({
             )}
             {current && !starting && (
               <div className="actions">
+                {connected?.onOpenCrossHandoff && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-cross-handoff-trigger="true"
+                    onClick={connected.onOpenCrossHandoff}
+                  >
+                    <Icon name="arrow-left-right" size="xs" />
+                    <span>跨设备交接</span>
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   shape="circle"
@@ -2115,6 +2199,7 @@ export function Desktop({
                 </Button>
               </div>
             )}
+            {!current && !isKanban && connected?.assistantHeaderActions}
           </header>
 
           {current && !starting && (
@@ -2213,7 +2298,38 @@ export function Desktop({
                   }}
                 >
                   <div ref={laneRef} className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
-                    {connected?.loading ??
+                    {isKanban ? (
+                      connected?.kanbanView
+                    ) : (connected ? !current : Boolean(available.length && !current)) ? (
+                      connected?.renderAssistantUnpaired ? (
+                        connected.renderAssistantUnpaired((tab) => settings(tab))
+                      ) : (
+                        <>
+                          {connected?.assistantTopSlot}
+                          {w.assistantMessages.length === 0 && w.assistantWaiting === "none" ? (
+                            (connected?.assistantEmptySlot ?? (
+                              <div className="empty">
+                                <Icon name="sparkles" size="hero" />
+                                <h2>{name}</h2>
+                                <p>输入消息开始与{name}对话，或使用 @ 引用跨设备项目、会话与任务</p>
+                              </div>
+                            ))
+                          ) : (
+                            <AssistantTranscriptView
+                              messages={w.assistantMessages}
+                              waitingVariant={w.assistantWaiting}
+                              assistantName={name}
+                              callbacks={richCallbacks}
+                              onOpenSource={connected?.onOpenSource}
+                              resolveSourceLabel={connected?.resolveSourceLabel}
+                              onRetry={live ? undefined : retryLatestTurn}
+                            />
+                          )}
+                          {connected?.assistantBottomSlot}
+                        </>
+                      )
+                    ) : (
+                      (connected?.loading ??
                       (!available.length ? (
                         <>
                           <div className="empty">
@@ -2229,7 +2345,7 @@ export function Desktop({
                             添加项目文件夹
                           </Button>
                         </>
-                      ) : current && w.codingTurns.length === 0 ? (
+                      ) : w.codingTurns.length === 0 ? (
                         <div className="codingTranscript" data-transcript-kind="coding">
                           {connected?.handoffBanner}
                           <div className="empty">
@@ -2237,7 +2353,7 @@ export function Desktop({
                             输入消息，开始新会话
                           </div>
                         </div>
-                      ) : current ? (
+                      ) : (
                         <div className="codingTranscript" data-transcript-kind="coding">
                           {connected?.handoffBanner}
                           {connected?.historyNotice}
@@ -2275,16 +2391,9 @@ export function Desktop({
                             />
                           ))}
                         </div>
-                      ) : (
-                        <AssistantTranscriptView
-                          messages={w.assistantMessages}
-                          waitingVariant={w.assistantWaiting}
-                          assistantName={name}
-                          callbacks={richCallbacks}
-                          onRetry={live ? undefined : retryLatestTurn}
-                        />
-                      ))}
-                    {connected?.requests}
+                      )))
+                    )}
+                    {current && connected?.requests}
                   </div>
                 </motion.div>
               )}
@@ -2298,120 +2407,126 @@ export function Desktop({
             )}
           </div>
 
-          <ComposerPanel
-            draftControls={draftControls}
-            connected={connected?.composer}
-            sessionId={active}
-            sessionKind={current ? "coding" : "assistant"}
-            assistantName={name}
-            tool={current?.tool}
-            device={current?.project.device ?? "林间的 MacBook"}
-            branch={current?.branch}
-            draft={w.draft}
-            selectionStart={w.selectionStart}
-            selectionEnd={w.selectionEnd}
-            attachments={w.attachments}
-            references={w.references}
-            expanded={w.expanded}
-            model={w.model}
-            effort={w.effort}
-            usage={w.usage}
-            isRunning={w.pending}
-            canSteer={w.canSteer}
-            disabled={connected?.disabled ?? fault !== "正常"}
-            sendShortcut={prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter"}
-            queue={w.queue}
-            pendingApproval={current ? approvalState.current : null}
-            queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
-            showScrollToBottom={showScrollButton}
-            onScrollToBottom={() => {
-              const el = scrollRef.current;
-              if (!el) return;
-              const distance = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
-              const useSmooth = distance <= el.clientHeight * 2;
-              programmaticFollowUntilRef.current = Date.now() + (useSmooth ? 700 : 80);
-              el.scrollTo({ top: el.scrollHeight, behavior: useSmooth ? "smooth" : "auto" });
-              caughtUpRef.current = true;
-              setScrollState({ distanceFromBottom: 0, caughtUp: true });
-              scrollPositionsRef.current[active] = {
-                scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
-                distanceFromBottom: 0,
-                caughtUp: true,
-              };
-            }}
-            draftRef={draftRef}
-            onChangeDraft={(text, selectionStart, selectionEnd) => {
-              setSendError("");
-              change({ draft: text, selectionStart, selectionEnd });
-            }}
-            onChangeSelection={(selectionStart, selectionEnd) =>
-              change({ selectionStart, selectionEnd })
-            }
-            onChangeExpanded={(expanded) => change({ expanded })}
-            onAddAttachment={(att) => change({ attachments: [...w.attachments, att] })}
-            onRemoveAttachment={(attId) =>
-              change({ attachments: w.attachments.filter((a) => a.id !== attId) })
-            }
-            onAddReference={(refStr) =>
-              change({ references: Array.from(new Set([...w.references, refStr])) })
-            }
-            onRemoveReference={(refStr) =>
-              change({ references: w.references.filter((r) => r !== refStr) })
-            }
-            onChangeModel={(model) => change({ model })}
-            onChangeEffort={(effort) => change({ effort })}
-            onSend={send}
-            onQueue={connected?.queueDraft ?? queueDraft}
-            onSteer={connected ? () => (connected.steerDraft ?? connected.send)() : steerWith}
-            onStop={connected?.stop ?? stopGeneration}
-            onEditQueued={(qId, text) => {
-              if (connected?.editQueued) {
-                connected.editQueued(qId, text);
-                return;
+          {isKanban ? null : !current && connected ? (
+            (connected.renderAssistantComposer?.({
+              sendShortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
+            }) ?? null)
+          ) : (
+            <ComposerPanel
+              draftControls={draftControls}
+              connected={connected?.composer}
+              sessionId={active}
+              sessionKind={current ? "coding" : "assistant"}
+              assistantName={name}
+              tool={current?.tool}
+              device={current?.project.device ?? "林间的 MacBook"}
+              branch={current?.branch}
+              draft={w.draft}
+              selectionStart={w.selectionStart}
+              selectionEnd={w.selectionEnd}
+              attachments={w.attachments}
+              references={w.references}
+              expanded={w.expanded}
+              model={w.model}
+              effort={w.effort}
+              usage={w.usage}
+              isRunning={w.pending}
+              canSteer={w.canSteer}
+              disabled={connected?.disabled ?? fault !== "正常"}
+              sendShortcut={prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter"}
+              queue={w.queue}
+              pendingApproval={current ? approvalState.current : null}
+              queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
+              showScrollToBottom={showScrollButton}
+              onScrollToBottom={() => {
+                const el = scrollRef.current;
+                if (!el) return;
+                const distance = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+                const useSmooth = distance <= el.clientHeight * 2;
+                programmaticFollowUntilRef.current = Date.now() + (useSmooth ? 700 : 80);
+                el.scrollTo({ top: el.scrollHeight, behavior: useSmooth ? "smooth" : "auto" });
+                caughtUpRef.current = true;
+                setScrollState({ distanceFromBottom: 0, caughtUp: true });
+                scrollPositionsRef.current[active] = {
+                  scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
+                  distanceFromBottom: 0,
+                  caughtUp: true,
+                };
+              }}
+              draftRef={draftRef}
+              onChangeDraft={(text, selectionStart, selectionEnd) => {
+                setSendError("");
+                change({ draft: text, selectionStart, selectionEnd });
+              }}
+              onChangeSelection={(selectionStart, selectionEnd) =>
+                change({ selectionStart, selectionEnd })
               }
-              change({
-                queue: w.queue.map((item) => (item.id === qId ? { ...item, text } : item)),
-              });
-            }}
-            onDeleteQueued={(qId) => {
-              if (connected?.deleteQueued) {
-                connected.deleteQueued(qId);
-                return;
+              onChangeExpanded={(expanded) => change({ expanded })}
+              onAddAttachment={(att) => change({ attachments: [...w.attachments, att] })}
+              onRemoveAttachment={(attId) =>
+                change({ attachments: w.attachments.filter((a) => a.id !== attId) })
               }
-              change({ queue: w.queue.filter((item) => item.id !== qId) });
-            }}
-            onMoveQueued={(qId, dir) => {
-              const idx = w.queue.findIndex((item) => item.id === qId);
-              if (idx < 0) return;
-              const targetIdx = dir === "up" ? idx - 1 : idx + 1;
-              if (targetIdx < 0 || targetIdx >= w.queue.length) return;
-              const next = [...w.queue];
-              const [moved] = next.splice(idx, 1);
-              if (moved) next.splice(targetIdx, 0, moved);
-              change({ queue: next });
-            }}
-            onSteerQueued={(qId) => {
-              if (connected?.steerQueued) {
-                connected.steerQueued(qId);
-                return;
+              onAddReference={(refStr) =>
+                change({ references: Array.from(new Set([...w.references, refStr])) })
               }
-              const found = w.queue.find((item) => item.id === qId);
-              if (!found) return;
-              change({ queue: w.queue.filter((item) => item.id !== qId) });
-              steerWith(found.text);
-            }}
-            onRespondApproval={respondApproval}
-          />
+              onRemoveReference={(refStr) =>
+                change({ references: w.references.filter((r) => r !== refStr) })
+              }
+              onChangeModel={(model) => change({ model })}
+              onChangeEffort={(effort) => change({ effort })}
+              onSend={send}
+              onQueue={connected?.queueDraft ?? queueDraft}
+              onSteer={connected ? () => (connected.steerDraft ?? connected.send)() : steerWith}
+              onStop={connected?.stop ?? stopGeneration}
+              onEditQueued={(qId, text) => {
+                if (connected?.editQueued) {
+                  connected.editQueued(qId, text);
+                  return;
+                }
+                change({
+                  queue: w.queue.map((item) => (item.id === qId ? { ...item, text } : item)),
+                });
+              }}
+              onDeleteQueued={(qId) => {
+                if (connected?.deleteQueued) {
+                  connected.deleteQueued(qId);
+                  return;
+                }
+                change({ queue: w.queue.filter((item) => item.id !== qId) });
+              }}
+              onMoveQueued={(qId, dir) => {
+                const idx = w.queue.findIndex((item) => item.id === qId);
+                if (idx < 0) return;
+                const targetIdx = dir === "up" ? idx - 1 : idx + 1;
+                if (targetIdx < 0 || targetIdx >= w.queue.length) return;
+                const next = [...w.queue];
+                const [moved] = next.splice(idx, 1);
+                if (moved) next.splice(targetIdx, 0, moved);
+                change({ queue: next });
+              }}
+              onSteerQueued={(qId) => {
+                if (connected?.steerQueued) {
+                  connected.steerQueued(qId);
+                  return;
+                }
+                const found = w.queue.find((item) => item.id === qId);
+                if (!found) return;
+                change({ queue: w.queue.filter((item) => item.id !== qId) });
+                steerWith(found.text);
+              }}
+              onRespondApproval={respondApproval}
+            />
+          )}
         </div>
 
         <aside
-          aria-label="工作台"
+          aria-label={isAssistantDrawerOpen ? "任务抽屉" : "工作台"}
           aria-hidden={!opened}
           inert={!opened}
           className={maximized ? "isMaximized" : undefined}
           style={{ width: opened ? panel : 0 }}
         >
-          {opened && !overlay && !maximized && (
+          {opened && !overlay && !maximized && !isAssistantDrawerOpen && (
             <ResizeSash
               label="工作台宽度"
               side="left"
@@ -2426,17 +2541,19 @@ export function Desktop({
             />
           )}
           {live
-            ? liveWb?.available &&
-              liveWb.render({
-                panelWidth: panel,
-                overlay,
-                theme: resolvedTheme,
-                onNotify: notify,
-                onQuoteToDraft: (refStr, snippet) => {
-                  connected?.quoteReference?.(refStr, snippet);
-                  requestAnimationFrame(focusComposer);
-                },
-              })
+            ? isAssistantDrawerOpen
+              ? connected?.assistantDrawer
+              : liveWb?.available &&
+                liveWb.render({
+                  panelWidth: panel,
+                  overlay,
+                  theme: resolvedTheme,
+                  onNotify: notify,
+                  onQuoteToDraft: (refStr, snippet) => {
+                    connected?.quoteReference?.(refStr, snippet);
+                    requestAnimationFrame(focusComposer);
+                  },
+                })
             : current && (
                 <WorkbenchPanel
                   key={active}
@@ -2527,6 +2644,7 @@ export function Desktop({
               searchItems={connected?.searchItems}
               activeScope={connected?.activeScope}
               busy={connected?.busy}
+              hasAssistant={Boolean(connected?.assistantSidebar?.paired)}
               onClose={close}
             />
           )}
@@ -2706,6 +2824,7 @@ export function Desktop({
               {...{ prefs, patch, available, offline }}
               connectedPermissions={connected?.permissions}
               connectedHarnesses={connected?.harnesses}
+              connectedAssistant={connected?.renderAssistantSettings?.((tab) => settings(tab))}
               connectedGeneral={connected?.generalSettings}
               connectedProjects={connected?.projectsSettings}
               connectedService={connected?.serviceSettings}
@@ -2714,7 +2833,7 @@ export function Desktop({
                 onChangeSendShortcut: (sendShortcut) => patch({ sendShortcut }),
               })}
               connectedAbout={connected?.aboutSettings}
-              start={connected ? "常规" : section}
+              start={connected ? section || "常规" : section}
               narrow={width < 700}
               recover={(reason) => {
                 if (reason === "权限不足" ? fault === reason : offline) recover();

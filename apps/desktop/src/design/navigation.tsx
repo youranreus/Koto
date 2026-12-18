@@ -85,7 +85,23 @@ export function Navigation({
   pendingStatusIds,
   connected,
 }: {
-  connected?: { label: string; busy: boolean; requestPending: boolean; canAdd: boolean };
+  connected?: {
+    label: string;
+    busy: boolean;
+    requestPending: boolean;
+    canAdd: boolean;
+    onSelectAssistant?: (() => void) | undefined;
+    assistantSidebar?:
+      | {
+          readonly paired: boolean;
+          readonly online: boolean;
+          readonly pendingProposals: number;
+          readonly globalLocked: boolean;
+          readonly running: boolean;
+          readonly attention: boolean;
+        }
+      | undefined;
+  };
   sessions: Session[];
   active: string;
   name: string;
@@ -632,20 +648,41 @@ export function Navigation({
       </div>
       <button
         type="button"
-        disabled={!!connected}
         className="mind"
-        aria-current={active === "mind"}
-        onClick={() => select("mind")}
+        data-sidebar-mind="true"
+        aria-current={active === "mind" || active === "kanban" ? "page" : undefined}
+        onClick={() => {
+          if (connected?.onSelectAssistant) connected.onSelectAssistant();
+          else select("mind");
+        }}
       >
         <span className="avatar">
           <img src={logo} alt="" />
-          <span
-            className={offline ? "offline" : "online"}
-            role="img"
-            aria-label={offline ? "离线" : "在线"}
-          />
+          {(() => {
+            const mindOnline = connected ? Boolean(connected.assistantSidebar?.online) : !offline;
+            return (
+              <span
+                className={mindOnline ? "online" : "offline"}
+                role="img"
+                aria-label={mindOnline ? "在线" : "离线"}
+              />
+            );
+          })()}
         </span>
-        <strong>{name}</strong>
+        <strong className="mindName">{name}</strong>
+        {connected?.assistantSidebar?.globalLocked && (
+          <span className="mindStatusBadge danger" title="已全局紧急停止">
+            <Icon name="lock" size="xs" />
+          </span>
+        )}
+        {connected?.assistantSidebar && connected.assistantSidebar.pendingProposals > 0 && (
+          <span
+            className="mindStatusBadge attention"
+            title={`${connected.assistantSidebar.pendingProposals} 条待审批派发`}
+          >
+            {connected.assistantSidebar.pendingProposals}
+          </span>
+        )}
       </button>
 
       <LayoutGroup id="session-sidebar">
@@ -771,7 +808,11 @@ export function Navigation({
 
       <footer>
         <div className="row">
-          <button disabled={!!connected} type="button" onClick={() => settings("设备")}>
+          <button
+            type="button"
+            data-sidebar-devices="true"
+            onClick={() => settings(connected ? "服务连接" : "设备")}
+          >
             <Icon name={offline ? "wifi-off" : "laptop"} />
             <span>{offline ? "设备未连接" : (connected?.label ?? "2 台设备已连接")}</span>
           </button>
