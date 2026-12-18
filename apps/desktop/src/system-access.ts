@@ -51,6 +51,7 @@ export function parseSystemIntent(value: unknown): SystemIntent {
         return v;
       break;
     case "browsers":
+    case "metrics":
       if (size === 1) return v;
       break;
     case "browser":
@@ -87,6 +88,17 @@ export function parseSystemIntent(value: unknown): SystemIntent {
         validText(v.path) &&
         !v.path.includes("\\") &&
         (v.path === "." || v.path.split("/").every((p) => !!p && p !== ".." && p !== ".")) &&
+        ["system", "finder", "vscode", "cursor", "zed", "xcode"].includes(v.editor)
+      )
+        return v;
+      break;
+    case "directory":
+      if (
+        size === 5 &&
+        validText(v.scope) &&
+        /^[a-f0-9]{64}$/.test(v.scope) &&
+        validText(v.targetKey) &&
+        validText(v.sessionId) &&
         ["system", "finder", "vscode", "cursor", "zed", "xcode"].includes(v.editor)
       )
         return v;

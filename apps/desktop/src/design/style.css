@@ -4471,3 +4471,304 @@ body {
   inset: calc(100% + 8px) 0 auto;
   max-height: min(320px, max(80px, calc(50vh - 120px)));
 }
+
+/* Floating Session Info Popover (T3 Code & KotoMac aligned) */
+[data-koto-layer].sessionInfoPopover {
+  width: 288px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: var(--koto-radius-xxl);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessionInfoGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessionInfoDivider {
+  border: 0;
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--koto-border-quaternary);
+}
+
+.sessionInfoMachineRow,
+.sessionInfoStaticRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--koto-radius-menu-row);
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+}
+
+.sessionInfoRowIcon {
+  flex: none;
+  width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-icon-secondary);
+}
+
+.sessionInfoMachineName,
+.sessionInfoRowTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 450;
+}
+
+.sessionInfoRowMono {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-primary);
+}
+
+.sessionInfoRowMeta {
+  flex: none;
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--koto-text-tertiary);
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessionInfoRowChevron {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--koto-icon-tertiary);
+}
+
+.sessionInfoBadge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xxs);
+  line-height: var(--koto-line-height-xxs);
+}
+
+.sessionInfoBadge.isWarn {
+  background: var(--koto-status-attention-tint);
+  color: var(--koto-status-attention-text);
+}
+
+.sessionInfoInlineIconBtn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--koto-icon-secondary);
+}
+
+.sessionInfoInlineIconBtn:hover:not(:disabled) {
+  color: var(--koto-icon-primary);
+}
+
+.sessionInfoEditorWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sessionInfoEditorSplit {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sessionInfoActionRow {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  color: var(--koto-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sessionInfoActionRow:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+}
+
+.sessionInfoEditorChevron {
+  flex: none;
+  width: 28px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  color: var(--koto-icon-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sessionInfoEditorChevron:hover:not(:disabled),
+.sessionInfoEditorChevron[aria-expanded="true"] {
+  background: var(--koto-fill-hover);
+  color: var(--koto-icon-primary);
+}
+
+.sessionInfoEditorMenu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  margin: 0 4px 2px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-bg-pane);
+  border: 1px solid var(--koto-border-tertiary);
+}
+
+.sessionInfoEditorOption {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--koto-radius-base);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--koto-font-size-xs);
+  cursor: pointer;
+}
+
+.sessionInfoEditorOption:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.sessionInfoEditorOption.isSelected {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+
+.sessionInfoExtra {
+  padding: 2px 6px;
+}
+
+.sessionInfoQuickActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 0;
+}
+
+.sessionInfoQuickBtn {
+  flex: 1 1 auto;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--koto-radius-base);
+  background: transparent;
+  color: var(--koto-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: var(--koto-font-size-xs);
+  cursor: pointer;
+}
+
+.sessionInfoQuickBtn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-text-primary);
+}
+
+.sessionInfoQuickBtn.isDanger:hover {
+  background: var(--koto-status-danger-tint);
+  color: var(--koto-status-danger-text);
+}
+
+.sessionInfoMetricsGroup {
+  padding: 4px 8px 6px;
+  gap: 6px;
+}
+
+.sessionInfoMetricsHint {
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-tertiary);
+  padding: 2px 0;
+}
+
+.sessionInfoMetricRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 20px;
+}
+
+.sessionInfoMetricLabel {
+  flex: none;
+  width: 30px;
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+
+.sessionInfoMetricTrack {
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 4px;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-fill-secondary-hover);
+  overflow: hidden;
+  display: flex;
+}
+
+.sessionInfoMetricFill {
+  height: 100%;
+  border-radius: var(--koto-radius-full);
+  background: var(--koto-text-secondary);
+  transition: width var(--koto-motion-fast) ease-out;
+}
+
+.sessionInfoMetricFill.is-warn {
+  background: var(--koto-status-attention);
+}
+
+.sessionInfoMetricFill.is-danger {
+  background: var(--koto-status-danger);
+}
+
+.sessionInfoMetricValue {
+  flex: none;
+  min-width: 104px;
+  text-align: right;
+  font-family: var(--koto-font-mono);
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--koto-text-secondary);
+  white-space: nowrap;
+}

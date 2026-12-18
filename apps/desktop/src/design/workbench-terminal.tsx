@@ -28,7 +28,6 @@ export function WorkbenchTerminal({
   const [command, setCommand] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState(tab.title);
-  const [hint, setHint] = useState("");
   const outputRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -48,12 +47,6 @@ export function WorkbenchTerminal({
     const el = outputRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [tab.lines.length]);
-
-  useEffect(() => {
-    if (!hint) return;
-    const t = setTimeout(() => setHint(""), 2400);
-    return () => clearTimeout(t);
-  }, [hint]);
 
   if (offline) {
     return (
@@ -101,14 +94,7 @@ export function WorkbenchTerminal({
     setRenaming(false);
   }
 
-  function requestFixSelectedOutput() {
-    const sel = window.getSelection()?.toString().trim() || tab.selectedOutput.trim();
-    if (!sel) {
-      setHint("请先点击或拖选需要修复的终端输出");
-      return;
-    }
-    onQuoteOutputToDraft(`请帮我排查以下终端输出（${tab.title}）：\n\`\`\`\n${sel}\n\`\`\``);
-  }
+  void onQuoteOutputToDraft;
 
   return (
     <div
@@ -118,19 +104,8 @@ export function WorkbenchTerminal({
     >
       {/* 44px Right-Side Terminal Toolbar (NO bottom drawer / NO move-to-bottom controls) */}
       <div className="wbToolbar wbTerminalToolbar" role="toolbar" aria-label="终端工具栏">
-        <div className="wbToolbarGroup">
-          <span className="wbTerminalStatusPill" data-status={tab.status}>
-            <span className="wbTerminalDot" aria-hidden="true" />
-            <span>
-              {tab.status === "connected"
-                ? "运行中"
-                : tab.status === "disconnected"
-                  ? "已断开"
-                  : "已退出"}
-            </span>
-          </span>
-
-          {renaming ? (
+        {renaming && (
+          <div className="wbToolbarGroup">
             <form
               className="wbTerminalRenameForm"
               onSubmit={(e) => {
@@ -153,24 +128,12 @@ export function WorkbenchTerminal({
                 }}
               />
             </form>
-          ) : (
-            <span className="wbTerminalTitleLabel">{tab.title}</span>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="wbToolbarSpacer" />
 
         <div className="wbToolbarGroup">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="请求修复选中输出"
-            title="请求修复选中输出"
-            onClick={requestFixSelectedOutput}
-          >
-            <Icon name="wrench" size="xs" />
-            <span>修复输出</span>
-          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -224,13 +187,6 @@ export function WorkbenchTerminal({
           )}
         </div>
       </div>
-
-      {hint && (
-        <div className="wbTerminalHint" role="status">
-          <Icon name="info" size="xs" />
-          <span>{hint}</span>
-        </div>
-      )}
 
       {tab.status !== "connected" && (
         <div className="wbTerminalAlert" role="alert">

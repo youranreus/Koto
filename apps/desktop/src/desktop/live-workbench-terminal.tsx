@@ -24,19 +24,6 @@ function mapStatus(status: TerminalItem["status"]): "connected" | "disconnected"
   return "disconnected";
 }
 
-function statusLabel(status: TerminalItem["status"]): string {
-  switch (status) {
-    case "live":
-      return "运行中";
-    case "connecting":
-      return "连接中";
-    case "expired":
-      return "已退出";
-    default:
-      return "已断开";
-  }
-}
-
 export function LiveWorkbenchTerminal({
   bridge,
   view,
@@ -130,13 +117,8 @@ export function LiveWorkbenchTerminal({
     >
       {/* 44px Grok Build / #134 Clean Right-Side Terminal Toolbar */}
       <div className="wbToolbar wbTerminalToolbar" role="toolbar" aria-label="终端工具栏">
-        <div className="wbToolbarGroup">
-          <span className="wbTerminalStatusPill" data-status={uiStatus} title={directory}>
-            <span className="wbTerminalDot" aria-hidden="true" />
-            <span>{statusLabel(item.status)}</span>
-          </span>
-
-          {renaming ? (
+        {renaming && (
+          <div className="wbToolbarGroup">
             <form
               className="wbTerminalRenameForm"
               onSubmit={(e) => {
@@ -160,27 +142,12 @@ export function LiveWorkbenchTerminal({
                 }}
               />
             </form>
-          ) : (
-            <span className="wbTerminalTitleLabel" title={directory}>
-              {title}
-            </span>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="wbToolbarSpacer" />
 
         <div className="wbToolbarGroup">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="请求修复选中输出"
-            title="请求修复选中输出"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => runtime.fixSelectedOutput(item.id)}
-          >
-            <Icon name="wrench" size="xs" />
-            <span>修复输出</span>
-          </Button>
           <Button
             variant="ghost"
             size="sm"

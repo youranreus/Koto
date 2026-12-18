@@ -3,7 +3,7 @@ import { BlockList } from "node:net";
 import { resolve as absolute, isAbsolute, join, relative } from "node:path";
 import { PrivateJsonFile } from "@koto/client-core";
 import { terminalCommands, validBrowser } from "./system-access.ts";
-import type { SystemIntent, SystemResult } from "./system-types.ts";
+import type { MachineMetricsSample, SystemIntent, SystemResult } from "./system-types.ts";
 
 type Target = {
   targetKey?: string | undefined;
@@ -18,10 +18,12 @@ type Target = {
   rows: readonly { text: string }[];
 };
 export type FileIntent = Extract<SystemIntent, { kind: "file" }>;
+export type DirectoryIntent = Extract<SystemIntent, { kind: "directory" }>;
 interface SystemIO {
   authorizeFile(intent: FileIntent): Promise<void>;
   target(): Target | undefined;
   browsers(): string[];
+  metrics?(): MachineMetricsSample;
   reveal(path: string): void;
   confirm(command: string, copy: boolean): boolean;
   automate(command: string): Promise<void>;
@@ -177,6 +179,50 @@ export class ExternalTools {
     }[intent.editor];
     return this.open(path, bundle, permitted);
   }
+  private async directory(intent: DirectoryIntent) {
+    const cwd = this.io.target()?.session?.cwd;
+    if (!cwd || !isAbsolute(cwd)) throw Error();
+    const resolve = () => {
+      const current = this.io.target();
+      if (
+        current?.remote !== false ||
+        !current.connected ||
+        current.targetKey !== intent.targetKey ||
+        current.sessionId !== intent.sessionId ||
+        !intent.scope ||
+        current.workbench?.scope !== intent.scope ||
+        !current.machineId ||
+        !current.projectId ||
+        current.detail !== "ready" ||
+        current.session?.cwd !== cwd
+      )
+        throw Error();
+      const root = realpathSync(cwd);
+      const expected =
+        process.platform === "darwin"
+          ? absolute(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
+          : absolute(cwd);
+      if (root !== expected) throw Error();
+      return root;
+    };
+    const root = resolve();
+    const entry = statSync(root);
+    if (!entry.isDirectory()) throw Error();
+    const valid = () => {
+      if (resolve() !== root) return false;
+      const current = statSync(root);
+      return current.dev === entry.dev && current.ino === entry.ino;
+    };
+    const bundle = {
+      system: "",
+      finder: "com.apple.finder",
+      cursor: "com.todesktop.230313mzl4w4u92",
+      vscode: "com.microsoft.VSCode",
+      zed: "dev.zed.Zed",
+      xcode: "com.apple.dt.Xcode",
+    }[intent.editor];
+    return this.open(root, bundle, valid);
+  }
   async run(intent: SystemIntent): Promise<SystemResult> {
     try {
       if (intent.kind === "privacy") {
@@ -201,6 +247,11 @@ export class ExternalTools {
         return {};
       }
       if (intent.kind === "file") return await this.file(intent);
+      if (intent.kind === "directory") return await this.directory(intent);
+      if (intent.kind === "metrics") {
+        const metrics = this.io.metrics?.();
+        return metrics ? { metrics } : {};
+      }
       if (intent.kind === "browsers") return this.browsers();
       if (intent.kind === "browser") {
         if (intent.browserId && !this.browsers().browsers.includes(intent.browserId)) throw Error();

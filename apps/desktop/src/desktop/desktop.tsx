@@ -34,6 +34,7 @@ import {
 import { HarnessSettingsPanel, type HarnessToastMessage } from "../design/harness-settings.tsx";
 import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
+import type { SessionInfoBridge } from "../design/session-info-popover.tsx";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
 import { type FileLocation, fileLocation } from "../file-access.ts";
@@ -643,6 +644,7 @@ export interface ConnectedDesktop {
   projectsSettings?: ReactNode;
   aboutSettings?: ReactNode;
   handoffBanner?: ReactNode;
+  sessionInfo?: SessionInfoBridge | undefined;
   sessionInfoExtra?: ReactNode;
   historyNotice?: ReactNode;
   composer: NonNullable<ComposerPanelProps["connected"]>;
@@ -2637,6 +2639,52 @@ function ConnectedWindow({
           disabled,
           notice,
           handoffBanner,
+          sessionInfo: {
+            remote: Boolean(view.remote),
+            connected: view.connected,
+            editor: view.editor ?? "system",
+            changedFilesCount: view.changedFilesCount,
+            openDirectory: async (targetEditor) => {
+              if (!bridge.system || !workbenchTarget) {
+                return "当前会话尚未就绪，暂无法打开目录。";
+              }
+              try {
+                const res = await bridge.system({
+                  kind: "directory",
+                  ...workbenchTarget,
+                  editor: targetEditor,
+                });
+                return res.message;
+              } catch {
+                return "无法打开项目目录，请确认窗口处于活动状态后重试。";
+              }
+            },
+            selectEditor:
+              bridge.settings && view.targetKey
+                ? async (nextEditor) => {
+                    if (!bridge.settings || !view.targetKey) return;
+                    await bridge.settings({
+                      kind: "editor",
+                      targetKey: view.targetKey,
+                      editor: nextEditor,
+                    });
+                  }
+                : undefined,
+            editorActionGesture: view.targetKey
+              ? (nextEditor) =>
+                  settingsGesture({
+                    kind: "editor",
+                    targetKey: view.targetKey ?? "",
+                    editor: nextEditor,
+                  })
+              : undefined,
+            readMetrics: bridge.system
+              ? async () => {
+                  const res = await bridge.system?.({ kind: "metrics" });
+                  return res?.metrics;
+                }
+              : undefined,
+          },
           sessionInfoExtra,
           historyNotice,
           requests,

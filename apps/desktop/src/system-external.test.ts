@@ -276,3 +276,38 @@ test("a terminal can open loopback only on the verified local workspace", async 
   await tools.terminalWeb(href, () => true);
   expect(io.open).toHaveBeenCalledWith(href);
 });
+
+test("directory open targets verified local workspace root and metrics reports sample", async ({
+  onTestFinished,
+}) => {
+  const { root, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  const sample = {
+    cpuUsagePercent: 12.5,
+    cpuCoreCount: 8,
+    memoryUsedBytes: 8 * 1024 ** 3,
+    memoryTotalBytes: 16 * 1024 ** 3,
+    memoryUsagePercent: 50,
+    diskUsedBytes: 100 * 1024 ** 3,
+    diskTotalBytes: 500 * 1024 ** 3,
+    diskUsagePercent: 20,
+    diskMountPath: "/",
+  };
+  const toolsWithMetrics = new ExternalTools(root, { ...io, metrics: () => sample });
+  expect(await toolsWithMetrics.run({ kind: "metrics" })).toEqual({ metrics: sample });
+
+  const dirIntent = {
+    kind: "directory" as const,
+    targetKey: "k",
+    sessionId: "s",
+    scope: view.workbench.scope,
+    editor: "cursor" as const,
+  };
+  expect(parseSystemIntent(dirIntent)).toEqual(dirIntent);
+  await toolsWithMetrics.run(dirIntent);
+  expect(io.open).toHaveBeenLastCalledWith(root, "com.todesktop.230313mzl4w4u92");
+
+  // Remote session must never open a local directory
+  view.remote = true;
+  expect((await toolsWithMetrics.run(dirIntent)).message).toBeTruthy();
+});

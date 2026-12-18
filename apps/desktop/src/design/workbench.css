@@ -138,8 +138,8 @@ aside > .wbShell {
   height: var(--koto-workbench-tab-height, 26px);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px;
+  gap: 5px;
+  padding: 0 4px 0 8px;
   border-radius: var(--koto-radius-md, 6px);
   font-size: var(--koto-font-size-sm, 13px);
   line-height: 1;
@@ -201,12 +201,6 @@ aside > .wbShell {
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
-  padding-right: 4px;
-}
-
-.wbTab:hover .wbTabLabelWrap,
-.wbTab:focus-within .wbTabLabelWrap {
-  padding-right: 18px;
 }
 
 .wbTabLabelPrimary {
@@ -238,12 +232,9 @@ aside > .wbShell {
 }
 
 .wbTabCloseBtn {
-  position: absolute;
-  right: 3px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 20px;
-  height: 20px;
+  flex: none;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border-radius: var(--koto-radius-sm);
   display: inline-flex;
@@ -537,6 +528,7 @@ aside > .wbShell {
   min-width: 216px;
 }
 
+div.wbMenuSwitchRow[role="menuitem"],
 .wbMenuSwitchRow {
   display: flex;
   align-items: center;
@@ -545,15 +537,21 @@ aside > .wbShell {
 }
 
 button.wbMenuSwitch[role="switch"] {
+  --koto-switch-travel: 12px;
   width: 28px;
   height: 16px;
   padding: 2px;
+  margin-left: auto;
   flex: none;
 }
 
 button.wbMenuSwitch[role="switch"] > span {
   width: 12px;
   height: 12px;
+}
+
+button.wbMenuSwitch[role="switch"][data-state="checked"] > span {
+  transform: translateX(12px);
 }
 
 /* --- Grok Build File Initial State & Initial Search Launcher --- */
@@ -572,7 +570,7 @@ button.wbMenuSwitch[role="switch"] > span {
   align-items: center;
   gap: 8px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 5px 0 12px;
   border-radius: var(--koto-radius-menu-row);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-pane);
@@ -586,9 +584,9 @@ button.wbMenuSwitch[role="switch"] > span {
 }
 
 .wbLauncherSearchInput {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
-  width: 100%;
+  width: 0;
   border: 0;
   background: transparent;
   color: var(--koto-text-primary);
@@ -698,26 +696,42 @@ button.wbMenuSwitch[role="switch"] > span {
 }
 
 .wbModePill {
+  flex: none;
   border: 0;
   margin: 0;
   display: inline-flex;
   align-items: center;
+  gap: 2px;
   padding: 2px;
   border-radius: var(--koto-radius-base);
   background: var(--koto-fill-secondary);
 }
 
 .wbModePill button {
-  height: 22px;
-  padding: 0 8px;
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
   border-radius: var(--koto-radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   font-size: var(--koto-font-size-xs);
+  line-height: 1;
   color: var(--koto-text-secondary);
+  background: transparent;
+}
+
+.wbModePill button:hover {
+  color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
 }
 
 .wbModePill button.isSelected {
   background: var(--koto-bg-elevated);
   color: var(--koto-text-primary);
+  font-weight: 500;
   box-shadow: 0 1px 2px var(--koto-elevation-inline-key);
 }
 

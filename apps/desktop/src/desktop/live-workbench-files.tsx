@@ -54,6 +54,17 @@ type DirEntry = Extract<FileResult, { kind: "list" }>["entries"][number];
 
 const READ_FAILURE = "无法读取，请检查设备连接和工作目录。";
 
+const HIDDEN_TREE_NAMES = new Set([
+  ".git",
+  ".svn",
+  ".hg",
+  ".jj",
+  "CVS",
+  ".DS_Store",
+  "Thumbs.db",
+  "desktop.ini",
+]);
+
 function HighlightedName({ name, query }: { name: string; query: string }) {
   const q = query.trim();
   if (!q) return <>{name}</>;
@@ -122,7 +133,10 @@ function LiveDirectoryBranch({
       </div>
     );
   }
-  if (!result.entries.length) {
+  const visibleEntries = result.entries.filter(
+    (entry: DirEntry) => !HIDDEN_TREE_NAMES.has(entry.name) && !entry.name.startsWith("._"),
+  );
+  if (!visibleEntries.length) {
     return (
       <div className="wbTreeRootCaption" style={{ paddingLeft: 10 + depth * 14 }}>
         空目录
@@ -132,7 +146,7 @@ function LiveDirectoryBranch({
 
   return (
     <>
-      {result.entries.map((entry: DirEntry) => {
+      {visibleEntries.map((entry: DirEntry) => {
         const childPath = path === "." ? entry.name : `${path}/${entry.name}`;
         const isExpanded = entry.directory && expandedDirs.includes(childPath);
         const isActive = !entry.directory && selectedPath === childPath;
@@ -1037,6 +1051,14 @@ export function LiveWorkbenchFiles({
               onQuote={(first, last, text) => {
                 const range = first === last ? `${first}` : `${first}-${last}`;
                 onQuoteToDraft(`${currentPath}:${range}`, text);
+              }}
+              markdownCallbacks={{
+                sessionKind: "coding",
+                collapseLongCode: false,
+                onOpenFile: (payload) =>
+                  onOpenFile({ path: payload.path, line: payload.line ?? 1 }, { pin: false }),
+                onOpenHtml: (payload) => onOpenHtmlPreview(payload),
+                onQuoteReference: (refStr, snippet) => onQuoteToDraft(refStr, snippet),
               }}
             />
           ) : null}

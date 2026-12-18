@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { Button, Icon, Input } from "@koto/design";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { BinaryReader } from "./binary-reader.tsx";
+import type { RichContentCallbacks } from "./design/rich-content.tsx";
 import styles from "./file-reader.module.css";
 import { MarkdownWindow, markdownPosition } from "./markdown-window.tsx";
 import { createSourceView } from "./source-view.ts";
@@ -56,6 +57,7 @@ export type FileReaderProps = {
   lineByteOffset?: number | undefined;
   onLine: (line: number) => void;
   onQuote: (first: number, last: number, text: string) => void;
+  markdownCallbacks?: RichContentCallbacks | undefined;
 };
 
 // Search returns UTF-8 byte positions. CodeMirror counts UTF-16 units.
@@ -98,6 +100,7 @@ function Source({
   onPreview,
   onLine,
   onQuote,
+  markdownCallbacks,
 }: Omit<FileReaderProps, "document"> & { text: string; path: string }) {
   const paneRef = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -355,8 +358,8 @@ function Source({
           </div>
         )}
         {preview && (
-          <article
-            className={styles.preview}
+          <div
+            className={`${styles.preview} koto-scroll-area`}
             data-file-preview=""
             onScroll={(e) => {
               const pos = markdownPosition(e.currentTarget);
@@ -366,9 +369,14 @@ function Source({
             {vector ? (
               <StaticVector text={text} />
             ) : (
-              <MarkdownWindow text={text} top={previewTop ?? 0} offset={previewOffset} />
+              <MarkdownWindow
+                text={text}
+                top={previewTop ?? 0}
+                offset={previewOffset}
+                callbacks={markdownCallbacks}
+              />
             )}
-          </article>
+          </div>
         )}
       </div>
     </div>

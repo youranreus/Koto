@@ -661,6 +661,9 @@ function registerIpc() {
         menu.sync();
         return {};
       }
+      if (intent.kind === "metrics") {
+        return tools.run(intent);
+      }
       if (!canAcceptAction()) throw new StatusDenied("拒绝访问");
       return tools.run(intent);
     }),

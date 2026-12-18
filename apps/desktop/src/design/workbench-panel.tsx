@@ -40,7 +40,7 @@ export interface WorkbenchPanelProps {
 
 function TabLeadingIcon({ tab }: { tab: WorkbenchTab }) {
   if (tab.kind === "file") {
-    return tab.path ? <FileIcon path={tab.path} /> : <Icon name="file" size="sm" />;
+    return tab.path ? <FileIcon path={tab.path} /> : <Icon name="file-text" size="sm" />;
   }
   if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
   if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
@@ -347,7 +347,7 @@ export function WorkbenchPanel({
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="start">
               <DropdownMenu.Item onSelect={() => onChangeState((prev) => openBlankFileTab(prev))}>
-                <Icon name="file" size="sm" />
+                <Icon name="file-text" size="sm" />
                 <span>文件</span>
                 <span className="wbMenuShortcut">⇧⌘E</span>
               </DropdownMenu.Item>
@@ -413,7 +413,7 @@ export function WorkbenchPanel({
                 onClick={() => onChangeState((prev) => openBlankFileTab(prev))}
               >
                 <span className="wbEmptyCardIcon">
-                  <Icon name="file" size="base" />
+                  <Icon name="file-text" size="base" />
                 </span>
                 <span className="wbEmptyCardLabel">文件</span>
               </button>

@@ -43,6 +43,7 @@ import {
   shouldUseSmoothFollow,
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
+import { SessionInfoPopover } from "./session-info-popover.tsx";
 import { initial, motions, Settings, scrollbars, type ThemeChoice, themes } from "./settings.tsx";
 import { Choice, Modal } from "./shared.tsx";
 import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
@@ -531,12 +532,12 @@ export function Desktop({
     | "搜索会话"
     | "会话导航"
     | "添加项目文件夹"
-    | "会话信息"
     | "重命名会话"
     | "删除会话"
     | "设置"
     | "演示控制"
   >("");
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   const [section, category] = useState("");
   const [width, measure] = useState(window.innerWidth);
   const [left, setLeft] = useState(268);
@@ -1795,7 +1796,7 @@ export function Desktop({
       if (event.kind !== "command" || modal || connected.busy) return;
       if (event.command === "newSession") create();
       if (event.command === "settings") settings();
-      if (event.command === "info") show("会话信息");
+      if (event.command === "info") setSessionInfoOpen((v) => !v);
       if (event.command === "search") {
         connected.onOpenSearch?.();
         show("搜索会话");
@@ -1819,6 +1820,11 @@ export function Desktop({
     const timer = setTimeout(() => setLinkToast(""), 2600);
     return () => clearTimeout(timer);
   }, [linkToast]);
+
+  useEffect(() => {
+    void current?.id;
+    setSessionInfoOpen(false);
+  }, [current?.id]);
 
   useEffect(() => {
     connected?.onModalChange?.(Boolean(modal || zoomPayload || assistantHtml));
@@ -1986,14 +1992,27 @@ export function Desktop({
             )}
             {current && !starting && (
               <div className="actions">
-                <Button
-                  variant="ghost"
-                  shape="circle"
-                  aria-label="会话信息"
-                  onClick={() => show("会话信息")}
-                >
-                  <Icon name="info" />
-                </Button>
+                <SessionInfoPopover
+                  open={sessionInfoOpen}
+                  onOpenChange={setSessionInfoOpen}
+                  session={current}
+                  live={live}
+                  info={connected?.sessionInfo}
+                  extra={connected?.sessionInfoExtra}
+                  onOpenDiff={() => {
+                    if (live) {
+                      liveWb?.openDiff();
+                    } else {
+                      updateWorkbench((prev) => openDiffTab(prev));
+                    }
+                  }}
+                  onOpenHandoff={
+                    connected?.openHandoff ? () => connected.openHandoff?.(current.id) : undefined
+                  }
+                  onRename={() => openRenameModal(current)}
+                  onDelete={() => openDeleteModal(current)}
+                  onNotify={(msg) => setLinkToast(msg)}
+                />
                 <Button
                   variant="ghost"
                   shape="circle"
@@ -2482,46 +2501,6 @@ export function Desktop({
                 </Button>
               </div>
             </div>
-          )}
-          {modal === "会话信息" && current && (
-            <>
-              <h3>{current.title}</h3>
-              <dl className="details">
-                {[
-                  ["项目", current.project.name],
-                  ["设备", current.project.device],
-                  ["编码智能体", current.tool],
-                  ["分支", current.branch],
-                  ["工作目录", current.directory],
-                  ...(connected?.sessionId ? [["会话标识", connected.sessionId]] : []),
-                ].map(([key, value]) => (
-                  <div key={key}>
-                    <dt>{key}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-              {connected?.sessionInfoExtra}
-              <div className="dialogActions">
-                {connected?.openHandoff && (
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      close();
-                      connected.openHandoff?.(current.id);
-                    }}
-                  >
-                    交接会话…
-                  </Button>
-                )}
-                <Button type="button" onClick={() => openRenameModal(current)}>
-                  重命名
-                </Button>
-                <Button type="button" variant="danger" onClick={() => openDeleteModal(current)}>
-                  删除会话…
-                </Button>
-              </div>
-            </>
           )}
           {modal === "演示控制" && (
             <>

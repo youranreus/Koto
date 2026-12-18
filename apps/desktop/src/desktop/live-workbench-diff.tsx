@@ -1155,22 +1155,22 @@ export function LiveWorkbenchDiff({
                   onChange={(e) => setCommitMessage(e.target.value)}
                 />
                 <label className="wbCommitSwitchRow" htmlFor="wb-git-stage-all">
+                  <span>暂存全部变更（含未跟踪的文件）</span>
                   <Switch
                     id="wb-git-stage-all"
                     aria-label="暂存全部变更"
                     checked={commitStageAll}
                     onCheckedChange={setCommitStageAll}
                   />
-                  <span>暂存全部变更（含未跟踪的文件）</span>
                 </label>
                 <label className="wbCommitSwitchRow" htmlFor="wb-git-push">
+                  <span>提交后推送到远程仓库</span>
                   <Switch
                     id="wb-git-push"
                     aria-label="提交后推送"
                     checked={commitPush}
                     onCheckedChange={setCommitPush}
                   />
-                  <span>提交后推送到远程仓库</span>
                 </label>
                 <div className="wbCommitCountHint">
                   {commitStageAll ? summary.files.length : summary.stagedCount} 个文件将提交到{" "}

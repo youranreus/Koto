@@ -59,7 +59,7 @@ export interface LiveWorkbenchPanelProps {
 
 function LiveTabIcon({ tab }: { tab: ResolvedLiveTab }) {
   if (tab.kind === "file" && tab.path) return <FileIcon path={tab.path} />;
-  if (tab.kind === "files" || tab.kind === "file") return <Icon name="file" size="sm" />;
+  if (tab.kind === "files" || tab.kind === "file") return <Icon name="file-text" size="sm" />;
   if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
   if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
   return <Icon name="layout-template" size="sm" />;
@@ -400,7 +400,7 @@ export function LiveWorkbenchPanel({
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="start">
               <DropdownMenu.Item onSelect={onOpenBlankFiles}>
-                <Icon name="file" size="sm" />
+                <Icon name="file-text" size="sm" />
                 <span>文件</span>
                 <span className="wbMenuShortcut">⇧⌘E</span>
               </DropdownMenu.Item>
@@ -464,7 +464,7 @@ export function LiveWorkbenchPanel({
             <section className="wbEmptyGrid" aria-label="可用工作台工具">
               <button type="button" className="wbEmptyCard" onClick={onOpenBlankFiles}>
                 <span className="wbEmptyCardIcon">
-                  <Icon name="file" size="base" />
+                  <Icon name="file-text" size="base" />
                 </span>
                 <span className="wbEmptyCardLabel">文件</span>
               </button>

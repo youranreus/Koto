@@ -339,7 +339,7 @@ contextBridge.exposeInMainWorld("koto", {
   system: async (...args: unknown[]) => {
     if (args.length !== 1) throw Error("拒绝访问");
     const intent = parseSystemIntent(args[0]);
-    if (intent.kind !== "menu" && intent.kind !== "browsers") {
+    if (intent.kind !== "menu" && intent.kind !== "browsers" && intent.kind !== "metrics") {
       const click = activation?.event;
       activation = undefined;
       if (!click || click.eventPhase === Event.NONE) throw Error("拒绝访问");

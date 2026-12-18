@@ -26,6 +26,21 @@ const execFileAsync = promisify(execFile);
 
 export const DEFAULT_PROJECT_READ_GIT_TIMEOUT_MS = 15_000;
 
+/**
+ * Standard VCS and OS metadata entries hidden by default in file trees
+ * (aligned with VS Code / Cursor `files.exclude` and Zed `file_scan_exclusions`).
+ */
+export const DEFAULT_HIDDEN_DIRECTORY_ENTRIES: ReadonlySet<string> = new Set([
+  ".git",
+  ".svn",
+  ".hg",
+  ".jj",
+  "CVS",
+  ".DS_Store",
+  "Thumbs.db",
+  "desktop.ini",
+]);
+
 export interface ProjectReadManagerOptions {
   readonly store: MachineStore;
   readonly getEnv: () => NodeJS.ProcessEnv;
@@ -267,7 +282,12 @@ export class ProjectReadManager {
       );
     }
     const entries = withSourceFileErrors(() => readdirSync(directory, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory() || entry.isFile() || entry.isSymbolicLink())
+      .filter(
+        (entry) =>
+          !DEFAULT_HIDDEN_DIRECTORY_ENTRIES.has(entry.name) &&
+          !entry.name.startsWith("._") &&
+          (entry.isDirectory() || entry.isFile() || entry.isSymbolicLink()),
+      )
       .map((entry) => ({ name: entry.name, directory: entry.isDirectory() }))
       .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
     return { projectId: params.projectId, sessionId: params.sessionId, path, machineId, entries };

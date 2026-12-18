@@ -5,6 +5,7 @@ import { clipboard, dialog, shell } from "electron";
 import type { View } from "./access.ts";
 import { installedBrowsers } from "./native.ts";
 import { ExternalTools, type FileIntent } from "./system-external.ts";
+import { readLocalMachineMetrics } from "./system-metrics.ts";
 
 const execute = promisify(execFile);
 const options = { timeout: 15000, env: { PATH: "/usr/bin:/bin" } };
@@ -18,13 +19,16 @@ export function macTools(
     target,
     authorizeFile,
     browsers: installedBrowsers,
+    metrics: () => readLocalMachineMetrics(),
     async open(value, bundle) {
       if (bundle) {
         await execute("/usr/bin/open", ["-b", bundle, "--", value], options);
       } else if (value.startsWith("/")) {
         // Use the default text editor for source, not a file association that could execute it.
-        if (statSync(value).isDirectory()) shell.showItemInFolder(value);
-        else await execute("/usr/bin/open", ["-t", "--", value], options);
+        if (statSync(value).isDirectory()) {
+          const failure = await shell.openPath(value);
+          if (failure) throw Error(failure);
+        } else await execute("/usr/bin/open", ["-t", "--", value], options);
       } else await shell.openExternal(value);
     },
     reveal: (path) => shell.showItemInFolder(path),

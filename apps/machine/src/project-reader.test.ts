@@ -582,4 +582,43 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       store.close();
     }
   });
+
+  it("hides standard VCS and OS metadata entries (.git, .DS_Store, etc.) from listDirectory while keeping normal dotfiles", () => {
+    const root = makeTempDir("koto-hidden-tree-");
+    const repoDir = join(root, "repo");
+    mkdirSync(repoDir, { recursive: true });
+    mkdirSync(join(repoDir, ".git"));
+    mkdirSync(join(repoDir, ".svn"));
+    mkdirSync(join(repoDir, ".hg"));
+    mkdirSync(join(repoDir, ".jj"));
+    mkdirSync(join(repoDir, "CVS"));
+    mkdirSync(join(repoDir, ".github"));
+    mkdirSync(join(repoDir, "src"));
+    writeFileSync(join(repoDir, ".DS_Store"), "", "utf8");
+    writeFileSync(join(repoDir, "Thumbs.db"), "", "utf8");
+    writeFileSync(join(repoDir, "desktop.ini"), "", "utf8");
+    writeFileSync(join(repoDir, "._README.md"), "", "utf8");
+    writeFileSync(join(repoDir, ".gitignore"), "dist/\n", "utf8");
+    writeFileSync(join(repoDir, "README.md"), "# Hello\n", "utf8");
+
+    const store = new MachineStore({ dbPath: join(root, "store.db"), machineId: "m-hidden" });
+    try {
+      const { project } = store.registerProject({ rootPath: repoDir, name: "Repo" });
+      const { sessionId } = createSession(store, project.projectId, repoDir);
+      const reader = new ProjectReadManager({ store, getEnv: () => process.env });
+      const result = reader.listDirectory({
+        projectId: project.projectId,
+        sessionId,
+        path: ".",
+      });
+      expect(result.entries).toEqual([
+        { name: ".github", directory: true },
+        { name: "src", directory: true },
+        { name: ".gitignore", directory: false },
+        { name: "README.md", directory: false },
+      ]);
+    } finally {
+      store.close();
+    }
+  });
 });

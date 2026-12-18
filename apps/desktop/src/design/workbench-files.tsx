@@ -735,7 +735,7 @@ export function WorkbenchFiles({
               ) : (
                 <>
                   <button type="button" className="wbLauncherActionBtn" onClick={onCreateNewFile}>
-                    <Icon name="file" size="sm" />
+                    <Icon name="file-text" size="sm" />
                     <span>新建文件</span>
                   </button>
 

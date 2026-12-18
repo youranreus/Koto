@@ -366,6 +366,10 @@ function start() {
       menu.sync();
       return {};
     }
+    if (intent.kind === "metrics") {
+      if (sandboxCheck) throw new StatusDenied("拒绝访问");
+      return tools.run(intent);
+    }
     if (sandboxCheck || !main?.isFocused() || panels) throw new StatusDenied("拒绝访问");
     return tools.run(intent);
   });
