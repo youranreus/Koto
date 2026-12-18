@@ -25,16 +25,17 @@ async function checkStatusRefresh(content) {
     assert.ok(reading, "Unexpected status request");
     return reading;
   });
-  for (const expectedAutomation of ["未允许", "已允许"]) {
+  for (const expectedAutomation of ["未授权", "已授权"]) {
     const text = await content.executeJavaScript(`(async()=>{
     const dialog = document.querySelector('[role="dialog"]');
     const button = Array.from(dialog?.querySelectorAll("button") ?? []).find(b => b.textContent === "重新检查");
     if (!button) return null;
+    const readStatus = (pane) => dialog.querySelector('[data-permission-pane="' + pane + '"] [data-permission-status]')?.textContent?.trim() ?? "";
     const done = new Promise(resolve => {
       const observer = new MutationObserver(() => {
-        if (!button.disabled && dialog.innerText.includes("终端自动化 · ${expectedAutomation}")) {
+        if (!button.disabled && readStatus("automation") === "${expectedAutomation}") {
           observer.disconnect();
-          resolve(dialog.innerText);
+          resolve({ disk: readStatus("disk"), automation: readStatus("automation") });
         }
       });
       observer.observe(dialog, { attributes: true, subtree: true, childList: true, characterData: true });
@@ -42,8 +43,7 @@ async function checkStatusRefresh(content) {
     button.click();
     return done;
   })()`);
-    assert.ok(text?.includes("完全磁盘访问权限 · 已允许"));
-    assert.ok(text?.includes(`终端自动化 · ${expectedAutomation}`));
+    assert.deepEqual(text, { disk: "已授权", automation: expectedAutomation });
   }
   assert.equal(calls, readings.length);
 }

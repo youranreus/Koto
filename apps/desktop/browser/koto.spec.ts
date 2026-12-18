@@ -4502,9 +4502,6 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await expect(onboarding).toHaveAttribute("data-onboarding-step", "permissions");
   await expect(onboarding).toContainText("解锁 Koto 的");
   await onboarding.getByRole("button", { name: "下一步" }).click();
-  await expect(onboarding).toHaveAttribute("data-onboarding-step", "keychain");
-  await expect(onboarding).toContainText("请求钥匙串授权");
-  await onboarding.getByRole("button", { name: "我已了解，开始探测" }).click();
   await expect(onboarding).toHaveAttribute("data-onboarding-step", "harnesses");
   await expect(onboarding).toContainText("已为你探测");
   await onboarding.getByRole("button", { name: "下一步" }).click();
@@ -4554,11 +4551,15 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await dialog.getByRole("button", { name: "取消等待" }).click();
   await expect(dialog.getByRole("button", { name: "关闭服务" })).toBeVisible();
 
-  // Privacy permissions refresh
+  // Privacy permissions refresh (styled status column tags)
   await dialog.getByRole("button", { name: "打开系统设置" }).first().click();
   await dialog.getByRole("button", { name: "重新检查" }).click();
-  await expect(dialog).toContainText("完全磁盘访问权限 · 已允许");
-  await expect(dialog).toContainText("终端自动化 · 已允许");
+  await expect(
+    dialog.locator('[data-permission-pane="disk"] [data-permission-status="granted"]'),
+  ).toHaveText("已授权");
+  await expect(
+    dialog.locator('[data-permission-pane="automation"] [data-permission-status="granted"]'),
+  ).toHaveText("已授权");
 
   // 3. Native panel guard blocks Esc while open
   await page.evaluate(() => {
@@ -4833,17 +4834,24 @@ test("M6：本机安全上限、远程上限隔离与项目授权（主目录策
     )
     .toBe(true);
 
-  // Switch to remote device: 本机安全上限 must NOT be shown, and out-of-ceiling grant ("自动派发") is disabled!
+  // Switch to remote device: 本机安全上限 must NOT be shown, and out-of-ceiling grant ("自动派发") is disabled inside Select!
   await dialog.getByRole("tab", { name: "Mac Studio" }).click();
   await expect(dialog.locator("[data-setting-id='permissions-ceiling']")).toHaveCount(0);
-  await expect(
-    dialog
-      .locator("[data-setting-id='permissions-grant']")
-      .getByRole("button", { name: "自动派发" }),
-  ).toBeDisabled();
+  await dialog
+    .locator("[data-setting-id='permissions-grant']")
+    .getByRole("combobox", { name: "小琴跨设备授权" })
+    .click();
+  await expect(page.getByRole("option", { name: "自动派发" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await page.keyboard.press("Escape");
 
-  // 2. 项目: edit Worktree setup command + allowMainWorkspaceDispatch + project policy
+  // 2. 项目: no "新建会话" button in Settings; edit Worktree setup command + allowMainWorkspaceDispatch + project policy via Select
   await page.locator("#settings-项目").click();
+  await expect(
+    dialog.locator("[data-project-row='p-1']").getByRole("button", { name: "新建会话" }),
+  ).toHaveCount(0);
   await dialog.getByRole("button", { name: "管理项目 Koto" }).click();
   await dialog.getByLabel("Koto Worktree 初始化脚本").fill("pnpm install");
   await dialog.getByRole("switch", { name: "允许小琴在主目录派发任务" }).click();
@@ -4860,14 +4868,16 @@ test("M6：本机安全上限、远程上限隔离与项目授权（主目录策
     )
     .toBe(true);
 
-  // Project policy: 跨设备授权 capped at read-only -> 自动派发 disabled; update maxRuntimeMode -> auto
-  await expect(
-    dialog.locator("[data-project-row='p-1']").getByRole("button", { name: "完全访问" }).first(),
-  ).toBeDisabled();
+  // Project policy via Select: 完全访问 disabled (capped at auto); update maxRuntimeMode -> auto
   await dialog
     .locator("[data-project-policy-picker='p-1']")
-    .getByRole("button", { name: "自动执行" })
+    .getByRole("combobox", { name: "项目权限上限" })
     .click();
+  await expect(page.getByRole("option", { name: "完全访问" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  await page.getByRole("option", { name: "自动执行" }).click();
   const savePolicy = dialog.getByRole("button", { name: "保存授权" });
   await expect(savePolicy).toHaveAttribute("data-projects-action", /"kind":"policy"/);
   await savePolicy.click();
@@ -4880,4 +4890,12 @@ test("M6：本机安全上限、远程上限隔离与项目授权（主目录策
       ),
     )
     .toBe(true);
+
+  // 3. 服务连接: unpaired state shows pairing link input + disabled verify button when empty
+  await page.locator("#settings-服务连接").click();
+  const pairInput = dialog.getByRole("textbox", { name: "客户端配对链接" });
+  await expect(pairInput).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "校验配对" })).toBeDisabled();
+  await pairInput.fill("koto://enroll?hub=https%3A%2F%2Fhub.example&code=OTC-123456&role=client");
+  await expect(dialog.getByRole("button", { name: "校验配对" })).toBeEnabled();
 });

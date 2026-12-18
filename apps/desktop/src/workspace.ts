@@ -833,6 +833,39 @@ export class DesktopWorkspace {
         return { tools, catalogStale: true };
       }
       if (!valid()) throw new StatusDenied();
+      if (input.kind === "probe") {
+        // Auto-disable undetected (not_installed) harnesses that have no custom CLI path configured.
+        const customCliIds = new Set(
+          tools.filter((t) => Boolean(t.cliPath?.trim())).map((t) => t.harnessId),
+        );
+        const toDisable = this.active
+          .view()
+          .harnesses.filter(
+            (h) =>
+              h.id !== "acp" &&
+              h.status === "not_installed" &&
+              h.enabled !== false &&
+              !customCliIds.has(h.id as import("@koto/protocol").HarnessId),
+          );
+        if (toDisable.length > 0) {
+          let updatedTools = tools;
+          for (const item of toDisable) {
+            try {
+              updatedTools = await this.local.toolSettings({
+                harnessId: item.id as import("@koto/protocol").HarnessId,
+                enabled: false,
+              });
+            } catch {
+              // Best-effort auto-disable; keep probe result intact.
+            }
+          }
+          if (!valid()) throw new StatusDenied();
+          await this.active.loadCatalog(false).catch(() => {});
+          if (!valid()) throw new StatusDenied();
+          this.publish(this.view());
+          return { tools: updatedTools };
+        }
+      }
       this.publish(this.view());
     }
     return { tools };

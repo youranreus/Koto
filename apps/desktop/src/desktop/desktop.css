@@ -538,11 +538,40 @@
 
 .projectSettingsDetail {
   margin-top: 12px;
-  padding-top: 12px;
+  padding-top: 4px;
   border-top: 1px solid var(--koto-border-quaternary);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 0;
+}
+
+.projectSettingsDetail > .field,
+.projectSettingsDetail > .projectMainDispatchRow {
+  min-height: 48px;
+  padding: 11px 0;
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
+  font-weight: 500;
+  color: var(--koto-text-primary);
+}
+
+.projectSettingsDetail > .projectDetailCol {
+  padding: 12px 0;
+}
+
+.projectSettingsDetail
+  > :is(.field, .projectDetailCol, .projectMainDispatchRow)
+  + :is(.field, .projectDetailCol, .projectMainDispatchRow) {
+  border-top: 1px solid var(--koto-border-quaternary);
+}
+
+.projectSettingsDetail > .dailySettingsActions {
+  padding: 6px 0 12px;
+}
+
+.projectSettingsDetail > .projectDetailFooter {
+  border-top: 1px solid var(--koto-border-quaternary);
+  padding-top: 12px;
 }
 
 .projectDetailCol {
@@ -1352,11 +1381,65 @@
   min-height: 44px;
 }
 
+.formGroup > .row.dailySettingsStack,
 .dailySettingsStack {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
+}
+
+.dailyHubPairRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.dailyHubPairRow > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dailyPermStatusCol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 84px;
+  flex: none;
+}
+
+.dailyPermStatusTag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--koto-radius-full);
+  font-size: var(--koto-font-size-xs);
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.dailyPermStatusTag.is-granted {
+  background: var(--koto-status-online-tint);
+  border-color: color-mix(in srgb, var(--koto-status-online) 28%, transparent);
+  color: var(--koto-status-online-text);
+}
+
+.dailyPermStatusTag.is-denied {
+  background: var(--koto-status-danger-tint);
+  border-color: color-mix(in srgb, var(--koto-status-danger) 28%, transparent);
+  color: var(--koto-status-danger-text);
+}
+
+.dailyPermStatusTag.is-muted {
+  background: var(--koto-fill-secondary);
+  border-color: var(--koto-border-tertiary);
+  color: var(--koto-text-secondary);
 }
 
 .dailySettingsRowText {
@@ -1505,7 +1588,6 @@
   height: 556px;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.08;
   filter: saturate(0.75);
   -webkit-mask-image: radial-gradient(
     circle at 26% 80%,
@@ -1526,6 +1608,7 @@
   height: 100%;
   object-fit: contain;
   display: block;
+  opacity: 0.08;
 }
 
 .onboardingDragRegion {
@@ -1544,7 +1627,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow-x: hidden;
   overflow-y: auto;
+}
+
+.onboardingMotionStage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Step 1: Centered Hero Welcome */
@@ -1904,30 +1995,7 @@
   font-size: 12px;
 }
 
-/* Step 3: Keychain Primer */
-
-.onboardingKeychainVisual {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.onboardingKeychainImage {
-  width: 100%;
-  max-width: 590px;
-  height: auto;
-  display: block;
-}
-
-.onboardingKeychainCaption {
-  margin: -6px 0 0;
-  font-size: 12.5px;
-  color: var(--koto-text-tertiary);
-  text-align: center;
-}
-
-/* Step 4 & 5: Scrollable Card Stack */
+/* Step 3 & 4: Scrollable Card Stack */
 
 .onboardingCardStack {
   max-height: min(540px, calc(100vh - 180px));

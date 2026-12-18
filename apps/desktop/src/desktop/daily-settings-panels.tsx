@@ -1,9 +1,10 @@
 import type { ProjectSettingsData } from "@koto/client-core";
-import { Button, ChoiceGroup, Icon, Popover, Switch } from "@koto/design";
+import { Button, ChoiceGroup, Icon, Input, Popover, Select, Switch } from "@koto/design";
 import {
   type AuthorizationLevel,
   minAuthorizationLevel,
   minRuntimeMode,
+  parseKotoUri,
   RUNTIME_MODES,
   type RuntimeMode,
 } from "@koto/protocol";
@@ -63,26 +64,111 @@ const HUB_STATUS_LABELS: Record<HubStatus, string> = {
   reconnect: "请重新配对 Hub",
 };
 
+export interface SettingsSelectOption<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  readonly disabled?: boolean | undefined;
+}
+
+export function SettingsSelectField<T extends string>({
+  label,
+  description,
+  value,
+  options,
+  disabled,
+  settingId,
+  pickerId,
+  onValueChange,
+}: {
+  label: string;
+  description?: string | undefined;
+  value: T;
+  options: readonly SettingsSelectOption<T>[];
+  disabled?: boolean | undefined;
+  settingId?: string | undefined;
+  pickerId?: string | undefined;
+  onValueChange: (next: T) => void;
+}) {
+  return (
+    <div className="field" data-setting-id={settingId} data-project-policy-picker={pickerId}>
+      <span>
+        {label}
+        {description && <small>{description}</small>}
+      </span>
+      <Select.Root
+        value={value}
+        disabled={Boolean(disabled)}
+        onValueChange={(next) => {
+          const matched = options.find((opt) => opt.value === next);
+          if (matched && !matched.disabled) {
+            onValueChange(matched.value);
+          }
+        }}
+      >
+        <Select.Trigger aria-label={label}>
+          <Select.Value />
+          <Select.Icon />
+        </Select.Trigger>
+        <Select.Content align="end">
+          {options.map((opt) => (
+            <Select.Item key={opt.value} value={opt.value} disabled={Boolean(opt.disabled)}>
+              {opt.label}
+            </Select.Item>
+          ))}
+        </Select.Content>
+      </Select.Root>
+    </div>
+  );
+}
+
 const HUB_STATUS_DESC: Record<HubStatus, string> = {
-  unpaired: "在 Hub 复制一次性客户端配对链接后，点击「粘贴配对链接」即可连接多台设备",
-  reconnect: "配对凭据已失效，请复制新的配对链接重新配对，本机项目和草稿会保留",
+  unpaired: "在自建 Hub 复制一次性客户端配对链接，粘贴到下方并点击校验即可连接多台设备",
+  reconnect: "配对凭据已失效，请粘贴新的配对链接重新配对，本机项目和草稿会保留",
   offline: "当前与 Hub 断开连接，本机项目与已保存会话仍可正常查看",
   connected: "已通过加密通道连接 Hub，可跨设备查看项目与同步会话",
   waiting: "正在等待确认本机身份，连接本机后即可同步远程设备",
 };
 
-const PERMISSION_LABELS = {
-  granted: "已允许",
-  denied: "未允许",
-  unknown: "未确定",
-} as const;
+function resolvePermissionBadge(
+  pane: "disk" | "automation",
+  info: Snapshot | null | undefined,
+  devRuntime: DevRuntimeMeta | undefined,
+): { label: string; tone: "granted" | "denied" | "muted"; icon?: "check" | "x"; title?: string } {
+  if (info === undefined) {
+    return { label: "检查中…", tone: "muted" };
+  }
+  if (info === null) {
+    return { label: "检测失败", tone: "denied", icon: "x" };
+  }
+  const raw = info[pane];
+  if (raw === "granted") {
+    return { label: "已授权", tone: "granted", icon: "check" };
+  }
+  if (raw === "denied") {
+    return { label: "未授权", tone: "denied", icon: "x" };
+  }
+  if (devRuntime) {
+    return {
+      label: "检测失败",
+      tone: "denied",
+      icon: "x",
+      title: "隔离开发实例未加载原生权限检测模块，请在打包后的桌面应用中检查",
+    };
+  }
+  if (pane === "automation") {
+    return { label: "未授权", tone: "denied", icon: "x" };
+  }
+  return { label: "检测失败", tone: "denied", icon: "x" };
+}
 
 export function SystemPermissionsSection({
   bridge,
+  devRuntime,
   compact = false,
   onToast,
 }: {
   bridge: DesktopBridge;
+  devRuntime?: DevRuntimeMeta | undefined;
   compact?: boolean;
   onToast?: ((toast: DailySettingsToast) => void) | undefined;
 }) {
@@ -124,19 +210,27 @@ export function SystemPermissionsSection({
       </div>
       <div className="formGroup">
         {(["disk", "automation"] as const).map((pane) => {
-          const statusText = info ? PERMISSION_LABELS[info[pane]] : "未确定";
+          const badge = resolvePermissionBadge(pane, info, devRuntime);
           const title = pane === "disk" ? "完全磁盘访问权限" : "终端自动化";
           const detail =
             pane === "disk"
               ? "用于读取受保护目录与完整检查项目文件"
               : "用于在系统终端中协助执行编码工具安装与登录";
           return (
-            <div key={pane} className="row dailySettingsRow">
+            <div key={pane} className="row dailySettingsRow" data-permission-pane={pane}>
               <span className="dailySettingsRowText">
-                <strong>
-                  {title} · {statusText}
-                </strong>
+                <strong>{title}</strong>
                 <small>{detail}</small>
+              </span>
+              <span className="dailyPermStatusCol">
+                <span
+                  className={`dailyPermStatusTag is-${badge.tone}`}
+                  data-permission-status={badge.tone}
+                  title={badge.title}
+                >
+                  {badge.icon && <Icon name={badge.icon} size="xs" />}
+                  <span>{badge.label}</span>
+                </span>
               </span>
               <Button
                 size="sm"
@@ -706,7 +800,7 @@ export function GeneralSystemSettings({
             onIntent={onIntent}
             onToast={onToast}
           />
-          <SystemPermissionsSection bridge={bridge} onToast={onToast} />
+          <SystemPermissionsSection bridge={bridge} devRuntime={devRuntime} onToast={onToast} />
         </>
       )}
 
@@ -871,68 +965,41 @@ function MachineAuthorizationEditor({
         <div data-setting-id="permissions-ceiling">
           <h4>本机安全上限</h4>
           <div className="formGroup">
-            <div className="projectDetailCol">
-              <span className="projectDetailLabel">
-                {assistantName}跨设备授权上限
-                <small>远程设备与项目授权均不得超过此本机上限</small>
-              </span>
-              <div className="settingsPillGroup">
-                {AUTHORIZATION_LEVELS.map((level) => (
-                  <button
-                    key={level}
-                    type="button"
-                    className={`settingsPillBtn${ceilingAuth === level ? " active" : ""}`}
-                    aria-pressed={ceilingAuth === level}
-                    disabled={busy}
-                    onClick={() => setCeilingAuth(level)}
-                  >
-                    {authorizationLabels[level]}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <SettingsSelectField
+              label={`${assistantName}跨设备授权上限`}
+              description="远程设备与项目授权均不得超过此本机上限"
+              value={ceilingAuth}
+              disabled={busy}
+              options={AUTHORIZATION_LEVELS.map((level) => ({
+                value: level,
+                label: authorizationLabels[level],
+              }))}
+              onValueChange={setCeilingAuth}
+            />
 
-            <div className="projectDetailCol">
-              <span className="projectDetailLabel">
-                本机会话最高执行权限
-                <small>限制本机所有编码会话可选的最高执行权限</small>
-              </span>
-              <div className="settingsPillGroup">
-                {RUNTIME_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`settingsPillBtn${ceilingMax === mode ? " active" : ""}`}
-                    aria-pressed={ceilingMax === mode}
-                    disabled={busy}
-                    onClick={() => setCeilingMax(mode)}
-                  >
-                    {runtimeNames[mode]}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <SettingsSelectField
+              label="本机会话最高执行权限"
+              description="限制本机所有编码会话可选的最高执行权限"
+              value={ceilingMax}
+              disabled={busy}
+              options={RUNTIME_MODES.map((mode) => ({
+                value: mode,
+                label: runtimeNames[mode],
+              }))}
+              onValueChange={setCeilingMax}
+            />
 
-            <div className="projectDetailCol">
-              <span className="projectDetailLabel">
-                {assistantName}最高执行权限
-                <small>限制由{assistantName}发起或续写会话的最高执行权限</small>
-              </span>
-              <div className="settingsPillGroup">
-                {RUNTIME_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`settingsPillBtn${ceilingMind === mode ? " active" : ""}`}
-                    aria-pressed={ceilingMind === mode}
-                    disabled={busy}
-                    onClick={() => setCeilingMind(mode)}
-                  >
-                    {runtimeNames[mode]}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <SettingsSelectField
+              label={`${assistantName}最高执行权限`}
+              description={`限制由${assistantName}发起或续写会话的最高执行权限`}
+              value={ceilingMind}
+              disabled={busy}
+              options={RUNTIME_MODES.map((mode) => ({
+                value: mode,
+                label: runtimeNames[mode],
+              }))}
+              onValueChange={setCeilingMind}
+            />
 
             <label htmlFor="allow-remote-terminal-switch">
               <span>
@@ -981,53 +1048,31 @@ function MachineAuthorizationEditor({
       <div data-setting-id="permissions-grant">
         <h4>设备授权（{device.local ? "本机" : device.name}）</h4>
         <div className="formGroup">
-          <div className="projectDetailCol">
-            <span className="projectDetailLabel">
-              {assistantName}跨设备授权
-              <small>受本机上限约束，最高可选「{authorizationLabels[authCap]}」</small>
-            </span>
-            <div className="settingsPillGroup">
-              {AUTHORIZATION_LEVELS.map((level) => {
-                const allowed = minAuthorizationLevel(level, authCap) === level;
-                return (
-                  <button
-                    key={level}
-                    type="button"
-                    className={`settingsPillBtn${grantAuth === level ? " active" : ""}`}
-                    aria-pressed={grantAuth === level}
-                    disabled={busy || !allowed}
-                    onClick={() => allowed && setGrantAuth(level)}
-                  >
-                    {authorizationLabels[level]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <SettingsSelectField
+            label={`${assistantName}跨设备授权`}
+            description={`受本机上限约束，最高可选「${authorizationLabels[authCap]}」`}
+            value={grantAuth}
+            disabled={busy}
+            options={AUTHORIZATION_LEVELS.map((level) => ({
+              value: level,
+              label: authorizationLabels[level],
+              disabled: minAuthorizationLevel(level, authCap) !== level,
+            }))}
+            onValueChange={setGrantAuth}
+          />
 
-          <div className="projectDetailCol">
-            <span className="projectDetailLabel">
-              {assistantName}执行权限
-              <small>受本机上限约束，最高可选「{runtimeNames[mindCap]}」</small>
-            </span>
-            <div className="settingsPillGroup">
-              {RUNTIME_MODES.map((mode) => {
-                const allowed = minRuntimeMode(mode, mindCap) === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`settingsPillBtn${grantMind === mode ? " active" : ""}`}
-                    aria-pressed={grantMind === mode}
-                    disabled={busy || !allowed}
-                    onClick={() => allowed && setGrantMind(mode)}
-                  >
-                    {runtimeNames[mode]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <SettingsSelectField
+            label={`${assistantName}执行权限`}
+            description={`受本机上限约束，最高可选「${runtimeNames[mindCap]}」`}
+            value={grantMind}
+            disabled={busy}
+            options={RUNTIME_MODES.map((mode) => ({
+              value: mode,
+              label: runtimeNames[mode],
+              disabled: minRuntimeMode(mode, mindCap) !== mode,
+            }))}
+            onValueChange={setGrantMind}
+          />
 
           {grantDirty && (
             <div className="row dailySettingsActions">
@@ -1204,9 +1249,42 @@ export function HubAndDevicesSettingsPanel({
 }) {
   const [pending, setPending] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"unpair" | "enrollLocal" | null>(null);
+  const [pairLink, setPairLink] = useState("");
+  const [pairInvalid, setPairInvalid] = useState(false);
   const status: HubStatus = view.hubStatus ?? "unpaired";
   const targetKey = view.targetKey ?? "";
   const devices = view.machines ?? [];
+
+  async function verifyAndPair() {
+    const trimmed = pairLink.trim();
+    if (!trimmed) {
+      setPairInvalid(true);
+      onToast({ message: "请先粘贴一次性客户端配对链接", tone: "danger" });
+      return;
+    }
+    try {
+      const parsed = parseKotoUri(trimmed);
+      if (parsed.kind !== "enroll" || parsed.role !== "client") {
+        throw Error("invalid_enroll_uri");
+      }
+    } catch {
+      setPairInvalid(true);
+      onToast({
+        message: "配对链接格式无效，请确认粘贴的是一次性客户端配对链接",
+        tone: "danger",
+      });
+      return;
+    }
+    setPairInvalid(false);
+    setPending(true);
+    try {
+      await navigator.clipboard?.writeText(trimmed).catch(() => {});
+      const ok = await onIntent({ kind: "pair" });
+      if (ok) setPairLink("");
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function runHubProjectAction(action: ProjectSettingsRequest, successMessage: string) {
     if (!bridge.projects) return;
@@ -1245,87 +1323,149 @@ export function HubAndDevicesSettingsPanel({
         <div className="row dailySettingsStack">
           <span className="dailySettingsRowText">
             <strong>{HUB_STATUS_LABELS[status]}</strong>
-            <small>{HUB_STATUS_DESC[status]}</small>
+            <small>
+              {devRuntime && (status === "unpaired" || status === "reconnect")
+                ? "当前为隔离开发实例，已暂停 Hub 配对校验以保护日常实例数据"
+                : HUB_STATUS_DESC[status]}
+            </small>
           </span>
-          <div className="dailySettingsActions">
-            {(status === "unpaired" || status === "reconnect") && (
-              <Button
-                size="sm"
-                variant="primary"
+          {(status === "unpaired" || status === "reconnect") && (
+            <div className="dailyHubPairRow">
+              <Input
+                aria-label="客户端配对链接"
+                placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
+                value={pairLink}
+                invalid={pairInvalid}
                 disabled={busy || pending || Boolean(devRuntime)}
-                onClick={() => void onIntent({ kind: "pair" })}
-              >
-                {status === "reconnect" ? "重新配对" : "粘贴配对链接"}
-              </Button>
-            )}
-            {status === "offline" && (
+                onChange={(e) => {
+                  setPairLink(e.target.value);
+                  if (pairInvalid) setPairInvalid(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !devRuntime && !busy && !pending && pairLink.trim()) {
+                    e.preventDefault();
+                    void verifyAndPair();
+                  }
+                }}
+              />
               <Button
-                size="sm"
+                size="md"
                 variant="primary"
-                disabled={busy || pending}
-                onClick={() => void onIntent({ kind: "reconnectHub" })}
+                disabled={busy || pending || Boolean(devRuntime) || !pairLink.trim()}
+                onClick={() => void verifyAndPair()}
               >
-                重连 Hub
+                {status === "reconnect" ? "重新校验" : "校验配对"}
               </Button>
-            )}
-            {status === "connected" && targetKey && bridge.projects && (
-              <>
+            </div>
+          )}
+          {status !== "unpaired" && status !== "reconnect" && (
+            <div className="dailySettingsActions">
+              {status === "offline" && (
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="primary"
                   disabled={busy || pending}
-                  data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
-                  onClick={() =>
-                    void runHubProjectAction(
-                      { targetKey, kind: "copyLink" },
-                      "已复制一次性设备配对链接（10 分钟内有效）",
-                    )
-                  }
+                  onClick={() => void onIntent({ kind: "reconnectHub" })}
                 >
-                  复制配对链接
+                  重连 Hub
                 </Button>
-                {devices.some((m) => m.local && m.connected) &&
-                  (confirmAction === "enrollLocal" ? (
-                    <>
+              )}
+              {status === "connected" && targetKey && bridge.projects && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || pending}
+                    data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
+                    onClick={() =>
+                      void runHubProjectAction(
+                        { targetKey, kind: "copyLink" },
+                        "已复制一次性设备配对链接（10 分钟内有效）",
+                      )
+                    }
+                  >
+                    复制配对链接
+                  </Button>
+                  {devices.some((m) => m.local && m.connected) &&
+                    (confirmAction === "enrollLocal" ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending}
+                          onClick={() => setConfirmAction(null)}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busy || pending}
+                          data-projects-action={JSON.stringify({ targetKey, kind: "enrollLocal" })}
+                          onClick={() =>
+                            void runHubProjectAction(
+                              { targetKey, kind: "enrollLocal" },
+                              "本机已完成配对",
+                            )
+                          }
+                        >
+                          确认配对
+                        </Button>
+                      </>
+                    ) : (
                       <Button
                         size="sm"
-                        variant="ghost"
-                        disabled={pending}
-                        onClick={() => setConfirmAction(null)}
-                      >
-                        取消
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="primary"
+                        variant="secondary"
                         disabled={busy || pending}
-                        data-projects-action={JSON.stringify({ targetKey, kind: "enrollLocal" })}
-                        onClick={() =>
-                          void runHubProjectAction(
-                            { targetKey, kind: "enrollLocal" },
-                            "本机已完成配对",
-                          )
-                        }
+                        onClick={() => setConfirmAction("enrollLocal")}
                       >
-                        确认配对
+                        配对本机
                       </Button>
-                    </>
-                  ) : (
+                    ))}
+                </>
+              )}
+              {targetKey &&
+                bridge.projects &&
+                (confirmAction === "unpair" ? (
+                  <>
                     <Button
                       size="sm"
-                      variant="secondary"
-                      disabled={busy || pending}
-                      onClick={() => setConfirmAction("enrollLocal")}
+                      variant="ghost"
+                      disabled={pending}
+                      onClick={() => setConfirmAction(null)}
                     >
-                      配对本机
+                      取消
                     </Button>
-                  ))}
-              </>
-            )}
-            {status !== "unpaired" &&
-              targetKey &&
-              bridge.projects &&
-              (confirmAction === "unpair" ? (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={busy || pending}
+                      data-projects-action={JSON.stringify({ targetKey, kind: "unpair" })}
+                      onClick={() =>
+                        void runHubProjectAction(
+                          { targetKey, kind: "unpair" },
+                          "已解除配对，本机项目和离线草稿已保留",
+                        )
+                      }
+                    >
+                      确认解除
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || pending}
+                    onClick={() => setConfirmAction("unpair")}
+                  >
+                    解除配对
+                  </Button>
+                ))}
+            </div>
+          )}
+          {status === "reconnect" && targetKey && bridge.projects && (
+            <div className="dailySettingsActions">
+              {confirmAction === "unpair" ? (
                 <>
                   <Button
                     size="sm"
@@ -1359,8 +1499,9 @@ export function HubAndDevicesSettingsPanel({
                 >
                   解除配对
                 </Button>
-              ))}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

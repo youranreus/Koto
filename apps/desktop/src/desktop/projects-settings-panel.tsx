@@ -12,7 +12,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
 import type { DesktopBridge, ProjectSettingsRequest, View } from "../access.ts";
 import { runtimeNames } from "../session-actions.ts";
-import { AUTHORIZATION_LEVELS, authorizationLabels } from "./daily-settings-panels.tsx";
+import {
+  AUTHORIZATION_LEVELS,
+  authorizationLabels,
+  SettingsSelectField,
+} from "./daily-settings-panels.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
 export interface SettingsToastPayload {
@@ -121,81 +125,48 @@ function ProjectAuthorizationCard({
 
   return (
     <div className="projectSettingsDetail">
-      <div className="projectDetailCol">
-        <span className="projectDetailLabel">
-          项目权限上限
-          <small>不得超过当前设备上限（{runtimeNames[maxCap]}）</small>
-        </span>
-        <div className="settingsPillGroup" data-project-policy-picker={row.id}>
-          {RUNTIME_MODES.map((mode) => {
-            const permitted = minRuntimeMode(mode, maxCap) === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                className={`settingsPillBtn ${mode === maxMode ? "active" : ""}`}
-                aria-pressed={mode === maxMode}
-                disabled={disabled || !permitted}
-                onClick={() => {
-                  if (!permitted) return;
-                  setMaxMode(mode);
-                  setMindMode((prev) => minRuntimeMode(prev, mode));
-                }}
-              >
-                {runtimeNames[mode]}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <SettingsSelectField
+        label="项目权限上限"
+        description={`不得超过当前设备上限（${runtimeNames[maxCap]}）`}
+        value={maxMode}
+        disabled={disabled}
+        pickerId={row.id}
+        options={RUNTIME_MODES.map((mode) => ({
+          value: mode,
+          label: runtimeNames[mode],
+          disabled: minRuntimeMode(mode, maxCap) !== mode,
+        }))}
+        onValueChange={(mode) => {
+          setMaxMode(mode);
+          setMindMode((prev) => minRuntimeMode(prev, mode));
+        }}
+      />
 
-      <div className="projectDetailCol">
-        <span className="projectDetailLabel">
-          {assistantName}跨设备授权
-          <small>受本机与设备上限约束（最高「{authorizationLabels[authCap]}」）</small>
-        </span>
-        <div className="settingsPillGroup">
-          {AUTHORIZATION_LEVELS.map((level) => {
-            const permitted = minAuthorizationLevel(level, authCap) === level;
-            return (
-              <button
-                key={level}
-                type="button"
-                className={`settingsPillBtn ${level === auth ? "active" : ""}`}
-                aria-pressed={level === auth}
-                disabled={disabled || !permitted}
-                onClick={() => permitted && setAuth(level)}
-              >
-                {authorizationLabels[level]}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <SettingsSelectField
+        label={`${assistantName}跨设备授权`}
+        description={`受本机与设备上限约束（最高「${authorizationLabels[authCap]}」）`}
+        value={auth}
+        disabled={disabled}
+        options={AUTHORIZATION_LEVELS.map((level) => ({
+          value: level,
+          label: authorizationLabels[level],
+          disabled: minAuthorizationLevel(level, authCap) !== level,
+        }))}
+        onValueChange={setAuth}
+      />
 
-      <div className="projectDetailCol">
-        <span className="projectDetailLabel">
-          {assistantName}执行权限
-          <small>最高可选「{runtimeNames[minRuntimeMode(mindCap, maxMode)]}」</small>
-        </span>
-        <div className="settingsPillGroup">
-          {RUNTIME_MODES.map((mode) => {
-            const permitted = minRuntimeMode(mode, mindCap, maxMode) === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                className={`settingsPillBtn ${mode === mindMode ? "active" : ""}`}
-                aria-pressed={mode === mindMode}
-                disabled={disabled || !permitted}
-                onClick={() => permitted && setMindMode(mode)}
-              >
-                {runtimeNames[mode]}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <SettingsSelectField
+        label={`${assistantName}执行权限`}
+        description={`最高可选「${runtimeNames[minRuntimeMode(mindCap, maxMode)]}」`}
+        value={mindMode}
+        disabled={disabled}
+        options={RUNTIME_MODES.map((mode) => ({
+          value: mode,
+          label: runtimeNames[mode],
+          disabled: minRuntimeMode(mode, mindCap, maxMode) !== mode,
+        }))}
+        onValueChange={setMindMode}
+      />
 
       {policyDirty && (
         <div className="dailySettingsActions">
@@ -326,7 +297,6 @@ export function ProjectsSettingsPanel({
   view,
   busy,
   onAddProject,
-  onStartSession,
   onRequestRemoveWorktree,
   onToast,
 }: {
@@ -334,7 +304,6 @@ export function ProjectsSettingsPanel({
   view: View;
   busy: boolean;
   onAddProject?: (() => Promise<void> | void) | undefined;
-  onStartSession: (machineId: string, projectId: string, projectPath: string) => void;
   onRequestRemoveWorktree: (wt: { id: string; branch: string; path: string }) => void;
   onToast: (toast: SettingsToastPayload) => void;
 }) {
@@ -546,14 +515,6 @@ export function ProjectsSettingsPanel({
                     <small title={row.path}>{row.path}</small>
                   </div>
                   <div className="projectSettingsActions">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy || !row.online}
-                      onClick={() => onStartSession(row.machineId, row.id, row.path)}
-                    >
-                      新建会话
-                    </Button>
                     {canManage && (
                       <Button
                         size="sm"

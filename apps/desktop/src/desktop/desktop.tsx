@@ -2503,19 +2503,6 @@ function ConnectedWindow({
             }
           : undefined
       }
-      onStartSession={(machineId, nextProjectId, projectPath) => {
-        dirtyDraftRef.current = null;
-        void run(
-          machineId
-            ? {
-                kind: "startSession",
-                machineId,
-                projectId: nextProjectId,
-                projectPath,
-              }
-            : { kind: "newSession", projectId: nextProjectId },
-        );
-      }}
       onRequestRemoveWorktree={(wt) => setRemovingWorktree(wt)}
       onToast={pushToast}
     />
