@@ -384,7 +384,7 @@ export function openFileLocation(
   layout: WorkspaceLayout,
   transient: LiveWorkbenchTransient,
   location: FileLocation,
-  options?: { pin?: boolean; fromTabId?: string },
+  options?: { pin?: boolean },
 ): WorkbenchTransition {
   const opened = ensureRightOpen(layout);
   const pin = options?.pin ?? false;
@@ -411,8 +411,7 @@ export function openFileLocation(
   if (pin) {
     const matchesEphemeral =
       transient.ephemeralFile &&
-      ((options?.fromTabId && transient.ephemeralFile.id === options.fromTabId) ||
-        transient.ephemeralFile.history[transient.ephemeralFile.index]?.path === location.path);
+      transient.ephemeralFile.history[transient.ephemeralFile.index]?.path === location.path;
     const baseTab = matchesEphemeral ? (transient.ephemeralFile ?? undefined) : undefined;
     const nextTab = baseTab
       ? {

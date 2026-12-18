@@ -1,4 +1,4 @@
-import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
+import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Switch } from "@koto/design";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge } from "../access.ts";
 import { ResizeSash } from "../design/resize-sash.tsx";
@@ -65,6 +65,35 @@ function highlightMatch(text: string, query: string) {
 function fullPath(directory: string, relativePath: string): string {
   const base = directory.replace(/\/+$/, "");
   return base ? `${base}/${relativePath}` : relativePath;
+}
+
+function SearchModeToggle({
+  mode,
+  onChange,
+  className,
+}: {
+  mode: "name" | "text";
+  onChange: (mode: "name" | "text") => void;
+  className: string;
+}) {
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        className={`wbTreeModeBtn ${mode === "name" ? "isActive" : ""}`}
+        onClick={() => onChange("name")}
+      >
+        文件名
+      </button>
+      <button
+        type="button"
+        className={`wbTreeModeBtn ${mode === "text" ? "isActive" : ""}`}
+        onClick={() => onChange("text")}
+      >
+        内容
+      </button>
+    </div>
+  );
 }
 
 function LiveDirectoryBranch({
@@ -260,6 +289,7 @@ export function LiveWorkbenchFiles({
   const [loadedDoc, setLoadedDoc] = useState<FileDocument | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
 
   const dirCacheRef = useRef<Map<string, FileResult>>(new Map());
   const readGenRef = useRef(0);
@@ -340,7 +370,9 @@ export function LiveWorkbenchFiles({
   const readFileAction = useEffectEvent((action: FileAction) => requestFiles(action));
   const readInitialRevision = useEffectEvent(() => currentLoc?.revision);
 
-  const readKey = currentPath ? `${target.scope}:${currentPath}:${currentVisit}` : "";
+  const readKey = currentPath
+    ? `${target.scope}:${currentPath}:${currentVisit}:${reloadToken}`
+    : "";
 
   // Read full file content (including >256 KiB chunked koto-preview:// SourceHandle decoding)
   useEffect(() => {
@@ -464,6 +496,7 @@ export function LiveWorkbenchFiles({
     patch: {
       line?: number;
       lineByteOffset?: number | null;
+      revision?: string | null;
       previewTop?: number | null;
       previewOffset?: number | null;
       mode?: FileViewMode;
@@ -474,6 +507,8 @@ export function LiveWorkbenchFiles({
     const nextLoc: FileLocation = { ...currentLoc };
     if (patch.line !== undefined) nextLoc.line = patch.line;
     if (patch.mode !== undefined) nextLoc.mode = patch.mode;
+    if (patch.revision === null) delete nextLoc.revision;
+    else if (patch.revision !== undefined) nextLoc.revision = patch.revision;
     if (patch.lineByteOffset === null) delete nextLoc.lineByteOffset;
     else if (patch.lineByteOffset !== undefined) nextLoc.lineByteOffset = patch.lineByteOffset;
     if (patch.previewTop === null) {
@@ -555,22 +590,11 @@ export function LiveWorkbenchFiles({
               </button>
             )}
           </div>
-          <div className="wbTreeSearchModes">
-            <button
-              type="button"
-              className={`wbTreeModeBtn ${searchMode === "name" ? "isActive" : ""}`}
-              onClick={() => setSearchMode("name")}
-            >
-              文件名
-            </button>
-            <button
-              type="button"
-              className={`wbTreeModeBtn ${searchMode === "text" ? "isActive" : ""}`}
-              onClick={() => setSearchMode("text")}
-            >
-              内容
-            </button>
-          </div>
+          <SearchModeToggle
+            mode={searchMode}
+            onChange={setSearchMode}
+            className="wbTreeSearchModes"
+          />
         </div>
         <div className="wbTreeScroll koto-scroll-area">
           {searchQuery.trim() ? (
@@ -688,22 +712,11 @@ export function LiveWorkbenchFiles({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
-                <div className="wbLauncherModeToggle">
-                  <button
-                    type="button"
-                    className={`wbTreeModeBtn ${searchMode === "name" ? "isActive" : ""}`}
-                    onClick={() => setSearchMode("name")}
-                  >
-                    文件名
-                  </button>
-                  <button
-                    type="button"
-                    className={`wbTreeModeBtn ${searchMode === "text" ? "isActive" : ""}`}
-                    onClick={() => setSearchMode("text")}
-                  >
-                    内容
-                  </button>
-                </div>
+                <SearchModeToggle
+                  mode={searchMode}
+                  onChange={setSearchMode}
+                  className="wbLauncherModeToggle"
+                />
               </div>
 
               {searchQuery.trim() ? (
@@ -939,13 +952,25 @@ export function LiveWorkbenchFiles({
               <DropdownMenu.Item onSelect={() => setShowLineNumbers((prev) => !prev)}>
                 <span className="wbMenuSwitchRow">
                   <span>行号</span>
-                  <span className={`wbMiniSwitch ${showLineNumbers ? "isOn" : ""}`} />
+                  <Switch
+                    className="wbMenuSwitch"
+                    aria-label="显示行号"
+                    checked={showLineNumbers}
+                    onCheckedChange={setShowLineNumbers}
+                    onClick={(e) => e.stopPropagation()}
+                  />
                 </span>
               </DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => setWordWrap((prev) => !prev)}>
                 <span className="wbMenuSwitchRow">
                   <span>自动换行</span>
-                  <span className={`wbMiniSwitch ${wordWrap ? "isOn" : ""}`} />
+                  <Switch
+                    className="wbMenuSwitch"
+                    aria-label="自动换行"
+                    checked={wordWrap}
+                    onCheckedChange={setWordWrap}
+                    onClick={(e) => e.stopPropagation()}
+                  />
                 </span>
               </DropdownMenu.Item>
               {loadedDoc?.kind === "text" && (
@@ -1032,6 +1057,16 @@ export function LiveWorkbenchFiles({
           ) : loadError ? (
             <div className="wbLiveStatus isError" role="alert">
               <span>{loadError}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  updateCurrentLocation({ revision: null, line: 1, lineByteOffset: null }, false);
+                  setReloadToken((n) => n + 1);
+                }}
+              >
+                重新打开
+              </Button>
             </div>
           ) : loadedDoc ? (
             <FileReaderPane

@@ -144,11 +144,13 @@ export function TerminalProvider({
   appendReference,
   unmaximizeWorkbench,
   openRightTerminal,
+  alwaysRightDock = false,
   children,
 }: Props & {
   appendReference: (text: string) => void;
   unmaximizeWorkbench: () => void;
   openRightTerminal: (id: string) => void;
+  alwaysRightDock?: boolean;
   children?: ReactNode;
 }) {
   const api = createTerminalApi({ view, bridge, commands });
@@ -287,12 +289,12 @@ export function TerminalProvider({
     if (!created) return;
     setStaged((prev) => ({ ...prev, [created.id]: pendingStage.command }));
     setPendingStage(null);
-    if (api.panel.dock === "right") {
+    if (alwaysRightDock || api.panel.dock === "right") {
       openRightTerminal(created.id);
     } else {
       unmaximizeWorkbench();
     }
-  }, [pendingStage, api, openRightTerminal, unmaximizeWorkbench]);
+  }, [pendingStage, api, alwaysRightDock, openRightTerminal, unmaximizeWorkbench]);
 
   const getName = useCallback(
     (item: TerminalItem, index: number) => names[item.id]?.trim() || `终端 ${index + 1}`,
@@ -379,7 +381,7 @@ export function TerminalProvider({
           command: trimmed,
           previousIds: current.panel.items.map((item) => item.id),
         });
-        if (current.panel.dock === "bottom") unmaximizeWorkbench();
+        if (!alwaysRightDock && current.panel.dock === "bottom") unmaximizeWorkbench();
         void current.send({ kind: "open" });
         return;
       }
@@ -392,13 +394,13 @@ export function TerminalProvider({
       if (current.panel.collapsed || current.panel.activeId !== chosenId) {
         void current.send({ kind: "select", id: chosenId });
       }
-      if (current.panel.dock === "right") {
+      if (alwaysRightDock || current.panel.dock === "right") {
         openRightTerminal(chosenId);
       } else {
         unmaximizeWorkbench();
       }
     },
-    [commands, openRightTerminal, unmaximizeWorkbench, view.connected],
+    [alwaysRightDock, commands, openRightTerminal, unmaximizeWorkbench, view.connected],
   );
 
   const stagedCommand = useCallback((id: string) => staged[id], [staged]);

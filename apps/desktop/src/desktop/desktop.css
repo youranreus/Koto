@@ -1165,8 +1165,10 @@
 
 .wbLiveStatus {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   flex: 1 1 auto;
   padding: 24px;
   font-size: var(--koto-font-size-base);
@@ -1343,6 +1345,36 @@
   color: var(--koto-text-primary);
 }
 
+.wbTreeChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--koto-icon-tertiary);
+  transition: transform var(--koto-motion-fast);
+}
+
+.wbTreeChevron.isOpen {
+  transform: rotate(90deg);
+}
+
+.wbTreeChevronSpacer {
+  width: 14px;
+  flex: none;
+}
+
+.wbLauncherHighlight {
+  color: var(--koto-accent-text);
+  font-weight: 500;
+}
+
+.wbTreeMatchBody .wbTreeLabel,
+.wbLauncherItemPath {
+  font-variant-numeric: tabular-nums;
+}
+
 .wbSegToggle {
   display: inline-flex;
   align-items: center;
@@ -1368,34 +1400,4 @@
   background: var(--koto-surface-elevated);
   color: var(--koto-text-primary);
   font-weight: 500;
-}
-
-.wbMiniSwitch {
-  width: 28px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--koto-border-secondary);
-  position: relative;
-  flex: none;
-  transition: background-color var(--koto-motion-fast);
-}
-
-.wbMiniSwitch::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--koto-bg-canvas);
-  transition: transform var(--koto-motion-fast);
-}
-
-.wbMiniSwitch.isOn {
-  background: var(--koto-accent-fill);
-}
-
-.wbMiniSwitch.isOn::after {
-  transform: translateX(12px);
 }

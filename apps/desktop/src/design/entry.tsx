@@ -1737,7 +1737,7 @@ export function Desktop({
         }
         if (current && connected.workbench?.available && !e.shiftKey && e.code === "KeyJ") {
           e.preventDefault();
-          connected.workbench.openTerminal();
+          connected.workbench.openTerminal("keyboard");
           return;
         }
         if (!connected.busy && e.code === `Key${prefs.shortcut.slice(-1)}`) {
@@ -1802,7 +1802,7 @@ export function Desktop({
       }
       if (event.command === "files") connected.workbench?.openFiles();
       if (event.command === "diff") connected.workbench?.openDiff();
-      if (event.command === "terminal") connected.workbench?.openTerminal();
+      if (event.command === "terminal") connected.workbench?.openTerminal("menu");
       if (event.command === "refresh") connected.onRefresh?.();
     });
     window.addEventListener("resize", resize);
@@ -1829,7 +1829,13 @@ export function Desktop({
         sessionKind: "coding",
         collapseLongCode: prefs.collapseLongCode,
         onZoom: setZoomPayload,
-        onOpenLink: (href) => void connected.openLink(href).then(setLinkToast),
+        onOpenLink: (href) => {
+          if (connected.workbench?.available && !/^https?:\/\//i.test(href)) {
+            connected.workbench.openFile({ path: href });
+            return;
+          }
+          void connected.openLink(href).then(setLinkToast);
+        },
         onOpenFile: ({ path, line }) => {
           if (connected.workbench?.available) {
             connected.workbench.openFile({ path, ...(line ? { line } : {}) });

@@ -241,7 +241,7 @@ function InlineRichText({
         if (linkMatch) {
           const label = linkMatch[1] ?? "";
           const href = linkMatch[2] ?? "";
-          const fileRef = /^file:([\w./-]+?)(?::(\d+))?$/.exec(href);
+          const fileRef = /^file:(?:\/\/)?([\w./-]+?)(?::(\d+))?$/.exec(href);
           if (fileRef && callbacks.onOpenFile) {
             const path = fileRef[1] ?? label;
             const line = fileRef[2] ? Number(fileRef[2]) : undefined;

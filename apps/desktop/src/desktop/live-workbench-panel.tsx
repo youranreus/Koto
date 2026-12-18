@@ -174,15 +174,13 @@ export function LiveWorkbenchPanel({
                 const labelInfo =
                   termId && terminalRuntime
                     ? {
-                        primary:
-                          transient.terminalNames[termId] ||
-                          terminalRuntime.getName(
-                            tab.terminal!,
-                            Math.max(
-                              0,
-                              (view.terminals?.items ?? []).findIndex((i) => i.id === termId),
-                            ),
+                        primary: terminalRuntime.getName(
+                          tab.terminal!,
+                          Math.max(
+                            0,
+                            (view.terminals?.items ?? []).findIndex((i) => i.id === termId),
                           ),
+                        ),
                       }
                     : (labels[tab.id] ?? { primary: tab.title });
                 const isDragging = dragTabId === tab.id;

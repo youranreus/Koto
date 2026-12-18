@@ -614,7 +614,7 @@ export interface ConnectedDesktop {
     openFiles: () => void;
     openFile: (location: { path: string; line?: number }) => void;
     openDiff: () => void;
-    openTerminal: () => void;
+    openTerminal: (source?: "menu" | "keyboard" | "button") => void;
     openHtml: (payload: { title: string; html: string }) => void;
     render: (ctx: {
       panelWidth: number;
@@ -2003,17 +2003,13 @@ function ConnectedWindow({
     return () => flushPendingLayout();
   }, [flushPendingLayout]);
 
-  // Clear local optimistic override when scope changes (flushing prior scope layout first)
+  // Clear local optimistic override only when switching to a different session scope
+  // (flushing prior scope layout first). Keeping the current scope override prevents
+  // unrelated bridge.listen updates from reverting in-flight/throttled layout changes.
   useEffect(() => {
     flushPendingLayout();
     setLayoutOverride((prev) => (prev && prev.scope === workbenchScope ? prev : null));
   }, [workbenchScope, flushPendingLayout]);
-
-  // Drop optimistic override once authoritative view.workbench.layout updates for same scope
-  useEffect(() => {
-    if (!workbenchScope || !view.workbench?.layout) return;
-    setLayoutOverride((prev) => (prev && prev.scope === workbenchScope ? null : prev));
-  }, [workbenchScope, view.workbench?.layout]);
 
   const rawLayout: WorkspaceLayout =
     workbenchScope && layoutOverride?.scope === workbenchScope
@@ -2132,10 +2128,10 @@ function ConnectedWindow({
   );
 
   const openLiveTerminal = useCallback(
-    (fromMenuOrShortcut = false) => {
+    (source: "menu" | "keyboard" | "button" = "button") => {
       if (!workbenchTarget || !bridge.terminal || !view.terminals || !view.connected) return;
       const items = view.terminals.items;
-      if (fromMenuOrShortcut && items.length > 0) {
+      if (source !== "button" && items.length > 0) {
         const targetTermId =
           items.find((item) => item.id === view.terminals?.activeId)?.id ?? items[0]!.id;
         const tabId = terminalTabId(targetTermId);
@@ -2143,14 +2139,19 @@ function ConnectedWindow({
         const pinned = opened.pinned.includes(tabId) ? opened.pinned : [...opened.pinned, tabId];
         persistLayout({ ...opened, pinned, selected: tabId }, false);
         updateCurrentTransient((t) => ({ ...t, ephemeralSelectedId: null }));
-        if (view.terminals.collapsed) {
+        if (source === "menu" && view.terminals.collapsed) {
           void bridge.terminal({ ...workbenchTarget, kind: "toggle" }).catch(() => {});
         }
         return;
       }
-      // If triggered by menu/shortcut when no terminals exist, `toggle` uses receiveTerminalMenu
-      // in Electron preload; direct button clicks use `open` with `data-terminal-action`.
-      const actionKind = fromMenuOrShortcut ? "toggle" : "open";
+      if (source === "keyboard" && items.length === 0) {
+        // In Electron, Command+J is routed through native menu (`source === "menu"`) with
+        // receiveTerminalMenu authorization; if handled via DOM keydown without an existing PTY,
+        // open the workbench empty state so the user can launch a terminal via a trusted click.
+        persistLayout(setWorkbenchOpen(effectiveLayout, true), false);
+        return;
+      }
+      const actionKind = source === "menu" ? "toggle" : "open";
       void bridge.terminal({ ...workbenchTarget, kind: actionKind }).catch(() => {
         pushToast({
           message: "终端操作失败，请检查设备连接、工作目录和终端权限。",
@@ -2492,6 +2493,7 @@ function ConnectedWindow({
       view={view}
       bridge={bridge}
       commands={terminalCommands}
+      alwaysRightDock
       appendReference={(text) => handleQuoteReference(text)}
       unmaximizeWorkbench={() => {
         if (effectiveLayout.right.mode === "maximized") {
@@ -2555,7 +2557,7 @@ function ConnectedWindow({
               }
             },
             openDiff: openLiveDiff,
-            openTerminal: () => openLiveTerminal(true),
+            openTerminal: (source = "keyboard") => openLiveTerminal(source),
             openHtml: openLiveHtml,
             render: ({ panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
               workbenchTarget ? (
@@ -2584,7 +2586,7 @@ function ConnectedWindow({
                   }
                   onOpenDiff={openLiveDiff}
                   onOpenHtmlPreview={openLiveHtml}
-                  onOpenTerminal={() => openLiveTerminal(false)}
+                  onOpenTerminal={() => openLiveTerminal("button")}
                   onSelectTab={(tabId) =>
                     applyTransition(selectLiveTab(effectiveLayout, currentTransient, tabId))
                   }
