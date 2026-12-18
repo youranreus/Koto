@@ -63,11 +63,21 @@ type Props = {
   inlineSkills?: ReadonlyMap<string, string> | undefined;
 };
 const noSkills: readonly string[] = [];
+function isExternalDirectoryHref(href: string): boolean {
+  return /^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+\/$/.test(href);
+}
+
 function mentions(text: string, names: readonly string[]) {
   const ranges = skillMentions(text, names);
   for (const match of text.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+)\)/gu)) {
     const href = match[1] ?? "";
-    if (workspacePath(href) || /^#msg-\d+$/.test(href))
+    if (
+      workspacePath(href) ||
+      isExternalDirectoryHref(href) ||
+      /^#msg-\d+$/.test(href) ||
+      /^#att-[^)\r\n]+$/.test(href) ||
+      /^#paste-\d+$/.test(href)
+    )
       ranges.push({ start: match.index, end: match.index + match[0].length });
   }
   const result: typeof ranges = [];
@@ -108,10 +118,16 @@ function $projectMentions(
     const isLinkToken = token.startsWith("[");
     const linkHref = isLinkToken ? token.slice(token.lastIndexOf("](") + 2, -1) : "";
     const isQuoteRef = isLinkToken && /^#msg-\d+$/.test(linkHref);
+    const isAttachmentRef =
+      isLinkToken && (/^#att-[^)\r\n]+$/.test(linkHref) || /^#paste-\d+$/.test(linkHref));
     const label = isLinkToken
       ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]")
       : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
-    const isDir = isLinkToken && !isQuoteRef && label.endsWith("/");
+    const isDir =
+      isLinkToken &&
+      !isQuoteRef &&
+      !isAttachmentRef &&
+      (label.endsWith("/") || isExternalDirectoryHref(linkHref));
     part.replace(
       new MentionNode({
         kind: isQuoteRef ? "quote" : isLinkToken ? (isDir ? "directory" : "file") : "skill",

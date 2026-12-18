@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -220,4 +220,42 @@ test("failed IDs stay bound to the original target and never substitute new text
   expect(result.error).toContain("失效");
   expect(result.composer?.prompt).toBe("new");
   expect(retry).toHaveBeenCalledWith("failed");
+});
+
+test("dropping a directory (inside or outside workspace) inserts an inline folder chip token into the draft", async ({
+  onTestFinished,
+}) => {
+  const { desktop, client, storage } = fixture(onTestFinished);
+  const realRoot = mkdtempSync(join(tmpdir(), "koto-drop-repo-"));
+  const outsideDir = mkdtempSync(join(tmpdir(), "koto-drop-ext-"));
+  onTestFinished(() => {
+    rmSync(realRoot, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  });
+  const saved = storage.load();
+  if (saved?.project) {
+    storage.save({
+      ...saved,
+      project: { ...saved.project, rootPath: realRoot },
+      directory: (saved.directory ?? []).map((p) =>
+        p.projectId === "p" ? { ...p, rootPath: realRoot } : p,
+      ),
+    });
+  }
+  const freshClient = new LocalClient({ storage });
+  const freshDesktop = new LocalDesktop(freshClient, { pick: async () => undefined }, vi.fn());
+  onTestFinished(() => freshDesktop.close());
+  void desktop;
+  void client;
+
+  const insideDir = join(realRoot, "packages", "ui");
+  mkdirSync(insideDir, { recursive: true });
+
+  const first = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, insideDir);
+  expect(first.error).toBeUndefined();
+  expect(first.composer?.prompt).toContain("[packages/ui/](packages/ui/)");
+
+  const second = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideDir);
+  expect(second.error).toBeUndefined();
+  expect(second.composer?.prompt).toContain(`(${outsideDir}/)`);
 });

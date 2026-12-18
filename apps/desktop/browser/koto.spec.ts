@@ -619,27 +619,38 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
   await page.goto(`${server.url}/app?desktop=koto`);
   const input = page.getByRole("textbox", { name: "消息" });
   const add = page.getByRole("button", { name: "添加附件", exact: true });
-  const remove = page.getByRole("button", { name: "移除附件 说明.md" });
+  const inlineChip = input.locator('[data-chip="说明.md"]');
   await input.fill("保留");
   await add.click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({ kind: "attachFile", targetKey: "local", projectId: "p", sessionId: "s" });
   await expect(input).toHaveText("保留");
-  await expect(remove).toHaveCount(0);
+  await expect(inlineChip).toHaveCount(0);
   await add.click();
-  await remove.click();
+  await expect(page.locator("[data-composer-attachments='true']")).toHaveCount(0);
+  await expect(inlineChip).toBeVisible();
+  await expect(inlineChip).toHaveAttribute("data-mention-kind", "file");
+  // Deleting the inline file chip via Backspace triggers removeAttachment
+  await input.press("Backspace");
+  await input.press("Backspace");
   await expect
-    .poll(() => calls.at(-1))
+    .poll(() => calls.find((i) => i.kind === "removeAttachment"))
     .toMatchObject({ kind: "removeAttachment", attachmentId: "attachment" });
+  await expect(inlineChip).toHaveCount(0);
   await input.fill("");
   await add.click();
-  await expect(remove).toBeVisible();
+  await expect(inlineChip).toBeVisible();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect
     .poll(() => calls.at(-1))
-    .toMatchObject({ kind: "prompt", sessionId: "s", prompt: "", attachmentIds: ["attachment"] });
-  await expect(remove).toHaveCount(0);
+    .toMatchObject({
+      kind: "prompt",
+      sessionId: "s",
+      prompt: "[说明.md](#att-attachment) ",
+      attachmentIds: ["attachment"],
+    });
+  await expect(inlineChip).toHaveCount(0);
 });
 
 test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏出", async ({ page }) => {
@@ -2949,7 +2960,7 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
     "skill",
   );
 
-  // 2. Large pasted text (> 32 KiB) turns into pastedTexts chip
+  // 2. Large pasted text (> 32 KiB) turns into an inline file chip inside the composer
   const bigText = "line-content-".repeat(3000);
   await input.evaluate((node, text) => {
     const dt = new DataTransfer();
@@ -2958,9 +2969,13 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
       new ClipboardEvent("paste", { clipboardData: dt, cancelable: true, bubbles: true }),
     );
   }, bigText);
-  await expect(page.getByRole("button", { name: "移除粘贴的文本-1.txt" })).toBeVisible();
-  await page.getByRole("button", { name: "移除粘贴的文本-1.txt" }).click();
-  await expect(page.getByRole("button", { name: "移除粘贴的文本-1.txt" })).toHaveCount(0);
+  await expect(page.locator("[data-composer-attachments='true']")).toHaveCount(0);
+  const pastedChip = input.locator('[data-chip="粘贴的文本-1.txt"]');
+  await expect(pastedChip).toBeVisible();
+  await expect(pastedChip).toHaveAttribute("data-mention-kind", "file");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await expect(pastedChip).toHaveCount(0);
 
   // 3. Quote code block & quote user message (inline quote chip directly inside composer, no top bar)
   await page.locator(".codeBlock").first().getByRole("button", { name: /引用/ }).click();

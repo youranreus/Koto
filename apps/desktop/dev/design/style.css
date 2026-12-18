@@ -580,6 +580,17 @@ textarea {
   max-height: 36%;
   overflow: auto;
   border-radius: var(--koto-radius-composer);
+  transition:
+    border-color var(--koto-motion-fast) ease-out,
+    box-shadow var(--koto-motion-fast) ease-out,
+    background-color var(--koto-motion-fast) ease-out;
+}
+.composer[data-drag-over="true"] {
+  border-color: var(--koto-border-focus);
+  background: color-mix(in srgb, var(--koto-bg-elevated) 94%, var(--koto-accent-fill));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--koto-border-focus) 28%, transparent),
+    0 3px 14px var(--koto-elevation-control-shadow);
 }
 aside .row {
   gap: 0;

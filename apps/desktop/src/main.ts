@@ -496,7 +496,10 @@ function start() {
       (intent.kind !== "attachFile" &&
         !(intent.kind === "assistant" && intent.action.kind === "attachFile")) ||
       typeof path !== "string" ||
-      !main?.isFocused()
+      panels > 0 ||
+      !main ||
+      main.isDestroyed() ||
+      !main.isVisible()
     )
       throw new StatusDenied("拒绝访问");
     try {

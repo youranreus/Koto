@@ -103,6 +103,7 @@ export interface ComposerPanelProps {
         attach: () => void;
         pasteAttachment?: (() => void) | undefined;
         onPaste?: ClipboardEventHandler<HTMLDivElement> | undefined;
+        onDragEnterFiles?: (() => void) | undefined;
         pastedTexts?: readonly string[] | undefined;
         removePastedText?: ((index: number) => void) | undefined;
         messageReferences?: readonly { seq: number; text: string }[] | undefined;
@@ -572,6 +573,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const [boxWidth, setBoxWidth] = useState(0);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
   const [editingQueueText, setEditingQueueText] = useState("");
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
   const attachSerial = useRef(0);
 
   // Inline @file / $skill trigger detection at caret
@@ -1135,7 +1138,30 @@ export function ComposerPanel(props: ComposerPanelProps) {
             data-session-id={connected?.sessionId}
             data-composer-box="true"
             data-compact={isCompact ? "true" : "false"}
+            data-drag-over={isDragOver ? "true" : undefined}
             data-width-px={boxWidth}
+            onDragEnter={(event) => {
+              if (!event.dataTransfer?.types.includes("Files")) return;
+              dragDepthRef.current += 1;
+              if (dragDepthRef.current === 1) {
+                setIsDragOver(true);
+                connected?.onDragEnterFiles?.();
+              }
+            }}
+            onDragOver={(event) => {
+              if (!event.dataTransfer?.types.includes("Files")) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "copy";
+            }}
+            onDragLeave={() => {
+              if (dragDepthRef.current <= 0) return;
+              dragDepthRef.current -= 1;
+              if (dragDepthRef.current === 0) setIsDragOver(false);
+            }}
+            onDrop={() => {
+              dragDepthRef.current = 0;
+              setIsDragOver(false);
+            }}
           >
             {/* Inline @file / $skill completion popup */}
             {mentionTrigger && mentionCandidates.length > 0 && (
@@ -1166,8 +1192,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
               </div>
             )}
 
-            {/* Uploaded file / image attachments & large pasted text chips */}
-            {(attachments.length > 0 || pastedTexts.length > 0) && (
+            {/* Uploaded file / image attachments (design-preview textarea mode only; connected mode renders inline file chips inside the editor) */}
+            {!connected && attachments.length > 0 && (
               <div className="composerAttachments" data-composer-attachments="true">
                 {attachments.map((att) => (
                   <button
@@ -1176,7 +1202,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     className="composerAttachPill"
                     aria-label={`移除附件 ${att.name}`}
                     disabled={disabled}
-                    onClick={() => (connected?.removeAttachment ?? onRemoveAttachment)(att.id)}
+                    onClick={() => onRemoveAttachment(att.id)}
                   >
                     {att.kind === "image" ? (
                       <Icon name="image" size="xs" />
@@ -1187,23 +1213,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     <Icon name="x" size="xs" />
                   </button>
                 ))}
-                {pastedTexts.map((text, index) => {
-                  const filename = `粘贴的文本-${index + 1}.txt`;
-                  return (
-                    <button
-                      type="button"
-                      key={`${filename}-${text.length}`}
-                      className="composerAttachPill"
-                      aria-label={`移除${filename}`}
-                      disabled={disabled}
-                      onClick={() => connected?.removePastedText?.(index)}
-                    >
-                      <FileIcon path={filename} />
-                      <span>{filename}</span>
-                      <Icon name="x" size="xs" />
-                    </button>
-                  );
-                })}
               </div>
             )}
 

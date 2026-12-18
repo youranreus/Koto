@@ -114,6 +114,7 @@ export function computeOrderedListExtraCh(start: number, count: number): number 
 export type InlineMentionSegment =
   | { kind: "text"; text: string }
   | { kind: "file"; path: string; line?: number | undefined; label: string }
+  | { kind: "attachment"; id: string; label: string }
   | { kind: "skill"; name: string; label: string }
   | { kind: "quote"; seq: number; label: string };
 
@@ -157,10 +158,24 @@ export function parseInlineMentions(
     const raw = match[0] ?? "";
     if (match[2]) {
       const quoteMatch = /^#msg-(\d+)$/.exec(match[2]);
+      const attMatch = /^#att-([^)\r\n]+)$/.exec(match[2]);
+      const pasteMatch = /^#paste-(\d+)$/.exec(match[2]);
       if (quoteMatch) {
         segments.push({
           kind: "quote",
           seq: Number(quoteMatch[1]),
+          label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+        });
+      } else if (attMatch || pasteMatch) {
+        segments.push({
+          kind: "attachment",
+          id: attMatch ? (attMatch[1] ?? "") : `paste-${pasteMatch?.[1] ?? ""}`,
+          label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+        });
+      } else if (/^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+\/$/.test(match[2])) {
+        segments.push({
+          kind: "file",
+          path: match[2],
           label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
         });
       } else {

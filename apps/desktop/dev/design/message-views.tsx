@@ -251,6 +251,16 @@ export function UserMessageBubble({
     });
   })();
 
+  const inlineAttachmentIds = new Set(
+    segments
+      .filter(
+        (item): item is { seg: { kind: "attachment"; id: string; label: string }; key: string } =>
+          item.seg.kind === "attachment",
+      )
+      .map((item) => item.seg.id),
+  );
+  const separateAttachments = attachments?.filter((att) => !inlineAttachmentIds.has(att.id));
+
   return (
     <div
       className={`userMessageWrap${animateEnter ? " messageEnter" : ""}`}
@@ -261,9 +271,9 @@ export function UserMessageBubble({
         className={`userBubble message ${cornerClasses} ${overflows ? "isLong" : ""}`}
         data-collapsed={isCollapsed ? "true" : "false"}
       >
-        {attachments && attachments.length > 0 && (
+        {separateAttachments && separateAttachments.length > 0 && (
           <div className="userAttachRow">
-            {attachments.map((att) => (
+            {separateAttachments.map((att) => (
               <span key={att.id} className="userAttachChip">
                 {att.kind === "image" ? (
                   <Icon name="image" size="xs" />
@@ -294,6 +304,14 @@ export function UserMessageBubble({
                   {isDir ? <Icon name="folder" size="sm" /> : <FileIcon path={seg.path} />}
                   <span>{seg.label}</span>
                 </button>
+              );
+            }
+            if (seg.kind === "attachment") {
+              return (
+                <span key={key} className="inlineMentionTag" data-mention-kind="file">
+                  <FileIcon path={seg.label} />
+                  <span>{seg.label}</span>
+                </span>
               );
             }
             if (seg.kind === "skill") {

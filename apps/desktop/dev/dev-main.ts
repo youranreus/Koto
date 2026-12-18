@@ -791,7 +791,10 @@ function registerIpc() {
         (intent.kind !== "attachFile" &&
           !(intent.kind === "assistant" && intent.action.kind === "attachFile")) ||
         typeof filePath !== "string" ||
-        !canAcceptAction()
+        panels > 0 ||
+        !mainWindow ||
+        mainWindow.isDestroyed() ||
+        (!headless && !mainWindow.isVisible())
       ) {
         throw new StatusDenied("拒绝访问");
       }

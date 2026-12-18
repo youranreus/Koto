@@ -881,6 +881,62 @@ function turns(
   return result;
 }
 
+function formatInlineAttachmentToken(id: string, filename: string): string {
+  const escaped = filename.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+  return `[${escaped}](#att-${id})`;
+}
+
+function formatInlinePasteToken(id: number): string {
+  return `[粘贴的文本-${id}.txt](#paste-${id})`;
+}
+
+function extractInlineAttachmentIds(prompt: string): Set<string> {
+  const ids = new Set<string>();
+  for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(#att-([^)\r\n]+)\)/gu)) {
+    if (match[1]) ids.add(match[1]);
+  }
+  return ids;
+}
+
+function extractInlinePasteIds(prompt: string): Set<number> {
+  const ids = new Set<number>();
+  for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(#paste-(\d+)\)/gu)) {
+    const id = Number(match[1]);
+    if (Number.isInteger(id) && id > 0) ids.add(id);
+  }
+  return ids;
+}
+
+function stripInlineAttachmentToken(prompt: string, id: string): string {
+  const escapedId = id.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return prompt.replace(
+    new RegExp(`\\[(?:\\\\.|[^\\]\\\\\\r\\n])+\\]\\(#att-${escapedId}\\) ?`, "gu"),
+    "",
+  );
+}
+
+function extractDirectoryTokens(prompt: string): string[] {
+  const tokens: string[] = [];
+  for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(([^)\r\n]+\/)\)/gu)) {
+    if (match[0]) tokens.push(match[0]);
+  }
+  return tokens;
+}
+
+function focusComposerEnd() {
+  const editorEl = document.querySelector<HTMLElement>("[data-composer] [data-lexical-editor]");
+  if (!editorEl) return;
+  editorEl.focus();
+  const sel = window.getSelection();
+  if (sel) {
+    const range = document.createRange();
+    range.selectNodeContents(editorEl);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+}
+
 function formatInlineQuoteToken(
   seq: number,
   rawText: string,
@@ -1503,8 +1559,85 @@ function ConnectedWindow({
     }
   }, [view.turnActive, stoppingTurnId]);
 
-  const files = view.composer?.attachments ?? [];
+  const files = useMemo(() => view.composer?.attachments ?? [], [view.composer?.attachments]);
   const pastedTexts = draft.pastedTexts ?? [];
+  const syncedAttachmentsRef = useRef<{ scope: string; ids: Set<string> }>({
+    scope: composerKey,
+    ids: new Set(),
+  });
+  const lastServerPromptRef = useRef<{ scope: string; prompt: string }>({
+    scope: composerKey,
+    prompt:
+      view.composer?.projectId === projectId && view.composer?.sessionId === sessionId
+        ? view.composer.prompt
+        : "",
+  });
+
+  // Project newly attached / pasted / dropped files into inline [filename](#att-id) file chips inside the composer.
+  useEffect(() => {
+    if (syncedAttachmentsRef.current.scope !== composerKey) {
+      syncedAttachmentsRef.current = { scope: composerKey, ids: new Set() };
+    }
+    const prevIds = syncedAttachmentsRef.current.ids;
+    const currentIds = new Set(files.map((f) => f.id));
+    const added = files.filter((f) => !prevIds.has(f.id));
+    const removed = Array.from(prevIds).filter((id) => !currentIds.has(id));
+    syncedAttachmentsRef.current = { scope: composerKey, ids: currentIds };
+    if (added.length === 0 && removed.length === 0) return;
+
+    update((curr) => {
+      let nextPrompt = curr.prompt;
+      for (const id of removed) {
+        nextPrompt = stripInlineAttachmentToken(nextPrompt, id);
+      }
+      let appended = false;
+      for (const att of added) {
+        if (!nextPrompt.includes(`(#att-${att.id})`)) {
+          const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
+          nextPrompt = `${nextPrompt}${sepStr}${formatInlineAttachmentToken(att.id, att.filename)} `;
+          appended = true;
+        }
+      }
+      if (nextPrompt === curr.prompt) return curr;
+      if (appended) requestAnimationFrame(focusComposerEnd);
+      return { ...curr, prompt: nextPrompt };
+    });
+  }, [composerKey, files]);
+
+  // Project newly dropped folder tokens saved by main/local into inline folder chips without clobbering unsent typing.
+  const serverDraftPrompt =
+    view.composer?.projectId === projectId && view.composer?.sessionId === sessionId
+      ? view.composer.prompt
+      : "";
+  useEffect(() => {
+    if (lastServerPromptRef.current.scope !== composerKey) {
+      lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
+      return;
+    }
+    const prevServerPrompt = lastServerPromptRef.current.prompt;
+    lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
+    if (serverDraftPrompt === prevServerPrompt) return;
+    const prevDirTokens = new Set(extractDirectoryTokens(prevServerPrompt));
+    const newlyDroppedDirs = extractDirectoryTokens(serverDraftPrompt).filter(
+      (tok) => !prevDirTokens.has(tok),
+    );
+    if (newlyDroppedDirs.length === 0) return;
+    update((curr) => {
+      let nextPrompt = curr.prompt;
+      let changed = false;
+      for (const tok of newlyDroppedDirs) {
+        if (!nextPrompt.includes(tok)) {
+          const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
+          nextPrompt = `${nextPrompt}${sepStr}${tok} `;
+          changed = true;
+        }
+      }
+      if (!changed) return curr;
+      requestAnimationFrame(focusComposerEnd);
+      return { ...curr, prompt: nextPrompt };
+    });
+  }, [composerKey, serverDraftPrompt]);
+
   const messageReferences = view.composer?.references ?? [];
   const inlineReferenceSeqs = useMemo(() => extractInlineQuoteSeqs(prompt), [prompt]);
   const allReferenceSeqs = useMemo(
@@ -1701,9 +1834,18 @@ function ConnectedWindow({
         tone: "danger",
       });
     } else {
-      const nextDraft: Draft = { ...draft, pastedTexts: [...pastedTexts, text] };
+      const nextIndex = pastedTexts.length + 1;
+      const pasteToken = formatInlinePasteToken(nextIndex);
+      const sepStr = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
+      const nextPrompt = `${prompt}${sepStr}${pasteToken} `;
+      const nextDraft: Draft = {
+        ...draft,
+        prompt: nextPrompt,
+        pastedTexts: [...pastedTexts, text],
+      };
       update(nextDraft);
       scheduleDraftPersist(nextDraft);
+      requestAnimationFrame(focusComposerEnd);
     }
   };
 
@@ -2076,21 +2218,7 @@ function ConnectedWindow({
                 expanded: false,
               });
             }
-            requestAnimationFrame(() => {
-              const editorEl = document.querySelector<HTMLElement>(
-                "[data-composer] [data-lexical-editor]",
-              );
-              if (!editorEl) return;
-              editorEl.focus();
-              const sel = window.getSelection();
-              if (sel) {
-                const range = document.createRange();
-                range.selectNodeContents(editorEl);
-                range.collapse(false);
-                sel.removeAllRanges();
-                sel.addRange(range);
-              }
-            });
+            requestAnimationFrame(focusComposerEnd);
           },
           quoteReference: handleQuoteReference,
           openHandoff: (targetId) => {
@@ -2166,6 +2294,7 @@ function ConnectedWindow({
               void run({ kind: "pasteAttachment", ...target });
             },
             onPaste: handleComposerPaste,
+            onDragEnterFiles: flushDirtyDraft,
             pastedTexts,
             removePastedText: (index) => {
               const nextPasted = pastedTexts.filter((_, i) => i !== index);
@@ -2286,8 +2415,25 @@ function ConnectedWindow({
           },
           change: ({ draft: nextPrompt, selectionStart, selectionEnd, expanded }) => {
             if (nextPrompt !== undefined) {
+              const prevAttIds = extractInlineAttachmentIds(prompt);
+              const nextAttIds = extractInlineAttachmentIds(nextPrompt);
+              for (const id of prevAttIds) {
+                if (!nextAttIds.has(id) && files.some((f) => f.id === id)) {
+                  void run({ kind: "removeAttachment", ...target, attachmentId: id });
+                }
+              }
+              const nextPasteIds = extractInlinePasteIds(nextPrompt);
               update((prev) => {
-                const updatedDraft = { ...prev, prompt: nextPrompt };
+                const prevPasted = prev.pastedTexts ?? [];
+                const keptPasted =
+                  prevPasted.length > 0 && extractInlinePasteIds(prev.prompt).size > 0
+                    ? prevPasted.filter((_, idx) => nextPasteIds.has(idx + 1))
+                    : prevPasted;
+                const updatedDraft: Draft = {
+                  ...prev,
+                  prompt: nextPrompt,
+                  pastedTexts: keptPasted.length > 0 ? keptPasted : undefined,
+                };
                 scheduleDraftPersist(updatedDraft);
                 return updatedDraft;
               });

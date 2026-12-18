@@ -63,7 +63,10 @@ const listeners = new Set<(view: View) => void>();
 window.addEventListener(
   "dragover",
   (event) => {
-    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    if (event.dataTransfer?.types.includes("Files")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
   },
   true,
 );

@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import {
   harnessCatalogGetResultSchema,
   type LocalClient,
@@ -26,6 +28,29 @@ import {
   type LocalView,
   type RequestCard,
 } from "./onboarding-types.ts";
+
+function isDirectoryPath(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function formatDroppedDirectoryToken(droppedPath: string, projectRoot?: string): string {
+  if (projectRoot) {
+    const rel = relative(projectRoot, droppedPath);
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+      const normRel = rel.split(sep).join("/").replace(/\/+$/, "");
+      const escapedLabel = `${normRel}/`.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+      return `[${escapedLabel}](${normRel}/)`;
+    }
+  }
+  const normAbs = droppedPath.split(sep).join("/").replace(/\/+$/, "");
+  const name = basename(droppedPath) || normAbs;
+  const escapedLabel = `${name}/`.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
+  return `[${escapedLabel}](${normAbs}/)`;
+}
 
 interface Services extends AttachmentServices {
   connect?(): Promise<LocalConnection>;
@@ -1106,6 +1131,31 @@ export class LocalDesktop {
     try {
       composerTarget(this.client.snapshot(), intent);
       if (dropped === "") throw Error("single_attachment");
+      if (dropped !== undefined && isDirectoryPath(dropped)) {
+        const snapshot = this.client.snapshot();
+        const target = composerTarget(snapshot, intent);
+        const currentDraft =
+          snapshot.composer &&
+          snapshot.composer.projectId === target.projectId &&
+          snapshot.composer.sessionId === target.sessionId
+            ? snapshot.composer
+            : {
+                projectId: target.projectId,
+                ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+                prompt: "",
+              };
+        const token = formatDroppedDirectoryToken(dropped, snapshot.project?.rootPath);
+        if (!currentDraft.prompt.includes(token)) {
+          const { attachments: _attachments, references: _references, ...editable } = currentDraft;
+          const sepStr =
+            currentDraft.prompt.length > 0 && !/\s$/.test(currentDraft.prompt) ? " " : "";
+          this.client.saveDraft({
+            ...editable,
+            prompt: `${currentDraft.prompt}${sepStr}${token} `,
+          });
+        }
+        return this.view();
+      }
       const attachment =
         dropped !== undefined
           ? { path: dropped }
