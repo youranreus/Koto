@@ -835,7 +835,7 @@ export function LiveWorkbenchFiles({
           >
             <Icon name="chevron-right" size="xs" />
           </Button>
-          <nav className="wbBreadcrumb" aria-label="文件路径">
+          <div className="wbBreadcrumb" aria-label="文件路径">
             {breadcrumbs.map((segment, index) => {
               const isLast = index === breadcrumbs.length - 1;
               const segPath = breadcrumbs.slice(0, index + 1).join("/");
@@ -865,7 +865,7 @@ export function LiveWorkbenchFiles({
                 </span>
               );
             })}
-          </nav>
+          </div>
         </div>
 
         <div className="wbToolbarSpacer" />
