@@ -7,36 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		100000010000000000000001 /* KotoMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000001 /* KotoMacApp.swift */; };
-		100000010000000000000031 /* KotoMacWorkbenchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000031 /* KotoMacWorkbenchModel.swift */; };
-		100000010000000000000032 /* KotoSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000032 /* KotoSidebarView.swift */; };
-		100000010000000000000033 /* KotoFloatingComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000033 /* KotoFloatingComposerView.swift */; };
-		100000010000000000000034 /* KotoSessionCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000034 /* KotoSessionCanvasView.swift */; };
-		1000000100000000000000B2 /* KotoSessionFilePaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2000000100000000000000B2 /* KotoSessionFilePaneView.swift */; };
-		100000010000000000000076 /* KotoProjectSearchButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000076 /* KotoProjectSearchButton.swift */; };
-		100000010000000000000035 /* KotoMacWorkbenchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000035 /* KotoMacWorkbenchView.swift */; };
-		100000010000000000000036 /* KotoNewSessionSurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000036 /* KotoNewSessionSurfaceView.swift */; };
-		100000010000000000000037 /* KotoRuntimeRequestCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000037 /* KotoRuntimeRequestCardView.swift */; };
-		100000010000000000000038 /* KotoHandoffSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000038 /* KotoHandoffSheetView.swift */; };
-		100000010000000000000039 /* KotoDiffWebIslandView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000039 /* KotoDiffWebIslandView.swift */; };
-		10000001000000000000B075 /* KotoSourceReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000B075 /* KotoSourceReader.swift */; };
-		10000001000000000000003A /* KotoDiffSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003A /* KotoDiffSidebarView.swift */; };
-		10000001000000000000003B /* KotoTerminalSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003B /* KotoTerminalSessionController.swift */; };
-		10000001000000000000003C /* KotoTerminalDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003C /* KotoTerminalDrawerView.swift */; };
-		10000001000000000000081A /* KotoBrowserPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000081A /* KotoBrowserPreference.swift */; };
-		10000001000000000000081B /* KotoRunActionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000081B /* KotoRunActionView.swift */; };
-		10000001000000000000003D /* KotoProjectInfoPopoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003D /* KotoProjectInfoPopoverView.swift */; };
-		10000001000000000000003E /* KotoSettingsModalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003E /* KotoSettingsModalView.swift */; };
-		10000001000000000000003F /* KotoOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000003F /* KotoOnboardingView.swift */; };
-		100000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift */; };
-		100000010000000000000051 /* KotoMindComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000051 /* KotoMindComposerView.swift */; };
-		100000010000000000000052 /* KotoMindCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000052 /* KotoMindCanvasView.swift */; };
-		100000010000000000000053 /* KotoMindDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000053 /* KotoMindDrawerView.swift */; };
-		100000010000000000000054 /* KotoKanbanBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000054 /* KotoKanbanBoardView.swift */; };
-		100000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */; };
-		100000010000000000000056 /* KotoDispatchProposalCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000056 /* KotoDispatchProposalCardView.swift */; };
-		100000010000000000000059 /* KotoSessionSearchModalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000059 /* KotoSessionSearchModalView.swift */; };
-		100000010000000000000041 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000041 /* Assets.xcassets */; };
 		100000010000000000000002 /* KotoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000002 /* KotoIOSApp.swift */; };
 		100000010000000000000060 /* KotoIOSModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000060 /* KotoIOSModel.swift */; };
 		100000010000000000000061 /* KotoIOSRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000061 /* KotoIOSRootView.swift */; };
@@ -53,11 +23,6 @@
 		10000001000000000000006D /* KotoIOSSessionSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000006D /* KotoIOSSessionSettingsSheet.swift */; };
 		10000001000000000000006E /* KotoIOSApnsBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000006E /* KotoIOSApnsBridge.swift */; };
 		100000010000000000000042 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000042 /* Assets.xcassets */; };
-		100000010000000000000011 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000011 /* KotoProtocol */; };
-		100000010000000000000012 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000012 /* KotoCore */; };
-		100000010000000000000013 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000013 /* KotoDesign */; };
-		100000010000000000000014 /* KotoDiffWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000014 /* KotoDiffWeb */; };
-		100000010000000000000015 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000015 /* SwiftTerm */; };
 		100000010000000000000021 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000021 /* KotoProtocol */; };
 		100000010000000000000022 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000022 /* KotoCore */; };
 		100000010000000000000023 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000023 /* KotoDesign */; };
@@ -65,38 +30,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		200000010000000000000001 /* KotoMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMacApp.swift; sourceTree = "<group>"; };
-		200000010000000000000031 /* KotoMacWorkbenchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMacWorkbenchModel.swift; sourceTree = "<group>"; };
-		200000010000000000000032 /* KotoSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSidebarView.swift; sourceTree = "<group>"; };
-		200000010000000000000033 /* KotoFloatingComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoFloatingComposerView.swift; sourceTree = "<group>"; };
-		200000010000000000000034 /* KotoSessionCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSessionCanvasView.swift; sourceTree = "<group>"; };
-		2000000100000000000000B2 /* KotoSessionFilePaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSessionFilePaneView.swift; sourceTree = "<group>"; };
-		200000010000000000000076 /* KotoProjectSearchButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoProjectSearchButton.swift; sourceTree = "<group>"; };
-		200000010000000000000035 /* KotoMacWorkbenchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMacWorkbenchView.swift; sourceTree = "<group>"; };
-		200000010000000000000036 /* KotoNewSessionSurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoNewSessionSurfaceView.swift; sourceTree = "<group>"; };
-		200000010000000000000037 /* KotoRuntimeRequestCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoRuntimeRequestCardView.swift; sourceTree = "<group>"; };
-		200000010000000000000038 /* KotoHandoffSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoHandoffSheetView.swift; sourceTree = "<group>"; };
-		200000010000000000000039 /* KotoDiffWebIslandView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoDiffWebIslandView.swift; sourceTree = "<group>"; };
-		20000001000000000000B075 /* KotoSourceReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSourceReader.swift; sourceTree = "<group>"; };
-		20000001000000000000003A /* KotoDiffSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoDiffSidebarView.swift; sourceTree = "<group>"; };
-		20000001000000000000003B /* KotoTerminalSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoTerminalSessionController.swift; sourceTree = "<group>"; };
-		20000001000000000000003C /* KotoTerminalDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoTerminalDrawerView.swift; sourceTree = "<group>"; };
-		20000001000000000000081A /* KotoBrowserPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoBrowserPreference.swift; sourceTree = "<group>"; };
-		20000001000000000000081B /* KotoRunActionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoRunActionView.swift; sourceTree = "<group>"; };
-		20000001000000000000003D /* KotoProjectInfoPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoProjectInfoPopoverView.swift; sourceTree = "<group>"; };
-		20000001000000000000003E /* KotoSettingsModalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSettingsModalView.swift; sourceTree = "<group>"; };
-		20000001000000000000003F /* KotoOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoOnboardingView.swift; sourceTree = "<group>"; };
-		200000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KotoMacWorkbenchModel+Mind.swift"; sourceTree = "<group>"; };
-		200000010000000000000051 /* KotoMindComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMindComposerView.swift; sourceTree = "<group>"; };
-		200000010000000000000052 /* KotoMindCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMindCanvasView.swift; sourceTree = "<group>"; };
-		200000010000000000000053 /* KotoMindDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoMindDrawerView.swift; sourceTree = "<group>"; };
-		200000010000000000000054 /* KotoKanbanBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoKanbanBoardView.swift; sourceTree = "<group>"; };
-		200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KotoMacWorkbenchModel+Dispatch.swift"; sourceTree = "<group>"; };
-		200000010000000000000056 /* KotoDispatchProposalCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoDispatchProposalCardView.swift; sourceTree = "<group>"; };
-		200000010000000000000059 /* KotoSessionSearchModalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoSessionSearchModalView.swift; sourceTree = "<group>"; };
-		200000010000000000000057 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		200000010000000000000058 /* KotoMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoMac.entitlements; sourceTree = "<group>"; };
-		200000010000000000000041 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
 		200000010000000000000060 /* KotoIOSModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSModel.swift; sourceTree = "<group>"; };
 		200000010000000000000061 /* KotoIOSRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSRootView.swift; sourceTree = "<group>"; };
@@ -116,23 +49,10 @@
 		200000010000000000000070 /* KotoIOS.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoIOS.Release.entitlements; sourceTree = "<group>"; };
 		200000010000000000000068 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000010000000000000042 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		200000010000000000000003 /* KotoMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000010000000000000004 /* KotoIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		300000010000000000000001 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				100000010000000000000011 /* KotoProtocol in Frameworks */,
-				100000010000000000000012 /* KotoCore in Frameworks */,
-				100000010000000000000013 /* KotoDesign in Frameworks */,
-				100000010000000000000014 /* KotoDiffWeb in Frameworks */,
-				100000010000000000000015 /* SwiftTerm in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		300000010000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -158,49 +78,9 @@
 		400000010000000000000002 /* Apps */ = {
 			isa = PBXGroup;
 			children = (
-				400000010000000000000003 /* KotoMac */,
 				400000010000000000000004 /* KotoIOS */,
 			);
 			path = Apps;
-			sourceTree = "<group>";
-		};
-		400000010000000000000003 /* KotoMac */ = {
-			isa = PBXGroup;
-			children = (
-				200000010000000000000001 /* KotoMacApp.swift */,
-				200000010000000000000031 /* KotoMacWorkbenchModel.swift */,
-				200000010000000000000032 /* KotoSidebarView.swift */,
-				200000010000000000000033 /* KotoFloatingComposerView.swift */,
-				200000010000000000000034 /* KotoSessionCanvasView.swift */,
-				2000000100000000000000B2 /* KotoSessionFilePaneView.swift */,
-				200000010000000000000076 /* KotoProjectSearchButton.swift */,
-				200000010000000000000035 /* KotoMacWorkbenchView.swift */,
-				200000010000000000000036 /* KotoNewSessionSurfaceView.swift */,
-				200000010000000000000037 /* KotoRuntimeRequestCardView.swift */,
-				200000010000000000000038 /* KotoHandoffSheetView.swift */,
-				200000010000000000000039 /* KotoDiffWebIslandView.swift */,
-				20000001000000000000B075 /* KotoSourceReader.swift */,
-				20000001000000000000003A /* KotoDiffSidebarView.swift */,
-				20000001000000000000003B /* KotoTerminalSessionController.swift */,
-				20000001000000000000003C /* KotoTerminalDrawerView.swift */,
-				20000001000000000000081A /* KotoBrowserPreference.swift */,
-				20000001000000000000081B /* KotoRunActionView.swift */,
-				20000001000000000000003D /* KotoProjectInfoPopoverView.swift */,
-				20000001000000000000003E /* KotoSettingsModalView.swift */,
-				20000001000000000000003F /* KotoOnboardingView.swift */,
-				200000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift */,
-				200000010000000000000051 /* KotoMindComposerView.swift */,
-				200000010000000000000052 /* KotoMindCanvasView.swift */,
-				200000010000000000000053 /* KotoMindDrawerView.swift */,
-				200000010000000000000054 /* KotoKanbanBoardView.swift */,
-				200000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift */,
-				200000010000000000000056 /* KotoDispatchProposalCardView.swift */,
-				200000010000000000000059 /* KotoSessionSearchModalView.swift */,
-				200000010000000000000057 /* Info.plist */,
-				200000010000000000000058 /* KotoMac.entitlements */,
-				200000010000000000000041 /* Assets.xcassets */,
-			);
-			path = KotoMac;
 			sourceTree = "<group>";
 		};
 		400000010000000000000004 /* KotoIOS */ = {
@@ -232,7 +112,6 @@
 		400000010000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				200000010000000000000003 /* KotoMac.app */,
 				200000010000000000000004 /* KotoIOS.app */,
 			);
 			name = Products;
@@ -241,30 +120,6 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		500000010000000000000001 /* KotoMac */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 900000010000000000000002 /* Build configuration list for PBXNativeTarget "KotoMac" */;
-			buildPhases = (
-				600000010000000000000001 /* Sources */,
-				300000010000000000000001 /* Frameworks */,
-				610000010000000000000001 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = KotoMac;
-			packageProductDependencies = (
-				700000010000000000000011 /* KotoProtocol */,
-				700000010000000000000012 /* KotoCore */,
-				700000010000000000000013 /* KotoDesign */,
-				700000010000000000000014 /* KotoDiffWeb */,
-				700000010000000000000015 /* SwiftTerm */,
-			);
-			productName = KotoMac;
-			productReference = 200000010000000000000003 /* KotoMac.app */;
-			productType = "com.apple.product-type.application";
-		};
 		500000010000000000000002 /* KotoIOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 900000010000000000000003 /* Build configuration list for PBXNativeTarget "KotoIOS" */;
@@ -312,27 +167,17 @@
 				710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */,
 				710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */,
 				710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */,
-				720000010000000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 			);
 			productRefGroup = 400000010000000000000005 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				500000010000000000000001 /* KotoMac */,
 				500000010000000000000002 /* KotoIOS */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		610000010000000000000001 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				100000010000000000000041 /* Assets.xcassets in Resources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		610000010000000000000002 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -344,42 +189,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		600000010000000000000001 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				100000010000000000000001 /* KotoMacApp.swift in Sources */,
-				100000010000000000000031 /* KotoMacWorkbenchModel.swift in Sources */,
-				100000010000000000000032 /* KotoSidebarView.swift in Sources */,
-				100000010000000000000033 /* KotoFloatingComposerView.swift in Sources */,
-				100000010000000000000034 /* KotoSessionCanvasView.swift in Sources */,
-				1000000100000000000000B2 /* KotoSessionFilePaneView.swift in Sources */,
-				100000010000000000000076 /* KotoProjectSearchButton.swift in Sources */,
-				100000010000000000000035 /* KotoMacWorkbenchView.swift in Sources */,
-				100000010000000000000036 /* KotoNewSessionSurfaceView.swift in Sources */,
-				100000010000000000000037 /* KotoRuntimeRequestCardView.swift in Sources */,
-				100000010000000000000038 /* KotoHandoffSheetView.swift in Sources */,
-				100000010000000000000039 /* KotoDiffWebIslandView.swift in Sources */,
-				10000001000000000000B075 /* KotoSourceReader.swift in Sources */,
-				10000001000000000000003A /* KotoDiffSidebarView.swift in Sources */,
-				10000001000000000000003B /* KotoTerminalSessionController.swift in Sources */,
-				10000001000000000000003C /* KotoTerminalDrawerView.swift in Sources */,
-				10000001000000000000081A /* KotoBrowserPreference.swift in Sources */,
-				10000001000000000000081B /* KotoRunActionView.swift in Sources */,
-				10000001000000000000003D /* KotoProjectInfoPopoverView.swift in Sources */,
-				10000001000000000000003E /* KotoSettingsModalView.swift in Sources */,
-				10000001000000000000003F /* KotoOnboardingView.swift in Sources */,
-				100000010000000000000050 /* KotoMacWorkbenchModel+Mind.swift in Sources */,
-				100000010000000000000051 /* KotoMindComposerView.swift in Sources */,
-				100000010000000000000052 /* KotoMindCanvasView.swift in Sources */,
-				100000010000000000000053 /* KotoMindDrawerView.swift in Sources */,
-				100000010000000000000054 /* KotoKanbanBoardView.swift in Sources */,
-				100000010000000000000055 /* KotoMacWorkbenchModel+Dispatch.swift in Sources */,
-				100000010000000000000056 /* KotoDispatchProposalCardView.swift in Sources */,
-				100000010000000000000059 /* KotoSessionSearchModalView.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 		600000010000000000000002 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -427,54 +236,6 @@
 				CLANG_ENABLE_MODULES = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_VERSION = 6.0;
-			};
-			name = Release;
-		};
-		A00000010000000000000011 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/KotoMac/KotoMac.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Apps/KotoMac/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.mac;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = macosx;
-				SWIFT_VERSION = 6.0;
-			};
-			name = Debug;
-		};
-		A00000010000000000000012 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Apps/KotoMac/KotoMac.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_HARDENED_RUNTIME = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Apps/KotoMac/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.0;
-				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.mac;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
@@ -543,15 +304,6 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		900000010000000000000002 /* Build configuration list for PBXNativeTarget "KotoMac" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				A00000010000000000000011 /* Debug */,
-				A00000010000000000000012 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Debug;
-		};
 		900000010000000000000003 /* Build configuration list for PBXNativeTarget "KotoIOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -582,43 +334,7 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		720000010000000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
-			requirement = {
-				kind = exactVersion;
-				version = 1.11.2;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
-		700000010000000000000011 /* KotoProtocol */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */;
-			productName = KotoProtocol;
-		};
-		700000010000000000000012 /* KotoCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */;
-			productName = KotoCore;
-		};
-		700000010000000000000013 /* KotoDesign */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */;
-			productName = KotoDesign;
-		};
-		700000010000000000000014 /* KotoDiffWeb */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */;
-			productName = KotoDiffWeb;
-		};
-		700000010000000000000015 /* SwiftTerm */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 720000010000000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
-			productName = SwiftTerm;
-		};
 		700000010000000000000021 /* KotoProtocol */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */;

@@ -52,17 +52,6 @@ jobs:
             swift test --package-path "apple/Packages/$pkg"
           done
 
-      - name: Build KotoMac (macOS 26)
-        run: |
-          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
-          xcodebuild \
-            -workspace apple/Koto.xcworkspace \
-            -scheme KotoMac \
-            -destination "generic/platform=macOS" \
-            -derivedDataPath apple/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-
       - name: Build KotoIOS (iOS 26 Simulator)
         run: |
           export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -73,11 +62,6 @@ jobs:
             -derivedDataPath apple/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build
-
-      - name: Dry-run archive KotoMac
-        run: |
-          export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
-          bash deploy/scripts/archive-macos.sh --dry-run
 
       - name: Dry-run archive KotoIOS
         run: |

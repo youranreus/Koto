@@ -290,28 +290,24 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
     }
   });
 
-  it("enforces Apple v1.0 delivery configuration, entitlements, URL schemes, and zero #available baseline", () => {
+  it("enforces standalone iOS delivery configuration, entitlements, URL schemes, and zero #available baseline", () => {
     const pbxproj = readFileSync(join(REPO_ROOT, "apple/Koto.xcodeproj/project.pbxproj"), "utf8");
     expect(pbxproj).toContain("MARKETING_VERSION = 1.0.0;");
     expect(pbxproj).not.toContain("MARKETING_VERSION = 0.1.0;");
-    expect(pbxproj).toContain("ENABLE_HARDENED_RUNTIME = YES;");
-    expect(pbxproj).toContain("CODE_SIGN_ENTITLEMENTS = Apps/KotoMac/KotoMac.entitlements;");
-    expect(pbxproj).toContain("INFOPLIST_FILE = Apps/KotoMac/Info.plist;");
+    expect(pbxproj).not.toMatch(/KotoMac|SwiftTerm/i);
+    expect(pbxproj).toContain("INFOPLIST_FILE = Apps/KotoIOS/Info.plist;");
+    const pins = readFileSync(
+      join(REPO_ROOT, "apple/Koto.xcworkspace/xcshareddata/swiftpm/Package.resolved"),
+      "utf8",
+    );
+    expect(pins).not.toMatch(/swiftterm/i);
+    const schemes = join(REPO_ROOT, "apple/Koto.xcodeproj/xcshareddata/xcschemes");
+    expect(existsSync(join(schemes, "KotoIOS.xcscheme"))).toBe(true);
+    expect(existsSync(join(schemes, "KotoMac.xcscheme"))).toBe(false);
     expect(pbxproj).toContain("CODE_SIGN_ENTITLEMENTS = Apps/KotoIOS/KotoIOS.entitlements;");
     expect(pbxproj).toContain(
       "CODE_SIGN_ENTITLEMENTS = Apps/KotoIOS/KotoIOS.Release.entitlements;",
     );
-
-    const macInfoPlist = readFileSync(join(REPO_ROOT, "apple/Apps/KotoMac/Info.plist"), "utf8");
-    expect(macInfoPlist).toContain("<string>koto</string>");
-    expect(macInfoPlist).toContain("public.app-category.developer-tools");
-
-    const macEntitlements = readFileSync(
-      join(REPO_ROOT, "apple/Apps/KotoMac/KotoMac.entitlements"),
-      "utf8",
-    );
-    expect(macEntitlements).toContain("<key>com.apple.security.app-sandbox</key>");
-    expect(macEntitlements).toContain("<false/>");
 
     const iosInfoPlist = readFileSync(join(REPO_ROOT, "apple/Apps/KotoIOS/Info.plist"), "utf8");
     expect(iosInfoPlist).toContain("<string>koto</string>");
@@ -331,14 +327,6 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
     );
     expect(iosReleaseEnt).toContain("<string>production</string>");
 
-    // ExportOptions templates must contain placeholders only (never hardcoded personal Team IDs)
-    const macTemplate = readFileSync(
-      join(REPO_ROOT, "deploy/apple/ExportOptions-macOS-DeveloperID.plist.template"),
-      "utf8",
-    );
-    expect(macTemplate).toContain("__APPLE_TEAM_ID__");
-    expect(macTemplate).toContain("<string>developer-id</string>");
-
     const iosTemplate = readFileSync(
       join(REPO_ROOT, "deploy/apple/ExportOptions-iOS-TestFlight.plist.template"),
       "utf8",
@@ -346,15 +334,9 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
     expect(iosTemplate).toContain("__APPLE_TEAM_ID__");
     expect(iosTemplate).toContain("<string>app-store-connect</string>");
 
-    // Executable archive scripts and release runbook must exist
-    for (const rel of [
-      "deploy/scripts/archive-macos.sh",
-      "deploy/scripts/archive-ios-testflight.sh",
-    ]) {
-      accessSync(join(REPO_ROOT, rel), constants.X_OK);
-    }
+    accessSync(join(REPO_ROOT, "deploy/scripts/archive-ios-testflight.sh"), constants.X_OK);
     expect(readFileSync(join(REPO_ROOT, "docs/release/apple-delivery.md"), "utf8")).toContain(
-      "archive-macos.sh --dry-run",
+      "archive-ios-testflight.sh --dry-run",
     );
 
     // Zero legacy #available branches across ALL Apple apps and SwiftPM packages (macOS 26 / iOS 26 baseline)
