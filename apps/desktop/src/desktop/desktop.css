@@ -3124,7 +3124,6 @@
   flex-direction: column;
   height: 100%;
   background: var(--koto-bg-canvas);
-  border-left: 0.5px solid var(--koto-border-secondary);
   box-sizing: border-box;
 }
 
@@ -3133,8 +3132,40 @@
   align-items: center;
   justify-content: space-between;
   flex: none;
-  min-height: 48px;
-  padding: 12px 12px 4px;
+  min-height: 52px;
+  padding: 10px 14px 2px;
+  box-sizing: border-box;
+}
+
+.m7InspectorIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--koto-radius-full);
+  background: transparent;
+  color: var(--koto-icon-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--koto-motion-fast) ease-out,
+    color var(--koto-motion-fast) ease-out;
+}
+
+.m7InspectorIconBtn:hover {
+  background: var(--koto-fill-hover);
+  color: var(--koto-icon-primary);
+}
+
+.m7InspectorIconBtn:active {
+  background: var(--koto-fill-active);
+}
+
+.m7InspectorIconBtn:focus-visible {
+  outline: 2px solid var(--koto-border-focus);
+  outline-offset: -2px;
 }
 
 .m7InspectorScroll {

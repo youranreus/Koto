@@ -38,7 +38,16 @@ export type Completion = {
   label: string;
   detail?: string;
   token: string;
-  kind?: "file" | "directory" | "skill" | "command" | undefined;
+  kind?:
+    | "file"
+    | "directory"
+    | "skill"
+    | "command"
+    | "machine"
+    | "project"
+    | "session"
+    | "task"
+    | undefined;
   prefix?: string | undefined;
   directory?: string | undefined;
   scope?: "project" | "user" | undefined;
@@ -58,6 +67,8 @@ type Props = {
   onSubmit: () => void;
   onPaste?: ClipboardEventHandler<HTMLDivElement>;
   complete?: Complete | undefined;
+  completeEmptyMessages?: { file?: string | undefined; skill?: string | undefined } | undefined;
+  onPickCompletion?: ((option: Completion) => boolean) | undefined;
   context?: string;
   skillNames?: readonly string[] | undefined;
   inlineSkills?: ReadonlyMap<string, string> | undefined;
@@ -191,6 +202,8 @@ function Editor({
   onPaste,
   onSubmit,
   complete,
+  completeEmptyMessages,
+  onPickCompletion,
   panel,
   disabled,
   context,
@@ -200,7 +213,7 @@ function Editor({
   skillNames = noSkills,
 }: Props) {
   const [editor] = useLexicalComposerContext();
-  const props = useRef({ onChange, complete });
+  const props = useRef({ onChange, complete, onPickCompletion });
   const id = useId();
   const composing = useRef(false);
 
@@ -219,7 +232,7 @@ function Editor({
       : [];
   const selected = items[index];
   useLayoutEffect(() => {
-    props.current = { onChange, complete };
+    props.current = { onChange, complete, onPickCompletion };
   });
   useLayoutEffect(() => editor.setEditable(!disabled), [editor, disabled]);
   useLayoutEffect(() => {
@@ -305,12 +318,31 @@ function Editor({
     };
   }, [trigger, context, disabled, panel]);
   function choose(option: Completion) {
+    if (props.current.onPickCompletion?.(option)) {
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          if (!trigger || !same(trigger, $trigger(inline)) || !$isRangeSelection(selection)) return;
+          selection.anchor.set(trigger.key, trigger.offset - trigger.query.length - 1, "text");
+          selection.removeText();
+        },
+        { tag: HISTORY_PUSH_TAG, discrete: true },
+      );
+      setTrigger(undefined);
+      return;
+    }
     editor.update(
       () => {
         const selection = $getSelection();
         if (!trigger || !same(trigger, $trigger(inline)) || !$isRangeSelection(selection)) return;
         selection.anchor.set(trigger.key, trigger.offset - trigger.query.length - 1, "text");
-        if (inline && option.kind) {
+        if (
+          inline &&
+          (option.kind === "file" ||
+            option.kind === "directory" ||
+            option.kind === "skill" ||
+            option.kind === "command")
+        ) {
           const label =
             option.kind === "skill"
               ? (option.displayName ?? skillDisplayName(option.label))
@@ -453,8 +485,8 @@ function Editor({
             {results?.target !== trigger
               ? "正在查找…"
               : trigger.kind === "file"
-                ? "未找到文件或目录"
-                : "未找到技能"}
+                ? (completeEmptyMessages?.file ?? "未找到文件或目录")
+                : (completeEmptyMessages?.skill ?? "未找到技能")}
           </span>
         </div>
       )}
@@ -522,6 +554,26 @@ function Editor({
                     {item.label.startsWith("/") ? item.label : `${item.prefix ?? "/"}${item.label}`}
                   </span>
                   {item.detail && <span className={styles.desc}>{item.detail}</span>}
+                </>
+              ) : item.kind === "machine" ||
+                item.kind === "project" ||
+                item.kind === "session" ||
+                item.kind === "task" ? (
+                <>
+                  <Icon
+                    name={
+                      item.kind === "machine"
+                        ? "laptop"
+                        : item.kind === "project"
+                          ? "folder"
+                          : item.kind === "session"
+                            ? "messages"
+                            : "columns-2"
+                    }
+                    size="sm"
+                  />
+                  <span className={styles.name}>{item.label}</span>
+                  {item.detail && <span className={styles.dir}>{item.detail}</span>}
                 </>
               ) : (
                 <>

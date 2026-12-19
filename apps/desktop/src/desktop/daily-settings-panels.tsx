@@ -1514,7 +1514,6 @@ export function HubAndDevicesSettingsPanel({
           <div className="settingsEmptyRow">尚未发现可用设备，请连接本机后台服务或配对 Hub</div>
         ) : (
           devices.map((item) => {
-            const active = item.machineId === view.machineId;
             const duplicateName =
               !item.local &&
               devices.filter((other) => !other.local && other.name === item.name).length > 1;
@@ -1524,20 +1523,9 @@ export function HubAndDevicesSettingsPanel({
                   <strong>
                     <Icon name="laptop" size="sm" /> {item.local ? "本机" : item.name}
                     {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
-                    {active ? "（当前）" : ""}
                   </strong>
                   <small>{item.connected ? "在线" : "未连接"}</small>
                 </span>
-                {!active && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy || pending}
-                    onClick={() => void onIntent({ kind: "switch", machineId: item.machineId })}
-                  >
-                    切换设备
-                  </Button>
-                )}
               </div>
             );
           })

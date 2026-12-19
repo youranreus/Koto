@@ -5167,6 +5167,11 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
             if (intent.action.kind === "retry" || intent.action.kind === "discard") {
               assistant.pending = undefined as unknown as typeof assistant.pending;
             }
+            if (intent.action.kind === "addReference" && intent.action.uri) {
+              if (!assistant.draft.references.some((r) => r.uri === intent.action?.uri)) {
+                assistant.draft.references.push({ uri: intent.action.uri });
+              }
+            }
             if (intent.action.kind === "send") {
               assistant.groups.push({
                 role: "user",
@@ -5184,6 +5189,8 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
                 ],
               });
               assistant.draft.text = "";
+              assistant.draft.references = [];
+              assistant.draft.attachments = [];
             }
           }
           if (intent.kind === "task" && intent.action?.kind === "attach" && intent.action.taskId) {
@@ -5275,9 +5282,18 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await confirmRetry.click();
   await expect(recovery).toHaveCount(0);
 
-  // Shared Lexical composer in Assistant mode: type and send with Enter
-  const editor = page.locator("[data-composer][data-assistant] [data-lexical-editor]");
+  // Shared Lexical composer in Assistant mode: supports @ cross-device completion & send, collapses to single-line compact once empty
+  const assistantComposerBox = page.locator("[data-composer][data-assistant]");
+  const editor = assistantComposerBox.locator("[data-lexical-editor]");
   await editor.click();
+  await editor.pressSequentially("@验证");
+  const mentionListbox = assistantComposerBox.getByRole("listbox", { name: "补全" });
+  await expect(mentionListbox).toBeVisible();
+  await expect(mentionListbox).toContainText("验证跨机派发同步");
+  await expect(mentionListbox).toContainText("任务");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Meta+a");
+  await page.keyboard.press("Backspace");
   await editor.pressSequentially("继续同步远端日志");
   await expect
     .poll(() =>
@@ -5294,11 +5310,16 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await expect(page.locator("[data-transcript-kind='assistant']")).toContainText(
     "继续同步远端日志",
   );
+  await expect(assistantComposerBox).toHaveAttribute("data-compact", "true");
 
-  // Top floating identity capsule toggles Assistant Inspector Drawer (Grok Bot style), Esc closes & returns focus
+  // Top floating identity capsule toggles Assistant Inspector Drawer (Grok Bot style), resizable sash present, Esc closes & returns focus
   await page.locator("[data-assistant-drawer-toggle='true']").click();
   const drawer = page.locator("[data-assistant-drawer='true']");
   await expect(drawer).toBeVisible();
+  const drawerSash = page.getByRole("slider", { name: "助理面板宽度" });
+  await expect(drawerSash).toBeVisible();
+  await drawerSash.fill("420");
+  await expect(drawerSash).toHaveValue("420");
   await expect(drawer.locator("[data-assistant-avatar-trigger='true']")).toBeVisible();
   await expect(drawer.locator("[data-assistant-drawer-settings='true']")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -5652,6 +5673,10 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   // Jump from dispatched coding session back to Assistant via "前往小琴会话"
   await page.locator("[data-jump-assistant-origin='true']").click();
   await expect(page.locator("[data-dispatch-proposal='prop-2']")).toBeVisible();
+  await expect(page.locator("[data-composer][data-assistant]")).toHaveAttribute(
+    "data-compact",
+    "true",
+  );
 
   // Emergency global panic stop inside right-side Inspector Drawer locks approval, then unlock re-enables and approves dispatch
   await page.locator("[data-assistant-drawer-toggle='true']").click();
@@ -5694,6 +5719,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
     "data-variant",
     "accent",
   );
+  await expect(settingsDialog.getByRole("button", { name: "切换设备" })).toHaveCount(0);
   await page.locator("#settings-助理").click();
   await expect(settingsDialog.locator("[data-settings-assistant='true']")).toBeVisible();
   await expect(settingsDialog.locator("[data-settings-assistant='true'] h3")).toHaveText("助理");

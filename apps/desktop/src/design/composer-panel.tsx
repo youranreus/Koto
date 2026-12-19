@@ -1,6 +1,7 @@
 import {
   Button,
   type Complete,
+  type Completion,
   ComposerEditor,
   DropdownMenu,
   FileIcon,
@@ -95,6 +96,7 @@ const MENTION_SKILLS = [
 
 export interface ComposerPanelProps {
   draftControls?: ReactNode;
+  aboveComposer?: ReactNode;
   connected?:
     | {
         assistant?: boolean | undefined;
@@ -119,6 +121,10 @@ export interface ComposerPanelProps {
         removeAttachment: (id: string) => void;
         skillLabels: ReadonlyMap<string, string>;
         complete: Complete;
+        completeEmptyMessages?:
+          | { file?: string | undefined; skill?: string | undefined }
+          | undefined;
+        onPickCompletion?: ((option: Completion) => boolean) | undefined;
         controls: ReactNode;
         branchControl: ReactNode;
         footerLeft?: ReactNode;
@@ -1134,6 +1140,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
         <motion.div className="composerAnchor" {...positionMotion}>
           {props.draftControls}
+          {props.aboveComposer}
           {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
           <AnimatedTray
             visible={Boolean(showScrollToBottom && onScrollToBottom)}
@@ -1295,6 +1302,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     inlineSkills={connected.skillLabels}
                     skillNames={skillNames}
                     complete={connected.complete}
+                    completeEmptyMessages={connected.completeEmptyMessages}
+                    onPickCompletion={connected.onPickCompletion}
                     {...(connected.onPaste ? { onPaste: connected.onPaste } : {})}
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}
                     onSubmit={() => {

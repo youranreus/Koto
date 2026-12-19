@@ -661,7 +661,11 @@ export function Desktop({
   const maximized = live
     ? Boolean(opened && !overlay && !isAssistantDrawerOpen && liveWb?.maximized)
     : opened && !overlay && wb.maximized;
-  const wbWidth = live ? (isAssistantDrawerOpen ? 360 : (liveWb?.width ?? 480)) : wb.width;
+  const wbWidth = live
+    ? isAssistantDrawerOpen
+      ? (connected?.assistantDrawerWidth ?? 360)
+      : (liveWb?.width ?? 480)
+    : wb.width;
   const panel = overlay
     ? width
     : maximized
@@ -2463,7 +2467,8 @@ export function Desktop({
 
           {isKanban || (!current && connected && connected.renderAssistantUnpaired) ? null : (
             <ComposerPanel
-              draftControls={current ? draftControls : connected?.assistantAboveComposer}
+              draftControls={current ? draftControls : undefined}
+              aboveComposer={!current ? connected?.assistantAboveComposer : undefined}
               connected={current ? connected?.composer : connected?.assistantComposer}
               sessionId={current ? active : (connected?.assistantSessionContext ?? active)}
               sessionKind={current ? "coding" : "assistant"}
@@ -2476,7 +2481,7 @@ export function Desktop({
               selectionEnd={w.selectionEnd}
               attachments={current ? w.attachments : []}
               references={current ? w.references : []}
-              expanded={w.expanded}
+              expanded={current ? w.expanded : Boolean(connected?.assistantExpanded)}
               model={w.model}
               effort={w.effort}
               usage={w.usage}
@@ -2519,7 +2524,13 @@ export function Desktop({
               onChangeSelection={(selectionStart, selectionEnd) =>
                 change({ selectionStart, selectionEnd })
               }
-              onChangeExpanded={(expanded) => change({ expanded })}
+              onChangeExpanded={(expanded) => {
+                if (!current && connected?.onAssistantExpandedChange) {
+                  connected.onAssistantExpandedChange(expanded);
+                  return;
+                }
+                change({ expanded });
+              }}
               onAddAttachment={(att) => change({ attachments: [...w.attachments, att] })}
               onRemoveAttachment={(attId) =>
                 change({ attachments: w.attachments.filter((a) => a.id !== attId) })
@@ -2588,16 +2599,17 @@ export function Desktop({
           className={maximized ? "isMaximized" : undefined}
           style={{ width: opened ? panel : 0 }}
         >
-          {opened && !overlay && !maximized && !isAssistantDrawerOpen && (
+          {opened && !overlay && !maximized && (
             <ResizeSash
-              label="工作台宽度"
+              label={isAssistantDrawerOpen ? "助理面板宽度" : "工作台宽度"}
               side="left"
               reverse
-              min={340}
-              max={Math.max(340, width - nav - 360)}
+              min={isAssistantDrawerOpen ? 300 : 340}
+              max={Math.max(isAssistantDrawerOpen ? 300 : 340, width - nav - 360)}
               value={panel}
               onResize={(nextWidth) => {
-                if (live) liveWb?.resize(nextWidth);
+                if (isAssistantDrawerOpen) connected?.onResizeAssistantDrawer?.(nextWidth);
+                else if (live) liveWb?.resize(nextWidth);
                 else updateWorkbench((prev) => ({ ...prev, width: nextWidth }));
               }}
             />

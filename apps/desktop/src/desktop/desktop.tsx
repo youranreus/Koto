@@ -76,7 +76,6 @@ import {
   AssistantKanbanView,
   AssistantPinnedFocusBar,
   AssistantRecoveryBanners,
-  AssistantReferenceControl,
   AssistantSettingsPanel,
   AssistantUnpairedView,
   CrossMachineHandoffModal,
@@ -632,12 +631,16 @@ export interface ConnectedDesktop {
   assistantTopSlot?: ReactNode;
   assistantBottomSlot?: ReactNode;
   assistantDrawerOpen?: boolean | undefined;
+  assistantDrawerWidth?: number | undefined;
+  onResizeAssistantDrawer?: ((width: number) => void) | undefined;
   onToggleAssistantDrawer?: (() => void) | undefined;
   renderAssistantDrawer?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
   onCloseAssistantDrawer?: (() => void) | undefined;
   kanbanView?: ReactNode;
   assistantSessionContext?: string | undefined;
   assistantDraft?: string | undefined;
+  assistantExpanded?: boolean | undefined;
+  onAssistantExpandedChange?: ((expanded: boolean) => void) | undefined;
   assistantRunning?: boolean | undefined;
   assistantDisabled?: boolean | undefined;
   assistantAboveComposer?: ReactNode;
@@ -1533,7 +1536,17 @@ function ConnectedWindow({
   const [kanbanFocusUri, setKanbanFocusUri] = useState<string | undefined>(undefined);
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
   const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>("overview");
+  const [assistantDrawerWidth, setAssistantDrawerWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("koto.desktop.assistantDrawerWidth"));
+      if (Number.isFinite(saved) && saved >= 300 && saved <= 640) return Math.round(saved);
+    } catch {
+      // Ignore storage failures
+    }
+    return 360;
+  });
   const [assistantEdit, setAssistantEdit] = useState<{ text: string }>();
+  const [assistantExpanded, setAssistantExpanded] = useState(false);
   const [assistantComposerProblem, setAssistantComposerProblem] = useState("");
 
   const assistantName = view.assistantName?.trim() || "助理";
@@ -2799,7 +2812,10 @@ function ConnectedWindow({
         references: assistantRefs.map((ref) => ref.uri),
       },
     }).then((ok) => {
-      if (ok) setAssistantEdit(undefined);
+      if (ok) {
+        setAssistantEdit(undefined);
+        setAssistantExpanded(false);
+      }
     });
   }, [
     assistantSendable,
@@ -2842,6 +2858,7 @@ function ConnectedWindow({
   >(() => {
     if (!view.assistant) return undefined;
     const onlineMachinesCount = view.assistant.dispatch.machines.filter((m) => m.online).length;
+    const hasChips = assistantRefs.length > 0 || assistantAttachments.length > 0;
     return {
       assistant: true,
       targetKey: view.targetKey,
@@ -2860,13 +2877,57 @@ function ConnectedWindow({
         void handleAssistantAction({ kind: "removeAttachment", id });
       },
       skillLabels: new Map<string, string>(),
-      complete: async ({ kind, query }) =>
-        kind !== "file"
-          ? []
-          : collaborationSources
-              .filter((source) => source.title.toLowerCase().includes(query.toLowerCase()))
-              .slice(0, 50)
-              .map((source) => ({ label: source.title, token: source.uri })),
+      complete: async ({ kind, query }) => {
+        if (kind !== "file") return [];
+        const q = query.trim().toLowerCase();
+        return collaborationSources
+          .filter((source) => !q || source.title.toLowerCase().includes(q))
+          .slice(0, 50)
+          .map((source) => {
+            const sep = source.title.indexOf(" / ");
+            if (source.route.kind === "machine") {
+              return {
+                kind: "machine" as const,
+                label: source.title,
+                detail: "设备",
+                token: source.uri,
+              };
+            }
+            if (source.route.kind === "project") {
+              return {
+                kind: "project" as const,
+                label: sep >= 0 ? source.title.slice(sep + 3) : source.title,
+                detail: sep >= 0 ? `项目 · ${source.title.slice(0, sep)}` : "项目",
+                token: source.uri,
+              };
+            }
+            if (source.route.kind === "session") {
+              return {
+                kind: "session" as const,
+                label: sep >= 0 ? source.title.slice(sep + 3) : source.title,
+                detail: sep >= 0 ? `会话 · ${source.title.slice(0, sep)}` : "会话",
+                token: source.uri,
+              };
+            }
+            return {
+              kind: "task" as const,
+              label: source.title,
+              detail: "任务",
+              token: source.uri,
+            };
+          });
+      },
+      completeEmptyMessages: {
+        file: "未找到可引用的设备、项目、会话或任务",
+        skill: "助理对话不支持技能补全",
+      },
+      onPickCompletion: (option) => {
+        if (option.token.startsWith("koto://")) {
+          void handleAssistantAction({ kind: "addReference", uri: option.token });
+          return true;
+        }
+        return false;
+      },
       plusMenu: (
         <AssistantComposerPlusMenu
           targetKey={view.targetKey}
@@ -2874,7 +2935,7 @@ function ConnectedWindow({
           onAssistant={(action) => void handleAssistantAction(action)}
         />
       ),
-      chips: (
+      chips: hasChips ? (
         <AssistantComposerChips
           assistant={view.assistant}
           sources={collaborationSources}
@@ -2882,15 +2943,9 @@ function ConnectedWindow({
           onOpenSource={openCollaborationSource}
           onAssistant={(action) => void handleAssistantAction(action)}
         />
-      ),
+      ) : undefined,
       problem: assistantComposerProblem || undefined,
-      controls: (
-        <AssistantReferenceControl
-          sources={collaborationSources}
-          disabled={assistantComposerDisabled}
-          onAddReference={(uri) => void handleAssistantAction({ kind: "addReference", uri })}
-        />
-      ),
+      controls: null,
       branchControl: null,
       footerLeft: (
         <>
@@ -2918,6 +2973,8 @@ function ConnectedWindow({
     view.assistant,
     view.targetKey,
     assistantName,
+    assistantRefs.length,
+    assistantAttachments.length,
     nativePanelOpen,
     handleAssistantAction,
     handleAssistantPaste,
@@ -2962,6 +3019,16 @@ function ConnectedWindow({
           onSelectAssistant: openAssistantView,
           onSelectKanban: () => openKanbanGuarded(undefined),
           assistantDrawerOpen: Boolean(taskDrawerOpen && view.assistant),
+          assistantDrawerWidth,
+          onResizeAssistantDrawer: (nextWidth) => {
+            const clamped = Math.max(300, Math.min(640, Math.round(nextWidth)));
+            setAssistantDrawerWidth(clamped);
+            try {
+              window.localStorage.setItem("koto.desktop.assistantDrawerWidth", String(clamped));
+            } catch {
+              // Ignore storage failures
+            }
+          },
           onToggleAssistantDrawer: view.assistant ? () => setTaskDrawerOpen((v) => !v) : undefined,
           onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
           onOpenCrossHandoff:
@@ -3029,6 +3096,8 @@ function ConnectedWindow({
           ) : null,
           assistantSessionContext: `mind:${view.assistant?.sessionId ?? "primary"}`,
           assistantDraft: assistantDraftText,
+          assistantExpanded,
+          onAssistantExpandedChange: setAssistantExpanded,
           assistantRunning,
           assistantDisabled: assistantComposerDisabled,
           assistantAboveComposer: view.assistant ? (

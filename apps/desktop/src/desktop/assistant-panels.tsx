@@ -10,7 +10,7 @@ import {
   Select,
   TextArea,
 } from "@koto/design";
-import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
+import { type MindSettingsUpdateParams, mindKeyProvider } from "@koto/protocol";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
@@ -798,28 +798,26 @@ export function AssistantInspectorDrawer({
   return (
     <div className="m7InspectorDrawer" data-assistant-drawer="true" data-task-drawer="true">
       <header className="m7InspectorTop">
-        <Button
-          size="sm"
-          variant="ghost"
-          shape="circle"
+        <button
+          type="button"
+          className="m7InspectorIconBtn"
           aria-label="助理设置"
           title="助理设置"
           data-assistant-drawer-settings="true"
           onClick={() => onOpenSettings("助理")}
         >
-          <Icon name="settings" size="sm" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          shape="circle"
+          <Icon name="settings" size="base" />
+        </button>
+        <button
+          type="button"
+          className="m7InspectorIconBtn"
           aria-label="关闭抽屉"
           title="关闭"
           data-assistant-drawer-close="true"
           onClick={onClose}
         >
-          <Icon name="x" size="sm" />
-        </Button>
+          <Icon name="x" size="base" />
+        </button>
       </header>
 
       <div className="m7InspectorScroll koto-scroll-area">
@@ -1473,41 +1471,6 @@ export function AssistantComposerPlusMenu({
   );
 }
 
-export function AssistantReferenceControl({
-  sources,
-  disabled,
-  onAddReference,
-}: {
-  sources: readonly CollaborationSource[];
-  disabled: boolean;
-  onAddReference: (uri: string) => void;
-}) {
-  return (
-    <Select.Root
-      value=""
-      disabled={disabled || sources.length === 0}
-      onValueChange={(uri) => {
-        if (uri) onAddReference(uri);
-      }}
-    >
-      <Select.Trigger aria-label="添加引用" className="m7RefPickerTrigger">
-        <Icon name="at-sign" size="xs" />
-        <Select.Value placeholder="引用" />
-        <Select.Icon asChild>
-          <Icon name="chevron-down" size="xs" />
-        </Select.Icon>
-      </Select.Trigger>
-      <Select.Content align="end">
-        {sources.map((item) => (
-          <Select.Item key={item.uri} value={item.uri}>
-            {item.title}
-          </Select.Item>
-        ))}
-      </Select.Content>
-    </Select.Root>
-  );
-}
-
 export function AssistantUnpairedView({
   assistantName,
   hubStatus,
@@ -2052,13 +2015,13 @@ function AssistantSettingsForm({
   }
 
   const request = { kind: "updateAssistant" as const, targetKey: view.targetKey ?? "", patch };
-  const suggestedModels = useMemo(() => {
-    const key = draft.provider.trim().toLowerCase();
-    if (key === "deepseek") return ["deepseek-chat", "deepseek-reasoner"];
-    if (key === "openai") return ["gpt-5.4", "gpt-5.3", "gpt-4.1"];
-    if (key === "anthropic") return ["claude-sonnet-4-6", "claude-opus-4-6"];
-    if (key === "google" || key === "gemini") return ["gemini-2.5-pro", "gemini-2.5-flash"];
-    return [];
+  const modelPlaceholder = useMemo(() => {
+    const providerKey = draft.provider.trim().toLowerCase();
+    if (providerKey === "deepseek") return "例如 deepseek-chat、deepseek-reasoner";
+    if (providerKey === "openai") return "例如 gpt-5.4、gpt-5.3";
+    if (providerKey === "anthropic") return "例如 claude-sonnet-4-6";
+    if (providerKey === "google" || providerKey === "gemini") return "例如 gemini-2.5-pro";
+    return "输入模型标识";
   }, [draft.provider]);
 
   function edit(change: Partial<AssistantPreferences>) {
@@ -2130,16 +2093,11 @@ function AssistantSettingsForm({
             <Input
               id={`${id}-provider`}
               aria-label="模型服务"
-              list={`${id}-providers`}
+              placeholder="例如 deepseek、openai"
               disabled={saving}
               value={draft.provider}
               onChange={(e) => edit({ provider: e.target.value })}
             />
-            <datalist id={`${id}-providers`}>
-              {mindKeyProviders.map((item) => (
-                <option key={item} value={item} />
-              ))}
-            </datalist>
           </div>
         </div>
         <div className="row dailySettingsRow" data-setting-id="assistant-model">
@@ -2151,18 +2109,11 @@ function AssistantSettingsForm({
             <Input
               id={`${id}-model`}
               aria-label="助理模型"
-              list={suggestedModels.length > 0 ? `${id}-models` : undefined}
+              placeholder={modelPlaceholder}
               disabled={saving}
               value={draft.model}
               onChange={(e) => edit({ model: e.target.value })}
             />
-            {suggestedModels.length > 0 && (
-              <datalist id={`${id}-models`}>
-                {suggestedModels.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-            )}
           </div>
         </div>
         <div className="row dailySettingsRow" data-setting-id="assistant-reasoning">
