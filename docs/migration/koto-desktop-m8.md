@@ -12,9 +12,8 @@
 
 ## M8（#144）代码修复摘要
 
-1. **Claude Code 内置原生二进制优先探测（`apps/machine/src/harness/claude-adapter.ts`、`claude-tools.test.ts`）**：
-   - 实测发现 `@anthropic-ai/claude-agent-sdk`（`0.3.340`）已随平台可选依赖内置 Anthropic 官方签名原生 `claude` 二进制（`2.1.340`），`createSession` 未指定 `cliPath` 时会直接调用内置版本；但 `ClaudeHarnessAdapter.probe()` 此前仅检查全局 `PATH` 中的 `claude`，导致未全局安装 `claude` 的机器被误报为 `not_installed`。
-   - 新增 `resolveBundledClaudeExecutable()`：当未显式配置 `cliPath` 时，优先解析 `@anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude`（与 SDK 默认启动目标一致），若无内置二进制再回退 `PATH` 并显式透传 `pathToClaudeCodeExecutable`；补齐单测覆盖（含缺失显式 `cliPath` 负例）。
+1. **Claude Code 探测策略收口（`apps/machine/src/harness/claude-adapter.ts`、`claude-tools.test.ts`、`deploy/scripts/build-machine-payload.sh`）**：
+   - 首轮实测曾临时接入 `@anthropic-ai/claude-agent-sdk` 可选依赖附带的原生 `claude` 二进制回退；第二轮新机亲验明确拒绝在 `koto-machine` 内置任何第三方编码 CLI，已彻底回退并收口：移除 `resolveBundledClaudeExecutable()`，`probe()` 与 `openSession()` 仅解析用户显式配置路径或系统 `PATH` 中的 `claude` 并显式透传 `pathToClaudeCodeExecutable`（未安装时返回 `not_installed`）；同时 `build-machine-payload.sh` 增加 `--no-optional`，将 295MB 内置二进制彻底剔除出安装包（`KotoMac.app` 缩减至 `486M`）。
 2. **桌面 CI 历史单测与中文组词哨兵修复（`packages/design/src/composer.tsx`、`apps/desktop/src/system-main.test.ts`、`apps/desktop/src/onboarding.test.ts`、`tests/desktop-release.test.ts`）**：
    - `composer.tsx`：定义具名常量 `LEXICAL_IME_SENTINEL = "\u200b"`，在 Lexical 0.54 组合输入期间统一剥离该内部零宽哨兵后再比较与派发草稿，防止 `\u200b` 泄漏到 IPC 草稿同步，同时修复 `shell.test.ts`。
    - `system-main.test.ts`：补齐 `app.setName`、`app.setAboutPanelOptions` 与 `nativeImage.createFromPath` mock，对齐 `main.ts` 现有启动流程。
@@ -156,10 +155,9 @@
 
 ### 4.1 当前发布判定
 
-- **工程与四轨智能体兼容性判定**：**通过（Ready for Release Candidate Signing & User Walkthrough）** — 四轨真实智能体（Codex / Antigravity / Claude Code / ACP）能力/执行/重启恢复、全仓 CI、沙盒与 6 项 Electron Fuses、零 Node iOS 独立交付、正式时间戳签名审计以及双版本更新恢复事务演练均已实测通过。
-- **对外正式发布判定（#117）**：**暂不放行（No-Go until Notarization + User Release Walkthrough）**，尚余两项需在发布机/用户侧完成的阻断前置：
-  1. **Apple 公证与装订**：在配置 `notarytool` Keychain Profile（或 App Store Connect API Key）的发布机上按 [desktop-signing.md](../release/desktop-signing.md) 对两个候选版本（`.app` + `KotoMac-arm64.dmg`）完成公证、`xcrun stapler staple` 与 `desktop-release.ts notarized` / `spctl` 放行，并在隔离账户复验真实双版本公证包手动升级与 PID 连续性。
-  2. **用户 Release 亲验确认**：请用户在当前最新构建的本地签名包（`open "apps/desktop/dist/KotoMac.app"`）上走完高频编码与跨端流程并反馈确认；确认通过后再关闭 `#144` 并进入 M9（`#145` 桌面替换）。
+- **M8 验收与用户亲验判定**：**已通过（#144 验收闭环，可进入 M9 #145）** — 四轨真实智能体（Codex / Antigravity / Claude Code / ACP）能力/执行/重启恢复、全仓 CI、沙盒与 6 项 Electron Fuses、零 Node iOS 独立交付、正式时间戳签名审计、双版本更新恢复事务演练，以及用户两轮新机实机亲验与 11 项整改均已通过确认。
+- **对外正式发布门禁（#117，仅限外部公开发布前在发布机补齐）**：
+  - **Apple 公证与装订**：在配置 `notarytool` Keychain Profile（或 App Store Connect API Key）的发布机上按 [desktop-signing.md](../release/desktop-signing.md) 对候选版本（`.app` + `KotoMac-arm64.dmg`）完成公证、`xcrun stapler staple` 与 `desktop-release.ts notarized` / `spctl` 放行，并在隔离账户复验真实双版本公证包手动升级与 PID 连续性。
 
 ### 4.2 用户亲验复现入口
 
@@ -216,7 +214,7 @@ PATH="/usr/bin:/bin:/usr/sbin:/sbin" bash -c '
      - macOS 需登录项批准时 `[current registerAndReturnError:]` 返回 `NO` 且状态转为 `SMAppServiceStatusRequiresApproval`，`bridge.m` 此前直接返回 `false` 导致误报失败。
    - 修复：`sign-desktop.sh` 在签名前归一化 `koto-machine`（`u+rwX,go+rX,go-w`）与 `LaunchAgents` plist（`0755`/`0644`）权限；`bridge.m` 允许 `notRegistered | notFound` 执行注册并将 `enabled | requiresApproval` 视为有效状态流转；`native.ts`、`managed.ts`、`service-settings.ts` 在核验 `/Applications/KotoMac.app` 签名与 `Contents/Library/LaunchAgents/dev.koto.machine.plist` 完整存在后允许首次注册并准确提示状态。
 
-- **用户亲验状态**：待用户使用重新构建并签名的 `apps/desktop/dist/KotoMac.app` 复验修复并确认 Release 体验（亲验确认前不关闭 `#144`，不启动 M9 旧目标移除）。
+- **用户亲验状态**：**已确认通过（2026-12-19）** — 完成两轮新机实机亲验与全部 11 项整改，用户确认收尾并关闭 `#144`，旧版 `KotoMac` 目标退出留待 M9（`#145`）。
 
 ### 第二轮新机亲验反馈与修复（2026-12-19）
 
