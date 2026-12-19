@@ -2,7 +2,6 @@ import "../design/style.css";
 import "./desktop.css";
 import {
   Button,
-  extractKotoReferenceUris,
   formatKotoMentionToken,
   Icon,
   skillDisplayName,
@@ -10,11 +9,12 @@ import {
   ToastStack,
   useToastQueue,
 } from "@koto/design";
-import type {
-  HarnessConfigPatch,
-  HarnessConfigRecord,
-  HarnessId,
-  RuntimeMode,
+import {
+  extractInlineKotoReferenceUris,
+  type HarnessConfigPatch,
+  type HarnessConfigRecord,
+  type HarnessId,
+  type RuntimeMode,
 } from "@koto/protocol";
 import {
   type ClipboardEvent,
@@ -1547,6 +1547,8 @@ function ConnectedWindow({
     return 360;
   });
   const [assistantEdit, setAssistantEdit] = useState<{ text: string }>();
+  const assistantDraftSyncRef = useRef<Promise<boolean> | null>(null);
+  const assistantDraftSyncedTextRef = useRef<string | undefined>(undefined);
   const [assistantExpanded, setAssistantExpanded] = useState(false);
   const [assistantComposerProblem, setAssistantComposerProblem] = useState("");
 
@@ -2806,13 +2808,25 @@ function ConnectedWindow({
       const pending = { text: nextText };
       setAssistantEdit(pending);
       setAssistantComposerProblem("");
-      void runCollaboration({
-        kind: "assistant",
-        action: { kind: "draft", text: nextText },
-      }).then((ok) => {
-        if (ok) setAssistantEdit((prev) => (prev === pending ? undefined : prev));
-        else setAssistantComposerProblem("草稿未保存，请检查输入后重试。");
-      });
+      const prev = assistantDraftSyncRef.current ?? Promise.resolve(true);
+      const nextPromise = prev
+        .catch(() => true)
+        .then(() =>
+          runCollaboration({
+            kind: "assistant",
+            action: { kind: "draft", text: nextText },
+          }),
+        )
+        .then((ok) => {
+          if (ok) {
+            assistantDraftSyncedTextRef.current = nextText;
+            setAssistantEdit((cur) => (cur === pending ? undefined : cur));
+          } else {
+            setAssistantComposerProblem("草稿未保存，请检查输入后重试。");
+          }
+          return ok;
+        });
+      assistantDraftSyncRef.current = nextPromise;
     },
     [runCollaboration],
   );
@@ -2830,26 +2844,43 @@ function ConnectedWindow({
   const handleAssistantSend = useCallback(() => {
     if (!assistantSendable || !view.assistant) return;
     setAssistantComposerProblem("");
+    const textToSend = assistantDraftText;
+    const attachmentIds = assistantAttachments.map((file) => file.id);
     const mergedRefs = Array.from(
       new Set([
-        ...extractKotoReferenceUris(assistantDraftText),
+        ...extractInlineKotoReferenceUris(textToSend),
         ...assistantRefs.map((ref) => ref.uri),
       ]),
     );
-    void runCollaboration({
-      kind: "assistant",
-      action: {
-        kind: "send",
-        text: assistantDraftText,
-        attachmentIds: assistantAttachments.map((file) => file.id),
-        references: mergedRefs,
-      },
-    }).then((ok) => {
+    const serverDraftText = view.assistant.draft.text;
+    void (async () => {
+      if (assistantDraftSyncRef.current) {
+        const synced = await assistantDraftSyncRef.current;
+        if (!synced) return;
+      }
+      if (assistantDraftSyncedTextRef.current !== textToSend && serverDraftText !== textToSend) {
+        const saved = await runCollaboration({
+          kind: "assistant",
+          action: { kind: "draft", text: textToSend },
+        });
+        if (!saved) return;
+        assistantDraftSyncedTextRef.current = textToSend;
+      }
+      const ok = await runCollaboration({
+        kind: "assistant",
+        action: {
+          kind: "send",
+          text: textToSend,
+          attachmentIds,
+          references: mergedRefs,
+        },
+      });
       if (ok) {
+        assistantDraftSyncedTextRef.current = "";
         setAssistantEdit(undefined);
         setAssistantExpanded(false);
       }
-    });
+    })();
   }, [
     assistantSendable,
     view.assistant,

@@ -667,6 +667,39 @@ test("offline assistant drafts and native copies survive restart but stale or pa
   expect(stale.assistant?.draft.attachments).toHaveLength(2);
   await expect(next.run(parseIntent(save))).rejects.toThrow();
   expect(io.open).not.toHaveBeenCalled();
+
+  // Inline @koto mention URIs inside draft text must be accepted on send without false draft_changed errors
+  const inlineText = "[本机](koto://machine/m-1) 看看这个";
+  const nextTargetKey = next.currentView().targetKey ?? "";
+  for (const att of next.currentView().assistant?.draft.attachments ?? []) {
+    await next.run(
+      parseIntent({
+        kind: "assistant",
+        targetKey: nextTargetKey,
+        action: { kind: "removeAttachment", id: att.id },
+      }),
+    );
+  }
+  await next.run(
+    parseIntent({
+      kind: "assistant",
+      targetKey: nextTargetKey,
+      action: { kind: "draft", text: inlineText },
+    }),
+  );
+  const inlineSend = await next.run(
+    parseIntent({
+      kind: "assistant",
+      targetKey: nextTargetKey,
+      action: {
+        kind: "send",
+        text: inlineText,
+        attachmentIds: [],
+        references: ["koto://machine/m-1"],
+      },
+    }),
+  );
+  expect(inlineSend.assistantError ?? "").not.toContain("草稿已经变化");
 });
 test("a handoff preview must refer to the active coding session and cannot carry arbitrary methods", async ({
   onTestFinished,

@@ -1,4 +1,5 @@
 import { DispatchClient, type HubServices, MindClient, TaskClient } from "@koto/client-core";
+import { extractInlineKotoReferenceUris } from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -117,14 +118,30 @@ export class AssistantDesktop {
         return mind.saveDraft(a.text);
       case "send": {
         const { text, attachments, references } = mind.snapshot().draft;
+        const inlineUris = extractInlineKotoReferenceUris(text);
+        const mergedRefs = Array.from(
+          new Set([...inlineUris, ...references.map((item) => item.uri)]),
+        );
+        const sameStoredRefs =
+          references.length === a.references.length &&
+          references.every((item, i) => item.uri === a.references[i]);
+        const sameMergedRefs =
+          mergedRefs.length === a.references.length &&
+          mergedRefs.every((uri, i) => uri === a.references[i]);
         if (
           text !== a.text ||
           attachments.length !== a.attachmentIds.length ||
           attachments.some((file, i) => file.id !== a.attachmentIds[i]) ||
-          references.length !== a.references.length ||
-          references.some((item, i) => item.uri !== a.references[i])
+          (!sameStoredRefs && !sameMergedRefs)
         )
           throw Error("draft_changed");
+        for (const uri of inlineUris) {
+          try {
+            mind.addReference({ uri });
+          } catch {
+            // Keep inline mention text intact if URI is invalid or exceeds reference cap.
+          }
+        }
         return mind.send();
       }
       case "interrupt":
@@ -140,8 +157,7 @@ export class AssistantDesktop {
         return mind.reconcile();
       case "pin": {
         const input = mind.snapshot().draft.references.find((r) => r.uri === a.uri);
-        if (!input) throw Error("unknown_reference");
-        return mind.pin(input);
+        return mind.pin(input ?? { uri: a.uri });
       }
       case "unpin":
         return mind.unpin(a.uri);
