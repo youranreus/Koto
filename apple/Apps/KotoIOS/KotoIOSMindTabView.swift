@@ -135,7 +135,7 @@ struct KotoIOSMindTabView: View {
             }
 
             Color.clear
-                .frame(height: 1)
+                .frame(height: 12)
                 .id("ios-mind-bottom")
         }
         .padding(.top, 18)

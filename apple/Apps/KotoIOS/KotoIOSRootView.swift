@@ -119,7 +119,6 @@ struct KotoIOSRootView: View {
                         KotoIOSMindFloatingComposer(model: model, focus: $composing)
                             .padding(.horizontal, 19)
                             .padding(.vertical, 6)
-                            .background { ConversationEdge(edge: .bottom) }
                     }
             case .sessions:
                 KotoIOSSessionsTabView(model: model)
@@ -127,12 +126,7 @@ struct KotoIOSRootView: View {
                 statusPage
             }
         }
-        .safeAreaBar(edge: .top, spacing: 0) {
-            pageHeader(tab)
-                .background {
-                    if tab == .mind { ConversationEdge(edge: .top) }
-                }
-        }
+        .safeAreaBar(edge: .top, spacing: 0) { pageHeader(tab) }
     }
 
     private func pageHeader(_ tab: KotoIOSTab) -> some View {
@@ -326,33 +320,6 @@ struct KotoIOSRootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .kotoFloatingControlGlass(interactive: false)
-    }
-}
-
-/// Feather the area behind the floating controls, leaving the system status-bar blur intact.
-private struct ConversationEdge: View {
-    let edge: VerticalEdge
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        let top = edge == .top
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay(KotoDesignTokens.Colors.canvasBackground.opacity(reduceTransparency ? 1 : 0.12))
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.32),
-                        .init(color: .black.opacity(0.92), location: 0.65),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
-                )
-            }
-            .padding(top ? .bottom : .top, -22)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 
