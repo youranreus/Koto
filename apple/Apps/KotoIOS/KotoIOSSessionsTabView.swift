@@ -41,11 +41,12 @@ struct KotoIOSSessionsTabView: View {
                     }
                 }
             }
-            .padding(.top, model.topChromeContentInset)
+            .padding(.top, 12)
             .padding(.horizontal, 16)
             .padding(.bottom, 20)
         }
-        .task(id: hydrationKey) {
+        .task(id: model.selectedTab == .sessions ? hydrationKey : nil) {
+            guard model.selectedTab == .sessions else { return }
             await model.hydrateVisibleSessionsOverview()
         }
         .refreshable {

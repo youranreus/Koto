@@ -1,9 +1,7 @@
 import KotoCore
 import KotoDesign
 import KotoProtocol
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Minimal iOS 26 Coding Session detail page (Issue #13, Issue #57, docs/spec/koto-v1.md §5.2 / §5.3, ADR-0004/0006).
 ///
@@ -24,7 +22,6 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
-    @State private var edgeSwipeOffset: CGFloat = 0
     @State private var observedRunningTurnIds: Set<String> = []
     @State private var freshlyCompletedTurnIds: Set<String> = []
 
@@ -39,13 +36,13 @@ struct KotoIOSCodingSessionDetailView: View {
                 sessionTimelineView
             }
 
-            // Minimal Liquid Glass Top Bar (Back orb + 2-line Title/Subtitle + Simplified Diff button)
-            minimalTopBar
-                .padding(.top, 6)
         }
-        .offset(x: edgeSwipeOffset)
-        .simultaneousGesture(leftEdgeSwipeBackGesture, isEnabled: !model.isCodingDiffViewActive)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { sessionTitle }
+            ToolbarItem(placement: .topBarTrailing) { diffToggle }
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if !model.isCodingDiffViewActive {
                 bottomComposerInset
             }
@@ -61,11 +58,6 @@ struct KotoIOSCodingSessionDetailView: View {
         .sheet(isPresented: $model.isHandoffSheetPresented) {
             KotoIOSHandoffSheet(model: model)
         }
-        .onChange(of: model.isCodingDiffViewActive) { _, isActive in
-            if isActive {
-                edgeSwipeOffset = 0
-            }
-        }
         .onChange(of: model.activeCodingSessionDetail?.latestDiff?.diffHash) { _, _ in
             Task {
                 await model.refreshActiveCodingDiffSummary()
@@ -77,119 +69,54 @@ struct KotoIOSCodingSessionDetailView: View {
         .sensoryFeedback(.selection, trigger: model.isCodingDiffViewActive)
     }
 
-    /// Interactive damped left-edge swipe-back gesture matching native iOS navigation ergonomics.
-    /// Disabled while the read-only Diff WebView is active so horizontal diff panning is never hijacked.
-    private var leftEdgeSwipeBackGesture: some Gesture {
-        DragGesture(minimumDistance: 16, coordinateSpace: .global)
-            .onChanged { value in
-                guard !model.isCodingDiffViewActive,
-                      value.startLocation.x <= 28,
-                      value.translation.width > 0,
-                      abs(value.translation.width) > abs(value.translation.height) * 1.3 else {
-                    return
-                }
-                // Apply gentle rubber-band damping above 140pt so the swipe feels crisp and controlled.
-                let raw = value.translation.width
-                edgeSwipeOffset = raw <= 140 ? raw : 140 + (raw - 140) * 0.35
-            }
-            .onEnded { value in
-                let isHorizontalDominant = value.translation.width > 0
-                    && abs(value.translation.width) > abs(value.translation.height) * 1.3
-                let shouldDismiss = !model.isCodingDiffViewActive
-                    && value.startLocation.x <= 28
-                    && isHorizontalDominant
-                    && (value.translation.width > 96 || value.predictedEndTranslation.width > 180)
-                if shouldDismiss {
-                    withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
-                        edgeSwipeOffset = 0
-                        model.closeCodingSession()
-                    }
-                } else {
-                    withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
-                        edgeSwipeOffset = 0
-                    }
-                }
-            }
-    }
-
-    // MARK: - Minimal Top Bar (STRICT Issue #13 Skeleton)
-
-    private var minimalTopBar: some View {
+    private var sessionTitle: some View {
         let session = model.activeCodingSession
         let titleText = (session?.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? session!.title
             : "会话"
-        let diffPresentation = model.activeCodingDiffPresentation
-        let diffFileCount = diffPresentation.files.count
-
-        return KotoFloatingGlassGroup(spacing: 10) {
-            HStack(spacing: 10) {
-                // Left circular Liquid Glass back button (always closes back to `会话` list)
-                Button {
-                    model.closeCodingSession()
-                } label: {
-                    KotoIcon(.chevronLeft, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.Colors.textPrimary)
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .kotoFloatingOrbGlass(interactive: true)
-                .accessibilityLabel("返回会话列表")
-
-                // Center 2-line title / subtitle (`Session Title` / `Project · Machine`)
-                VStack(alignment: .center, spacing: 1) {
-                    Text(titleText)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                    Text(model.activeCodingSubtitle)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .kotoFloatingControlGlass(interactive: false)
-
-                // Right single Liquid Glass Simplified Diff button
-                Button {
-                    model.toggleCodingDiffView()
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        KotoIcon(
-                            model.isCodingDiffViewActive ? .messages : .fileSearch,
-                            size: KotoDesignTokens.Icon.Size.base,
-                            color: model.isCodingDiffViewActive
-                                ? KotoDesignTokens.accentColor
-                                : KotoDesignTokens.Colors.textPrimary
-                        )
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-
-                        if !model.isCodingDiffViewActive && diffFileCount > 0 {
-                            Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.accentColor)
-                                )
-                                .offset(x: 3, y: -2)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .kotoFloatingOrbGlass(
-                    tint: model.isCodingDiffViewActive ? KotoDesignTokens.accentColor.opacity(0.2) : nil,
-                    interactive: true
-                )
-                .accessibilityLabel(model.isCodingDiffViewActive ? "切回会话流" : "查看变更审阅")
-            }
-            .padding(.horizontal, 16)
+        return VStack(alignment: .center, spacing: 1) {
+            Text(titleText)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+            Text(model.activeCodingSubtitle)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .lineLimit(1)
         }
+    }
+
+    private var diffToggle: some View {
+        let diffFileCount = model.activeCodingDiffPresentation.files.count
+        return Button {
+            model.toggleCodingDiffView()
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                KotoIcon(
+                    model.isCodingDiffViewActive ? .messages : .fileSearch,
+                    size: KotoDesignTokens.Icon.Size.base,
+                    color: model.isCodingDiffViewActive
+                        ? KotoDesignTokens.accentColor
+                        : KotoDesignTokens.Colors.textPrimary
+                )
+                .frame(width: 40, height: 40)
+                .contentShape(Circle())
+
+                if !model.isCodingDiffViewActive && diffFileCount > 0 {
+                    Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(KotoDesignTokens.accentColor)
+                        )
+                        .offset(x: 3, y: -2)
+                }
+            }
+        }
+        .accessibilityLabel(model.isCodingDiffViewActive ? "切回会话流" : "查看变更审阅")
     }
 
     // MARK: - Session Timeline (Solid Opaque Content Surface)
@@ -265,10 +192,11 @@ struct KotoIOSCodingSessionDetailView: View {
                         .frame(height: 14)
                         .id("ios-coding-bottom")
                 }
-                .padding(.top, 64)
+                .padding(.top, 12)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
                 KotoScrollGeometrySnapshot(
@@ -278,7 +206,11 @@ struct KotoIOSCodingSessionDetailView: View {
                     topInset: geometry.contentInsets.top,
                     bottomInset: geometry.contentInsets.bottom
                 )
-            } action: { _, newSnapshot in
+            } action: { previous, newSnapshot in
+                if scrollFollowState.isPinnedToBottom, !isUserScrollDragging,
+                   previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
+                    proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
+                }
                 scrollFollowState.handleGeometryChange(newSnapshot, isUserDragging: isUserScrollDragging)
             }
             .onScrollPhaseChange { _, newPhase in
@@ -700,7 +632,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                 }
             }
-            .padding(.top, 64)
+            .padding(.top, 12)
             .padding(.horizontal, 16)
             .padding(.bottom, 28)
         }
@@ -925,19 +857,6 @@ struct KotoIOSCodingSessionDetailView: View {
             .padding(.bottom, 6)
         }
         .padding(.top, 6)
-        .background {
-            LinearGradient(
-                stops: [
-                    .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0), location: 0.0),
-                    .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.84), location: 0.45),
-                    .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.88),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-            .allowsHitTesting(false)
-        }
     }
 }
 
@@ -953,9 +872,7 @@ private struct KotoIOSCodingFloatingComposer: View {
     @Bindable var model: KotoIOSModel
     let onDidSubmitMessage: () -> Void
 
-    @State private var isFileImporterPresented = false
-    @State private var isPhotosPickerPresented = false
-    @State private var selectedPhotoItem: PhotosPickerItem?
+    @FocusState private var composing: Bool
 
     var body: some View {
         let gate = model.activeCodingComposerGate
@@ -1017,45 +934,11 @@ private struct KotoIOSCodingFloatingComposer: View {
                 }
 
                 HStack(alignment: .bottom, spacing: 8) {
-                    // `+` attachment picker
-                    Menu {
-                        Button {
-                            isPhotosPickerPresented = true
-                        } label: {
-                            KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.base)
-                        }
-                        Button {
-                            isFileImporterPresented = true
-                        } label: {
-                            KotoIconLabel("选择文件", icon: .file, size: KotoDesignTokens.Icon.Size.base)
-                        }
-                    } label: {
-                        KotoIcon(
-                            .plus,
-                            size: KotoDesignTokens.Icon.Size.base,
-                            color: gate.isReadOnly
-                                ? KotoDesignTokens.Colors.textTertiary
-                                : KotoDesignTokens.Colors.textSecondary
-                        )
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
-                    }
-                    .disabled(gate.isReadOnly)
-                    .accessibilityLabel("添加附件")
-
-                    // Multiline prompt input (preserves draft offline!)
-                    TextField(
-                        gate.placeholder,
-                        text: Binding(
-                            get: { model.activeCodingDraftText },
-                            set: { model.handleCodingDraftChange($0) }
-                        ),
-                        axis: .vertical
+                    KotoIOSComposerInput(
+                        model: model, destination: .coding, focus: $composing,
+                        placeholder: gate.isReadOnly ? gate.placeholder : "发送消息",
+                        readOnly: gate.isReadOnly
                     )
-                    .font(KotoDesignTokens.Typography.body)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1...5)
-                    .padding(.vertical, 6)
 
                     // Harness icon + `▾` -> opens 「会话设置」 Sheet
                     if let harnessId = session?.harnessId {
@@ -1078,38 +961,16 @@ private struct KotoIOSCodingFloatingComposer: View {
                     }
 
                     // Smart Send / Interrupt button
-                    smartActionButton(actionState)
+                    if case .interrupt = actionState {
+                        smartActionButton(actionState)
+                    } else if !model.activeCodingDraftText.isEmpty || !pendingAttachments.isEmpty {
+                        smartActionButton(actionState)
+                    }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .kotoFloatingComposerGlass(cornerRadius: 24)
-        }
-        .fileImporter(
-            isPresented: $isFileImporterPresented,
-            allowedContentTypes: [.data, .image, .plainText, .pdf],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { return }
-            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            model.uploadCodingAttachment(data: data, filename: url.lastPathComponent, mimeType: mimeType)
-        }
-        .photosPicker(
-            isPresented: $isPhotosPickerPresented,
-            selection: $selectedPhotoItem,
-            matching: .images
-        )
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let newItem else { return }
-            Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self) {
-                    model.uploadCodingAttachment(data: data, filename: "photo.jpg", mimeType: "image/jpeg")
-                }
-                selectedPhotoItem = nil
-            }
         }
     }
 

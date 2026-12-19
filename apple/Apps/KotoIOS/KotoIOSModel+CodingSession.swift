@@ -218,6 +218,7 @@ extension KotoIOSModel {
     func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false) {
         let previousId = activeCodingSessionId
         activeCodingSessionId = sessionId
+        codingPath = [sessionId]
         highlightedSessionId = sessionId
         selectedTab = .sessions
 
@@ -264,7 +265,8 @@ extension KotoIOSModel {
         }
     }
 
-    func closeCodingSession() {
+    func finishCodingNavigation(_ sessionId: String) {
+        guard codingPath.isEmpty, activeCodingSessionId == sessionId else { return }
         let closingId = activeCodingSessionId
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
@@ -292,7 +294,7 @@ extension KotoIOSModel {
     }
 
     func jumpToSourceMindSession(_ mindSessionId: String) {
-        closeCodingSession()
+        codingPath = []
         isApprovalSheetPresented = false
         if store.mindSessionsById[mindSessionId] != nil {
             selectMindSession(mindSessionId)
@@ -322,7 +324,7 @@ extension KotoIOSModel {
 
         pendingOpenHandoffAfterSettingsDismiss = false
         isSessionSettingsSheetPresented = false
-        closeCodingSession()
+        codingPath = []
 
         func stageReferenceAndFeedback(targetMindId: String?) {
             let draftKey = targetMindId.map { "mind:\($0)" } ?? Self.newMindDraftKey

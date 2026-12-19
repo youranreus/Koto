@@ -3,47 +3,30 @@ import KotoCore
 import KotoProtocol
 import SwiftUI
 
-// MARK: - iOS 26 Navigation Tabs (docs/spec/koto-v1.md §5.2 & Issue #13)
-
-/// Top-level 3-tab navigation model for `KotoIOS`.
 public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
-    case mind
-    case task
-    case sessions
+    case sessions, mind, status
 
     public var id: String { rawValue }
-
-    /// Compact label inside the floating bottom 3-tab Liquid Glass capsule.
-    public var tabTitle: String {
-        tabTitle(assistantDisplayName: KotoStore.defaultAssistantDisplayName)
-    }
+    public var tabTitle: String { tabTitle(assistantDisplayName: KotoStore.defaultAssistantDisplayName) }
+    public var headerTitle: String { tabTitle }
 
     public func tabTitle(assistantDisplayName: String) -> String {
         switch self {
+        case .sessions: return "项目"
         case .mind: return assistantDisplayName
-        case .task: return "任务"
-        case .sessions: return "会话"
+        case .status: return "状态"
         }
-    }
-
-    /// Left-aligned top Liquid Glass header capsule title.
-    public var headerTitle: String {
-        headerTitle(assistantDisplayName: KotoStore.defaultAssistantDisplayName)
     }
 
     public func headerTitle(assistantDisplayName: String) -> String {
-        switch self {
-        case .mind: return assistantDisplayName
-        case .task: return "任务看板"
-        case .sessions: return "会话"
-        }
+        tabTitle(assistantDisplayName: assistantDisplayName)
     }
 
     public var icon: KotoIconName {
         switch self {
-        case .mind: return .sparkles
-        case .task: return .listChecks
-        case .sessions: return .monitorSmartphone
+        case .sessions: return .folder
+        case .mind: return .messages
+        case .status: return .layoutGrid
         }
     }
 }

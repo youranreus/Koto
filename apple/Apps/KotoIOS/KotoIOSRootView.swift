@@ -3,33 +3,28 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
-/// Root iOS 26 Liquid Glass shell for `KotoIOS` (docs/spec/koto-v1.md §5.2 / §5.3 & Issue #13).
-///
-/// Material discipline strictly enforced:
-/// - Liquid Glass is applied ONLY to:
-///   1. Top-left title capsule & top-right compact controls (Panic Stop shield + Status/Settings)
-///   2. Bottom floating 3-tab capsule (`Mind` / `Task` / `会话`)
-///   3. Standalone circular floating Approval Orb on the right of the bottom bar
-///   4. Floating Mind composer shell & transient toast pill
-/// - Content layers (Mind stream, Task board list, Coding Session list, inline Dispatch Proposal cards)
-///   remain 100% solid opaque surfaces with zero card-in-card translucent nesting.
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
-    @Namespace private var tabSelectionNamespace
+    @FocusState private var composing: Bool
+    @State private var pageProgress: CGFloat = 1
 
     var body: some View {
         Group {
             if model.showsUnpairedOnboarding {
                 KotoIOSOnboardingView(model: model)
-            } else if model.activeCodingSessionId != nil {
-                KotoIOSCodingSessionDetailView(model: model)
-                    .transition(.move(edge: .trailing))
             } else {
-                mainShell
+                NavigationStack(path: $model.codingPath) {
+                    mainShell
+                        .toolbar(.hidden, for: .navigationBar)
+                        .navigationDestination(for: String.self) { sessionId in
+                            KotoIOSCodingSessionDetailView(model: model)
+                                .id(sessionId)
+                                .onDisappear { model.finishCodingNavigation(sessionId) }
+                        }
+                }
             }
         }
-        .animation(KotoMotion.spring(reduceMotion: reduceMotion), value: model.activeCodingSessionId != nil)
         .sensoryFeedback(.selection, trigger: model.selectedTab)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: model.isApprovalSheetPresented)
         .sensoryFeedback(.warning, trigger: model.store.isGlobalPanicActive)
@@ -50,36 +45,31 @@ struct KotoIOSRootView: View {
     // MARK: - Main Tab Shell
 
     private var mainShell: some View {
-        ZStack(alignment: .top) {
-            KotoDesignTokens.Colors.canvasBackground
-                .ignoresSafeArea()
-
-            // Solid content layer per tab
-            Group {
-                switch model.selectedTab {
-                case .mind:
-                    KotoIOSMindTabView(model: model)
-                case .task:
-                    KotoIOSTaskTabView(model: model)
-                case .sessions:
-                    KotoIOSSessionsTabView(model: model)
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(KotoIOSTab.allCases) { tab in
+                    page(tab)
+                        .containerRelativeFrame([.horizontal, .vertical])
+                        .id(tab)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            // Floating Liquid Glass Top Bar (Left title capsule + Right Panic Stop & Settings)
-            VStack(spacing: 8) {
-                topLiquidGlassBar
-
-                if model.store.isGlobalPanicActive || !model.store.isHubConnected {
-                    globalStatusBanner
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .padding(.top, 6)
+            .scrollTargetLayout()
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .scrollIndicators(.hidden, axes: .horizontal)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: Binding<KotoIOSTab?>(
+            get: { Optional(model.selectedTab) },
+            set: { if let tab = $0 { model.selectedTab = tab } }
+        ), anchor: .center)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            let width = max(1, geometry.containerSize.width)
+            return min(2, max(0, geometry.contentOffset.x / width))
+        } action: { _, progress in
+            pageProgress = progress
+        }
+        .onChange(of: model.selectedTab) { _, _ in composing = false }
+        .background(KotoDesignTokens.Colors.canvasBackground.ignoresSafeArea())
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
                 if let notice = model.store.lastNotice {
                     KotoTransientNoticeToastView(notice: notice) {
@@ -95,28 +85,9 @@ struct KotoIOSRootView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                if model.selectedTab == .mind {
-                    KotoIOSMindFloatingComposer(model: model)
-                        .padding(.horizontal, 12)
+                if !composing {
+                    bottomFloatingNavBar
                 }
-
-                bottomFloatingNavBar
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
-            }
-            .padding(.top, 6)
-            .background {
-                LinearGradient(
-                    stops: [
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0), location: 0.0),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground.opacity(0.82), location: 0.42),
-                        .init(color: KotoDesignTokens.Colors.canvasBackground, location: 0.85),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea(edges: .bottom)
-                .allowsHitTesting(false)
             }
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
@@ -124,119 +95,106 @@ struct KotoIOSRootView: View {
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.isGlobalPanicActive)
     }
 
-    // MARK: - Top Left-Aligned Liquid Glass Header Capsule + Right Action Controls
+    @ViewBuilder
+    private func page(_ tab: KotoIOSTab) -> some View {
+        Group {
+            switch tab {
+            case .mind:
+                KotoIOSMindTabView(model: model)
+                    .safeAreaBar(edge: .bottom) {
+                        KotoIOSMindFloatingComposer(model: model, focus: $composing)
+                            .padding(.horizontal, 19)
+                            .padding(.vertical, 6)
+                    }
+            case .sessions:
+                KotoIOSSessionsTabView(model: model)
+            case .status:
+                statusPage
+            }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 6) {
+                header(tab)
+                globalStatusBanner
+            }
+            .padding(.horizontal, 16)
+        }
+    }
 
-    private var topLiquidGlassBar: some View {
-        let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
-
-        return HStack(spacing: 10) {
-            // Left-aligned Liquid Glass title capsule (Issue #13 & §5.2)
+    @ViewBuilder
+    private func header(_ tab: KotoIOSTab) -> some View {
+        if tab == .mind {
             Button {
-                handleHeaderCapsuleTap()
+                model.isMindSessionSwitcherPresented = true
             } label: {
-                HStack(spacing: 7) {
-                    KotoIcon(model.selectedTab.icon, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.accentColor)
+                VStack(spacing: -3) {
+                    AssistantRobot()
+                    Text(model.assistantDisplayName)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 5)
+                        .kotoFloatingControlGlass()
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("切换对话")
+        } else {
+            HStack {
+                Text(tab.headerTitle).font(.largeTitle.bold())
+                Spacer()
+                if tab == .sessions {
+                    let approval = model.approvalOrbPresentation
+                    Button { model.isApprovalSheetPresented = true } label: {
+                        KotoIcon(.bellDot, color: approval.isHighlighted ? KotoDesignTokens.Colors.statusAttention : nil)
+                            .frame(width: 44, height: 44)
+                    }
+                    .kotoFloatingOrbGlass(interactive: true)
+                    .accessibilityLabel(approval.accessibilityLabel)
+                } else {
+                    Button { model.isSettingsSheetPresented = true } label: {
+                        KotoIcon(.settings).frame(width: 44, height: 44)
+                    }
+                    .kotoFloatingOrbGlass(interactive: true)
+                    .accessibilityLabel("设置")
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
 
-                    Text(model.selectedTab.headerTitle(assistantDisplayName: model.assistantDisplayName))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-
-                    if model.selectedTab == .mind {
-                        if let title = model.activeMindSession?.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !title.isEmpty {
-                            Text("·")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            Text(title)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                                .frame(maxWidth: 118, alignment: .leading)
-                        }
-                        KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textTertiary)
-                    } else if model.selectedTab == .task {
-                        let reviewCount = model.taskBoardPresentation.reviewCount
-                        if reviewCount > 0 {
-                            Text("\(reviewCount) 待复查")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.statusAttention.opacity(0.14))
-                                )
-                        }
-                    } else if model.selectedTab == .sessions {
-                        Text("\(model.onlineMachineCount)/\(model.store.machines.count) 在线")
-                            .font(.system(size: 11, weight: .medium))
+    private var statusPage: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Button { model.isSettingsSheetPresented = true } label: {
+                    HStack {
+                        KotoIcon(.monitorSmartphone)
+                        Text("Hub")
+                        Spacer()
+                        Text(KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState).label)
+                        KotoIcon(.chevronRight)
+                    }
+                }
+                .buttonStyle(.plain)
+                ForEach(model.machinePostureItems) { machine in
+                    HStack {
+                        KotoIcon(.monitorSmartphone)
+                        Text(machine.name)
+                        Spacer()
+                        Text(machine.isPanicLocked ? "已紧急停止" : machine.statusLabel)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 40)
-                .contentShape(Capsule())
+                Button("紧急停止", role: .destructive) { model.isPanicSheetPresented = true }
             }
-            .buttonStyle(.plain)
-            .kotoFloatingControlGlass(interactive: model.selectedTab == .mind)
-
-            Spacer(minLength: 8)
-
-            // Right-aligned compact Liquid Glass controls: Panic Stop Shield + Connection/Settings
-            KotoFloatingGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        model.isPanicSheetPresented = true
-                    } label: {
-                        KotoIcon(
-                            model.store.isGlobalPanicActive ? .shieldCheck : .shieldAlert,
-                            size: KotoDesignTokens.Icon.Size.base,
-                            variant: model.store.isGlobalPanicActive ? .outline : .fill,
-                            color: model.store.isGlobalPanicActive
-                                ? KotoDesignTokens.Colors.statusDanger
-                                : KotoDesignTokens.Colors.textSecondary
-                        )
-                        .frame(width: 40, height: 40)
-                        .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .kotoFloatingOrbGlass(
-                        tint: model.store.isGlobalPanicActive ? KotoDesignTokens.Colors.statusDanger.opacity(0.28) : nil,
-                        interactive: true
-                    )
-                    .accessibilityLabel("紧急停止")
-
-                    Button {
-                        model.isSettingsSheetPresented = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(hubSummary.tint)
-                                .frame(width: 7, height: 7)
-                            KotoIcon(.settings, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
-                        }
-                        .padding(.horizontal, 11)
-                        .frame(height: 40)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .kotoFloatingControlGlass(interactive: true)
-                    .accessibilityLabel("Hub 连接状态与设置")
-                }
-            }
+            .padding(20)
         }
-        .padding(.horizontal, 16)
-    }
-
-    private func handleHeaderCapsuleTap() {
-        switch model.selectedTab {
-        case .mind:
-            model.isMindSessionSwitcherPresented = true
-        case .task:
-            model.refreshKanbanBoard()
-        case .sessions:
-            Task {
-                await model.refreshSessionsTab()
+        .sheet(isPresented: Binding(
+            get: { model.selectedTaskForDetail != nil },
+            set: { if !$0 { model.selectedTaskIdForDetail = nil } }
+        )) {
+            if let task = model.selectedTaskForDetail {
+                KotoIOSTaskDetailSheet(model: model, task: task)
             }
         }
     }
@@ -308,103 +266,30 @@ struct KotoIOSRootView: View {
         }
     }
 
-    // MARK: - Bottom Floating Liquid Glass 3-Tab Capsule + Standalone Circular Approval Orb
-
     private var bottomFloatingNavBar: some View {
-        let orb = model.approvalOrbPresentation
-
-        return KotoFloatingGlassGroup(spacing: 12) {
-            HStack(spacing: 12) {
-                // Native floating Liquid Glass 3-tab capsule (`Mind` / `Task` / `会话`)
-                HStack(spacing: 2) {
-                    ForEach(KotoIOSTab.allCases) { tab in
-                        tabCapsuleButton(tab)
-                    }
-                }
-                .padding(4)
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .kotoFloatingControlGlass(interactive: true)
-
-                // Separate circular floating Liquid Glass Approval Orb
+        HStack(spacing: 26) {
+            ForEach(KotoIOSTab.allCases) { tab in
+                let selected = model.selectedTab == tab
                 Button {
-                    model.isApprovalSheetPresented = true
+                    withAnimation(reduceMotion ? nil : .snappy) { model.selectedTab = tab }
                 } label: {
-                    ZStack(alignment: .topTrailing) {
-                        KotoIcon(
-                            .shieldCheck,
-                            size: KotoDesignTokens.Icon.Size.lg,
-                            variant: orb.isHighlighted ? .fill : .outline,
-                            color: orb.isHighlighted
-                                ? KotoDesignTokens.Colors.statusAttention
-                                : KotoDesignTokens.Colors.textSecondary
-                        )
-                        .frame(width: 54, height: 54)
-                        .contentShape(Circle())
-
-                        if let badgeText = orb.badgeText {
-                            Text(badgeText)
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.statusDanger)
-                                )
-                                .offset(x: 4, y: -3)
-                        }
-                    }
+                    KotoIcon(tab.icon, size: 24)
+                        .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
+                        .frame(width: 66, height: 44)
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .kotoFloatingOrbGlass(
-                    tint: orb.isHighlighted ? KotoDesignTokens.Colors.statusAttention.opacity(0.24) : nil,
-                    interactive: true
-                )
-                .accessibilityLabel(orb.accessibilityLabel)
+                .accessibilityLabel(tab.tabTitle(assistantDisplayName: model.assistantDisplayName))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-    }
-
-    private func tabCapsuleButton(_ tab: KotoIOSTab) -> some View {
-        let isSelected = (model.selectedTab == tab)
-        let showsReviewDot = (tab == .task && model.taskBoardPresentation.reviewCount > 0)
-
-        return Button {
-            withAnimation(KotoMotion.spring(reduceMotion: reduceMotion)) {
-                model.selectedTab = tab
-            }
-        } label: {
-            VStack(spacing: 2) {
-                ZStack(alignment: .topTrailing) {
-                    KotoIcon(tab.icon, size: KotoDesignTokens.Icon.Size.base)
-                    if showsReviewDot {
-                        Circle()
-                            .fill(KotoDesignTokens.Colors.statusAttention)
-                            .frame(width: 6, height: 6)
-                            .offset(x: 5, y: -2)
-                    }
-                }
-                Text(tab.tabTitle(assistantDisplayName: model.assistantDisplayName))
-                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-            }
-            .foregroundStyle(
-                isSelected
-                    ? KotoDesignTokens.accentColor
-                    : KotoDesignTokens.Colors.textSecondary
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: 46)
-            .background {
-                if isSelected {
-                    Capsule()
-                        .fill(KotoDesignTokens.accentColor.opacity(0.14))
-                        .matchedGeometryEffect(id: "koto-ios-tab-pill", in: tabSelectionNamespace)
-                }
-            }
-            .contentShape(Capsule())
+        .background(alignment: .leading) {
+            let index = KotoIOSTab.allCases.firstIndex(of: model.selectedTab) ?? 1
+            Capsule()
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+                .frame(width: 66, height: 44)
+                .offset(x: (reduceMotion ? CGFloat(index) : pageProgress) * (66 + 26))
         }
-        .buttonStyle(.plain)
     }
 
     private func feedbackPill(_ text: String) -> some View {
@@ -418,5 +303,37 @@ struct KotoIOSRootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .kotoFloatingControlGlass(interactive: false)
+    }
+}
+
+private struct AssistantRobot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 19, style: .continuous)
+            .fill(.linearGradient(colors: [Color(red: 1, green: 0.95, blue: 0.86),
+                                          Color(red: 0.78, green: 0.69, blue: 0.58)],
+                                  startPoint: .top, endPoint: .bottom))
+            .frame(width: 51, height: 48)
+            .overlay {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color(red: 0.15, green: 0.17, blue: 0.22))
+                    .frame(width: 41, height: 34)
+                HStack(spacing: 15) {
+                    Capsule()
+                    Capsule()
+                }
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 8)
+                .keyframeAnimator(initialValue: 1.0, repeating: !reduceMotion) { eyes, scale in
+                    eyes.scaleEffect(x: 1, y: scale)
+                } keyframes: { _ in
+                    LinearKeyframe(1, duration: 4.2)
+                    LinearKeyframe(0.12, duration: 0.09)
+                    LinearKeyframe(1, duration: 0.12)
+                }
+            }
+            .frame(width: 54, height: 54)
+            .accessibilityHidden(true)
     }
 }

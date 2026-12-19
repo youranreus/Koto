@@ -93,6 +93,7 @@ final class KotoIOSModel {
 
     var selectedMachineFilterId: String?
     var isSettledSectionExpanded: Bool = false
+    var codingPath: [String] = []
     var activeCodingSessionId: String?
 
     var isCodingDiffViewActive: Bool = false
@@ -491,7 +492,9 @@ final class KotoIOSModel {
     func navigateToContextReference(_ target: KotoContextReferenceTarget) {
         switch target {
         case .kanbanTask(let taskId):
-            selectedTab = .task
+            isApprovalSheetPresented = false
+            codingPath = []
+            selectedTab = .status
             if store.kanbanTasksById[taskId] != nil {
                 selectedTaskIdForDetail = taskId
             } else {
@@ -508,6 +511,7 @@ final class KotoIOSModel {
             openCodingSession(sessionId, refreshDirectoryIfMissing: true)
 
         case .project(let machineId, let projectId):
+            codingPath = []
             isApprovalSheetPresented = false
             selectedTab = .sessions
             if let machineId, store.machinesById[machineId] != nil {
@@ -518,6 +522,7 @@ final class KotoIOSModel {
             }
 
         case .machine(let machineId):
+            codingPath = []
             isApprovalSheetPresented = false
             selectedTab = .sessions
             if store.machinesById[machineId] != nil {
@@ -653,6 +658,7 @@ final class KotoIOSModel {
         handoffPreviewTask?.cancel()
         handoffPreviewTask = nil
         selectedMachineFilterId = nil
+        codingPath = []
         activeCodingSessionId = nil
         isCodingDiffViewActive = false
         isLoadingCodingDiffSummary = false

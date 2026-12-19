@@ -54,6 +54,7 @@ struct KotoIOSMindTabView: View {
                     pendingProposals: pendingProposals
                 )
             }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
                 KotoScrollGeometrySnapshot(
@@ -63,7 +64,11 @@ struct KotoIOSMindTabView: View {
                     topInset: geometry.contentInsets.top,
                     bottomInset: geometry.contentInsets.bottom
                 )
-            } action: { _, newSnapshot in
+            } action: { previous, newSnapshot in
+                if scrollFollowState.isPinnedToBottom, !isUserScrollDragging,
+                   previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
+                    proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
+                }
                 scrollFollowState.handleGeometryChange(newSnapshot, isUserDragging: isUserScrollDragging)
             }
             .onScrollPhaseChange { _, newPhase in
@@ -101,7 +106,7 @@ struct KotoIOSMindTabView: View {
         historicalProposals: [KotoDispatchProposal],
         pendingProposals: [KotoDispatchProposal]
     ) -> some View {
-        let topPadding = model.topChromeContentInset
+        let topPadding: CGFloat = 12
         let isEmpty = entries.isEmpty
             && historicalProposals.isEmpty
             && pendingProposals.isEmpty
@@ -123,8 +128,17 @@ struct KotoIOSMindTabView: View {
 
             if isEmpty {
                 mindEmptyHero
+                    .containerRelativeFrame(.vertical) { length, _ in max(0, length - 60) }
             } else {
-                ForEach(entries) { entry in
+                ForEach(entries.enumerated(), id: \.element.id) { index, entry in
+                    if let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp),
+                       index == 0 || KotoADETimestampFormatter.parseISO8601(entries[index - 1].timestamp)
+                        .map({ date.timeIntervalSince($0) >= 300 }) == true {
+                        Text(date, format: .dateTime.month().day().hour().minute())
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                            .frame(maxWidth: .infinity)
+                    }
                     transcriptRow(entry)
                 }
 
@@ -134,6 +148,7 @@ struct KotoIOSMindTabView: View {
 
                 if let draft = activeDraft {
                     activeStreamingBlock(draft: draft, isRunning: isRunning)
+                        .assistantBubble()
                 } else if isRunning {
                     KotoStreamingPulseIndicator()
                         .padding(.vertical, 4)
@@ -150,7 +165,7 @@ struct KotoIOSMindTabView: View {
         }
         .padding(.top, topPadding)
         .padding(.bottom, 16)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 19)
     }
 
     private var scrollToBottomButton: some View {
@@ -171,30 +186,9 @@ struct KotoIOSMindTabView: View {
     // MARK: - Empty Hero & Pinned Focus
 
     private var mindEmptyHero: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                        .fill(KotoDesignTokens.accentColor.opacity(0.12))
-                        .frame(width: 40, height: 40)
-                    KotoIcon(.sparkles, size: 18, color: KotoDesignTokens.accentColor)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.assistantDisplayName)
-                        .font(KotoDesignTokens.Typography.pageTitle)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    Text("\(model.onlineMachineCount)/\(model.store.machines.count) 台设备在线")
-                        .font(KotoDesignTokens.Typography.bodyCompact)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                }
-            }
-
-            Text("随时查询各台设备的编码进展、审批跨设备派发请求，或在下方输入 `@` / 点击芯片引用任意跨设备上下文。")
-                .font(KotoDesignTokens.Typography.bodyCompact)
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, 28)
+        Text("有什么可以帮你？")
+            .font(.title2.weight(.medium))
+            .frame(maxWidth: .infinity)
     }
 
     private var pinnedFocusStrip: some View {
@@ -335,13 +329,14 @@ struct KotoIOSMindTabView: View {
                     KotoThinkingDisclosure(text: reasoning, isStreaming: false)
                 }
                 if !text.isEmpty {
-                    KotoStreamingMarkdownView(markdown: text, isStreaming: false)
+                    KotoStreamingMarkdownView(markdown: text, isStreaming: false, hugging: true)
                     let inlineURIs = KotoMindReferenceParser.extractReferenceURIs(from: text)
                     if !inlineURIs.isEmpty {
                         referenceChipsRow(uris: inlineURIs, labelsByURI: [:], resolvedByURI: [:])
                     }
                 }
             }
+            .assistantBubble()
 
         case .toolMessage(let toolName, let toolCallId, let text):
             let summary = KotoMindToolDisclosureMapper.mapToolMessage(
@@ -396,14 +391,14 @@ struct KotoIOSMindTabView: View {
         let resolvedByURI = Dictionary(uniqueKeysWithValues: resolvedReferences.map { ($0.uri, $0) })
 
         return HStack {
-            Spacer(minLength: 40)
+            Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
                 if !allURIs.isEmpty {
                     referenceChipsRow(uris: allURIs, labelsByURI: labelsByURI, resolvedByURI: resolvedByURI)
                 }
 
                 Text(text)
-                    .font(KotoDesignTokens.Typography.body)
+                    .font(.body)
                     .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textSelection(.enabled)
@@ -431,6 +426,7 @@ struct KotoIOSMindTabView: View {
                     EmptyView()
                 }
             }
+            .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in (width - 38) * 0.86 }
         }
     }
 
@@ -451,7 +447,7 @@ struct KotoIOSMindTabView: View {
                 }
             }
             if !draft.text.isEmpty || isRunning {
-                KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning)
+                KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning, hugging: true)
             }
         }
     }
@@ -521,9 +517,7 @@ struct KotoIOSMindTabView: View {
 
 struct KotoIOSMindFloatingComposer: View {
     @Bindable var model: KotoIOSModel
-    @State private var isFileImporterPresented: Bool = false
-    @State private var isPhotosPickerPresented: Bool = false
-    @State private var selectedPhotoItem: PhotosPickerItem?
+    let focus: FocusState<Bool>.Binding
 
     var body: some View {
         let gate = model.mindComposerGate
@@ -590,60 +584,11 @@ struct KotoIOSMindFloatingComposer: View {
                 }
 
                 HStack(alignment: .bottom, spacing: 8) {
-                    // + Attachment / Photo menu
-                    Menu {
-                        Button {
-                            isPhotosPickerPresented = true
-                        } label: {
-                            KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.base)
-                        }
-                        Button {
-                            isFileImporterPresented = true
-                        } label: {
-                            KotoIconLabel("选择文件", icon: .file, size: KotoDesignTokens.Icon.Size.base)
-                        }
-                    } label: {
-                        KotoIcon(
-                            .plus,
-                            size: KotoDesignTokens.Icon.Size.base,
-                            color: gate.isReadOnly
-                                ? KotoDesignTokens.Colors.textTertiary
-                                : KotoDesignTokens.Colors.textPrimary
-                        )
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
-                    }
-                    .disabled(gate.isReadOnly)
-
-                    // Direct @koto:// focus reference picker shortcut
-                    Button {
-                        model.isReferencePickerPresented = true
-                    } label: {
-                        KotoIcon(
-                            .atSign,
-                            size: KotoDesignTokens.Icon.Size.sm,
-                            color: gate.isReadOnly
-                                ? KotoDesignTokens.Colors.textTertiary
-                                : KotoDesignTokens.Colors.textSecondary
-                        )
-                        .frame(width: 28, height: 32)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(gate.isReadOnly)
-
-                    // Multi-line text input (always editable so offline drafts are preserved; >32 KiB auto-converts to text/plain attachment)
-                    TextField(
-                        gate.placeholder,
-                        text: Binding(
-                            get: { model.currentMindDraftText },
-                            set: { model.handleMindDraftChange($0) }
-                        ),
-                        axis: .vertical
+                    KotoIOSComposerInput(
+                        model: model, destination: .mind, focus: focus,
+                        placeholder: gate.isReadOnly ? gate.placeholder : "给\(model.assistantDisplayName)发消息",
+                        readOnly: gate.isReadOnly
                     )
-                    .font(KotoDesignTokens.Typography.body)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1...5)
-                    .padding(.vertical, 5)
 
                     // Send or Stop button
                     if model.isActiveMindSessionRunning && model.store.isHubConnected {
@@ -656,6 +601,12 @@ struct KotoIOSMindFloatingComposer: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("停止\(model.assistantDisplayName)回复")
+                    } else if model.currentMindDraftText.isEmpty && attachments.isEmpty && stagedRefs.isEmpty {
+                        Button { model.isReferencePickerPresented = true } label: {
+                            KotoIcon(.atSign).frame(width: 32, height: 32)
+                        }
+                        .accessibilityLabel("添加引用")
+                        .disabled(gate.isReadOnly)
                     } else {
                         Button {
                             model.sendMindMessage()
@@ -680,32 +631,6 @@ struct KotoIOSMindFloatingComposer: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .kotoFloatingComposerGlass(cornerRadius: 24)
-        }
-        .fileImporter(
-            isPresented: $isFileImporterPresented,
-            allowedContentTypes: [.data, .image, .plainText, .pdf],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { return }
-            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            model.uploadMindAttachment(data: data, filename: url.lastPathComponent, mimeType: mimeType)
-        }
-        .photosPicker(
-            isPresented: $isPhotosPickerPresented,
-            selection: $selectedPhotoItem,
-            matching: .images
-        )
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let newItem else { return }
-            Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self) {
-                    model.uploadMindAttachment(data: data, filename: "photo.jpg", mimeType: "image/jpeg")
-                }
-                selectedPhotoItem = nil
-            }
         }
     }
 
@@ -919,6 +844,153 @@ struct KotoIOSReferencePickerSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
                 }
+            }
+        }
+    }
+}
+
+private extension View {
+    func assistantBubble() -> some View {
+        padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(KotoDesignTokens.Colors.bubbleAgent, in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.bubble, style: .continuous))
+            .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in (width - 38) * 0.86 }
+    }
+}
+
+struct KotoIOSComposerInput: View {
+    enum Destination { case mind, coding }
+    @Bindable var model: KotoIOSModel
+    let destination: Destination
+    let focus: FocusState<Bool>.Binding
+    let placeholder: String
+    let readOnly: Bool
+    @State private var choosingFileReference = false
+    @State private var isFileImporterPresented = false
+    @State private var isPhotosPickerPresented = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+
+    private var draft: Binding<String> {
+        switch destination {
+        case .mind:
+            Binding(get: { model.currentMindDraftText }, set: { model.handleMindDraftChange($0) })
+        case .coding:
+            Binding(get: { model.activeCodingDraftText }, set: { model.handleCodingDraftChange($0) })
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Button { isPhotosPickerPresented = true } label: {
+                KotoIconLabel("照片与截图", icon: .image)
+            }
+            Button { isFileImporterPresented = true } label: {
+                KotoIconLabel("选择文件", icon: .file)
+            }
+            Button {
+                if destination == .mind {
+                    model.isReferencePickerPresented = true
+                } else {
+                    choosingFileReference = true
+                }
+            } label: {
+                KotoIconLabel("添加引用", icon: .atSign)
+            }
+        } label: {
+            KotoIcon(.plus).frame(width: 32, height: 32)
+        }
+        .disabled(readOnly)
+        .accessibilityLabel("添加附件或引用")
+        .sheet(isPresented: $choosingFileReference) {
+            if let session = model.activeCodingSession {
+                ProjectReferenceSheet(model: model, session: session)
+            }
+        }
+        .fileImporter(
+            isPresented: $isFileImporterPresented,
+            allowedContentTypes: [.data, .image, .plainText, .pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { return }
+            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            upload(data: data, filename: url.lastPathComponent, mimeType: mimeType)
+        }
+        .photosPicker(
+            isPresented: $isPhotosPickerPresented,
+            selection: $selectedPhotoItem,
+            matching: .images
+        )
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self) {
+                    upload(data: data, filename: "photo.jpg", mimeType: "image/jpeg")
+                }
+                selectedPhotoItem = nil
+            }
+        }
+
+        TextField(placeholder, text: draft, axis: .vertical)
+            .focused(focus)
+            .multilineTextAlignment(draft.wrappedValue.isEmpty && !focus.wrappedValue ? .center : .leading)
+            .font(.body)
+            .lineLimit(1...5)
+            .padding(.vertical, 5)
+    }
+
+    private func upload(data: Data, filename: String, mimeType: String) {
+        switch destination {
+        case .mind: model.uploadMindAttachment(data: data, filename: filename, mimeType: mimeType)
+        case .coding: model.uploadCodingAttachment(data: data, filename: filename, mimeType: mimeType)
+        }
+    }
+}
+
+private struct ProjectReferenceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let model: KotoIOSModel
+    let session: KotoCodingSession
+    @State private var query = ""
+    @State private var results: [KotoProjectFileSearchEntry] = []
+
+    var body: some View {
+        NavigationStack {
+            List(results, id: \.relativePath) { file in
+                Button {
+                    guard model.activeCodingSessionId == session.sessionId else { return }
+                    let token = KotoComposerPickerItem.file(
+                        relativePath: file.relativePath, basename: file.basename, directory: file.directory,
+                        isImage: file.isImage, fileExtension: file.fileExtension ?? ""
+                    ).insertionToken
+                    model.handleCodingDraftChange(model.activeCodingDraftText + token + " ")
+                    dismiss()
+                } label: {
+                    HStack {
+                        if file.isDirectory == true {
+                            KotoIcon(.folder)
+                        } else {
+                            KotoFileIcon(path: file.relativePath)
+                        }
+                        Text(file.relativePath)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .navigationTitle("引用项目文件")
+            .searchable(text: $query, prompt: "搜索文件或文件夹")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .task(id: query) {
+                guard let cwd = session.worktreePath ?? model.store.projectsById[session.projectId]?.rootPath else { return }
+                let files = await model.store.searchProjectFiles(machineId: session.machineId, cwd: cwd, query: query)
+                guard !Task.isCancelled else { return }
+                results = files
             }
         }
     }
