@@ -130,7 +130,6 @@ const HUB_STATUS_DESC: Record<HubStatus, string> = {
 };
 
 function resolvePermissionBadge(
-  pane: "disk" | "automation",
   info: Snapshot | null | undefined,
   devRuntime: DevRuntimeMeta | undefined,
 ): { label: string; tone: "granted" | "denied" | "muted"; icon?: "check" | "x"; title?: string } {
@@ -140,7 +139,7 @@ function resolvePermissionBadge(
   if (info === null) {
     return { label: "检测失败", tone: "denied", icon: "x" };
   }
-  const raw = info[pane];
+  const raw = info.disk;
   if (raw === "granted") {
     return { label: "已授权", tone: "granted", icon: "check" };
   }
@@ -154,9 +153,6 @@ function resolvePermissionBadge(
       icon: "x",
       title: "隔离开发实例未加载原生权限检测模块，请在打包后的桌面应用中检查",
     };
-  }
-  if (pane === "automation") {
-    return { label: "未授权", tone: "denied", icon: "x" };
   }
   return { label: "检测失败", tone: "denied", icon: "x" };
 }
@@ -200,6 +196,7 @@ export function SystemPermissionsSection({
     };
   }, [refresh]);
 
+  const badge = resolvePermissionBadge(info, devRuntime);
   return (
     <div className={compact ? "onboardingSection" : undefined} data-setting-id="general-privacy">
       <div className="dailySettingsSectionHead">
@@ -209,56 +206,46 @@ export function SystemPermissionsSection({
         </Button>
       </div>
       <div className="formGroup">
-        {(["disk", "automation"] as const).map((pane) => {
-          const badge = resolvePermissionBadge(pane, info, devRuntime);
-          const title = pane === "disk" ? "完全磁盘访问权限" : "终端自动化";
-          const detail =
-            pane === "disk"
-              ? "用于读取受保护目录与完整检查项目文件"
-              : "用于在系统终端中协助执行编码工具安装与登录";
-          return (
-            <div key={pane} className="row dailySettingsRow" data-permission-pane={pane}>
-              <span className="dailySettingsRowText">
-                <strong>{title}</strong>
-                <small>{detail}</small>
-              </span>
-              <span className="dailyPermStatusCol">
-                <span
-                  className={`dailyPermStatusTag is-${badge.tone}`}
-                  data-permission-status={badge.tone}
-                  title={badge.title}
-                >
-                  {badge.icon && <Icon name={badge.icon} size="xs" />}
-                  <span>{badge.label}</span>
-                </span>
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!bridge.system}
-                onClick={() =>
-                  void bridge.system?.({ kind: "privacy", pane }).then(
-                    (res) => {
-                      refresh();
-                      if (res.message) {
-                        onToast?.({ message: res.message, tone: "danger" });
-                      }
-                    },
-                    () => {
-                      refresh();
-                      onToast?.({
-                        message: "无法打开系统设置，请手动前往系统设置检查权限",
-                        tone: "danger",
-                      });
-                    },
-                  )
-                }
-              >
-                打开系统设置
-              </Button>
-            </div>
-          );
-        })}
+        <div className="row dailySettingsRow" data-permission-pane="disk">
+          <span className="dailySettingsRowText">
+            <strong>完全磁盘访问权限</strong>
+            <small>用于读取受保护目录与完整检查项目文件</small>
+          </span>
+          <span className="dailyPermStatusCol">
+            <span
+              className={`dailyPermStatusTag is-${badge.tone}`}
+              data-permission-status={badge.tone}
+              title={badge.title}
+            >
+              {badge.icon && <Icon name={badge.icon} size="xs" />}
+              <span>{badge.label}</span>
+            </span>
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!bridge.system}
+            onClick={() =>
+              void bridge.system?.({ kind: "privacy", pane: "disk" }).then(
+                (res) => {
+                  refresh();
+                  if (res.message) {
+                    onToast?.({ message: res.message, tone: "danger" });
+                  }
+                },
+                () => {
+                  refresh();
+                  onToast?.({
+                    message: "无法打开系统设置，请手动前往系统设置检查权限",
+                    tone: "danger",
+                  });
+                },
+              )
+            }
+          >
+            打开系统设置
+          </Button>
+        </div>
       </div>
     </div>
   );

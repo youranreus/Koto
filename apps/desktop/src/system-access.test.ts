@@ -16,6 +16,7 @@ test("only the active document can request exact system actions", () => {
     { ...valid, action: "run" },
     { kind: "web", url: "https://example.org" },
     { kind: "privacy", pane: "network" },
+    { kind: "privacy", pane: "automation" },
     { kind: "file", sessionId: "s", targetKey: "a", path: "../secret", editor: "cursor" },
     { kind: "menu", enabled: ["unknown"], modal: false, activeSession: false },
   ]) {

@@ -2716,7 +2716,7 @@ function ConnectedWindow({
         },
         () => {
           pushToast({
-            message: "无法在系统终端中执行该操作，请检查终端自动化权限。",
+            message: "无法执行操作，请检查编码工具配置后重试。",
             tone: "danger",
           });
         },

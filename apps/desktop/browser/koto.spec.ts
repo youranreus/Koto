@@ -68,7 +68,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
         async readStatus() {
-          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+          return { service: "enabled", disk: "granted", browserCount: 0 };
         },
         listen(fn: typeof listener) {
           listener = fn;
@@ -2364,7 +2364,7 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
         async readStatus() {
-          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+          return { service: "enabled", disk: "granted", browserCount: 0 };
         },
         listen(fn: (v: unknown) => void) {
           listener = fn;
@@ -3268,7 +3268,7 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
         async readStatus() {
-          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+          return { service: "enabled", disk: "granted", browserCount: 0 };
         },
         listen(fn: (v: View) => void) {
           publish = fn;
@@ -3535,7 +3535,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
       },
       koto: {
         async readStatus() {
-          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+          return { service: "enabled", disk: "granted", browserCount: 0 };
         },
         listen: () => () => {},
         local: async () => view,
@@ -4300,7 +4300,6 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
     let browserId = "";
     let linkState: "absent" | "installed" | "conflict" = "absent";
     let disk: "denied" | "granted" = "denied";
-    let automation: "denied" | "granted" = "denied";
     let activeMachineId = "m-local";
     let activeProjectId = "p-1";
     let activeSessionId: string | undefined = "s-1";
@@ -4410,7 +4409,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
           return () => listeners.delete(fn);
         },
         async readStatus() {
-          return { service: "enabled", disk, automation, browserCount: 2 };
+          return { service: "enabled", disk, browserCount: 2 };
         },
         async local(intent: {
           kind: string;
@@ -4491,7 +4490,6 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
           }
           if (intent.kind === "privacy") {
             disk = "granted";
-            automation = "granted";
             return {};
           }
           return {};
@@ -4569,9 +4567,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await expect(
     dialog.locator('[data-permission-pane="disk"] [data-permission-status="granted"]'),
   ).toHaveText("已授权");
-  await expect(
-    dialog.locator('[data-permission-pane="automation"] [data-permission-status="granted"]'),
-  ).toHaveText("已授权");
+  await expect(dialog.locator('[data-permission-pane="automation"]')).toHaveCount(0);
 
   // 3. Native panel guard blocks Esc while open
   await page.evaluate(() => {
@@ -4761,7 +4757,7 @@ test("M6：本机安全上限、远程上限隔离与项目授权（主目录策
           return () => {};
         },
         async readStatus() {
-          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 1 };
+          return { service: "enabled", disk: "granted", browserCount: 1 };
         },
         async local() {
           return view;
@@ -5153,7 +5149,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
           return () => listeners.delete(listener);
         },
         async readStatus() {
-          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 1 };
+          return { service: "enabled", disk: "granted", browserCount: 1 };
         },
         async local(intent: {
           kind: string;
@@ -5558,7 +5554,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
           return () => listeners.delete(listener);
         },
         async readStatus() {
-          return { service: "disabled", disk: "granted", automation: "granted", browserCount: 1 };
+          return { service: "disabled", disk: "granted", browserCount: 1 };
         },
         async local(intent: {
           kind: string;

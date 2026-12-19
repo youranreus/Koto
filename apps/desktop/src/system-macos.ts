@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { clipboard, dialog, shell } from "electron";
+import { dialog, shell } from "electron";
 import type { View } from "./access.ts";
-import { installedBrowsers, requestAutomation } from "./native.ts";
+import { installedBrowsers } from "./native.ts";
 import { ExternalTools, type FileIntent } from "./system-external.ts";
 import { readLocalMachineMetrics } from "./system-metrics.ts";
+import { runToolSetup } from "./tool-setup.ts";
 
 const execute = promisify(execFile);
 const options = { timeout: 15000, env: { PATH: "/usr/bin:/bin" } };
@@ -32,29 +33,23 @@ export function macTools(
       } else await shell.openExternal(value);
     },
     reveal: (path) => shell.showItemInFolder(path),
-    confirm(command, copy) {
+    confirm(command) {
       const window = owner();
       if (!window?.isFocused()) return false;
       return (
         dialog.showMessageBoxSync(window, {
-          message: copy ? "未能自动执行，复制命令并打开终端？" : "在本机终端执行命令？",
+          message: "在 Koto 中执行以下命令？",
           detail: command,
-          buttons: ["取消", copy ? "复制并打开" : "执行"],
+          buttons: ["取消", "执行"],
           defaultId: 0,
           cancelId: 0,
         }) === 1
       );
     },
-    async automate(command) {
-      // Command is selected from the closed Main-side table. Pass it as argv, never script source.
-      const script =
-        'on run argv\ntell application id "com.apple.Terminal"\nactivate\ndo script (item 1 of argv)\nend tell\nend run';
-      await execute("/usr/bin/osascript", ["-e", script, command], { ...options, timeout: 60000 });
-    },
-    requestAutomation,
-    copy: (command) => clipboard.writeText(command),
-    async terminal() {
-      await execute("/usr/bin/open", ["-b", "com.apple.Terminal"], options);
+    async runTool(command) {
+      const window = owner();
+      if (!window || window.isDestroyed()) throw Error();
+      await runToolSetup(window, command);
     },
   });
 }

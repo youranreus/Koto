@@ -903,7 +903,6 @@ export function createMockScenarioController(
     async readStatus(): Promise<Snapshot> {
       return {
         service: "enabled",
-        automation: "granted",
         disk: "granted",
         browserCount: 1,
       };

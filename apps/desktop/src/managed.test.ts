@@ -195,31 +195,45 @@ test("declining a CLI takeover only probes, and a changed owner before commit re
   expect(io.register).not.toHaveBeenCalled();
 });
 
-test("a confirmed idle takeover sends a non-forced commit and verifies process exit before registration", async ({
-  onTestFinished,
-}) => {
-  const { io, requestDrain, descriptor } = external();
-  const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-    throw Object.assign(Error(), { code: "ESRCH" });
-  });
-  onTestFinished(() => {
-    kill.mockRestore();
-  });
-  const send = requestDrain.getMockImplementation();
-  if (!send) throw Error();
-  requestDrain.mockImplementation((params) => {
-    if (params.action === "commit") rmSync(descriptor);
-    return send(params);
-  });
-  await expect(manageService("embedded", "takeover", io)).rejects.toThrow("批准");
-  expect(io.confirm).toHaveBeenCalledWith(true);
-  expect(requestDrain.mock.calls.at(-1)?.[0]).toEqual({
-    action: "commit",
-    lease: expect.any(String),
-  });
-  expect(kill).toHaveBeenCalledWith(process.pid, 0);
-  expect(kill).toHaveBeenCalledBefore(io.register);
-});
+test.for([false, true])(
+  "idle takeover checks process exit before registration (stale job %s)",
+  async (stale, { onTestFinished }) => {
+    const { io, requestDrain, descriptor } = external();
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(Error(), { code: "ESRCH" });
+    });
+    onTestFinished(() => {
+      kill.mockRestore();
+    });
+    const send = requestDrain.getMockImplementation();
+    if (!send) throw Error();
+    requestDrain.mockImplementation((params) => {
+      if (params.action === "commit") rmSync(descriptor);
+      return send(params);
+    });
+    if (stale) io.status.mockReturnValue("enabled");
+    const unregister = vi.fn(() => {
+      io.status.mockReturnValue("notRegistered");
+      return true;
+    });
+    await expect(
+      manageService("embedded", "takeover", {
+        ...io,
+        unregister,
+        hasPlist: () => true,
+      }),
+    ).rejects.toThrow("批准");
+    expect(unregister).toHaveBeenCalledTimes(stale ? 1 : 0);
+    if (stale) expect(kill).toHaveBeenCalledBefore(unregister);
+    expect(io.confirm).toHaveBeenCalledWith(true);
+    expect(requestDrain.mock.calls.at(-1)?.[0]).toEqual({
+      action: "commit",
+      lease: expect.any(String),
+    });
+    expect(kill).toHaveBeenCalledWith(process.pid, 0);
+    expect(kill).toHaveBeenCalledBefore(io.register);
+  },
+);
 
 test("a lost takeover acknowledgement blocks enable after restart until the CLI process exits", async ({
   onTestFinished,
@@ -273,4 +287,35 @@ test("allows first-time registration when SMAppService reports notFound on a fre
   await expect(manageService("embedded", "enable", io)).rejects.toThrow("批准");
   expect(io.confirm).toHaveBeenCalledOnce();
   expect(io.register).toHaveBeenCalledOnce();
+});
+
+test.each(["connect", "enable"] as const)(
+  "repairs missing approved login job on %s",
+  async (action) => {
+    const io = host("enabled");
+    const unregister = vi.fn(() => {
+      io.status.mockReturnValue("notRegistered");
+      return true;
+    });
+    const repair = { ...io, unregister, disabled: () => false, hasPlist: () => true };
+    await expect(manageService("embedded", action, repair)).rejects.toThrow("批准");
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(io.register).toHaveBeenCalledOnce();
+    expect(io.confirm).not.toHaveBeenCalled();
+  },
+);
+
+test("disabled login job needs explicit consent and an empty login domain", async () => {
+  const io = host("enabled");
+  const unregister = vi.fn(() => false);
+  const repair = { ...io, unregister, disabled: () => true, hasPlist: () => true };
+  await expect(manageService("embedded", "connect", repair)).rejects.toThrow("启用服务");
+  expect(unregister).not.toHaveBeenCalled();
+  io.confirm.mockImplementation(() => {
+    repair.free = () => false;
+    return true;
+  });
+  await expect(manageService("embedded", "enable", repair)).rejects.toThrow();
+  expect(io.confirm).toHaveBeenCalledOnce();
+  expect(unregister).not.toHaveBeenCalled();
 });

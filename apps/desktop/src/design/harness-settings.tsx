@@ -699,9 +699,7 @@ function HarnessDetailSection({
               )}
             </div>
             {effectiveEnabled && harness.unavailable && harness.installHint && (
-              <small>
-                请在终端执行 <code>{harness.installHint}</code> 后点击「重新检查」
-              </small>
+              <small>安装完成后点击「重新检查」</small>
             )}
             {effectiveEnabled &&
               harness.unavailable &&

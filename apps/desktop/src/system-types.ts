@@ -41,7 +41,7 @@ export type SystemIntent =
   | { kind: "metrics" }
   | { kind: "browser"; browserId: string }
   | { kind: "web"; targetKey: string; url: string; assistant?: true }
-  | { kind: "privacy"; pane: "automation" | "disk" }
+  | { kind: "privacy"; pane: "disk" }
   | { kind: "terminal"; action: "check" | "login"; harness: "antigravity" }
   | { kind: "terminal"; action: "start"; harness: "acp" }
   | { kind: "terminal"; action: "install" | "login"; harness: "claude" | "codex" }

@@ -35,9 +35,7 @@ function fixture(after: (fn: () => void) => void) {
     browsers: vi.fn(() => ["com.browser.test"]),
     reveal: vi.fn(),
     confirm: vi.fn(() => true),
-    automate: vi.fn(async (_command: string) => {}),
-    copy: vi.fn(),
-    terminal: vi.fn(async () => {}),
+    runTool: vi.fn(async (_command: string) => {}),
   };
   return { root, view, io, tools: new ExternalTools(root, io) };
 }
@@ -149,35 +147,20 @@ test("editors open only verified local session files, with a safe fallback", asy
     [join(root, file.path)],
   ]);
 });
-test("terminal automation is confirmed, with an explicit copy fallback on denial", async ({
-  onTestFinished,
-}) => {
-  const { root, tools, io } = fixture(onTestFinished);
+test("tool setup stays in Koto even after failure or cancellation", async ({ onTestFinished }) => {
+  const { tools, io } = fixture(onTestFinished);
   const login = parseSystemIntent({ kind: "terminal", action: "login", harness: "codex" });
   io.confirm.mockReturnValueOnce(false);
   await tools.run(login);
-  expect(io.automate).not.toHaveBeenCalled();
-  io.automate.mockRejectedValueOnce(Error());
-  await tools.run(login);
-  expect(io.automate).toHaveBeenCalledWith("codex login");
-  expect(io.copy).toHaveBeenCalledWith("codex login");
-  expect(io.terminal).toHaveBeenCalledOnce();
+  expect(io.runTool).not.toHaveBeenCalled();
+  io.runTool.mockRejectedValueOnce(Error());
+  expect((await tools.run(login)).message).toBeTruthy();
+  expect(io.runTool).toHaveBeenCalledWith("codex login");
+  expect(io.open).not.toHaveBeenCalled();
+  expect(io.confirm).toHaveBeenCalledTimes(2);
   await tools.run({ kind: "privacy", pane: "disk" });
   expect(io.open).toHaveBeenCalledWith(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-  );
-  const requestAutomation = vi.fn<() => Promise<"granted" | "denied" | "unknown">>();
-  io.open.mockClear();
-  const toolsWithPrompt = new ExternalTools(root, { ...io, requestAutomation });
-  requestAutomation.mockResolvedValueOnce("granted");
-  await toolsWithPrompt.run({ kind: "privacy", pane: "automation" });
-  expect(requestAutomation).toHaveBeenCalledTimes(1);
-  expect(io.open).not.toHaveBeenCalled();
-  requestAutomation.mockResolvedValueOnce("denied");
-  await toolsWithPrompt.run({ kind: "privacy", pane: "automation" });
-  expect(requestAutomation).toHaveBeenCalledTimes(2);
-  expect(io.open).toHaveBeenCalledWith(
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
   );
 });
 

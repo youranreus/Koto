@@ -25,11 +25,8 @@ interface SystemIO {
   browsers(): string[];
   metrics?(): MachineMetricsSample;
   reveal(path: string): void;
-  confirm(command: string, copy: boolean): boolean;
-  automate(command: string): Promise<void>;
-  requestAutomation?(): Promise<"granted" | "denied" | "unknown">;
-  copy(command: string): void;
-  terminal(): Promise<void>;
+  confirm(command: string): boolean;
+  runTool(command: string): Promise<void>;
   open(target: string, bundle?: string): Promise<void>;
 }
 const local = new BlockList();
@@ -227,27 +224,19 @@ export class ExternalTools {
   async run(intent: SystemIntent): Promise<SystemResult> {
     try {
       if (intent.kind === "privacy") {
-        if (intent.pane === "automation" && this.io.requestAutomation) {
-          const status = await this.io.requestAutomation();
-          if (status === "granted") return {};
-        }
         await this.io.open(
-          "x-apple.systempreferences:com.apple.preference.security?" +
-            (intent.pane === "disk" ? "Privacy_AllFiles" : "Privacy_Automation"),
+          "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
         );
         return {};
       }
       if (intent.kind === "terminal") {
         const commands: Record<string, string> = terminalCommands[intent.harness];
         const command = commands[intent.action];
-        if (!command || !this.io.confirm(command, false)) return {};
+        if (!command || !this.io.confirm(command)) return {};
         try {
-          await this.io.automate(command);
+          await this.io.runTool(command);
         } catch {
-          if (!this.io.confirm(command, true)) return { message: "终端未能自动执行命令。" };
-          this.io.copy(command);
-          await this.io.terminal();
-          return { message: "已复制命令，请在终端中粘贴并执行。" };
+          return { message: "无法启动编码工具，请检查安装位置后重试。" };
         }
         return {};
       }

@@ -433,8 +433,11 @@ export async function runDev(options: RunnerOptions) {
     devBuildCtx = await esbuildContext({
       absWorkingDir: desktopDir,
       entryPoints: isConnectedDev
-        ? ["dev/dev-main.ts", "dev/dev-preload.ts"]
+        ? ["dev/dev-main.ts", "dev/dev-preload.ts", "src/tool-preload.ts"]
         : ["dev/main.ts", "dev/preload.ts"],
+      outbase: ".",
+      entryNames: "[name]",
+      loader: { ".css": "text" },
       outdir: devDistDir,
       outExtension: { ".js": ".cjs" },
       bundle: true,

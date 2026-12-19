@@ -1,10 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import {
-  registerService,
-  registrationEnvironmentMatches,
-  requestAutomationForTest,
-  statusOf,
-} from "./native.ts";
+import { registerService, registrationEnvironmentMatches, statusOf } from "./native.ts";
 
 describe("Main native boundary", () => {
   test("native load failure leaves authorization undecided and uses the default browser", async () => {
@@ -14,7 +9,6 @@ describe("Main native boundary", () => {
       }),
     ).toEqual({
       service: "unknown",
-      automation: "unknown",
       disk: "unknown",
       browsers: [],
     });
@@ -23,14 +17,13 @@ describe("Main native boundary", () => {
     expect(
       await statusOf(() => ({
         service: () => "enabled",
-        automation: async () => "denied" as const,
         disk: () => "unknown",
         browsers: () => {
           throw Error("unavailable");
         },
         register: vi.fn(),
       })),
-    ).toEqual({ service: "enabled", automation: "denied", disk: "unknown", browsers: [] });
+    ).toEqual({ service: "enabled", disk: "unknown", browsers: [] });
   });
 });
 
@@ -117,32 +110,4 @@ describe("launchd registration environment", () => {
       ).toBe(expected);
     },
   );
-});
-
-describe("explicit automation permission probe", () => {
-  test.each([
-    [false, true, true, "blocked"],
-    [true, false, true, "blocked"],
-    [true, true, false, "blocked"],
-    [true, true, true, "granted"],
-  ] as const)(
-    "fresh %s, consent %s, still fresh %s",
-    async (fresh, consent, stillFresh, expected) => {
-      const request = vi.fn(async () => {});
-      const eligible = vi.fn().mockReturnValueOnce(fresh).mockReturnValue(stillFresh);
-      expect(await requestAutomationForTest(eligible, () => consent, request)).toBe(expected);
-      expect(request).toHaveBeenCalledTimes(expected === "blocked" ? 0 : 1);
-    },
-  );
-  test("a failed request never reports a grant", async () => {
-    expect(
-      await requestAutomationForTest(
-        () => true,
-        () => true,
-        async () => {
-          throw Error("unavailable");
-        },
-      ),
-    ).toBe("unknown");
-  });
 });

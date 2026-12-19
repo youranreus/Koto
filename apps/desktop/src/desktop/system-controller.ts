@@ -13,24 +13,24 @@ export const HARNESS_TERMINAL_ACTIONS: Record<
   codex: [
     {
       intent: { kind: "terminal", harness: "codex", action: "install" },
-      label: "终端安装",
+      label: "安装",
       shortLabel: "安装",
     },
     {
       intent: { kind: "terminal", harness: "codex", action: "login" },
-      label: "终端登录",
+      label: "登录",
       shortLabel: "登录",
     },
   ],
   claude: [
     {
       intent: { kind: "terminal", harness: "claude", action: "install" },
-      label: "终端安装",
+      label: "安装",
       shortLabel: "安装",
     },
     {
       intent: { kind: "terminal", harness: "claude", action: "login" },
-      label: "终端登录",
+      label: "登录",
       shortLabel: "登录",
     },
   ],
@@ -42,14 +42,14 @@ export const HARNESS_TERMINAL_ACTIONS: Record<
     },
     {
       intent: { kind: "terminal", harness: "antigravity", action: "login" },
-      label: "终端登录",
+      label: "登录",
       shortLabel: "登录",
     },
   ],
   acp: [
     {
       intent: { kind: "terminal", harness: "acp", action: "start" },
-      label: "终端启动",
+      label: "启动",
       shortLabel: "启动",
     },
   ],

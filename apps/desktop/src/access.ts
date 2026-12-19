@@ -22,7 +22,7 @@ import type { SystemBridge } from "./system-types.ts";
 export const page = "koto-app://desktop/index.html";
 export const sandboxFlag = "--koto-test-sandbox";
 export const statusChannel = "desktop:status";
-export type Snapshot = Pick<NativeStatus, "service" | "automation" | "disk"> & {
+export type Snapshot = Pick<NativeStatus, "service" | "disk"> & {
   browserCount: number;
 };
 export const projectChannel = "desktop:projects";
@@ -447,8 +447,8 @@ export async function readStatus(
   if (!trusted(owner, event) || args.length !== 0) {
     throw new StatusDenied("拒绝访问");
   }
-  const { service, automation, disk, browsers } = await probe();
-  return { service, automation, disk, browserCount: browsers.length };
+  const { service, disk, browsers } = await probe();
+  return { service, disk, browserCount: browsers.length };
 }
 
 export const completionChannel = "desktop:completion";

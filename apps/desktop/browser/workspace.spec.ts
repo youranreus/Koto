@@ -95,7 +95,7 @@ async function openAssistantWorkspace(page: import("@playwright/test").Page) {
             Object.assign(window, { dispatch: fn });
             return () => {};
           },
-          readStatus: async () => ({ disk: "granted", automation: "granted" }),
+          readStatus: async () => ({ disk: "granted" }),
           settings: async ({ kind }: { kind: string }) => {
             if (kind === "service") return { service: { ok: true, link: "installed" } };
             if (kind === "tools") return { tools: [] };
@@ -1657,7 +1657,6 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
           readStatus: async () => ({
             service: "enabled",
             disk: changed ? "granted" : "denied",
-            automation: "unknown",
             browserCount: 1,
           }),
           settings: async (input: {
@@ -1761,7 +1760,6 @@ test("remote setup can switch to local and continue without tools or disk access
           readStatus: async () => ({
             service: "enabled",
             disk: "denied",
-            automation: "unknown",
             browserCount: 0,
           }),
           settings: async () => ({ tools: [] }),

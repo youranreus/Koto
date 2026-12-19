@@ -816,7 +816,6 @@ function registerIpc() {
       const native = await readNativeStatus();
       return {
         service: native.service,
-        automation: native.automation,
         disk: native.disk,
         browserCount: native.browsers.length,
       };

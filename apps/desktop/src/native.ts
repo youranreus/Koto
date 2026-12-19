@@ -1,10 +1,9 @@
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
-import { promisify } from "node:util";
 import signature from "../native/signature.json" with { type: "json" };
 
 type Service = "enabled" | "requiresApproval" | "notRegistered" | "notFound" | "unknown";
@@ -12,15 +11,12 @@ type Permission = "granted" | "denied" | "unknown";
 export type NativeStatus = {
   service: Service;
   disk: Permission;
-  automation: Permission;
   browsers: string[];
 };
 
 interface Native {
   service(): Service;
   disk(): Permission;
-  automation(launchIfClosed?: boolean): Permission | Promise<Permission>;
-  requestAutomation?(): Permission | Promise<Permission>;
   browsers(): string[];
   register(): boolean;
 }
@@ -38,23 +34,17 @@ function probe<T>(operation: () => T, fallback: T): T {
   }
 }
 
-export async function statusOf(
-  loader: () => Native,
-  launchTerminalIfClosed = true,
-): Promise<NativeStatus> {
+export async function statusOf(loader: () => Native): Promise<NativeStatus> {
   const adapter = probe(loader, undefined);
   return {
     service: probe(() => adapter?.service() ?? "unknown", "unknown"),
     disk: probe(() => adapter?.disk() ?? "unknown", "unknown"),
     browsers: probe(() => adapter?.browsers() ?? [], []),
-    automation: await Promise.resolve()
-      .then(() => adapter?.automation(launchTerminalIfClosed) ?? "unknown")
-      .catch(() => "unknown" as const),
   };
 }
 
-export function readNativeStatus(launchTerminalIfClosed = true) {
-  return statusOf(load, launchTerminalIfClosed);
+export function readNativeStatus() {
+  return statusOf(load);
 }
 
 export function registerService(
@@ -83,6 +73,16 @@ function freshAccount(): boolean {
   return (
     !lstatSync(join(userInfo().homedir, ".koto"), { throwIfNoEntry: false }) && freeLoginDomain()
   );
+}
+
+export function loginJobDisabled(): boolean {
+  const result = spawnSync("/bin/launchctl", ["print-disabled", `gui/${userInfo().uid}`], {
+    encoding: "utf8",
+    timeout: 3000,
+  });
+  if (result.status !== 0 || result.stderr || !result.stdout.includes("disabled services = {"))
+    return true;
+  return /^\s*"dev\.koto\.machine"\s*=>\s*disabled\s*$/m.test(result.stdout);
 }
 
 export function freeLoginDomain(): boolean {
@@ -125,63 +125,27 @@ function verifyInstallation(isPackaged: boolean) {
   return "verified";
 }
 
-export async function requestAutomationForTest(
-  eligible: () => boolean,
-  confirm: () => boolean,
-  request: () => Promise<unknown>,
-) {
-  try {
-    if (!eligible() || !confirm() || !eligible()) return "blocked";
-    await request();
-    return "granted";
-  } catch {
-    return "unknown";
-  }
-}
-
-function confirmProbe(dialog: Electron.Dialog, automation: boolean): boolean {
-  return (
-    dialog.showMessageBoxSync({
-      type: "warning",
-      buttons: ["取消", automation ? "请求授权" : "注册并启动"],
-      defaultId: 0,
-      cancelId: 0,
-      message: automation
-        ? "在隔离测试账户中请求控制终端的权限？"
-        : "在隔离测试账户中启动本机后台服务？",
-      detail: automation
-        ? "Koto 将查询终端窗口数量以触发系统授权。请勿在日常使用的账户中继续。"
-        : "服务将在登录时启动，退出 Koto 后仍会运行。请勿在日常使用的账户中继续。",
-    }) === 1
-  );
-}
-
 export function runRegistrationProbe(): void {
-  const automation = process.argv.includes("--koto-test-automation");
-  if (automation === process.argv.includes("--koto-test-register")) return;
+  if (!process.argv.includes("--koto-test-register")) return;
   const result = probe(() => {
     const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
     const installation = verifyInstallation(app.isPackaged);
     if (installation !== "verified") return installation;
-    const adapter = load();
-    const confirm = () => confirmProbe(dialog, automation);
-    if (!automation) return registerService(adapter, freshAccount, confirm);
-    // Only this explicit Main-only intent sends an Apple event. No commands,
-    // arguments or data from the renderer can reach the fixed read-only script.
-    return requestAutomationForTest(
-      () => adapter.service() === "notRegistered" && freshAccount(),
-      confirm,
+    return registerService(
+      load(),
+      freshAccount,
       () =>
-        promisify(execFile)(
-          "/usr/bin/osascript",
-          ["-e", 'tell application id "com.apple.Terminal" to count windows'],
-          { timeout: 60000, env: { PATH: "/usr/bin:/bin" } },
-        ),
+        dialog.showMessageBoxSync({
+          type: "warning",
+          buttons: ["取消", "注册并启动"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "在隔离测试账户中启动本机后台服务？",
+          detail: "服务将在登录时启动，退出 Koto 后仍会运行。请勿在日常使用的账户中继续。",
+        }) === 1,
     );
   }, "failed");
-  void Promise.resolve(result).then((status) =>
-    console.info(automation ? "Koto automation probe" : "Koto registration probe", status),
-  );
+  console.info("Koto registration probe", result);
 }
 
 export function verifiedInstallation(isPackaged: boolean) {
@@ -200,13 +164,6 @@ export function hasEmbeddedServicePlist(): boolean {
       })?.isFile() === true,
     false,
   );
-}
-
-export async function requestAutomation(): Promise<Permission> {
-  const adapter = probe(load, undefined);
-  return await Promise.resolve()
-    .then(() => adapter?.requestAutomation?.() ?? "unknown")
-    .catch(() => "unknown" as const);
 }
 
 export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {

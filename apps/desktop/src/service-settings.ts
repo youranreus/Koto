@@ -145,6 +145,29 @@ export async function manageSettings(
           message: "应用托管未启用。",
         };
       }
+      if (registration === "enabled" && host.free()) {
+        const target = await discover(host.home);
+        if (target?.managedBy === "cli")
+          return {
+            ...report,
+            login: false,
+            ok: true,
+            message: "正在使用外部 CLI，应用托管未启动。",
+          };
+        if (target)
+          return {
+            ...report,
+            login: false,
+            ok: false,
+            message: "无法确认应用托管状态，请检查系统登录项。",
+          };
+        return {
+          ...report,
+          login: false,
+          ok: false,
+          message: "本机后台服务未启动，请点「启用服务」恢复。",
+        };
+      }
       const messages = {
         enabled: "应用托管已启用，登录时自动启动。",
         requiresApproval: "请在系统设置的登录项中批准 Koto 后台运行。",

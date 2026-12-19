@@ -9,7 +9,6 @@ describe("Desktop status request", () => {
   it("only dispatches a parameterless request from our live main frame", async () => {
     const status = {
       service: "notRegistered",
-      automation: "unknown",
       disk: "unknown",
       browsers: ["com.apple.Safari"],
     } as const;
@@ -19,7 +18,6 @@ describe("Desktop status request", () => {
     }));
     expect(snapshot).toEqual({
       service: "notRegistered",
-      automation: "unknown",
       disk: "unknown",
       browserCount: 1,
     });

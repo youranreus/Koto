@@ -28,20 +28,6 @@ const REMOTE_STEPS: readonly { readonly id: OnboardingStep; readonly label: stri
   { id: "remoteHub", label: "连接 Hub" },
 ];
 
-const DEFAULT_INSTALL_COMMANDS: Readonly<Record<HarnessId, string>> = {
-  codex: "npm install -g @openai/codex",
-  claude: "npm install -g @anthropic-ai/claude-code",
-  antigravity: "agy --version",
-  acp: "opencode acp",
-};
-
-const DEFAULT_LOGIN_COMMANDS: Readonly<Record<HarnessId, string>> = {
-  codex: "codex login",
-  claude: "claude login",
-  antigravity: "agy login",
-  acp: "opencode acp",
-};
-
 function localizeHarnessSubtitle(
   status: string | undefined,
   statusMessage: string | undefined,
@@ -52,7 +38,7 @@ function localizeHarnessSubtitle(
     return defaultModel ? `默认模型：${defaultModel}` : "已就绪";
   }
   if (status === "not_authenticated") {
-    return "未检测到有效登录态，可在终端完成登录后点击右侧重试（若弹出钥匙串确认，请选择「始终允许」）";
+    return "请先登录，完成后点击右侧重试";
   }
   if (status === "not_installed") {
     return "未检测到已安装的命令行工具，安装后可点击右侧重新探测";
@@ -264,7 +250,6 @@ export function OnboardingModal({
   const serviceStatus = serviceReport?.registration ?? permissions?.service;
   const permissionsChecking = permissions === undefined;
   const diskGranted = permissions?.disk === "granted";
-  const automationGranted = permissions?.automation === "granted";
 
   async function verifyAndPair() {
     const trimmed = pairLink.trim();
@@ -297,7 +282,7 @@ export function OnboardingModal({
     }
   }
 
-  function openPrivacyPane(pane: "disk" | "automation") {
+  function openPrivacyPane(pane: "disk") {
     if (!bridge.system) return;
     void bridge.system({ kind: "privacy", pane }).then(
       (res) => {
@@ -309,15 +294,6 @@ export function OnboardingModal({
         onToast({ message: "无法打开系统设置，请手动前往系统设置检查权限", tone: "danger" });
       },
     );
-  }
-
-  async function copyCommand(command: string) {
-    try {
-      await navigator.clipboard?.writeText(command);
-      onToast({ message: "已复制命令到剪贴板" });
-    } catch {
-      onToast({ message: "复制失败，请手动复制该命令", tone: "danger" });
-    }
   }
 
   const localServiceTitle =
@@ -632,44 +608,6 @@ export function OnboardingModal({
                           <small>推荐开启</small>
                         </div>
                       </div>
-
-                      {/* Row 3: Terminal Automation */}
-                      <div className="onboardingPermRow">
-                        <span
-                          className={`onboardingPermIconBox${automationGranted ? " isGranted" : ""}`}
-                        >
-                          <Icon name="terminal" size="lg" />
-                        </span>
-                        <div className="onboardingPermCopy">
-                          <strong>终端自动化</strong>
-                          <p>
-                            允许一键在
-                            macOS「终端」中执行智能体的安装与登录命令，跳过时会自动回退为复制命令。
-                          </p>
-                        </div>
-                        <div className="onboardingPermActionCol">
-                          {automationGranted ? (
-                            <span className="onboardingStatusPill isGranted">
-                              <Icon name="check" size="xs" />
-                              <span>已授权</span>
-                            </span>
-                          ) : permissionsChecking ? (
-                            <span className="onboardingStatusPill isMuted">
-                              <span>检查中…</span>
-                            </span>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={!bridge.system}
-                              onClick={() => openPrivacyPane("automation")}
-                            >
-                              允许控制
-                            </Button>
-                          )}
-                          <small>可选</small>
-                        </div>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -684,7 +622,7 @@ export function OnboardingModal({
                       本机智能体
                     </h2>
                     <p className="onboardingLead">
-                      已为你开启探测就绪的编码智能体，未安装项默认关闭。未登录或新安装的工具，可随时在终端完成配置后点击重试。
+                      已为你开启探测就绪的编码智能体，未安装项默认关闭。未登录或新安装的工具，可随时完成配置后点击重试。
                     </p>
                   </div>
 
@@ -735,11 +673,6 @@ export function OnboardingModal({
                                 patch: { harnessId, enabled: !switchChecked },
                               })
                             : undefined;
-                          const helperCommand =
-                            entry.installHint ??
-                            (entry.status === "not_authenticated"
-                              ? DEFAULT_LOGIN_COMMANDS[harnessId]
-                              : DEFAULT_INSTALL_COMMANDS[harnessId]);
                           const terminalActions = HARNESS_TERMINAL_ACTIONS[harnessId] ?? [];
                           const preferredAction =
                             entry.status === "not_authenticated"
@@ -792,6 +725,16 @@ export function OnboardingModal({
                                   <p>{subtitle}</p>
                                 </div>
                                 <div className="onboardingHarnessControls">
+                                  {!isReady && onRunTerminalAction && preferredAction && (
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={busy}
+                                      onClick={() => onRunTerminalAction(preferredAction.intent)}
+                                    >
+                                      {preferredAction.shortLabel}
+                                    </Button>
+                                  )}
                                   <button
                                     type="button"
                                     className="onboardingIconRefreshBtn"
@@ -840,33 +783,6 @@ export function OnboardingModal({
                                   )}
                                 </div>
                               </div>
-
-                              {!isReady && helperCommand && (
-                                <div className="onboardingCommandHelper">
-                                  <code>{helperCommand}</code>
-                                  <div className="onboardingCommandActions">
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => void copyCommand(helperCommand)}
-                                    >
-                                      <Icon name="copy" size="xs" />
-                                      复制
-                                    </Button>
-                                    {onRunTerminalAction && preferredAction && (
-                                      <Button
-                                        size="sm"
-                                        variant="secondary"
-                                        disabled={busy}
-                                        onClick={() => onRunTerminalAction(preferredAction.intent)}
-                                      >
-                                        <Icon name="terminal" size="xs" />
-                                        {preferredAction.shortLabel}
-                                      </Button>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
                             </div>
                           );
                         })

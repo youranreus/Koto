@@ -58,7 +58,7 @@ export function parseSystemIntent(value: unknown): SystemIntent {
       if (size === 2 && validBrowser(v.browserId)) return v;
       break;
     case "privacy":
-      if (size === 2 && (v.pane === "automation" || v.pane === "disk")) return v;
+      if (size === 2 && v.pane === "disk") return v;
       break;
     case "terminal":
       if (

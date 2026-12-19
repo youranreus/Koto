@@ -420,3 +420,22 @@ test("inspect treats notFound with verified bundle plist as not yet registered o
     message: "应用托管未启用。",
   });
 });
+
+test("inspection reports an absent job even when login registration is enabled", async () => {
+  const { host } = fixture();
+  host.status.mockReturnValue("enabled");
+  expect(await manageSettings("inspect", host)).toMatchObject({
+    ok: false,
+    login: false,
+    message: expect.stringContaining("启用服务"),
+  });
+});
+
+test("inspection distinguishes an external CLI from a missing login job", async () => {
+  const { host, target, descriptor } = running();
+  writeFileSync(descriptor, JSON.stringify({ ...target, managedBy: "cli" }));
+  expect(await manageSettings("inspect", host)).toMatchObject({
+    login: false,
+    message: expect.stringContaining("外部 CLI"),
+  });
+});

@@ -101,7 +101,7 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     tab: "常规",
     group: "系统授权",
     label: "系统授权（磁盘与终端）",
-    keywords: "常规 系统授权 完全磁盘访问权限 终端自动化 重新检查 系统设置",
+    keywords: "常规 系统授权 完全磁盘访问权限 重新检查 系统设置",
     connectedOnly: true,
   },
   {

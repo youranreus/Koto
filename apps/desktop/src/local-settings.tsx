@@ -121,22 +121,19 @@ export function Permissions({ bridge }: SettingsProps) {
           重新检查
         </Button>
       </div>
-      {(["disk", "automation"] as const).map((pane) => (
-        <div key={pane} className={styles.row}>
-          {pane === "disk" ? "完全磁盘访问权限" : "终端自动化"} ·{" "}
-          {info ? labels[info[pane]] : "未确定"}
-          <Button
-            onClick={() =>
-              void bridge.system?.({ kind: "privacy", pane }).then(
-                (r) => setError(!!r.message),
-                () => setError(true),
-              )
-            }
-          >
-            打开系统设置
-          </Button>
-        </div>
-      ))}
+      <div className={styles.row}>
+        完全磁盘访问权限 · {info ? labels[info.disk] : "未确定"}
+        <Button
+          onClick={() =>
+            void bridge.system?.({ kind: "privacy", pane: "disk" }).then(
+              (r) => setError(!!r.message),
+              () => setError(true),
+            )
+          }
+        >
+          打开系统设置
+        </Button>
+      </div>
       {(error || info === null) && <p role="alert">请检查系统设置与访问权限后重试。</p>}
     </section>
   );
@@ -404,7 +401,7 @@ function ToolForm({
               onClick={() =>
                 void bridge.system?.(action).then(
                   (r) => report(r.message),
-                  () => report("无法打开终端。"),
+                  () => report("无法执行操作，请重试。"),
                 )
               }
             >

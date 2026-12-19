@@ -543,9 +543,7 @@ function start() {
   });
   ipcMain.handle(statusChannel, async (event, ...args: unknown[]) => {
     try {
-      return await readStatus(main?.webContents, event, args, () =>
-        readNativeStatus(!sandboxCheck),
-      );
+      return await readStatus(main?.webContents, event, args, () => readNativeStatus());
     } catch (error) {
       if (sandboxCheck && args.length === 1 && error instanceof StatusDenied) {
         rejectedByMain = true;

@@ -15,8 +15,8 @@ const timer = setTimeout(() => {
 async function checkStatusRefresh(content) {
   // Replay only after testing real IPC. No fixture or override ships in the ASAR.
   const readings = [
-    { service: "requiresApproval", automation: "denied", disk: "granted", browserCount: 2 },
-    { service: "enabled", automation: "granted", disk: "granted", browserCount: 2 },
+    { service: "requiresApproval", disk: "denied", browserCount: 2 },
+    { service: "enabled", disk: "granted", browserCount: 2 },
   ];
   ipcMain.removeHandler("desktop:status");
   let calls = 0;
@@ -25,7 +25,7 @@ async function checkStatusRefresh(content) {
     assert.ok(reading, "Unexpected status request");
     return reading;
   });
-  for (const expectedAutomation of ["未授权", "已授权"]) {
+  for (const expectedDisk of ["未授权", "已授权"]) {
     const text = await content.executeJavaScript(`(async()=>{
     const dialog = document.querySelector('[role="dialog"]');
     const button = Array.from(dialog?.querySelectorAll("button") ?? []).find(b => b.textContent === "重新检查");
@@ -33,9 +33,9 @@ async function checkStatusRefresh(content) {
     const readStatus = (pane) => dialog.querySelector('[data-permission-pane="' + pane + '"] [data-permission-status]')?.textContent?.trim() ?? "";
     const done = new Promise(resolve => {
       const observer = new MutationObserver(() => {
-        if (!button.disabled && readStatus("automation") === "${expectedAutomation}") {
+        if (!button.disabled && readStatus("disk") === "${expectedDisk}") {
           observer.disconnect();
-          resolve({ disk: readStatus("disk"), automation: readStatus("automation") });
+          resolve(readStatus("disk"));
         }
       });
       observer.observe(dialog, { attributes: true, subtree: true, childList: true, characterData: true });
@@ -43,7 +43,7 @@ async function checkStatusRefresh(content) {
     button.click();
     return done;
   })()`);
-    assert.deepEqual(text, { disk: "已授权", automation: expectedAutomation });
+    assert.deepEqual(text, expectedDisk);
   }
   assert.equal(calls, readings.length);
 }
@@ -202,7 +202,7 @@ app.once("browser-window-created", (_event, window) => {
         fileDenied: true,
         illegal: true,
         localDenied: true,
-        keys: ["automation", "browserCount", "disk", "service"],
+        keys: ["browserCount", "disk", "service"],
         node: false,
         file: true,
         network: true,

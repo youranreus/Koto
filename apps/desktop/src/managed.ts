@@ -20,8 +20,10 @@ import {
   enableEmbedded,
   freeLoginDomain,
   hasEmbeddedServicePlist,
+  loginJobDisabled,
   type NativeStatus,
   serviceStatus,
+  unregisterEmbedded,
   verifiedInstallation,
 } from "./native.ts";
 
@@ -37,6 +39,8 @@ interface Host {
   register(safe: () => boolean): ReturnType<typeof enableEmbedded>;
   current(): boolean;
   free(): boolean;
+  disabled?(): boolean;
+  unregister?(): boolean;
 }
 
 export class ManagedError extends Error {
@@ -189,6 +193,26 @@ function exited(pid: number) {
   }
 }
 
+// SMAppService may still report enabled after launchctl removed the job.
+// Never unregister a loaded job or change a pending approval.
+function repairRegistration(host: Host, action: Action, oldPid?: number) {
+  checkStopped(host.home, oldPid);
+  const automatic = action === "connect";
+  if (action !== "takeover" && (host.disabled?.() ?? true)) {
+    if (automatic) throw new ManagedError("本机后台服务已停用，请在设置中点「启用服务」。");
+    if (!host.current() || !host.confirm(false)) throw new ManagedError("已取消启用应用托管。");
+  }
+  checkStopped(host.home, oldPid);
+  if (
+    !host.current() ||
+    host.status() !== "enabled" ||
+    !host.free() ||
+    (automatic && host.disabled?.()) ||
+    !host.unregister?.()
+  )
+    throw new ManagedError("无法恢复本机后台服务，请检查系统登录项后重试。");
+}
+
 async function stopExternal(host: Host, target: Discovery, probe: LocalConnection) {
   const state = await preflightLocalStop(probe);
   if (!state) throw new ManagedError("外部 CLI 不支持安全停止，已推迟接管。");
@@ -196,7 +220,9 @@ async function stopExternal(host: Host, target: Discovery, probe: LocalConnectio
     throw new ManagedError("外部 CLI 仍在使用或正在停止，已推迟接管。");
   const verify = async () => {
     const next = await discover(host.home);
-    checkRegistration(host.status(), Boolean(host.hasPlist?.()));
+    const status = host.status();
+    const verified = Boolean(host.hasPlist?.());
+    if (status !== "enabled" || !verified || !host.unregister) checkRegistration(status, verified);
     if (
       !host.current() ||
       next?.managedBy !== "cli" ||
@@ -258,12 +284,20 @@ export async function manageService(
     }
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline && host.current() && !exited(target.pid)) await delay(100);
+    if (host.status() === "enabled" && host.free() && host.hasPlist?.())
+      repairRegistration(host, action, target.pid);
   } else {
     if (mode === "cli") throw new ManagedError("请先启动外部 CLI，再重新连接。");
-    checkRegistration(host.status(), Boolean(host.hasPlist?.()));
-    if (action !== "enable") throw new ManagedError("本机后台服务尚未启动。");
-    checkStopped(host.home);
-    if (!host.current() || !host.confirm(false)) throw new ManagedError("已取消启用应用托管。");
+    const status = host.status();
+    if (status === "enabled" && action !== "takeover" && host.unregister && host.free()) {
+      if (!host.hasPlist?.()) throw new ManagedError(wrongInstall);
+      repairRegistration(host, action);
+    } else {
+      checkRegistration(status, Boolean(host.hasPlist?.()));
+      if (action !== "enable") throw new ManagedError("本机后台服务尚未启动。");
+      checkStopped(host.home);
+      if (!host.current() || !host.confirm(false)) throw new ManagedError("已取消启用应用托管。");
+    }
   }
   const safe = () => {
     if (!host.current()) return false;
@@ -307,6 +341,8 @@ export async function checkService(
       status: serviceStatus,
       hasPlist: () => verifiedInstallation(app.isPackaged) && hasEmbeddedServicePlist(),
       free: freeLoginDomain,
+      disabled: loginJobDisabled,
+      unregister: unregisterEmbedded,
       confirm: (takeover) => {
         if (!verifiedInstallation(app.isPackaged)) throw new ManagedError(wrongInstall);
         return (
