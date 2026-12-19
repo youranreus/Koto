@@ -52,7 +52,6 @@ struct KotoIOSMindTabView: View {
                     pendingProposals: pendingProposals
                 )
             }
-            .scrollEdgeEffectStyle(.soft, for: .vertical)
             .followConversation(
                 state: $scroll.follow, dragging: $isUserScrollDragging,
                 proxy: proxy, bottomID: "ios-mind-bottom"
@@ -138,7 +137,7 @@ struct KotoIOSMindTabView: View {
                 .frame(height: 12)
                 .id("ios-mind-bottom")
         }
-        .padding(.top, 18)
+        .padding(.top, 6)
         .padding(.bottom, 4)
         .padding(.horizontal, 19)
     }

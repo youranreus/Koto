@@ -2,11 +2,14 @@ import KotoCore
 import KotoDesign
 import KotoProtocol
 import SwiftUI
+import UIKit
 
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable var model: KotoIOSModel
     @FocusState private var composing: Bool
+    @State private var controlsHeight: CGFloat = 0
     @State private var pageProgress: CGFloat = 1
 
     var body: some View {
@@ -45,13 +48,14 @@ struct KotoIOSRootView: View {
     // MARK: - Main Tab Shell
 
     private var mainShell: some View {
-        VStack(spacing: 0) {
-            GeometryReader { geometry in
-                if geometry.size.width > 0, geometry.size.height > 0 {
-                    pager(viewport: geometry.size)
-                }
+        GeometryReader { geometry in
+            if geometry.size.width > 0, geometry.size.height > 0 {
+                pager(viewport: geometry.size)
             }
+        }
+        .overlay(alignment: .bottom) {
             bottomControls
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
         }
         .background(KotoDesignTokens.Colors.canvasBackground.ignoresSafeArea())
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
@@ -70,7 +74,6 @@ struct KotoIOSRootView: View {
             }
             .scrollTargetLayout()
         }
-        .scrollEdgeEffectHidden(for: .vertical)
         .scrollIndicators(.hidden, axes: .horizontal)
         .scrollTargetBehavior(.paging)
         .defaultScrollAnchor(.center, for: .initialOffset)
@@ -115,18 +118,40 @@ struct KotoIOSRootView: View {
             switch tab {
             case .mind:
                 KotoIOSMindTabView(model: model)
-                    .safeAreaBar(edge: .bottom, spacing: 0) {
-                        KotoIOSMindFloatingComposer(model: model, focus: $composing)
-                            .padding(.horizontal, 19)
-                            .padding(.vertical, 6)
-                    }
             case .sessions:
                 KotoIOSSessionsTabView(model: model)
             case .status:
                 statusPage
             }
         }
-        .safeAreaBar(edge: .top, spacing: 0) { pageHeader(tab) }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            pageHeader(tab)
+                .padding(.bottom, tab == .mind ? 16 : 0)
+                .background {
+                    if tab == .mind {
+                        if reduceTransparency {
+                            KotoDesignTokens.Colors.canvasBackground
+                        } else {
+                            AssistantHeaderBlur()
+                                .padding(.top, -24)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if tab == .mind {
+                    KotoIOSMindFloatingComposer(model: model, focus: $composing)
+                        .padding(.horizontal, 19)
+                        .padding(.vertical, 6)
+                }
+                Color.clear.frame(height: controlsHeight).allowsHitTesting(false)
+            }
+        }
+        .scrollEdgeEffectHidden(false, for: .vertical)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
     }
 
     private func pageHeader(_ tab: KotoIOSTab) -> some View {
@@ -346,5 +371,51 @@ private struct AssistantRobot: View {
                 }
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// Extend the system blur across the avatar and name without drawing a tinted bar.
+private struct AssistantHeaderBlur: UIViewRepresentable {
+    func makeUIView(context: Context) -> BlurView { BlurView() }
+    func updateUIView(_ uiView: BlurView, context: Context) {}
+
+    final class BlurView: UIView {
+        private let blur = UIVisualEffectView()
+        private let fade = CAGradientLayer()
+        private var animator: UIViewPropertyAnimator?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            addSubview(blur)
+            fade.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
+            fade.locations = [0, 0.28, 0.66, 1]
+            blur.layer.mask = fade
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            blur.frame = bounds
+            fade.frame = bounds
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            animator?.stopAnimation(true)
+            animator = nil
+            blur.effect = nil
+            guard window != nil else { return }
+            // Install after attachment so UIKit interpolates from an unblurred backdrop.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil, self.animator == nil else { return }
+                let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
+                    self?.blur.effect = UIBlurEffect(style: .regular)
+                }
+                animator.pausesOnCompletion = true
+                animator.fractionComplete = 0.10
+                self.animator = animator
+            }
+        }
     }
 }
