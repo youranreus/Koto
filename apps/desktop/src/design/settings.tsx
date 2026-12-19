@@ -1,6 +1,6 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import logo from "../../assets/app-icon/icon-128.png";
 import { type Project, projects, type Tool } from "./scenes.ts";
 import { nextSettingsNavIndex } from "./settings-nav.ts";
 import { Choice, Modal } from "./shared.tsx";

@@ -214,8 +214,9 @@ test.describe("Koto Design #135 全场景跨模块验收与双预览联通", () 
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByLabel("选择机器").click();
     await page.getByRole("menuitem", { name: "工作室 Mac mini" }).click();
-    await page.getByLabel("选择编码工具").click();
-    await page.getByRole("menuitem", { name: "Claude" }).click();
+    await page.getByLabel("选择模型与思考深度").click();
+    await page.getByRole("menuitem", { name: /^模型/ }).click();
+    await page.getByRole("menuitemradio", { name: "Claude Sonnet 4.6" }).click();
     const firstMessage = page.getByLabel("消息", { exact: true });
     await firstMessage.fill("Mac mini 独立目录验证");
     await firstMessage.press("Enter");

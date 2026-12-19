@@ -69,10 +69,10 @@ test("inline 模式支持 @ 目录引用、$ 技能与 / 命令内联补全", as
   const input = page.getByRole("textbox", { name: "内联输入" });
   await input.click();
   await page.keyboard.insertText("检查 @");
-  const dirOpt = page.getByRole("option", { name: /src\// });
+  const dirOpt = page.getByRole("option", { name: "src", exact: true });
   await expect(dirOpt).toBeVisible();
   await dirOpt.click();
-  await expect(input.locator('[data-chip="src/"]')).toHaveAttribute(
+  await expect(input.locator('[data-chip="src"]')).toHaveAttribute(
     "data-mention-kind",
     "directory",
   );

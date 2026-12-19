@@ -151,7 +151,7 @@ test("book previews mount only nearby Markdown blocks while keeping the end reac
   page,
 }) => {
   await page.getByRole("button", { name: "预览" }).click();
-  const article = page.locator("article");
+  const article = page.locator("[data-file-preview]");
   await expect(article.getByRole("heading", { name: "首节" })).toBeVisible();
   expect(await article.getByRole("heading").count()).toBeLessThan(80);
   await article.evaluate((el) => {
@@ -168,7 +168,7 @@ test("pdf remembers the current page when remounted", async ({ page }) => {
 });
 test("book remembers the preview scroll position after remount", async ({ page }) => {
   await page.getByText("预览").click();
-  const article = page.locator("article");
+  const article = page.locator("[data-file-preview]");
   await expect(article.getByRole("heading", { name: "首节" })).toBeVisible();
   await article.evaluate((el) => (el.scrollTop = 1200));
   await page.getByText("重建").click();
@@ -180,14 +180,14 @@ test("dense Markdown restores the paragraph at the bottom despite collapsed esti
   page,
 }) => {
   await page.getByText("预览").click();
-  const article = page.locator("article");
+  const article = page.locator("[data-file-preview]");
   await expect(article.getByRole("heading", { name: "标题 0", exact: true })).toBeInViewport();
   const last = article.getByRole("heading", { name: "标题 649", exact: true });
   await expect
     .poll(async () => {
       await article.evaluate((el) => (el.scrollTop = el.scrollHeight));
       return last.evaluateAll(([el]) => {
-        const box = el?.closest("article");
+        const box = el?.closest("[data-file-preview]");
         return (
           !!el && !!box && el.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom
         );

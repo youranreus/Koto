@@ -67,6 +67,9 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        async readStatus() {
+          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+        },
         listen(fn: typeof listener) {
           listener = fn;
           return () => {};
@@ -199,7 +202,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await input.dispatchEvent("compositionend");
   await expect(input).toHaveText("口令");
   await input.press("Enter");
-  await expect(page.getByRole("alert")).toContainText("发送失败");
+  await expect(page.locator(".warning[role=alert]")).toContainText("发送失败");
   await expect(input).toHaveText("口令");
   await input.press("Enter");
   await expect(page.locator(".composerFooter")).toBeVisible();
@@ -2360,6 +2363,9 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        async readStatus() {
+          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+        },
         listen(fn: (v: unknown) => void) {
           listener = fn;
           return () => {
@@ -3261,6 +3267,9 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        async readStatus() {
+          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+        },
         listen(fn: (v: View) => void) {
           publish = fn;
           return () => {};
@@ -3525,6 +3534,9 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
         }),
       },
       koto: {
+        async readStatus() {
+          return { service: "enabled", disk: "granted", automation: "granted", browserCount: 0 };
+        },
         listen: () => () => {},
         local: async () => view,
         settings: async (req: unknown) => {
@@ -3629,10 +3641,10 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await dialog.locator("#wide-chat").click();
   await expect(dialog.locator("#wide-chat")).toHaveAttribute("aria-checked", "true");
 
-  // 7. 项目 tab: no redundant 添加项目文件夹 button, manages Worktree setup script, shows Worktrees
+  // 7. 项目 tab: one 添加项目文件夹 button, manages Worktree setup script, shows Worktrees
   await dialog.locator("#settings-项目").click();
   const projectsPane = dialog.locator("[data-settings-projects='true']");
-  await expect(projectsPane.getByRole("button", { name: /添加项目文件夹/ })).toHaveCount(0);
+  await expect(projectsPane.getByRole("button", { name: /添加项目文件夹/ })).toBeVisible();
   await expect(projectsPane).toContainText("Koto");
   await expect(projectsPane).toContainText("/repo/koto");
   await expect(projectsPane).toContainText("feat/ui");
@@ -3640,7 +3652,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   const setupInput = projectsPane.getByLabel("Koto Worktree 初始化脚本");
   await expect(setupInput).toHaveValue("pnpm install");
   await setupInput.fill("pnpm install --frozen-lockfile");
-  const saveSetupBtn = projectsPane.getByRole("button", { name: "保存", exact: true });
+  const saveSetupBtn = projectsPane.getByRole("button", { name: "保存项目", exact: true });
   await expect(saveSetupBtn).toHaveAttribute("data-projects-action", /"kind":"edit"/);
   await saveSetupBtn.click();
   await expect

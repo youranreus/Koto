@@ -9,7 +9,7 @@ import {
   type RuntimeMode,
 } from "@koto/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import logo from "../../assets/app-icon/icon-128.png";
 import type { DesktopBridge, ProjectSettingsRequest, View } from "../access.ts";
 import { runtimeNames } from "../session-actions.ts";
 import {

@@ -23,7 +23,7 @@ extension KotoStore {
         guard let expiresDate = Self.parseDispatchISO8601(proposal.expiresAt) else {
             return false
         }
-        return now >= expiresDate
+        return now.timeIntervalSince(expiresDate) >= 0
     }
 
     public func isTargetMachineOnlineForDispatch(_ machineId: String) -> Bool {

@@ -1,6 +1,6 @@
 import { Icon, type IconName } from "@koto/design";
 import { useEffect, useState } from "react";
-import defaultLogo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import defaultLogo from "../../assets/app-icon/icon-128.png";
 
 export type AssistantAvatarGlyph =
   | "logo"

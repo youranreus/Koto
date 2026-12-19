@@ -345,7 +345,7 @@ test("manages a session, opts into Worktree deletion separately and preserves br
   await page.getByRole("button", { name: "模型与思考深度", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Codex" }).hover();
   await page.getByRole("menuitemradio", { name: "标准" }).hover();
-  await page.getByRole("menuitemradio", { name: "高" }).click();
+  await page.getByRole("menuitemradio", { name: "high" }).click();
   await page.locator("[data-workspace-trigger]").click();
   await page.getByRole("menuitem", { name: "新建 Worktree" }).click();
   await page.getByLabel("分支名").fill("feature/x");
@@ -408,8 +408,8 @@ test("strategy saves leave other choices and send available", async ({ page }) =
   await expect(cascade).toBeEnabled();
   await cascade.click();
   await page.getByRole("menuitemradio", { name: "标准" }).hover();
-  await expect(page.getByRole("menuitemradio", { name: "其他档位" })).toBeVisible();
-  await page.getByRole("menuitemradio", { name: "高" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "future-level" })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "high" }).click();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { actions: string[] }).actions.slice(-3)))
@@ -608,9 +608,13 @@ test("one assistant surface handles shell commands, native task links, streaming
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     }, suffix);
-  expect(await paste("")).toBe(true);
+  const draft = page.getByLabel("发送给小满");
+  await draft.press("End");
+  await paste("");
+  const inlineText = "更新的草稿" + "x".repeat(32 * 1024);
+  await expect(draft).toHaveText(inlineText);
   expect(await paste("好")).toBe(false);
-  await expect(page.getByLabel("发送给小满")).toHaveText("更新的草稿");
+  await expect(draft).toHaveText(inlineText);
   await button("任务抽屉").click();
   await expect(page.getByText("跟踪发布")).toBeVisible();
   await invoke({ kind: "kanban", taskId: "t" });
@@ -620,6 +624,7 @@ test("one assistant surface handles shell commands, native task links, streaming
   expect(await page.evaluate(() => (window as unknown as { actions: string[] }).actions)).toEqual([
     "interrupt",
     "retry",
+    "draft",
     "pasteText",
     "attach",
   ]);
@@ -1712,7 +1717,7 @@ test("local setup re-probes permissions and tools, saves CLI arguments discretel
   await dialog.getByRole("combobox", { name: "默认模型" }).click();
   await page.getByRole("option", { name: "模型一" }).click();
   await dialog.getByRole("combobox", { name: "思考深度" }).click();
-  await page.getByRole("option", { name: "高" }).click();
+  await page.getByRole("option", { name: "High" }).click();
   await dialog.getByLabel("CLI 路径").fill("/tmp/cli");
   await dialog.getByLabel("启动参数").fill("--flag\na b");
   await click("保存");

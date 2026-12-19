@@ -2,9 +2,11 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
+import manifest from "../../../packages/design-tokens/icons-manifest.json" with { type: "json" };
 import { buildDesignSystemPreview } from "../dev/build-preview.ts";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 
+const iconCount = manifest.icons.length;
 const EVIDENCE_DIR = resolve(import.meta.dirname, "../dist/preview/evidence-131");
 
 let server: DevServerHandle;
@@ -21,9 +23,7 @@ test.afterAll(async () => {
 test.describe("Koto Design System 独立展示页验收", () => {
   test.use({ reducedMotion: "no-preference", viewport: { width: 1280, height: 800 } });
 
-  test("切换深浅主题、字号行高与代码字号联动，并渲染全部 132 个 Kubai Line 图标", async ({
-    page,
-  }) => {
+  test("切换深浅主题、字号行高与代码字号联动，并渲染全部 Kubai Line 图标", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
@@ -101,15 +101,17 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await expect(page.getByTestId("measured-assistant-type")).toHaveText("18px / 32px");
     await expect(page.getByTestId("measured-coding-type")).toHaveText("18px / 32px");
 
-    // Verify all 132 Kubai Line icons render with unique mask IDs & search filters cleanly
-    await expect(page.getByTestId("icon-count-readout")).toHaveText("显示 132 / 132");
+    // Verify all Kubai Line icons render with unique mask IDs & search filters cleanly
+    await expect(page.getByTestId("icon-count-readout")).toHaveText(
+      `显示 ${iconCount} / ${iconCount}`,
+    );
     const maskIds = await page
       .locator("svg mask")
       .evaluateAll((nodes) => nodes.map((node) => node.id));
     expect(new Set(maskIds).size).toBe(maskIds.length);
 
     await page.getByRole("searchbox", { name: "筛选图标" }).fill("copy");
-    await expect(page.getByTestId("icon-count-readout")).toHaveText("显示 1 / 132");
+    await expect(page.getByTestId("icon-count-readout")).toHaveText(`显示 1 / ${iconCount}`);
 
     expect(errors).toEqual([]);
   });
@@ -650,7 +652,9 @@ test.describe("Koto Design System 独立展示页验收", () => {
     await themeGroup.getByRole("radio", { name: "深色" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-    await expect(page.getByTestId("icon-count-readout")).toHaveText("显示 132 / 132");
+    await expect(page.getByTestId("icon-count-readout")).toHaveText(
+      `显示 ${iconCount} / ${iconCount}`,
+    );
     expect(errors).toEqual([]);
   });
 });

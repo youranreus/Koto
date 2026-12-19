@@ -15,7 +15,7 @@ module.exports = async function checkSetup(content, firstLaunch) {
         const dialog = dialogs[0];
         const title = document.getElementById(dialog.getAttribute("aria-labelledby"));
         if (title?.textContent !== "初始设置") return;
-        const skip = [...dialog.querySelectorAll("button:enabled")].find(b => b.innerText === "跳过");
+        const skip = [...dialog.querySelectorAll("button:enabled")].find(b => b.textContent === "跳过" || b.textContent === "暂不配置，直接进入工作台");
         if (!skip) return;
         const rect = skip.getBoundingClientRect();
         const x = Math.floor(rect.x + rect.width / 2);

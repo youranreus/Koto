@@ -6,10 +6,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-const ICONSET_DIR = resolve(
-  import.meta.dirname,
-  "../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset",
-);
+const ICONSET_DIR = resolve(import.meta.dirname, "../assets/app-icon");
 const DESIGN_TOKENS_DIR = resolve(import.meta.dirname, "../../../packages/design-tokens");
 
 /**
@@ -56,7 +53,7 @@ const ICNS_ENTRIES: ReadonlyArray<[string, string]> = [
 ];
 
 /**
- * Build a macOS `.icns` bundle from Koto's AppIcon.appiconset using `iconutil`.
+ * Build a macOS `.icns` bundle from the desktop app icons using `iconutil`.
  */
 export async function writeMacIcns(outputPath: string): Promise<void> {
   const iconsetDir = `${outputPath}.iconset`;

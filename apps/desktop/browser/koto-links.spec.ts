@@ -53,7 +53,7 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
         listen: () => () => {},
         local: async () => view,
         system: async (intent: SystemIntent) => {
-          await record.recordWeb(intent);
+          if (intent.kind !== "menu") await record.recordWeb(intent);
           return {};
         },
       },
@@ -114,6 +114,6 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
   await expect.poll(() => copies.at(-1)).toBe("src/chart.ts:18");
   await page.evaluate(() => Object.assign(window.koto, { system: undefined }));
   await link.click();
-  await expect(page.getByRole("status")).toContainText("已复制链接");
+  await expect(page.getByRole("status").filter({ hasText: "已复制链接" })).toBeVisible();
   expect(copies.at(-1)).toBe("https://example.org/story");
 });

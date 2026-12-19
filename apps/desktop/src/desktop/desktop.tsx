@@ -27,7 +27,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import appIcon from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-256.png";
+import appIcon from "../../assets/app-icon/icon-256.png";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import type { CollaborationIntent } from "../assistant-actions.ts";
 import {
