@@ -1,5 +1,7 @@
 # P6 · Release 亲验与发布判定
 
+> 本文记录当时的验证结果。Swift 桌面目标及归档入口已移除，当前工程状态见 [M9 切换记录](../migration/koto-desktop-m9.md)。
+
 2026-12-16 · [#117](https://github.com/youranreus/Koto/issues/117) · **不放行。保留冻结的 KotoMac，未达到 P3 自用条件，禁止发布。** 三批 Electron 签名样本及镜像均未通过生产检查。即使补齐公证，旧端复测、系统服务、真实编码、多机和 iOS、三组对照、视觉确认与用户亲验仍缺证。
 
 按 [#97](https://github.com/youranreus/Koto/issues/97)、[#96](https://github.com/youranreus/Koto/issues/96#issuecomment-7729334360) 和 [#89](https://github.com/youranreus/Koto/issues/89#issuecomment-7726370391) 核对。本次判定采用 #115 的[工作台联验](p5-workbench.md)、#116 的[双版本演练](p6-update-signed.md)和 #117 的[集成回归](p6-regression.md)及[开发测量](p6-measurements.md)。最新签名样本来自 `30c137d`，集成回归基于 `6d180d0`。两者的 `apps/desktop/src/` 无差异，后者增加了测量和测试驱动改动，未用该提交重建签名样本。尚无已验收的 Release 候选版本。此页只记录结论，不执行发布。
@@ -12,7 +14,7 @@
 | --- | --- | --- |
 | P0 #98 | [2eb57c5 Release 重建与 iOS 独立构建](p0-build.md)、[隔离样本与旧服务实测](p0-samples.md) | 同机旧版引导、本机编码、远程、工作台和退出常驻的逐项实操 |
 | P1 #99 | [沙盒与 IPC](p1-desktop.md)、[签名及原生桥](p1-native.md)、[冻结 Machine 能力探测](p1-legacy.md) | 同身份安装、嵌套签名、最低系统及架构组合、内嵌启动、登录项待批准与授权、浏览器、退出常驻和重开去重。对新旧服务验证排空、全量读取和超帧行为 |
-| P2 #100 | [桌面构建与检查](p2-ci.md)，旧 [scheme](../../apple/Koto.xcodeproj/xcshareddata/xcschemes/KotoMac.xcscheme) 仍在 | P0、P1 和 iOS 通过后按退出流程处理旧目标、专用依赖和归档入口，检查残留，干净检出复跑新包和 iOS |
+| P2 #100 | [桌面构建与检查](p2-ci.md)，旧 [scheme](https://github.com/youranreus/Koto/blob/b564bf45d631353fceb5901df13437bf4b632dd3/apple/Koto.xcodeproj/xcshareddata/xcschemes/KotoMac.xcscheme) 仍在 | P0、P1 和 iOS 通过后按退出流程处理旧目标、专用依赖和归档入口，检查残留，干净检出复跑新包和 iOS |
 | P3 #101 | [隔离首轮](p3-local.md) | 从全新引导进入签名包，确认回环目标及实际工作目录，真实工具只写一次 |
 | P3 #102 | [审批和恢复回放](p3-recovery.md) | 实机拒绝、停止、断线、丢回执和重启，逐一核对文件、执行次数与审批记录 |
 | P3 #103 | [签名资源与临时窗口](p3-signed.md) | 已安装主程序使用内嵌服务完成真实编码，全程核对进程归属、会话与持久化 |

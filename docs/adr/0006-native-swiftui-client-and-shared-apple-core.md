@@ -1,6 +1,6 @@
 # 原生 SwiftUI 双端 Client、共享 Apple 核心层与局部 WebView Diff 岛
 
-> [ADR 0016](0016-electron-macos-client.md) 记录新 macOS Client 的决策和 P2 生效条件。以下桌面条款保留为旧版对照，iOS 条款继续有效。
+> [ADR 0016](0016-electron-macos-client.md) 已替代本文的 macOS Client 决策。Xcode 工作区只交付 KotoIOS。以下桌面条款保留为旧版对照，iOS 条款继续有效。
 
 Koto macOS **Client** 与 iOS **Client** 统一采用原生 Swift / SwiftUI（部署目标锁定 macOS 26 / iOS 26，不写 `#available` 降级分支），在单仓 `apple/` 下以单一 Xcode workspace + 本地多模块 SwiftPM（`KotoProtocol` / `KotoCore` / `KotoDesign` / `KotoDiffWeb` + 双端 App target）组织；macOS 视觉以 Grok Bot 的克制实色语言为基调（按 token 在 SwiftUI 中重绘），Liquid Glass 仅用于功能层控件，唯一的 Web 技术栈是按需挂载 SwiftUI `WebView` / `WebPage` 承载随包离线打包的 `@pierre/diffs` 多文件 Diff 审阅岛（v1 即纳入，以满足 ADR-0004 锁定的 macOS「双视角 Diff + 行级引用追问」）。
 

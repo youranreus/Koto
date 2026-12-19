@@ -1,4 +1,6 @@
 # Koto
+
+> macOS 客户端由 `apps/desktop` 下的 Electron 和 React 构建，产物仍为 `KotoMac.app`。Xcode 工作区仅保留 SwiftUI 的 [KotoIOS](docs/release/apple-delivery.md)。[桌面切换记录](docs/migration/koto-desktop-m9.md)列出了复验结果与发布前待办。
 One mind across all your machines.
 
 ## 本地验证

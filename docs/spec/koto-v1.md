@@ -1,5 +1,7 @@
 # Koto v1 产品与架构规格总览（v1.0 / v1.1 切线与纵向切片实施基线）
 
+> 本文保留 v1 立项时的技术方案与里程碑。macOS 客户端、材质、终端和交付方式已由 [ADR 0016](../adr/0016-electron-macos-client.md) 更新。当前桌面端使用 Electron、React 和 xterm，Xcode 仅构建 KotoIOS。
+
 > 状态：已锁定（Wayfinder 收口基线）  
 > 适用范围：Koto v1（含 **v1.0 MVP 首版必达切线** 与 **v1.1 紧随增强切线**）  
 > 领域术语：全文严格遵循仓库根目录 [`GLOSSARY.md`](../../GLOSSARY.md)  

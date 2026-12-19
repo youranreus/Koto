@@ -1,6 +1,6 @@
 # macOS Client 迁至 Electron 与 React
 
-依据 [#97](https://github.com/youranreus/Koto/issues/97) 和 [#91 的七项修订](https://github.com/youranreus/Koto/issues/91#issuecomment-7727398079)，本决策适用于新桌面端。它与 [ADR 0006](0006-native-swiftui-client-and-shared-apple-core.md) 的原生桌面方案冲突。旧版冻结在 `2eb57c5` 作为对照，仍保留工程和检查。只有 P0 可复测、iOS 独立验证和 P1 签名实机验收通过、新 CI 通过、说明移除影响并获用户二次确认后，才在 P2 退出旧目标。此后本决策替代以下 macOS 条款。iOS 继续采用 SwiftUI、原有材质、Swift 生成链和离线 Diff。
+依据 [#97](https://github.com/youranreus/Koto/issues/97) 和 [#91 的七项修订](https://github.com/youranreus/Koto/issues/91#issuecomment-7727398079)，本决策已替代 [ADR 0006](0006-native-swiftui-client-and-shared-apple-core.md) 的 macOS 条款。Swift 桌面参考基线为 `2eb57c5`，iOS 继续采用 SwiftUI、原有材质、Swift 生成链和离线 Diff。
 
 ## 决策与取舍
 
@@ -14,4 +14,4 @@
 
 ## 验证与生效
 
-[桌面检查](../../.github/workflows/desktop.yml) 独立于 Apple 无 Node 检查。保留 TS 与生成物零漂移、四个 Swift 包、iOS 模拟器和 TestFlight 归档演练。P2 移除前后均须在干净检出复验。任一环节失败即暂停合入。自动化无法代替签名安装、系统权限、常驻和用户实操。P3 验收后才可自用，P6 另行判定发布。
+[桌面检查](../../.github/workflows/desktop.yml) 独立于 Apple 无 Node 检查。保留 TS 与生成物零漂移、四个 Swift 包、iOS 模拟器和 TestFlight 归档演练。按 [#136](https://github.com/youranreus/Koto/issues/136) 调整后的顺序，用户在 [M9](../migration/koto-desktop-m9.md) 复核后单独确认移除 Swift 桌面目标，公证和远端 CI 延后。工程切换不代表正式发布获准。签名安装、系统权限、服务常驻及用户实操仍需按候选版本核验。

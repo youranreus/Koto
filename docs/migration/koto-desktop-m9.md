@@ -1,6 +1,8 @@
 # M9 桌面替换复核（#145）
 
-2026-12-19，基线 `b564bf4`，macOS 27.2、Xcode 27.3、Node 26.15.1、pnpm 12.29.0、Electron 45.7.0 arm64。按 [#136](https://github.com/youranreus/Koto/issues/136) 对 [#100](https://github.com/youranreus/Koto/issues/100) 的顺序调整，**暂缓切换，保留 KotoMac**。本次未安装、发布或更换日常服务，未取得移除授权。
+**工程切换已完成，尚未批准对外发布。** 2026-12-19，用户在复核移除清单后单独确认可以移除旧版 KotoMac，并明确暂缓公证和 CI。按 [#136](https://github.com/youranreus/Koto/issues/136) 与 [#145](https://github.com/youranreus/Koto/issues/145)，在 `468bfe8` 完成准备，随后在 `7734a21` 退出 Swift 桌面目标。未更改本机安装、日常服务或用户数据。
+
+环境为 macOS 27.2、Xcode 27.3、Node 26.15.1、pnpm 12.29.0、Electron 45.7.0 arm64。下表保留移除前的证据边界。公证、远端 CI、同机对照及新版候选实操仍需在正式发布前单独记录。
 
 ## 证据与缺口
 
@@ -11,22 +13,27 @@
 | 旧版对照 | [2eb57c5 构建](p0-build.md)和[样本](p0-samples.md)可定位 | [逐项对照](p5-comparison.md)仍缺同机签名版记录。按 #89 补录两端结果、附件和例外审批，不能用模拟数据替代 |
 | CI | `gh workflow list --all` 显示 Desktop、Apple、TS & Codegen 均为手动停用，基线 SHA 无运行记录 | [旧工作流结果](p2-ci.md)只覆盖历史版本。候选提交仍需 CI 结果，本轮未改动仓库开关 |
 
-## 待独立确认的移除范围
+## 已确认并执行的移除范围
 
-1. 从 `apple/Koto.xcodeproj/project.pbxproj` 移除 KotoMac 目标、产品、构建阶段、配置和专属引用，删除共享的 `KotoMac.xcscheme`。移除 `apple/Apps/KotoMac/` 下 29 个 Swift 文件、资源目录、Info.plist 和 entitlements。届时当前检出将无法再构建 Swift 桌面端，对照复测需使用冻结版本。
-2. 移除仅该目标链接的 SwiftTerm 1.11.2，重新解析工作区 Package.resolved，逐项审核传递依赖变化。保留 KotoIOS、工作区、四个 Swift 包、共享素材（含引导吉祥物）、协议和令牌产物、离线 Diff、iOS 签名与 TestFlight 导出配置。
+1. 从 `apple/Koto.xcodeproj/project.pbxproj` 移除 KotoMac 目标、产品、构建阶段、配置和专属引用，删除共享的 `KotoMac.xcscheme`。移除 `apple/Apps/KotoMac/` 下 29 个 Swift 文件、资源目录、Info.plist 和 entitlements。当前检出已无法构建 Swift 桌面端，对照复测需使用冻结版本。
+2. 移除仅该目标链接的 SwiftTerm 1.11.2，Xcode 重解工作区 Package.resolved 后，随之移除了 swift-argument-parser 1.8.2。其余四个第三方包的版本与提交保持不变。保留 KotoIOS、工作区、四个 Swift 包、共享素材（含引导吉祥物）、协议和令牌产物、离线 Diff、iOS 签名与 TestFlight 导出配置。
 3. 移除 `deploy/scripts/archive-macos.sh`、`deploy/apple/ExportOptions-macOS-DeveloperID.plist.template` 和 Apple CI 中的旧构建及归档步骤。同步调整 `tests/v1-e2e-acceptance.integration.test.ts`、[交付文档](../release/apple-delivery.md)及 ADR 0006、0009、0016 的生效说明，保留 0008、0011 和原 iOS 条款。
 4. 保留 Electron 的 `KotoMac.app`、可执行文件、`dev.koto.mac`、深链、签名脚本、Node 和 Machine 载荷、启动项及相关 entitlements。不得按名称批量清理。旧安装、钥匙串、草稿和服务数据不在移除范围内。
 
-以上证据齐全后，将最终差异和影响单独交用户确认。获准后才执行移除，从新提交干净检出、重解依赖并复跑下列检查，核验打包程序直接启动和 iOS 运行，记录最终版本及实机结果。失败则暂停合入。
+## 移除后复验
 
-## 本轮复验
+在新的空目录中 `git clone --local --no-hardlinks` 检出 `7734a21`。对比移除前后的 Xcode 工程对象，删除 82 个旧目标专属对象，保留 63 个对象。除移除对应引用外，保留对象的字段未变。工作区只有 KotoIOS 应用目标和同名共享 scheme。
+
+- 运行 `pnpm install --frozen-lockfile`、`pnpm --filter @koto/desktop package:mac`，对产物执行 `codesign --verify --deep --strict`，通过。直接运行 `apps/desktop/dist/KotoMac.app/Contents/MacOS/KotoMac --koto-test-sandbox`，使用临时用户目录，IPC、凭证、Node、文件访问、网络及集成桌面检查均通过。使用的是临时签名。
+- Apple 使用下文的无 Node 环境。运行 `xcodebuild -resolvePackageDependencies -workspace apple/Koto.xcworkspace -scheme KotoIOS` 后提交新锁文件。干净检出按锁文件构建，模拟器与归档使用各自独立的 DerivedData。
+
+## 移除前复验（`b564bf4` 至 `468bfe8`）
 
 用 `git archive b564bf4` 解出不含本地构建产物的源码，在真实路径下用 `pnpm install --frozen-lockfile` 安装。临时目录若为符号链接，先用 `cd -P` 进入，避免 TypeScript 把同一份 transport 识别为两份。以下区分本机自动化和发布实操。
 
 ### Electron 与回归
 
-- 原先打包脚本和六处界面直接依赖 Swift 桌面资源。现由 `apps/desktop/assets/app-icon/` 提供七个尺寸的同版 PNG。可用 `git archive HEAD -- . ':!apple/Apps/KotoMac' | tar -x -C "$empty"` 在空目录复验资源独立性。本次从暂存树导出并同步了后续改动，没有在工作区删除原目录。该试验只验证 Electron，不代表 Xcode 目标已退出。
+- 原先打包脚本和六处界面直接依赖 Swift 桌面资源。现由 `apps/desktop/assets/app-icon/` 提供七个尺寸的同版 PNG。可用 `git archive 468bfe8 -- . ':!apple/Apps/KotoMac' | tar -x -C "$empty"` 在空目录复验资源独立性。本次从暂存树导出并同步了后续改动，没有在工作区删除原目录。该试验只验证 Electron，不代表 Xcode 目标已退出。
 - 在隔离副本运行 `pnpm protocol:codegen`、`pnpm design-tokens:codegen`、`pnpm diff-web:build`，对比 TS 与 Swift 的协议、令牌生成目录和离线 Diff 资源，无差异。
 - 组件和桌面浏览器回放使用夹具。修正了设置桥接状态、模型选择、预览滚动容器、通知定位、图标清单与目录显示断言。32 KiB 粘贴检查实际插入的正文，超限时验证原文保留且只触发一次长文本操作。
 - 历史 `node tests/desktop-local.ts --measure` 已能点击新版引导并确认退出，接下来仍等待旧界面的「稍后设置」。该驱动还依赖旧版会话结构，本轮无有效性能数据。M8 的签名包测量记录仅适用于原版本。
