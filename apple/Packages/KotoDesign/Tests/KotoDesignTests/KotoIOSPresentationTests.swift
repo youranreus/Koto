@@ -30,6 +30,26 @@ struct KotoIOSPresentationTests {
         )
     }
 
+    @Test func mindConversationShowsOnlyUserMessagesAndReplyText() {
+        let transcript: [MindTranscriptEntry] = [
+            .init(id: "user", timestamp: "", kind: .userMessage(text: "检查一下")),
+            .init(id: "tool", timestamp: "", kind: .toolMessage(toolName: "terminal", text: "完成")),
+            .init(id: "system", timestamp: "", kind: .systemMessage(text: "日志")),
+            .init(id: "thinking", timestamp: "", kind: .assistantMessage(text: "  ", reasoning: "分析")),
+            .init(id: "reply", timestamp: "", kind: .assistantMessage(text: "terminal 已退出", reasoning: "分析"))
+        ]
+        var draft = MindActiveTurnDraft(
+            sessionId: "session", reasoning: "分析",
+            toolProgress: [.init(sessionId: "session", toolName: "terminal", status: "running")]
+        )
+        let conversation = KotoIOSMindConversation(transcript: transcript, draft: draft)
+        #expect(conversation.messages.map(\.id) == ["user", "reply"])
+        #expect(conversation.messages.last?.kind == .assistantMessage(text: "terminal 已退出"))
+        #expect(conversation.streamingReply == nil)
+        draft.text = "正在回复"
+        #expect(KotoIOSMindConversation(transcript: [], draft: draft).streamingReply == "正在回复")
+    }
+
     @Test func iosTabsMatchSpecHeaderAndCapsuleLabels() {
         #expect(KotoIOSTab.allCases == [.sessions, .mind, .status])
         #expect(KotoIOSTab.allCases.map(\.icon) == [.folder, .messages, .layoutGrid])

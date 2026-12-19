@@ -31,6 +31,33 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Project the conversation before grouping timestamps or deciding whether to follow the last row.
+public struct KotoIOSMindConversation: Sendable {
+    public let messages: [MindTranscriptEntry]
+    public let streamingReply: String?
+
+    public init(transcript: [MindTranscriptEntry], draft: MindActiveTurnDraft?) {
+        messages = transcript.compactMap { entry in
+            switch entry.kind {
+            case .userMessage:
+                return entry
+            case .assistantMessage(let text, _, _):
+                guard Self.hasText(text) else { return nil }
+                var reply = entry
+                reply.kind = .assistantMessage(text: text)
+                return reply
+            case .toolMessage, .systemMessage:
+                return nil
+            }
+        }
+        streamingReply = draft.flatMap { Self.hasText($0.text) ? $0.text : nil }
+    }
+
+    private static func hasText(_ text: String) -> Bool {
+        text.contains { !$0.isWhitespace }
+    }
+}
+
 // MARK: - iOS Task Board Filtering & Quick Completion Presentation
 
 /// Mobile Task board filter chips (`全部 / 待复查 / 自主研究 / 个人待办 / 已完成`).

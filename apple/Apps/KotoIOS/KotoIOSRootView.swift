@@ -110,28 +110,38 @@ struct KotoIOSRootView: View {
 
     @ViewBuilder
     private func page(_ tab: KotoIOSTab) -> some View {
-        Group {
-            switch tab {
-            case .mind:
-                KotoIOSMindTabView(model: model)
-                    .safeAreaBar(edge: .bottom) {
-                        KotoIOSMindFloatingComposer(model: model, focus: $composing)
-                            .padding(.horizontal, 19)
-                            .padding(.vertical, 6)
-                    }
-            case .sessions:
-                KotoIOSSessionsTabView(model: model)
-            case .status:
-                statusPage
+        if tab == .mind {
+            KotoIOSMindTabView(model: model)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    pageHeader(tab)
+                        .background { MindScrollEdge(edge: .top) }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    KotoIOSMindFloatingComposer(model: model, focus: $composing)
+                        .padding(.horizontal, 19)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background { MindScrollEdge(edge: .bottom) }
+                }
+        } else {
+            Group {
+                if tab == .sessions {
+                    KotoIOSSessionsTabView(model: model)
+                } else {
+                    statusPage
+                }
             }
+            .safeAreaBar(edge: .top, spacing: 0) { pageHeader(tab) }
         }
-        .safeAreaBar(edge: .top, spacing: 0) {
-            VStack(spacing: 6) {
-                header(tab)
-                globalStatusBanner
-            }
-            .padding(.horizontal, 16)
+    }
+
+    private func pageHeader(_ tab: KotoIOSTab) -> some View {
+        VStack(spacing: 6) {
+            header(tab)
+            globalStatusBanner
         }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
@@ -316,6 +326,40 @@ struct KotoIOSRootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .kotoFloatingControlGlass(interactive: false)
+    }
+}
+
+/// Extend the material past the controls without adding to their measured safe-area inset.
+private struct MindScrollEdge: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let edge: VerticalEdge
+
+    var body: some View {
+        let top = edge == .top
+        let canvas = KotoDesignTokens.Colors.canvasBackground
+        ZStack {
+            if !reduceTransparency {
+                Rectangle().fill(.regularMaterial)
+            }
+            LinearGradient(
+                colors: [canvas, canvas.opacity(reduceTransparency ? 1 : 0.55), canvas.opacity(0)],
+                startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
+            )
+        }
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.42),
+                    .init(color: .black.opacity(0.75), location: 0.65),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
+            )
+        }
+        .padding(top ? .bottom : .top, -36)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
