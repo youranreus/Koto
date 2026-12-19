@@ -567,9 +567,11 @@ struct KotoIOSMindFloatingComposer: View {
                             }
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
                 }
 
-                HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: 2) {
                     KotoIOSComposerInput(
                         model: model, destination: .mind, focus: focus,
                         placeholder: gate.isReadOnly ? gate.placeholder : "给\(model.assistantDisplayName)发消息",
@@ -581,15 +583,13 @@ struct KotoIOSMindFloatingComposer: View {
                         Button {
                             model.interruptActiveMindSession()
                         } label: {
-                            KotoIcon(.stop, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: .white)
-                                .frame(width: 32, height: 32)
-                                .background(Circle().fill(KotoDesignTokens.Colors.statusDanger))
+                            KotoIOSComposerIcon(.stop)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("停止\(model.assistantDisplayName)回复")
                     } else if model.currentMindDraftText.isEmpty && attachments.isEmpty && stagedRefs.isEmpty {
                         Button { model.isReferencePickerPresented = true } label: {
-                            KotoIcon(.atSign).frame(width: 32, height: 32)
+                            KotoIOSComposerIcon(.atSign)
                         }
                         .accessibilityLabel("添加引用")
                         .disabled(gate.isReadOnly)
@@ -597,16 +597,7 @@ struct KotoIOSMindFloatingComposer: View {
                         Button {
                             model.sendMindMessage()
                         } label: {
-                            KotoIcon(.arrowUp, size: KotoDesignTokens.Icon.Size.sm, color: .white)
-                                .frame(width: 32, height: 32)
-                                .background(
-                                    Circle()
-                                        .fill(
-                                            gate.canSend
-                                                ? KotoDesignTokens.accentColor
-                                                : KotoDesignTokens.Colors.textTertiary.opacity(0.45)
-                                        )
-                                )
+                            KotoIOSComposerIcon(.arrowUp)
                         }
                         .buttonStyle(.plain)
                         .disabled(!gate.canSend)
@@ -614,9 +605,8 @@ struct KotoIOSMindFloatingComposer: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .kotoFloatingComposerGlass(cornerRadius: 24)
+            .padding(3)
+            .kotoFloatingComposerGlass(cornerRadius: 23)
         }
     }
 
@@ -842,6 +832,29 @@ private extension View {
     }
 }
 
+struct KotoIOSComposerIcon: View {
+    let icon: KotoIconName
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ icon: KotoIconName) {
+        self.icon = icon
+    }
+
+    var body: some View {
+        let filled = icon == .arrowUp || icon == .stop
+        let foreground = KotoDesignTokens.Colors.textPrimary
+        KotoIcon(
+            icon, size: 22, variant: icon == .stop ? .fill : .outline,
+            color: filled ? KotoDesignTokens.Colors.canvasBackground : foreground
+        )
+        .frame(width: 34, height: 34)
+        .background(filled ? foreground : Color.clear, in: Circle())
+        .frame(width: 40, height: 40)
+        .contentShape(Rectangle())
+        .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
 struct KotoIOSComposerInput: View {
     enum Destination { case mind, coding }
     @Bindable var model: KotoIOSModel
@@ -868,25 +881,33 @@ struct KotoIOSComposerInput: View {
 
     var body: some View {
         Menu {
-            Button { isPhotosPickerPresented = true } label: {
-                KotoIconLabel("照片与截图", icon: .image)
-            }
-            Button { isFileImporterPresented = true } label: {
-                KotoIconLabel("选择文件", icon: .file)
-            }
-            Button {
-                if destination == .mind {
-                    model.isReferencePickerPresented = true
-                } else {
-                    model.isProjectReferencePresented = true
+            Group {
+                Button { isPhotosPickerPresented = true } label: {
+                    KotoIconLabel("照片与截图", icon: .image)
                 }
-            } label: {
-                KotoIconLabel("添加引用", icon: .atSign)
+                Button { isFileImporterPresented = true } label: {
+                    KotoIconLabel("选择文件", icon: .file)
+                }
+                Button {
+                    if destination == .mind {
+                        model.isReferencePickerPresented = true
+                    } else {
+                        model.isProjectReferencePresented = true
+                    }
+                } label: {
+                    KotoIconLabel("添加引用", icon: .atSign)
+                }
+            }
+            .disabled(readOnly)
+            if destination == .coding, model.activeCodingSession?.harnessId != nil {
+                Button { model.openSessionSettingsSheet() } label: {
+                    KotoIconLabel("会话设置", icon: .settings)
+                }
             }
         } label: {
-            KotoIcon(.plus).frame(width: 32, height: 32)
+            KotoIOSComposerIcon(.plus)
         }
-        .disabled(readOnly)
+        .disabled(readOnly && destination == .mind)
         .accessibilityLabel("添加附件或引用")
         .fileImporter(
             isPresented: $isFileImporterPresented,
@@ -921,7 +942,8 @@ struct KotoIOSComposerInput: View {
             .multilineTextAlignment(draft.wrappedValue.isEmpty && !focus.wrappedValue ? .center : .leading)
             .font(.body)
             .lineLimit(1...5)
-            .padding(.vertical, 5)
+            .padding(.vertical, 8)
+            .frame(minHeight: 40)
     }
 
     private func upload(data: Data, filename: String, mimeType: String) {

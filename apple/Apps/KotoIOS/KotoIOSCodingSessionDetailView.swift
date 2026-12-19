@@ -929,7 +929,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     scrollFollowState.userDidSendMessage()
                     scrollToBottomToken += 1
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 19)
                 .padding(.bottom, 6)
             }
         }
@@ -954,7 +954,6 @@ private struct KotoIOSCodingFloatingComposer: View {
     var body: some View {
         let gate = model.activeCodingComposerGate
         let actionState = model.activeCodingActionButtonState
-        let session = model.activeCodingSession
         let pendingAttachments = model.activeCodingPendingAttachments
 
         VStack(alignment: .leading, spacing: 6) {
@@ -1008,46 +1007,33 @@ private struct KotoIOSCodingFloatingComposer: View {
                             }
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
                 }
 
-                HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: 2) {
                     KotoIOSComposerInput(
                         model: model, destination: .coding, focus: $composing,
                         placeholder: gate.isReadOnly ? gate.placeholder : "发送消息",
                         readOnly: gate.isReadOnly
                     )
 
-                    // Harness icon + `▾` -> opens 「会话设置」 Sheet
-                    if let harnessId = session?.harnessId {
-                        Button {
-                            model.openSessionSettingsSheet()
-                        } label: {
-                            HStack(spacing: 3) {
-                                KotoHarnessBadge(harnessId: harnessId, showsLabel: false, iconSize: 16)
-                                KotoIcon(.chevronDown, size: 10, color: KotoDesignTokens.Colors.textSecondary)
-                            }
-                            .padding(.horizontal, 7)
-                            .frame(height: 32)
-                            .background(
-                                Capsule()
-                                    .fill(KotoDesignTokens.Colors.surfaceSubtle.opacity(0.8))
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("会话设置")
-                    }
-
                     // Smart Send / Interrupt button
                     if case .interrupt = actionState {
                         smartActionButton(actionState)
                     } else if !model.activeCodingDraftText.isEmpty || !pendingAttachments.isEmpty {
                         smartActionButton(actionState)
+                    } else {
+                        Button { model.isProjectReferencePresented = true } label: {
+                            KotoIOSComposerIcon(.atSign)
+                        }
+                        .accessibilityLabel("添加引用")
+                        .disabled(gate.isReadOnly)
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .kotoFloatingComposerGlass(cornerRadius: 24)
+            .padding(3)
+            .kotoFloatingComposerGlass(cornerRadius: 23)
         }
     }
 
@@ -1058,16 +1044,7 @@ private struct KotoIOSCodingFloatingComposer: View {
             Button {
                 model.interruptActiveCodingTurn()
             } label: {
-                KotoIcon(.stop, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: .white)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        Circle()
-                            .fill(
-                                isEnabled
-                                    ? KotoDesignTokens.Colors.statusDanger
-                                    : KotoDesignTokens.Colors.statusDanger.opacity(0.35)
-                            )
-                    )
+                KotoIOSComposerIcon(.stop)
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
@@ -1078,16 +1055,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                 model.sendCodingPrompt()
                 onDidSubmitMessage()
             } label: {
-                KotoIcon(.arrowUp, size: KotoDesignTokens.Icon.Size.sm, color: .white)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        Circle()
-                            .fill(
-                                isEnabled
-                                    ? KotoDesignTokens.accentColor
-                                    : KotoDesignTokens.Colors.textTertiary.opacity(0.45)
-                            )
-                    )
+                KotoIOSComposerIcon(.arrowUp)
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
