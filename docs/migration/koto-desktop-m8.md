@@ -8,17 +8,17 @@
 - **工具链**：Xcode `27.3` (`27C47`) · Swift `6.4.4` · Node `v24.24.0`（默认开发）/ `v26.15.0`（签名构建、原生模块与发布审计）· pnpm `12.29.0` · Electron `45.7.0`
 - **签名身份**：`Developer ID Application: zhongfang zeng (UT6A2M8G3J)`（本机 Keychain 有效；未配置 `notarytool` 公证凭据）
 
-> **界面变更声明**：本阶段**未向任何页面新增功能、按钮、弹窗或布局元素**，所有改动仅限于修复实测发现的 1 项真实智能体探测兼容性缺口、1 处 IME 组合输入零宽字符草稿误发，以及 3 项历史桌面 CI 单测与 1 项并行测试超时抖动。旧版 `KotoMac` Xcode 目标与归档脚本完整保留，退出工作留待 M9（[#145](https://github.com/youranreus/Koto/issues/145)）。
+> **界面变更声明**：本阶段**未向任何页面新增功能、按钮、弹窗或布局元素**，所有改动仅限于修复实测发现的 1 项真实智能体探测兼容性缺口、1 处 IME 组合输入零宽字符草稿误发（同时修复 `shell.test.ts`），以及 2 项历史桌面 CI 单测与 1 项并行测试超时抖动。旧版 `KotoMac` Xcode 目标与归档脚本完整保留，退出工作留待 M9（[#145](https://github.com/youranreus/Koto/issues/145)）。
 
 ## M8（#144）代码修复摘要
 
-1. **Claude Code 内置原生二进制回退探测（`apps/machine/src/harness/claude-adapter.ts`、`claude-tools.test.ts`）**：
+1. **Claude Code 内置原生二进制优先探测（`apps/machine/src/harness/claude-adapter.ts`、`claude-tools.test.ts`）**：
    - 实测发现 `@anthropic-ai/claude-agent-sdk`（`0.3.340`）已随平台可选依赖内置 Anthropic 官方签名原生 `claude` 二进制（`2.1.340`），`createSession` 未指定 `cliPath` 时会直接调用内置版本；但 `ClaudeHarnessAdapter.probe()` 此前仅检查全局 `PATH` 中的 `claude`，导致未全局安装 `claude` 的机器被误报为 `not_installed`。
-   - 新增 `resolveBundledClaudeExecutable()`：当未显式配置 `cliPath` 且 `PATH` 中无 `claude` 时，回退解析 `@anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude`，使探测与执行行为一致；补齐单测覆盖。
+   - 新增 `resolveBundledClaudeExecutable()`：当未显式配置 `cliPath` 时，优先解析 `@anthropic-ai/claude-agent-sdk-<platform>-<arch>/claude`（与 SDK 默认启动目标一致），若无内置二进制再回退 `PATH` 并显式透传 `pathToClaudeCodeExecutable`；补齐单测覆盖（含缺失显式 `cliPath` 负例）。
 2. **桌面 CI 历史单测与中文组词哨兵修复（`packages/design/src/composer.tsx`、`apps/desktop/src/system-main.test.ts`、`apps/desktop/src/onboarding.test.ts`、`tests/desktop-release.test.ts`）**：
-   - `composer.tsx`：在 Lexical 0.54 `compositionstart` 期间跳过仅含内部零宽哨兵 `\u200b` 的伪草稿变更，消除 `shell.test.ts` 与中文输入法起手阶段向 IPC 误发 `\u200b` 草稿的问题。
+   - `composer.tsx`：定义具名常量 `LEXICAL_IME_SENTINEL = "\u200b"`，在 Lexical 0.54 组合输入期间统一剥离该内部零宽哨兵后再比较与派发草稿，防止 `\u200b` 泄漏到 IPC 草稿同步，同时修复 `shell.test.ts`。
    - `system-main.test.ts`：补齐 `app.setName`、`app.setAboutPanelOptions` 与 `nativeImage.createFromPath` mock，对齐 `main.ts` 现有启动流程。
-   - `onboarding.test.ts`：在 jsdom 环境中注入 `ClipboardEvent` stub，消除 Lexical 粘贴处理器抛出的未捕获 `ReferenceError`，并校验 32 KiB 保持内联、超 32 KiB 转为文本附件。
+   - `onboarding.test.ts`：在 jsdom 环境中注入 `ClipboardEvent` stub，消除 Lexical 粘贴处理器抛出的未捕获 `ReferenceError`，并校验 32 KiB 保持内联不转附件、超 32 KiB 拦截转文本附件且不写入编辑器。
    - `tests/desktop-release.test.ts`：将两次调用 `sign-desktop.sh` 替身的用例超时由默认 5s 调整为 15s，消除全仓并行 `pnpm test` 时的偶发超时。
 
 ---
@@ -56,11 +56,11 @@
 | 检查项 | 执行命令 | 结果 | 说明 |
 | --- | --- | --- | --- |
 | TS 类型检查 | `fnm exec --using=26 pnpm typecheck` | **通过（0 错误）** | 全仓 8 个 workspace 包 + 根 `tsconfig.json` |
-| 代码规范（Biome） | `fnm exec --using=26 pnpm exec biome check --diagnostic-level=error .` | **通过（670 文件，0 错误）** | 零 lint/格式阻断 |
+| 代码规范（Biome） | `fnm exec --using=26 pnpm lint` | **通过（670 文件，0 错误）** | 与 `ts-and-codegen.yml` 完全一致（退出码 0，仅存既有非阻断告警） |
 | 全仓 Vitest（含桌面 CI 单测） | `fnm exec --using=26 pnpm test` | **通过（189/189 文件，1,222/1,222 用例）** | 仅 1 项需显式环境变量的 `agy-acp.e2e.test.ts` 跳过，且已单独实测通过 |
 | 协议 / 令牌 / 离线 Diff 零漂移 | `pnpm protocol:codegen && pnpm design-tokens:codegen && pnpm diff-web:build` | **通过（零漂移）** | `git status` 检查全部生成产物目录无任何变更 |
 | 桌面无证书打包 + 打包态冒烟 | `pnpm --filter @koto/desktop package:mac && pnpm --filter @koto/desktop smoke:package` | **通过** | 6 项 Electron Fuses、ASAR 加载、沙盒与窗口生命周期全部通过 |
-| 桌面本地签名构建 + 实机沙盒 | `fnm exec --using=26 pnpm build:koto` | **通过** | Developer ID 深度严格验签、`minos <= 13.5`、N-API 校验、`KotoMac --koto-test-sandbox` 通过 |
+| 桌面本地签名构建 + 实机沙盒 | `fnm exec --using=26 pnpm build:koto` | **通过** | Developer ID 深度严格验签、`minos <= 13.5`、N-API 校验、`KotoMac --koto-test-sandbox` 通过（注：`desktop.yml` 末步 `smoke.ts --hosted-app` 仅限 GitHub Hosted Runner 执行） |
 
 ### 2.2 浏览器模拟回归（Playwright，明确区分于真实执行）
 
@@ -93,8 +93,8 @@
 | 应用资源归档 `app.asar` | `21,352,369` 字节（~20.4 MiB）<br>SHA-256: `cf2bf2b948792fc0f01f3dbb94406ae27687dbbe39d4bd785b9fb96596eadee2` | 经 `tests/desktop-metrics.ts artifact` 核验 |
 | 签名镜像 `KotoMac-arm64.dmg`（双版本演练样本） | `356,365,991` 字节（~339.9 MiB）<br>SHA-256: `19f9d3b7a86efaea614a60617d847fd5d9ab126c8e1942f44618385884d1689e` | UDZO 压缩 HFS+ 镜像 |
 | 签名包冷启至沙盒自检退出耗时 | `732 ms` | `KotoMac --koto-test-sandbox` 全流程实测（尚待用户在 Finder ⌘O 亲验录屏核对冷启至可交互时间） |
-| **客户端整组 RSS（运行中日常签名包）** | **`237,712 KiB`（~232.1 MiB）** | `2026-12-19T06:23:05.352Z`，根 PID `69591`（主进程 `76,176` + GPU `49,392` + Network `19,840` + Renderer `92,304` KiB） |
-| **Machine 守护进程 RSS（单列）** | **`21,200 KiB`（~20.7 MiB）** | 同期独立采样，根 PID `38618`（`/Applications/KotoMac.app/.../koto-machine`），与客户端进程组无重叠 PID |
+| **客户端整组 RSS（运行中 Electron 签名包）** | **`237,712 KiB`（~232.1 MiB）** | `2026-12-19T06:23:05.352Z`，运行中 `apps/desktop/dist/KotoMac.app` 根 PID `69591`（主进程 `76,176` + GPU `49,392` + Network `19,840` + Renderer `92,304` KiB；待用户亲验时在新构建候选包上复采冷启及高负载多点 RSS） |
+| **Machine 守护进程 RSS（单列）** | **`21,200 KiB`（~20.7 MiB）** | 同期独立采样，根 PID `38618`（`/Applications/KotoMac.app/Contents/Resources/koto-machine`），与客户端进程组无重叠 PID |
 
 ### 2.5 零 Node 的 iOS 独立交付与旧版桌面对照证据保留
 

@@ -73,6 +73,7 @@ type Props = {
   inlineSkills?: ReadonlyMap<string, string> | undefined;
 };
 const noSkills: readonly string[] = [];
+const LEXICAL_IME_SENTINEL = "\u200b";
 function isExternalPathHref(href: string): boolean {
   return /^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+$/.test(href);
 }
@@ -287,15 +288,14 @@ function Editor({
   useLayoutEffect(
     () =>
       editor.registerUpdateListener(({ editorState }) => {
-        const { next, active } = editorState.read(() => ({
-          next: $getRoot().getTextContent(),
+        const { rawNext, active } = editorState.read(() => ({
+          rawNext: $getRoot().getTextContent(),
           active: $trigger(inline),
         }));
-        if (
-          (composing.current || editor.isComposing()) &&
-          next.replaceAll("\u200b", "") === current.current
-        )
-          return;
+        const next =
+          composing.current || editor.isComposing()
+            ? rawNext.replaceAll(LEXICAL_IME_SENTINEL, "")
+            : rawNext;
         if (current.current !== next) {
           current.current = next;
           props.current.onChange(next);

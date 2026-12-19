@@ -1081,6 +1081,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     const detectedHomeDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
 
     let resolvedCliPath: string | undefined;
+    let probeExecutablePath = this.cliPath;
     if (this.cliPath !== undefined) {
       resolvedCliPath = resolveExecutablePath(this.cliPath, env);
       if (resolvedCliPath === undefined) {
@@ -1093,7 +1094,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         };
       }
     } else if (this.queryFn === defaultClaudeQuery) {
-      resolvedCliPath = resolveExecutablePath("claude", env) ?? resolveBundledClaudeExecutable();
+      const bundledCliPath = resolveBundledClaudeExecutable();
+      resolvedCliPath = bundledCliPath ?? resolveExecutablePath("claude", env);
       if (resolvedCliPath === undefined) {
         return {
           status: "not_installed",
@@ -1102,6 +1104,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           models: [],
           capabilities,
         };
+      }
+      if (bundledCliPath === undefined) {
+        probeExecutablePath = resolvedCliPath;
       }
     }
 
@@ -1118,7 +1123,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         env,
         persistSession: false,
         abortController,
-        ...(this.cliPath !== undefined ? { pathToClaudeCodeExecutable: this.cliPath } : {}),
+        ...(probeExecutablePath !== undefined
+          ? { pathToClaudeCodeExecutable: probeExecutablePath }
+          : {}),
         ...(extraArgs !== undefined ? { extraArgs } : {}),
         stderr: (chunk: string) => {
           stderrTail += chunk;

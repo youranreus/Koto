@@ -382,7 +382,7 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
     ).rejects.toBeInstanceOf(HarnessUnresumableContextError);
   });
 
-  it("resolves the platform-native binary bundled by @anthropic-ai/claude-agent-sdk when present", () => {
+  it("resolves the platform-native binary bundled by @anthropic-ai/claude-agent-sdk when present and reports missing explicit cliPath", async () => {
     const bundled = resolveBundledClaudeExecutable();
     if (process.platform === "darwin" && process.arch === "arm64") {
       expect(bundled).toBeTruthy();
@@ -390,5 +390,10 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
     } else if (bundled !== undefined) {
       expect(bundled).toMatch(/claude(\.exe)?$/);
     }
+    const missing = new ClaudeHarnessAdapter({ cliPath: "/nonexistent/koto-missing-claude" });
+    disposers.push(() => missing.dispose());
+    const probe = await missing.probe();
+    expect(probe.status).toBe("not_installed");
+    expect(probe.models).toEqual([]);
   });
 });

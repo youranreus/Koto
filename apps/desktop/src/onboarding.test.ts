@@ -224,10 +224,13 @@ function paste(text: string) {
 }
 it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-scoped text attachments", () => {
   render({ ...connected, projectId: project.id });
-  paste("x".repeat(32 * 1024));
+  const inlineText = "x".repeat(32 * 1024);
+  paste(inlineText);
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
+  const beforeLargePaste = document.querySelector("[data-lexical-editor]")?.textContent ?? "";
   const text = "文".repeat(10923);
   expect(paste(text)).toBe(true);
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe(beforeLargePaste);
   expect(document.body.textContent).toContain("粘贴的文本-1.txt");
   render({ projectId: second.id });
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
