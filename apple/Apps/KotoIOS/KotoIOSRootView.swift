@@ -309,15 +309,27 @@ struct KotoIOSRootView: View {
     }
 
     private var bottomFloatingNavBar: some View {
-        HStack(spacing: 26) {
-            ForEach(KotoIOSTab.allCases) { tab in
-                let selected = model.selectedTab == tab
+        let width: CGFloat = 66
+        let gap: CGFloat = 26
+        let tabs = KotoIOSTab.allCases
+        let index = tabs.firstIndex(of: model.selectedTab) ?? 1
+        let position = reduceMotion ? CGFloat(index) : pageProgress
+        // Drive the lens from actual displacement so cancelled swipes settle on the original tab.
+        let moving = !reduceMotion && abs(position - position.rounded()) > 0.004
+
+        return HStack(spacing: gap) {
+            ForEach(tabs.enumerated(), id: \.element) { offset, tab in
+                let selected = Int(position.rounded()) == offset
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { model.selectedTab = tab }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.38)) {
+                        model.selectedTab = tab
+                    }
                 } label: {
-                    KotoIcon(tab.icon, size: 24)
-                        .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 66, height: 44)
+                    KotoIcon(tab.icon, size: 24, variant: selected ? .fill : .outline)
+                        .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.iconSecondary)
+                        .scaleEffect(moving && selected ? 1.12 : 1)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: moving && selected)
+                        .frame(width: width, height: 44)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -326,11 +338,13 @@ struct KotoIOSRootView: View {
             }
         }
         .background(alignment: .leading) {
-            let index = KotoIOSTab.allCases.firstIndex(of: model.selectedTab) ?? 1
-            Capsule()
-                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                .frame(width: 66, height: 44)
-                .offset(x: (reduceMotion ? CGFloat(index) : pageProgress) * (66 + 26))
+            Color.clear
+                .frame(width: width, height: 38)
+                .kotoTabSelectionGlass(moving: moving)
+                .scaleEffect(x: moving ? 1.33 : 1, y: moving ? 1.08 : 1)
+                .animation(reduceMotion ? nil : .spring(duration: moving ? 0.13 : 0.42, bounce: 0.18), value: moving)
+                .offset(x: position * (width + gap))
+                .allowsHitTesting(false)
         }
     }
 

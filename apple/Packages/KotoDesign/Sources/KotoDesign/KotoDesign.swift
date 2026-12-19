@@ -736,9 +736,9 @@ public extension View {
             .font(.body)
             .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
             .foregroundStyle(KotoDesignTokens.Colors.textOnPrimary)
-            .padding(.horizontal, 14)
-            .padding(.top, 11)
-            .padding(.bottom, 13)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
             .background {
                 ZStack {
                     shape.fill(accented ? KotoDesignTokens.Colors.bubbleUserAccent : KotoDesignTokens.Colors.bubbleUserMono)
@@ -772,9 +772,9 @@ public extension View {
             .font(.body)
             .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            .padding(.horizontal, 14)
-            .padding(.top, 11)
-            .padding(.bottom, 13)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
             .background {
                 ZStack {
                     shape.fill(KotoDesignTokens.Colors.bubbleAgent)

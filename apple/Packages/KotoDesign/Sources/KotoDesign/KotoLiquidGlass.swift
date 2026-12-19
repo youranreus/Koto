@@ -195,6 +195,24 @@ private struct KotoCapsuleControlGlassModifier: ViewModifier {
     }
 }
 
+private struct KotoTabSelectionGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let moving: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.kotoFloatingControlGlass(interactive: false)
+        } else {
+            content.background {
+                Capsule().fill(KotoDesignTokens.Colors.fillActive.opacity(moving ? 0.15 : 0.92))
+                Color.clear
+                    .glassEffect(.clear, in: Capsule())
+                    .opacity(moving ? 0.48 : 0.04)
+            }
+        }
+    }
+}
+
 private struct KotoOrbGlassModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -303,6 +321,11 @@ public extension View {
     /// or compact floating circular topbar actions).
     func kotoFloatingOrbGlass(tint: Color? = nil, interactive: Bool = true) -> some View {
         modifier(KotoOrbGlassModifier(tint: tint, interactive: interactive))
+    }
+
+    /// A quiet selection fill at rest, with a clear refractive lens during paging.
+    func kotoTabSelectionGlass(moving: Bool) -> some View {
+        modifier(KotoTabSelectionGlass(moving: moving))
     }
 
     /// Applies calibrated neutral elevated popover surface (`16pt` continuous squircle + Dark 12% luminous ring

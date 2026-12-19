@@ -48,13 +48,54 @@ public struct KotoADEParagraphStyle: StructuredText.ParagraphStyle {
     }
 }
 
+/// The desktop RichMarkdown hierarchy, scaled relative to the mobile body font.
+public struct KotoBubbleHeadingStyle: StructuredText.HeadingStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        let level = min(max(configuration.headingLevel, 1), 6)
+        let sizes: [CGFloat] = [22, 20, 18, 17, 15, 15]
+        configuration.label
+            .textual.fontScale(sizes[level - 1] / 17)
+            .fontWeight(.semibold)
+            .foregroundStyle(level >= 5 ? KotoDesignTokens.Colors.textSecondary : KotoDesignTokens.Colors.textPrimary)
+            .textual.blockSpacing(.init(top: level <= 2 ? 14 : 12, bottom: 10))
+    }
+}
+
+public struct KotoBubbleQuoteStyle: StructuredText.BlockQuoteStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            .padding(.leading, KotoDesignTokens.Spacing.md)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(KotoDesignTokens.Colors.borderPrimary)
+                    .frame(width: KotoDesignTokens.ADE.blockquoteBarWidth)
+            }
+            .padding(.vertical, 2)
+            .textual.blockSpacing(.init(top: 10, bottom: 10))
+    }
+}
+
+public struct KotoBubbleListItemStyle: StructuredText.ListItemStyle {
+    public func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            configuration.marker
+                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                .monospacedDigit()
+                .frame(minWidth: KotoDesignTokens.ADE.listIndent - 6, alignment: .trailing)
+            configuration.block
+        }
+        .padding(.vertical, KotoDesignTokens.ADE.listItemGap / 2)
+    }
+}
+
 /// Match the desktop RichMarkdown block gap while scaling with the iOS body font.
 public struct KotoBubbleParagraphStyle: StructuredText.ParagraphStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .textual.lineSpacing(.fontScaled(0.30))
+            .textual.lineSpacing(.fontScaled(0.26))
             .textual.blockSpacing(.init(top: 0, bottom: 10))
     }
 }
@@ -298,8 +339,8 @@ public struct KotoBubbleDocumentStyle: StructuredText.Style {
     public let inlineStyle: InlineStyle = InlineStyle()
         .code(
             .monospaced,
-            .fontScale(13.0 / 17.0),
-            .backgroundColor(KotoDesignTokens.Colors.inlineCodeBackground)
+            .fontScale(13.5 / 17.0),
+            .backgroundColor(KotoDesignTokens.Colors.inlineCodeBackground.opacity(0.85))
         )
         .strong(.fontWeight(.semibold))
         .strikethrough(
@@ -308,11 +349,11 @@ public struct KotoBubbleDocumentStyle: StructuredText.Style {
         )
         .link(.foregroundColor(KotoDesignTokens.Colors.accentText))
 
-    public let headingStyle = KotoADEHeadingStyle()
+    public let headingStyle = KotoBubbleHeadingStyle()
     public let paragraphStyle = KotoBubbleParagraphStyle()
-    public let blockQuoteStyle = KotoADEBlockQuoteStyle()
+    public let blockQuoteStyle = KotoBubbleQuoteStyle()
     public let codeBlockStyle = KotoCodeBlockStyle()
-    public let listItemStyle = KotoADEListItemStyle()
+    public let listItemStyle = KotoBubbleListItemStyle()
     public let unorderedListMarker: StructuredText.HierarchicalSymbolListMarker = .hierarchical(.disc, .circle, .square)
     public let orderedListMarker: StructuredText.DecimalListMarker = .decimal
     public let tableStyle = KotoADETableStyle()
