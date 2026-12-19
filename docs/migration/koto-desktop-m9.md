@@ -27,6 +27,13 @@
 - 运行 `pnpm install --frozen-lockfile`、`pnpm --filter @koto/desktop package:mac`，对产物执行 `codesign --verify --deep --strict`，通过。直接运行 `apps/desktop/dist/KotoMac.app/Contents/MacOS/KotoMac --koto-test-sandbox`，使用临时用户目录，IPC、凭证、Node、文件访问、网络及集成桌面检查均通过。使用的是临时签名。
 - Apple 使用下文的无 Node 环境。运行 `xcodebuild -resolvePackageDependencies -workspace apple/Koto.xcworkspace -scheme KotoIOS` 后提交新锁文件。干净检出按锁文件构建，模拟器与归档使用各自独立的 DerivedData。
 
+- `pnpm --filter @koto/desktop smoke:package` 首次在并行构建时超出 45 秒，按原配置重跑通过。菜单、取消退出、关闭重开、ASAR 加载和沙盒均通过。
+- `pnpm typecheck` 和 `pnpm lint` 通过，Biome 有 102 个警告和 2 条提示。`pnpm test --maxWorkers=2 --testTimeout=45000` 通过 1,224 项，跳过 1 项。审查后将旧目标回归检查限定到工程字段及锁文件包标识，再跑 `pnpm exec vitest run tests/v1-e2e-acceptance.integration.test.ts --testTimeout=60000`，2 项通过。
+- `swift test --jobs 3 --package-path apple/Packages/<包名>` 通过 KotoProtocol 24 项、KotoCore 182 项、KotoDesign 131 项、KotoDiffWeb 7 项。KotoIOS 的通用模拟器目标编译通过。`xcrun simctl list devices available` 触发 Xcode 自动更新 CoreSimulator 组件，更新后 `xcrun simctl list runtimes` 为空，未启动设备。
+- `bash deploy/scripts/archive-ios-testflight.sh --dry-run --output-dir "$out"` 成功，归档核验 `dev.koto.ios` 1.0.0、深链、后台推送和图标。归档中 KotoDiffWeb 的 Resources 与源码目录逐文件一致。构建和归档均未编译旧目标或 SwiftTerm，未上传 TestFlight。
+
+本机日志保存在 `~/Library/Application Support/KotoMigration/M9/20261219-7734a21/`。核对 `launch.log`、`smoke-retry.log`、`vitest.log`、四个包的同名日志、`ios.log` 和 `archive.log`。本轮仅验证本地工程，未触发远端工作流或公证。
+
 ## 移除前复验（`b564bf4` 至 `468bfe8`）
 
 用 `git archive b564bf4` 解出不含本地构建产物的源码，在真实路径下用 `pnpm install --frozen-lockfile` 安装。临时目录若为符号链接，先用 `cd -P` 进入，避免 TypeScript 把同一份 transport 识别为两份。以下区分本机自动化和发布实操。

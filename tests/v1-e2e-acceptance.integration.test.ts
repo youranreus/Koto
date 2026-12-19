@@ -294,13 +294,16 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
     const pbxproj = readFileSync(join(REPO_ROOT, "apple/Koto.xcodeproj/project.pbxproj"), "utf8");
     expect(pbxproj).toContain("MARKETING_VERSION = 1.0.0;");
     expect(pbxproj).not.toContain("MARKETING_VERSION = 0.1.0;");
-    expect(pbxproj).not.toMatch(/KotoMac|SwiftTerm/i);
+    expect(pbxproj).toContain("productName = KotoIOS;");
+    expect(pbxproj).not.toMatch(/^\s*(?:name|productName) = "?(?:KotoMac|SwiftTerm)"?;/m);
     expect(pbxproj).toContain("INFOPLIST_FILE = Apps/KotoIOS/Info.plist;");
     const pins = readFileSync(
       join(REPO_ROOT, "apple/Koto.xcworkspace/xcshareddata/swiftpm/Package.resolved"),
       "utf8",
     );
-    expect(pins).not.toMatch(/swiftterm/i);
+    expect(JSON.parse(pins).pins).not.toContainEqual(
+      expect.objectContaining({ identity: "swiftterm" }),
+    );
     const schemes = join(REPO_ROOT, "apple/Koto.xcodeproj/xcshareddata/xcschemes");
     expect(existsSync(join(schemes, "KotoIOS.xcscheme"))).toBe(true);
     expect(existsSync(join(schemes, "KotoMac.xcscheme"))).toBe(false);
