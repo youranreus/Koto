@@ -55,6 +55,11 @@ struct KotoIOSCodingSessionDetailView: View {
         ) {
             KotoIOSSessionSettingsSheet(model: model)
         }
+        .sheet(isPresented: $model.isProjectReferencePresented, onDismiss: model.referencePickerDidDismiss) {
+            if let session = model.activeCodingSession {
+                ProjectReferenceSheet(model: model, session: session)
+            }
+        }
         .sheet(isPresented: $model.isHandoffSheetPresented) {
             KotoIOSHandoffSheet(model: model)
         }
@@ -105,6 +110,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 if !model.isCodingDiffViewActive && diffFileCount > 0 {
                     Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1.5)
@@ -196,26 +202,10 @@ struct KotoIOSCodingSessionDetailView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
-                KotoScrollGeometrySnapshot(
-                    contentOffsetY: geometry.contentOffset.y,
-                    contentHeight: geometry.contentSize.height,
-                    visibleHeight: geometry.containerSize.height,
-                    topInset: geometry.contentInsets.top,
-                    bottomInset: geometry.contentInsets.bottom
-                )
-            } action: { previous, newSnapshot in
-                if scrollFollowState.isPinnedToBottom, !isUserScrollDragging,
-                   previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
-                    proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
-                }
-                scrollFollowState.handleGeometryChange(newSnapshot, isUserDragging: isUserScrollDragging)
-            }
-            .onScrollPhaseChange { _, newPhase in
-                isUserScrollDragging = (newPhase == .interacting || newPhase == .decelerating)
-            }
+            .followConversation(
+                state: $scrollFollowState, dragging: $isUserScrollDragging,
+                proxy: proxy, bottomID: "ios-coding-bottom"
+            )
             .onChange(of: model.activeCodingSessionId) { _, _ in
                 observedRunningTurnIds.removeAll()
                 freshlyCompletedTurnIds.removeAll()

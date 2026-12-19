@@ -138,7 +138,7 @@ struct KotoIOSRootView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityHint("切换对话")
+            .accessibilityHint("切换会话")
         } else {
             HStack {
                 Text(tab.headerTitle).font(.largeTitle.bold())
@@ -310,15 +310,10 @@ private struct AssistantRobot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 19, style: .continuous)
-            .fill(.linearGradient(colors: [Color(red: 1, green: 0.95, blue: 0.86),
-                                          Color(red: 0.78, green: 0.69, blue: 0.58)],
-                                  startPoint: .top, endPoint: .bottom))
-            .frame(width: 51, height: 48)
+        Image("AssistantRobot")
+            .resizable()
+            .frame(width: 54, height: 54)
             .overlay {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(Color(red: 0.15, green: 0.17, blue: 0.22))
-                    .frame(width: 41, height: 34)
                 HStack(spacing: 15) {
                     Capsule()
                     Capsule()
@@ -333,7 +328,6 @@ private struct AssistantRobot: View {
                     LinearKeyframe(1, duration: 0.12)
                 }
             }
-            .frame(width: 54, height: 54)
             .accessibilityHidden(true)
     }
 }

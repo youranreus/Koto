@@ -18,7 +18,7 @@ struct KotoIOSMindTabView: View {
             .sheet(isPresented: $model.isMindSessionSwitcherPresented) {
                 KotoIOSMindSessionSwitcherSheet(model: model)
             }
-            .sheet(isPresented: $model.isReferencePickerPresented) {
+            .sheet(isPresented: $model.isReferencePickerPresented, onDismiss: model.referencePickerDidDismiss) {
                 KotoIOSReferencePickerSheet(model: model)
             }
     }
@@ -54,26 +54,10 @@ struct KotoIOSMindTabView: View {
                     pendingProposals: pendingProposals
                 )
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
-                KotoScrollGeometrySnapshot(
-                    contentOffsetY: geometry.contentOffset.y,
-                    contentHeight: geometry.contentSize.height,
-                    visibleHeight: geometry.containerSize.height,
-                    topInset: geometry.contentInsets.top,
-                    bottomInset: geometry.contentInsets.bottom
-                )
-            } action: { previous, newSnapshot in
-                if scrollFollowState.isPinnedToBottom, !isUserScrollDragging,
-                   previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
-                    proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
-                }
-                scrollFollowState.handleGeometryChange(newSnapshot, isUserDragging: isUserScrollDragging)
-            }
-            .onScrollPhaseChange { _, newPhase in
-                isUserScrollDragging = (newPhase == .interacting || newPhase == .decelerating)
-            }
+            .followConversation(
+                state: $scrollFollowState, dragging: $isUserScrollDragging,
+                proxy: proxy, bottomID: "ios-mind-bottom"
+            )
             .onChange(of: model.activeMindSessionId) { _, _ in
                 scrollFollowState.resetForSessionSwitch()
                 proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
@@ -398,20 +382,8 @@ struct KotoIOSMindTabView: View {
                 }
 
                 Text(text)
-                    .font(.body)
-                    .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                    )
+                    .kotoUserBubble(accented: false)
 
                 switch deliveryState {
                 case .pending:
@@ -851,9 +823,7 @@ struct KotoIOSReferencePickerSheet: View {
 
 private extension View {
     func assistantBubble() -> some View {
-        padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(KotoDesignTokens.Colors.bubbleAgent, in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.bubble, style: .continuous))
+        kotoAssistantBubble()
             .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in (width - 38) * 0.86 }
     }
 }
@@ -865,10 +835,13 @@ struct KotoIOSComposerInput: View {
     let focus: FocusState<Bool>.Binding
     let placeholder: String
     let readOnly: Bool
-    @State private var choosingFileReference = false
     @State private var isFileImporterPresented = false
     @State private var isPhotosPickerPresented = false
     @State private var selectedPhotoItem: PhotosPickerItem?
+
+    private var draftKey: String? {
+        destination == .mind ? model.activeMindDraftKey : model.activeCodingSessionId
+    }
 
     private var draft: Binding<String> {
         switch destination {
@@ -891,7 +864,7 @@ struct KotoIOSComposerInput: View {
                 if destination == .mind {
                     model.isReferencePickerPresented = true
                 } else {
-                    choosingFileReference = true
+                    model.isProjectReferencePresented = true
                 }
             } label: {
                 KotoIconLabel("添加引用", icon: .atSign)
@@ -901,11 +874,6 @@ struct KotoIOSComposerInput: View {
         }
         .disabled(readOnly)
         .accessibilityLabel("添加附件或引用")
-        .sheet(isPresented: $choosingFileReference) {
-            if let session = model.activeCodingSession {
-                ProjectReferenceSheet(model: model, session: session)
-            }
-        }
         .fileImporter(
             isPresented: $isFileImporterPresented,
             allowedContentTypes: [.data, .image, .plainText, .pdf],
@@ -925,8 +893,9 @@ struct KotoIOSComposerInput: View {
         )
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
+            let key = draftKey
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self) {
+                if let data = try? await newItem.loadTransferable(type: Data.self), key == draftKey {
                     upload(data: data, filename: "photo.jpg", mimeType: "image/jpeg")
                 }
                 selectedPhotoItem = nil
@@ -949,7 +918,7 @@ struct KotoIOSComposerInput: View {
     }
 }
 
-private struct ProjectReferenceSheet: View {
+struct ProjectReferenceSheet: View {
     @Environment(\.dismiss) private var dismiss
     let model: KotoIOSModel
     let session: KotoCodingSession
@@ -993,5 +962,34 @@ private struct ProjectReferenceSheet: View {
                 results = files
             }
         }
+    }
+}
+
+extension View {
+    func followConversation(
+        state: Binding<KotoStreamScrollFollowState>, dragging: Binding<Bool>,
+        proxy: ScrollViewProxy, bottomID: String
+    ) -> some View {
+        self
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
+                KotoScrollGeometrySnapshot(
+                    contentOffsetY: geometry.contentOffset.y,
+                    contentHeight: geometry.contentSize.height,
+                    visibleHeight: geometry.containerSize.height,
+                    topInset: geometry.contentInsets.top,
+                    bottomInset: geometry.contentInsets.bottom
+                )
+            } action: { previous, newSnapshot in
+                if state.wrappedValue.isPinnedToBottom, !dragging.wrappedValue,
+                   previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
+                    proxy.scrollTo(bottomID, anchor: .bottom)
+                }
+                state.wrappedValue.handleGeometryChange(newSnapshot, isUserDragging: dragging.wrappedValue)
+            }
+            .onScrollPhaseChange { _, newPhase in
+                dragging.wrappedValue = (newPhase == .interacting || newPhase == .decelerating)
+            }
     }
 }

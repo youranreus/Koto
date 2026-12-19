@@ -37,6 +37,9 @@ final class KotoIOSModel {
     var isApprovalSheetPresented: Bool = false
     var isMindSessionSwitcherPresented: Bool = false
     var isReferencePickerPresented: Bool = false
+    var isProjectReferencePresented = false
+    private var approvalAfterReferenceDismiss = false
+
     var isQRScannerPresented: Bool = false
 
     var highlightedSessionId: String?
@@ -164,6 +167,12 @@ final class KotoIOSModel {
         configureApnsCoordinatorCallbacks()
     }
 
+    func referencePickerDidDismiss() {
+        guard approvalAfterReferenceDismiss else { return }
+        approvalAfterReferenceDismiss = false
+        isApprovalSheetPresented = true
+    }
+
     private func configureApnsCoordinatorCallbacks() {
         apnsCoordinator.onOpenApprovalSheetForWake = { [weak self] _ in
             guard let self else { return }
@@ -172,6 +181,12 @@ final class KotoIOSModel {
             self.isSessionSettingsSheetPresented = false
             self.isHandoffSheetPresented = false
             self.isQRScannerPresented = false
+            if self.isProjectReferencePresented || self.isReferencePickerPresented {
+                self.approvalAfterReferenceDismiss = true
+                self.isProjectReferencePresented = false
+                self.isReferencePickerPresented = false
+                return
+            }
             // Avoid closing/reopening if already presented (zero flicker / no duplicate sheet)
             if !self.isApprovalSheetPresented {
                 self.isApprovalSheetPresented = true
@@ -639,6 +654,10 @@ final class KotoIOSModel {
         mindRefreshTask?.cancel()
         mindRefreshTask = nil
         selectedMindSessionId = nil
+        selectedTab = .mind
+        approvalAfterReferenceDismiss = false
+        isProjectReferencePresented = false
+        isReferencePickerPresented = false
         mindStagedReferencesByKey.removeAll()
         mindPendingAttachmentsByKey.removeAll()
         mindMentionQuery = nil
@@ -713,7 +732,7 @@ final class KotoIOSModel {
             await self.store.hydratePendingRuntimeRequests()
             guard !Task.isCancelled else { return }
 
-            await self.hydrateVisibleSessionsOverview()
+            if self.selectedTab == .sessions { await self.hydrateVisibleSessionsOverview() }
         }
     }
 
