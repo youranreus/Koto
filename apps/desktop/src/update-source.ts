@@ -59,8 +59,13 @@ export async function downloadRelease(
   const version = release.tag_name.slice(1);
   if (!newer(version, "0.0.0")) throw Error();
   if (!newer(version, installed)) return null;
-  if (!confirm(version)) return;
   const name = `KotoMac-${process.arch}.dmg`;
+  if (
+    Array.isArray(release.assets) &&
+    !release.assets.some((asset: { name: string }) => asset.name === name)
+  )
+    return null;
+  if (!confirm(version)) return;
   const options = {
     redirect: "manual",
     credentials: "omit",

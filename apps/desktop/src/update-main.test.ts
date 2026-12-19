@@ -1,8 +1,10 @@
 import { expect, test, vi } from "vitest";
-import { manualUpdate, showUpdateReceipt } from "./update-main.ts";
+import { finishUpdate, manualUpdate, showUpdateReceipt } from "./update-main.ts";
 
 const fake = vi.hoisted(() => ({
   load: vi.fn(),
+  register: vi.fn(() => "enabled"),
+  discover: vi.fn(async () => ({ managedBy: "app", pid: 432, ownerId: "a", epochId: "e" })),
   showErrorBox: vi.fn(),
   inspect: vi.fn(),
   exchange: vi.fn(),
@@ -31,15 +33,17 @@ vi.mock("node:fs/promises", () => ({
 }));
 vi.mock("./service-settings.ts", () => ({
   serviceRecovery: "请点「启用服务」",
-  serviceHost: () => ({}),
+  serviceHost: () => ({
+    installation: () => "verified",
+    status: () => "enabled",
+    owned: (pid: number) => pid === 432,
+  }),
   prepareForUpdate: fake.prepare,
 }));
 vi.mock("./native.ts", () => ({
-  enableEmbedded: () => {
-    throw Error();
-  },
+  enableEmbedded: fake.register,
 }));
-vi.mock("./managed.ts", () => ({ checkStopped: vi.fn() }));
+vi.mock("./managed.ts", () => ({ checkStopped: vi.fn(), discover: fake.discover }));
 
 test("a matching version never proves a working restart or dismisses recovery without consent", () => {
   const old = process.execPath;
@@ -165,3 +169,65 @@ test.each([
     process.execPath = old;
   }
 });
+
+test("a restart ticket is bound to the original action, version and backup", async () => {
+  const { matchRestart, restartTicket } = await import("./update-restart.ts");
+  const backup = ".koto-update-AbC123";
+  const ticket = restartTicket("none", "1.0.1", backup);
+  const marker = { backup, version: "1.0.1", proof: ticket.proof, phase: "restarting" };
+  expect(matchRestart([ticket.argument], "1.0.1", marker)).toBe("none");
+  expect(
+    matchRestart([ticket.argument.replace("none", "restore")], "1.0.1", marker),
+  ).toBeUndefined();
+  expect(matchRestart([ticket.argument], "1.0.2", marker)).toBeUndefined();
+  expect(
+    matchRestart([ticket.argument], "1.0.1", { ...marker, backup: `${backup}b` }),
+  ).toBeUndefined();
+  expect(matchRestart([], "1.0.1", marker)).toBeUndefined();
+});
+
+test.each(["restore", "reconnect", "none", "failed"] as const)(
+  "verified relaunch handles %s exactly once",
+  async (scenario) => {
+    const { restartTicket } = await import("./update-restart.ts");
+    const backup = ".koto-update-AbC123";
+    const ticket = restartTicket(scenario === "failed" ? "restore" : scenario, "1.0.1", backup);
+    const old = process.execPath;
+    vi.clearAllMocks();
+    process.argv.push(ticket.argument);
+    try {
+      process.execPath = "/Applications/KotoMac.app/Contents/MacOS/KotoMac";
+      fake.load.mockReturnValue({
+        backup,
+        version: "1.0.1",
+        phase: "restarting",
+        proof: ticket.proof,
+      });
+      const connect = vi.fn(async () => scenario !== "failed");
+      const notice = await finishUpdate(
+        "/fake",
+        {} as Electron.BrowserWindow,
+        () => true,
+        () => true,
+        connect,
+      );
+      expect(fake.register).toHaveBeenCalledTimes(
+        scenario === "restore" || scenario === "failed" ? 1 : 0,
+      );
+      expect(connect).toHaveBeenCalledTimes(scenario === "none" ? 0 : 1);
+      expect(fake.save.mock.calls[0]?.[0]).not.toHaveProperty("proof");
+      if (scenario === "failed") {
+        expect(notice).toBeUndefined();
+        expect(fake.showMessageBoxSync).toHaveBeenCalledOnce();
+        expect(fake.save).not.toHaveBeenCalledWith(null);
+      } else {
+        expect(notice).toContain("1.0.1");
+        expect(fake.showMessageBoxSync).not.toHaveBeenCalled();
+        expect(fake.save).toHaveBeenLastCalledWith(null);
+      }
+    } finally {
+      process.execPath = old;
+      process.argv.pop();
+    }
+  },
+);

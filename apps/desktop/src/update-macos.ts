@@ -279,12 +279,12 @@ const phases = [
   "restarting",
 ] as const;
 export type UpdatePhase = (typeof phases)[number];
-type Marker = { backup: string; version: string; phase?: UpdatePhase };
-// This is a display-only recovery hint. Never load, move or execute a path from it.
+type Marker = { backup: string; version: string; phase?: UpdatePhase; proof?: string };
+// Never load, move or execute a path from a receipt. A proof needs a matching relaunch.
 export function updateReceipt(directory: string) {
   return new PrivateJsonFile<Marker | null>(directory, "update.json", (value) => {
     if (value === null) return null;
-    const { backup, version, phase } = value as Marker;
+    const { backup, version, phase, proof } = value as Marker;
     if (phase !== undefined && !phases.includes(phase)) throw Error();
     if (
       typeof backup !== "string" ||
@@ -293,6 +293,11 @@ export function updateReceipt(directory: string) {
       !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version)
     )
       throw Error();
+    if (proof !== undefined) {
+      if (phase !== "restarting" || typeof proof !== "string" || !/^[a-f0-9]{64}$/.test(proof))
+        throw Error();
+      return { backup, version, phase, proof };
+    }
     return phase ? { backup, version, phase } : { backup, version };
   });
 }

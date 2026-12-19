@@ -1,6 +1,6 @@
 # Electron 正式签名准备与隔离复验（#116）
 
-**仍禁止发布。** 本流程只补签名准备。未取得正式签名、公证、安装、两版切换及服务连续性证据。[P6 放行条件](../migration/p6-release.md)继续适用。任一步失败立即停下，保留日志，隔离失败产物。不得降级为离线模式或关闭系统验证。
+正式发布入口见[桌面发布说明](desktop.md)。以下保留签名排障和旧样本复验方法。签名准备完成不能代替首次发布验收。
 
 ## 离线回归与旧样本负例
 
@@ -34,7 +34,7 @@ test "$status" -eq 0
 
 ## 正式候选
 
-在独立、可丢弃且可信的 Mac 检出中准备发布提交，确认 `apps/desktop/package.json` 已写入目标版本。记录提交、工具版本、硬件架构和系统版本。使用原团队的完整 Developer ID Application 身份名设置 `DEVELOPER_ID_APPLICATION`，禁止记录私钥及公证凭据。以下步骤需要联网和相应授权。设置 `version` 为目标三段版本号，`machine` 为核准的 Machine 版本，均不得为 0.0.0。使用原生架构的 Node 26 和 Xcode 工具链。
+手动排查时，在可信的 Mac 检出中准备候选包，确认 `apps/desktop/package.json` 已写入目标版本。记录提交、工具版本、硬件架构和系统版本。使用原团队的完整 Developer ID Application 身份名设置 `DEVELOPER_ID_APPLICATION`，禁止记录私钥及公证凭据。以下步骤需要联网和相应授权。设置 `version` 为目标三段版本号，`machine` 为核准的 Machine 版本，均不得为 0.0.0。使用原生架构的 Node 26 和 Xcode 工具链。
 
 ```bash
 set -euo pipefail
@@ -53,9 +53,4 @@ bash deploy/scripts/sign-desktop.sh --release "$version" "$machine" "$previous" 
 
 ## 公证和安装前置
 
-1. 签名成功后用 `ditto -c -k --keepParent "$app" "$zip"` 归档到新的 ZIP。另行授权后使用发布机现有公证流程提交 ZIP，只接受 Accepted。对原应用执行 `xcrun stapler staple "$app"` 和 `xcrun stapler validate "$app"`，再运行 `node deploy/scripts/desktop-release.ts notarized "$app" "$version" "$machine" "$digest"`。这里的 `digest` 为刚核准的候选载荷摘要。该入口强制公证及 Gatekeeper 检查。
-2. 将 `image` 设为新镜像的绝对路径，后续所有步骤沿用同一路径。只把该应用放进空目录，用 `hdiutil create -srcfolder "$folder" -fs HFS+ -format UDZO "$image"` 制作镜像。文件名按 Node 架构使用 `KotoMac-arm64.dmg` 或 `KotoMac-x64.dmg`。执行 `codesign --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$image"`。单独公证镜像，Accepted 后对镜像执行相同的 staple 和 validate，再执行 `hdiutil verify "$image"` 及下列生产检查。记录最终镜像 SHA-256。
-   ```bash
-   node --input-type=module -e 'import {resolve} from "node:path"; import {verifyImage} from "./apps/desktop/src/update-macos.ts"; await verifyImage(resolve(process.argv[1]))' "$image"
-   ```
-3. 在隔离机只读挂载，复验镜像内应用的 notarized 入口、版本、应用签名摘要和载荷摘要与候选一致，卸载。两版分别通过且满足前序验收后，才可按 [P6 实机步骤](../migration/p6-release.md)由用户手动安装、验证授权与服务归属、兼容更新 PID、失败恢复和数据完整性。禁止静默或 Hub 触发，禁止回切 Swift。
+应用与镜像分别签名。只提交最终 DMG 公证，接受后装订并验证镜像。只读挂载后对内含应用执行 notarized 审计及隔离启动验证。首次公开前按[桌面发布说明](desktop.md)完成实机验收。

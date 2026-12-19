@@ -1,15 +1,17 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { app, type BrowserWindow, dialog } from "electron";
 import { sandboxFlag } from "./access.ts";
-import { checkStopped } from "./managed.ts";
+import { checkStopped, discover } from "./managed.ts";
 import { enableEmbedded } from "./native.ts";
 import {
   prepareForUpdate,
   type ServiceReport,
   serviceHost,
   serviceRecovery,
+  unregisteredForUpdate,
 } from "./service-settings.ts";
 import { installUpdate } from "./update.ts";
 import {
@@ -20,6 +22,7 @@ import {
   updateReceipt,
   verifyImage,
 } from "./update-macos.ts";
+import { matchRestart, restartTicket } from "./update-restart.ts";
 import { downloadRelease } from "./update-source.ts";
 
 const installed = "/Applications/KotoMac.app";
@@ -152,7 +155,7 @@ export async function manualUpdate(
         const confirmed = prompt(
           `安装 Koto ${version} 并重新启动？`,
           (changes
-            ? "如已启用应用托管，会先安全停止本机后台服务。重启后请在设置中重新启用。"
+            ? "如已启用应用托管，会先安全停止本机后台服务。更新成功后会自动恢复。"
             : "本机后台服务会继续运行。") +
             `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`,
           "安装并重启",
@@ -170,7 +173,7 @@ export async function manualUpdate(
       },
       swap() {
         if (changed) {
-          if (host.status() !== "notRegistered" || !host.free()) throw Error();
+          if (!unregisteredForUpdate(host) || !host.free()) throw Error();
           checkStopped(host.home);
         }
         const previous = swapped ? staged : installed;
@@ -194,8 +197,16 @@ export async function manualUpdate(
         if (!stdout.includes("Koto sandbox passed")) throw Error();
       },
       scheduleRestart() {
-        checkpoint("restarting");
-        app.relaunch({ execPath: executable, args: [] });
+        const backup = basename(dirname(staged));
+        const action = restore
+          ? "restore"
+          : !changed && embedded && host.status() === "enabled"
+            ? "reconnect"
+            : "none";
+        const ticket = restartTicket(action, targetVersion, backup);
+        receipt.save({ backup, version: targetVersion, phase: "restarting", proof: ticket.proof });
+        phase = "restarting";
+        app.relaunch({ execPath: executable, args: [ticket.argument] });
       },
     });
     // Until the real workspace opens, keep a changed service stopped so a
@@ -238,7 +249,75 @@ function recoveryAdvice(phase: UpdatePhase | undefined, directory: string | unde
   return `${verify}\n${recoverySteps(directory)}`;
 }
 
-export function showUpdateReceipt(directory: string) {
+export function pendingServiceRestart(directory: string) {
+  if (!app.isPackaged || process.execPath !== executable) return false;
+  try {
+    const marker = updateReceipt(directory).load();
+    const action = marker && matchRestart(process.argv, app.getVersion(), marker);
+    return action === "restore" || action === "reconnect";
+  } catch {
+    return false;
+  }
+}
+
+export async function finishUpdate(
+  directory: string,
+  parent: BrowserWindow,
+  current: () => boolean,
+  canRestore: () => boolean,
+  connect: () => Promise<boolean>,
+) {
+  if (!app.isPackaged || process.execPath !== executable) return;
+  const file = updateReceipt(directory);
+  try {
+    const marker = file.load();
+    if (!marker) return;
+    const action = matchRestart(process.argv, app.getVersion(), marker);
+    if (!action) return showUpdateReceipt(directory);
+    // Consume before registration. A crash leaves only manual recovery available.
+    file.save({ backup: marker.backup, version: marker.version, phase: "restarting" });
+    if (!current()) throw Error();
+    if (action !== "none") {
+      const host = serviceHost(parent, current);
+      if (!canRestore() || (await host.installation()) !== "verified" || !current()) throw Error();
+      if (action === "restore") {
+        const status = enableEmbedded(true, () => {
+          checkStopped(host.home);
+          return current() && canRestore();
+        });
+        if (status !== "enabled") throw Error();
+      }
+      let target = await discover(host.home);
+      for (let i = 0; !target && i < 30 && current() && canRestore(); i++) {
+        await delay(200);
+        target = await discover(host.home);
+      }
+      if (target?.managedBy !== "app" || !host.owned(target.pid) || !current() || !canRestore())
+        throw Error();
+      if (
+        !(await connect()) ||
+        !current() ||
+        !canRestore() ||
+        host.status() !== "enabled" ||
+        !host.owned(target.pid)
+      )
+        throw Error();
+      const live = await discover(host.home);
+      if (
+        live?.ownerId !== target.ownerId ||
+        live?.epochId !== target.epochId ||
+        live?.pid !== target.pid
+      )
+        throw Error();
+    }
+    file.save(null);
+    return `已更新到 Koto ${marker.version}`;
+  } catch {
+    if (current()) showUpdateReceipt(directory, true);
+  }
+}
+
+export function showUpdateReceipt(directory: string, failed = false) {
   if (!app.isPackaged || process.execPath !== executable) return;
   try {
     const file = updateReceipt(directory);
@@ -259,7 +338,9 @@ export function showUpdateReceipt(directory: string) {
     if (marker.phase === "rolledBack" || marker.phase === "retained")
       message = "请确认原版本运行正常";
     if (marker.phase === "restarting") message = "请确认更新后的工作台和会话是否正常";
-    const detail = recoveryAdvice(marker.phase, marker.backup);
+    if (failed) message = "更新后未能确认本机后台服务已恢复";
+    const detail =
+      (failed ? `${serviceRecovery}\n` : "") + recoveryAdvice(marker.phase, marker.backup);
     if (
       dialog.showMessageBoxSync({
         message,

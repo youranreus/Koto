@@ -5,6 +5,8 @@ One mind across all your machines.
 
 ## 本地验证
 
+日常编辑和提交不自动跑测试。推送前由 Agent 执行 `pnpm check`，直接使用 Git 时需自行运行。正式发布用 `pnpm release 1.0.0`，会重新执行 `pnpm verify` 并准备 GitHub 草稿。仅在本机体验用 `pnpm build:dmg`。参见[桌面发布说明](docs/release/desktop.md)。
+
 使用 Node 26 和 pnpm 12.29.0，在仓库根目录执行 `pnpm install --frozen-lockfile`。首次运行浏览器测试前执行 `pnpm --filter @koto/desktop exec playwright install chromium`。
 
 | 命令 | 适用场景 |

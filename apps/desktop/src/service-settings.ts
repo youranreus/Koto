@@ -212,6 +212,11 @@ const failed = {
 type StopPhase = "stopRequested" | "stopCommitted" | "exited" | "unregistering" | "unregistered";
 export const serviceRecovery =
   "如原先使用应用托管且服务未运行，请先检查系统登录项和后台进程，确认服务已退出后，在设置中点「启用服务」重新启用。若仍有注册，请先点「关闭服务」。";
+export function unregisteredForUpdate(host: Pick<Host, "status" | "hasPlist">) {
+  const status = host.status();
+  return status === "notRegistered" || (status === "notFound" && host.hasPlist?.() === true);
+}
+
 export async function prepareForUpdate(
   host: Host,
   changed: boolean,
@@ -221,8 +226,7 @@ export async function prepareForUpdate(
 ): Promise<ServiceReport> {
   const ready = { ok: true, message: "" };
   if (!changed) return ready;
-  const status = host.status();
-  if (status === "notRegistered") {
+  if (unregisteredForUpdate(host)) {
     try {
       checkStopped(host.home, undefined, host.exited);
       return host.free() ? ready : failed;
@@ -230,7 +234,7 @@ export async function prepareForUpdate(
       return failed;
     }
   }
-  if (status !== "enabled" || !embedded) return deferred;
+  if (host.status() !== "enabled" || !embedded) return deferred;
   let stopping = false;
   const result = await stop(host, "update", signal, (phase) => {
     checkpoint?.(phase);
@@ -272,6 +276,8 @@ async function stop(
         if (!state || state.draining) return deferred;
         if (!current() || (action !== "update" && !host.confirm(action)) || !current())
           return cancelled;
+        if (action === "update" && machineDrainBusy(state))
+          return { ok: false, message: "仍有任务、审批或终端在使用，请稍后更新。" };
         const choice = machineDrainBusy(state) ? host.busy() : "defer";
         if (choice === "force" && !host.confirm("force")) return cancelled;
         if (choice === "defer" && machineDrainBusy(state))

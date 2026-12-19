@@ -1276,3 +1276,24 @@ test.for(["embedded", "cli"] as const)(
     expect(open().current.servicePaused).not.toBe(true);
   },
 );
+
+test("update reconnect retries once and leaves an unavailable service idle", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "embedded", localId: "mac" });
+  const io = services();
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  const result = app.reconnectAfterUpdate();
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(await result).toBe(false);
+  expect(io.connect).toHaveBeenCalledTimes(2);
+  io.connect.mockResolvedValueOnce(machine("mac"));
+  expect(await app.reconnectAfterUpdate()).toBe(true);
+});

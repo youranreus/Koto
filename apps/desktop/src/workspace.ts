@@ -174,9 +174,40 @@ export class DesktopWorkspace {
     }
     this.dual.subscribe(() => this.changed());
   }
-  start() {
+  start(awaitUpdate = false) {
+    if (awaitUpdate && this.mode === "embedded") this.localWanted = false;
     if (this.localWanted) void this.direct("connect");
     if (!this.dual.waitingForLocal) void this.link();
+  }
+  canRestoreService() {
+    return (
+      !this.closed &&
+      this.mode === "embedded" &&
+      !this.profile.current.servicePaused &&
+      !this.stopping
+    );
+  }
+  private restoring = false;
+  async reconnectAfterUpdate() {
+    this.restoring = true;
+    clearTimeout(this.localTimer);
+    this.localTimer = undefined;
+    try {
+      const id = this.profile.current.localId;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!this.canRestoreService()) return false;
+        if (!this.local.connected) await this.direct("connect");
+        if (this.local.connected)
+          return !this.takeover && (!id || this.dual.snapshot().localId === id);
+        if (!attempt) await new Promise((resolve) => setTimeout(resolve, 2500));
+      }
+      this.localWanted = false;
+      clearTimeout(this.localTimer);
+      this.localTimer = undefined;
+      return false;
+    } finally {
+      this.restoring = false;
+    }
   }
   private stopTerminal?: () => void;
   private readonly terminalScopes = new TerminalScreens();
@@ -330,6 +361,7 @@ export class DesktopWorkspace {
     if (this.closed) return;
     if (
       !this.stopping &&
+      !this.restoring &&
       this.localWanted &&
       !this.local.connected &&
       !this.localTimer &&

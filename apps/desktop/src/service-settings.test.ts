@@ -330,31 +330,21 @@ test("declining reset preserves the database and owner lock before a drain begin
   expect(lstatSync(lock).ino).toBe(ino);
 });
 
-test("an unchanged background service stays running, a changed one honours timeout and separates force confirmation", async () => {
-  const { prepareForUpdate } = await import("./service-settings.ts");
-  const { host, state, drain, db } = running();
-  state.activeTerminals = 1;
-  expect((await prepareForUpdate(host, false, true)).ok).toBe(true);
-  expect((await prepareForUpdate(host, true, false)).ok).toBe(false);
-  expect(host.connect).not.toHaveBeenCalled();
-  host.busy.mockReturnValue("wait");
-  vi.useFakeTimers();
-  try {
-    const pending = prepareForUpdate(host, true, true);
-    await vi.waitFor(() => expect(state.draining).toBe(true));
-    await vi.advanceTimersByTimeAsync(60000);
-    expect((await pending).ok).toBe(false);
-    expect(state.draining).toBe(false);
+test.each(["activeTerminals", "activeTurns", "pendingApprovals", "inFlight"] as const)(
+  "updates defer without force or waiting when %s is busy",
+  async (field) => {
+    const { prepareForUpdate } = await import("./service-settings.ts");
+    const { host, state, drain } = running();
+    state[field] = 1;
+    host.busy.mockReturnValue("force");
+    expect((await prepareForUpdate(host, false, true)).ok).toBe(true);
+    expect(host.connect).not.toHaveBeenCalled();
+    expect((await prepareForUpdate(host, true, true)).ok).toBe(false);
+    expect(host.busy).not.toHaveBeenCalled();
     expect(host.unregister).not.toHaveBeenCalled();
-  } finally {
-    vi.useRealTimers();
-  }
-  host.busy.mockReturnValue("force");
-  expect((await prepareForUpdate(host, true, true)).ok).toBe(true);
-  expect(host.confirm.mock.calls.at(-1)).toEqual(["force"]);
-  expect(drain.mock.calls.at(-1)?.[0]).toMatchObject({ action: "commit", confirmInterrupt: true });
-  expect(readFileSync(db, "utf8")).toBe("secret");
-});
+    expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
+  },
+);
 
 test("a changed release waits across retries for the old PID after discovery disappears", async () => {
   const { prepareForUpdate } = await import("./service-settings.ts");

@@ -10,6 +10,8 @@
       "apps/**",
       "packages/**",
       "tests/**",
+      "deploy/scripts/check.ts",
+      "deploy/scripts/release.ts",
       "package.json",
       "tsconfig*.json",
       "biome.json",

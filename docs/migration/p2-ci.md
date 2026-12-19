@@ -32,9 +32,9 @@ pnpm --filter @koto/desktop smoke:package
 
 2026-12-15 本机干净检出通过冻结安装、打包、ASAR 烟测、严格深度验签、全仓测试和生成物零漂移检查。结果保存在 `~/Library/Application Support/KotoMigration/P1/20261215-363f07c/`。本机验证了非托管环境会拒绝直接启动包内程序，未启动同身份应用。
 
-同日 [GitHub Desktop 运行 49533456965](https://github.com/youranreus/Koto/actions/runs/49533456965) 在托管 Mac 上全部通过。除类型、IPC、回放、打包及 ASAR 检查外，[Desktop 工作流](../../.github/workflows/desktop.yml) 验证了 ad hoc 签名、严格深度验签和 Fuse 设置，直接启动 `Contents/MacOS/KotoMac --koto-test-sandbox`，进程在 35 秒内以 0 退出且输出 `Koto sandbox passed`。该结果仅对应 `363f07c`，后续提交与 Developer ID 安装、授权仍须分别验证。
+同日 [GitHub Desktop 运行 49533456965](https://github.com/youranreus/Koto/actions/runs/49533456965) 在托管 Mac 上全部通过。除类型、IPC、回放、打包及 ASAR 检查外，[Desktop 工作流](https://github.com/youranreus/Koto/blob/4396a8f/.github/workflows/desktop.yml) 验证了 ad hoc 签名、严格深度验签和 Fuse 设置，直接启动 `Contents/MacOS/KotoMac --koto-test-sandbox`，进程在 35 秒内以 0 退出且输出 `Koto sandbox passed`。该结果仅对应 `363f07c`，后续提交与 Developer ID 安装、授权仍须分别验证。
 
-工作流配置为集成分支和 master 推送及 PR 触发桌面和 [TS 与生成物](../../.github/workflows/ts-and-codegen.yml) 检查。[Apple](../../.github/workflows/apple.yml) 在上述分支和 PR 保留原路径过滤，新增桌面包、签名脚本和桌面工作流触发条件。此次推送的 Apple 和 TS 与生成物工作流处于手动禁用状态，远端仅有 Desktop 结果。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
+工作流配置为集成分支和 master 推送及 PR 触发桌面和 [TS 与生成物](https://github.com/youranreus/Koto/blob/4396a8f/.github/workflows/ts-and-codegen.yml) 检查。[Apple](https://github.com/youranreus/Koto/blob/4396a8f/.github/workflows/apple.yml) 在上述分支和 PR 保留原路径过滤，新增桌面包、签名脚本和桌面工作流触发条件。此次推送的 Apple 和 TS 与生成物工作流处于手动禁用状态，远端仅有 Desktop 结果。组件回放只证明状态刷新路径，后续还需跨端同步、Storybook 与 Playwright 验收。
 
 ## 远端检查已停用
 

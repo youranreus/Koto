@@ -56,3 +56,18 @@ test("an interrupted download leaves no usable candidate", async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("releases for a different architecture never prompt for installation", async () => {
+  const request = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          tag_name: "v1.2.0",
+          assets: [{ name: process.arch === "arm64" ? "KotoMac-x64.dmg" : "KotoMac-arm64.dmg" }],
+        }),
+      ),
+  );
+  const confirm = vi.fn(() => true);
+  expect(await downloadRelease("/unused", "1.1.0", confirm, request)).toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
+});

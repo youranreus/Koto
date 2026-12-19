@@ -7,6 +7,10 @@
   },
   "packageManager": "pnpm@12.29.0",
   "scripts": {
+    "check": "node deploy/scripts/check.ts",
+    "verify": "node deploy/scripts/check.ts --full",
+    "build:dmg": "bash deploy/scripts/desktop-dmg.sh",
+    "release": "node deploy/scripts/release.ts",
     "build:koto": "bash deploy/scripts/build-koto.sh",
     "dev:koto": "pnpm --filter @koto/desktop dev:koto",
     "dev:desktop": "pnpm --filter @koto/desktop dev",

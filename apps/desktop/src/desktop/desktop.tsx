@@ -404,7 +404,10 @@ export default function Desktop({
   );
 
   useEffect(() => {
-    const off = bridge.listen(receive);
+    const off = bridge.listen((next) => {
+      receive(next);
+      if (next.notice) pushToast({ message: next.notice });
+    });
     void bridge.local({ kind: "read" }).then(receive, () => setError("无法读取会话，请重试。"));
     void control?.getInfo().then(
       (info) => {
@@ -414,7 +417,7 @@ export default function Desktop({
       () => setMode("连接异常"),
     );
     return off;
-  }, [bridge, control, receive]);
+  }, [bridge, control, pushToast, receive]);
 
   const needsExample = Boolean(control && view?.connected && !view.projects.length);
   useEffect(() => {

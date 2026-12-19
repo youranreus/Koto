@@ -52,8 +52,8 @@
 
 ## 完成判据
 
-提交任何 UI 或设计令牌改动前，确保以下检查全部通过：
+UI 和设计令牌按 [本地校验约定](../../AGENTS.md) 在推送或发布时检查。日常编辑和提交不触发整套测试。
 
 1. 视图与样式文件全部引用 `KotoDesignTokens` 或生成后的 `--koto-*` 变量，不含裸 hex 色值。
 2. 修改 `tokens.json` 后已运行 `pnpm design-tokens:codegen`（影响 Web 岛时同步运行 `pnpm diff-web:build`）。
-3. `pnpm typecheck`、`pnpm lint`、`pnpm test`（含令牌零漂移与纯中性校验）及 `swift test --package-path apple/Packages/KotoDesign` 全部通过。
+3. 推送前使用 `pnpm check`，正式发布使用 `pnpm verify`。涉及 Apple 设计包时按需单独执行 `swift test --package-path apple/Packages/KotoDesign`。

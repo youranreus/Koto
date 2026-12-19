@@ -56,7 +56,7 @@ import {
   terminalData,
 } from "./terminal-access.ts";
 import { TerminalOutput } from "./terminal-output.ts";
-import { manualUpdate, showUpdateReceipt } from "./update-main.ts";
+import { finishUpdate, manualUpdate, pendingServiceRestart } from "./update-main.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -119,6 +119,7 @@ function publish(view: View) {
 
 let updating: AbortController | undefined;
 let restarting = false;
+let checkedRestart = false;
 let panels = 0;
 function panelState() {
   const open = panels > 0;
@@ -236,7 +237,6 @@ function present() {
   });
   window.once("ready-to-show", () => {
     window.show();
-    if (!sandboxCheck && !updating && !restarting) showUpdateReceipt(directory);
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
@@ -341,7 +341,7 @@ function localWorkspace() {
     },
     publish,
   );
-  if (!sandboxCheck) workspace.start();
+  if (!sandboxCheck) workspace.start(pendingServiceRestart(directory));
   app.once("will-quit", () => workspace.close());
   return workspace;
 }
@@ -485,7 +485,33 @@ function start() {
     const intent = localIntent(main?.webContents, event, args);
     if (sandboxCheck && intent.kind !== "read") throw new StatusDenied("拒绝访问");
     try {
-      const result = await activeWorkspace().run(intent);
+      const active = activeWorkspace();
+      const result = await active.run(intent);
+      if (
+        !sandboxCheck &&
+        !checkedRestart &&
+        !updating &&
+        !restarting &&
+        intent.kind === "read" &&
+        main
+      ) {
+        checkedRestart = true;
+        const owner = main;
+        const current = () =>
+          main === owner &&
+          !owner.isDestroyed() &&
+          !owner.webContents.isCrashed() &&
+          trusted(owner.webContents, event);
+        void finishUpdate(
+          directory,
+          owner,
+          current,
+          () => active.canRestoreService(),
+          () => active.reconnectAfterUpdate(),
+        ).then((notice) => {
+          if (notice && current()) publish({ ...active.currentView(), notice });
+        });
+      }
       menu.service(result.machines?.some((m) => m.local && m.connected) ?? false);
       return result;
     } catch {

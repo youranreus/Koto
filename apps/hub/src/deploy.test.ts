@@ -341,7 +341,7 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(nginx).toContain("127.0.0.1:8787");
   });
 
-  it("delivers .env.example, executable verify-container.sh, and hub-container.yml CI workflow", () => {
+  it("delivers .env.example and executable verify-container.sh", () => {
     const envExample = readRepoFile("deploy/hub/.env.example");
     expect(envExample).toContain("KOTO_DOMAIN=");
     expect(envExample).toContain("KOTO_TRUSTED_PROXIES=");
@@ -391,9 +391,5 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
         /\bdocker\s+exec\s+(?:-[a-zA-Z]*i\b|--interactive\b)/,
       );
     }
-
-    const workflow = readRepoFile(".github/workflows/hub-container.yml");
-    expect(workflow).toContain("deploy/hub/Dockerfile");
-    expect(workflow).toContain("deploy/scripts/verify-container.sh");
   });
 });
