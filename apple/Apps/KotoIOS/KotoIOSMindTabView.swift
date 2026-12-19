@@ -52,7 +52,7 @@ struct KotoIOSMindTabView: View {
                     pendingProposals: pendingProposals
                 )
             }
-            .scrollEdgeEffectHidden(for: .vertical)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
             .followConversation(
                 state: $scroll.follow, dragging: $isUserScrollDragging,
                 proxy: proxy, bottomID: "ios-mind-bottom"
@@ -135,11 +135,11 @@ struct KotoIOSMindTabView: View {
             }
 
             Color.clear
-                .frame(height: 12)
+                .frame(height: 1)
                 .id("ios-mind-bottom")
         }
-        .padding(.top, 36)
-        .padding(.bottom, 16)
+        .padding(.top, 18)
+        .padding(.bottom, 4)
         .padding(.horizontal, 19)
     }
 
@@ -154,7 +154,7 @@ struct KotoIOSMindTabView: View {
         .buttonStyle(.plain)
         .kotoFloatingOrbGlass(interactive: true)
         .padding(.trailing, 16)
-        .padding(.bottom, 36)
+        .padding(.bottom, 12)
         .transition(.scale(scale: 0.85).combined(with: .opacity))
     }
 

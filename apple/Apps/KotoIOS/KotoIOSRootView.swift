@@ -70,6 +70,7 @@ struct KotoIOSRootView: View {
             }
             .scrollTargetLayout()
         }
+        .scrollEdgeEffectHidden(for: .vertical)
         .scrollIndicators(.hidden, axes: .horizontal)
         .scrollTargetBehavior(.paging)
         .defaultScrollAnchor(.center, for: .initialOffset)
@@ -110,28 +111,27 @@ struct KotoIOSRootView: View {
 
     @ViewBuilder
     private func page(_ tab: KotoIOSTab) -> some View {
-        if tab == .mind {
-            KotoIOSMindTabView(model: model)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    pageHeader(tab)
-                        .background { MindScrollEdge(edge: .top) }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    KotoIOSMindFloatingComposer(model: model, focus: $composing)
-                        .padding(.horizontal, 19)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity)
-                        .background { MindScrollEdge(edge: .bottom) }
-                }
-        } else {
-            Group {
-                if tab == .sessions {
-                    KotoIOSSessionsTabView(model: model)
-                } else {
-                    statusPage
-                }
+        Group {
+            switch tab {
+            case .mind:
+                KotoIOSMindTabView(model: model)
+                    .safeAreaBar(edge: .bottom, spacing: 0) {
+                        KotoIOSMindFloatingComposer(model: model, focus: $composing)
+                            .padding(.horizontal, 19)
+                            .padding(.vertical, 6)
+                            .background { ConversationEdge(edge: .bottom) }
+                    }
+            case .sessions:
+                KotoIOSSessionsTabView(model: model)
+            case .status:
+                statusPage
             }
-            .safeAreaBar(edge: .top, spacing: 0) { pageHeader(tab) }
+        }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            pageHeader(tab)
+                .background {
+                    if tab == .mind { ConversationEdge(edge: .top) }
+                }
         }
     }
 
@@ -329,37 +329,30 @@ struct KotoIOSRootView: View {
     }
 }
 
-/// Extend the material past the controls without adding to their measured safe-area inset.
-private struct MindScrollEdge: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+/// Feather the area behind the floating controls, leaving the system status-bar blur intact.
+private struct ConversationEdge: View {
     let edge: VerticalEdge
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let top = edge == .top
-        let canvas = KotoDesignTokens.Colors.canvasBackground
-        ZStack {
-            if !reduceTransparency {
-                Rectangle().fill(.regularMaterial)
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(KotoDesignTokens.Colors.canvasBackground.opacity(reduceTransparency ? 1 : 0.12))
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.32),
+                        .init(color: .black.opacity(0.92), location: 0.65),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
+                )
             }
-            LinearGradient(
-                colors: [canvas, canvas.opacity(reduceTransparency ? 1 : 0.55), canvas.opacity(0)],
-                startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
-            )
-        }
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.42),
-                    .init(color: .black.opacity(0.75), location: 0.65),
-                    .init(color: .clear, location: 1)
-                ],
-                startPoint: top ? .top : .bottom, endPoint: top ? .bottom : .top
-            )
-        }
-        .padding(top ? .bottom : .top, -36)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+            .padding(top ? .bottom : .top, -22)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

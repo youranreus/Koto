@@ -717,7 +717,7 @@ public enum KotoBubbleCornerRadii: Sendable {
 }
 
 public extension View {
-    /// Applies Grok Bot-calibrated user message bubble styling (`15pt`, `7×12pt` padding, `18pt / 6pt` continuous corners,
+    /// Applies user message bubble styling (`18pt / 6pt` continuous corners,
     /// top specular glaze, and Koto Blue accent or neutral monochrome fill).
     func kotoUserBubble(
         accented: Bool,
@@ -733,11 +733,12 @@ public extension View {
             style: .continuous
         )
         return self
-            .font(KotoDesignTokens.Typography.messageBody)
+            .font(.body)
             .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
             .foregroundStyle(KotoDesignTokens.Colors.textOnPrimary)
-            .padding(.horizontal, KotoDesignTokens.Spacing.md)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 14)
+            .padding(.top, 11)
+            .padding(.bottom, 13)
             .background {
                 ZStack {
                     shape.fill(accented ? KotoDesignTokens.Colors.bubbleUserAccent : KotoDesignTokens.Colors.bubbleUserMono)
@@ -753,7 +754,7 @@ public extension View {
             .clipShape(shape)
     }
 
-    /// Applies Grok Bot-calibrated assistant message bubble styling (`15pt`, `7×12pt` padding, `18pt / 6pt` continuous corners,
+    /// Applies Grok Bot-calibrated assistant message bubble styling (`18pt / 6pt` continuous corners,
     /// translucent neutral fill, top specular glaze, and `0.5pt` quaternary inner stroke).
     func kotoAssistantBubble(
         continuedFromPrevious: Bool = false,
@@ -768,11 +769,12 @@ public extension View {
             style: .continuous
         )
         return self
-            .font(KotoDesignTokens.Typography.messageBody)
+            .font(.body)
             .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            .padding(.horizontal, KotoDesignTokens.Spacing.md)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 14)
+            .padding(.top, 11)
+            .padding(.bottom, 13)
             .background {
                 ZStack {
                     shape.fill(KotoDesignTokens.Colors.bubbleAgent)

@@ -48,14 +48,14 @@ public struct KotoADEParagraphStyle: StructuredText.ParagraphStyle {
     }
 }
 
-/// Compact bubble paragraph style calibrated to Grok Bot's 15/22pt rhythm and 8pt paragraph gap.
+/// Match the desktop RichMarkdown block gap while scaling with the iOS body font.
 public struct KotoBubbleParagraphStyle: StructuredText.ParagraphStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .textual.lineSpacing(.fontScaled(0.22))
-            .textual.blockSpacing(.init(top: 0, bottom: KotoDesignTokens.Spacing.sm))
+            .textual.lineSpacing(.fontScaled(0.30))
+            .textual.blockSpacing(.init(top: 0, bottom: 10))
     }
 }
 
@@ -298,7 +298,7 @@ public struct KotoBubbleDocumentStyle: StructuredText.Style {
     public let inlineStyle: InlineStyle = InlineStyle()
         .code(
             .monospaced,
-            .fontScale(13.0 / 15.0),
+            .fontScale(13.0 / 17.0),
             .backgroundColor(KotoDesignTokens.Colors.inlineCodeBackground)
         )
         .strong(.fontWeight(.semibold))
@@ -448,7 +448,7 @@ public struct KotoStreamingMarkdownView: View, Equatable {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xxs) {
             if !markdown.isEmpty {
                 StructuredText(markdown: markdown)
-                    .font(KotoDesignTokens.Typography.messageBody)
+                    .font(.body)
                     .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .textual.structuredTextStyle(KotoBubbleDocumentStyle())
