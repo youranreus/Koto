@@ -239,11 +239,13 @@ export function SystemPermissionsSection({
                 onClick={() =>
                   void bridge.system?.({ kind: "privacy", pane }).then(
                     (res) => {
+                      refresh();
                       if (res.message) {
                         onToast?.({ message: res.message, tone: "danger" });
                       }
                     },
                     () => {
+                      refresh();
                       onToast?.({
                         message: "无法打开系统设置，请手动前往系统设置检查权限",
                         tone: "danger",

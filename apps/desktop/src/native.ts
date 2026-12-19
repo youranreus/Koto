@@ -20,6 +20,7 @@ interface Native {
   service(): Service;
   disk(): Permission;
   automation(): Permission | Promise<Permission>;
+  requestAutomation?(): Permission | Promise<Permission>;
   browsers(): string[];
   register(): boolean;
 }
@@ -114,6 +115,10 @@ function verifyInstallation(isPackaged: boolean) {
       path.endsWith(".ts") ? constants.R_OK : constants.X_OK,
     );
   }
+  accessSync(
+    join(process.resourcesPath, "..", "Library/LaunchAgents/dev.koto.machine.plist"),
+    constants.R_OK,
+  );
   return "verified";
 }
 
@@ -184,11 +189,30 @@ export function serviceStatus(): Service {
   return probe(() => load().service(), "unknown");
 }
 
+export function hasEmbeddedServicePlist(): boolean {
+  return probe(
+    () =>
+      lstatSync("/Applications/KotoMac.app/Contents/Library/LaunchAgents/dev.koto.machine.plist", {
+        throwIfNoEntry: false,
+      })?.isFile() === true,
+    false,
+  );
+}
+
+export async function requestAutomation(): Promise<Permission> {
+  const adapter = probe(load, undefined);
+  return await Promise.resolve()
+    .then(() => adapter?.requestAutomation?.() ?? "unknown")
+    .catch(() => "unknown" as const);
+}
+
 export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {
   return probe(() => {
     if (!verifiedInstallation(isPackaged)) return "wrong-install";
     const adapter = load();
-    if (adapter.service() !== "notRegistered" || !freeLoginDomain() || !safe()) return "blocked";
+    const current = adapter.service();
+    if ((current !== "notRegistered" && current !== "notFound") || !freeLoginDomain() || !safe())
+      return "blocked";
     return adapter.register() ? adapter.service() : "failed";
   }, "failed");
 }

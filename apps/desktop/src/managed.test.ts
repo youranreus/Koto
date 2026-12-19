@@ -267,3 +267,10 @@ test("an unrelated PID file cannot be overwritten or treated as permission to st
   ]);
   expect(io.register).not.toHaveBeenCalled();
 });
+
+test("allows first-time registration when SMAppService reports notFound on a fresh Mac with verified plist", async () => {
+  const io = { ...host("notFound"), hasPlist: () => true };
+  await expect(manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  expect(io.confirm).toHaveBeenCalledOnce();
+  expect(io.register).toHaveBeenCalledOnce();
+});

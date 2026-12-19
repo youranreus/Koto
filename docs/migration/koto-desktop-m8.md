@@ -191,9 +191,32 @@ PATH="/usr/bin:/bin:/usr/sbin:/sbin" bash -c '
 '
 ```
 
-## 5. 用户反馈与遗留问题
+## 5. 用户亲验反馈与本轮整改记录
 
-- **用户亲验状态**：待用户在当前签名候选包上完成 Release 亲验并给出反馈（亲验确认前不关闭 `#144`，不启动 M9 旧目标移除）。
+### 第一轮新机亲验反馈与修复（2026-12-19）
+
+用户在新机实机亲验过程中反馈了 5 个实机问题，已逐项定位根因并完成修复与回归验证：
+
+1. **全屏初始引导页在生产打包态被压缩为 440px 浮窗**：
+   - 根因：esbuild 生产构建 `app.css` 中 `packages/design/src/layers.module.css` 的 `.modal`（同权重 `(0, 1, 0)`）排在 `apps/desktop/src/desktop/desktop.css` 的 `.onboardingFullscreen` 之后，覆盖了全屏宽高、圆角与 `translate(-50%, -50%)`。
+   - 修复：将 `.onboardingFullscreen` 提升为 `[role="dialog"].onboardingFullscreen`（权重 `(0, 2, 0)`）并使用纯淡入动效；生产构建 Playwright 实测 `rect = 1280×800`、`borderRadius = 0px`、`transform = none`。
+2. **启动瞬间闪现空白页与顶栏红绿灯重叠的「尚未连接本机后台服务」横幅**：
+   - 根因：`apps/desktop/src/desktop/desktop.tsx` 在初始 `local({ kind: "read" })` 返回前直接 `if (!view) return notice`。
+   - 修复：新增居中启动加载态 `.desktopBootScreen`（含 52px 顶部拖拽安全区、Koto 图标与「正在连接工作台…」提示，仅初始读取真正失败时才展示带重试按钮的错误态）。
+3. **点击「终端自动化 → 打开系统设置」后系统设置自动化列表中看不到 KotoMac**：
+   - 根因：`apps/desktop/src/system-external.ts` 仅跳转 `Privacy_Automation`，未先调用 `AEDeterminePermissionToAutomateTarget(..., true)`；macOS TCC 仅在应用主动发起过自动化授权请求后才会将该应用加入自动化列表。
+   - 修复：在 `apps/desktop/native/bridge.m` 新增 `requestAutomation()`（对齐 Swift `MacSystemPermissions.swift`：若 Terminal 未运行则后台静默拉起后在异步工作线程调用 `AEDeterminePermissionToAutomateTarget(..., true)`）；经 `native.ts` → `system-macos.ts` → `system-external.ts` 接线，用户授权成功直接返回并即时刷新权限徽章，未授权时再打开系统设置（此时 KotoMac 已注册入列表）。
+4. **顶部 Toast 每次新消息出现时先大幅向下位移再回弹**：
+   - 根因：`.toastStack[data-floating="true"]` 使用 `left: 50%; transform: translateX(-50%)` 叠加 `AnimatePresence mode="popLayout"` 与 `motion.li layout="position"`，导致 Motion FLIP 投影计算失真且折叠态新旧 Toast 发生纵向占位位移。
+   - 修复：改用 `left: 0; right: 0; margin-inline: auto;`（移除祖先 transform），移除 `mode="popLayout"` 与 `layout="position"`，折叠态改用 CSS Grid 单格重叠（`grid-area: 1 / 1`）并收窄入场位移至 6px 轻落。
+5. **新机安装后无法启用本机后台服务（提示「未找到本机后台服务，请重新安装 Koto」/「无法确认托管状态」）**：
+   - 根因（三层叠加）：
+     - `deploy/scripts/sign-desktop.sh` 从 `mktemp -d`（`0700`）`ditto` 拷贝 `koto-machine` 载荷时未归一化目录权限，导致 `Contents/Resources/koto-machine/` 权限为 `drwx------`（`0700`）；
+     - 新机首次注册前 `SMAppService.status` 可能返回 `SMAppServiceStatusNotFound`，而 `bridge.m`、`native.ts`、`managed.ts`、`service-settings.ts` 均将其一刀切拦截；
+     - macOS 需登录项批准时 `[current registerAndReturnError:]` 返回 `NO` 且状态转为 `SMAppServiceStatusRequiresApproval`，`bridge.m` 此前直接返回 `false` 导致误报失败。
+   - 修复：`sign-desktop.sh` 在签名前归一化 `koto-machine`（`u+rwX,go+rX,go-w`）与 `LaunchAgents` plist（`0755`/`0644`）权限；`bridge.m` 允许 `notRegistered | notFound` 执行注册并将 `enabled | requiresApproval` 视为有效状态流转；`native.ts`、`managed.ts`、`service-settings.ts` 在核验 `/Applications/KotoMac.app` 签名与 `Contents/Library/LaunchAgents/dev.koto.machine.plist` 完整存在后允许首次注册并准确提示状态。
+
+- **用户亲验状态**：待用户使用重新构建并签名的 `apps/desktop/dist/KotoMac.app` 复验上述 5 项修复并确认 Release 体验（亲验确认前不关闭 `#144`，不启动 M9 旧目标移除）。
 - **遗留问题与后续收口（留待 M9 或发布前）**：
   1. Apple `notarytool` 公证与两版公证包隔离账户手动升级实操（需提供公证凭据后执行）。
   2. 16 项历史 Playwright 浏览器旧断言（旧版 `legacy-app.tsx` / 早期 M4 选择器 / 图标总数 `132 -> 133`）与 `@koto/design` 1 项目录芯片尾斜杠断言需在 M9 清理旧版壳层时统一对齐或移除。

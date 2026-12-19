@@ -27,6 +27,7 @@ interface SystemIO {
   reveal(path: string): void;
   confirm(command: string, copy: boolean): boolean;
   automate(command: string): Promise<void>;
+  requestAutomation?(): Promise<"granted" | "denied" | "unknown">;
   copy(command: string): void;
   terminal(): Promise<void>;
   open(target: string, bundle?: string): Promise<void>;
@@ -226,6 +227,10 @@ export class ExternalTools {
   async run(intent: SystemIntent): Promise<SystemResult> {
     try {
       if (intent.kind === "privacy") {
+        if (intent.pane === "automation" && this.io.requestAutomation) {
+          const status = await this.io.requestAutomation();
+          if (status === "granted") return {};
+        }
         await this.io.open(
           "x-apple.systempreferences:com.apple.preference.security?" +
             (intent.pane === "disk" ? "Privacy_AllFiles" : "Privacy_Automation"),

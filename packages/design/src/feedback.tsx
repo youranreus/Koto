@@ -561,13 +561,13 @@ export function useToastQueue(options?: { maxItems?: number | undefined }) {
 }
 
 const TOAST_EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const TOAST_ENTER = { duration: 0.24, ease: TOAST_EASE_OUT } as const;
-const TOAST_EXIT = { duration: 0.16, ease: TOAST_EASE_OUT } as const;
+const TOAST_ENTER = { duration: 0.16, ease: TOAST_EASE_OUT } as const;
+const TOAST_EXIT = { duration: 0.12, ease: TOAST_EASE_OUT } as const;
 const TOAST_FADE = { duration: 0.08 } as const;
 const TOAST_BACK_LAYERS = 2;
 const TOAST_TUCK_PX = 7;
 const TOAST_SHRINK = 0.05;
-const TOAST_RISE_PX = 14;
+const TOAST_RISE_PX = 6;
 const TOAST_SWIPE_DISTANCE = 44;
 const TOAST_SWIPE_SPEED = 360;
 const TOAST_COLLAPSE_DELAY_MS = 160;
@@ -679,7 +679,6 @@ function ToastRow({
 
   return (
     <motion.li
-      layout={reduce ? false : "position"}
       initial={initial}
       animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
       exit={exit}
@@ -808,8 +807,8 @@ export function ToastStack({
         }
       }}
     >
-      <ol className={styles.toastList}>
-        <AnimatePresence initial={false} mode="popLayout">
+      <ol className={styles.toastList} data-collapsed={reading ? "false" : "true"}>
+        <AnimatePresence initial={false}>
           {shown.map((item, depth) => (
             <ToastRow
               key={item.id}

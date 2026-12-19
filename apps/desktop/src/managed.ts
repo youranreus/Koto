@@ -19,6 +19,7 @@ import { readDiscovery } from "./discovery.ts";
 import {
   enableEmbedded,
   freeLoginDomain,
+  hasEmbeddedServicePlist,
   type NativeStatus,
   serviceStatus,
   verifiedInstallation,
@@ -31,6 +32,7 @@ type Action = "connect" | "enable" | "takeover";
 interface Host {
   home: string;
   status(): NativeStatus["service"];
+  hasPlist?(): boolean;
   confirm(takeover: boolean): boolean;
   register(safe: () => boolean): ReturnType<typeof enableEmbedded>;
   current(): boolean;
@@ -100,10 +102,10 @@ const wrongInstall = "请将完整、签名有效的 Koto 安装到应用程序�
 const recovery =
   "未能启用应用托管。请先检查登录项，确认 Koto 未启动后台服务后，按原方式启动外部 CLI。";
 
-function checkRegistration(status: NativeStatus["service"]) {
+function checkRegistration(status: NativeStatus["service"], allowNotFound = false) {
   if (status === "requiresApproval") throw new ManagedError(awaitingApproval);
   if (status === "enabled") throw new ManagedError("本机后台服务正在启动，请稍后重新连接。");
-  if (status !== "notRegistered")
+  if (status !== "notRegistered" && !(allowNotFound && status === "notFound"))
     throw new ManagedError("无法确认托管状态，请检查 Koto 是否安装在应用程序文件夹中。");
 }
 
@@ -194,7 +196,7 @@ async function stopExternal(host: Host, target: Discovery, probe: LocalConnectio
     throw new ManagedError("外部 CLI 仍在使用或正在停止，已推迟接管。");
   const verify = async () => {
     const next = await discover(host.home);
-    checkRegistration(host.status());
+    checkRegistration(host.status(), Boolean(host.hasPlist?.()));
     if (
       !host.current() ||
       next?.managedBy !== "cli" ||
@@ -258,7 +260,7 @@ export async function manageService(
     while (Date.now() < deadline && host.current() && !exited(target.pid)) await delay(100);
   } else {
     if (mode === "cli") throw new ManagedError("请先启动外部 CLI，再重新连接。");
-    checkRegistration(host.status());
+    checkRegistration(host.status(), Boolean(host.hasPlist?.()));
     if (action !== "enable") throw new ManagedError("本机后台服务尚未启动。");
     checkStopped(host.home);
     if (!host.current() || !host.confirm(false)) throw new ManagedError("已取消启用应用托管。");
@@ -268,7 +270,7 @@ export async function manageService(
     checkStopped(host.home, target?.pid);
     return true;
   };
-  checkRegistration(host.status());
+  checkRegistration(host.status(), Boolean(host.hasPlist?.()));
   if (!safe()) throw new ManagedError("运行方式已切换。");
   const status = host.register(safe);
   if (status === "requiresApproval") throw new ManagedError(awaitingApproval);
@@ -303,6 +305,7 @@ export async function checkService(
       home: userInfo().homedir,
       current: () => !parent.isDestroyed() && current(),
       status: serviceStatus,
+      hasPlist: () => verifiedInstallation(app.isPackaged) && hasEmbeddedServicePlist(),
       free: freeLoginDomain,
       confirm: (takeover) => {
         if (!verifiedInstallation(app.isPackaged)) throw new ManagedError(wrongInstall);

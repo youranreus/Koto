@@ -262,9 +262,11 @@ export function OnboardingModal({
     if (!bridge.system) return;
     void bridge.system({ kind: "privacy", pane }).then(
       (res) => {
+        refreshPermissions();
         if (res.message) onToast({ message: res.message, tone: "danger" });
       },
       () => {
+        refreshPermissions();
         onToast({ message: "无法打开系统设置，请手动前往系统设置检查权限", tone: "danger" });
       },
     );

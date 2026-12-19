@@ -48,8 +48,11 @@ sign() {
 
 bash "$desktop/native/build.sh" "$resources/koto-native.node"
 ditto "$payload" "$machine"
+chmod -R u+rwX,go+rX,go-w "$machine"
 mkdir -p "$(dirname "$plist")"
+chmod 0755 "$app/Contents/Library" "$app/Contents/Library/LaunchAgents"
 cp "$apple/dev.koto.machine.plist.template" "$plist"
+chmod 0644 "$plist"
 plutil -lint "$plist"
 
 # Seal leaf binaries before their containers. Preserve already signed vendor

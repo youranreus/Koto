@@ -1539,9 +1539,13 @@
   border: 0;
 }
 
-.onboardingFullscreen {
+[role="dialog"].onboardingFullscreen {
   position: fixed;
   inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   width: 100vw;
   height: 100vh;
   max-width: none;
@@ -1557,6 +1561,84 @@
   overflow: hidden;
   box-shadow: none;
   transform: none;
+  animation: koto-onboarding-fade-in var(--koto-motion-normal, 150ms) ease-out;
+}
+
+[role="dialog"].onboardingFullscreen[data-state="closed"] {
+  animation: koto-onboarding-fade-out var(--koto-motion-normal, 150ms) ease-out;
+  pointer-events: none;
+}
+
+@keyframes koto-onboarding-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes koto-onboarding-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.desktopBootScreen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  font-family: var(--koto-font-sans);
+}
+
+.desktopBootDragRegion {
+  flex: none;
+  height: 52px;
+  -webkit-app-region: drag;
+}
+
+.desktopBootBody {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px 24px 72px;
+  text-align: center;
+}
+
+.desktopBootIcon {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  display: block;
+  box-shadow:
+    0 6px 18px -4px var(--koto-elevation-popover-ambient),
+    0 0 0 1px var(--koto-elevation-ring);
+}
+
+.desktopBootStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  color: var(--koto-text-secondary);
+}
+
+.desktopBootError {
+  max-width: 360px;
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-sm);
+  color: var(--koto-text-secondary);
+  margin: 0;
 }
 
 .onboardingAmbientGlow {

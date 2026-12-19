@@ -121,8 +121,9 @@
 .toastStack[data-floating="true"] {
   position: fixed;
   top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
   z-index: 200;
 }
 
@@ -138,12 +139,22 @@
   list-style: none;
 }
 
+.toastList[data-collapsed="true"] {
+  display: grid;
+  justify-items: center;
+  align-items: start;
+}
+
 .toastRow {
   position: relative;
   pointer-events: auto;
   max-width: 100%;
   touch-action: pan-y;
   -webkit-app-region: no-drag;
+}
+
+.toastList[data-collapsed="true"] > .toastRow {
+  grid-area: 1 / 1;
 }
 
 .toastBackLayer {

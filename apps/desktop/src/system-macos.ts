@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { promisify } from "node:util";
 import { clipboard, dialog, shell } from "electron";
 import type { View } from "./access.ts";
-import { installedBrowsers } from "./native.ts";
+import { installedBrowsers, requestAutomation } from "./native.ts";
 import { ExternalTools, type FileIntent } from "./system-external.ts";
 import { readLocalMachineMetrics } from "./system-metrics.ts";
 
@@ -51,6 +51,7 @@ export function macTools(
         'on run argv\ntell application id "com.apple.Terminal"\nactivate\ndo script (item 1 of argv)\nend tell\nend run';
       await execute("/usr/bin/osascript", ["-e", script, command], { ...options, timeout: 60000 });
     },
+    requestAutomation,
     copy: (command) => clipboard.writeText(command),
     async terminal() {
       await execute("/usr/bin/open", ["-b", "com.apple.Terminal"], options);

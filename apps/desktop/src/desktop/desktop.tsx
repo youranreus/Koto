@@ -27,6 +27,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import appIcon from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-256.png";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import type { CollaborationIntent } from "../assistant-actions.ts";
 import {
@@ -566,7 +567,36 @@ export default function Desktop({
     </>
   );
 
-  if (!view) return notice;
+  if (!view) {
+    return (
+      <div className="desktopBootScreen" data-boot-loading={error ? undefined : "true"}>
+        <div className="desktopBootDragRegion" aria-hidden="true" />
+        <div className="desktopBootBody" role={error ? "alert" : "status"} aria-live="polite">
+          <img className="desktopBootIcon" src={appIcon} width="56" height="56" alt="Koto" />
+          {error ? (
+            <>
+              <p className="desktopBootError">{error}</p>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => run({ kind: "read" })}
+              >
+                重新连接
+              </Button>
+            </>
+          ) : (
+            <div className="desktopBootStatus">
+              <span className="harnessProbeSpin" aria-hidden="true">
+                <Icon name="rotate-cw" size="sm" />
+              </span>
+              <span>正在连接工作台…</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <>
       <ConnectedWindow

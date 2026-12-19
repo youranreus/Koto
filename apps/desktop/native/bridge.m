@@ -32,8 +32,16 @@ static napi_value service(napi_env env, napi_callback_info info) {
 static napi_value registerAgent(napi_env env, napi_callback_info info) {
     @autoreleasepool {
         SMAppService *current = agent();
-        BOOL ok = current && current.status == SMAppServiceStatusNotRegistered &&
-                  [current registerAndReturnError:nil];
+        BOOL ok = NO;
+        if (current && (current.status == SMAppServiceStatusNotRegistered ||
+                        current.status == SMAppServiceStatusNotFound)) {
+            NSError *error = nil;
+            BOOL registered = [current registerAndReturnError:&error];
+            SMAppServiceStatus after = current.status;
+            ok = registered ||
+                 after == SMAppServiceStatusEnabled ||
+                 after == SMAppServiceStatusRequiresApproval;
+        }
         napi_value value;
         if (napi_get_boolean(env, ok, &value) != napi_ok) return NULL;
         return value;
@@ -92,14 +100,40 @@ typedef struct {
     napi_async_work work;
     napi_deferred deferred;
     const char *result;
+    BOOL prompt;
 } AutomationProbe;
 
 static void checkTerminal(napi_env env, void *data) {
     AutomationProbe *probe = data;
+    if (probe->prompt) {
+        @autoreleasepool {
+            NSArray<NSRunningApplication *> *running =
+                [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Terminal"];
+            if (running.count == 0) {
+                NSURL *terminalURL =
+                    [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
+                if (terminalURL) {
+                    NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+                    config.activates = NO;
+                    config.hides = YES;
+                    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+                    [NSWorkspace.sharedWorkspace openApplicationAtURL:terminalURL
+                                                        configuration:config
+                                                    completionHandler:^(NSRunningApplication *app, NSError *err) {
+                        (void)app;
+                        (void)err;
+                        dispatch_semaphore_signal(sem);
+                    }];
+                    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
+                    usleep(250000);
+                }
+            }
+        }
+    }
     const char target[] = "com.apple.Terminal";
     AEDesc descriptor;
     if (AECreateDesc(typeApplicationBundleID, target, sizeof(target)-1, &descriptor) != noErr) return;
-    OSStatus status = AEDeterminePermissionToAutomateTarget(&descriptor, typeWildCard, typeWildCard, false);
+    OSStatus status = AEDeterminePermissionToAutomateTarget(&descriptor, typeWildCard, typeWildCard, probe->prompt ? true : false);
     AEDisposeDesc(&descriptor);
     if (status == noErr) probe->result = "granted";
     else if (status == errAEEventNotPermitted) probe->result = "denied";
@@ -112,13 +146,14 @@ static void finishTerminal(napi_env env, napi_status status, void *data) {
     free(probe);
 }
 
-static napi_value automation(napi_env env, napi_callback_info info) {
+static napi_value runAutomationProbe(napi_env env, BOOL prompt) {
     napi_value promise;
     AutomationProbe *probe = calloc(1, sizeof(AutomationProbe));
     if (!probe) return string(env, "unknown");
     probe->result = "unknown";
+    probe->prompt = prompt;
     if (napi_create_promise(env, &probe->deferred, &promise) != napi_ok ||
-        napi_create_async_work(env, NULL, string(env, "automation"), checkTerminal,
+        napi_create_async_work(env, NULL, string(env, prompt ? "requestAutomation" : "automation"), checkTerminal,
                                finishTerminal, probe, &probe->work) != napi_ok ||
         napi_queue_async_work(env, probe->work) != napi_ok) {
         if (probe->work) napi_delete_async_work(env, probe->work);
@@ -126,6 +161,14 @@ static napi_value automation(napi_env env, napi_callback_info info) {
         return string(env, "unknown");
     }
     return promise;
+}
+
+static napi_value automation(napi_env env, napi_callback_info info) {
+    return runAutomationProbe(env, NO);
+}
+
+static napi_value requestAutomation(napi_env env, napi_callback_info info) {
+    return runAutomationProbe(env, YES);
 }
 
 NAPI_MODULE_INIT() {
@@ -136,6 +179,7 @@ NAPI_MODULE_INIT() {
         {.utf8name = "browsers", .method = browsers},
         {.utf8name = "disk", .method = disk},
         {.utf8name = "automation", .method = automation},
+        {.utf8name = "requestAutomation", .method = requestAutomation},
     };
     if (napi_define_properties(env, exports, sizeof(methods)/sizeof(methods[0]), methods) != napi_ok) return NULL;
     return exports;

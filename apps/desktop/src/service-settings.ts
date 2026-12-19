@@ -27,7 +27,13 @@ import { type DaemonDiscoveryInfo, machineDrainBusy } from "@koto/protocol";
 import type { BrowserWindow } from "electron";
 import signature from "../native/signature.json" with { type: "json" };
 import { checkStopped, discover, pendingExit } from "./managed.ts";
-import { freeLoginDomain, type NativeStatus, serviceStatus, unregisterEmbedded } from "./native.ts";
+import {
+  freeLoginDomain,
+  hasEmbeddedServicePlist,
+  type NativeStatus,
+  serviceStatus,
+  unregisterEmbedded,
+} from "./native.ts";
 
 type Registration = NativeStatus["service"];
 type Link = "installed" | "absent" | "conflict";
@@ -52,6 +58,7 @@ interface Host {
   current(): boolean;
   installation(): Installation | Promise<Installation>;
   status(): Registration;
+  hasPlist?(): boolean;
   confirm(action: ServiceAction | "force"): boolean;
   owned(pid?: number): boolean;
   exited(pid: number): boolean;
@@ -131,6 +138,13 @@ export async function manageSettings(
     if (action === "disable" || action === "reset") return await stop(host, action, signal);
     if (action === "cancelDrain") return cancelled;
     if (action === "inspect") {
+      if (registration === "notFound" && host.hasPlist?.()) {
+        return {
+          ...report,
+          ok: true,
+          message: "应用托管未启用。",
+        };
+      }
       const messages = {
         enabled: "应用托管已启用，登录时自动启动。",
         requiresApproval: "请在系统设置的登录项中批准 Koto 后台运行。",
@@ -512,6 +526,7 @@ export function serviceHost(
     payload,
     current: () => !parent.isDestroyed() && current(),
     status: serviceStatus,
+    hasPlist: hasEmbeddedServicePlist,
     installation() {
       if (
         !app.isPackaged ||

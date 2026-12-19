@@ -417,3 +417,16 @@ test.each(["commit", "unregister"])(
     expect(readFileSync(db, "utf8")).toBe("secret");
   },
 );
+
+test("inspect treats notFound with verified bundle plist as not yet registered on a fresh Mac", async () => {
+  const { host } = fixture();
+  host.status.mockReturnValue("notFound");
+  expect(await manageSettings("inspect", host)).toMatchObject({
+    ok: false,
+    message: "未找到本机后台服务，请重新安装 Koto。",
+  });
+  expect(await manageSettings("inspect", { ...host, hasPlist: () => true })).toMatchObject({
+    ok: true,
+    message: "应用托管未启用。",
+  });
+});

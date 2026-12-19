@@ -152,7 +152,7 @@ test("editors open only verified local session files, with a safe fallback", asy
 test("terminal automation is confirmed, with an explicit copy fallback on denial", async ({
   onTestFinished,
 }) => {
-  const { tools, io } = fixture(onTestFinished);
+  const { root, tools, io } = fixture(onTestFinished);
   const login = parseSystemIntent({ kind: "terminal", action: "login", harness: "codex" });
   io.confirm.mockReturnValueOnce(false);
   await tools.run(login);
@@ -165,6 +165,19 @@ test("terminal automation is confirmed, with an explicit copy fallback on denial
   await tools.run({ kind: "privacy", pane: "disk" });
   expect(io.open).toHaveBeenCalledWith(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+  );
+  const requestAutomation = vi.fn<() => Promise<"granted" | "denied" | "unknown">>();
+  io.open.mockClear();
+  const toolsWithPrompt = new ExternalTools(root, { ...io, requestAutomation });
+  requestAutomation.mockResolvedValueOnce("granted");
+  await toolsWithPrompt.run({ kind: "privacy", pane: "automation" });
+  expect(requestAutomation).toHaveBeenCalledTimes(1);
+  expect(io.open).not.toHaveBeenCalled();
+  requestAutomation.mockResolvedValueOnce("denied");
+  await toolsWithPrompt.run({ kind: "privacy", pane: "automation" });
+  expect(requestAutomation).toHaveBeenCalledTimes(2);
+  expect(io.open).toHaveBeenCalledWith(
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
   );
 });
 
