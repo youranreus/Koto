@@ -5,11 +5,20 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Keep per-frame offsets out of the transcript's observation dependencies.
+@Observable
+private final class MindScrollTracking {
+    private(set) var showsBottomButton = false
+    @ObservationIgnored var follow = KotoStreamScrollFollowState() {
+        didSet { showsBottomButton = follow.showsScrollToBottomButton }
+    }
+}
+
 /// Full native iOS 26 Mind conversation tab.
 /// Content stream remains strictly solid opaque (§5.3); only the floating composer & switcher chrome use Liquid Glass / Sheets.
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
-    @State private var scrollFollowState = KotoStreamScrollFollowState()
+    @State private var scroll = MindScrollTracking()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
 
@@ -25,23 +34,16 @@ struct KotoIOSMindTabView: View {
 
     private var mindTimelineScrollView: some View {
         let detail = model.activeMindSessionDetail
-        let entries = detail?.transcript ?? []
+        let entries = (detail?.transcript ?? []).filter { entry in
+            if case .assistantMessage(let text, _, _) = entry.kind { return !text.isEmpty }
+            return true
+        }
         let activeDraft = detail?.activeDraft
         let isRunning = model.isActiveMindSessionRunning
         let unknownBanner = model.activeMindUnknownTurnPresentation
         let proposals = model.activeMindSessionDispatchProposals
         let pendingProposals = proposals.filter { $0.status == .pending }
         let historicalProposals = proposals.filter { $0.status != .pending }
-
-        let streamSignature = [
-            model.activeMindSessionId ?? "none",
-            "\(entries.count)",
-            "\(proposals.count)",
-            "\(activeDraft?.text.count ?? 0)",
-            "\(activeDraft?.reasoning.count ?? 0)",
-            "\(activeDraft?.toolProgress.count ?? 0)",
-            unknownBanner?.admissionId ?? "",
-        ].joined(separator: "|")
 
         return ScrollViewReader { proxy in
             ScrollView {
@@ -55,18 +57,20 @@ struct KotoIOSMindTabView: View {
                 )
             }
             .followConversation(
-                state: $scrollFollowState, dragging: $isUserScrollDragging,
+                state: $scroll.follow, dragging: $isUserScrollDragging,
                 proxy: proxy, bottomID: "ios-mind-bottom"
             )
             .onChange(of: model.activeMindSessionId) { _, _ in
-                scrollFollowState.resetForSessionSwitch()
+                scroll.follow.resetForSessionSwitch()
                 proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
             }
             .onChange(of: entries.count) { oldCount, newCount in
-                handleEntriesCountChange(oldCount: oldCount, newCount: newCount, entries: entries, proxy: proxy)
+                guard newCount > oldCount, let last = entries.last, case .userMessage = last.kind else { return }
+                scroll.follow.userDidSendMessage()
+                proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
             }
-            .onChange(of: streamSignature) { _, _ in
-                guard scrollFollowState.isPinnedToBottom else { return }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
+                guard new > old, !isUserScrollDragging, scroll.follow.isPinnedToBottom else { return }
                 proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
             }
             .onChange(of: scrollToBottomToken) { _, _ in
@@ -75,7 +79,7 @@ struct KotoIOSMindTabView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if scrollFollowState.showsScrollToBottomButton {
+                if scroll.showsBottomButton {
                     scrollToBottomButton
                 }
             }
@@ -97,7 +101,7 @@ struct KotoIOSMindTabView: View {
             && activeDraft == nil
             && !isRunning
 
-        return VStack(alignment: .leading, spacing: 14) {
+        return LazyVStack(alignment: .leading, spacing: 14) {
             if !model.activeMindPinnedFocus.isEmpty {
                 pinnedFocusStrip
             }
@@ -115,22 +119,18 @@ struct KotoIOSMindTabView: View {
                     .containerRelativeFrame(.vertical) { length, _ in max(0, length - 60) }
             } else {
                 ForEach(entries.enumerated(), id: \.element.id) { index, entry in
-                    if let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp),
-                       index == 0 || KotoADETimestampFormatter.parseISO8601(entries[index - 1].timestamp)
-                        .map({ date.timeIntervalSince($0) >= 300 }) == true {
-                        Text(date, format: .dateTime.month().day().hour().minute())
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                            .frame(maxWidth: .infinity)
-                    }
-                    transcriptRow(entry)
+                    MindMessageRow(
+                        model: model, entry: entry,
+                        previousTimestamp: index == 0 ? nil : entries[index - 1].timestamp
+                    )
+                    .equatable()
                 }
 
                 ForEach(historicalProposals, id: \.proposalId) { proposal in
                     dispatchProposalCard(proposal)
                 }
 
-                if let draft = activeDraft {
+                if let draft = activeDraft, !draft.text.isEmpty || !draft.toolProgress.isEmpty {
                     activeStreamingBlock(draft: draft, isRunning: isRunning)
                         .assistantBubble()
                 } else if isRunning {
@@ -154,7 +154,7 @@ struct KotoIOSMindTabView: View {
 
     private var scrollToBottomButton: some View {
         Button {
-            scrollFollowState.userDidTapScrollToBottom()
+            scroll.follow.userDidTapScrollToBottom()
             scrollToBottomToken += 1
         } label: {
             KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
@@ -180,7 +180,7 @@ struct KotoIOSMindTabView: View {
             HStack(spacing: 6) {
                 KotoIcon(.pin, size: 11, color: KotoDesignTokens.accentColor)
                 ForEach(model.activeMindPinnedFocus, id: \.uri) { pin in
-                    let chip = resolveChip(uri: pin.uri, explicitLabel: pin.label)
+                    let chip = model.resolveChip(uri: pin.uri, explicitLabel: pin.label)
                     HStack(spacing: 5) {
                         Button {
                             if let target = chip.target {
@@ -294,6 +294,73 @@ struct KotoIOSMindTabView: View {
         )
     }
 
+    private func activeStreamingBlock(draft: MindActiveTurnDraft, isRunning: Bool) -> some View {
+        let toolSummaries = draft.toolProgress.enumerated().map { idx, payload in
+            KotoMindToolDisclosureMapper.mapProgress(payload, index: idx)
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            if !toolSummaries.isEmpty {
+                if toolSummaries.count == 1, let first = toolSummaries.first {
+                    KotoToolCallDisclosure(toolCall: first)
+                } else {
+                    KotoToolCallGroupDisclosure(toolCalls: toolSummaries)
+                }
+            }
+            if !draft.text.isEmpty || isRunning {
+                KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning, hugging: true)
+            }
+        }
+    }
+
+    private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
+        KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
+    }
+}
+
+// MARK: - Mind transcript
+
+private extension KotoIOSModel {
+    func resolveChip(
+        uri: String,
+        explicitLabel: String? = nil,
+        resolved: KotoMindResolvedReference? = nil
+    ) -> KotoMindReferenceChipPresentation {
+        KotoMindReferenceParser.resolveChipPresentation(
+            uri: uri,
+            explicitLabel: explicitLabel,
+            resolved: resolved,
+            machinesById: store.machinesById,
+            projectsById: store.projectsById,
+            sessionsById: store.sessionsById,
+            tasksById: store.kanbanTasksById
+        )
+    }
+}
+
+private struct MindMessageRow: View, Equatable {
+    let model: KotoIOSModel
+    let entry: MindTranscriptEntry
+    let previousTimestamp: String?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.entry == rhs.entry && lhs.previousTimestamp == rhs.previousTimestamp
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp),
+               previousTimestamp.flatMap(KotoADETimestampFormatter.parseISO8601)
+                .map({ date.timeIntervalSince($0) >= 300 }) ?? true {
+                Text(date, format: .dateTime.month().day().hour().minute())
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                    .frame(maxWidth: .infinity)
+            }
+            transcriptRow(entry)
+        }
+    }
+
     // MARK: - Transcript Rows (Solid Surface)
 
     @ViewBuilder
@@ -307,17 +374,12 @@ struct KotoIOSMindTabView: View {
                 deliveryState: deliveryState
             )
 
-        case .assistantMessage(let text, let reasoning, _):
+        case .assistantMessage(let text, _, _):
             VStack(alignment: .leading, spacing: 6) {
-                if let reasoning, !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    KotoThinkingDisclosure(text: reasoning, isStreaming: false)
-                }
-                if !text.isEmpty {
-                    KotoStreamingMarkdownView(markdown: text, isStreaming: false, hugging: true)
-                    let inlineURIs = KotoMindReferenceParser.extractReferenceURIs(from: text)
-                    if !inlineURIs.isEmpty {
-                        referenceChipsRow(uris: inlineURIs, labelsByURI: [:], resolvedByURI: [:])
-                    }
+                KotoStreamingMarkdownView(markdown: text, isStreaming: false, hugging: true)
+                let inlineURIs = KotoMindReferenceParser.extractReferenceURIs(from: text)
+                if !inlineURIs.isEmpty {
+                    referenceChipsRow(uris: inlineURIs, labelsByURI: [:], resolvedByURI: [:])
                 }
             }
             .assistantBubble()
@@ -336,22 +398,6 @@ struct KotoIOSMindTabView: View {
                 .font(KotoDesignTokens.Typography.caption)
                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 .padding(.vertical, 2)
-        }
-    }
-
-    private func handleEntriesCountChange(
-        oldCount: Int,
-        newCount: Int,
-        entries: [MindTranscriptEntry],
-        proxy: ScrollViewProxy
-    ) {
-        if newCount > oldCount, let last = entries.last, case .userMessage = last.kind {
-            scrollFollowState.userDidSendMessage()
-        }
-        if scrollFollowState.isPinnedToBottom {
-            withAnimation(.easeOut(duration: 0.14)) {
-                proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
-            }
         }
     }
 
@@ -402,28 +448,6 @@ struct KotoIOSMindTabView: View {
         }
     }
 
-    private func activeStreamingBlock(draft: MindActiveTurnDraft, isRunning: Bool) -> some View {
-        let toolSummaries = draft.toolProgress.enumerated().map { idx, payload in
-            KotoMindToolDisclosureMapper.mapProgress(payload, index: idx)
-        }
-
-        return VStack(alignment: .leading, spacing: 8) {
-            if !draft.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                KotoThinkingDisclosure(text: draft.reasoning, isStreaming: isRunning)
-            }
-            if !toolSummaries.isEmpty {
-                if toolSummaries.count == 1, let first = toolSummaries.first {
-                    KotoToolCallDisclosure(toolCall: first)
-                } else {
-                    KotoToolCallGroupDisclosure(toolCalls: toolSummaries)
-                }
-            }
-            if !draft.text.isEmpty || isRunning {
-                KotoStreamingMarkdownView(markdown: draft.text, isStreaming: isRunning, hugging: true)
-            }
-        }
-    }
-
     private func referenceChipsRow(
         uris: [String],
         labelsByURI: [String: String],
@@ -431,7 +455,7 @@ struct KotoIOSMindTabView: View {
     ) -> some View {
         KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(uris, id: \.self) { uri in
-                let chip = resolveChip(
+                let chip = model.resolveChip(
                     uri: uri,
                     explicitLabel: labelsByURI[uri],
                     resolved: resolvedByURI[uri]
@@ -462,26 +486,6 @@ struct KotoIOSMindTabView: View {
                 .buttonStyle(.plain)
             }
         }
-    }
-
-    private func resolveChip(
-        uri: String,
-        explicitLabel: String? = nil,
-        resolved: KotoMindResolvedReference? = nil
-    ) -> KotoMindReferenceChipPresentation {
-        KotoMindReferenceParser.resolveChipPresentation(
-            uri: uri,
-            explicitLabel: explicitLabel,
-            resolved: resolved,
-            machinesById: model.store.machinesById,
-            projectsById: model.store.projectsById,
-            sessionsById: model.store.sessionsById,
-            tasksById: model.store.kanbanTasksById
-        )
-    }
-
-    private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
-        KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
     }
 }
 

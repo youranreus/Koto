@@ -45,11 +45,26 @@ struct KotoIOSRootView: View {
     // MARK: - Main Tab Shell
 
     private var mainShell: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                if geometry.size.width > 0, geometry.size.height > 0 {
+                    pager(viewport: geometry.size)
+                }
+            }
+            bottomControls
+        }
+        .background(KotoDesignTokens.Colors.canvasBackground.ignoresSafeArea())
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.isGlobalPanicActive)
+    }
+
+    private func pager(viewport: CGSize) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(KotoIOSTab.allCases) { tab in
                     page(tab)
-                        .containerRelativeFrame([.horizontal, .vertical])
+                        .frame(width: viewport.width, height: viewport.height)
                         .id(tab)
                 }
             }
@@ -57,6 +72,7 @@ struct KotoIOSRootView: View {
         }
         .scrollIndicators(.hidden, axes: .horizontal)
         .scrollTargetBehavior(.paging)
+        .defaultScrollAnchor(.center, for: .initialOffset)
         .scrollPosition(id: Binding<KotoIOSTab?>(
             get: { Optional(model.selectedTab) },
             set: { if let tab = $0 { model.selectedTab = tab } }
@@ -68,31 +84,28 @@ struct KotoIOSRootView: View {
             pageProgress = progress
         }
         .onChange(of: model.selectedTab) { _, _ in composing = false }
-        .background(KotoDesignTokens.Colors.canvasBackground.ignoresSafeArea())
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let notice = model.store.lastNotice {
-                    KotoTransientNoticeToastView(notice: notice) {
-                        if model.store.lastNotice == notice {
-                            model.dismissTransientNotice()
-                        }
+    }
+
+    private var bottomControls: some View {
+        VStack(spacing: 8) {
+            if let notice = model.store.lastNotice {
+                KotoTransientNoticeToastView(notice: notice) {
+                    if model.store.lastNotice == notice {
+                        model.dismissTransientNotice()
                     }
+                }
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let feedback = model.transientFeedback {
+                feedbackPill(feedback)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let feedback = model.transientFeedback {
-                    feedbackPill(feedback)
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            }
 
-                if !composing {
-                    bottomFloatingNavBar
-                }
+            if !composing {
+                bottomFloatingNavBar
             }
         }
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.isGlobalPanicActive)
     }
 
     @ViewBuilder
