@@ -30,6 +30,7 @@ import {
 } from "../src/access.ts";
 import { pastedAttachment } from "../src/attachment-input.ts";
 import { diffChannel, parseDiffRequest } from "../src/diff-access.ts";
+import { localMachineEnrolled } from "../src/discovery.ts";
 import { fileChannel, parseFileRequest } from "../src/file-access.ts";
 import { readNativeStatus } from "../src/native.ts";
 import { previewUrl } from "../src/preview-store.ts";
@@ -324,6 +325,7 @@ function localWorkspace() {
     devConfig.desktopUserDataDir,
     profile,
     {
+      localEnrolled: () => localMachineEnrolled(devConfig.discoveryHome),
       terminalWeb: (url, current) => tools.terminalWeb(url, current),
       terminalData(frame) {
         const content = mainWindow?.webContents;

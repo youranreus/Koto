@@ -97,17 +97,26 @@ export function Choice<T extends string>({
   items,
   value,
   change,
+  description,
   settingId,
 }: {
   label: string;
   items: readonly T[];
   value: T;
   change: (next: T) => void;
+  description?: string;
   settingId?: string | undefined;
 }) {
   return (
     <div className="field" data-setting-id={settingId}>
-      <span>{label}</span>
+      {description ? (
+        <span className="dailySettingsRowText">
+          <strong>{label}</strong>
+          <small>{description}</small>
+        </span>
+      ) : (
+        <span>{label}</span>
+      )}
       <Select.Root
         value={value}
         onValueChange={(v) => {

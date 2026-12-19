@@ -23,6 +23,7 @@ import type { ServiceAction, ServiceReport } from "../service-settings.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
 import type { SystemResult } from "../system-types.ts";
+import { DeviceTabs } from "./device-tabs.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
 export interface DailySettingsToast {
@@ -427,6 +428,8 @@ export function LocalServiceSection({
     );
   }
 
+  const localConnected =
+    view.machines?.find((m) => m.local)?.connected ?? (!view.remote && view.connected);
   const waiting = pending === "disable" || pending === "reset";
 
   if (devRuntime) {
@@ -437,19 +440,21 @@ export function LocalServiceSection({
           <div className="row dailySettingsRow">
             <span className="dailySettingsRowText">
               <strong>
-                {view.connected ? "开发后台服务已连接" : "开发后台服务未连接"}（实例：
+                {localConnected ? "开发后台服务已连接" : "开发后台服务未连接"}（实例：
                 {devRuntime.instance}）
               </strong>
               <small title={devRuntime.discoveryHome}>数据目录：{devRuntime.desktopDataDir}</small>
             </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void onIntent({ kind: "connect" })}
-            >
-              {view.connected ? "重新连接" : "连接服务"}
-            </Button>
+            {!localConnected && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void onIntent({ kind: "connect" })}
+              >
+                连接服务
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -474,7 +479,7 @@ export function LocalServiceSection({
       <div className="formGroup">
         <div className="row dailySettingsRow">
           <span className="dailySettingsRowText">
-            <strong>{view.connected ? "本机后台服务运行中" : "尚未连接本机后台服务"}</strong>
+            <strong>{localConnected ? "本机后台服务运行中" : "尚未连接本机后台服务"}</strong>
             {pending ? (
               <small role="status">{waiting ? "正在等待服务停止…" : "正在检查服务状态…"}</small>
             ) : report ? (
@@ -488,15 +493,17 @@ export function LocalServiceSection({
               runServiceControl("cancelDrain", "取消等待", "secondary")
             ) : (
               <>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy || Boolean(pending)}
-                  onClick={() => void onIntent({ kind: "connect" }).then(() => refresh())}
-                >
-                  {view.connected ? "重新连接" : "连接本机"}
-                </Button>
-                {view.mode !== "cli" && !view.connected && (
+                {!localConnected && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || Boolean(pending)}
+                    onClick={() => void onIntent({ kind: "connect" }).then(() => refresh())}
+                  >
+                    连接本机
+                  </Button>
+                )}
+                {view.mode !== "cli" && !localConnected && (
                   <Button
                     size="sm"
                     variant="primary"
@@ -1173,22 +1180,7 @@ export function MachinePermissionsSection({
 
   return (
     <div className="dailyMachinePermissions">
-      {devices.length > 1 && (
-        <div className="dailyDeviceTabs" role="tablist" aria-label="选择设备">
-          {devices.map((item) => (
-            <button
-              key={item.machineId}
-              type="button"
-              role="tab"
-              aria-selected={item.machineId === device.machineId}
-              className={`settingsPillBtn${item.machineId === device.machineId ? " active" : ""}`}
-              onClick={() => setSelectedMachineId(item.machineId)}
-            >
-              {item.local ? "本机" : item.name}
-            </button>
-          ))}
-        </div>
-      )}
+      <DeviceTabs devices={devices} selected={device.machineId} onSelect={setSelectedMachineId} />
       {loading && !data ? (
         <div className="formGroup">
           <div className="settingsEmptyRow">正在读取设备授权配置…</div>
@@ -1378,7 +1370,8 @@ export function HubAndDevicesSettingsPanel({
                   >
                     复制配对链接
                   </Button>
-                  {devices.some((m) => m.local && m.connected) &&
+                  {!view.localEnrolled &&
+                    devices.some((m) => m.local && m.connected) &&
                     (confirmAction === "enrollLocal" ? (
                       <>
                         <Button

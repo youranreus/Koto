@@ -65,6 +65,7 @@ export type View = LocalView & {
   mode?: Mode | undefined;
   directory?: ReturnType<typeof import("./session-directory.ts").sessionDirectory>;
   machines?: readonly Device[] | undefined;
+  localEnrolled?: boolean | undefined;
   hubStatus?: HubStatus | undefined;
   assistant?: ReturnType<AssistantDesktop["view"]> | undefined;
   assistantError?: string | undefined;

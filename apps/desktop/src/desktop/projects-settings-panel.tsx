@@ -17,6 +17,7 @@ import {
   authorizationLabels,
   SettingsSelectField,
 } from "./daily-settings-panels.tsx";
+import { DeviceTabs } from "./device-tabs.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
 export interface SettingsToastPayload {
@@ -464,25 +465,14 @@ export function ProjectsSettingsPanel({
         </div>
       </div>
 
-      {machines.length > 1 && (
-        <div className="dailyDeviceTabs" role="tablist" aria-label="选择设备">
-          {machines.map((item) => (
-            <button
-              key={item.machineId}
-              type="button"
-              role="tab"
-              aria-selected={item.machineId === activeMachineId}
-              className={`settingsPillBtn${item.machineId === activeMachineId ? " active" : ""}`}
-              onClick={() => {
-                setSelectedMachineId(item.machineId);
-                setExpandedId(null);
-              }}
-            >
-              {item.local ? "本机" : item.name}
-            </button>
-          ))}
-        </div>
-      )}
+      <DeviceTabs
+        devices={machines}
+        selected={activeMachineId}
+        onSelect={(id) => {
+          setSelectedMachineId(id);
+          setExpandedId(null);
+        }}
+      />
 
       <h4 className="dailyNumeric">已添加项目（{rows.length}）</h4>
       <div className="formGroup" data-setting-id="projects-list">

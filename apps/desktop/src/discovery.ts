@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { daemonDiscoveryInfoSchema } from "@koto/client-core";
@@ -32,4 +32,9 @@ export async function readDiscovery(home: string) {
   } finally {
     await handle.close();
   }
+}
+
+// Match the Machine enrollment guard without reading any secret contents.
+export function localMachineEnrolled(home: string) {
+  return existsSync(join(home, ".koto", "userdata", "secrets", "hub-credentials.json"));
 }

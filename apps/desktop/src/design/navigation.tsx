@@ -657,7 +657,7 @@ export function Navigation({
         }}
       >
         <span className="avatar">
-          <AssistantAvatar name={name} size={56} />
+          <AssistantAvatar size={56} />
           {(() => {
             const mindOnline = connected ? Boolean(connected.assistantSidebar?.online) : !offline;
             return (

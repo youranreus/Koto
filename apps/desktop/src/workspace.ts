@@ -33,6 +33,7 @@ import { terminalAction } from "./terminal-actions.ts";
 import { TerminalScreens } from "./terminal-screens.ts";
 
 interface Operations extends AttachmentServices {
+  localEnrolled?(): boolean;
   terminalWeb?(url: string, current: () => boolean): Promise<unknown>;
   terminalData?(frame: TerminalFrame): void | Promise<void>;
   connect(
@@ -72,6 +73,7 @@ export class DesktopWorkspace {
   private readonly io: Operations;
   private readonly publish: (view: View) => void;
   private assistant: AssistantDesktop | undefined;
+  private localEnrolled = false;
   private revision = 0;
   private key = randomUUID();
   private local!: LocalClient;
@@ -319,6 +321,7 @@ export class DesktopWorkspace {
       targetKey: this.key,
       remote: this.remote,
       hubStatus: this.hubStatus(),
+      localEnrolled: this.localEnrolled,
       assistantName,
       assistant: this.assistant?.view(),
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
@@ -418,6 +421,7 @@ export class DesktopWorkspace {
         connection.close();
         return;
       }
+      this.localEnrolled = this.io.localEnrolled?.() ?? false;
       await dual.connectLocal(connection);
       if (dual !== this.dual || this.closed) return;
       if (!this.profile.current.mode || this.profile.current.servicePaused)
@@ -519,7 +523,10 @@ export class DesktopWorkspace {
       hub = this.dual.services();
     if (!auth || !hub?.connected || hub.hubId !== auth.hubId || hub.deviceId !== auth.deviceId)
       throw new StatusDenied();
-    if (kind === "enrollLocal" && (!this.local.connected || this.mode === "remote"))
+    if (
+      kind === "enrollLocal" &&
+      (!this.local.connected || this.mode === "remote" || this.io.localEnrolled?.())
+    )
       throw new StatusDenied();
     const reply = hubEnrollIssueMachineResultSchema.parse(
       await hub.request(
@@ -546,8 +553,13 @@ export class DesktopWorkspace {
       reply.ttlSeconds > 600
     )
       throw new StatusDenied();
-    if (kind === "enrollLocal") await this.local.enrollDevice(reply.enrollUri, auth.hubId);
-    else {
+    if (kind === "enrollLocal") {
+      await this.local.enrollDevice(reply.enrollUri, auth.hubId);
+      if (!this.closed && this.key === targetKey) {
+        this.localEnrolled = true;
+        this.publish(this.view());
+      }
+    } else {
       if (!this.io.copyLink) throw new StatusDenied();
       await this.io.copyLink(reply.enrollUri);
     }

@@ -716,7 +716,7 @@ export function Desktop({
     </>
   ) : (
     <>
-      <AssistantAvatar name={name} size={24} />
+      <AssistantAvatar size={24} />
       <strong>{name}</strong>
     </>
   );

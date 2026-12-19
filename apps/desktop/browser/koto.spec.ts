@@ -5242,6 +5242,41 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   const mindBtn = page.locator("[data-sidebar-mind='true']");
   await expect(mindBtn).toBeEnabled();
   await expect(mindBtn).toContainText("小琴");
+  const eyes = mindBtn.locator(".robotEyes");
+  const eyeX = () => eyes.evaluate((node) => node.getBoundingClientRect().x);
+  const center = await eyes.boundingBox();
+  if (!center) throw Error("Missing robot eyes");
+  for (const reducedMotion of ["reduce", "no-preference"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    const head = mindBtn.locator(".robotHead");
+    await expect
+      .poll(() => head.evaluate((node) => getComputedStyle(node).transform === "none"))
+      .toBe(reducedMotion === "reduce");
+    await page.mouse.move(1, center.y, { steps: 3 });
+    await expect.poll(eyeX).toBeLessThan(center.x - 2);
+    await page.mouse.move(1150, center.y, { steps: 3 });
+    await expect.poll(eyeX).toBeGreaterThan(center.x + 2);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  // An explicit app preference wins even when macOS requests reduced motion.
+  await page.keyboard.press("Meta+,");
+  const motionChoice = page.getByRole("combobox", { name: "减少动态效果" });
+  for (const choice of ["从不减少", "始终减少", "跟随系统"]) {
+    await motionChoice.click();
+    await page.getByRole("option", { name: choice, exact: true }).click();
+    const fullMotion = choice === "从不减少";
+    await expect
+      .poll(() => eyes.evaluate((node) => getComputedStyle(node).animationName))
+      .toBe(fullMotion ? "kotoRobotBlink" : "none");
+    await expect
+      .poll(() =>
+        mindBtn
+          .locator(".robotHead")
+          .evaluate((node) => getComputedStyle(node).transform !== "none"),
+      )
+      .toBe(fullMotion);
+  }
+  await page.keyboard.press("Escape");
   await expect(mindBtn).toContainText("1");
   await expect(page.locator("[data-sidebar-devices='true']")).toContainText("2 台设备已连接");
 
@@ -5338,7 +5373,26 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await expect(drawerSash).toBeVisible();
   await drawerSash.fill("420");
   await expect(drawerSash).toHaveValue("420");
-  await expect(drawer.locator("[data-assistant-avatar-trigger='true']")).toBeVisible();
+  const avatar = drawer.locator("[data-assistant-avatar-trigger='true']");
+  await avatar.click();
+  const palette = page.getByRole("dialog", { name: "选择头像颜色" });
+  await expect(palette.getByRole("button")).toHaveCount(8);
+  await expect(palette.locator('input[type="file"]')).toHaveCount(0);
+  const mint = palette.getByRole("button", { name: "薄荷绿" });
+  await mint.click();
+  await expect(mint).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('svg.assistantAvatar[data-color="green"]')).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  const nameButton = drawer.locator(".m7DrawerNameBtn");
+  const nameHeight = await nameButton.evaluate((node) => node.getBoundingClientRect().height);
+  await nameButton.click();
+  const nameField = drawer.getByRole("textbox", { name: "编辑助理显示名" });
+  await expect(nameField).toBeFocused();
+  await expect(nameField).toHaveCSS("height", nameHeight + "px");
+  await nameField.press("Escape");
+  await expect(nameButton).toBeVisible();
   await expect(drawer.locator("[data-assistant-drawer-settings='true']")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);

@@ -17,7 +17,7 @@
 2. **新版助理主对话、Grok Bot 风格顶栏/可拖拽右侧抽屉与 ADE 同款共享输入（`packages/design/src/composer.tsx`、`mention-node.tsx`、`mentions.ts`、`apps/desktop/src/desktop/assistant-panels.tsx`、`assistant-avatar.tsx`、`design/composer-panel.tsx`、`design/message-views.tsx`、`design/rich-content-utils.ts`、`design/rich-content.tsx`、`design/entry.tsx`、`desktop.tsx`）**：
    - 开放侧栏 `<助理名>` 入口（自定义头像同步、动态名称、Hub 在线态圆点、待审批派发徽章、全局锁定标记）及 `⌘1` / `⌘K` 快捷跳转，纯远程零本地项目场景下不再被「还没有项目」遮挡。
    - 对话顶栏收口为居中悬浮身份胶囊（参考 Grok Bot：单层清晰描边、hover 渐显右箭头 `>`，点击展开/收起右侧抽屉），隐藏助理视图左侧消息刻度轨，保持干净对话画布。
-   - 右侧抽屉（`AssistantInspectorDrawer`）融合 Grok Bot 布局与旧版 Swift 助理抽屉：对齐 Grok Bot 顶部 52px 条与 34×34px 圆形幽灵按钮（左上齿轮直达「设置 → 助理」、右上关闭）、单条可拖拽分割线 `<ResizeSash>`（300–640px 持久化宽度）、居中 64px 可配置头像（图标 / 上传图片 / 配色 / 重置，本地跨侧栏/顶栏/抽屉实时同步）与可内联编辑显示名，下方为「概览（待审批派发、近期派发、已固定上下文、全局紧急停止）」「设备状态（设备列表、内联引用/固定、单机紧急停止）」「任务看板（紧凑看板 + 全屏看板入口）」三页签；「近期派发」移入抽屉不再打断对话流。
+   - 右侧抽屉（`AssistantInspectorDrawer`）融合 Grok Bot 布局与旧版 Swift 助理抽屉：对齐 Grok Bot 顶部 52px 条与 34×34px 细描边圆形按钮（左上齿轮直达「设置 → 助理」、右上关闭）、单条可拖拽分割线 `<ResizeSash>`（300–640px 持久化宽度）、居中 64px 圆润的机器人头像（哑光面板，机身随指针轻微转动，眼睛跟随并眨眼）。「减少动态效果」仅在选择「跟随系统」时读取系统偏好，「始终减少」仅保留眼睛跟随，「从不减少」启用完整动效，点击头像展开八色面板，选色立即在本机侧栏、顶栏和抽屉同步，再次点击头像或在面板外点击即可收起。点击显示名原位编辑，回车或失焦保存，Esc 取消。下方为「概览（待审批派发、近期派发、已固定上下文、全局紧急停止）」「设备状态（设备列表、内联引用/固定、单机紧急停止）」「任务看板（紧凑看板 + 全屏看板入口）」三页签；「近期派发」移入抽屉不再打断对话流。
    - 助理输入框直接复用 ADE 同款 `ComposerPanel`（`data-composer="" data-assistant=""`，空草稿默认单行紧凑胶囊态），`@` 补全支持跨设备项目/会话/任务/设备，选中后直接以 Lexical `MentionNode` 内联富文本蓝色标签插入输入框（与 `@文件`/`$技能` 交互一致，无额外上方胶囊条），发出后的用户消息与助理回复统一使用 `.inlineMentionTag` 渲染且自动去重；保留 `+` 附件/粘贴剪贴板图片菜单、超 32 KiB 粘贴转附件与停止回复按钮。
    - 接入 `AssistantRecoveryBanners`：未知轮次恢复与失败/未知发送恢复，所有高敏动作均携带 `data-collaboration-target` 与 `data-assistant-action` 信任点击手势。
 3. **全屏三列看板与深链（`assistant-panels.tsx`、`desktop.tsx`）**：

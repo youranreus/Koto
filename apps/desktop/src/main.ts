@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connectHub, connectLoopback, enrollHub } from "@koto/client-core";
 import {
@@ -34,6 +34,7 @@ import {
 import { allowsAsset, serveAsset } from "./assets.ts";
 import { pastedAttachment } from "./attachment-input.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
+import { localMachineEnrolled } from "./discovery.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { checkService } from "./managed.ts";
 import { importLegacyPairing, migrateLegacyFlag } from "./migrate-legacy.ts";
@@ -256,6 +257,7 @@ function localWorkspace() {
     root,
     profile,
     {
+      localEnrolled: () => localMachineEnrolled(userInfo().homedir),
       terminalWeb: (url, current) => tools.terminalWeb(url, current),
       terminalData(frame) {
         const content = main?.webContents;

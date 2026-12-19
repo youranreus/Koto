@@ -3504,6 +3504,17 @@ function ConnectedWindow({
                 <Choice
                   settingId="permissions-default"
                   label="新会话默认权限"
+                  description={[
+                    {
+                      "approval-required": "修改文件或执行命令前先征求你的同意。",
+                      "auto-accept-edits": "允许智能体自动修改文件。",
+                      auto: "允许智能体自动执行操作，需要确认时会询问你。",
+                      "full-access": "完全访问允许智能体直接修改文件和执行命令。",
+                    }[effectiveDraftPermission],
+                    view.maxRuntimeMode && view.maxRuntimeMode !== "full-access"
+                      ? `当前设备或项目权限上限为「${runtimeNames[view.maxRuntimeMode]}」。`
+                      : "",
+                  ].join("")}
                   items={allowedPermissions.map((id) => runtimeNames[id])}
                   value={runtimeNames[effectiveDraftPermission]}
                   change={(name) => {
@@ -3514,15 +3525,6 @@ function ConnectedWindow({
                     }
                   }}
                 />
-                {view.maxRuntimeMode && view.maxRuntimeMode !== "full-access" && (
-                  <p>
-                    当前设备或项目权限上限为「{runtimeNames[view.maxRuntimeMode]}
-                    」，更高档位已禁用。
-                  </p>
-                )}
-                {effectiveDraftPermission === "full-access" && (
-                  <p>完全访问允许智能体直接修改文件和执行命令。</p>
-                )}
                 {strategy && (
                   <div className="field" data-setting-id="permissions-current">
                     <span>当前会话</span>

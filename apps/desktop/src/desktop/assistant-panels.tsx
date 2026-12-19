@@ -11,21 +11,14 @@ import {
   TextArea,
 } from "@koto/design";
 import { type MindSettingsUpdateParams, mindKeyProvider } from "@koto/protocol";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, WorkspaceOptionsEditor } from "../session-options.tsx";
 import { type AssistantPreferences, settingsGesture } from "../settings-access.ts";
 import { TaskBoard } from "../task-board.tsx";
-import {
-  AssistantAvatar,
-  AVATAR_COLOR_OPTIONS,
-  AVATAR_GLYPH_OPTIONS,
-  DEFAULT_ASSISTANT_AVATAR,
-  readImageFileAsAvatarDataUrl,
-  useAssistantAvatar,
-} from "./assistant-avatar.tsx";
+import { AssistantAvatar, AVATAR_COLOR_OPTIONS, useAssistantAvatar } from "./assistant-avatar.tsx";
 import { type CollaborationSource, resolveCollaborationSource } from "./assistant-controller.ts";
 
 type AssistantData = NonNullable<View["assistant"]>;
@@ -720,18 +713,18 @@ export function AssistantInspectorDrawer({
   onTask: (action: TaskAction) => Promise<void>;
   onToast: (toast: { message: string; tone?: "default" | "danger" }) => void;
 }) {
-  const [avatarConfig, setAvatarConfig] = useAssistantAvatar();
+  const [avatarColor, setAvatarColor] = useAssistantAvatar();
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(view.assistantName ?? "");
   const [savingName, setSavingName] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (editingName) {
-      requestAnimationFrame(() => nameInputRef.current?.focus());
+      nameInputRef.current?.focus({ preventScroll: true });
+      nameInputRef.current?.select();
     }
   }, [editingName]);
 
@@ -829,11 +822,11 @@ export function AssistantInspectorDrawer({
               <button
                 type="button"
                 className="m7AvatarTrigger"
-                aria-label="自定义助理头像"
-                title="自定义头像"
+                aria-label="更改助理头像颜色"
+                title="更改头像颜色"
                 data-assistant-avatar-trigger="true"
               >
-                <AssistantAvatar name={assistantName} size={64} config={avatarConfig} />
+                <AssistantAvatar size={64} />
                 <span className="m7AvatarTriggerOverlay" aria-hidden="true">
                   <Icon name="pencil" size="sm" />
                 </span>
@@ -844,151 +837,52 @@ export function AssistantInspectorDrawer({
               align="center"
               sideOffset={8}
               className="m7AvatarPopover"
+              aria-label="选择头像颜色"
             >
-              <div className="m7AvatarPopoverBody">
-                <div className="m7AvatarModeRow">
-                  <Button
-                    size="sm"
-                    variant={avatarConfig.mode === "glyph" ? "primary" : "secondary"}
-                    onClick={() => setAvatarConfig({ ...avatarConfig, mode: "glyph" })}
+              <fieldset className="m7AvatarColorRow" aria-label="头像颜色">
+                {AVATAR_COLOR_OPTIONS.map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className="m7AvatarColorSwatch"
+                    aria-label={item.label}
+                    title={item.label}
+                    aria-pressed={avatarColor === item.id}
+                    onClick={() => setAvatarColor(item.id)}
                   >
-                    图标
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={avatarConfig.mode === "image" ? "primary" : "secondary"}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Icon name="image" size="xs" />
-                    <span>上传</span>
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setAvatarConfig(DEFAULT_ASSISTANT_AVATAR);
-                      setAvatarMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="rotate-ccw" size="xs" />
-                    <span>重置</span>
-                  </Button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="m7HiddenInput"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      void readImageFileAsAvatarDataUrl(file).then(
-                        (dataUrl) => {
-                          setAvatarConfig({
-                            ...avatarConfig,
-                            mode: "image",
-                            imageDataUrl: dataUrl,
-                          });
-                          setAvatarMenuOpen(false);
-                        },
-                        () => {
-                          onToast({ message: "无法读取所选图片，请换一张重试。", tone: "danger" });
-                        },
-                      );
-                    }}
-                  />
-                </div>
-
-                <fieldset className="m7AvatarGlyphGrid" aria-label="头像图标">
-                  {AVATAR_GLYPH_OPTIONS.map((item) => {
-                    const selected =
-                      avatarConfig.mode === "glyph" && avatarConfig.glyph === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`m7AvatarGlyphBtn${selected ? " isSelected" : ""}`}
-                        title={item.label}
-                        aria-label={item.label}
-                        aria-pressed={selected}
-                        onClick={() =>
-                          setAvatarConfig({ ...avatarConfig, mode: "glyph", glyph: item.id })
-                        }
-                      >
-                        {item.icon ? (
-                          <Icon name={item.icon} size="sm" />
-                        ) : (
-                          <span>{Array.from(assistantName)[0] ?? "助"}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </fieldset>
-
-                <fieldset className="m7AvatarColorRow" aria-label="头像颜色">
-                  {AVATAR_COLOR_OPTIONS.map((item) => {
-                    const selected =
-                      avatarConfig.mode === "glyph" && avatarConfig.color === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`m7AvatarColorSwatch color-${item.id}${selected ? " isSelected" : ""}`}
-                        title={item.label}
-                        aria-label={item.label}
-                        aria-pressed={selected}
-                        onClick={() =>
-                          setAvatarConfig({ ...avatarConfig, mode: "glyph", color: item.id })
-                        }
-                      >
-                        {selected && <Icon name="check" size="xs" />}
-                      </button>
-                    );
-                  })}
-                </fieldset>
-              </div>
+                    <span style={{ backgroundColor: item.fill }} />
+                  </button>
+                ))}
+              </fieldset>
             </Popover.Content>
           </Popover.Root>
 
           {editingName ? (
-            <div className="m7DrawerNameEdit">
-              <input
-                ref={nameInputRef}
-                type="text"
-                className="m7DrawerNameInput"
-                aria-label="编辑助理显示名"
-                placeholder="助理"
-                disabled={savingName}
-                data-settings-action={renameGesture}
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void commitName();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setNameDraft(view.assistantName ?? "");
-                    setEditingName(false);
-                  }
-                }}
-                onBlur={() => {
+            <input
+              ref={nameInputRef}
+              type="text"
+              className="m7DrawerNameInput"
+              aria-label="编辑助理显示名"
+              placeholder="助理"
+              readOnly={savingName}
+              data-settings-action={renameGesture}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
                   void commitName();
-                }}
-              />
-              <Button
-                size="sm"
-                variant="primary"
-                shape="circle"
-                aria-label="保存助理名称"
-                disabled={savingName}
-                data-settings-action={renameGesture}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void commitName()}
-              >
-                <Icon name="check" size="xs" />
-              </Button>
-            </div>
+                } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setNameDraft(view.assistantName ?? "");
+                  setEditingName(false);
+                }
+              }}
+              onBlur={() => {
+                void commitName();
+              }}
+            />
           ) : (
             <button
               type="button"

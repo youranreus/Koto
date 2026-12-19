@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { connectLoopback, LocalClient, type LocalConnection } from "@koto/client-core";
 import { expect, test, vi } from "vitest";
 import { localIntent } from "./access.ts";
-import { readDiscovery } from "./discovery.ts";
+import { localMachineEnrolled, readDiscovery } from "./discovery.ts";
 import { LocalDesktop, latestUsage, transcript } from "./local.ts";
 
 test("only the active main frame can request a closed set of local actions", () => {
@@ -29,6 +29,17 @@ test("only the active main frame can request a closed set of local actions", () 
     localIntent(sender, { ...event, senderFrame: { ...mainFrame } }, [submit]),
   ).toThrow();
   expect(() => localIntent(undefined, event, [submit])).toThrow();
+});
+
+test("local pairing follows the service credentials in the selected home", ({ onTestFinished }) => {
+  const home = mkdtempSync(join(tmpdir(), "koto-enrollment-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const secrets = join(home, ".koto", "userdata", "secrets");
+  mkdirSync(secrets, { recursive: true, mode: 0o700 });
+  expect(localMachineEnrolled(home)).toBe(false);
+  writeFileSync(join(secrets, "hub-credentials.json"), "", { mode: 0o600 });
+  expect(localMachineEnrolled(home)).toBe(true);
+  expect(localMachineEnrolled(join(home, "dev"))).toBe(false);
 });
 
 test("only reads the private user-owned local daemon file and refuses symbolic links", async ({
