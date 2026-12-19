@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -104,21 +104,82 @@ async function build(version: string, previous: string | undefined, dir: string)
   run("bash", script, "--release", version, version);
   return version;
 }
+export function signingIdentity(list: string, requested?: string) {
+  const matches = new Map<string, string>();
+  for (const line of list.split("\n")) {
+    const match =
+      /^\s*\d+\)\s+([a-fA-F0-9]{40})\s+"(Developer ID Application: .+ \(UT6A2M8G3J\))"\s*$/.exec(
+        line,
+      );
+    if (match?.[1] && match[2] && (!requested || requested === match[2]))
+      matches.set(match[1], match[2]);
+  }
+  const [identity] = matches.values();
+  if (!identity)
+    throw Error(
+      requested
+        ? "指定的签名证书不可用，请核对 DEVELOPER_ID_APPLICATION。"
+        : "未找到有效的 Developer ID Application 证书，请检查团队 UT6A2M8G3J 的证书和私钥。",
+    );
+  if (matches.size !== 1)
+    throw Error(
+      "找到多个有效签名身份，请用 DEVELOPER_ID_APPLICATION 指定唯一的完整证书名称，或在钥匙串中处理同名证书。",
+    );
+  return identity;
+}
+
+const profile = process.env.KOTO_NOTARY_PROFILE || "Koto";
+function preflight() {
+  const errors: string[] = [];
+  const options = {
+    encoding: "utf8",
+    timeout: 30000,
+    env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+  } as const;
+  const keys = spawnSync("security", ["find-identity", "-v", "-p", "codesigning"], options);
+  let identity: string | undefined;
+  try {
+    if (keys.status !== 0) throw Error("无法读取钥匙串，请检查登录钥匙串是否已解锁。");
+    identity = signingIdentity(keys.stdout, process.env.DEVELOPER_ID_APPLICATION);
+    console.log("签名证书可用。");
+  } catch (error) {
+    errors.push((error as Error).message);
+  }
+  const apple = spawnSync(
+    "xcrun",
+    ["notarytool", "history", "--keychain-profile", profile, "--output-format", "json"],
+    { ...options, stdio: ["ignore", "ignore", "pipe"] },
+  );
+  if (apple.status === 0) console.log("Apple 公证凭据验证通过。");
+  else
+    errors.push(
+      apple.stderr?.includes("No Keychain password item found")
+        ? `未找到公证配置「${profile}」。请运行 xcrun notarytool store-credentials Koto，或用 KOTO_NOTARY_PROFILE 指定已有配置。`
+        : `无法验证公证配置「${profile}」，请检查 Xcode、网络和 Apple 凭据。`,
+    );
+  const github = spawnSync(
+    "gh",
+    ["api", `repos/${repo}`, "--jq", ".permissions.push and (.archived | not)"],
+    options,
+  );
+  if (github.status !== 0) errors.push("无法访问 GitHub 仓库，请检查网络和 gh auth status。");
+  else if (github.stdout.trim() !== "true")
+    errors.push("GitHub 仓库不可写，请核对账号权限和仓库归档状态。");
+  else console.log("GitHub 仓库写入权限检查通过。");
+  if (!identity || errors.length) throw Error(errors.join("\n"));
+  return identity;
+}
+
 async function release(version: string) {
   validateVersion(version, []);
   assert(process.platform === "darwin" && process.arch === "arm64", "请使用 Apple Silicon Mac");
+  process.env.DEVELOPER_ID_APPLICATION = preflight();
   const tag = `v${version}`;
   const dir = resolve(".koto-dev/releases", tag);
   mkdirSync(dir, { recursive: true });
   const image = join(dir, name);
   const notes = join(dir, "notes.md");
   const state = join(dir, "candidate.json");
-  const identity = process.env.DEVELOPER_ID_APPLICATION;
-  const profile = process.env.KOTO_NOTARY_PROFILE || "Koto";
-  assert(
-    identity?.startsWith("Developer ID Application: ") && identity.endsWith(" (UT6A2M8G3J)"),
-    "请设置 DEVELOPER_ID_APPLICATION 为完整证书名称",
-  );
   assert(
     [
       `git@github.com:${repo}.git`,
@@ -299,12 +360,14 @@ async function release(version: string) {
 if (import.meta.main) {
   const version = process.argv[2] ?? "";
   try {
-    await release(version);
+    if (version === "--check") preflight();
+    else await release(version);
   } catch (error) {
     if (newer(version, "0.0.0")) {
       const dir = resolve(".koto-dev/releases", `v${version}`);
       if (existsSync(dir)) writeFileSync(join(dir, "failure.log"), String(error));
     }
-    throw error;
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
   }
 }

@@ -9,9 +9,14 @@
 | `pnpm check` | 根据上游分支和工作区差异运行类型检查、变更文件 Lint 和相关单元测试。涉及生成物时重新生成并检查差异。纯文档跳过 |
 | `pnpm verify` | 检查生成物、类型、Lint、全仓单元测试、浏览器测试和桌面启动 |
 | `pnpm build:dmg` | 使用本机签名生成 `apps/desktop/dist/KotoMac-arm64.dmg`，不改版本、不公证、不上传 |
+| `pnpm release --check` | 只读检查签名身份、Apple 公证凭据及 GitHub 仓库写入权限，不构建或发布 |
 | `pnpm release 1.0.0` | 从干净且与 origin 同步的 master 准备指定正式版本，上传 GitHub 草稿后停止 |
 
-使用 Node 26、仓库指定的 pnpm、Xcode 和 Developer ID Application 证书。先按 [README](../../README.md) 安装依赖及 Chromium。正式发布需登录具有仓库发布权限的 gh，设置环境变量 `DEVELOPER_ID_APPLICATION` 为完整证书名称。使用 `xcrun notarytool store-credentials Koto` 交互保存公证凭据。已有钥匙串配置可用 `KOTO_NOTARY_PROFILE` 指定，凭据不得写入仓库。
+使用 Node 26、仓库指定的 pnpm、Xcode 和 Developer ID Application 证书。先按 [README](../../README.md) 安装依赖及 Chromium。正式发布前自动检查以下三项，任一失败都会在构建前停止。
+
+- 自动选择团队 UT6A2M8G3J 唯一有效的 Developer ID Application 签名身份。多个身份时可用 `DEVELOPER_ID_APPLICATION` 指定唯一的完整证书名称。
+- 复用 gh 登录状态，检查仓库是否可写。首次使用可运行 `gh auth login`。
+- 使用 `xcrun notarytool store-credentials Koto` 交互保存公证凭据。已有钥匙串配置可用 `KOTO_NOTARY_PROFILE` 指定，凭据不得写入仓库。
 
 ## 准备草稿
 
