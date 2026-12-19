@@ -554,6 +554,7 @@ export function Desktop({
   const [chatWidth, setChatWidth] = useState(() => window.innerWidth);
   const chatRef = useRef<HTMLDivElement>(null);
   const [section, category] = useState("");
+  const [settingsNavSeq, setSettingsNavSeq] = useState(0);
   const [width, measure] = useState(window.innerWidth);
   const [left, setLeft] = useState(268);
 
@@ -803,6 +804,7 @@ export function Desktop({
 
   function settings(page = "") {
     category(page);
+    setSettingsNavSeq((seq) => seq + 1);
     show("设置");
   }
 
@@ -2897,6 +2899,8 @@ export function Desktop({
               })}
               connectedAbout={connected?.aboutSettings}
               start={connected ? section || "常规" : section}
+              startSeq={settingsNavSeq}
+              onPageChange={category}
               narrow={width < 700}
               recover={(reason) => {
                 if (reason === "权限不足" ? fault === reason : offline) recover();

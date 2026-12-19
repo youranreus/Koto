@@ -4586,7 +4586,8 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await page.locator("#settings-快捷键").click();
   await expect(dialog.locator("[data-settings-shortcuts='true']")).toBeVisible();
   await expect(dialog).toContainText("打开变更审阅");
-  await dialog.getByRole("button", { name: "⌘/Ctrl+Enter 发送" }).click();
+  await dialog.getByRole("combobox", { name: "发送快捷键" }).click();
+  await page.getByRole("option", { name: "⌘/Ctrl+Enter 发送" }).click();
 
   // 5. Reopen onboarding from 常规
   await page.locator("#settings-常规").click();

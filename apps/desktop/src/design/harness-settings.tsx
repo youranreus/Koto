@@ -1,4 +1,4 @@
-import { Button, Icon, Input, Switch } from "@koto/design";
+import { Button, Icon, Input, Select, Switch } from "@koto/design";
 import type { HarnessConfigPatch, HarnessConfigRecord, HarnessId } from "@koto/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HARNESS_TERMINAL_ACTIONS } from "../desktop/system-controller.ts";
@@ -715,21 +715,34 @@ function HarnessDetailSection({
           {effectiveEnabled && !harness.unavailable && (
             <span className="harnessMetaStat">{totalModelsCount} 个模型</span>
           )}
-          {onRunTerminalAction && HARNESS_TERMINAL_ACTIONS[harnessId]?.length > 0 && (
-            <div className="dailySettingsActions">
-              {HARNESS_TERMINAL_ACTIONS[harnessId].map((item) => (
-                <Button
-                  key={item.intent.action}
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onRunTerminalAction(item.intent)}
-                >
-                  {item.label}
-                </Button>
-              ))}
-            </div>
-          )}
+          {(() => {
+            if (!onRunTerminalAction || !effectiveEnabled || !harness.unavailable) return null;
+            const actions = HARNESS_TERMINAL_ACTIONS[harnessId] ?? [];
+            const visibleActions =
+              harness.status === "not_installed"
+                ? actions.filter((item) => item.intent.action !== "login")
+                : harness.status === "not_authenticated"
+                  ? actions.filter((item) => item.intent.action === "login")
+                  : harness.resolvedCliPath
+                    ? actions.filter((item) => item.intent.action !== "install")
+                    : actions.filter((item) => item.intent.action !== "login");
+            if (visibleActions.length === 0) return null;
+            return (
+              <div className="dailySettingsActions">
+                {visibleActions.map((item) => (
+                  <Button
+                    key={item.intent.action}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onRunTerminalAction(item.intent)}
+                  >
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="row harnessFieldRow" data-setting-id="harness-display-name">
@@ -974,43 +987,55 @@ function HarnessDetailSection({
       <h4>模型</h4>
       <div className="formGroup" data-setting-id="harness-models">
         {(thinkingLevels.length > 0 || effectiveThinking) && (
-          <div className="row dailySettingsRow" data-setting-id="harness-thinking">
-            <span className="dailySettingsRowText">
-              <strong>默认思考深度</strong>
+          <div className="field" data-setting-id="harness-thinking">
+            <span>
+              默认思考深度
               <small>新建会话或切换至此工具时默认使用的思考深度</small>
             </span>
-            <div className="settingsPillGroup">
-              {[
-                { value: "", label: "默认" },
-                ...thinkingLevels.map((level) => ({
-                  value: level.value,
-                  label: thinkingLevelName(level.value, level.label),
-                })),
-              ].map((option) => (
-                <button
-                  key={option.value || "default"}
-                  type="button"
-                  className={`settingsPillBtn${effectiveThinking === option.value ? " active" : ""}`}
-                  aria-pressed={effectiveThinking === option.value}
-                  data-settings-action={toolGesture}
-                  disabled={disconnected}
-                  onClick={() => {
-                    if (effectiveThinking === option.value) return;
-                    const prev = optimisticThinking;
-                    setOptimisticThinking({ baseline: persistedThinking, value: option.value });
-                    void commitPatch(
-                      { harnessId, defaultThinkingLevel: option.value },
-                      {
-                        message: `已更新默认思考深度为「${option.label}」`,
-                        onFail: () => setOptimisticThinking(prev),
-                      },
-                    );
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+            <Select.Root
+              value={effectiveThinking || "__default__"}
+              disabled={disconnected}
+              onValueChange={(nextValue) => {
+                const next = nextValue === "__default__" ? "" : nextValue;
+                if (effectiveThinking === next) return;
+                const matched = [
+                  { value: "", label: "默认" },
+                  ...thinkingLevels.map((level) => ({
+                    value: level.value,
+                    label: thinkingLevelName(level.value, level.label),
+                  })),
+                ].find((opt) => opt.value === next);
+                const label = matched?.label ?? (next || "默认");
+                const prev = optimisticThinking;
+                setOptimisticThinking({ baseline: persistedThinking, value: next });
+                void commitPatch(
+                  { harnessId, defaultThinkingLevel: next },
+                  {
+                    message: `已更新默认思考深度为「${label}」`,
+                    onFail: () => setOptimisticThinking(prev),
+                  },
+                );
+              }}
+            >
+              <Select.Trigger aria-label="默认思考深度" data-settings-action={toolGesture}>
+                <Select.Value />
+                <Select.Icon />
+              </Select.Trigger>
+              <Select.Content align="end">
+                <Select.Item value="__default__">默认</Select.Item>
+                {thinkingLevels.map((level) => (
+                  <Select.Item key={level.value} value={level.value}>
+                    {thinkingLevelName(level.value, level.label)}
+                  </Select.Item>
+                ))}
+                {effectiveThinking &&
+                  !thinkingLevels.some((level) => level.value === effectiveThinking) && (
+                    <Select.Item value={effectiveThinking}>
+                      {thinkingLevelName(effectiveThinking, effectiveThinking)}
+                    </Select.Item>
+                  )}
+              </Select.Content>
+            </Select.Root>
           </div>
         )}
         <div className="row harnessModelToolbar">

@@ -216,7 +216,26 @@ PATH="/usr/bin:/bin:/usr/sbin:/sbin" bash -c '
      - macOS 需登录项批准时 `[current registerAndReturnError:]` 返回 `NO` 且状态转为 `SMAppServiceStatusRequiresApproval`，`bridge.m` 此前直接返回 `false` 导致误报失败。
    - 修复：`sign-desktop.sh` 在签名前归一化 `koto-machine`（`u+rwX,go+rX,go-w`）与 `LaunchAgents` plist（`0755`/`0644`）权限；`bridge.m` 允许 `notRegistered | notFound` 执行注册并将 `enabled | requiresApproval` 视为有效状态流转；`native.ts`、`managed.ts`、`service-settings.ts` 在核验 `/Applications/KotoMac.app` 签名与 `Contents/Library/LaunchAgents/dev.koto.machine.plist` 完整存在后允许首次注册并准确提示状态。
 
-- **用户亲验状态**：待用户使用重新构建并签名的 `apps/desktop/dist/KotoMac.app` 复验上述 5 项修复并确认 Release 体验（亲验确认前不关闭 `#144`，不启动 M9 旧目标移除）。
+- **用户亲验状态**：待用户使用重新构建并签名的 `apps/desktop/dist/KotoMac.app` 复验修复并确认 Release 体验（亲验确认前不关闭 `#144`，不启动 M9 旧目标移除）。
+
+### 第二轮新机亲验反馈与修复（2026-12-19）
+
+用户在新机复验后进一步反馈了 6 个体验与探测问题，已全部修复、重新打包签名并完成全量回归：
+
+1. **设置页「默认思考深度」（及快捷键页「发送快捷键」）使用多排胶囊按钮，不符合全应用统一 `Select` 规范**：
+   - 修复：在 `apps/desktop/src/design/harness-settings.tsx` 与 `apps/desktop/src/desktop/daily-settings-panels.tsx` 均改为标准下拉选择 `Select`（`__default__` 哨兵映射空值）；并在 `docs/agents/design-system.md` 与 `AGENTS.md` 固化「多选设置项统一使用 `Select`」约束。
+2. **已就绪 / 已登录的编码工具仍展示「终端安装」「终端登录」按钮**：
+   - 修复：在 `apps/desktop/src/design/harness-settings.tsx` 按工具状态精确过滤按钮——已就绪或停用时隐藏；`not_installed` 仅展示安装/检查；`not_authenticated` 仅展示终端登录。
+3. **未安装 Claude Code 的新机仍把 `@anthropic-ai/claude-agent-sdk` 可选依赖附带的 295MB 二进制误报为已就绪**：
+   - 修复：移除 `apps/machine/src/harness/claude-adapter.ts` 的 `resolveBundledClaudeExecutable()` 回退逻辑，`probe()` 与 `openSession()` 仅解析用户显式配置路径或系统 `PATH` 中的 `claude`（缺失时返回 `not_installed`）；同时在 `deploy/scripts/build-machine-payload.sh` 对 `pnpm install` 增加 `--no-optional`，彻底移除包内附带的 `@anthropic-ai/claude-agent-sdk-darwin-*` 二进制（应用包体积缩减约 295MB，验证 `KotoMac.app` 内零内置 `claude`）。
+4. **设置 → 助理页点击「前往服务连接」无跳转**：
+   - 根因：`apps/desktop/src/design/settings.tsx` 仅在首次挂载 `useState(start)` 读取 `start`，设置弹窗已打开时外部调用 `settings("服务连接")` 不会更新内部 `page`。
+   - 修复：在 `apps/desktop/src/design/entry.tsx` 与 `settings.tsx` 引入 `startSeq` 与 `onPageChange`，弹窗内点击「前往服务连接」即时切换至「服务连接」并清搜索态。
+5. **引导页「终端自动化」已授权但冷启动先显示「未授权」，点击一次后才变「已授权」**：
+   - 根因：macOS `AEDeterminePermissionToAutomateTarget(..., false)` 在 `Terminal.app` 未运行时返回 `procNotFound`（`-600`），且引导页在进入权限步骤前未预取状态。
+   - 修复：在 `apps/desktop/native/bridge.m` 首次冷启动遇到 `procNotFound` 时静默后台拉起 `Terminal.app` 完成无弹窗 TCC 查询、缓存结果并立即退出该临时实例（后续切回焦点不再重复拉起；`--koto-test-sandbox` 通过 `launchIfClosed = false` 跳过）；同时在 `apps/desktop/src/desktop/onboarding-modal.tsx` 挂载即预取权限状态，检查完成前展示中性「检查中…」。
+6. **引导页「连接自建 Hub（可选）」与「仅连接远程 Hub」缺少配对链接输入框**：
+   - 修复：在 `apps/desktop/src/desktop/onboarding-modal.tsx` 对齐设置页「服务连接」交互，补齐 `客户端配对链接` `Input`、`parseKotoUri` 校验与 `校验配对` 按钮。
 - **遗留问题与后续收口（留待 M9 或发布前）**：
   1. Apple `notarytool` 公证与两版公证包隔离账户手动升级实操（需提供公证凭据后执行）。
   2. 16 项历史 Playwright 浏览器旧断言（旧版 `legacy-app.tsx` / 早期 M4 选择器 / 图标总数 `132 -> 133`）与 `@koto/design` 1 项目录芯片尾斜杠断言需在 M9 清理旧版壳层时统一对齐或移除。

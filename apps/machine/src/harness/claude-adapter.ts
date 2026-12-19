@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   type CanUseTool,
   type AccountInfo as ClaudeSdkAccountInfo,
@@ -972,22 +971,6 @@ function parseClaudeExtraArgs(
   return Object.keys(extra).length > 0 ? extra : undefined;
 }
 
-export function resolveBundledClaudeExecutable(): string | undefined {
-  try {
-    const reqHere = createRequire(import.meta.url);
-    const sdkEntry = reqHere.resolve("@anthropic-ai/claude-agent-sdk");
-    const reqSdk = createRequire(sdkEntry);
-    const pkgPath = reqSdk.resolve(
-      `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`,
-    );
-    const binaryName = process.platform === "win32" ? "claude.exe" : "claude";
-    const candidate = join(dirname(pkgPath), binaryName);
-    return existsSync(candidate) ? candidate : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function probeClaudeCliVersion(cliPath: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
     const out = execFileSync(cliPath, ["--version"], {
@@ -1081,7 +1064,6 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     const detectedHomeDir = env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
 
     let resolvedCliPath: string | undefined;
-    let probeExecutablePath = this.cliPath;
     if (this.cliPath !== undefined) {
       resolvedCliPath = resolveExecutablePath(this.cliPath, env);
       if (resolvedCliPath === undefined) {
@@ -1094,8 +1076,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         };
       }
     } else if (this.queryFn === defaultClaudeQuery) {
-      const bundledCliPath = resolveBundledClaudeExecutable();
-      resolvedCliPath = bundledCliPath ?? resolveExecutablePath("claude", env);
+      resolvedCliPath = resolveExecutablePath("claude", env);
       if (resolvedCliPath === undefined) {
         return {
           status: "not_installed",
@@ -1104,9 +1085,6 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           models: [],
           capabilities,
         };
-      }
-      if (bundledCliPath === undefined) {
-        probeExecutablePath = resolvedCliPath;
       }
     }
 
@@ -1123,9 +1101,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         env,
         persistSession: false,
         abortController,
-        ...(probeExecutablePath !== undefined
-          ? { pathToClaudeCodeExecutable: probeExecutablePath }
-          : {}),
+        ...(resolvedCliPath !== undefined ? { pathToClaudeCodeExecutable: resolvedCliPath } : {}),
         ...(extraArgs !== undefined ? { extraArgs } : {}),
         stderr: (chunk: string) => {
           stderrTail += chunk;
@@ -1769,10 +1745,17 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     const effectiveModel = input.model ?? this.model;
     const thinkingOpts = deriveClaudeThinkingOptions(input.thinkingLevel);
 
+    const spawnEnv = this.buildSpawnEnv();
+    const resolvedExecutablePath =
+      this.cliPath !== undefined
+        ? (resolveExecutablePath(this.cliPath, spawnEnv) ?? this.cliPath)
+        : this.queryFn === defaultClaudeQuery
+          ? resolveExecutablePath("claude", spawnEnv)
+          : undefined;
     const extraArgs = parseClaudeExtraArgs(this.cliArgs);
     const sdkOptions: ClaudeSdkOptions = {
       cwd: input.cwd,
-      env: this.buildSpawnEnv(),
+      env: spawnEnv,
       includePartialMessages: true,
       persistSession: true,
       permissionMode: policy.permissionMode,
@@ -1780,7 +1763,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
       ...(thinkingOpts.thinking !== undefined ? { thinking: thinkingOpts.thinking } : {}),
       ...(thinkingOpts.effort !== undefined ? { effort: thinkingOpts.effort } : {}),
-      ...(this.cliPath !== undefined ? { pathToClaudeCodeExecutable: this.cliPath } : {}),
+      ...(resolvedExecutablePath !== undefined
+        ? { pathToClaudeCodeExecutable: resolvedExecutablePath }
+        : {}),
       ...(extraArgs !== undefined ? { extraArgs } : {}),
       canUseTool,
       abortController,

@@ -1,5 +1,5 @@
-import { Button, Dialog, Icon, Switch } from "@koto/design";
-import type { HarnessConfigPatch, HarnessId } from "@koto/protocol";
+import { Button, Dialog, Icon, Input, Switch } from "@koto/design";
+import { type HarnessConfigPatch, type HarnessId, parseKotoUri } from "@koto/protocol";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import appIcon from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-256.png";
@@ -118,6 +118,9 @@ export function OnboardingModal({
   const [probingAll, setProbingAll] = useState(false);
   const [probingHarnessId, setProbingHarnessId] = useState<string | null>(null);
   const [showOptionalHub, setShowOptionalHub] = useState(false);
+  const [pairLink, setPairLink] = useState("");
+  const [pairInvalid, setPairInvalid] = useState(false);
+  const [pairing, setPairing] = useState(false);
   const [permissions, setPermissions] = useState<Snapshot | null | undefined>(undefined);
   const [serviceReport, setServiceReport] = useState<ServiceReport | undefined>(undefined);
   const [togglingHarnessId, setTogglingHarnessId] = useState<string | null>(null);
@@ -166,6 +169,10 @@ export function OnboardingModal({
       },
     );
   }, [bridge, devRuntime, view.targetKey]);
+
+  useEffect(() => {
+    refreshPermissions();
+  }, [refreshPermissions]);
 
   useEffect(() => {
     if (step !== "permissions") return;
@@ -255,8 +262,40 @@ export function OnboardingModal({
   const hubConfigured = hubStatus === "connected";
 
   const serviceStatus = serviceReport?.registration ?? permissions?.service;
+  const permissionsChecking = permissions === undefined;
   const diskGranted = permissions?.disk === "granted";
   const automationGranted = permissions?.automation === "granted";
+
+  async function verifyAndPair() {
+    const trimmed = pairLink.trim();
+    if (!trimmed) {
+      setPairInvalid(true);
+      onToast({ message: "请先粘贴一次性客户端配对链接", tone: "danger" });
+      return;
+    }
+    try {
+      const parsed = parseKotoUri(trimmed);
+      if (parsed.kind !== "enroll" || parsed.role !== "client") {
+        throw Error("invalid_enroll_uri");
+      }
+    } catch {
+      setPairInvalid(true);
+      onToast({
+        message: "配对链接格式无效，请确认粘贴的是一次性客户端配对链接",
+        tone: "danger",
+      });
+      return;
+    }
+    setPairInvalid(false);
+    setPairing(true);
+    try {
+      await navigator.clipboard?.writeText(trimmed).catch(() => {});
+      const ok = await onIntent({ kind: "pair" });
+      if (ok) setPairLink("");
+    } finally {
+      setPairing(false);
+    }
+  }
 
   function openPrivacyPane(pane: "disk" | "automation") {
     if (!bridge.system) return;
@@ -576,6 +615,10 @@ export function OnboardingModal({
                               <Icon name="check" size="xs" />
                               <span>已授权</span>
                             </span>
+                          ) : permissionsChecking ? (
+                            <span className="onboardingStatusPill isMuted">
+                              <span>检查中…</span>
+                            </span>
                           ) : (
                             <Button
                               size="sm"
@@ -609,6 +652,10 @@ export function OnboardingModal({
                             <span className="onboardingStatusPill isGranted">
                               <Icon name="check" size="xs" />
                               <span>已授权</span>
+                            </span>
+                          ) : permissionsChecking ? (
+                            <span className="onboardingStatusPill isMuted">
+                              <span>检查中…</span>
                             </span>
                           ) : (
                             <Button
@@ -945,21 +992,45 @@ export function OnboardingModal({
                               <p>
                                 {devRuntime
                                   ? "隔离开发模式未启用 Hub 配对，以保护日常实例。"
-                                  : "在自建 Hub 复制一次性客户端配对链接后，点击下方按钮即可完成安全配对。"}
+                                  : "在自建 Hub 复制一次性客户端配对链接，粘贴到下方并点击校验即可完成安全配对。"}
                               </p>
-                              <div className="dailySettingsActions">
-                                {!devRuntime &&
-                                  (hubStatus === "unpaired" || hubStatus === "reconnect") && (
+                              {!devRuntime &&
+                                (hubStatus === "unpaired" || hubStatus === "reconnect") && (
+                                  <div className="dailyHubPairRow">
+                                    <Input
+                                      aria-label="客户端配对链接"
+                                      placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
+                                      value={pairLink}
+                                      invalid={pairInvalid}
+                                      disabled={busy || pairing}
+                                      onChange={(e) => {
+                                        setPairLink(e.target.value);
+                                        if (pairInvalid) setPairInvalid(false);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (
+                                          e.key === "Enter" &&
+                                          !busy &&
+                                          !pairing &&
+                                          pairLink.trim()
+                                        ) {
+                                          e.preventDefault();
+                                          void verifyAndPair();
+                                        }
+                                      }}
+                                    />
                                     <Button
-                                      size="sm"
+                                      size="md"
                                       variant="primary"
-                                      disabled={busy}
-                                      onClick={() => void onIntent({ kind: "pair" })}
+                                      disabled={busy || pairing || !pairLink.trim()}
+                                      onClick={() => void verifyAndPair()}
                                     >
-                                      粘贴配对链接
+                                      {hubStatus === "reconnect" ? "重新校验" : "校验配对"}
                                     </Button>
-                                  )}
-                                {!devRuntime && hubStatus === "offline" && (
+                                  </div>
+                                )}
+                              {!devRuntime && hubStatus === "offline" && (
+                                <div className="dailySettingsActions">
                                   <Button
                                     size="sm"
                                     variant="primary"
@@ -968,8 +1039,8 @@ export function OnboardingModal({
                                   >
                                     重连 Hub
                                   </Button>
-                                )}
-                              </div>
+                                </div>
+                              )}
                             </div>
                           </>
                         )}
@@ -1021,20 +1092,39 @@ export function OnboardingModal({
                           <strong>一次性客户端配对</strong>
                           <p>
                             先在自建 Hub 复制一次性客户端配对链接（10
-                            分钟内有效），再点击下方按钮完成验证并配对。
+                            分钟内有效），粘贴到下方并点击校验即可完成安全配对。
                           </p>
-                          <div className="dailySettingsActions">
-                            {(hubStatus === "unpaired" || hubStatus === "reconnect") && (
+                          {(hubStatus === "unpaired" || hubStatus === "reconnect") && (
+                            <div className="dailyHubPairRow">
+                              <Input
+                                aria-label="客户端配对链接"
+                                placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
+                                value={pairLink}
+                                invalid={pairInvalid}
+                                disabled={busy || pairing}
+                                onChange={(e) => {
+                                  setPairLink(e.target.value);
+                                  if (pairInvalid) setPairInvalid(false);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !busy && !pairing && pairLink.trim()) {
+                                    e.preventDefault();
+                                    void verifyAndPair();
+                                  }
+                                }}
+                              />
                               <Button
-                                size="sm"
+                                size="md"
                                 variant="primary"
-                                disabled={busy}
-                                onClick={() => void onIntent({ kind: "pair" })}
+                                disabled={busy || pairing || !pairLink.trim()}
+                                onClick={() => void verifyAndPair()}
                               >
-                                {hubStatus === "reconnect" ? "重新配对" : "粘贴配对链接"}
+                                {hubStatus === "reconnect" ? "重新校验" : "校验配对"}
                               </Button>
-                            )}
-                            {hubStatus === "offline" && (
+                            </div>
+                          )}
+                          {hubStatus === "offline" && (
+                            <div className="dailySettingsActions">
                               <Button
                                 size="sm"
                                 variant="primary"
@@ -1043,8 +1133,8 @@ export function OnboardingModal({
                               >
                                 重连 Hub
                               </Button>
-                            )}
-                          </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

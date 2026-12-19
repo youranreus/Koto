@@ -2077,6 +2077,12 @@
   color: var(--koto-status-online-text);
 }
 
+.onboardingStatusPill.isMuted {
+  background: var(--koto-fill-subtle);
+  border: 1px solid var(--koto-border-tertiary);
+  color: var(--koto-text-tertiary);
+}
+
 .onboardingStatusPill.isCompact {
   min-height: 26px;
   font-size: 12px;

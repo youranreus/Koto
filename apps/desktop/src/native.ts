@@ -19,7 +19,7 @@ export type NativeStatus = {
 interface Native {
   service(): Service;
   disk(): Permission;
-  automation(): Permission | Promise<Permission>;
+  automation(launchIfClosed?: boolean): Permission | Promise<Permission>;
   requestAutomation?(): Permission | Promise<Permission>;
   browsers(): string[];
   register(): boolean;
@@ -38,20 +38,23 @@ function probe<T>(operation: () => T, fallback: T): T {
   }
 }
 
-export async function statusOf(loader: () => Native): Promise<NativeStatus> {
+export async function statusOf(
+  loader: () => Native,
+  launchTerminalIfClosed = true,
+): Promise<NativeStatus> {
   const adapter = probe(loader, undefined);
   return {
     service: probe(() => adapter?.service() ?? "unknown", "unknown"),
     disk: probe(() => adapter?.disk() ?? "unknown", "unknown"),
     browsers: probe(() => adapter?.browsers() ?? [], []),
     automation: await Promise.resolve()
-      .then(() => adapter?.automation() ?? "unknown")
+      .then(() => adapter?.automation(launchTerminalIfClosed) ?? "unknown")
       .catch(() => "unknown" as const),
   };
 }
 
-export function readNativeStatus() {
-  return statusOf(load);
+export function readNativeStatus(launchTerminalIfClosed = true) {
+  return statusOf(load, launchTerminalIfClosed);
 }
 
 export function registerService(

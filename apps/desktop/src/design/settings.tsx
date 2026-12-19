@@ -803,6 +803,8 @@ export function Settings({
   offline,
   recover,
   start,
+  startSeq,
+  onPageChange,
   narrow,
 }: {
   prefs: Preferences;
@@ -819,9 +821,12 @@ export function Settings({
   connectedShortcuts?: ReactNode;
   connectedAbout?: ReactNode;
   start: string;
+  startSeq?: number | undefined;
+  onPageChange?: ((page: string) => void) | undefined;
   narrow: boolean;
 }) {
   const [page, go] = useState(start);
+  const lastExternalNavRef = useRef({ start, startSeq });
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const [pendingJump, setPendingJump] = useState<{ id: string; seq: number } | null>(null);
@@ -917,8 +922,19 @@ export function Settings({
     };
   }, []);
 
+  useEffect(() => {
+    const prev = lastExternalNavRef.current;
+    if (prev.start === start && prev.startSeq === startSeq) return;
+    lastExternalNavRef.current = { start, startSeq };
+    go(start);
+    setSearchQuery("");
+    setActiveSearchIndex(0);
+    requestAnimationFrame(() => detail.current?.focus());
+  }, [start, startSeq]);
+
   function selectSearchItem(item: SettingSearchItem) {
     go(item.tab);
+    onPageChange?.(item.tab);
     setSearchQuery("");
     setActiveSearchIndex(0);
     jumpSeqRef.current += 1;
@@ -1071,6 +1087,7 @@ export function Settings({
                       aria-current={activePage === name}
                       onClick={() => {
                         go(name);
+                        onPageChange?.(name);
                         requestAnimationFrame(() => detail.current?.focus());
                       }}
                     >

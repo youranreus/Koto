@@ -1641,25 +1641,17 @@ export function ShortcutsSettingsPanel({
       <h3>快捷键</h3>
       <h4>消息发送</h4>
       <div className="formGroup">
-        <div className="row dailySettingsRow" data-setting-id="shortcut-send">
-          <span className="dailySettingsRowText">
-            <strong>发送快捷键</strong>
-            <small>与「对话」设置同步，中文输入法组词回车不会误发</small>
-          </span>
-          <div className="settingsPillGroup">
-            {(["Enter 发送", "⌘/Ctrl+Enter 发送"] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={`settingsPillBtn${sendShortcut === option ? " active" : ""}`}
-                aria-pressed={sendShortcut === option}
-                onClick={() => onChangeSendShortcut(option)}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-        </div>
+        <SettingsSelectField
+          settingId="shortcut-send"
+          label="发送快捷键"
+          description="与「对话」设置同步，中文输入法组词回车不会误发"
+          value={sendShortcut}
+          options={[
+            { value: "Enter 发送", label: "Enter 发送" },
+            { value: "⌘/Ctrl+Enter 发送", label: "⌘/Ctrl+Enter 发送" },
+          ]}
+          onValueChange={onChangeSendShortcut}
+        />
       </div>
 
       {shortcutGroups.map((group) => (
