@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type CanUseTool,
   type AccountInfo as ClaudeSdkAccountInfo,
@@ -971,6 +972,22 @@ function parseClaudeExtraArgs(
   return Object.keys(extra).length > 0 ? extra : undefined;
 }
 
+export function resolveBundledClaudeExecutable(): string | undefined {
+  try {
+    const reqHere = createRequire(import.meta.url);
+    const sdkEntry = reqHere.resolve("@anthropic-ai/claude-agent-sdk");
+    const reqSdk = createRequire(sdkEntry);
+    const pkgPath = reqSdk.resolve(
+      `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`,
+    );
+    const binaryName = process.platform === "win32" ? "claude.exe" : "claude";
+    const candidate = join(dirname(pkgPath), binaryName);
+    return existsSync(candidate) ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function probeClaudeCliVersion(cliPath: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
     const out = execFileSync(cliPath, ["--version"], {
@@ -1076,7 +1093,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         };
       }
     } else if (this.queryFn === defaultClaudeQuery) {
-      resolvedCliPath = resolveExecutablePath("claude", env);
+      resolvedCliPath = resolveExecutablePath("claude", env) ?? resolveBundledClaudeExecutable();
       if (resolvedCliPath === undefined) {
         return {
           status: "not_installed",

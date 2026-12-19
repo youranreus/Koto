@@ -291,6 +291,11 @@ function Editor({
           next: $getRoot().getTextContent(),
           active: $trigger(inline),
         }));
+        if (
+          (composing.current || editor.isComposing()) &&
+          next.replaceAll("\u200b", "") === current.current
+        )
+          return;
         if (current.current !== next) {
           current.current = next;
           props.current.onChange(next);

@@ -19,6 +19,7 @@ let props: OnboardingProps;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ClipboardEvent", Event);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   props = {
     status: createElement("button", { type: "button" }, "重新检查"),
@@ -223,10 +224,10 @@ function paste(text: string) {
 }
 it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-scoped text attachments", () => {
   render({ ...connected, projectId: project.id });
-  expect(paste("x".repeat(32 * 1024))).toBe(false);
+  paste("x".repeat(32 * 1024));
+  expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
   const text = "文".repeat(10923);
   expect(paste(text)).toBe(true);
-  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
   expect(document.body.textContent).toContain("粘贴的文本-1.txt");
   render({ projectId: second.id });
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");

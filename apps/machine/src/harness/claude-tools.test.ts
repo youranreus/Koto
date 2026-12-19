@@ -12,7 +12,11 @@ import {
   type HarnessToolCallUpdate,
   HarnessUnresumableContextError,
 } from "./adapter.ts";
-import { ClaudeHarnessAdapter, type ClaudeQueryFn } from "./claude-adapter.ts";
+import {
+  ClaudeHarnessAdapter,
+  type ClaudeQueryFn,
+  resolveBundledClaudeExecutable,
+} from "./claude-adapter.ts";
 
 function createScriptedClaudeQuery(
   runTurn: (
@@ -376,5 +380,15 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
         },
       ),
     ).rejects.toBeInstanceOf(HarnessUnresumableContextError);
+  });
+
+  it("resolves the platform-native binary bundled by @anthropic-ai/claude-agent-sdk when present", () => {
+    const bundled = resolveBundledClaudeExecutable();
+    if (process.platform === "darwin" && process.arch === "arm64") {
+      expect(bundled).toBeTruthy();
+      expect(bundled).toMatch(/claude-agent-sdk-darwin-arm64\/claude$/);
+    } else if (bundled !== undefined) {
+      expect(bundled).toMatch(/claude(\.exe)?$/);
+    }
   });
 });

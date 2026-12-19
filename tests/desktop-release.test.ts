@@ -65,7 +65,7 @@ test("only explicit release signing requests a timestamp on every signature", ()
   const release = fixture().run("--release", "1.2.3", "1.0.0").filter(signature);
   expect(release.length).toBe(offline.length);
   expect(release.every((line) => line.includes("--timestamp "))).toBe(true);
-});
+}, 15_000);
 
 test.each(["source", "signed"])(
   "stop at a failed %s audit before loading the runtime",

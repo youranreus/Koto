@@ -24,6 +24,8 @@ test("cold launch, menu actions, IME priority, window close, warm activation, ca
     isReady: () => ready,
     getPath: () => root,
     setPath: vi.fn(),
+    setName: vi.fn(),
+    setAboutPanelOptions: vi.fn(),
     enableSandbox: vi.fn(),
     requestSingleInstanceLock: lock,
     whenReady: () => Promise.resolve(),
@@ -82,6 +84,7 @@ test("cold launch, menu actions, IME priority, window close, warm activation, ca
     },
     screen: { getPrimaryDisplay: () => ({ workArea: {} }), getAllDisplays: () => [] },
     ipcMain: { handle: (name: string, handler: () => Promise<unknown>) => ipc.set(name, handler) },
+    nativeImage: { createFromPath: vi.fn(() => ({ isEmpty: () => false })) },
     protocol: { registerSchemesAsPrivileged: vi.fn() },
   }));
   await import("./main.ts");
