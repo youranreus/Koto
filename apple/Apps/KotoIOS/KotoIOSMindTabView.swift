@@ -65,10 +65,6 @@ struct KotoIOSMindTabView: View {
             scroll.follow.resetForSessionSwitch()
             readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
         }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-            guard new > old, !isUserScrollDragging, scroll.follow.isPinnedToBottom else { return }
-            readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
-        }
         .onChange(of: scrollToBottomToken) { _, _ in
             withAnimation(.easeOut(duration: 0.18)) {
                 readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
@@ -93,7 +89,10 @@ struct KotoIOSMindTabView: View {
             && streamingReply == nil
             && !isRunning
 
-        return LazyVStack(alignment: .leading, spacing: 14) {
+        // Measure recent Markdown up front to avoid correcting estimated heights
+        // mid-gesture. Keep older rows lazy to bound the initial layout cost.
+        let split = max(0, entries.count - 100)
+        return VStack(alignment: .leading, spacing: 14) {
             if !model.activeMindPinnedFocus.isEmpty {
                 pinnedFocusStrip
             }
@@ -110,13 +109,12 @@ struct KotoIOSMindTabView: View {
                 mindEmptyHero
                     .containerRelativeFrame(.vertical) { length, _ in max(0, length - 60) }
             } else {
-                ForEach(entries.enumerated(), id: \.element.id) { index, entry in
-                    MindMessageRow(
-                        model: model, entry: entry,
-                        previousTimestamp: index == 0 ? nil : entries[index - 1].timestamp
-                    )
-                    .equatable()
+                if split > 0 {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        messageRows(entries, in: 0..<split)
+                    }
                 }
+                messageRows(entries, in: split..<entries.count)
 
                 if let streamingReply {
                     KotoStreamingMarkdownView(markdown: streamingReply, isStreaming: isRunning, hugging: true)
@@ -137,9 +135,24 @@ struct KotoIOSMindTabView: View {
                 .id("ios-mind-bottom")
         }
         .scrollTargetLayout()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
+            guard new != old, !isUserScrollDragging, scroll.follow.isPinnedToBottom else { return }
+            readingPosition.scrollTo(edge: .bottom)
+        }
         .padding(.top, 6)
         .padding(.bottom, 4)
         .padding(.horizontal, 19)
+    }
+
+    private func messageRows(_ entries: [MindTranscriptEntry], in range: Range<Int>) -> some View {
+        ForEach(entries[range].enumerated(), id: \.element.id) { offset, entry in
+            let index = range.lowerBound + offset
+            MindMessageRow(
+                model: model, entry: entry,
+                previousTimestamp: index == 0 ? nil : entries[index - 1].timestamp
+            )
+            .equatable()
+        }
     }
 
     private var scrollToBottomButton: some View {
