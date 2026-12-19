@@ -14,21 +14,22 @@
      - `computeDeviceFooterLabel()` / `summarizeAssistantSidebar()`：聚合本机、纯远程与混合多机连接态、待审批派发计数与全局紧急停止锁定态。
    - `computeMenuState()`：在已配对 Hub 时启用 `assistant`（`⌘1`）与 `kanban`（`⇧⌘K`）原生菜单命令（即使本机编码会话离线也可切换助理与任务看板），并同步动态 `<助理名>`。
    - `AssistantDesktop.connect()`：修复同一 `HubServices` 链路下子客户端（Mind / Tasks / Dispatch）瞬时初始化失败后无法自动补连的边界问题。
-2. **新版助理主对话、阅读与共享输入（`apps/desktop/src/desktop/assistant-panels.tsx`、`design/message-views.tsx`、`design/entry.tsx`、`desktop.tsx`）**：
-   - 开放侧栏 `<助理名>` 入口（动态名称、Hub 在线态圆点、待审批派发徽章、全局锁定标记）及 `⌘1` / `⌘K` 快捷跳转，纯远程零本地项目场景下不再被「还没有项目」遮挡。
-   - `AssistantTranscriptView` 支持可折叠推理/工具步骤（运行中与失败默认展开、完成默认折叠）、用户与助理消息上的可点击 `koto://` 来源芯片（失效弹出中文提示）及 HTML 隔离预览浮层。
-   - `AssistantComposerPanel` 复用 `@koto/design` Lexical `ComposerEditor`（`data-composer="" data-assistant=""`），支持中文输入法、`Enter`/`⌘Enter` 发送、`Shift+Enter` 换行、`@` 跨设备来源补全、引用固定（`固定为上下文` / `取消固定`）、文件与图片附件、超 32 KiB 粘贴转附件（10 MiB / 5 件上限）、离线草稿编辑与中断回复（`停止<助理名>回复`）。
-   - 接入 `AssistantRecoveryBanners`：未知轮次恢复（`结束等待` → `确认结束等待`）与失败/未知发送恢复（`核对记录`、`重试` / 二次确认 `确认重发`、`丢弃此消息`），所有高敏动作均携带 `data-collaboration-target` 与 `data-assistant-action` 信任点击手势。
-3. **任务抽屉、全屏三列看板与深链（`assistant-panels.tsx`、`desktop.tsx`）**：
-   - 助理页顶栏接入右侧「任务抽屉」开关与全屏「任务看板」入口（`⇧⌘K`），并接通 `koto://kanban/<taskId>` 深链直接打开任务看板并定位详情（替代原 M6 占位提示）。
+2. **新版助理主对话、Grok Bot 风格顶栏/右侧抽屉与 ADE 同款共享输入（`apps/desktop/src/desktop/assistant-panels.tsx`、`assistant-avatar.tsx`、`design/composer-panel.tsx`、`design/message-views.tsx`、`design/entry.tsx`、`desktop.tsx`）**：
+   - 开放侧栏 `<助理名>` 入口（自定义头像同步、动态名称、Hub 在线态圆点、待审批派发徽章、全局锁定标记）及 `⌘1` / `⌘K` 快捷跳转，纯远程零本地项目场景下不再被「还没有项目」遮挡。
+   - 对话顶栏收口为居中悬浮身份胶囊（参考 Grok Bot：hover 渐显右箭头 `>`，点击展开/收起右侧抽屉），隐藏助理视图左侧消息刻度轨，保持干净对话画布。
+   - 右侧抽屉（`AssistantInspectorDrawer`）融合 Grok Bot 布局与旧版 Swift 助理抽屉：左上齿轮直达「设置 → 助理」、右上关闭、居中 64px 可配置头像（图标 / 上传图片 / 配色 / 重置，本地跨侧栏/顶栏/抽屉实时同步）与可内联编辑显示名，下方为「概览（待审批派发、近期派发、已固定上下文、全局紧急停止）」「设备状态（设备列表、引用/固定、单机紧急停止）」「任务看板（紧凑看板 + 全屏看板入口）」三页签；「近期派发」移入抽屉不再打断对话流。
+   - 助理输入框直接复用 ADE 同款 `ComposerPanel`（`data-composer="" data-assistant=""`），保留 `@` 跨设备来源补全、引用固定条、`+` 附件/粘贴剪贴板图片菜单、超 32 KiB 粘贴转附件与停止回复按钮。
+   - 接入 `AssistantRecoveryBanners`：未知轮次恢复与失败/未知发送恢复，所有高敏动作均携带 `data-collaboration-target` 与 `data-assistant-action` 信任点击手势。
+3. **全屏三列看板与深链（`assistant-panels.tsx`、`desktop.tsx`）**：
+   - 抽屉「任务看板」页签与 `⇧⌘K` 快捷键均可直达全屏三列看板，`koto://kanban/<taskId>` 深链直接打开看板并定位任务详情。
    - 完整保留 `TaskBoard` 三列筛选、增改、状态流转、评论、定时挂起与清除、删除二次确认及「转入`<助理名>`」仅附一次任务引用不自动发送。
 4. **跨端派发审批、紧急停止与跨机交接（`assistant-panels.tsx`、`dev-env-controls.tsx`、`desktop.tsx`）**：
-   - `AssistantDispatchSection` 呈现待审批 `<助理名>派发请求` 卡片（实时倒计时、可调任务内容与受 `mindMaxRuntimeMode` 约束的执行权限 `<Select>`、目标离线或锁定禁批准、合法提案可拒绝、可展开「近期派发」一键「打开会话」）。
-   - `EmergencyStopButton` 支持全局及单机「紧急停止」与「解除锁定」两步确认与过时状态守卫，严格绑定 `data-collaboration-target` + `data-dispatch-action`。
-   - 编码会话顶部新增「跨设备交接」入口与 `CrossMachineHandoffModal`（目标设备/项目/智能体/Worktree 选项、未提交与未推送警告、不暗示同步源码说明、交接简报预览、确认交接及未核实交接恢复），并在 `HandoffLineageBanner` 展示 `<助理名>派发` 来源徽章与双向跨机交接血缘跳转。
-5. **助理设置与侧栏多机底栏（`design/settings.tsx`、`design/navigation.tsx`、`daily-settings-panels.tsx`、`desktop.css`）**：
-   - 设置弹窗新增「助理」分组（支持搜索定位），接入 `AssistantSettingsPanel`（`<助理名>服务状态`、显示名、模型服务、模型、思考深度 `<Select>`、API Key 配置/清除、人格与长期原则，保存携带 `data-settings-action` 信任手势）。
-   - 启用侧栏底部设备按钮：展示多机连接汇总（`本机` / `N 台设备已连接` / `仅远程 · N 台设备` / `设备未连接`），点击直达「设置 → 服务连接」；快捷键清单补齐 `⌘1` 与 `⇧⌘K`。
+   - 活跃待审批 `<助理名>派发请求` 卡片支持实时倒计时、可调任务内容与受 `mindMaxRuntimeMode` 约束的执行权限 `<Select>`；全局与单机紧急停止/解除锁定收纳至右侧抽屉两步确认，严格绑定 `data-collaboration-target` + `data-dispatch-action`。
+   - 编码会话顶部新增「跨设备交接」入口与 `CrossMachineHandoffModal`，并在 `HandoffLineageBanner` 展示 `<助理名>派发` 来源徽章与双向跨机交接血缘跳转。
+5. **设置页规范化与侧栏多机底栏（`design/settings.tsx`、`design/navigation.tsx`、`daily-settings-panels.tsx`、`desktop.css`）**：
+   - 「常规」设置：将「运行方式」从胶囊 Tab 改为标准下拉选择框 `<Select>`，将「本机后台服务」拆分为单行清晰的连接/关闭服务/重置数据/命令链接设置项。
+   - 「助理」设置：页面标题、状态、说明文案统一使用「助理」而非动态自定义名，右侧输入框统一固定宽度避免挤压左侧文案，并为常见模型服务补充模型候选项。
+   - 「服务连接」设置：「复制配对链接」按钮升级为品牌强调蓝（`Button variant="accent"`）；侧栏底部设备按钮点击直达「服务连接」。
 
 ## 复现入口
 

@@ -97,10 +97,17 @@ export interface ComposerPanelProps {
   draftControls?: ReactNode;
   connected?:
     | {
+        assistant?: boolean | undefined;
         targetKey?: string | undefined;
         projectId?: string | undefined;
         sessionId?: string | undefined;
+        placeholder?: string | undefined;
+        editorLabel?: string | undefined;
+        editorPanelOpen?: boolean | undefined;
         attach: () => void;
+        plusMenu?: ReactNode;
+        chips?: ReactNode;
+        problem?: string | undefined;
         pasteAttachment?: (() => void) | undefined;
         onPaste?: ClipboardEventHandler<HTMLDivElement> | undefined;
         onDragEnterFiles?: (() => void) | undefined;
@@ -114,9 +121,15 @@ export interface ComposerPanelProps {
         complete: Complete;
         controls: ReactNode;
         branchControl: ReactNode;
+        footerLeft?: ReactNode;
+        hideUsage?: boolean | undefined;
         path: string;
         isWorktree?: boolean | undefined;
         canStop: boolean;
+        disableQueue?: boolean | undefined;
+        canSendOverride?: boolean | undefined;
+        sendButtonLabel?: string | undefined;
+        stopButtonLabel?: string | undefined;
         onPullBackQueued?: ((id: string) => void) | undefined;
       }
     | undefined;
@@ -690,7 +703,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
     evaluateComposerCompact({
       componentWidthPx: boxWidth,
       text: draft,
-      attachmentCount: totalAttachmentCount + messageReferences.length,
+      attachmentCount: totalAttachmentCount + messageReferences.length + (connected?.chips ? 1 : 0),
       hasCodeBlock: draft.includes("```"),
       wasExpanded: expanded,
       contentHeightPx: measured.contentHeight,
@@ -811,7 +824,9 @@ export function ComposerPanel(props: ComposerPanelProps) {
     else if (intent === "steer") onSteer();
   };
 
-  const plusMenu = connected ? (
+  const plusMenu = connected?.plusMenu ? (
+    connected.plusMenu
+  ) : connected ? (
     <button
       type="button"
       disabled={disabled || attachmentLimitReached}
@@ -876,7 +891,9 @@ export function ComposerPanel(props: ComposerPanelProps) {
     </DropdownMenu.Root>
   );
 
-  const modelControls = connected?.controls ?? (
+  const modelControls = connected ? (
+    connected.controls
+  ) : (
     <CascadingModelPicker
       sessionKind={sessionKind}
       tool={tool}
@@ -887,9 +904,13 @@ export function ComposerPanel(props: ComposerPanelProps) {
     />
   );
 
+  const canSendNow =
+    connected?.canSendOverride !== undefined ? connected.canSendOverride : hasContent && !disabled;
+  const allowRunningSend = !connected?.disableQueue && hasContent;
+
   const primaryActions = (
     <div className="composerActionBtns">
-      {isRunning && hasContent && canSteerDraft && (
+      {isRunning && hasContent && canSteerDraft && !connected?.disableQueue && (
         <Button
           type="button"
           size="sm"
@@ -903,32 +924,34 @@ export function ComposerPanel(props: ComposerPanelProps) {
       {isRunning && (
         <Button
           type="button"
-          variant={hasContent ? "secondary" : "primary"}
+          variant={allowRunningSend ? "secondary" : "primary"}
           shape="circle"
           disabled={connected && !connected.canStop}
           className="composerStopBtn"
-          aria-label="停止生成"
-          title="停止生成"
+          data-stop-button=""
+          aria-label={connected?.stopButtonLabel ?? "停止生成"}
+          title={connected?.stopButtonLabel ?? "停止生成"}
           onClick={onStop}
         >
           <Icon name="stop" size="sm" />
         </Button>
       )}
-      {(!isRunning || hasContent) && (
+      {(!isRunning || allowRunningSend) && (
         <Button
           type="button"
           variant="primary"
           shape="circle"
           className="composerSendBtn"
-          aria-label={isRunning ? "加入队列" : "发送"}
+          data-send-button=""
+          aria-label={isRunning ? "加入队列" : (connected?.sendButtonLabel ?? "发送")}
           title={
             isRunning
               ? "加入队列"
               : sendShortcut === "enter"
-                ? "发送（Enter）"
-                : "发送（⌘/Ctrl+Enter）"
+                ? `${connected?.sendButtonLabel ?? "发送"}（Enter）`
+                : `${connected?.sendButtonLabel ?? "发送"}（⌘/Ctrl+Enter）`
           }
-          disabled={!hasContent || disabled}
+          disabled={isRunning ? !hasContent || disabled : !canSendNow}
           onClick={() => {
             if (composingRef.current) return;
             if (isRunning) onQueue();
@@ -1137,6 +1160,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
             ref={boxRef}
             className={`composer ${isCompact ? "isCompact" : "isExpanded"}`}
             data-composer={connected ? "" : undefined}
+            data-assistant={connected?.assistant ? "" : undefined}
             data-target-key={connected?.targetKey}
             data-project-id={connected?.projectId}
             data-session-id={connected?.sessionId}
@@ -1197,6 +1221,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
             )}
 
             {/* Uploaded file / image attachments (design-preview textarea mode only; connected mode renders inline file chips inside the editor) */}
+            {connected?.chips}
             {!connected && attachments.length > 0 && (
               <div className="composerAttachments" data-composer-attachments="true">
                 {attachments.map((att) => (
@@ -1256,10 +1281,16 @@ export function ComposerPanel(props: ComposerPanelProps) {
                 )}
                 {connected ? (
                   <ComposerEditor
-                    label="消息"
-                    placeholder="描述要修改的内容"
+                    label={connected.editorLabel ?? "消息"}
+                    placeholder={
+                      connected.placeholder ??
+                      (sessionKind === "assistant"
+                        ? `向${assistantName}提问，输入 @ 引用跨设备项目、会话、任务或设备…`
+                        : "描述要修改的内容")
+                    }
                     context={sessionId}
                     value={draft}
+                    panel={Boolean(connected.editorPanelOpen)}
                     disabled={disabled}
                     inlineSkills={connected.skillLabels}
                     skillNames={skillNames}
@@ -1267,11 +1298,12 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     {...(connected.onPaste ? { onPaste: connected.onPaste } : {})}
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}
                     onSubmit={() => {
-                      if (!hasContent || disabled) return;
                       if (isRunning) {
+                        if (connected.disableQueue || !hasContent || disabled) return;
                         if (canSteerDraft) onSteer();
                         else onQueue();
                       } else {
+                        if (!canSendNow) return;
                         onSend();
                       }
                     }}
@@ -1295,6 +1327,11 @@ export function ComposerPanel(props: ComposerPanelProps) {
                   />
                 )}
               </motion.div>
+              {connected?.problem && (
+                <div className="m7InlineAlert" role="alert">
+                  {connected.problem}
+                </div>
+              )}
               <div className={isCompact ? "composerInlineTools" : "composerToolbar"}>
                 <motion.div {...positionMotion} className="composerToolbarLeft">
                   {plusMenu}
@@ -1310,78 +1347,86 @@ export function ComposerPanel(props: ComposerPanelProps) {
         {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
         <div className="composerFooter" data-composer-footer="true">
           <div className="composerEnvMeta">
-            {connected
-              ? connected.branchControl
-              : sessionKind === "coding" &&
-                branch && (
-                  <span className="envTag">
-                    <Icon name="git-branch" size="xs" />
-                    <span>{branch}</span>
-                  </span>
-                )}
-            <span className="envTag" title={connected?.path}>
-              <Icon name="laptop" size="xs" />
-              <span>{device}</span>
-            </span>
-          </div>
-
-          <div className="composerUsageArea">
-            {usageSummary.showRing ? (
-              <Popover.Root>
-                <Popover.Trigger asChild>
-                  <button
-                    type="button"
-                    className="usageRingTrigger"
-                    aria-label={`上下文用量 ${usageSummary.percent}%`}
-                    title={`上下文用量 ${usageSummary.percent}%`}
-                    data-usage-ring="true"
-                    data-usage-percent={usageSummary.percent}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                      <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
-                      <circle
-                        cx="8"
-                        cy="8"
-                        r={ringRadius}
-                        className="usageRingFill"
-                        strokeDasharray={ringCirc}
-                        strokeDashoffset={ringDash}
-                      />
-                    </svg>
-                  </button>
-                </Popover.Trigger>
-                <Popover.Content align="end" side="top">
-                  <div className="usagePopover">
-                    <strong>上下文占用（只读）</strong>
-                    <p className="usageSummaryLine">
-                      {usageSummary.totalTokens.toLocaleString()} /{" "}
-                      {usageSummary.capacityTokens.toLocaleString()}（{usageSummary.percent}%）
-                    </p>
-                    <ul className="usageBreakdown">
-                      {usageSummary.categories.map((cat) => (
-                        <li key={cat.id}>
-                          <span>{cat.label}</span>
-                          <span>{cat.tokens.toLocaleString()}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    {usage.cumulativeTokens !== undefined && (
-                      <div className="usageCumulative">
-                        <span>本次会话累计用量</span>
-                        <span>{usage.cumulativeTokens.toLocaleString()}</span>
-                      </div>
-                    )}
-                  </div>
-                </Popover.Content>
-              </Popover.Root>
+            {connected?.footerLeft !== undefined ? (
+              connected.footerLeft
             ) : (
-              usage.cumulativeTokens !== undefined && (
-                <span className="usageTextOnly" data-usage-ring="false">
-                  累计用量 {usage.cumulativeTokens.toLocaleString()}
+              <>
+                {connected
+                  ? connected.branchControl
+                  : sessionKind === "coding" &&
+                    branch && (
+                      <span className="envTag">
+                        <Icon name="git-branch" size="xs" />
+                        <span>{branch}</span>
+                      </span>
+                    )}
+                <span className="envTag" title={connected?.path}>
+                  <Icon name="laptop" size="xs" />
+                  <span>{device}</span>
                 </span>
-              )
+              </>
             )}
           </div>
+
+          {!connected?.hideUsage && (
+            <div className="composerUsageArea">
+              {usageSummary.showRing ? (
+                <Popover.Root>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      className="usageRingTrigger"
+                      aria-label={`上下文用量 ${usageSummary.percent}%`}
+                      title={`上下文用量 ${usageSummary.percent}%`}
+                      data-usage-ring="true"
+                      data-usage-percent={usageSummary.percent}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                        <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
+                        <circle
+                          cx="8"
+                          cy="8"
+                          r={ringRadius}
+                          className="usageRingFill"
+                          strokeDasharray={ringCirc}
+                          strokeDashoffset={ringDash}
+                        />
+                      </svg>
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Content align="end" side="top">
+                    <div className="usagePopover">
+                      <strong>上下文占用（只读）</strong>
+                      <p className="usageSummaryLine">
+                        {usageSummary.totalTokens.toLocaleString()} /{" "}
+                        {usageSummary.capacityTokens.toLocaleString()}（{usageSummary.percent}%）
+                      </p>
+                      <ul className="usageBreakdown">
+                        {usageSummary.categories.map((cat) => (
+                          <li key={cat.id}>
+                            <span>{cat.label}</span>
+                            <span>{cat.tokens.toLocaleString()}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      {usage.cumulativeTokens !== undefined && (
+                        <div className="usageCumulative">
+                          <span>本次会话累计用量</span>
+                          <span>{usage.cumulativeTokens.toLocaleString()}</span>
+                        </div>
+                      )}
+                    </div>
+                  </Popover.Content>
+                </Popover.Root>
+              ) : (
+                usage.cumulativeTokens !== undefined && (
+                  <span className="usageTextOnly" data-usage-ring="false">
+                    累计用量 {usage.cumulativeTokens.toLocaleString()}
+                  </span>
+                )
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

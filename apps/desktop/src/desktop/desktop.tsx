@@ -56,7 +56,6 @@ import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-opt
 import type { SessionItem } from "../session-search.ts";
 import { settingsGesture } from "../settings-access.ts";
 import type { DesktopCommand, SystemEvent, SystemIntent } from "../system-types.ts";
-import { TaskBoard } from "../task-board.tsx";
 import { type TerminalCommands, TerminalProvider } from "../terminal-dock.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
 import {
@@ -69,12 +68,15 @@ import {
   summarizeAssistantSidebar,
 } from "./assistant-controller.ts";
 import {
-  AssistantComposerPanel,
+  AssistantComposerChips,
+  AssistantComposerPlusMenu,
   AssistantDispatchSection,
-  AssistantHeaderActions,
+  type AssistantDrawerTab,
+  AssistantInspectorDrawer,
   AssistantKanbanView,
   AssistantPinnedFocusBar,
   AssistantRecoveryBanners,
+  AssistantReferenceControl,
   AssistantSettingsPanel,
   AssistantUnpairedView,
   CrossMachineHandoffModal,
@@ -627,15 +629,22 @@ export interface ConnectedDesktop {
   onSelectAssistant?: (() => void) | undefined;
   onSelectKanban?: (() => void) | undefined;
   onOpenCrossHandoff?: (() => void) | undefined;
-  assistantHeaderActions?: ReactNode;
   assistantTopSlot?: ReactNode;
   assistantBottomSlot?: ReactNode;
-  assistantDrawer?: ReactNode;
+  assistantDrawerOpen?: boolean | undefined;
+  onToggleAssistantDrawer?: (() => void) | undefined;
+  renderAssistantDrawer?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
   onCloseAssistantDrawer?: (() => void) | undefined;
   kanbanView?: ReactNode;
-  renderAssistantComposer?:
-    | ((ctx: { sendShortcut: "enter" | "mod-enter" }) => ReactNode)
-    | undefined;
+  assistantSessionContext?: string | undefined;
+  assistantDraft?: string | undefined;
+  assistantRunning?: boolean | undefined;
+  assistantDisabled?: boolean | undefined;
+  assistantAboveComposer?: ReactNode;
+  assistantComposer?: NonNullable<ComposerPanelProps["connected"]> | undefined;
+  onAssistantDraftChange?: ((text: string) => void) | undefined;
+  onAssistantSend?: (() => void) | undefined;
+  onAssistantStop?: (() => void) | undefined;
   renderAssistantUnpaired?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
   renderAssistantSettings?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
   onOpenSource?: ((uri: string) => void) | undefined;
@@ -1523,6 +1532,9 @@ function ConnectedWindow({
   const [activeSurface, setActiveSurface] = useState<"coding" | "assistant" | "kanban">("coding");
   const [kanbanFocusUri, setKanbanFocusUri] = useState<string | undefined>(undefined);
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
+  const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>("overview");
+  const [assistantEdit, setAssistantEdit] = useState<{ text: string }>();
+  const [assistantComposerProblem, setAssistantComposerProblem] = useState("");
 
   const assistantName = view.assistantName?.trim() || "助理";
   const assistantSidebar = useMemo(() => summarizeAssistantSidebar(view), [view]);
@@ -2747,6 +2759,175 @@ function ConnectedWindow({
     />
   );
 
+  const assistantDraftText = assistantEdit?.text ?? view.assistant?.draft.text ?? "";
+  const assistantRefs = view.assistant?.draft.references ?? [];
+  const assistantAttachments = view.assistant?.draft.attachments ?? [];
+  const assistantRunning = Boolean(
+    view.assistant && (view.assistant.status === "running" || view.assistant.stream),
+  );
+  const assistantComposerDisabled = Boolean(
+    !view.assistant || !view.assistant.connected || view.assistant.busy,
+  );
+  const assistantSendable = Boolean(
+    view.assistant &&
+      !assistantComposerDisabled &&
+      !assistantRunning &&
+      !(assistantComposerProblem && assistantEdit) &&
+      !view.assistant.unknown &&
+      !view.assistant.failed &&
+      !view.assistant.pending &&
+      (assistantDraftText.trim() || assistantRefs.length > 0 || assistantAttachments.length > 0),
+  );
+
+  const handleAssistantAction = useCallback(
+    (action: Extract<CollaborationIntent, { kind: "assistant" }>["action"]) => {
+      setAssistantComposerProblem("");
+      return runCollaboration({ kind: "assistant", action });
+    },
+    [runCollaboration],
+  );
+
+  const handleAssistantSend = useCallback(() => {
+    if (!assistantSendable || !view.assistant) return;
+    setAssistantComposerProblem("");
+    void runCollaboration({
+      kind: "assistant",
+      action: {
+        kind: "send",
+        text: assistantDraftText,
+        attachmentIds: assistantAttachments.map((file) => file.id),
+        references: assistantRefs.map((ref) => ref.uri),
+      },
+    }).then((ok) => {
+      if (ok) setAssistantEdit(undefined);
+    });
+  }, [
+    assistantSendable,
+    view.assistant,
+    runCollaboration,
+    assistantDraftText,
+    assistantAttachments,
+    assistantRefs,
+  ]);
+
+  const handleAssistantPaste = useCallback(
+    (event: ClipboardEvent<HTMLDivElement>) => {
+      const data = event.clipboardData;
+      const pastedText = data.getData("text/plain");
+      if (
+        data.files.length > 0 ||
+        data.types.includes("image/png") ||
+        data.getData("text/uri-list").startsWith("file:")
+      ) {
+        event.preventDefault();
+        void handleAssistantAction({ kind: "pasteAttachment" });
+        return;
+      }
+      const size = pasteSize(pastedText);
+      if (size <= pasteThreshold) return;
+      event.preventDefault();
+      if (size > pasteLimit) {
+        setAssistantComposerProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
+      } else if (assistantAttachments.length >= maxPastes) {
+        setAssistantComposerProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
+      } else {
+        void handleAssistantAction({ kind: "pasteText", text: pastedText });
+      }
+    },
+    [assistantAttachments.length, handleAssistantAction],
+  );
+
+  const assistantComposerConfig = useMemo<
+    NonNullable<ComposerPanelProps["connected"]> | undefined
+  >(() => {
+    if (!view.assistant) return undefined;
+    const onlineMachinesCount = view.assistant.dispatch.machines.filter((m) => m.online).length;
+    return {
+      assistant: true,
+      targetKey: view.targetKey,
+      placeholder: `向${assistantName}提问，输入 @ 引用跨设备项目、会话、任务或设备…`,
+      editorLabel: `发送给${assistantName}`,
+      editorPanelOpen: nativePanelOpen,
+      attach: () => {
+        void handleAssistantAction({ kind: "attachFile" });
+      },
+      pasteAttachment: () => {
+        void handleAssistantAction({ kind: "pasteAttachment" });
+      },
+      onPaste: handleAssistantPaste,
+      maxAttachments: maxPastes,
+      removeAttachment: (id) => {
+        void handleAssistantAction({ kind: "removeAttachment", id });
+      },
+      skillLabels: new Map<string, string>(),
+      complete: async ({ kind, query }) =>
+        kind !== "file"
+          ? []
+          : collaborationSources
+              .filter((source) => source.title.toLowerCase().includes(query.toLowerCase()))
+              .slice(0, 50)
+              .map((source) => ({ label: source.title, token: source.uri })),
+      plusMenu: (
+        <AssistantComposerPlusMenu
+          targetKey={view.targetKey}
+          disabled={assistantComposerDisabled}
+          onAssistant={(action) => void handleAssistantAction(action)}
+        />
+      ),
+      chips: (
+        <AssistantComposerChips
+          assistant={view.assistant}
+          sources={collaborationSources}
+          disabled={assistantComposerDisabled}
+          onOpenSource={openCollaborationSource}
+          onAssistant={(action) => void handleAssistantAction(action)}
+        />
+      ),
+      problem: assistantComposerProblem || undefined,
+      controls: (
+        <AssistantReferenceControl
+          sources={collaborationSources}
+          disabled={assistantComposerDisabled}
+          onAddReference={(uri) => void handleAssistantAction({ kind: "addReference", uri })}
+        />
+      ),
+      branchControl: null,
+      footerLeft: (
+        <>
+          <span className="envTag">
+            <Icon name="laptop" size="xs" />
+            <span>
+              {view.assistant.connected
+                ? onlineMachinesCount > 0
+                  ? `Hub 在线 · ${onlineMachinesCount} 台设备`
+                  : "Hub 在线"
+                : "离线 · 仍可编辑草稿"}
+            </span>
+          </span>
+        </>
+      ),
+      hideUsage: true,
+      path: "",
+      canStop: !assistantComposerDisabled,
+      disableQueue: true,
+      canSendOverride: assistantSendable,
+      sendButtonLabel: `发送给${assistantName}`,
+      stopButtonLabel: `停止${assistantName}回复`,
+    };
+  }, [
+    view.assistant,
+    view.targetKey,
+    assistantName,
+    nativePanelOpen,
+    handleAssistantAction,
+    handleAssistantPaste,
+    collaborationSources,
+    assistantComposerDisabled,
+    openCollaborationSource,
+    assistantComposerProblem,
+    assistantSendable,
+  ]);
+
   const aboutSettings = (
     <AboutSettingsPanel view={view} devRuntime={devRuntime} onToast={pushToast} />
   );
@@ -2780,6 +2961,8 @@ function ConnectedWindow({
           assistantSidebar,
           onSelectAssistant: openAssistantView,
           onSelectKanban: () => openKanbanGuarded(undefined),
+          assistantDrawerOpen: Boolean(taskDrawerOpen && view.assistant),
+          onToggleAssistantDrawer: view.assistant ? () => setTaskDrawerOpen((v) => !v) : undefined,
           onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
           onOpenCrossHandoff:
             sessionId && view.assistant?.dispatch.connected
@@ -2787,35 +2970,19 @@ function ConnectedWindow({
               : undefined,
           onOpenSource: openCollaborationSource,
           resolveSourceLabel,
-          assistantHeaderActions: (
-            <AssistantHeaderActions
-              assistant={view.assistant}
-              targetKey={view.targetKey}
-              drawerOpen={taskDrawerOpen}
-              onToggleDrawer={() => setTaskDrawerOpen((v) => !v)}
-              onOpenKanban={() => openKanbanView(undefined)}
-              onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
-            />
-          ),
           assistantTopSlot: view.assistant ? (
-            <>
-              <AssistantPinnedFocusBar
-                assistant={view.assistant}
-                sources={collaborationSources}
-                disabled={!view.assistant.connected || view.assistant.busy}
-                onOpenSource={openCollaborationSource}
-                onUnpin={(uri) =>
-                  void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
-                }
-              />
-              <AssistantDispatchSection
-                view={view.assistant.dispatch}
-                assistantName={assistantName}
-                targetKey={view.targetKey}
-                run={(action) => runCollaboration({ kind: "dispatch", action })}
-                onOpenSession={openSessionRoute}
-              />
-            </>
+            <AssistantDispatchSection
+              view={view.assistant.dispatch}
+              assistantName={assistantName}
+              targetKey={view.targetKey}
+              showResolved={false}
+              onManageLock={() => {
+                setAssistantDrawerTab("overview");
+                setTaskDrawerOpen(true);
+              }}
+              run={(action) => runCollaboration({ kind: "dispatch", action })}
+              onOpenSession={openSessionRoute}
+            />
           ) : null,
           assistantBottomSlot: view.assistant ? (
             <AssistantRecoveryBanners
@@ -2827,21 +2994,30 @@ function ConnectedWindow({
               onAssistant={(action) => void runCollaboration({ kind: "assistant", action })}
             />
           ) : null,
-          assistantDrawer:
-            taskDrawerOpen && view.assistant ? (
-              <div className="m7TaskDrawer koto-scroll-area" data-task-drawer="true">
-                <TaskBoard
-                  view={view.assistant.tasks}
-                  assistantName={assistantName}
-                  compact
-                  onAssistant={() => {
-                    setTaskDrawerOpen(false);
-                    openAssistantView();
-                  }}
-                  run={runTaskAction}
-                />
-              </div>
-            ) : null,
+          renderAssistantDrawer:
+            taskDrawerOpen && view.assistant
+              ? (openSettingsTab) =>
+                  view.assistant ? (
+                    <AssistantInspectorDrawer
+                      assistant={view.assistant}
+                      assistantName={assistantName}
+                      view={view}
+                      bridge={bridge}
+                      sources={collaborationSources}
+                      activeTab={assistantDrawerTab}
+                      onChangeTab={setAssistantDrawerTab}
+                      onClose={() => setTaskDrawerOpen(false)}
+                      onOpenSettings={(tab) => openSettingsTab(tab)}
+                      onOpenKanban={() => openKanbanView(undefined)}
+                      onOpenSession={openSessionRoute}
+                      onOpenSource={openCollaborationSource}
+                      onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
+                      onAssistant={(action) => runCollaboration({ kind: "assistant", action })}
+                      onTask={runTaskAction}
+                      onToast={pushToast}
+                    />
+                  ) : null
+              : undefined,
           kanbanView: view.assistant ? (
             <AssistantKanbanView
               assistant={view.assistant}
@@ -2851,21 +3027,36 @@ function ConnectedWindow({
               onTask={runTaskAction}
             />
           ) : null,
-          renderAssistantComposer: view.assistant
-            ? ({ sendShortcut }) =>
-                view.assistant ? (
-                  <AssistantComposerPanel
-                    assistant={view.assistant}
-                    assistantName={assistantName}
-                    targetKey={view.targetKey}
-                    sources={collaborationSources}
-                    nativePanelOpen={nativePanelOpen}
-                    sendShortcut={sendShortcut}
-                    onOpenSource={openCollaborationSource}
-                    onAssistant={(action) => runCollaboration({ kind: "assistant", action })}
-                  />
-                ) : null
-            : undefined,
+          assistantSessionContext: `mind:${view.assistant?.sessionId ?? "primary"}`,
+          assistantDraft: assistantDraftText,
+          assistantRunning,
+          assistantDisabled: assistantComposerDisabled,
+          assistantAboveComposer: view.assistant ? (
+            <AssistantPinnedFocusBar
+              assistant={view.assistant}
+              sources={collaborationSources}
+              disabled={!view.assistant.connected || view.assistant.busy}
+              onOpenSource={openCollaborationSource}
+              onUnpin={(uri) =>
+                void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
+              }
+            />
+          ) : null,
+          assistantComposer: assistantComposerConfig,
+          onAssistantDraftChange: (nextText) => {
+            const pending = { text: nextText };
+            setAssistantEdit(pending);
+            setAssistantComposerProblem("");
+            void runCollaboration({
+              kind: "assistant",
+              action: { kind: "draft", text: nextText },
+            }).then((ok) => {
+              if (ok) setAssistantEdit((prev) => (prev === pending ? undefined : prev));
+              else setAssistantComposerProblem("草稿未保存，请检查输入后重试。");
+            });
+          },
+          onAssistantSend: handleAssistantSend,
+          onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
           renderAssistantUnpaired: !view.assistant
             ? (openTab) => (
                 <AssistantUnpairedView

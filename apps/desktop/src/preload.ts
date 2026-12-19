@@ -171,7 +171,7 @@ contextBridge.exposeInMainWorld("koto", {
       activation = undefined;
       const validClick = click?.event.type === "click";
       const validInputCommit =
-        input.kind === "tool" &&
+        (input.kind === "tool" || input.kind === "updateAssistant") &&
         click?.settingsFromInput === true &&
         ((click.event.type === "keydown" &&
           click.event instanceof KeyboardEvent &&

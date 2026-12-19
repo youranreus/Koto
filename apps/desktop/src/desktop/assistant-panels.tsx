@@ -1,24 +1,31 @@
 import type { DispatchAction, TaskAction } from "@koto/client-core";
 import {
   Button,
-  ComposerEditor,
   Dialog,
   DropdownMenu,
   Icon,
   type IconName,
   Input,
+  Popover,
   Select,
   TextArea,
 } from "@koto/design";
 import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import type { DesktopBridge, HubStatus, Intent, View } from "../access.ts";
-import type { AssistantAction, CollaborationIntent } from "../assistant-actions.ts";
-import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { DesktopBridge, HubStatus, View } from "../access.ts";
+import type { AssistantAction } from "../assistant-actions.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, WorkspaceOptionsEditor } from "../session-options.tsx";
 import { type AssistantPreferences, settingsGesture } from "../settings-access.ts";
 import { TaskBoard } from "../task-board.tsx";
+import {
+  AssistantAvatar,
+  AVATAR_COLOR_OPTIONS,
+  AVATAR_GLYPH_OPTIONS,
+  DEFAULT_ASSISTANT_AVATAR,
+  readImageFileAsAvatarDataUrl,
+  useAssistantAvatar,
+} from "./assistant-avatar.tsx";
 import { type CollaborationSource, resolveCollaborationSource } from "./assistant-controller.ts";
 
 type AssistantData = NonNullable<View["assistant"]>;
@@ -193,63 +200,6 @@ export function EmergencyStopButton({
         </div>
       </Dialog.Content>
     </Dialog.Root>
-  );
-}
-
-export function AssistantHeaderActions({
-  assistant,
-  targetKey,
-  drawerOpen,
-  onToggleDrawer,
-  onOpenKanban,
-  onDispatch,
-}: {
-  assistant?: AssistantData | undefined;
-  targetKey?: string | undefined;
-  drawerOpen: boolean;
-  onToggleDrawer: () => void;
-  onOpenKanban: () => void;
-  onDispatch: (action: DispatchAction) => Promise<boolean>;
-}) {
-  if (!assistant) return null;
-  const openTasksCount = assistant.tasks.tasks.filter(
-    (t) => t.status !== "done" && t.status !== "cancelled",
-  ).length;
-  return (
-    <div className="actions m7HeaderActions" data-assistant-header-actions="true">
-      {!assistant.connected && (
-        <span className="m7StatusPill offline" role="status">
-          离线 · 仍可编辑草稿
-        </span>
-      )}
-      <EmergencyStopButton
-        key={assistant.dispatch.token}
-        view={assistant.dispatch}
-        targetKey={targetKey}
-        run={onDispatch}
-      />
-      <Button
-        size="sm"
-        variant={drawerOpen ? "secondary" : "ghost"}
-        aria-pressed={drawerOpen}
-        data-task-drawer-toggle="true"
-        onClick={onToggleDrawer}
-      >
-        <Icon name="panel-right" size="xs" />
-        <span>{drawerOpen ? "收起任务抽屉" : "任务抽屉"}</span>
-        {openTasksCount > 0 && <span className="m7HeaderCount">{openTasksCount}</span>}
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        data-open-kanban-btn="true"
-        onClick={onOpenKanban}
-        title="全屏任务看板（⇧⌘K）"
-      >
-        <Icon name="columns-2" size="xs" />
-        <span>任务看板</span>
-      </Button>
-    </div>
   );
 }
 
@@ -454,17 +404,21 @@ export function AssistantDispatchSection({
   view,
   assistantName,
   targetKey,
+  showResolved = false,
+  onManageLock,
   run,
   onOpenSession,
 }: {
   view: DispatchViewData;
   assistantName: string;
   targetKey?: string | undefined;
+  showResolved?: boolean | undefined;
+  onManageLock?: (() => void) | undefined;
   run: (action: DispatchAction) => Promise<boolean>;
   onOpenSession: (machineId: string, projectId: string, sessionId: string) => void;
 }) {
   const pending = view.proposals.filter((p) => p.status === "pending");
-  const resolved = view.proposals.filter((p) => p.status !== "pending");
+  const resolved = showResolved ? view.proposals.filter((p) => p.status !== "pending") : [];
   const hasAny =
     pending.length > 0 || resolved.length > 0 || Boolean(view.notice) || view.globalLocked;
 
@@ -476,6 +430,11 @@ export function AssistantDispatchSection({
         <div className="m7GlobalLockBanner" role="alert">
           <Icon name="lock" size="sm" />
           <span>已全局紧急停止，当前所有跨设备派发与审批均已暂停。</span>
+          {onManageLock && (
+            <Button size="sm" variant="secondary" onClick={onManageLock}>
+              管理锁定
+            </Button>
+          )}
         </div>
       )}
       {view.notice && (
@@ -513,7 +472,7 @@ export function AssistantDispatchSection({
           run={run}
         />
       ))}
-      {resolved.length > 0 && (
+      {showResolved && resolved.length > 0 && (
         <details className="m7DispatchResolved">
           <summary>近期派发（{resolved.length}）</summary>
           <div className="m7DispatchResolvedList">
@@ -722,272 +681,830 @@ export function AssistantRecoveryBanners({
   );
 }
 
-export function AssistantComposerPanel({
+export type AssistantDrawerTab = "overview" | "machines" | "kanban";
+
+export function AssistantInspectorDrawer({
   assistant,
   assistantName,
-  targetKey,
+  view,
+  bridge,
   sources,
-  nativePanelOpen,
-  sendShortcut,
+  activeTab,
+  onChangeTab,
+  onClose,
+  onOpenSettings,
+  onOpenKanban,
+  onOpenSession,
+  onOpenSource,
+  onDispatch,
+  onAssistant,
+  onTask,
+  onToast,
+}: {
+  assistant: AssistantData;
+  assistantName: string;
+  view: View;
+  bridge: DesktopBridge;
+  sources: readonly CollaborationSource[];
+  activeTab: AssistantDrawerTab;
+  onChangeTab: (tab: AssistantDrawerTab) => void;
+  onClose: () => void;
+  onOpenSettings: (tab: string) => void;
+  onOpenKanban: () => void;
+  onOpenSession: (machineId: string, projectId: string, sessionId: string) => void;
+  onOpenSource: (uri: string) => void;
+  onDispatch: (action: DispatchAction) => Promise<boolean>;
+  onAssistant: (action: AssistantAction) => Promise<boolean>;
+  onTask: (action: TaskAction) => Promise<void>;
+  onToast: (toast: { message: string; tone?: "default" | "danger" }) => void;
+}) {
+  const [avatarConfig, setAvatarConfig] = useAssistantAvatar();
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(view.assistantName ?? "");
+  const [savingName, setSavingName] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingName) {
+      requestAnimationFrame(() => nameInputRef.current?.focus());
+    }
+  }, [editingName]);
+
+  const [globalPanicConfirm, setGlobalPanicConfirm] = useState(false);
+  const [machinePanicConfirmId, setMachinePanicConfirmId] = useState<string | null>(null);
+  const [panicError, setPanicError] = useState("");
+
+  useEffect(() => {
+    if (!editingName) setNameDraft(view.assistantName ?? "");
+  }, [view.assistantName, editingName]);
+
+  const targetKey = view.targetKey ?? "";
+  const pending = assistant.dispatch.proposals.filter((p) => p.status === "pending");
+  const resolved = assistant.dispatch.proposals.filter((p) => p.status !== "pending");
+  const openTasksCount = assistant.tasks.tasks.filter(
+    (t) => t.status !== "done" && t.status !== "cancelled",
+  ).length;
+  const panicBusy = assistant.dispatch.pending.includes("panic");
+
+  const renameRequest = useMemo(
+    () => ({
+      kind: "updateAssistant" as const,
+      targetKey,
+      patch: { displayName: nameDraft.trim() },
+    }),
+    [targetKey, nameDraft],
+  );
+  const renameGesture = targetKey ? settingsGesture(renameRequest) : undefined;
+
+  async function commitName() {
+    if (savingName) return;
+    const trimmed = nameDraft.trim();
+    const currentRaw = (view.assistantName ?? "").trim();
+    if (trimmed === currentRaw || !bridge.settings || !targetKey) {
+      setEditingName(false);
+      return;
+    }
+    setSavingName(true);
+    try {
+      const result = await bridge.settings(renameRequest);
+      if (!result || !("assistant" in result)) throw Error("invalid_result");
+      setEditingName(false);
+      onToast({ message: "已更新助理名称" });
+    } catch {
+      onToast({ message: "名称未保存，请检查 Hub 连接后重试。", tone: "danger" });
+    } finally {
+      setSavingName(false);
+    }
+  }
+
+  const globalPanicAction: PanicAction = {
+    kind: "panic",
+    target: { scope: "global" },
+    lock: !assistant.dispatch.globalLocked,
+    confirmed: true,
+    token: assistant.dispatch.token,
+  };
+
+  async function executePanic(action: PanicAction, onSuccess: () => void) {
+    setPanicError("");
+    const ok = await onDispatch(action);
+    if (ok) onSuccess();
+    else setPanicError("操作未确认，请刷新并核对结果。");
+  }
+
+  return (
+    <div className="m7InspectorDrawer" data-assistant-drawer="true" data-task-drawer="true">
+      <header className="m7InspectorTop">
+        <Button
+          size="sm"
+          variant="ghost"
+          shape="circle"
+          aria-label="助理设置"
+          title="助理设置"
+          data-assistant-drawer-settings="true"
+          onClick={() => onOpenSettings("助理")}
+        >
+          <Icon name="settings" size="sm" />
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          shape="circle"
+          aria-label="关闭抽屉"
+          title="关闭"
+          data-assistant-drawer-close="true"
+          onClick={onClose}
+        >
+          <Icon name="x" size="sm" />
+        </Button>
+      </header>
+
+      <div className="m7InspectorScroll koto-scroll-area">
+        <div className="m7InspectorHero">
+          <Popover.Root open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="m7AvatarTrigger"
+                aria-label="自定义助理头像"
+                title="自定义头像"
+                data-assistant-avatar-trigger="true"
+              >
+                <AssistantAvatar name={assistantName} size={64} config={avatarConfig} />
+                <span className="m7AvatarTriggerOverlay" aria-hidden="true">
+                  <Icon name="pencil" size="sm" />
+                </span>
+              </button>
+            </Popover.Trigger>
+            <Popover.Content
+              side="bottom"
+              align="center"
+              sideOffset={8}
+              className="m7AvatarPopover"
+            >
+              <div className="m7AvatarPopoverBody">
+                <div className="m7AvatarModeRow">
+                  <Button
+                    size="sm"
+                    variant={avatarConfig.mode === "glyph" ? "primary" : "secondary"}
+                    onClick={() => setAvatarConfig({ ...avatarConfig, mode: "glyph" })}
+                  >
+                    图标
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={avatarConfig.mode === "image" ? "primary" : "secondary"}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Icon name="image" size="xs" />
+                    <span>上传</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setAvatarConfig(DEFAULT_ASSISTANT_AVATAR);
+                      setAvatarMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="rotate-ccw" size="xs" />
+                    <span>重置</span>
+                  </Button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="m7HiddenInput"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      void readImageFileAsAvatarDataUrl(file).then(
+                        (dataUrl) => {
+                          setAvatarConfig({
+                            ...avatarConfig,
+                            mode: "image",
+                            imageDataUrl: dataUrl,
+                          });
+                          setAvatarMenuOpen(false);
+                        },
+                        () => {
+                          onToast({ message: "无法读取所选图片，请换一张重试。", tone: "danger" });
+                        },
+                      );
+                    }}
+                  />
+                </div>
+
+                <fieldset className="m7AvatarGlyphGrid" aria-label="头像图标">
+                  {AVATAR_GLYPH_OPTIONS.map((item) => {
+                    const selected =
+                      avatarConfig.mode === "glyph" && avatarConfig.glyph === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`m7AvatarGlyphBtn${selected ? " isSelected" : ""}`}
+                        title={item.label}
+                        aria-label={item.label}
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setAvatarConfig({ ...avatarConfig, mode: "glyph", glyph: item.id })
+                        }
+                      >
+                        {item.icon ? (
+                          <Icon name={item.icon} size="sm" />
+                        ) : (
+                          <span>{Array.from(assistantName)[0] ?? "助"}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </fieldset>
+
+                <fieldset className="m7AvatarColorRow" aria-label="头像颜色">
+                  {AVATAR_COLOR_OPTIONS.map((item) => {
+                    const selected =
+                      avatarConfig.mode === "glyph" && avatarConfig.color === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`m7AvatarColorSwatch color-${item.id}${selected ? " isSelected" : ""}`}
+                        title={item.label}
+                        aria-label={item.label}
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setAvatarConfig({ ...avatarConfig, mode: "glyph", color: item.id })
+                        }
+                      >
+                        {selected && <Icon name="check" size="xs" />}
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </div>
+            </Popover.Content>
+          </Popover.Root>
+
+          {editingName ? (
+            <div className="m7DrawerNameEdit">
+              <input
+                ref={nameInputRef}
+                type="text"
+                className="m7DrawerNameInput"
+                aria-label="编辑助理显示名"
+                placeholder="助理"
+                disabled={savingName}
+                data-settings-action={renameGesture}
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void commitName();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setNameDraft(view.assistantName ?? "");
+                    setEditingName(false);
+                  }
+                }}
+                onBlur={() => {
+                  void commitName();
+                }}
+              />
+              <Button
+                size="sm"
+                variant="primary"
+                shape="circle"
+                aria-label="保存助理名称"
+                disabled={savingName}
+                data-settings-action={renameGesture}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void commitName()}
+              >
+                <Icon name="check" size="xs" />
+              </Button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="m7DrawerNameBtn"
+              disabled={!assistant.connected || !bridge.settings}
+              title={assistant.connected ? "点击修改名称" : "连接 Hub 后可修改名称"}
+              onClick={() => {
+                setNameDraft(view.assistantName ?? "");
+                setEditingName(true);
+              }}
+            >
+              <span>{assistantName}</span>
+            </button>
+          )}
+
+          <div className="m7DrawerTabs" role="tablist" aria-label="助理面板标签">
+            {(
+              [
+                { id: "overview", label: "概览", badge: pending.length },
+                { id: "machines", label: "设备状态", badge: 0 },
+                { id: "kanban", label: "任务看板", badge: openTasksCount },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-assistant-drawer-tab={tab.id}
+                  className={`m7DrawerTab${selected ? " isSelected" : ""}`}
+                  onClick={() => onChangeTab(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && <span className="m7DrawerTabBadge">{tab.badge}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="m7InspectorBody">
+          {activeTab === "overview" && (
+            <div className="m7DrawerSectionStack" role="tabpanel" aria-label="概览">
+              <section className="m7DrawerSection">
+                <div className="m7DrawerSectionHead">
+                  <h4>待审批派发</h4>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!assistant.dispatch.connected}
+                    onClick={() =>
+                      void onDispatch({ kind: "refresh", token: assistant.dispatch.token })
+                    }
+                  >
+                    刷新
+                  </Button>
+                </div>
+                {pending.length === 0 ? (
+                  <p className="m7DrawerMutedNote">当前没有待审批的派发请求</p>
+                ) : (
+                  <div className="m7DrawerList">
+                    {pending.map((proposal) => (
+                      <DispatchProposalCard
+                        key={`${assistant.dispatch.token}:${proposal.proposalId}`}
+                        item={proposal}
+                        view={assistant.dispatch}
+                        assistantName={assistantName}
+                        targetKey={targetKey}
+                        run={onDispatch}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {resolved.length > 0 && (
+                <section className="m7DrawerSection" data-drawer-recent-dispatches="true">
+                  <div className="m7DrawerSectionHead">
+                    <h4>近期派发（{resolved.length}）</h4>
+                  </div>
+                  <div className="m7DrawerCardList">
+                    {resolved.map((p) => {
+                      const sessionId = p.dispatchedSessionId ?? p.targetSessionId;
+                      return (
+                        <div key={p.proposalId} className="m7DrawerDispatchItem">
+                          <div className="m7DrawerDispatchItemText">
+                            <strong>{p.title ?? p.targetProjectName}</strong>
+                            <small>
+                              {p.targetMachineName} · {DISPATCH_ACTION_LABELS[p.action]} ·{" "}
+                              {DISPATCH_STATUS_LABELS[p.status]}
+                            </small>
+                          </div>
+                          {sessionId && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                onOpenSession(p.targetMachineId, p.targetProjectId, sessionId)
+                              }
+                            >
+                              打开会话
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {assistant.pinnedFocus.length > 0 && (
+                <section className="m7DrawerSection">
+                  <div className="m7DrawerSectionHead">
+                    <h4>已固定上下文</h4>
+                  </div>
+                  <div className="m7PinnedList">
+                    {assistant.pinnedFocus.map(({ uri }) => {
+                      const item = resolveCollaborationSource(sources, uri);
+                      return (
+                        <span key={uri} className="m7SourceChip pinned">
+                          <button
+                            type="button"
+                            className="m7SourceChipLink"
+                            onClick={() => onOpenSource(uri)}
+                          >
+                            {item?.title ?? "来源不可用"}
+                          </button>
+                          <button
+                            type="button"
+                            className="m7SourceChipAction"
+                            disabled={!assistant.connected || assistant.busy}
+                            aria-label="取消固定"
+                            title="取消固定"
+                            onClick={() => void onAssistant({ kind: "unpin", uri })}
+                          >
+                            <Icon name="x" size="xs" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              <section className="m7DrawerSection">
+                <div className="m7DrawerSectionHead">
+                  <h4>安全控制</h4>
+                </div>
+                <div
+                  className={`m7DrawerPanicCard${assistant.dispatch.globalLocked ? " isLocked" : ""}`}
+                >
+                  <div className="m7DrawerPanicCopy">
+                    <strong>
+                      <Icon
+                        name={assistant.dispatch.globalLocked ? "lock" : "shield-alert"}
+                        size="xs"
+                      />
+                      <span>
+                        {assistant.dispatch.globalLocked ? "已全局紧急停止" : "全局紧急停止"}
+                      </span>
+                    </strong>
+                    <small>
+                      {assistant.dispatch.globalLocked
+                        ? "当前所有跨设备派发与审批均已暂停，解除锁定不会自动重启任务。"
+                        : "立即停止全部设备的派发、取消待审批请求并中断相关任务。"}
+                    </small>
+                  </div>
+                  {panicError && (
+                    <div className="m7InlineAlert" role="alert">
+                      {panicError}
+                    </div>
+                  )}
+                  <div className="m7DrawerPanicActions">
+                    {globalPanicConfirm ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={panicBusy}
+                          onClick={() => {
+                            setGlobalPanicConfirm(false);
+                            setPanicError("");
+                          }}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={assistant.dispatch.globalLocked ? "primary" : "danger"}
+                          disabled={panicBusy || !assistant.dispatch.connected}
+                          data-collaboration-target={targetKey}
+                          data-dispatch-action={JSON.stringify(globalPanicAction)}
+                          onClick={() =>
+                            void executePanic(globalPanicAction, () => setGlobalPanicConfirm(false))
+                          }
+                        >
+                          {assistant.dispatch.globalLocked ? "确认解除锁定" : "确认全局停止"}
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant={assistant.dispatch.globalLocked ? "primary" : "danger"}
+                        disabled={panicBusy || !assistant.dispatch.connected}
+                        data-emergency-trigger="true"
+                        onClick={() => {
+                          setPanicError("");
+                          setGlobalPanicConfirm(true);
+                        }}
+                      >
+                        {assistant.dispatch.globalLocked ? "解除全局锁定" : "全局紧急停止"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === "machines" && (
+            <div className="m7DrawerSectionStack" role="tabpanel" aria-label="设备状态">
+              <div className="m7DrawerSectionHead">
+                <h4>已连接设备（{assistant.dispatch.machines.length}）</h4>
+                <Button size="sm" variant="ghost" onClick={() => onOpenSettings("服务连接")}>
+                  服务连接
+                </Button>
+              </div>
+              {assistant.dispatch.machines.length === 0 ? (
+                <p className="m7DrawerMutedNote">暂未检测到已配对设备</p>
+              ) : (
+                <div className="m7DrawerCardList">
+                  {assistant.dispatch.machines.map((machine) => {
+                    const localDevice = view.machines?.find(
+                      (m) => m.machineId === machine.machineId,
+                    );
+                    const machineUri = `koto://machine/${encodeURIComponent(machine.machineId)}`;
+                    const isPinned = assistant.pinnedFocus.some((p) => p.uri === machineUri);
+                    const confirming = machinePanicConfirmId === machine.machineId;
+                    const machinePanic: PanicAction = {
+                      kind: "panic",
+                      target: { scope: "machine", machineId: machine.machineId },
+                      lock: !machine.locked,
+                      confirmed: true,
+                      token: assistant.dispatch.token,
+                    };
+                    return (
+                      <div key={machine.machineId} className="m7DrawerMachineCard">
+                        <div className="m7DrawerMachineHead">
+                          <span className="m7DrawerMachineName">
+                            <span
+                              className={`m7DrawerStatusDot${
+                                machine.locked || assistant.dispatch.globalLocked
+                                  ? " isLocked"
+                                  : machine.online
+                                    ? " isOnline"
+                                    : ""
+                              }`}
+                            />
+                            <strong>{localDevice?.local ? "本机" : machine.name}</strong>
+                            {localDevice?.local && <span className="m7DrawerTag">本机</span>}
+                            {(machine.locked || assistant.dispatch.globalLocked) && (
+                              <span className="m7DrawerTag isDanger">已锁定</span>
+                            )}
+                          </span>
+                          <small>{machine.online ? "在线" : "离线"}</small>
+                        </div>
+
+                        <div className="m7DrawerMachineActions">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!assistant.connected}
+                            onClick={() =>
+                              void onAssistant({ kind: "addReference", uri: machineUri })
+                            }
+                          >
+                            <Icon name="at-sign" size="xs" />
+                            <span>引用</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!assistant.connected || assistant.busy}
+                            onClick={() =>
+                              void onAssistant({
+                                kind: isPinned ? "unpin" : "pin",
+                                uri: machineUri,
+                              })
+                            }
+                          >
+                            <Icon name="pin" size="xs" />
+                            <span>{isPinned ? "取消固定" : "固定"}</span>
+                          </Button>
+                          {!assistant.dispatch.globalLocked &&
+                            (confirming ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={panicBusy}
+                                  onClick={() => setMachinePanicConfirmId(null)}
+                                >
+                                  取消
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant={machine.locked ? "primary" : "danger"}
+                                  disabled={panicBusy || !assistant.dispatch.connected}
+                                  data-collaboration-target={targetKey}
+                                  data-dispatch-action={JSON.stringify(machinePanic)}
+                                  onClick={() =>
+                                    void executePanic(machinePanic, () =>
+                                      setMachinePanicConfirmId(null),
+                                    )
+                                  }
+                                >
+                                  {machine.locked ? "确认解除" : "确认停止"}
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={panicBusy || !assistant.dispatch.connected}
+                                onClick={() => setMachinePanicConfirmId(machine.machineId)}
+                              >
+                                {machine.locked ? "解除锁定" : "紧急停止"}
+                              </Button>
+                            ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {panicError && (
+                <div className="m7InlineAlert" role="alert">
+                  {panicError}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "kanban" && (
+            <div className="m7DrawerSectionStack" role="tabpanel" aria-label="任务看板">
+              <div className="m7DrawerSectionHead">
+                <h4>任务列表</h4>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-open-kanban-btn="true"
+                  onClick={onOpenKanban}
+                  title="展开全屏任务看板（⇧⌘K）"
+                >
+                  <Icon name="columns-2" size="xs" />
+                  <span>全屏看板</span>
+                </Button>
+              </div>
+              <TaskBoard
+                view={assistant.tasks}
+                assistantName={assistantName}
+                compact
+                onAssistant={onClose}
+                run={onTask}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AssistantComposerChips({
+  assistant,
+  sources,
+  disabled,
   onOpenSource,
   onAssistant,
 }: {
   assistant: AssistantData;
-  assistantName: string;
-  targetKey?: string | undefined;
   sources: readonly CollaborationSource[];
-  nativePanelOpen?: boolean | undefined;
-  sendShortcut: "enter" | "mod-enter";
+  disabled: boolean;
   onOpenSource: (uri: string) => void;
-  onAssistant: (action: AssistantAction) => Promise<boolean>;
+  onAssistant: (action: AssistantAction) => void;
 }) {
-  const [edit, setEdit] = useState<{ text: string }>();
-  const [problem, setProblem] = useState("");
-  const text = edit?.text ?? assistant.draft.text;
   const { references, attachments } = assistant.draft;
-  const running = assistant.status === "running" || Boolean(assistant.stream);
-  const disabled = !assistant.connected || assistant.busy;
-  const sendable =
-    !disabled &&
-    !running &&
-    !(problem && edit) &&
-    !assistant.unknown &&
-    !assistant.failed &&
-    !assistant.pending &&
-    Boolean(text.trim() || references.length > 0 || attachments.length > 0);
-
-  function fire(action: AssistantAction) {
-    setProblem("");
-    void onAssistant(action);
-  }
-
-  function send() {
-    if (!sendable) return;
-    setProblem("");
-    void onAssistant({
-      kind: "send",
-      text,
-      attachmentIds: attachments.map((file) => file.id),
-      references: references.map((ref) => ref.uri),
-    }).then((ok) => {
-      if (ok) setEdit(undefined);
-    });
-  }
-
-  const shortcutHint = sendShortcut === "mod-enter" ? "⌘Enter" : "Enter";
+  if (references.length === 0 && attachments.length === 0) return null;
 
   return (
-    <div className="composerArea m7ComposerArea">
-      <div className="composerShell">
-        <section
-          className="composer composerBox expanded m7ComposerBox"
+    <div className="m7ComposerChips" data-assistant-composer-chips="true">
+      {references.map(({ uri }) => {
+        const item = resolveCollaborationSource(sources, uri);
+        return (
+          <span key={uri} className="m7SourceChip">
+            <button type="button" className="m7SourceChipLink" onClick={() => onOpenSource(uri)}>
+              {item?.title ?? "来源不可用"}
+            </button>
+            <button
+              type="button"
+              className="m7SourceChipAction"
+              disabled={disabled}
+              aria-label="固定为上下文"
+              title="固定为上下文"
+              onClick={() => onAssistant({ kind: "pin", uri })}
+            >
+              <Icon name="pin" size="xs" />
+            </button>
+            <button
+              type="button"
+              className="m7SourceChipAction"
+              aria-label="移除引用"
+              title="移除引用"
+              onClick={() => onAssistant({ kind: "removeReference", uri })}
+            >
+              <Icon name="x" size="xs" />
+            </button>
+          </span>
+        );
+      })}
+      {attachments.map(({ id, filename }) => (
+        <span key={id} className="m7AttachmentChip">
+          <Icon name="paperclip" size="xs" />
+          <span className="m7AttachmentChipName">{filename}</span>
+          <button
+            type="button"
+            className="m7SourceChipAction"
+            aria-label="移除附件"
+            title="移除附件"
+            onClick={() => onAssistant({ kind: "removeAttachment", id })}
+          >
+            <Icon name="x" size="xs" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function AssistantComposerPlusMenu({
+  targetKey,
+  disabled,
+  onAssistant,
+}: {
+  targetKey?: string | undefined;
+  disabled: boolean;
+  onAssistant: (action: AssistantAction) => void;
+}) {
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          className="composerPlusBtn"
+          data-attach-button=""
+          aria-label="添加附件"
+          title="添加附件或粘贴图片"
+        >
+          <Icon name="plus" size="base" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content side="top" align="start">
+        <DropdownMenu.Item onSelect={() => onAssistant({ kind: "attachFile" })}>
+          <Icon name="paperclip" size="sm" />
+          <span>添加文件…</span>
+        </DropdownMenu.Item>
+        <DropdownMenu.Item
+          data-paste-attachment=""
           data-composer=""
           data-assistant=""
           data-target-key={targetKey}
+          onSelect={() => onAssistant({ kind: "pasteAttachment" })}
         >
-          {(references.length > 0 || attachments.length > 0) && (
-            <div className="m7ComposerChips" data-assistant-composer-chips="true">
-              {references.map(({ uri }) => {
-                const item = resolveCollaborationSource(sources, uri);
-                return (
-                  <span key={uri} className="m7SourceChip">
-                    <button
-                      type="button"
-                      className="m7SourceChipLink"
-                      onClick={() => onOpenSource(uri)}
-                    >
-                      {item?.title ?? "来源不可用"}
-                    </button>
-                    <button
-                      type="button"
-                      className="m7SourceChipAction"
-                      disabled={disabled}
-                      aria-label="固定为上下文"
-                      title="固定为上下文"
-                      onClick={() => fire({ kind: "pin", uri })}
-                    >
-                      <Icon name="pin" size="xs" />
-                    </button>
-                    <button
-                      type="button"
-                      className="m7SourceChipAction"
-                      aria-label="移除引用"
-                      title="移除引用"
-                      onClick={() => fire({ kind: "removeReference", uri })}
-                    >
-                      <Icon name="x" size="xs" />
-                    </button>
-                  </span>
-                );
-              })}
-              {attachments.map(({ id, filename }) => (
-                <span key={id} className="m7AttachmentChip">
-                  <Icon name="paperclip" size="xs" />
-                  <span className="m7AttachmentChipName">{filename}</span>
-                  <button
-                    type="button"
-                    className="m7SourceChipAction"
-                    aria-label="移除附件"
-                    title="移除附件"
-                    onClick={() => fire({ kind: "removeAttachment", id })}
-                  >
-                    <Icon name="x" size="xs" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+          <Icon name="clipboard-paste" size="sm" />
+          <span>粘贴剪贴板图片</span>
+        </DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
+  );
+}
 
-          <div className="composerExpandedStack">
-            <div className="composerEditorLine">
-              <ComposerEditor
-                label={`发送给${assistantName}`}
-                context={`mind:${assistant.sessionId ?? "primary"}`}
-                value={text}
-                panel={Boolean(nativePanelOpen)}
-                placeholder={`向${assistantName}提问，输入 @ 引用跨设备项目、会话、任务或设备…`}
-                modEnter={sendShortcut === "mod-enter"}
-                complete={async ({ kind, query }) =>
-                  kind !== "file"
-                    ? []
-                    : sources
-                        .filter((source) =>
-                          source.title.toLowerCase().includes(query.toLowerCase()),
-                        )
-                        .slice(0, 50)
-                        .map((source) => ({ label: source.title, token: source.uri }))
-                }
-                onChange={(nextText) => {
-                  const pending = { text: nextText };
-                  setEdit(pending);
-                  setProblem("");
-                  void onAssistant({ kind: "draft", text: nextText }).then((ok) => {
-                    if (ok) setEdit((prev) => (prev === pending ? undefined : prev));
-                    else setProblem("草稿未保存，请检查输入后重试。");
-                  });
-                }}
-                onPaste={(event) => {
-                  const data = event.clipboardData;
-                  const pastedText = data.getData("text/plain");
-                  if (
-                    data.files.length > 0 ||
-                    data.types.includes("image/png") ||
-                    data.getData("text/uri-list").startsWith("file:")
-                  ) {
-                    event.preventDefault();
-                    fire({ kind: "pasteAttachment" });
-                    return;
-                  }
-                  const size = pasteSize(pastedText);
-                  if (size <= pasteThreshold) return;
-                  event.preventDefault();
-                  if (size > pasteLimit) {
-                    setProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
-                  } else if (attachments.length >= maxPastes) {
-                    setProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
-                  } else {
-                    fire({ kind: "pasteText", text: pastedText });
-                  }
-                }}
-                onSubmit={send}
-                inline
-              />
-            </div>
-
-            {problem && (
-              <div className="m7InlineAlert" role="alert">
-                {problem}
-              </div>
-            )}
-
-            <div className="composerToolbar">
-              <div className="composerToolbarLeft">
-                <DropdownMenu.Root>
-                  <DropdownMenu.Trigger asChild>
-                    <button
-                      type="button"
-                      className="composerCircleBtn"
-                      data-attach-button=""
-                      aria-label="添加附件"
-                      title="添加附件"
-                    >
-                      <Icon name="plus" size="base" />
-                    </button>
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Content side="top" align="start">
-                    <DropdownMenu.Item onSelect={() => fire({ kind: "attachFile" })}>
-                      <Icon name="paperclip" size="sm" />
-                      <span>添加文件…</span>
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item
-                      data-paste-attachment=""
-                      data-composer=""
-                      data-assistant=""
-                      data-target-key={targetKey}
-                      onSelect={() => fire({ kind: "pasteAttachment" })}
-                    >
-                      <Icon name="clipboard-paste" size="sm" />
-                      <span>粘贴剪贴板图片</span>
-                    </DropdownMenu.Item>
-                  </DropdownMenu.Content>
-                </DropdownMenu.Root>
-
-                <Select.Root
-                  value=""
-                  disabled={sources.length === 0}
-                  onValueChange={(uri) => {
-                    if (uri) fire({ kind: "addReference", uri });
-                  }}
-                >
-                  <Select.Trigger aria-label="添加引用" className="m7RefPickerTrigger">
-                    <Icon name="at-sign" size="xs" />
-                    <Select.Value placeholder="引用" />
-                    <Select.Icon asChild>
-                      <Icon name="chevron-down" size="xs" />
-                    </Select.Icon>
-                  </Select.Trigger>
-                  <Select.Content>
-                    {sources.map((item) => (
-                      <Select.Item key={item.uri} value={item.uri}>
-                        {item.title}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select.Root>
-              </div>
-
-              <div className="composerToolbarRight">
-                {running ? (
-                  <button
-                    type="button"
-                    className="composerPrimaryBtn stop"
-                    data-stop-button=""
-                    aria-label={`停止${assistantName}回复`}
-                    title={`停止${assistantName}回复`}
-                    disabled={disabled}
-                    onClick={() => fire({ kind: "interrupt" })}
-                  >
-                    <Icon name="stop" size="xs" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="composerPrimaryBtn"
-                    data-send-button=""
-                    aria-label={`发送给${assistantName}`}
-                    title={`发送给${assistantName}（${shortcutHint}）`}
-                    disabled={!sendable}
-                    onClick={send}
-                  >
-                    <Icon name="arrow-up" size="base" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
+export function AssistantReferenceControl({
+  sources,
+  disabled,
+  onAddReference,
+}: {
+  sources: readonly CollaborationSource[];
+  disabled: boolean;
+  onAddReference: (uri: string) => void;
+}) {
+  return (
+    <Select.Root
+      value=""
+      disabled={disabled || sources.length === 0}
+      onValueChange={(uri) => {
+        if (uri) onAddReference(uri);
+      }}
+    >
+      <Select.Trigger aria-label="添加引用" className="m7RefPickerTrigger">
+        <Icon name="at-sign" size="xs" />
+        <Select.Value placeholder="引用" />
+        <Select.Icon asChild>
+          <Icon name="chevron-down" size="xs" />
+        </Select.Icon>
+      </Select.Trigger>
+      <Select.Content align="end">
+        {sources.map((item) => (
+          <Select.Item key={item.uri} value={item.uri}>
+            {item.title}
+          </Select.Item>
+        ))}
+      </Select.Content>
+    </Select.Root>
   );
 }
 
@@ -1535,7 +2052,14 @@ function AssistantSettingsForm({
   }
 
   const request = { kind: "updateAssistant" as const, targetKey: view.targetKey ?? "", patch };
-  const assistantName = view.assistantName?.trim() || "助理";
+  const suggestedModels = useMemo(() => {
+    const key = draft.provider.trim().toLowerCase();
+    if (key === "deepseek") return ["deepseek-chat", "deepseek-reasoner"];
+    if (key === "openai") return ["gpt-5.4", "gpt-5.3", "gpt-4.1"];
+    if (key === "anthropic") return ["claude-sonnet-4-6", "claude-opus-4-6"];
+    if (key === "google" || key === "gemini") return ["gemini-2.5-pro", "gemini-2.5-flash"];
+    return [];
+  }, [draft.provider]);
 
   function edit(change: Partial<AssistantPreferences>) {
     setDraft((prev) => ({ ...prev, ...change }));
@@ -1551,7 +2075,7 @@ function AssistantSettingsForm({
       setDraft(next);
       setSaved(next);
       setKey(undefined);
-      onToast({ message: `已保存${assistantName}设置` });
+      onToast({ message: "已保存助理设置" });
     } catch {
       onToast({ message: "未保存，请检查模型服务、模型和连接后重试。", tone: "danger" });
     } finally {
@@ -1570,7 +2094,7 @@ function AssistantSettingsForm({
       <div className="formGroup" data-setting-id="assistant-status">
         <div className="row dailySettingsRow">
           <span className="dailySettingsRowText">
-            <strong>{assistantName}服务状态</strong>
+            <strong>助理服务状态</strong>
             <small>由已连接的 Hub 统一托管并同步至全部客户端</small>
           </span>
           <span className="m7StatusPill">
@@ -1584,23 +2108,25 @@ function AssistantSettingsForm({
         <div className="row dailySettingsRow" data-setting-id="assistant-name">
           <span className="dailySettingsRowText">
             <strong>显示名</strong>
-            <small>界面中称呼{assistantName}的名称，留空则显示「助理」</small>
+            <small>界面中称呼助理的名称，留空则显示「助理」</small>
           </span>
-          <Input
-            id={`${id}-name`}
-            aria-label={`${assistantName}显示名`}
-            placeholder="助理"
-            disabled={saving}
-            value={draft.displayName}
-            onChange={(e) => edit({ displayName: e.target.value })}
-          />
+          <div className="dailySettingsInputWrap">
+            <Input
+              id={`${id}-name`}
+              aria-label="助理显示名"
+              placeholder="助理"
+              disabled={saving}
+              value={draft.displayName}
+              onChange={(e) => edit({ displayName: e.target.value })}
+            />
+          </div>
         </div>
         <div className="row dailySettingsRow" data-setting-id="assistant-provider">
           <span className="dailySettingsRowText">
             <strong>模型服务</strong>
-            <small>选择或输入驱动{assistantName}的模型服务提供商</small>
+            <small>选择或输入驱动助理的模型服务提供商</small>
           </span>
-          <div>
+          <div className="dailySettingsInputWrap">
             <Input
               id={`${id}-provider`}
               aria-label="模型服务"
@@ -1619,20 +2145,30 @@ function AssistantSettingsForm({
         <div className="row dailySettingsRow" data-setting-id="assistant-model">
           <span className="dailySettingsRowText">
             <strong>模型</strong>
-            <small>当前{assistantName}对话使用的模型标识</small>
+            <small>当前助理对话使用的模型标识</small>
           </span>
-          <Input
-            id={`${id}-model`}
-            aria-label={`${assistantName}模型`}
-            disabled={saving}
-            value={draft.model}
-            onChange={(e) => edit({ model: e.target.value })}
-          />
+          <div className="dailySettingsInputWrap">
+            <Input
+              id={`${id}-model`}
+              aria-label="助理模型"
+              list={suggestedModels.length > 0 ? `${id}-models` : undefined}
+              disabled={saving}
+              value={draft.model}
+              onChange={(e) => edit({ model: e.target.value })}
+            />
+            {suggestedModels.length > 0 && (
+              <datalist id={`${id}-models`}>
+                {suggestedModels.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            )}
+          </div>
         </div>
         <div className="row dailySettingsRow" data-setting-id="assistant-reasoning">
           <span className="dailySettingsRowText">
             <strong>思考深度</strong>
-            <small>控制{assistantName}回复时的推理深度</small>
+            <small>控制助理回复时的推理深度</small>
           </span>
           <Select.Root
             value={draft.reasoningEffort || "__default__"}
@@ -1689,7 +2225,7 @@ function AssistantSettingsForm({
         <div className="row dailySettingsStack">
           <span className="dailySettingsRowText">
             <strong>人格与长期原则</strong>
-            <small>设定{assistantName}的长期沟通风格、边界与协作偏好</small>
+            <small>设定助理的长期沟通风格、边界与协作偏好</small>
           </span>
           <TextArea
             id={`${id}-principles`}
@@ -1742,7 +2278,6 @@ export function AssistantSettingsPanel({
 }) {
   const [data, setData] = useState<AssistantPreferences | null | undefined>(undefined);
   const targetKey = view.targetKey ?? "";
-  const assistantName = view.assistantName?.trim() || "助理";
 
   const load = useCallback(() => {
     if (view.hubStatus !== "connected") return;
@@ -1761,12 +2296,12 @@ export function AssistantSettingsPanel({
 
   return (
     <div className="dailyAssistantPanel" data-settings-assistant="true">
-      <h3>{assistantName}</h3>
+      <h3>助理</h3>
       {view.hubStatus !== "connected" ? (
         <div className="formGroup">
           <div className="row dailySettingsRow">
             <span className="dailySettingsRowText">
-              <strong>连接 Hub 以启用{assistantName}</strong>
+              <strong>连接 Hub 以启用助理</strong>
               <small>请先在「服务连接」中完成 Hub 配对与连接</small>
             </span>
             {onOpenServiceSettings && (
@@ -1778,13 +2313,13 @@ export function AssistantSettingsPanel({
         </div>
       ) : data === undefined ? (
         <div className="formGroup">
-          <div className="settingsEmptyRow">正在读取{assistantName}设置…</div>
+          <div className="settingsEmptyRow">正在读取助理设置…</div>
         </div>
       ) : data === null ? (
         <div className="formGroup">
           <div className="row dailySettingsRow">
             <span className="dailySettingsRowText">
-              <strong>无法读取{assistantName}设置</strong>
+              <strong>无法读取助理设置</strong>
               <small>请检查 Hub 连接后重试</small>
             </span>
             <Button size="sm" variant="secondary" onClick={load}>

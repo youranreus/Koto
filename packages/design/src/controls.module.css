@@ -86,6 +86,22 @@
   opacity: 1;
 }
 
+.button[data-variant="accent"] {
+  background: var(--koto-accent-fill);
+  color: var(--koto-text-on-primary);
+  border-color: transparent;
+}
+
+.button[data-variant="accent"]:where(:enabled):hover {
+  background: var(--koto-accent-hover);
+  border-color: transparent;
+}
+
+.button[data-variant="accent"]:where(:enabled):active {
+  background: var(--koto-accent-pressed);
+  border-color: transparent;
+}
+
 .button[data-variant="ghost"],
 .button[data-variant="quiet"] {
   border-color: transparent;

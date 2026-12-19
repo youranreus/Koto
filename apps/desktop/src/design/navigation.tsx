@@ -1,7 +1,7 @@
 import { Button, ContextMenu, Icon } from "@koto/design";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import { HarnessMark } from "./harness-meta.tsx";
 import type { Session } from "./scenes.ts";
 
@@ -657,7 +657,7 @@ export function Navigation({
         }}
       >
         <span className="avatar">
-          <img src={logo} alt="" />
+          <AssistantAvatar name={name} size={56} />
           {(() => {
             const mindOnline = connected ? Boolean(connected.assistantSidebar?.online) : !offline;
             return (

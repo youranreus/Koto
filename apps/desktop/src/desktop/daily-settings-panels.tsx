@@ -1,5 +1,5 @@
 import type { ProjectSettingsData } from "@koto/client-core";
-import { Button, ChoiceGroup, Icon, Input, Popover, Select, Switch } from "@koto/design";
+import { Button, Icon, Input, Popover, Select, Switch } from "@koto/design";
 import {
   type AuthorizationLevel,
   minAuthorizationLevel,
@@ -295,26 +295,20 @@ export function ModeChoiceSection({
           </div>
         ) : (
           <>
-            <div className="row dailySettingsStack">
-              <ChoiceGroup.Root
-                aria-label="运行方式"
-                value={mode}
-                disabled={busy}
-                onValueChange={(value) => {
-                  if (!Object.hasOwn(MODE_LABELS, value)) return;
-                  const next = value as Mode;
-                  if (staged) setDraftState({ key: baselineKey, value: next });
-                  else void onIntent({ kind: "mode", mode: next });
-                }}
-              >
-                {(Object.entries(MODE_LABELS) as [Mode, string][]).map(([value, label]) => (
-                  <ChoiceGroup.Item key={value} value={value}>
-                    {label}
-                  </ChoiceGroup.Item>
-                ))}
-              </ChoiceGroup.Root>
-              <small>{MODE_GUIDANCE[mode]}</small>
-            </div>
+            <SettingsSelectField
+              label="运行方式"
+              description={MODE_GUIDANCE[mode]}
+              value={mode}
+              disabled={busy}
+              options={(Object.entries(MODE_LABELS) as [Mode, string][]).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+              onValueChange={(next) => {
+                if (staged) setDraftState({ key: baselineKey, value: next });
+                else void onIntent({ kind: "mode", mode: next });
+              }}
+            />
             {staged && mode !== saved && (
               <div className="row dailySettingsActions">
                 <Button
@@ -489,7 +483,7 @@ export function LocalServiceSection({
         )}
       </div>
       <div className="formGroup">
-        <div className="row dailySettingsStack">
+        <div className="row dailySettingsRow">
           <span className="dailySettingsRowText">
             <strong>{view.connected ? "本机后台服务运行中" : "尚未连接本机后台服务"}</strong>
             {pending ? (
@@ -513,30 +507,39 @@ export function LocalServiceSection({
                 >
                   {view.connected ? "重新连接" : "连接本机"}
                 </Button>
-                {view.mode !== "cli" && (
-                  <>
-                    {!view.connected && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={busy || Boolean(pending)}
-                        onClick={() => void onIntent({ kind: "enable" }).then(() => refresh())}
-                      >
-                        启用服务
-                      </Button>
-                    )}
-                    {!setup && (
-                      <>
-                        {runServiceControl("disable", "关闭服务", "ghost")}
-                        {runServiceControl("reset", "重置数据", "danger")}
-                      </>
-                    )}
-                  </>
+                {view.mode !== "cli" && !view.connected && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || Boolean(pending)}
+                    onClick={() => void onIntent({ kind: "enable" }).then(() => refresh())}
+                  >
+                    启用服务
+                  </Button>
                 )}
               </>
             )}
           </div>
         </div>
+
+        {!setup && view.mode !== "cli" && (
+          <>
+            <div className="row dailySettingsRow" data-setting-id="general-service-disable">
+              <span className="dailySettingsRowText">
+                <strong>关闭本机服务</strong>
+                <small>停止运行中的本机后台服务，保留本地项目与会话数据</small>
+              </span>
+              {runServiceControl("disable", "关闭服务", "secondary")}
+            </div>
+            <div className="row dailySettingsRow" data-setting-id="general-service-reset">
+              <span className="dailySettingsRowText">
+                <strong>重置本机数据</strong>
+                <small>停止本机后台服务并清除本地服务配置与数据</small>
+              </span>
+              {runServiceControl("reset", "重置数据", "danger")}
+            </div>
+          </>
+        )}
 
         {!setup && (
           <div className="row dailySettingsRow" data-setting-id="general-command-link">
@@ -1374,7 +1377,7 @@ export function HubAndDevicesSettingsPanel({
                 <>
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant="accent"
                     disabled={busy || pending}
                     data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
                     onClick={() =>

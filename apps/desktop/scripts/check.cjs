@@ -53,9 +53,24 @@ async function checkRemoteMode(content) {
   const result = await content.executeJavaScript(`(async()=>{
     const previous = await window.koto.local({kind:"read"});
     const dialog = document.querySelector('[role="dialog"]');
-    const remote = dialog?.querySelector('[role="radio"][value="remote"]');
-    if (!remote || remote.disabled) return null;
-    remote.click();
+    const trigger = dialog?.querySelector('[role="combobox"][aria-label="运行方式"]');
+    if (trigger && !trigger.disabled) {
+      trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      trigger.click();
+      let remoteOpt = null;
+      for (let i = 0; i < 20 && !remoteOpt; i++) {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        remoteOpt = Array.from(document.querySelectorAll('[role="option"]')).find(
+          (el) => el.textContent?.trim() === "仅远程",
+        );
+      }
+      if (!remoteOpt) return null;
+      remoteOpt.click();
+    } else {
+      const remote = dialog?.querySelector('[role="radio"][value="remote"]');
+      if (!remote || remote.disabled) return null;
+      remote.click();
+    }
     await new Promise(resolve => setTimeout(resolve, 50));
     const save = Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "保存方式");
     if (!save || save.disabled) return null;

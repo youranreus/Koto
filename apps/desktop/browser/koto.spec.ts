@@ -5295,14 +5295,17 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     "继续同步远端日志",
   );
 
-  // Task Drawer toggle, Esc closes drawer & returns focus to Assistant composer, then reopen & "转入小琴"
-  await page.locator("[data-task-drawer-toggle='true']").click();
-  const drawer = page.locator("[data-task-drawer='true']");
+  // Top floating identity capsule toggles Assistant Inspector Drawer (Grok Bot style), Esc closes & returns focus
+  await page.locator("[data-assistant-drawer-toggle='true']").click();
+  const drawer = page.locator("[data-assistant-drawer='true']");
   await expect(drawer).toBeVisible();
+  await expect(drawer.locator("[data-assistant-avatar-trigger='true']")).toBeVisible();
+  await expect(drawer.locator("[data-assistant-drawer-settings='true']")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
-  await page.locator("[data-task-drawer-toggle='true']").click();
+  await page.locator("[data-assistant-drawer-toggle='true']").click();
   await expect(drawer).toBeVisible();
+  await drawer.locator("[data-assistant-drawer-tab='kanban']").click();
   await drawer.getByRole("button", { name: /验证跨机派发同步/ }).click();
   await page.getByRole("button", { name: "转入小琴" }).click();
   await expect
@@ -5650,39 +5653,51 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await page.locator("[data-jump-assistant-origin='true']").click();
   await expect(page.locator("[data-dispatch-proposal='prop-2']")).toBeVisible();
 
-  // Emergency global panic stop locks approval, then unlock re-enables and approves dispatch
-  await page.locator("[data-emergency-trigger='true']").click();
-  await page.getByRole("button", { name: "全局紧急停止" }).click();
-  const confirmPanic = page.getByRole("button", { name: "确认停止" });
+  // Emergency global panic stop inside right-side Inspector Drawer locks approval, then unlock re-enables and approves dispatch
+  await page.locator("[data-assistant-drawer-toggle='true']").click();
+  const inspector = page.locator("[data-assistant-drawer='true']");
+  await expect(inspector).toBeVisible();
+  await inspector.locator("[data-emergency-trigger='true']").click();
+  const confirmPanic = inspector.getByRole("button", { name: "确认全局停止" });
   await expect(confirmPanic).toHaveAttribute("data-collaboration-target", "tk-m7-2");
   await expect(confirmPanic).toHaveAttribute("data-dispatch-action", /"kind":"panic"/);
   await confirmPanic.click();
-  await expect(page.getByText("已全局紧急停止")).toBeVisible();
+  await expect(page.locator("[data-dispatch-section='true']")).toContainText("已全局紧急停止");
   await expect(
-    page.locator("[data-dispatch-proposal='prop-2']").getByRole("button", { name: "批准" }),
+    page
+      .locator("[data-dispatch-section='true'] [data-dispatch-proposal='prop-2']")
+      .getByRole("button", { name: "批准" }),
   ).toBeDisabled();
 
-  // Unlock global panic stop
-  await page.locator("[data-emergency-trigger='true']").click();
-  await page.getByRole("button", { name: "解除全局锁定" }).click();
-  await page.getByRole("button", { name: "确认解除" }).click();
+  // Unlock global panic stop inside drawer
+  await inspector.locator("[data-emergency-trigger='true']").click();
+  await inspector.getByRole("button", { name: "确认解除锁定" }).click();
   const approveBtn = page
-    .locator("[data-dispatch-proposal='prop-2']")
+    .locator("[data-dispatch-section='true'] [data-dispatch-proposal='prop-2']")
     .getByRole("button", { name: "批准" });
   await expect(approveBtn).toBeEnabled();
   await expect(approveBtn).toHaveAttribute("data-collaboration-target", "tk-m7-2");
   await expect(approveBtn).toHaveAttribute("data-dispatch-action", /"kind":"approve"/);
   await approveBtn.click();
   await expect(page.locator("[data-dispatch-proposal='prop-2']")).toHaveCount(0);
-  await expect(page.getByText("近期派发（1）")).toBeVisible();
+  // Recent dispatches live cleanly inside the right-side Inspector Drawer (not in the main chat transcript)
+  await expect(page.locator(".chat .lane")).not.toContainText("近期派发");
+  await expect(inspector.locator("[data-drawer-recent-dispatches='true']")).toContainText(
+    "近期派发（1）",
+  );
 
-  // Sidebar footer device button jumps directly to Settings -> 服务连接; 助理 tab saves settings with trusted gesture
+  // Sidebar footer device button jumps directly to Settings -> 服务连接; 助理 tab uses "助理" copy & saves settings with trusted gesture
   await page.locator("[data-sidebar-devices='true']").click();
   const settingsDialog = page.getByRole("dialog", { name: "设置" });
   await expect(settingsDialog.locator("[data-settings-service='true']")).toBeVisible();
+  await expect(settingsDialog.getByRole("button", { name: "复制配对链接" })).toHaveAttribute(
+    "data-variant",
+    "accent",
+  );
   await page.locator("#settings-助理").click();
   await expect(settingsDialog.locator("[data-settings-assistant='true']")).toBeVisible();
-  await settingsDialog.getByLabel("小琴显示名").fill("阿琴");
+  await expect(settingsDialog.locator("[data-settings-assistant='true'] h3")).toHaveText("助理");
+  await settingsDialog.getByLabel("助理显示名").fill("阿琴");
   const saveAssistant = settingsDialog.getByRole("button", { name: "保存设置" });
   await expect(saveAssistant).toHaveAttribute("data-settings-action", /updateAssistant/);
   await saveAssistant.click();

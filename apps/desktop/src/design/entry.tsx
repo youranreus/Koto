@@ -10,7 +10,7 @@ import {
 } from "@koto/design";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import logo from "../../../../apple/Apps/KotoMac/Assets.xcassets/AppIcon.appiconset/icon-128.png";
+import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import type { ConnectedDesktop } from "../desktop/desktop.tsx";
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
 import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
@@ -647,21 +647,21 @@ export function Desktop({
   const liveWb = live ? connected?.workbench : undefined;
   const isKanban = Boolean(connected && connectedSurface === "kanban");
   const isAssistantDrawerOpen = Boolean(
-    connected && connectedSurface === "assistant" && connected.assistantDrawer,
+    connected && connectedSurface === "assistant" && connected.assistantDrawerOpen,
   );
   const opened = live
     ? Boolean(
         (current && liveWb?.available && liveWb.open) ||
-          (connectedSurface === "assistant" && connected?.assistantDrawer),
+          (connectedSurface === "assistant" && connected?.assistantDrawerOpen),
       )
     : !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
   const maximized = live
-    ? Boolean(opened && !overlay && liveWb?.maximized)
+    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && liveWb?.maximized)
     : opened && !overlay && wb.maximized;
-  const wbWidth = live ? (liveWb?.width ?? 480) : wb.width;
+  const wbWidth = live ? (isAssistantDrawerOpen ? 360 : (liveWb?.width ?? 480)) : wb.width;
   const panel = overlay
     ? width
     : maximized
@@ -711,7 +711,7 @@ export function Desktop({
     </>
   ) : (
     <>
-      <img src={logo} width="22" height="22" alt="" />
+      <AssistantAvatar name={name} size={24} />
       <strong>{name}</strong>
     </>
   );
@@ -2060,7 +2060,11 @@ export function Desktop({
     [current, w.codingTurns, w.assistantMessages],
   );
   const showMessageRail =
-    !starting && !connected?.loading && railItems.length >= 2 && chatWidth >= 380;
+    Boolean(current) &&
+    !starting &&
+    !connected?.loading &&
+    railItems.length >= 2 &&
+    chatWidth >= 380;
   const railInset = showMessageRail && chatWidth < (prefs.wide ? 1200 : 780) + 76;
   const reduceMotion =
     motions[prefs.motion] === "always" || (motions[prefs.motion] === "user" && Boolean(reduced));
@@ -2150,7 +2154,51 @@ export function Desktop({
           style={maximized ? { display: "none" } : undefined}
         >
           <header className={current ? "chatBar" : "chatBar assistantBar"}>
-            {floating ? (
+            {!current && !isKanban ? (
+              <>
+                {floating && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    shape="circle"
+                    className="assistantNavToggle"
+                    aria-label="会话导航"
+                    title="会话导航"
+                    onClick={() => show("会话导航")}
+                  >
+                    <Icon name="messages" size="sm" />
+                  </Button>
+                )}
+                {connected?.onToggleAssistantDrawer ? (
+                  <button
+                    type="button"
+                    className="identity assistantIdentityPill"
+                    data-assistant-drawer-toggle="true"
+                    data-task-drawer-toggle="true"
+                    aria-expanded={isAssistantDrawerOpen}
+                    aria-label={isAssistantDrawerOpen ? `收起${name}面板` : `打开${name}面板`}
+                    title={isAssistantDrawerOpen ? "收起面板" : "查看概览、设备与任务看板"}
+                    onClick={connected.onToggleAssistantDrawer}
+                  >
+                    {identity}
+                    {(connected.assistantSidebar?.globalLocked ||
+                      (connected.assistantSidebar?.pendingProposals ?? 0) > 0) && (
+                      <span
+                        className={`assistantIdentityDot${
+                          connected.assistantSidebar?.globalLocked ? " isDanger" : " isAttention"
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="assistantIdentityChevron" aria-hidden="true">
+                      <Icon name="chevron-right" size="sm" />
+                    </span>
+                  </button>
+                ) : (
+                  <div className="identity">{identity}</div>
+                )}
+              </>
+            ) : floating ? (
               <button
                 type="button"
                 className="identity"
@@ -2208,7 +2256,6 @@ export function Desktop({
                 </Button>
               </div>
             )}
-            {!current && !isKanban && connected?.assistantHeaderActions}
           </header>
 
           {current && !starting && (
@@ -2414,34 +2461,34 @@ export function Desktop({
             )}
           </div>
 
-          {isKanban ? null : !current && connected ? (
-            (connected.renderAssistantComposer?.({
-              sendShortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
-            }) ?? null)
-          ) : (
+          {isKanban || (!current && connected && connected.renderAssistantUnpaired) ? null : (
             <ComposerPanel
-              draftControls={draftControls}
-              connected={connected?.composer}
-              sessionId={active}
+              draftControls={current ? draftControls : connected?.assistantAboveComposer}
+              connected={current ? connected?.composer : connected?.assistantComposer}
+              sessionId={current ? active : (connected?.assistantSessionContext ?? active)}
               sessionKind={current ? "coding" : "assistant"}
               assistantName={name}
               tool={current?.tool}
-              device={current?.project.device ?? "林间的 MacBook"}
+              device={current?.project.device ?? connected?.label ?? "林间的 MacBook"}
               branch={current?.branch}
-              draft={w.draft}
+              draft={current ? w.draft : (connected?.assistantDraft ?? w.draft)}
               selectionStart={w.selectionStart}
               selectionEnd={w.selectionEnd}
-              attachments={w.attachments}
-              references={w.references}
+              attachments={current ? w.attachments : []}
+              references={current ? w.references : []}
               expanded={w.expanded}
               model={w.model}
               effort={w.effort}
               usage={w.usage}
-              isRunning={w.pending}
-              canSteer={w.canSteer}
-              disabled={connected?.disabled ?? fault !== "正常"}
+              isRunning={current ? w.pending : Boolean(connected?.assistantRunning)}
+              canSteer={current ? w.canSteer : false}
+              disabled={
+                current
+                  ? (connected?.disabled ?? fault !== "正常")
+                  : Boolean(connected?.assistantDisabled)
+              }
               sendShortcut={prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter"}
-              queue={w.queue}
+              queue={current ? w.queue : []}
               pendingApproval={current ? approvalState.current : null}
               queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
               showScrollToBottom={showScrollButton}
@@ -2462,6 +2509,10 @@ export function Desktop({
               }}
               draftRef={draftRef}
               onChangeDraft={(text, selectionStart, selectionEnd) => {
+                if (!current && connected?.onAssistantDraftChange) {
+                  connected.onAssistantDraftChange(text);
+                  return;
+                }
                 setSendError("");
                 change({ draft: text, selectionStart, selectionEnd });
               }}
@@ -2481,10 +2532,14 @@ export function Desktop({
               }
               onChangeModel={(model) => change({ model })}
               onChangeEffort={(effort) => change({ effort })}
-              onSend={send}
+              onSend={!current && connected?.onAssistantSend ? connected.onAssistantSend : send}
               onQueue={connected?.queueDraft ?? queueDraft}
               onSteer={connected ? () => (connected.steerDraft ?? connected.send)() : steerWith}
-              onStop={connected?.stop ?? stopGeneration}
+              onStop={
+                !current && connected?.onAssistantStop
+                  ? connected.onAssistantStop
+                  : (connected?.stop ?? stopGeneration)
+              }
               onEditQueued={(qId, text) => {
                 if (connected?.editQueued) {
                   connected.editQueued(qId, text);
@@ -2527,7 +2582,7 @@ export function Desktop({
         </div>
 
         <aside
-          aria-label={isAssistantDrawerOpen ? "任务抽屉" : "工作台"}
+          aria-label={isAssistantDrawerOpen ? "助理面板" : "工作台"}
           aria-hidden={!opened}
           inert={!opened}
           className={maximized ? "isMaximized" : undefined}
@@ -2549,7 +2604,7 @@ export function Desktop({
           )}
           {live
             ? isAssistantDrawerOpen
-              ? connected?.assistantDrawer
+              ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
               : liveWb?.available &&
                 liveWb.render({
                   panelWidth: panel,
