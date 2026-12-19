@@ -362,6 +362,15 @@ test("上滚阅读稳定不被拉底、79/80/81px 回到底部按钮边界与停
 
   const dockHeight = () =>
     page.locator("[data-composer-dock]").evaluate((el) => el.getBoundingClientRect().height);
+  // The approval tray opens over two animation frames before the dock is stable.
+  const tray = page
+    .locator(".dockTraySlot")
+    .filter({ has: page.locator("[data-pending-approval='current']") });
+  await expect(tray).toHaveAttribute("data-tray-phase", "open");
+  await expect(tray).toHaveCSS("opacity", "1");
+  await tray.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((animation) => animation.finished));
+  });
   const initialHeight = await dockHeight();
   // Test exact 79 / 80 / 81 px distanceFromBottom threshold
   for (const [dist, visible] of [
