@@ -30,7 +30,7 @@ import {
 import styles from "./composer.module.css";
 import { FileIcon } from "./file-icon.tsx";
 import { MentionNode } from "./mention-node.tsx";
-import { skillDisplayName, skillMentions, workspacePath } from "./mentions.ts";
+import { kotoReferenceKind, skillDisplayName, skillMentions, workspacePath } from "./mentions.ts";
 import { Icon } from "./widgets.tsx";
 
 export type Completion = {
@@ -68,7 +68,6 @@ type Props = {
   onPaste?: ClipboardEventHandler<HTMLDivElement>;
   complete?: Complete | undefined;
   completeEmptyMessages?: { file?: string | undefined; skill?: string | undefined } | undefined;
-  onPickCompletion?: ((option: Completion) => boolean) | undefined;
   context?: string;
   skillNames?: readonly string[] | undefined;
   inlineSkills?: ReadonlyMap<string, string> | undefined;
@@ -85,6 +84,7 @@ function mentions(text: string, names: readonly string[]) {
     if (
       workspacePath(href) ||
       isExternalPathHref(href) ||
+      kotoReferenceKind(href) ||
       /^#msg-\d+$/.test(href) ||
       /^#att-[^)\r\n]+$/.test(href) ||
       /^#paste-\d+$/.test(href)
@@ -128,21 +128,31 @@ function $projectMentions(
     const token = part.getTextContent();
     const isLinkToken = token.startsWith("[");
     const linkHref = isLinkToken ? token.slice(token.lastIndexOf("](") + 2, -1) : "";
+    const kotoKind = isLinkToken ? kotoReferenceKind(linkHref) : undefined;
     const isQuoteRef = isLinkToken && /^#msg-\d+$/.test(linkHref);
     const isAttachmentRef =
       isLinkToken && (/^#att-[^)\r\n]+$/.test(linkHref) || /^#paste-\d+$/.test(linkHref));
     const rawLabel = isLinkToken
-      ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]")
+      ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]").replaceAll("\\\\", "\\")
       : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
     const isDir =
       isLinkToken &&
+      !kotoKind &&
       !isQuoteRef &&
       !isAttachmentRef &&
       (rawLabel.endsWith("/") || linkHref.endsWith("/"));
     const label = isDir && rawLabel.length > 1 ? rawLabel.replace(/\/+$/, "") : rawLabel;
     part.replace(
       new MentionNode({
-        kind: isQuoteRef ? "quote" : isLinkToken ? (isDir ? "directory" : "file") : "skill",
+        kind: kotoKind
+          ? kotoKind
+          : isQuoteRef
+            ? "quote"
+            : isLinkToken
+              ? isDir
+                ? "directory"
+                : "file"
+              : "skill",
         token,
         label,
       }),
@@ -203,7 +213,6 @@ function Editor({
   onSubmit,
   complete,
   completeEmptyMessages,
-  onPickCompletion,
   panel,
   disabled,
   context,
@@ -213,7 +222,7 @@ function Editor({
   skillNames = noSkills,
 }: Props) {
   const [editor] = useLexicalComposerContext();
-  const props = useRef({ onChange, complete, onPickCompletion });
+  const props = useRef({ onChange, complete });
   const id = useId();
   const composing = useRef(false);
 
@@ -232,7 +241,7 @@ function Editor({
       : [];
   const selected = items[index];
   useLayoutEffect(() => {
-    props.current = { onChange, complete, onPickCompletion };
+    props.current = { onChange, complete };
   });
   useLayoutEffect(() => editor.setEditable(!disabled), [editor, disabled]);
   useLayoutEffect(() => {
@@ -318,19 +327,6 @@ function Editor({
     };
   }, [trigger, context, disabled, panel]);
   function choose(option: Completion) {
-    if (props.current.onPickCompletion?.(option)) {
-      editor.update(
-        () => {
-          const selection = $getSelection();
-          if (!trigger || !same(trigger, $trigger(inline)) || !$isRangeSelection(selection)) return;
-          selection.anchor.set(trigger.key, trigger.offset - trigger.query.length - 1, "text");
-          selection.removeText();
-        },
-        { tag: HISTORY_PUSH_TAG, discrete: true },
-      );
-      setTrigger(undefined);
-      return;
-    }
     editor.update(
       () => {
         const selection = $getSelection();
@@ -341,7 +337,11 @@ function Editor({
           (option.kind === "file" ||
             option.kind === "directory" ||
             option.kind === "skill" ||
-            option.kind === "command")
+            option.kind === "command" ||
+            option.kind === "machine" ||
+            option.kind === "project" ||
+            option.kind === "session" ||
+            option.kind === "task")
         ) {
           const label =
             option.kind === "skill"
@@ -350,7 +350,7 @@ function Editor({
                 ? `/${option.label}`
                 : option.kind === "directory" && option.label.length > 1
                   ? option.label.replace(/\/+$/, "")
-                  : option.label;
+                  : (option.displayName ?? option.label);
           const node = new MentionNode({ kind: option.kind, label, token: `${option.token} ` });
           selection.insertNodes([node]);
           node.selectNext(0, 0);

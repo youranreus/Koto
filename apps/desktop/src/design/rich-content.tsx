@@ -1,4 +1,12 @@
-import { Button, ContextMenu, FileIcon, Icon, Popover, Switch } from "@koto/design";
+import {
+  Button,
+  ContextMenu,
+  FileIcon,
+  Icon,
+  kotoReferenceKind,
+  Popover,
+  Switch,
+} from "@koto/design";
 import { Fragment, useEffect, useId, useState } from "react";
 import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
 import {
@@ -241,6 +249,33 @@ function InlineRichText({
         if (linkMatch) {
           const label = linkMatch[1] ?? "";
           const href = linkMatch[2] ?? "";
+          const kotoKind = kotoReferenceKind(href);
+          if (kotoKind) {
+            return (
+              <button
+                key={key}
+                type="button"
+                className="inlineMentionTag"
+                data-mention-kind={kotoKind}
+                disabled={!callbacks.onOpenLink}
+                onClick={() => callbacks.onOpenLink?.(href, label)}
+              >
+                <Icon
+                  name={
+                    kotoKind === "machine"
+                      ? "laptop"
+                      : kotoKind === "project"
+                        ? "folder"
+                        : kotoKind === "session"
+                          ? "messages"
+                          : "columns-2"
+                  }
+                  size="sm"
+                />
+                <span>{label}</span>
+              </button>
+            );
+          }
           const fileRef = /^file:(?:\/\/)?([\w./-]+?)(?::(\d+))?$/.exec(href);
           if (fileRef && callbacks.onOpenFile) {
             const path = fileRef[1] ?? label;

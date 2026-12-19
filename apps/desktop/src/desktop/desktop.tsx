@@ -2,6 +2,8 @@ import "../design/style.css";
 import "./desktop.css";
 import {
   Button,
+  extractKotoReferenceUris,
+  formatKotoMentionToken,
   Icon,
   skillDisplayName,
   type ToastInput,
@@ -627,7 +629,6 @@ export interface ConnectedDesktop {
   assistantSidebar?: AssistantSidebarSummary | undefined;
   onSelectAssistant?: (() => void) | undefined;
   onSelectKanban?: (() => void) | undefined;
-  onOpenCrossHandoff?: (() => void) | undefined;
   assistantTopSlot?: ReactNode;
   assistantBottomSlot?: ReactNode;
   assistantDrawerOpen?: boolean | undefined;
@@ -2800,16 +2801,48 @@ function ConnectedWindow({
     [runCollaboration],
   );
 
+  const handleAssistantDraftChange = useCallback(
+    (nextText: string) => {
+      const pending = { text: nextText };
+      setAssistantEdit(pending);
+      setAssistantComposerProblem("");
+      void runCollaboration({
+        kind: "assistant",
+        action: { kind: "draft", text: nextText },
+      }).then((ok) => {
+        if (ok) setAssistantEdit((prev) => (prev === pending ? undefined : prev));
+        else setAssistantComposerProblem("草稿未保存，请检查输入后重试。");
+      });
+    },
+    [runCollaboration],
+  );
+
+  const handleInsertAssistantReference = useCallback(
+    (uri: string, label: string) => {
+      const token = formatKotoMentionToken(label, uri);
+      if (assistantDraftText.includes(`(${uri})`)) return;
+      const sep = assistantDraftText.length > 0 && !/\s$/.test(assistantDraftText) ? " " : "";
+      handleAssistantDraftChange(`${assistantDraftText}${sep}${token} `);
+    },
+    [assistantDraftText, handleAssistantDraftChange],
+  );
+
   const handleAssistantSend = useCallback(() => {
     if (!assistantSendable || !view.assistant) return;
     setAssistantComposerProblem("");
+    const mergedRefs = Array.from(
+      new Set([
+        ...extractKotoReferenceUris(assistantDraftText),
+        ...assistantRefs.map((ref) => ref.uri),
+      ]),
+    );
     void runCollaboration({
       kind: "assistant",
       action: {
         kind: "send",
         text: assistantDraftText,
         attachmentIds: assistantAttachments.map((file) => file.id),
-        references: assistantRefs.map((ref) => ref.uri),
+        references: mergedRefs,
       },
     }).then((ok) => {
       if (ok) {
@@ -2858,7 +2891,7 @@ function ConnectedWindow({
   >(() => {
     if (!view.assistant) return undefined;
     const onlineMachinesCount = view.assistant.dispatch.machines.filter((m) => m.online).length;
-    const hasChips = assistantRefs.length > 0 || assistantAttachments.length > 0;
+    const hasAttachmentChips = assistantAttachments.length > 0;
     return {
       assistant: true,
       targetKey: view.targetKey,
@@ -2885,48 +2918,46 @@ function ConnectedWindow({
           .slice(0, 50)
           .map((source) => {
             const sep = source.title.indexOf(" / ");
+            const token = formatKotoMentionToken(source.title, source.uri);
             if (source.route.kind === "machine") {
               return {
                 kind: "machine" as const,
                 label: source.title,
+                displayName: source.title,
                 detail: "设备",
-                token: source.uri,
+                token,
               };
             }
             if (source.route.kind === "project") {
               return {
                 kind: "project" as const,
                 label: sep >= 0 ? source.title.slice(sep + 3) : source.title,
+                displayName: source.title,
                 detail: sep >= 0 ? `项目 · ${source.title.slice(0, sep)}` : "项目",
-                token: source.uri,
+                token,
               };
             }
             if (source.route.kind === "session") {
               return {
                 kind: "session" as const,
                 label: sep >= 0 ? source.title.slice(sep + 3) : source.title,
+                displayName: source.title,
                 detail: sep >= 0 ? `会话 · ${source.title.slice(0, sep)}` : "会话",
-                token: source.uri,
+                token,
               };
             }
             return {
               kind: "task" as const,
               label: source.title,
+              displayName: source.title,
               detail: "任务",
-              token: source.uri,
+              token,
             };
           });
       },
       completeEmptyMessages: {
         file: "未找到可引用的设备、项目、会话或任务",
         skill: "助理对话不支持技能补全",
-      },
-      onPickCompletion: (option) => {
-        if (option.token.startsWith("koto://")) {
-          void handleAssistantAction({ kind: "addReference", uri: option.token });
-          return true;
-        }
-        return false;
       },
       plusMenu: (
         <AssistantComposerPlusMenu
@@ -2935,12 +2966,10 @@ function ConnectedWindow({
           onAssistant={(action) => void handleAssistantAction(action)}
         />
       ),
-      chips: hasChips ? (
+      chips: hasAttachmentChips ? (
         <AssistantComposerChips
           assistant={view.assistant}
-          sources={collaborationSources}
           disabled={assistantComposerDisabled}
-          onOpenSource={openCollaborationSource}
           onAssistant={(action) => void handleAssistantAction(action)}
         />
       ) : undefined,
@@ -2973,14 +3002,12 @@ function ConnectedWindow({
     view.assistant,
     view.targetKey,
     assistantName,
-    assistantRefs.length,
     assistantAttachments.length,
     nativePanelOpen,
     handleAssistantAction,
     handleAssistantPaste,
     collaborationSources,
     assistantComposerDisabled,
-    openCollaborationSource,
     assistantComposerProblem,
     assistantSendable,
   ]);
@@ -3031,10 +3058,6 @@ function ConnectedWindow({
           },
           onToggleAssistantDrawer: view.assistant ? () => setTaskDrawerOpen((v) => !v) : undefined,
           onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
-          onOpenCrossHandoff:
-            sessionId && view.assistant?.dispatch.connected
-              ? () => setCrossHandoffModal({ machineId: location.machineId, sessionId })
-              : undefined,
           onOpenSource: openCollaborationSource,
           resolveSourceLabel,
           assistantTopSlot: view.assistant ? (
@@ -3078,6 +3101,7 @@ function ConnectedWindow({
                       onOpenKanban={() => openKanbanView(undefined)}
                       onOpenSession={openSessionRoute}
                       onOpenSource={openCollaborationSource}
+                      onInsertReference={handleInsertAssistantReference}
                       onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
                       onAssistant={(action) => runCollaboration({ kind: "assistant", action })}
                       onTask={runTaskAction}
@@ -3112,18 +3136,7 @@ function ConnectedWindow({
             />
           ) : null,
           assistantComposer: assistantComposerConfig,
-          onAssistantDraftChange: (nextText) => {
-            const pending = { text: nextText };
-            setAssistantEdit(pending);
-            setAssistantComposerProblem("");
-            void runCollaboration({
-              kind: "assistant",
-              action: { kind: "draft", text: nextText },
-            }).then((ok) => {
-              if (ok) setAssistantEdit((prev) => (prev === pending ? undefined : prev));
-              else setAssistantComposerProblem("草稿未保存，请检查输入后重试。");
-            });
-          },
+          onAssistantDraftChange: handleAssistantDraftChange,
           onAssistantSend: handleAssistantSend,
           onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
           renderAssistantUnpaired: !view.assistant
@@ -3389,8 +3402,15 @@ function ConnectedWindow({
           },
           quoteReference: handleQuoteReference,
           openHandoff: (targetId) => {
+            const row = view.directory?.items.find((item) => item.sessionId === targetId);
+            if (view.assistant?.dispatch.connected) {
+              setCrossHandoffModal({
+                machineId: row?.machineId ?? location.machineId,
+                sessionId: targetId,
+              });
+              return;
+            }
             if (targetId !== sessionId) {
-              const row = view.directory?.items.find((item) => item.sessionId === targetId);
               if (row) {
                 flushDirtyDraft();
                 void run({

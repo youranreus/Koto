@@ -120,7 +120,14 @@ export {
   type TypographyPreferences,
 } from "./layers.tsx";
 export { Markdown, type ReadingActions } from "./markdown.tsx";
-export { skillDisplayName, workspacePath } from "./mentions.ts";
+export {
+  extractKotoReferenceUris,
+  formatKotoMentionToken,
+  type KotoReferenceKind,
+  kotoReferenceKind,
+  skillDisplayName,
+  workspacePath,
+} from "./mentions.ts";
 export { type PaneState, SplitPane } from "./split-pane.tsx";
 export { Transcript, type TranscriptRow } from "./transcript.tsx";
 export {

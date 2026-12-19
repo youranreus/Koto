@@ -3,10 +3,11 @@ import { DecoratorNode, type NodeKey, type SerializedLexicalNode } from "lexical
 import type { ReactNode } from "react";
 import styles from "./composer.module.css";
 import { FileIcon } from "./file-icon.tsx";
+import type { KotoReferenceKind } from "./mentions.ts";
 import { Icon } from "./widgets.tsx";
 
 export type MentionData = {
-  kind: "skill" | "file" | "directory" | "command" | "quote";
+  kind: "skill" | "file" | "directory" | "command" | "quote" | KotoReferenceKind;
   label: string;
   token: string;
 };
@@ -32,8 +33,14 @@ function Mention({ nodeKey, mention }: { nodeKey: NodeKey; mention: MentionData 
     >
       {mention.kind === "file" ? (
         <FileIcon path={mention.label} />
-      ) : mention.kind === "directory" ? (
+      ) : mention.kind === "directory" || mention.kind === "project" ? (
         <Icon name="folder" size="sm" />
+      ) : mention.kind === "machine" ? (
+        <Icon name="laptop" size="sm" />
+      ) : mention.kind === "session" ? (
+        <Icon name="messages" size="sm" />
+      ) : mention.kind === "task" ? (
+        <Icon name="columns-2" size="sm" />
       ) : mention.kind === "quote" ? (
         <Icon name="undo-2" size="sm" />
       ) : (

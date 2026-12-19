@@ -1,8 +1,16 @@
-import { Button, ContextMenu, FileIcon, Icon, skillDisplayName } from "@koto/design";
+import {
+  Button,
+  ContextMenu,
+  FileIcon,
+  Icon,
+  type IconName,
+  type KotoReferenceKind,
+  kotoReferenceKind,
+  skillDisplayName,
+} from "@koto/design";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type AssistantMessage,
-  type AssistantStepItem,
   type AssistantWaitingVariant,
   computeAssistantBubbleLayout,
   formatDayDivider,
@@ -184,6 +192,14 @@ export function ThreeDotsIndicator({
   );
 }
 
+function kotoRefIcon(kind: KotoReferenceKind | undefined): IconName {
+  if (kind === "machine") return "laptop";
+  if (kind === "project") return "folder";
+  if (kind === "session") return "messages";
+  if (kind === "task") return "columns-2";
+  return "link";
+}
+
 function MessageSourceChips({
   uris,
   onOpenSource,
@@ -196,17 +212,21 @@ function MessageSourceChips({
   if (uris.length === 0) return null;
   return (
     <div className="m7MessageSources">
-      {uris.map((uri) => (
-        <button
-          key={uri}
-          type="button"
-          className="m7MessageSourcePill"
-          onClick={() => onOpenSource?.(uri)}
-        >
-          <Icon name="link" size="xs" />
-          <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
-        </button>
-      ))}
+      {uris.map((uri) => {
+        const refKind = kotoReferenceKind(uri);
+        return (
+          <button
+            key={uri}
+            type="button"
+            className="inlineMentionTag"
+            data-mention-kind={refKind ?? "koto"}
+            onClick={() => onOpenSource?.(uri)}
+          >
+            <Icon name={kotoRefIcon(refKind)} size="sm" />
+            <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -301,6 +321,19 @@ export function UserMessageBubble({
       )
       .map((item) => item.seg.label.split("/").at(-1) ?? item.seg.label),
   );
+  const inlineKotoUris = new Set(
+    segments
+      .filter(
+        (
+          item,
+        ): item is {
+          seg: { kind: "koto"; refKind: KotoReferenceKind; uri: string; label: string };
+          key: string;
+        } => item.seg.kind === "koto",
+      )
+      .map((item) => item.seg.uri),
+  );
+  const separateKotoSources = kotoSources.filter((uri) => !inlineKotoUris.has(uri));
   const separateAttachments = attachments?.filter(
     (att) => !inlineAttachmentIds.has(att.id) && !inlineFileLabels.has(att.name),
   );
@@ -365,6 +398,20 @@ export function UserMessageBubble({
                 </span>
               );
             }
+            if (seg.kind === "koto") {
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="inlineMentionTag"
+                  data-mention-kind={seg.refKind}
+                  onClick={() => onOpenSource?.(seg.uri)}
+                >
+                  <Icon name={kotoRefIcon(seg.refKind)} size="sm" />
+                  <span>{seg.label || resolveSourceLabel?.(seg.uri) || "来源不可用"}</span>
+                </button>
+              );
+            }
             if (seg.kind === "quote") {
               return (
                 <span key={key} className="inlineMentionTag" data-mention-kind="quote">
@@ -376,7 +423,7 @@ export function UserMessageBubble({
             return <Fragment key={key}>{seg.text}</Fragment>;
           })}
           <MessageSourceChips
-            uris={kotoSources}
+            uris={separateKotoSources}
             onOpenSource={onOpenSource}
             resolveSourceLabel={resolveSourceLabel}
           />
@@ -418,40 +465,6 @@ export function UserMessageBubble({
         {steered && <span className="steerBadge">引导</span>}
         <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
       </div>
-    </div>
-  );
-}
-
-function AssistantStepsBlock({ steps }: { steps: readonly AssistantStepItem[] }) {
-  const defaultOpen = steps.some((s) => s.status === "running" || s.status === "failed");
-  const [manualOpen, setManualOpen] = useState<boolean | undefined>(undefined);
-  const open = manualOpen ?? defaultOpen;
-  const hasRunning = steps.some((s) => s.status === "running");
-  const hasFailed = steps.some((s) => s.status === "failed");
-  const summaryLabel =
-    steps.length === 1 ? (steps[0]?.title ?? "处理过程") : `${steps.length} 个处理步骤`;
-
-  return (
-    <div className="m7AssistantSteps" data-assistant-steps="true">
-      <button
-        type="button"
-        className={`m7AssistantStepsToggle${hasRunning ? " isRunning" : ""}${hasFailed ? " isFailed" : ""}`}
-        aria-expanded={open}
-        onClick={() => setManualOpen((prev) => !(prev ?? defaultOpen))}
-      >
-        <Icon name={open ? "chevron-down" : "chevron-right"} size="xs" />
-        <span>{hasRunning ? `${summaryLabel}…` : summaryLabel}</span>
-      </button>
-      {open && (
-        <div className="m7AssistantStepsList">
-          {steps.map((step) => (
-            <div key={step.id} className={`m7AssistantStepRow status-${step.status}`}>
-              <strong>{step.title}</strong>
-              <p>{step.text}</p>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -562,7 +575,6 @@ export function AssistantTranscriptView({
                 </div>
               ) : (
                 <div className={`assistantBubble message assistant ${cornerClasses}`}>
-                  {msg.steps && msg.steps.length > 0 && <AssistantStepsBlock steps={msg.steps} />}
                   {msg.text.trim() && (
                     <RichMarkdown text={msg.text} streaming={msg.streaming} callbacks={callbacks} />
                   )}

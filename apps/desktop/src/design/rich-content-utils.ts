@@ -1,4 +1,4 @@
-import { workspacePath } from "@koto/design";
+import { type KotoReferenceKind, kotoReferenceKind, workspacePath } from "@koto/design";
 
 export interface StreamingCodeSplit {
   lines: number;
@@ -116,7 +116,8 @@ export type InlineMentionSegment =
   | { kind: "file"; path: string; line?: number | undefined; label: string }
   | { kind: "attachment"; id: string; label: string }
   | { kind: "skill"; name: string; label: string }
-  | { kind: "quote"; seq: number; label: string };
+  | { kind: "quote"; seq: number; label: string }
+  | { kind: "koto"; refKind: KotoReferenceKind; uri: string; label: string };
 
 /**
  * Parses inline file & skill mentions inside user messages:
@@ -160,23 +161,35 @@ export function parseInlineMentions(
       const quoteMatch = /^#msg-(\d+)$/.exec(match[2]);
       const attMatch = /^#att-([^)\r\n]+)$/.exec(match[2]);
       const pasteMatch = /^#paste-(\d+)$/.exec(match[2]);
-      if (quoteMatch) {
+      const kotoKind = kotoReferenceKind(match[2]);
+      const unescapedLabel = raw
+        .slice(1, raw.lastIndexOf("]("))
+        .replaceAll("\\]", "]")
+        .replaceAll("\\\\", "\\");
+      if (kotoKind) {
+        segments.push({
+          kind: "koto",
+          refKind: kotoKind,
+          uri: match[2],
+          label: unescapedLabel,
+        });
+      } else if (quoteMatch) {
         segments.push({
           kind: "quote",
           seq: Number(quoteMatch[1]),
-          label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+          label: unescapedLabel,
         });
       } else if (attMatch || pasteMatch) {
         segments.push({
           kind: "attachment",
           id: attMatch ? (attMatch[1] ?? "") : `paste-${pasteMatch?.[1] ?? ""}`,
-          label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+          label: unescapedLabel,
         });
       } else if (/^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+$/.test(match[2])) {
         segments.push({
           kind: "file",
           path: match[2],
-          label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+          label: unescapedLabel,
         });
       } else {
         const href = workspacePath(match[2]);
@@ -184,7 +197,7 @@ export function parseInlineMentions(
           segments.push({
             kind: "file",
             path: decodeURIComponent(href),
-            label: raw.slice(1, raw.lastIndexOf("](")).replaceAll("\\]", "]"),
+            label: unescapedLabel,
           });
         else segments.push({ kind: "text", text: raw });
       }

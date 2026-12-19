@@ -2217,17 +2217,6 @@ export function Desktop({
             )}
             {current && !starting && (
               <div className="actions">
-                {connected?.onOpenCrossHandoff && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-cross-handoff-trigger="true"
-                    onClick={connected.onOpenCrossHandoff}
-                  >
-                    <Icon name="arrow-left-right" size="xs" />
-                    <span>跨设备交接</span>
-                  </Button>
-                )}
                 <Button
                   variant="ghost"
                   shape="circle"

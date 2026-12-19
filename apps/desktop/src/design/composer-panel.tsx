@@ -124,7 +124,6 @@ export interface ComposerPanelProps {
         completeEmptyMessages?:
           | { file?: string | undefined; skill?: string | undefined }
           | undefined;
-        onPickCompletion?: ((option: Completion) => boolean) | undefined;
         controls: ReactNode;
         branchControl: ReactNode;
         footerLeft?: ReactNode;
@@ -1303,7 +1302,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     skillNames={skillNames}
                     complete={connected.complete}
                     completeEmptyMessages={connected.completeEmptyMessages}
-                    onPickCompletion={connected.onPickCompletion}
                     {...(connected.onPaste ? { onPaste: connected.onPaste } : {})}
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}
                     onSubmit={() => {

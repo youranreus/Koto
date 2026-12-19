@@ -256,34 +256,24 @@ describe("mapAssistantTranscript", () => {
       text: "已发起派发请求，请在下方确认。",
       references: ["koto://kanban/t-1"],
     });
-    expect(mapped.messages[1]?.steps).toEqual([
-      {
-        id: "reason:a-1",
-        title: "思考过程",
-        text: "先核对目标设备在线状态",
-        status: "done",
-      },
-      {
-        id: "step:a-1",
-        title: "工具操作",
-        text: "读取远程项目列表",
-        status: "done",
-      },
-    ]);
+    expect("steps" in (mapped.messages[1] ?? {})).toBe(false);
     expect(mapped.messages[2]).toMatchObject({
       id: "stream:turn-2",
       role: "assistant",
       text: "正在同步最新结果…",
       streaming: true,
     });
-    expect(mapped.messages[2]?.steps).toEqual([
-      {
-        id: "stream-reason:turn-2",
-        title: "思考过程",
-        text: "整理下一次派发建议",
+    expect("steps" in (mapped.messages[2] ?? {})).toBe(false);
+
+    // Reasoning-only stream never produces a visible thinking bubble
+    const reasoningOnly = mapAssistantTranscript(
+      makeAssistant({
         status: "running",
-      },
-    ]);
+        stream: { turnId: "turn-3", reasoning: "内部思考", text: "" },
+      }),
+    );
+    expect(reasoningOnly.messages).toEqual([]);
+    expect(reasoningOnly.waitingVariant).toBe("working");
   });
 
   it("shows working waiting indicator when Mind is running without streamed text yet", () => {

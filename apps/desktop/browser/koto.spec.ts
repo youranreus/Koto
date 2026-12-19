@@ -5253,23 +5253,20 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     "已整理排查步骤并提交派发请求",
   );
 
-  // Completed reasoning/tool steps are folded by default and expand on click
-  const stepsToggle = page.locator("[data-assistant-steps='true'] button");
-  await expect(stepsToggle).toHaveAttribute("aria-expanded", "false");
-  await stepsToggle.click();
-  await expect(stepsToggle).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator("[data-assistant-steps='true']")).toContainText(
+  // Assistant thinking/reasoning/processing steps must NEVER be displayed anywhere
+  await expect(page.locator("[data-assistant-steps='true']")).toHaveCount(0);
+  await expect(page.locator("[data-transcript-kind='assistant']")).not.toContainText("处理步骤");
+  await expect(page.locator("[data-transcript-kind='assistant']")).not.toContainText(
     "先核对远端设备在线状态和权限上限",
   );
 
-  // Clicking an invalid/deleted source pill reports localized stale error toast
+  // Clicking an invalid/deleted source inline tag reports localized stale error toast
   await page.getByRole("button", { name: "来源不可用" }).first().click();
   await expect(page.getByText("来源已失效或尚未同步，请刷新后重试。")).toBeVisible();
 
-  // Pinned context bar + pinning a draft reference
+  // Pinned context bar displays existing pinned context (no reference capsule pills above composer)
   await expect(page.locator("[data-pinned-focus-bar='true']")).toContainText("本机 / Koto");
-  await page.locator("[data-assistant-composer-chips='true'] [aria-label='固定为上下文']").click();
-  await expect(page.locator("[data-pinned-focus-bar='true']")).toContainText("Mac Studio / API");
+  await expect(page.locator("[data-assistant-composer-chips='true'] .m7SourceChip")).toHaveCount(0);
 
   // Recovery banner: 2-step confirm for unknown pending send with trusted gesture attrs
   const recovery = page.locator("[data-assistant-send-recovery='true']");
@@ -5282,7 +5279,8 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await confirmRetry.click();
   await expect(recovery).toHaveCount(0);
 
-  // Shared Lexical composer in Assistant mode: supports @ cross-device completion & send, collapses to single-line compact once empty
+  // Shared Lexical composer in Assistant mode: @ inserts inline rich-text MentionNode tag (no pill above composer)
+  // and sent user message renders the exact same .inlineMentionTag style without raw koto:// syntax
   const assistantComposerBox = page.locator("[data-composer][data-assistant]");
   const editor = assistantComposerBox.locator("[data-lexical-editor]");
   await editor.click();
@@ -5291,9 +5289,11 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await expect(mentionListbox).toBeVisible();
   await expect(mentionListbox).toContainText("验证跨机派发同步");
   await expect(mentionListbox).toContainText("任务");
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Meta+a");
-  await page.keyboard.press("Backspace");
+  await mentionListbox.getByRole("option").first().click();
+  await expect(
+    editor.locator("[data-chip='验证跨机派发同步'][data-mention-kind='task']"),
+  ).toBeVisible();
+  await expect(page.locator("[data-assistant-composer-chips='true'] .m7SourceChip")).toHaveCount(0);
   await editor.pressSequentially("继续同步远端日志");
   await expect
     .poll(() =>
@@ -5302,13 +5302,22 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
           (i as { kind?: string; action?: { kind?: string; text?: string } }).kind ===
             "assistant" &&
           (i as { action?: { kind?: string; text?: string } }).action?.kind === "draft" &&
-          (i as { action?: { text?: string } }).action?.text === "继续同步远端日志",
+          (i as { action?: { text?: string } }).action?.text?.includes(
+            "[验证跨机派发同步](koto://kanban/task-1)",
+          ) &&
+          (i as { action?: { text?: string } }).action?.text?.includes("继续同步远端日志"),
       ),
     )
     .toBe(true);
   await page.locator("[data-assistant] [data-send-button]").click();
-  await expect(page.locator("[data-transcript-kind='assistant']")).toContainText(
-    "继续同步远端日志",
+  const sentUserMsg = page
+    .locator("[data-transcript-kind='assistant'] [data-user-message='true']")
+    .last();
+  await expect(sentUserMsg).toContainText("继续同步远端日志");
+  await expect(sentUserMsg).not.toContainText("koto://");
+  await expect(sentUserMsg.locator(".inlineMentionTag[data-mention-kind='task']")).toHaveCount(1);
+  await expect(sentUserMsg.locator(".inlineMentionTag[data-mention-kind='task']")).toContainText(
+    "验证跨机派发同步",
   );
   await expect(assistantComposerBox).toHaveAttribute("data-compact", "true");
 
@@ -5653,8 +5662,11 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(page.locator("[data-dispatched-origin='true']")).toContainText("小琴派发");
   await expect(page.locator("[data-handoff-lineage='true']")).toContainText("本机原始排查");
 
-  // Cross-machine handoff modal: preview warnings -> select target -> prepare brief -> confirm with trusted gesture
-  await page.locator("[data-cross-handoff-trigger='true']").click();
+  // Topbar must NOT contain a "跨设备交接" button; cross-machine handoff opens from the sidebar session context menu
+  await expect(page.locator("[data-cross-handoff-trigger='true']")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "跨设备交接" })).toHaveCount(0);
+  await page.locator(".sessionRow", { hasText: "远端派发会话" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "交接会话…" }).click();
   const handoffDialog = page.locator("[data-cross-handoff-modal='true']");
   await expect(handoffDialog).toBeVisible();
   await handoffDialog.getByRole("button", { name: "读取交接目标" }).click();

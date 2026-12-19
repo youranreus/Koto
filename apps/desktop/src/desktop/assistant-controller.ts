@@ -1,10 +1,6 @@
 import type { HandoffSourceSummary } from "@koto/protocol";
 import type { Device, View } from "../access.ts";
-import type {
-  AssistantMessage,
-  AssistantStepItem,
-  AssistantWaitingVariant,
-} from "../design/assistant-bubble.ts";
+import type { AssistantMessage, AssistantWaitingVariant } from "../design/assistant-bubble.ts";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 
 import type { HandoffLineageTarget } from "./dev-env-controls.tsx";
@@ -122,16 +118,6 @@ export function resolveCollaborationSource(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-function stepStatusFromMind(status: string | undefined): AssistantStepItem["status"] {
-  if (status === "error" || status === "interrupted" || status === "unknown_outcome") {
-    return "failed";
-  }
-  if (status === "streaming" || status === "queued") {
-    return "running";
-  }
-  return "done";
-}
-
 function isImageMimeOrName(mimeType?: string, filename?: string): boolean {
   if (mimeType?.toLowerCase().startsWith("image/")) return true;
   if (filename && /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|avif)$/i.test(filename)) return true;
@@ -188,23 +174,13 @@ export function mapAssistantTranscript(assistant: AssistantData): {
       continue;
     }
 
-    // Assistant group: collect intermediate reasoning/tool/non-final steps and attach to the final reply bubble.
-    const pendingSteps: AssistantStepItem[] = [];
+    // Assistant group: never display internal thinking/reasoning or intermediate tool steps;
+    // render only the final assistant reply bubble.
     let lastTimestampMs = Date.now();
 
     for (const message of group.messages) {
       const ts = Date.parse(message.createdAt) || lastTimestampMs;
       lastTimestampMs = ts;
-      const stepStatus = stepStatusFromMind(message.status);
-
-      if (message.reasoning?.trim()) {
-        pendingSteps.push({
-          id: `reason:${message.messageId}`,
-          title: "思考过程",
-          text: message.reasoning,
-          status: stepStatus,
-        });
-      }
 
       const isFinalReply =
         message.messageId === group.finalReplyId ||
@@ -212,22 +188,22 @@ export function mapAssistantTranscript(assistant: AssistantData): {
           message.role === "assistant" &&
           message === group.messages[group.messages.length - 1]);
 
-      if (!isFinalReply) {
-        if (message.text.trim()) {
-          pendingSteps.push({
-            id: `step:${message.messageId}`,
-            title: message.role === "tool" ? "工具操作" : "回复步骤",
-            text: message.text,
-            status: stepStatus,
-          });
-        }
-        continue;
-      }
+      if (!isFinalReply) continue;
 
       const isFailed = message.status === "error" || message.status === "unknown_outcome";
       const isStopped = message.status === "interrupted";
-
       const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
+
+      if (
+        !message.text.trim() &&
+        !mappedAttachments &&
+        message.references.length === 0 &&
+        !isStopped &&
+        !isFailed
+      ) {
+        continue;
+      }
+
       messages.push({
         id: `msg:${message.messageId}`,
         role: "assistant",
@@ -244,30 +220,16 @@ export function mapAssistantTranscript(assistant: AssistantData): {
                   : "回复未完成，请稍后重试",
             }
           : {}),
-        ...(pendingSteps.length > 0 ? { steps: [...pendingSteps] } : {}),
         ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
         ...(message.references.length > 0 ? { references: message.references } : {}),
-      });
-      pendingSteps.length = 0;
-    }
-
-    if (pendingSteps.length > 0) {
-      const firstId = group.messages[0]?.messageId ?? String(messages.length);
-      messages.push({
-        id: `steps:${firstId}`,
-        role: "assistant",
-        text: "",
-        timestampMs: lastTimestampMs,
-        steps: pendingSteps,
       });
     }
   }
 
   const stream = assistant.stream;
   const hasStreamText = Boolean(stream?.text?.trim());
-  const hasStreamReasoning = Boolean(stream?.reasoning?.trim());
 
-  if (stream && (hasStreamText || hasStreamReasoning)) {
+  if (stream && hasStreamText) {
     const streamKey = stream.turnId ?? "active";
     messages.push({
       id: `stream:${streamKey}`,
@@ -275,24 +237,11 @@ export function mapAssistantTranscript(assistant: AssistantData): {
       text: stream.text,
       timestampMs: Date.now(),
       streaming: true,
-      ...(hasStreamReasoning
-        ? {
-            steps: [
-              {
-                id: `stream-reason:${streamKey}`,
-                title: "思考过程",
-                text: stream.reasoning,
-                status: "running" as const,
-              },
-            ],
-          }
-        : {}),
     });
   }
 
   const isRunning = assistant.status === "running" || Boolean(stream);
-  const waitingVariant: AssistantWaitingVariant =
-    !isRunning || hasStreamText ? "none" : hasStreamReasoning ? "typing" : "working";
+  const waitingVariant: AssistantWaitingVariant = !isRunning || hasStreamText ? "none" : "working";
 
   return { messages, waitingVariant };
 }

@@ -1,10 +1,3 @@
-export interface AssistantStepItem {
-  id: string;
-  title: string;
-  text: string;
-  status: "running" | "done" | "failed";
-}
-
 export interface AssistantMessage {
   id: string;
   role: "user" | "assistant";
@@ -21,7 +14,6 @@ export interface AssistantMessage {
   errorMessage?: string | undefined;
   attachments?: readonly { id: string; name: string; kind: "file" | "image" }[] | undefined;
   references?: readonly string[] | undefined;
-  steps?: readonly AssistantStepItem[] | undefined;
   systemNote?: boolean | undefined;
 }
 

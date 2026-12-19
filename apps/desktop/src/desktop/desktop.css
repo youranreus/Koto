@@ -2864,85 +2864,12 @@
   box-sizing: border-box;
 }
 
-.m7AssistantSteps {
-  margin-bottom: 8px;
-}
-
-.m7AssistantStepsToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 6px;
-  border: none;
-  border-radius: var(--koto-radius-sm, 6px);
-  background: transparent;
-  color: var(--koto-text-secondary);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.m7AssistantStepsToggle:hover {
-  background: var(--koto-fill-hover);
-  color: var(--koto-text-primary);
-}
-
-.m7AssistantStepsToggle.isFailed {
-  color: var(--koto-status-danger);
-}
-
-.m7AssistantStepsList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: var(--koto-radius-md, 8px);
-  border: 1px solid var(--koto-border-tertiary);
-  background: var(--koto-bg-pane);
-}
-
-.m7AssistantStepRow strong {
-  display: block;
-  font-size: 12px;
-  color: var(--koto-text-secondary);
-}
-
-.m7AssistantStepRow p {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--koto-text-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.m7AssistantStepRow.status-failed strong {
-  color: var(--koto-status-danger);
-}
-
 .m7MessageSources,
 .m7MessageAttachments {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
-}
-
-.m7MessageSourcePill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: var(--koto-radius-full);
-  border: 1px solid var(--koto-border-secondary);
-  background: var(--koto-fill-secondary);
-  color: var(--koto-text-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.m7MessageSourcePill:hover {
-  background: var(--koto-fill-hover);
 }
 
 .m7SystemNote {

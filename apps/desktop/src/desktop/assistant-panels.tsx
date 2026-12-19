@@ -696,6 +696,7 @@ export function AssistantInspectorDrawer({
   onOpenKanban,
   onOpenSession,
   onOpenSource,
+  onInsertReference,
   onDispatch,
   onAssistant,
   onTask,
@@ -713,6 +714,7 @@ export function AssistantInspectorDrawer({
   onOpenKanban: () => void;
   onOpenSession: (machineId: string, projectId: string, sessionId: string) => void;
   onOpenSource: (uri: string) => void;
+  onInsertReference?: ((uri: string, label: string) => void) | undefined;
   onDispatch: (action: DispatchAction) => Promise<boolean>;
   onAssistant: (action: AssistantAction) => Promise<boolean>;
   onTask: (action: TaskAction) => Promise<void>;
@@ -1261,9 +1263,11 @@ export function AssistantInspectorDrawer({
                             size="sm"
                             variant="ghost"
                             disabled={!assistant.connected}
-                            onClick={() =>
-                              void onAssistant({ kind: "addReference", uri: machineUri })
-                            }
+                            onClick={() => {
+                              const label = localDevice?.local ? "本机" : machine.name;
+                              if (onInsertReference) onInsertReference(machineUri, label);
+                              else void onAssistant({ kind: "addReference", uri: machineUri });
+                            }}
                           >
                             <Icon name="at-sign" size="xs" />
                             <span>引用</span>
@@ -1364,51 +1368,18 @@ export function AssistantInspectorDrawer({
 
 export function AssistantComposerChips({
   assistant,
-  sources,
   disabled,
-  onOpenSource,
   onAssistant,
 }: {
   assistant: AssistantData;
-  sources: readonly CollaborationSource[];
   disabled: boolean;
-  onOpenSource: (uri: string) => void;
   onAssistant: (action: AssistantAction) => void;
 }) {
-  const { references, attachments } = assistant.draft;
-  if (references.length === 0 && attachments.length === 0) return null;
+  const { attachments } = assistant.draft;
+  if (attachments.length === 0) return null;
 
   return (
     <div className="m7ComposerChips" data-assistant-composer-chips="true">
-      {references.map(({ uri }) => {
-        const item = resolveCollaborationSource(sources, uri);
-        return (
-          <span key={uri} className="m7SourceChip">
-            <button type="button" className="m7SourceChipLink" onClick={() => onOpenSource(uri)}>
-              {item?.title ?? "来源不可用"}
-            </button>
-            <button
-              type="button"
-              className="m7SourceChipAction"
-              disabled={disabled}
-              aria-label="固定为上下文"
-              title="固定为上下文"
-              onClick={() => onAssistant({ kind: "pin", uri })}
-            >
-              <Icon name="pin" size="xs" />
-            </button>
-            <button
-              type="button"
-              className="m7SourceChipAction"
-              aria-label="移除引用"
-              title="移除引用"
-              onClick={() => onAssistant({ kind: "removeReference", uri })}
-            >
-              <Icon name="x" size="xs" />
-            </button>
-          </span>
-        );
-      })}
       {attachments.map(({ id, filename }) => (
         <span key={id} className="m7AttachmentChip">
           <Icon name="paperclip" size="xs" />
@@ -1416,6 +1387,7 @@ export function AssistantComposerChips({
           <button
             type="button"
             className="m7SourceChipAction"
+            disabled={disabled}
             aria-label="移除附件"
             title="移除附件"
             onClick={() => onAssistant({ kind: "removeAttachment", id })}
