@@ -937,3 +937,20 @@ private func makeMindSettings(
     let noDoubleNewline = "[Koto Focused Context References]\n- [machine | pinned] Mac"
     #expect(KotoMindPresentation.stripInjectedContextPrefix(noDoubleNewline) == noDoubleNewline)
 }
+
+@Test func mindInlineReferencesPreserveTextAndSkipCodeAndExternalLinks() {
+    let parts = KotoMindReferenceParser.inlineContent(
+        "[本机](koto://machine/m-1) 能看到吗？\n@koto://kanban/t-2，`koto://machine/example` [网站](https://example.com)"
+    )
+    let links = parts.compactMap { part -> String? in
+        if case .reference(let uri, _) = part { return uri }
+        return nil
+    }
+    #expect(links == ["koto://machine/m-1", "koto://kanban/t-2"])
+    #expect(parts.first == .reference(uri: "koto://machine/m-1", label: "本机"))
+    let body = parts.reduce(into: AttributedString()) { result, part in
+        if case .text(let text) = part { result.append(text) }
+    }
+    #expect(String(body.characters) == " 能看到吗？\n，koto://machine/example 网站")
+    #expect(body.runs.contains { $0.link?.host == "example.com" })
+}

@@ -376,7 +376,16 @@ private struct SessionFileAttachment: Textual.Attachment {
     var description: String { "" }
     var selectionStyle: AttachmentSelectionStyle { .text }
 
-    var body: some View { KotoFileIcon(path: path) }
+    var body: some View {
+        KotoFileIcon(path: path).padding(.trailing, KotoDesignTokens.Spacing.xxs)
+    }
+
+    #if os(iOS)
+    func baselineOffset(in environment: TextEnvironmentValues) -> CGFloat {
+        let capHeight = UIFont.systemFont(ofSize: KotoInlineChipMetrics.userMessage.fontSize).capHeight
+        return (capHeight - KotoDesignTokens.Icon.Size.base) / 2
+    }
+    #endif
 
     func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
         let side = KotoDesignTokens.Icon.Size.base

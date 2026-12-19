@@ -310,6 +310,7 @@ private extension KotoIOSModel {
 }
 
 private struct MindMessageRow: View, Equatable {
+    @ScaledMetric(relativeTo: .body) private var referenceIconSize: CGFloat = 16
     let model: KotoIOSModel
     let entry: MindTranscriptEntry
     let previousTimestamp: String?
@@ -366,29 +367,43 @@ private struct MindMessageRow: View, Equatable {
         resolvedReferences: [KotoMindResolvedReference],
         deliveryState: TranscriptDeliveryState
     ) -> some View {
-        let inlineURIs = KotoMindReferenceParser.extractReferenceURIs(from: text)
-        var allURIs: [String] = []
-        var seen = Set<String>()
+        let parts = KotoMindReferenceParser.inlineContent(text)
         var labelsByURI: [String: String] = [:]
+        var resolvedByURI: [String: KotoMindResolvedReference] = [:]
+        for ref in resolvedReferences {
+            resolvedByURI[KotoURIParser.canonicalizeContextReferenceURI(ref.uri) ?? ref.uri] = ref
+        }
+        var seen = Set<String>()
+        for case .reference(let uri, _) in parts { seen.insert(uri) }
+        var separateURIs: [String] = []
         for ref in references {
-            if seen.insert(ref.uri).inserted { allURIs.append(ref.uri) }
-            if let label = ref.label { labelsByURI[ref.uri] = label }
+            let uri = KotoURIParser.canonicalizeContextReferenceURI(ref.uri) ?? ref.uri
+            if seen.insert(uri).inserted { separateURIs.append(uri) }
+            if let label = ref.label { labelsByURI[uri] = label }
         }
-        for uri in inlineURIs where seen.insert(uri).inserted {
-            allURIs.append(uri)
-        }
-        let resolvedByURI = Dictionary(uniqueKeysWithValues: resolvedReferences.map { ($0.uri, $0) })
 
         return HStack {
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
-                if !allURIs.isEmpty {
-                    referenceChipsRow(uris: allURIs, labelsByURI: labelsByURI, resolvedByURI: resolvedByURI)
+                if !separateURIs.isEmpty {
+                    referenceChipsRow(uris: separateURIs, labelsByURI: labelsByURI, resolvedByURI: resolvedByURI)
                 }
 
-                Text(text)
+                inlineMessage(parts, labels: labelsByURI, resolved: resolvedByURI)
+                    .tint(KotoDesignTokens.Colors.accentText)
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard url.scheme?.lowercased() == "koto" else { return .systemAction }
+                        guard let target = KotoMindReferenceParser.parse(uri: url.absoluteString) else { return .discarded }
+                        model.navigateToContextReference(target)
+                        return .handled
+                    })
                     .textSelection(.enabled)
                     .kotoUserBubble(accented: false)
+                    .contextMenu {
+                        Button { UIPasteboard.general.string = text } label: {
+                            KotoIconLabel("复制消息", icon: .copy)
+                        }
+                    }
 
                 switch deliveryState {
                 case .pending:
@@ -404,6 +419,29 @@ private struct MindMessageRow: View, Equatable {
                 }
             }
             .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in (width - 38) * 0.86 }
+        }
+    }
+
+    private func inlineMessage(
+        _ parts: [KotoMindReferenceParser.InlineContent],
+        labels: [String: String],
+        resolved: [String: KotoMindResolvedReference]
+    ) -> Text {
+        parts.reduce(Text("")) { message, part in
+            switch part {
+            case .text(let content):
+                return Text("\(message)\(Text(content))")
+            case .reference(let uri, let label):
+                let chip = model.resolveChip(uri: uri, explicitLabel: labels[uri] ?? label, resolved: resolved[uri])
+                let image = KotoIconImage.swiftUIImage(chip.icon, size: referenceIconSize)
+                let capHeight = UIFont.preferredFont(forTextStyle: .body).capHeight
+                let icon = Text(image).baselineOffset((capHeight - referenceIconSize) / 2)
+                var title = AttributedString(chip.title)
+                title.link = URL(string: uri)
+                let mention = Text("\(icon) \(title)").fontWeight(.medium)
+                    .foregroundStyle(KotoDesignTokens.Colors.accentText)
+                return Text("\(message)\(mention)")
+            }
         }
     }
 

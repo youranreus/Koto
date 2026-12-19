@@ -70,10 +70,20 @@ struct KotoIOSCodingSessionDetailView: View {
             filePreview(reference)
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { sessionTitle }
+                .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) { diffToggle }
+                .sharedBackgroundVisibility(.hidden)
         }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 16)
+                .background { ConversationHeaderBackdrop().padding(.top, -44) }
+                .allowsHitTesting(false)
+        }
+        .scrollEdgeEffectHidden(false, for: .vertical)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !model.isCodingDiffViewActive {
                 bottomComposerInset
@@ -170,6 +180,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .lineLimit(1)
         }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .kotoFloatingControlGlass(interactive: false)
     }
 
     private var diffToggle: some View {
@@ -177,33 +190,30 @@ struct KotoIOSCodingSessionDetailView: View {
         return Button {
             model.toggleCodingDiffView()
         } label: {
-            ZStack(alignment: .topTrailing) {
-                KotoIcon(
-                    model.isCodingDiffViewActive ? .messages : .fileSearch,
-                    size: KotoDesignTokens.Icon.Size.base,
-                    color: model.isCodingDiffViewActive
-                        ? KotoDesignTokens.accentColor
-                        : KotoDesignTokens.Colors.textPrimary
-                )
-                .frame(width: 40, height: 40)
-                .contentShape(Circle())
-
-                if !model.isCodingDiffViewActive && diffFileCount > 0 {
-                    Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule()
-                                .fill(KotoDesignTokens.accentColor)
-                        )
-                        .offset(x: 3, y: -2)
-                }
+            KotoIcon(
+                model.isCodingDiffViewActive ? .messages : .diff,
+                size: 23,
+                color: model.isCodingDiffViewActive ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textPrimary
+            )
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .kotoFloatingOrbGlass()
+        .overlay(alignment: .topTrailing) {
+            if !model.isCodingDiffViewActive && diffFileCount > 0 {
+                Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(KotoDesignTokens.accentColor, in: Capsule())
+                    .offset(x: 3, y: -2)
+                    .allowsHitTesting(false)
             }
         }
-        .accessibilityLabel(model.isCodingDiffViewActive ? "切回会话流" : "查看变更审阅")
+        .accessibilityLabel(model.isCodingDiffViewActive ? "返回会话" : "查看变更")
     }
 
     // MARK: - Session Timeline (Solid Opaque Content Surface)

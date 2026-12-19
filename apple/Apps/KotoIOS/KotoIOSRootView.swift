@@ -6,7 +6,6 @@ import UIKit
 
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable var model: KotoIOSModel
     @FocusState private var composing: Bool
     @State private var controlsHeight: CGFloat = 0
@@ -129,14 +128,7 @@ struct KotoIOSRootView: View {
                 .padding(.bottom, tab == .mind ? 16 : 0)
                 .background {
                     if tab == .mind {
-                        if reduceTransparency {
-                            KotoDesignTokens.Colors.canvasBackground
-                        } else {
-                            AssistantHeaderBlur()
-                                .padding(.top, -24)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
+                        ConversationHeaderBackdrop()
                     }
                 }
         }
@@ -388,7 +380,21 @@ private struct AssistantRobot: View {
     }
 }
 
-/// Extend the system blur across the avatar and name without drawing a tinted bar.
+struct ConversationHeaderBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            KotoDesignTokens.Colors.canvasBackground
+        } else {
+            AssistantHeaderBlur()
+                .padding(.top, -24)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 private struct AssistantHeaderBlur: UIViewRepresentable {
     func makeUIView(context: Context) -> BlurView { BlurView() }
     func updateUIView(_ uiView: BlurView, context: Context) {}

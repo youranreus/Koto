@@ -197,31 +197,61 @@ public enum KotoMindReferenceParser: Sendable {
         }
     }
 
+    public enum InlineContent: Equatable, Sendable {
+        case text(AttributedString)
+        case reference(uri: String, label: String?)
+    }
+
+    /// Preserve the original message for copying. Only render context links as mentions.
+    public static func inlineContent(_ source: String) -> [InlineContent] {
+        let content = (try? AttributedString(markdown: source, options: .init(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        ))) ?? AttributedString(source)
+        var parts: [InlineContent] = []
+        for (link, range) in content.runs[\.link] {
+            let span = content[range]
+            if let link, let uri = KotoURIParser.canonicalizeContextReferenceURI(link.absoluteString) {
+                parts.append(.reference(uri: uri, label: String(span.characters)))
+                continue
+            }
+            for run in span.runs {
+                let fragment = AttributedString(span[run.range])
+                guard link == nil, run.inlinePresentationIntent?.contains(.code) != true else {
+                    parts.append(.text(fragment))
+                    continue
+                }
+                let text = String(fragment.characters)
+                var start = text.startIndex
+                for (match, uri) in referenceMatches(in: text) {
+                    if start < match.lowerBound {
+                        parts.append(.text(AttributedString(String(text[start..<match.lowerBound]), attributes: run.attributes)))
+                    }
+                    parts.append(.reference(uri: uri, label: nil))
+                    start = match.upperBound
+                }
+                if start < text.endIndex {
+                    parts.append(.text(AttributedString(String(text[start...]), attributes: run.attributes)))
+                }
+            }
+        }
+        return parts
+    }
+
+    private static func referenceMatches(in text: String) -> [(Range<String.Index>, String)] {
+        guard let regex = inlineReferenceRegex else { return [] }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.matches(in: text, range: range).compactMap { match in
+            guard let bounds = Range(match.range, in: text) else { return nil }
+            var token = text[bounds]
+            while let last = token.last, ".,;:!?".contains(last) { token.removeLast() }
+            guard let uri = KotoURIParser.canonicalizeContextReferenceURI(String(token)) else { return nil }
+            return (token.startIndex..<token.endIndex, uri)
+        }
+    }
+
     public static func extractReferenceURIs(from text: String) -> [String] {
-        guard !text.isEmpty else { return [] }
-        guard let regex = Self.inlineReferenceRegex else {
-            return KotoURIParser.extractInlineContextReferenceURIs(from: text)
-        }
-        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        let matches = regex.matches(in: text, options: [], range: nsRange)
-        let trailingPunct = CharacterSet(charactersIn: ".,;:!?")
         var seen = Set<String>()
-        var result: [String] = []
-        for match in matches {
-            guard let range = Range(match.range, in: text) else { continue }
-            var token = String(text[range])
-            while let last = token.unicodeScalars.last, trailingPunct.contains(last) {
-                token.removeLast()
-            }
-            if token.hasPrefix("@") {
-                token.removeFirst()
-            }
-            guard let canonical = KotoURIParser.canonicalizeContextReferenceURI(token) else { continue }
-            if seen.insert(canonical).inserted {
-                result.append(canonical)
-            }
-        }
-        return result
+        return referenceMatches(in: text).compactMap { _, uri in seen.insert(uri).inserted ? uri : nil }
     }
 
     /// Parses any valid `koto://...` or `@koto://...` context reference URI into a typed navigation target.
