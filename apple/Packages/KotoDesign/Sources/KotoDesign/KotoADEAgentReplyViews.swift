@@ -82,11 +82,13 @@ private struct KotoADEChevronView: View {
 // MARK: - Tier 1: WorkGroup (`已工作 用时 33秒 ⌄`)
 
 public struct KotoADEWorkGroupView: View {
+    private let sessionCwd: String?
     private let workGroup: KotoADEWorkGroup
     @State private var isExpanded: Bool
     @State private var isHovered = false
 
-    public init(workGroup: KotoADEWorkGroup, initiallyExpanded: Bool = false) {
+    public init(workGroup: KotoADEWorkGroup, initiallyExpanded: Bool = false, sessionCwd: String? = nil) {
+        self.sessionCwd = sessionCwd
         self.workGroup = workGroup
         self._isExpanded = State(initialValue: initiallyExpanded)
     }
@@ -130,7 +132,7 @@ public struct KotoADEWorkGroupView: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                     ForEach(workGroup.items) { item in
-                        KotoADEWorkItemView(item: item)
+                        KotoADEWorkItemView(item: item, sessionCwd: sessionCwd)
                     }
                 }
             }
@@ -369,7 +371,10 @@ public struct KotoADEStepRowView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(verb)
+                    if let path = KotoADEToolCategory.extractPath(from: summary) {
+                        KotoFileIcon(path: path, size: 15)
+                    }
+                    Text(summary.status == .cancelled ? "已取消" : verb)
                         .font(.system(size: 14))
                         .foregroundStyle(verbColor)
                         .fixedSize()
@@ -398,9 +403,13 @@ public struct KotoADEStepRowView: View {
             .kotoPointerCursor()
 
             if isExpanded {
-                let detailText = Self.composeInlineDetail(for: summary)
-                if !detailText.isEmpty {
-                    inlineDetailBox(content: detailText, copyPayload: detailText)
+                if let input = KotoJSONDisplayFormatter.format(summary.rawInput) {
+                    Text("输入").font(.caption).foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    inlineDetailBox(content: input, copyPayload: input)
+                }
+                if let output = KotoJSONDisplayFormatter.format(summary.rawOutput) {
+                    Text("输出").font(.caption).foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    inlineDetailBox(content: output, copyPayload: output)
                 }
             }
         }
@@ -476,16 +485,7 @@ public struct KotoADEStepRowView: View {
         return (verb, summary.title)
     }
 
-    private static func composeInlineDetail(for summary: KotoToolCallSummary) -> String {
-        var sections: [String] = []
-        if let input = KotoJSONDisplayFormatter.format(summary.rawInput) {
-            sections.append("INPUT\n\(input)")
-        }
-        if let output = KotoJSONDisplayFormatter.format(summary.rawOutput) {
-            sections.append("OUTPUT\n\(output)")
-        }
-        return sections.joined(separator: "\n\n")
-    }
+
 }
 
 // MARK: - Footer: Always-Visible Icon-Only Copy Button + 15pt Relative Timestamp with 0ms Tooltip
@@ -705,12 +705,12 @@ public struct KotoADEAssistantTurnView: View {
             if let workGroup = turn.workGroup {
                 KotoADEWorkGroupView(
                     workGroup: workGroup,
-                    initiallyExpanded: unfoldWorkGroupInitially
+                    initiallyExpanded: unfoldWorkGroupInitially, sessionCwd: sessionCwd
                 )
             } else if !turn.unwrappedWorkItems.isEmpty {
                 VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                     ForEach(turn.unwrappedWorkItems) { item in
-                        KotoADEWorkItemView(item: item)
+                        KotoADEWorkItemView(item: item, sessionCwd: sessionCwd)
                     }
                 }
             }

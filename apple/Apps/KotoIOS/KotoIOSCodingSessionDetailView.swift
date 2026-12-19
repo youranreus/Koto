@@ -3,18 +3,6 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
-/// Minimal iOS 26 Coding Session detail page (Issue #13, Issue #57, docs/spec/koto-v1.md §5.2 / §5.3, ADR-0004/0006).
-///
-/// Architectural invariants strictly enforced:
-/// - **Top bar**: ONLY left circular Liquid Glass back button, 2-line title/subtitle (`session.title` / `Project · Machine`),
-///   and right single Liquid Glass simplified Diff toggle button. NO terminal, NO file tree, NO stacked status pill bars.
-/// - **Diff view**: Per-file expandable read-only Unified Diff backed by `KotoDiffWeb` (`readOnly: true`, `viewMode: "unified"`)
-///   fetched on-demand and cached by `diffHash`. Zero stage/unstage/discard/line-quote write actions.
-/// - **Session timeline body**: Solid opaque surface (§5.3) with `✦ 由 Mind 跨机派发` user bubble annotation, Harness Markdown replies,
-///   nested collapsible thinking & tool call rows, inline `KotoIOSRuntimeRequestCardView`, and smart stick-to-bottom scroll.
-/// - **Floating Liquid Glass composer**: `+` attachment picker (Photos/Files + `>32 KiB` auto-attachment), multiline input
-///   (`steer` live injection or automatic next-turn queue fallback), Harness icon + `▾` (opens「会话设置」Sheet),
-///   and smart Send/Interrupt button (`running && empty -> ■ red interrupt`, typing text immediately flips to `↑ send`).
 struct KotoIOSCodingSessionDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
@@ -22,8 +10,9 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var scrollFollowState = KotoStreamScrollFollowState()
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
-    @State private var observedRunningTurnIds: Set<String> = []
-    @State private var freshlyCompletedTurnIds: Set<String> = []
+    @State private var reopening = false
+    @State private var readingID: String?
+    @State private var skillNames: Set<String> = []
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -36,6 +25,19 @@ struct KotoIOSCodingSessionDetailView: View {
                 sessionTimelineView
             }
 
+        }
+        .task(id: model.activeCodingSession.map { [$0.sessionId, $0.cwd, String(describing: $0.harnessId), String(model.store.isHubConnected)] }) {
+            guard let session = model.activeCodingSession else { return }
+            let store = model.store
+            skillNames = Set(store.cachedHarnessSkills(
+                machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd
+            ).map(\.name))
+            guard store.isMachineWritable(session.machineId) else { return }
+            let skills = await store.fetchHarnessSkills(
+                machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd
+            )
+            guard !Task.isCancelled else { return }
+            skillNames = Set(skills.map(\.name))
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -150,7 +152,7 @@ struct KotoIOSCodingSessionDetailView: View {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                     if let inlineError = model.codingInlineErrorMessage, !inlineError.isEmpty {
                         inlineErrorCard(inlineError)
                     }
@@ -169,6 +171,10 @@ struct KotoIOSCodingSessionDetailView: View {
                                 sourceMindSessionId: session?.sourceMindSessionId
                             )
                             .id(segment.id)
+                        }
+
+                        if timeline.activeStream?.isRunning == true && timeline.activeStream?.hasContent == false {
+                            KotoIOSWorkingTime(turn: model.activeCodingSessionDetail?.activeTurn)
                         }
 
                         ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
@@ -198,37 +204,23 @@ struct KotoIOSCodingSessionDetailView: View {
                         .frame(height: 14)
                         .id("ios-coding-bottom")
                 }
+                .scrollTargetLayout()
                 .padding(.top, 12)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
+            .scrollPosition(id: $readingID)
             .followConversation(
                 state: $scrollFollowState, dragging: $isUserScrollDragging,
                 proxy: proxy, bottomID: "ios-coding-bottom"
             )
             .onChange(of: model.activeCodingSessionId) { _, _ in
-                observedRunningTurnIds.removeAll()
-                freshlyCompletedTurnIds.removeAll()
+                readingID = nil
                 scrollFollowState.resetForSessionSwitch()
                 proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
             }
-            .onChange(of: timeline.activeStream?.turnId, initial: true) { _, runningTurnId in
-                if let runningTurnId {
-                    observedRunningTurnIds.insert(runningTurnId)
-                }
-            }
-            .onChange(of: timeline.adeSegments) { _, segments in
-                for segment in segments {
-                    if case .assistantTurn(let turn) = segment,
-                       !turn.isRunning,
-                       let turnId = turn.turnId,
-                       observedRunningTurnIds.contains(turnId) {
-                        freshlyCompletedTurnIds.insert(turnId)
-                    }
-                }
-            }
             .onChange(of: streamSignature) { _, _ in
-                guard scrollFollowState.isPinnedToBottom else { return }
+                guard scrollFollowState.isPinnedToBottom, !isUserScrollDragging else { return }
                 proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
             }
             .onChange(of: scrollToBottomToken) { _, _ in
@@ -275,15 +267,32 @@ struct KotoIOSCodingSessionDetailView: View {
             }
 
         case .assistantTurn(let turn):
-            let unfoldInitially = turn.turnId.map { freshlyCompletedTurnIds.contains($0) } ?? false
-            KotoADEAssistantTurnView(
-                turn: turn,
-                unfoldWorkGroupInitially: unfoldInitially
-            )
+            VStack(alignment: .leading, spacing: 8) {
+                if turn.isRunning {
+                    KotoIOSWorkingTime(turn: model.activeCodingSessionDetail?.activeTurn)
+                }
+                KotoADEAssistantTurnView(turn: turn, sessionCwd: model.activeCodingSession?.cwd)
+            }
 
         case .turnStatus(let entry):
             if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {
                 turnStatusRow(status: status, stopReason: stopReason, errorMessage: errorMessage)
+            }
+
+        case .requestHistory(let entry):
+            if case .runtimeRequest(let request) = entry.kind {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(request.title).font(.subheadline.weight(.medium))
+                    if let message = request.message, message != request.title {
+                        Text(message).font(.footnote).textSelection(.enabled)
+                    }
+                    Text(request.status == .cancelled ? "已取消" :
+                            request.decision == .decline ? "已拒绝" :
+                            request.kind == .elicitation ? "已回复" :
+                            request.decision == nil ? "已处理" : "已允许")
+                        .font(.caption)
+                }
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
 
         case .handoffReceived(let entry):
@@ -302,7 +311,7 @@ struct KotoIOSCodingSessionDetailView: View {
         sourceMindSessionId: String?
     ) -> some View {
         HStack {
-            Spacer(minLength: 36)
+            Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
                 if annotateAsMindDispatched {
                     Button {
@@ -345,23 +354,10 @@ struct KotoIOSCodingSessionDetailView: View {
                         }
                     }
 
-                    Text(text)
-                        .font(KotoDesignTokens.Typography.body)
-                        .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .textSelection(.enabled)
+                    KotoSentPrompt(text: text, skills: skillNames)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                        .fill(KotoDesignTokens.Colors.surfaceElevated)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                        .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                )
+                .kotoUserBubble(accented: false)
 
                 switch deliveryState {
                 case .pending:
@@ -386,6 +382,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     EmptyView()
                 }
             }
+            .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in (width - 32) * 0.86 }
         }
     }
 
@@ -406,10 +403,10 @@ struct KotoIOSCodingSessionDetailView: View {
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
                     .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.08))
             )
-        case .interrupted:
+        case .interrupted, .cancelled:
             HStack(spacing: 6) {
                 KotoIcon(.circleStop, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
-                Text("当前回合已中断")
+                Text(status == .cancelled ? "已取消" : "本轮已中断")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
@@ -839,12 +836,37 @@ struct KotoIOSCodingSessionDetailView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            KotoIOSCodingFloatingComposer(model: model) {
-                scrollFollowState.userDidSendMessage()
-                scrollToBottomToken += 1
+            if let session = model.activeCodingSession, session.status == .settled {
+                HStack {
+                    Text("此会话已标记为完成")
+                    Spacer()
+                    Button {
+                        reopening = true
+                        Task {
+                            defer { reopening = false }
+                            do {
+                                try await model.store.reopenSession(sessionId: session.sessionId)
+                            } catch {
+                                guard model.activeCodingSessionId == session.sessionId else { return }
+                                model.codingInlineErrorMessage = "无法重新打开会话，请稍后再试"
+                            }
+                        }
+                    } label: {
+                        KotoIconLabel("重新打开", icon: .undo2)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .disabled(reopening || !model.isActiveCodingSessionWritable)
+                }
+                .padding()
+            } else {
+                KotoIOSCodingFloatingComposer(model: model) {
+                    scrollFollowState.userDidSendMessage()
+                    scrollToBottomToken += 1
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 6)
         }
         .padding(.top, 6)
     }

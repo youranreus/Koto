@@ -548,6 +548,7 @@ public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
     case assistantTurn(KotoADEAssistantTurn)
     case turnStatus(TranscriptEntry)
     case handoffReceived(TranscriptEntry)
+    case requestHistory(TranscriptEntry)
 
     public var id: String {
         switch self {
@@ -557,7 +558,7 @@ public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
             return turn.id
         case .turnStatus(let entry):
             return entry.id
-        case .handoffReceived(let entry):
+        case .handoffReceived(let entry), .requestHistory(let entry):
             return entry.id
         }
     }
@@ -598,7 +599,12 @@ public enum KotoADETimelineBuilder: Sendable {
 
         for entry in entries {
             switch entry.kind {
-            case .runtimeRequest, .strategyUpdated, .harnessLifecycle:
+            case .runtimeRequest(let request):
+                if request.status == .resolved || request.status == .cancelled {
+                    flushBuffer(isRunning: false)
+                    rawSegments.append(.requestHistory(entry))
+                }
+            case .strategyUpdated, .harnessLifecycle:
                 continue
 
             case .userMessage:

@@ -94,7 +94,6 @@ final class KotoIOSModel {
 
     // MARK: - Multi-Machine Coding Sessions, Diff, Settings & Approvals State (#57)
 
-    var selectedMachineFilterId: String?
     var isSettledSectionExpanded: Bool = false
     var codingPath: [String] = []
     var activeCodingSessionId: String?
@@ -529,10 +528,7 @@ final class KotoIOSModel {
             codingPath = []
             isApprovalSheetPresented = false
             selectedTab = .sessions
-            if let machineId, store.machinesById[machineId] != nil {
-                selectedMachineFilterId = machineId
-            }
-            if let firstSession = store.sessions.first(where: { $0.projectId == projectId }) {
+            if let firstSession = store.sessions.first(where: { $0.projectId == projectId && (machineId == nil || $0.machineId == machineId) }) {
                 highlightedSessionId = firstSession.sessionId
             }
 
@@ -540,9 +536,6 @@ final class KotoIOSModel {
             codingPath = []
             isApprovalSheetPresented = false
             selectedTab = .sessions
-            if store.machinesById[machineId] != nil {
-                selectedMachineFilterId = machineId
-            }
             if let firstSession = store.sessions.first(where: { $0.machineId == machineId }) {
                 highlightedSessionId = firstSession.sessionId
             }
@@ -676,7 +669,6 @@ final class KotoIOSModel {
         codingSessionOpenTask = nil
         handoffPreviewTask?.cancel()
         handoffPreviewTask = nil
-        selectedMachineFilterId = nil
         codingPath = []
         activeCodingSessionId = nil
         isCodingDiffViewActive = false

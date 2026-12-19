@@ -532,10 +532,12 @@ struct IOSCodingSessionAndApprovalStoreTests {
                             sessionId = ""
                         }
                         hubCounter.recordTranscript(sessionId)
+                        let params = try! KotoJSONCodec.decode(KotoHubSessionTranscriptParams.self, from: req.params ?? [:])
+                        let seq = params.afterSeq == 4 ? 9 : 4
                         let entry = KotoHubTranscriptEntry(
                             sessionId: sessionId,
                             machineId: "mac-offline",
-                            sessionSeq: 4,
+                            sessionSeq: seq,
                             epochId: "epoch-mac-offline",
                             event: "session.assistant_message",
                             turnId: "turn-off-1",
@@ -552,8 +554,8 @@ struct IOSCodingSessionAndApprovalStoreTests {
                             sessionId: sessionId,
                             machineId: "mac-offline",
                             entries: [entry],
-                            totalCount: 1,
-                            hasMore: false
+                            totalCount: 2,
+                            hasMore: seq == 4
                         )
                         if let obj = try? KotoJSONCodec.encodeToObject(res) {
                             conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
@@ -633,6 +635,12 @@ struct IOSCodingSessionAndApprovalStoreTests {
         await store.hydrateActiveSessionOverviews(maxSessions: 10)
         #expect(hubCounter.diffSummaryCalls.count == diffCallCountBefore)
         #expect(recorder.proxiedMethods.count == proxyCountBefore)
+
+        // Opening the session follows the sequence cursor across non-contiguous pages.
+        try await store.openSession("sess-active-offline")
+        #expect(store.sessionDetailsById["sess-active-offline"]?.events.map(\.seq) == [4, 9])
+        #expect(hubCounter.transcriptCalls.count == 3)
+        #expect(recorder.proxiedMethods.allSatisfy { $0.machineId != "mac-offline" })
 
         await store.stop()
     }

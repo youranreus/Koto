@@ -131,7 +131,7 @@ public struct KotoInlineChipView: View {
         case .file(_, let relativePath, _):
             KotoFileIcon(path: relativePath, size: metrics.iconSize)
         case .skill:
-            KotoIcon(.bookOpen, size: metrics.iconSize)
+            KotoIcon(.zap, size: metrics.iconSize)
                 .foregroundStyle(tint)
         case .text:
             EmptyView()

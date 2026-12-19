@@ -359,13 +359,32 @@ public struct KotoIOSSessionRowPresentation: Sendable, Equatable, Identifiable {
     }
 }
 
+public enum KotoIOSSessionGroup: String, Sendable, CaseIterable {
+    case needsAttention = "需要关注"
+    case inProgress = "进行中"
+    case working = "工作中"
+    case completed = "已完成"
+
+    public var title: String { rawValue }
+    public var id: String { rawValue }
+    public var isCollapsibleByDefault: Bool { self == .completed }
+
+    init(session: KotoCodingSession) {
+        switch KotoSessionSidebarGrouper.group(for: session) {
+        case .needsAttention: self = .needsAttention
+        case .inProgress: self = session.status == .running ? .working : .inProgress
+        case .completed: self = .completed
+        }
+    }
+}
+
 public struct KotoIOSSessionsSectionPresentation: Sendable, Equatable, Identifiable {
-    public let group: KotoSessionSidebarGroup
+    public let group: KotoIOSSessionGroup
     public let rows: [KotoIOSSessionRowPresentation]
 
     public var id: String { group.id }
 
-    public init(group: KotoSessionSidebarGroup, rows: [KotoIOSSessionRowPresentation]) {
+    public init(group: KotoIOSSessionGroup, rows: [KotoIOSSessionRowPresentation]) {
         self.group = group
         self.rows = rows
     }
@@ -404,6 +423,11 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
     ) -> KotoIOSSessionsListPresentation {
         let machinesById = Dictionary(uniqueKeysWithValues: machines.map { ($0.machineId, $0) })
 
+        var latest: [String: KotoCodingSession] = [:]
+        for session in sessions where session.sessionSeq >= (latest[session.sessionId]?.sessionSeq ?? -1) {
+            latest[session.sessionId] = session
+        }
+        let sessions = latest.values.filter { $0.status != .archived }
         var countsByMachine: [String: Int] = [:]
         var attentionByMachine: [String: Int] = [:]
         var totalAttention = 0
@@ -457,8 +481,10 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
             searchQuery: searchQuery
         )
 
-        let sections: [KotoIOSSessionsSectionPresentation] = grouped.map { section in
-            let rows = section.sessions.map { session -> KotoIOSSessionRowPresentation in
+        let sections: [KotoIOSSessionsSectionPresentation] = KotoIOSSessionGroup.allCases.compactMap { group in
+            let members = grouped.flatMap(\.sessions).filter { KotoIOSSessionGroup(session: $0) == group }
+            guard !members.isEmpty else { return nil }
+            let rows = members.map { session -> KotoIOSSessionRowPresentation in
                 let machine = machinesById[session.machineId]
                 let online = isHubConnected && (machine?.status == .online)
                 let panicLocked = isGlobalPanicActive
@@ -487,7 +513,7 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
                     sourceMindSessionId: session.origin == .mind ? session.sourceMindSessionId : nil
                 )
             }
-            return KotoIOSSessionsSectionPresentation(group: section.group, rows: rows)
+            return KotoIOSSessionsSectionPresentation(group: group, rows: rows)
         }
 
         let filteredCount = sections.reduce(0) { $0 + $1.rows.count }

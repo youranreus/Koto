@@ -1824,7 +1824,7 @@ public final class KotoStore {
                 method: "session.snapshot",
                 params: KotoSessionSnapshotParams(sessionId: session.sessionId)
             ) {
-                applySessionSnapshot(snapshot)
+                applySessionSnapshot(snapshot, history: [])
             }
         }
     }
@@ -2090,6 +2090,10 @@ public final class KotoStore {
     }
 
     public func applySessionSnapshot(_ snapshot: KotoSessionSnapshot) {
+        applySessionSnapshot(snapshot, history: nil)
+    }
+
+    internal func applySessionSnapshot(_ snapshot: KotoSessionSnapshot, history: [KotoEventFrame]?) {
         let sessionId = snapshot.session.sessionId
         sessionsById[sessionId] = snapshot.session
         try? cache?.upsertSession(snapshot.session)
@@ -2126,7 +2130,14 @@ public final class KotoStore {
         )
 
         // Replay recentEvents in seq order to construct normalized transcript
-        let sortedEvents = snapshot.recentEvents.sorted { $0.seq < $1.seq }
+        var sortedEvents = snapshot.recentEvents.sorted { $0.seq < $1.seq }
+        if let history, let first = sortedEvents.first?.seq, first > 1 {
+            let previous = sessionDetailsById[sessionId]?.events ?? []
+            var prefix: [Int: KotoEventFrame] = [:]
+            for frame in previous where frame.seq < first { prefix[frame.seq] = frame }
+            for frame in history where frame.seq < first { prefix[frame.seq] = frame }
+            sortedEvents = prefix.values.sorted { $0.seq < $1.seq } + sortedEvents
+        }
         for eventFrame in sortedEvents {
             reduceSessionEvent(eventFrame, into: &detail, emitNotices: false)
         }

@@ -142,6 +142,7 @@ public struct KotoADETableStyle: StructuredText.TableStyle {
     public func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
         configuration.label
+            .background(KotoDesignTokens.Colors.paneBackground)
             .textual.tableCellSpacing(horizontal: Self.borderWidth, vertical: Self.borderWidth)
             .textual.blockSpacing(.init(top: 8, bottom: 20))
             .textual.tableBackground { layout in
@@ -177,14 +178,16 @@ public struct KotoADETableCellStyle: StructuredText.TableCellStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .fontWeight(configuration.row == 0 ? .medium : .regular)
+            .font(.system(size: 14).monospacedDigit())
+            .fontWeight(configuration.row == 0 ? .semibold : .regular)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(
                 configuration.row == 0
                     ? KotoDesignTokens.Colors.textSecondary
                     : KotoDesignTokens.Colors.textPrimary
             )
-            .padding(.vertical, 6)
-            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
             .textual.lineSpacing(.fontScaled(0.22))
     }
 }
@@ -539,3 +542,71 @@ public struct KotoStreamingPulseIndicator: View {
         #endif
     }
 }
+
+#if os(iOS)
+private struct PromptReference: Textual.Attachment {
+    let segment: KotoComposerInlineSegment
+    var description: String { segment.plainText }
+    var selectionStyle: AttachmentSelectionStyle { .text }
+
+    var body: some View {
+        KotoInlineChipView(segment: segment, metrics: .userMessage)
+    }
+
+    func baselineOffset(in environment: TextEnvironmentValues) -> CGFloat { -4 }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        let metrics = KotoInlineChipMetrics.userMessage
+        let label: String
+        switch segment.displaySegment {
+        case .file(let name, _, _), .skill(let name): label = name
+        case .text(let value): label = value
+        }
+        let width = (label as NSString).size(withAttributes: [
+            .font: UIFont.boldSystemFont(ofSize: metrics.fontSize)
+        ]).width
+        return CGSize(width: min(ceil(width) + metrics.iconSize + metrics.iconLabelSpacing,
+                                 metrics.maxChipWidth, proposal.width ?? .infinity),
+                      height: metrics.chipHeight)
+    }
+}
+
+private struct PromptParser: MarkupParser {
+    let skills: Set<String>
+
+    func attributedString(for input: String) throws -> AttributedString {
+        var result = AttributedString()
+        for segment in KotoComposerInlineParser.parse(input, availableSkillNames: skills) {
+            if case .text(let value) = segment {
+                result.append(AttributedString(value))
+            } else {
+                var reference = AttributedString("\u{FFFC}")
+                reference.textual.attachment = AnyAttachment(PromptReference(segment: segment))
+                result.append(reference)
+            }
+        }
+        return result
+    }
+}
+
+public struct KotoSentPrompt: View {
+    let text: String
+    let skills: Set<String>
+
+    public init(text: String, skills: Set<String>) {
+        self.text = text
+        self.skills = skills
+    }
+
+    public var body: some View {
+        StructuredText(text, parser: PromptParser(skills: skills))
+            .id(skills)
+            .textual.textSelection(.enabled)
+            .contextMenu {
+                Button { UIPasteboard.general.string = text } label: {
+                    KotoIconLabel("复制消息", icon: .copy)
+                }
+            }
+    }
+}
+#endif

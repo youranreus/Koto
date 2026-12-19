@@ -19,6 +19,7 @@ private final class MindScrollTracking {
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
     @State private var scroll = MindScrollTracking()
+    @State private var readingID: String?
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
 
@@ -52,17 +53,18 @@ struct KotoIOSMindTabView: View {
                     pendingProposals: pendingProposals
                 )
             }
+            .scrollPosition(id: $readingID)
             .followConversation(
                 state: $scroll.follow, dragging: $isUserScrollDragging,
                 proxy: proxy, bottomID: "ios-mind-bottom"
             )
-            .onChange(of: model.activeMindSessionId) { _, _ in
-                scroll.follow.resetForSessionSwitch()
+            .onChange(of: model.isMindSubmitting) { _, sending in
+                guard sending else { return }
+                scroll.follow.userDidSendMessage()
                 proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
             }
-            .onChange(of: entries.count) { oldCount, newCount in
-                guard newCount > oldCount, let last = entries.last, case .userMessage = last.kind else { return }
-                scroll.follow.userDidSendMessage()
+            .onChange(of: model.activeMindSessionId) { _, _ in
+                scroll.follow.resetForSessionSwitch()
                 proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
             }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
@@ -137,6 +139,7 @@ struct KotoIOSMindTabView: View {
                 .frame(height: 12)
                 .id("ios-mind-bottom")
         }
+        .scrollTargetLayout()
         .padding(.top, 6)
         .padding(.bottom, 4)
         .padding(.horizontal, 19)
@@ -919,7 +922,7 @@ struct ProjectReferenceSheet: View {
                 }
             }
             .task(id: query) {
-                guard let cwd = session.worktreePath ?? model.store.projectsById[session.projectId]?.rootPath else { return }
+                let cwd = session.cwd
                 let files = await model.store.searchProjectFiles(machineId: session.machineId, cwd: cwd, query: query)
                 guard !Task.isCancelled else { return }
                 results = files

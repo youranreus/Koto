@@ -241,7 +241,7 @@ struct KotoIOSPresentationTests {
             machineId: "m-online",
             projectId: "p-a",
             title: "Run DB migration",
-            status: .awaitingApproval,
+            status: .running,
             origin: .mind,
             sourceMindSessionId: "mind-1",
             pendingRuntimeRequestCount: 1,
@@ -297,8 +297,10 @@ struct KotoIOSPresentationTests {
             updatedAt: "2026-12-12T09:00:00Z"
         )
 
+        let archived = makeCodingSession(id: "s-old", machineId: "m-online", projectId: "p-a",
+                                         title: "Archived", status: .archived)
         let allPres = KotoIOSSessionsListPresentation.build(
-            sessions: [sSettled, sRunning, sAttention],
+            sessions: [sSettled, sRunning, sAttention, sRunning, archived],
             machines: [macOnline, macOffline],
             projectsById: ["p-a": projA, "p-b": projB],
             sessionDetailsById: ["s-run": runningDetail],
@@ -319,8 +321,8 @@ struct KotoIOSPresentationTests {
         #expect(allPres.machineFilters[2].machineId == "m-offline")
         #expect(allPres.machineFilters[2].isOnline == false)
 
-        // Sections ordered: 需要关注 -> 进行中 -> 已完成 (Settled)
-        #expect(allPres.sections.map(\.group) == [.needsAttention, .inProgress, .completed])
+        // Sections ordered: Empty idle group is hidden
+        #expect(allPres.sections.map(\.group) == [.needsAttention, .working, .completed])
         #expect(allPres.sections[0].rows.map(\.session.sessionId) == ["s-attn"])
         #expect(allPres.sections[1].rows.map(\.session.sessionId) == ["s-run"])
         #expect(allPres.sections[2].rows.map(\.session.sessionId) == ["s-done"])

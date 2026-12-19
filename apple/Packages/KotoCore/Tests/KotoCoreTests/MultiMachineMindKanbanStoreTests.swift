@@ -1287,6 +1287,12 @@ struct MultiMachineMindKanbanStoreTests {
             )
         )
 
+        // A later overview can contain only the first page. It must not erase the tail.
+        store.applyRemoteIndexedTranscript(.init(
+            sessionId: "s-offline-full", machineId: "m-remote",
+            entries: Array(indexedEntries.prefix(2)), totalCount: indexedEntries.count, hasMore: true
+        ))
+
         let detail = try #require(store.sessionDetailsById["s-offline-full"])
         #expect(detail.lastSessionSeq == 8)
         #expect(detail.handoffBrief?.sourceSessionId == "s-local")

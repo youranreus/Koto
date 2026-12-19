@@ -296,7 +296,7 @@ extension KotoStore {
                         method: "session.snapshot",
                         params: KotoSessionSnapshotParams(sessionId: sessionId)
                     ) {
-                        applySessionSnapshot(snapshot)
+                        applySessionSnapshot(snapshot, history: [])
                     } else if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
                         KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: session.machineId, limit: 20)
                     ) {
@@ -1226,6 +1226,53 @@ extension KotoStore {
         }
     }
 
+    /// The Hub returns oldest first. Collect the prefix before publishing, so page
+    /// boundaries never become intermediate scroll positions or approval states.
+    private func indexedHistory(
+        sessionId: String, machineId: String, beforeSeq: Int? = nil
+    ) async throws -> KotoHubSessionTranscriptResult {
+        var entries: [KotoHubTranscriptEntry] = []
+        var cursor: Int?
+        repeat {
+            try Task.checkCancellation()
+            let page = try await fetchRemoteSessionTranscript(
+                sessionId: sessionId, machineId: machineId, afterSeq: cursor, beforeSeq: beforeSeq, limit: 200
+            )
+            guard page.sessionId == sessionId, page.machineId == machineId,
+                  page.entries.allSatisfy({ $0.sessionId == sessionId && $0.machineId == machineId }) else {
+                throw KotoCoreError.decodingFailed("会话来源不一致")
+            }
+            entries += page.entries
+            guard page.hasMore else { break }
+            guard let next = page.entries.last?.sessionSeq, next > (cursor ?? -1) else {
+                throw KotoCoreError.decodingFailed("无法继续加载历史消息")
+            }
+            cursor = next
+        } while true
+        try Task.checkCancellation()
+        return .init(sessionId: sessionId, machineId: machineId, entries: entries,
+                     totalCount: entries.count, hasMore: false)
+    }
+
+    private func applyRemoteSnapshot(_ snapshot: KotoSessionSnapshot) async throws {
+        let session = snapshot.session
+        let cached = sessionDetailsById[session.sessionId]
+        var prefix: [KotoEventFrame] = []
+        if snapshot.recentEvents.count >= 200, let first = snapshot.recentEvents.map(\.seq).min(), first > 1,
+           cached?.events.first?.seq != 1 || (cached?.events.count ?? 0) < first - 1 {
+            let history = try await indexedHistory(
+                sessionId: session.sessionId, machineId: session.machineId, beforeSeq: first
+            )
+            prefix = history.entries.map(\.eventFrame)
+        }
+        try Task.checkCancellation()
+        guard sessionsById[session.sessionId]?.machineId == session.machineId else { return }
+        if let current = sessionDetailsById[session.sessionId], current.lastSessionSeq > snapshot.sessionSeq {
+            return
+        }
+        applySessionSnapshot(snapshot, history: prefix)
+    }
+
     internal func openRemoteSession(_ sessionId: String, machineId: String) async throws {
         guard hubConnectionState.isConnected, let hubRouter else {
             // Hub offline: keep cached read-only SessionDetailState
@@ -1240,7 +1287,7 @@ extension KotoStore {
                     method: "session.snapshot",
                     params: KotoSessionSnapshotParams(sessionId: sessionId)
                 )
-                applySessionSnapshot(snapshot)
+                try await applyRemoteSnapshot(snapshot)
                 return
             } catch let error as KotoCoreError {
                 // If target Machine went offline mid-flight, gracefully fall back to Hub indexed read-only history
@@ -1251,9 +1298,7 @@ extension KotoStore {
         }
 
         // Remote Machine is offline -> read-only historical transcript & diff summary from Hub index
-        let transcriptResult = try await hubRouter.fetchSessionTranscript(
-            KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
-        )
+        let transcriptResult = try await indexedHistory(sessionId: sessionId, machineId: machineId)
         applyRemoteIndexedTranscript(transcriptResult)
         if let diffResult = try? await hubRouter.fetchSessionDiffSummary(
             KotoHubSessionDiffSummaryParams(sessionId: sessionId, machineId: machineId)
@@ -1332,22 +1377,23 @@ extension KotoStore {
                     method: "session.snapshot",
                     params: KotoSessionSnapshotParams(sessionId: sessionId)
                 )
-                applySessionSnapshot(snapshot)
+                try await applyRemoteSnapshot(snapshot)
                 return
             } catch {
                 // Fall back to Hub persisted transcript below if the remote Machine went offline mid-flight
             }
         }
 
-        if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
-            KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: machineId)
-        ) {
+        if let transcriptResult = try? await indexedHistory(sessionId: sessionId, machineId: machineId) {
             applyRemoteIndexedTranscript(transcriptResult)
         }
     }
 
     internal func applyRemoteIndexedTranscript(_ result: KotoHubSessionTranscriptResult) {
         let sessionId = result.sessionId
+        let cached = sessionDetailsById[sessionId]
+        if let cached, cached.lastSessionSeq > (result.entries.last?.sessionSeq ?? 0),
+           !cached.events.isEmpty { return }
         let sorted = result.entries.sorted { $0.sessionSeq < $1.sessionSeq }
         let maxIndexedSeq = sorted.last?.sessionSeq ?? 0
 
@@ -1375,15 +1421,7 @@ extension KotoStore {
         )
 
         for entry in sorted {
-            let frame = KotoEventFrame(
-                channel: "session:\(sessionId)",
-                event: entry.event,
-                seq: entry.sessionSeq,
-                epochId: entry.epochId,
-                timestamp: entry.timestamp,
-                payload: entry.payload
-            )
-            reduceSessionEvent(frame, into: &detail, emitNotices: false)
+            reduceSessionEvent(entry.eventFrame, into: &detail, emitNotices: false)
         }
         if let last = sorted.last {
             detail.epochId = last.epochId
@@ -1453,5 +1491,12 @@ extension KotoStore {
 
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.clearHubCachedState(preservingLocalMachineId: localId)
+    }
+}
+
+private extension KotoHubTranscriptEntry {
+    var eventFrame: KotoEventFrame {
+        KotoEventFrame(channel: "session:\(sessionId)", event: event, seq: sessionSeq,
+                       epochId: epochId, timestamp: timestamp, payload: payload)
     }
 }
