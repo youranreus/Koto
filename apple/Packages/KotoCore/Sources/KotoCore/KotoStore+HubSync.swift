@@ -1260,16 +1260,21 @@ extension KotoStore {
         var prefix: [KotoEventFrame] = []
         if snapshot.recentEvents.count >= 200, let first = snapshot.recentEvents.map(\.seq).min(), first > 1,
            cached?.events.first?.seq != 1 || (cached?.events.count ?? 0) < first - 1 {
-            let history = try await indexedHistory(
-                sessionId: session.sessionId, machineId: session.machineId, beforeSeq: first
-            )
-            prefix = history.entries.map(\.eventFrame)
+            do {
+                let history = try await indexedHistory(
+                    sessionId: session.sessionId, machineId: session.machineId, beforeSeq: first
+                )
+                prefix = history.entries.map(\.eventFrame)
+            } catch {
+                try Task.checkCancellation()
+                if sessionsById[session.sessionId]?.machineId == session.machineId {
+                    applySessionSnapshot(snapshot, history: [])
+                }
+                throw error
+            }
         }
         try Task.checkCancellation()
         guard sessionsById[session.sessionId]?.machineId == session.machineId else { return }
-        if let current = sessionDetailsById[session.sessionId], current.lastSessionSeq > snapshot.sessionSeq {
-            return
-        }
         applySessionSnapshot(snapshot, history: prefix)
     }
 

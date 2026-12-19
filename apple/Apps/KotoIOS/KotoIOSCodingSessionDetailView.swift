@@ -11,8 +11,28 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
     @State private var reopening = false
-    @State private var readingID: String?
+    @State private var fileReference: FileReference?
+
+    private struct FileReference: Identifiable {
+        let id = UUID()
+        let sessionID: String
+        let location: KotoSessionFileLocation
+    }
+    @State private var readingPosition = ScrollPosition(idType: String.self)
     @State private var skillNames: Set<String> = []
+
+    private struct SkillSource: Equatable {
+        let machine: String
+        let harness: KotoHarnessId
+        let cwd: String
+        let online: Bool
+    }
+
+    private var skillSource: SkillSource? {
+        guard let session = model.activeCodingSession else { return nil }
+        return SkillSource(machine: session.machineId, harness: session.harnessId,
+                           cwd: session.cwd, online: model.store.isMachineWritable(session.machineId))
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -23,21 +43,31 @@ struct KotoIOSCodingSessionDetailView: View {
                 simplifiedReadOnlyDiffView
             } else {
                 sessionTimelineView
+                    .environment(\.openURL, OpenURLAction { url in
+                        guard url.scheme == KotoSessionFileLocation.previewURLScheme else { return .systemAction }
+                        guard let session = model.activeCodingSession,
+                              let location = KotoSessionFileLocation(url: url, cwd: session.cwd) else { return .discarded }
+                        fileReference = FileReference(sessionID: session.sessionId, location: location)
+                        return .handled
+                    })
             }
 
         }
-        .task(id: model.activeCodingSession.map { [$0.sessionId, $0.cwd, String(describing: $0.harnessId), String(model.store.isHubConnected)] }) {
-            guard let session = model.activeCodingSession else { return }
+        .task(id: skillSource) {
+            guard let source = skillSource else { return }
             let store = model.store
             skillNames = Set(store.cachedHarnessSkills(
-                machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd
+                machineId: source.machine, harnessId: source.harness, cwd: source.cwd
             ).map(\.name))
-            guard store.isMachineWritable(session.machineId) else { return }
+            guard source.online else { return }
             let skills = await store.fetchHarnessSkills(
-                machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd
+                machineId: source.machine, harnessId: source.harness, cwd: source.cwd
             )
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, skillSource == source else { return }
             skillNames = Set(skills.map(\.name))
+        }
+        .sheet(item: $fileReference) { reference in
+            filePreview(reference)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -74,6 +104,55 @@ struct KotoIOSCodingSessionDetailView: View {
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
         .sensoryFeedback(.selection, trigger: model.isCodingDiffViewActive)
+    }
+
+    private func filePreview(_ reference: FileReference) -> some View {
+        let pane = model.store.sessionFilePanes[reference.sessionID]
+        let location = reference.location
+        return NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    KotoFileIcon(path: location.path)
+                    Text(location.path).font(.footnote).textSelection(.enabled)
+                    Spacer()
+                    KotoADEIconCopyButton(payload: location.path)
+                }
+                if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil,
+                   pane?.pendingLocation == nil, tab.targetLines == location.lines, !tab.snapshot.content.isEmpty {
+                    ScrollView([.horizontal, .vertical]) {
+                        LazyVStack(alignment: .leading, spacing: 5) {
+                            ForEach(tab.lines.enumerated(), id: \.offset) { index, line in
+                                let number = tab.snapshot.startLine + index
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(String(number)).foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                    Text(verbatim: line).textSelection(.enabled)
+                                }
+                                .background(location.lines?.contains(number) == true
+                                    ? KotoDesignTokens.accentColor.opacity(0.14) : Color.clear)
+                            }
+                        }
+                        .font(KotoDesignTokens.Typography.codeBlock.monospacedDigit())
+                    }
+                } else if pane?.pendingLocation != nil || pane == nil {
+                    ProgressView()
+                } else {
+                    Text("暂时无法预览此文件").foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .navigationTitle("文件预览")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { fileReference = nil } label: { KotoIcon(.x) }
+                        .accessibilityLabel("关闭")
+                }
+            }
+        }
+        .task(id: reference.id) {
+            await model.store.openSessionFile(location, sessionID: reference.sessionID)
+        }
     }
 
     private var sessionTitle: some View {
@@ -150,99 +229,91 @@ struct KotoIOSCodingSessionDetailView: View {
             "\(timeline.activeStream?.isRunning ?? false)",
         ].joined(separator: "|")
 
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
-                    if let inlineError = model.codingInlineErrorMessage, !inlineError.isEmpty {
-                        inlineErrorCard(inlineError)
-                    }
-
-                    if let session, let sourceSessionId = session.handoffFromSessionId {
-                        handoffLineageBanner(session: session, sourceSessionId: sourceSessionId)
-                    }
-
-                    if timeline.adeSegments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
-                        emptySessionTimelinePlaceholder(session: session)
-                    } else {
-                        ForEach(timeline.adeSegments) { segment in
-                            adeSegmentRow(
-                                segment,
-                                annotateAsMindDispatched: isMindOrigin && (segment.id == firstUserEntryId),
-                                sourceMindSessionId: session?.sourceMindSessionId
-                            )
-                            .id(segment.id)
-                        }
-
-                        if timeline.activeStream?.isRunning == true && timeline.activeStream?.hasContent == false {
-                            KotoIOSWorkingTime(turn: model.activeCodingSessionDetail?.activeTurn)
-                        }
-
-                        ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
-                            KotoIOSRuntimeRequestCardView(
-                                request: request,
-                                contextTitle: nil,
-                                contextSubtitle: nil,
-                                harnessId: session?.harnessId,
-                                isTargetMachineOnline: model.isActiveCodingSessionWritable,
-                                isHubConnected: model.store.isHubConnected,
-                                isSubmitting: model.inFlightRuntimeRequestIds.contains(request.requestId),
-                                errorMessage: model.runtimeRequestErrorById[request.requestId],
-                                onRespond: { decision, optionId, payload in
-                                    model.respondToRuntimeRequest(
-                                        request,
-                                        decision: decision,
-                                        selectedOptionId: optionId,
-                                        responsePayload: payload
-                                    )
-                                },
-                                onJumpToSession: nil
-                            )
-                        }
-                    }
-
-                    Color.clear
-                        .frame(height: 14)
-                        .id("ios-coding-bottom")
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                if let inlineError = model.codingInlineErrorMessage, !inlineError.isEmpty {
+                    inlineErrorCard(inlineError)
                 }
-                .scrollTargetLayout()
-                .padding(.top, 12)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
-            }
-            .scrollPosition(id: $readingID)
-            .followConversation(
-                state: $scrollFollowState, dragging: $isUserScrollDragging,
-                proxy: proxy, bottomID: "ios-coding-bottom"
-            )
-            .onChange(of: model.activeCodingSessionId) { _, _ in
-                readingID = nil
-                scrollFollowState.resetForSessionSwitch()
-                proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
-            }
-            .onChange(of: streamSignature) { _, _ in
-                guard scrollFollowState.isPinnedToBottom, !isUserScrollDragging else { return }
-                proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
-            }
-            .onChange(of: scrollToBottomToken) { _, _ in
-                withAnimation(.easeOut(duration: 0.18)) {
-                    proxy.scrollTo("ios-coding-bottom", anchor: .bottom)
+
+                if let session, let sourceSessionId = session.handoffFromSessionId {
+                    handoffLineageBanner(session: session, sourceSessionId: sourceSessionId)
                 }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if scrollFollowState.showsScrollToBottomButton {
-                    Button {
-                        scrollFollowState.userDidTapScrollToBottom()
-                        scrollToBottomToken += 1
-                    } label: {
-                        KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
-                            .frame(width: 36, height: 36)
+
+                if timeline.adeSegments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
+                    emptySessionTimelinePlaceholder(session: session)
+                } else {
+                    ForEach(timeline.adeSegments) { segment in
+                        adeSegmentRow(
+                            segment,
+                            annotateAsMindDispatched: isMindOrigin && (segment.id == firstUserEntryId),
+                            sourceMindSessionId: session?.sourceMindSessionId
+                        )
+                        .id(segment.id)
                     }
-                    .buttonStyle(.plain)
-                    .kotoFloatingOrbGlass(interactive: true)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 10)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+
+                    ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
+                        KotoIOSRuntimeRequestCardView(
+                            request: request,
+                            contextTitle: nil,
+                            contextSubtitle: nil,
+                            harnessId: session?.harnessId,
+                            isTargetMachineOnline: model.isActiveCodingSessionWritable,
+                            isHubConnected: model.store.isHubConnected,
+                            isSubmitting: model.inFlightRuntimeRequestIds.contains(request.requestId),
+                            errorMessage: model.runtimeRequestErrorById[request.requestId],
+                            onRespond: { decision, optionId, payload in
+                                model.respondToRuntimeRequest(
+                                    request,
+                                    decision: decision,
+                                    selectedOptionId: optionId,
+                                    responsePayload: payload
+                                )
+                            },
+                            onJumpToSession: nil
+                        )
+                    }
                 }
+
+                Color.clear
+                    .frame(height: 14)
+                    .id("ios-coding-bottom")
+            }
+            .scrollTargetLayout()
+            .padding(.top, 12)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+        .followConversation(
+            state: $scrollFollowState, dragging: $isUserScrollDragging,
+            position: $readingPosition, bottomID: "ios-coding-bottom"
+        )
+        .onChange(of: model.activeCodingSessionId) { _, _ in
+            scrollFollowState.resetForSessionSwitch()
+            readingPosition.scrollTo(id: "ios-coding-bottom", anchor: .bottom)
+        }
+        .onChange(of: streamSignature) { _, _ in
+            guard scrollFollowState.isPinnedToBottom, !isUserScrollDragging else { return }
+            readingPosition.scrollTo(id: "ios-coding-bottom", anchor: .bottom)
+        }
+        .onChange(of: scrollToBottomToken) { _, _ in
+            withAnimation(.easeOut(duration: 0.18)) {
+                readingPosition.scrollTo(id: "ios-coding-bottom", anchor: .bottom)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if scrollFollowState.showsScrollToBottomButton {
+                Button {
+                    scrollFollowState.userDidTapScrollToBottom()
+                    scrollToBottomToken += 1
+                } label: {
+                    KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .kotoFloatingOrbGlass(interactive: true)
+                .padding(.trailing, 16)
+                .padding(.bottom, 10)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
         }
     }
@@ -277,22 +348,6 @@ struct KotoIOSCodingSessionDetailView: View {
         case .turnStatus(let entry):
             if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {
                 turnStatusRow(status: status, stopReason: stopReason, errorMessage: errorMessage)
-            }
-
-        case .requestHistory(let entry):
-            if case .runtimeRequest(let request) = entry.kind {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(request.title).font(.subheadline.weight(.medium))
-                    if let message = request.message, message != request.title {
-                        Text(message).font(.footnote).textSelection(.enabled)
-                    }
-                    Text(request.status == .cancelled ? "已取消" :
-                            request.decision == .decline ? "已拒绝" :
-                            request.kind == .elicitation ? "已回复" :
-                            request.decision == nil ? "已处理" : "已允许")
-                        .font(.caption)
-                }
-                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
 
         case .handoffReceived(let entry):
@@ -338,7 +393,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                             ForEach(attachments, id: \.attachmentId) { att in
                                 HStack(spacing: 4) {
-                                    KotoIcon(att.kind == .image ? .image : .fileText, size: 11)
+                                    KotoFileIcon(path: att.filename, size: 15)
                                     Text(att.filename)
                                         .font(.system(size: 11, weight: .medium))
                                         .lineLimit(1)
@@ -910,7 +965,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                         HStack(spacing: 6) {
                             ForEach(pendingAttachments, id: \.attachmentId) { att in
                                 HStack(spacing: 4) {
-                                    KotoIcon(att.kind == .image ? .image : .fileText, size: 11)
+                                    KotoFileIcon(path: att.filename, size: 15)
                                     Text(att.filename)
                                         .font(.system(size: 11.5, weight: .medium))
                                         .lineLimit(1)

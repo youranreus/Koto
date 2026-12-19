@@ -152,6 +152,16 @@ public struct KotoADEWorkItemView: View {
         self.sessionCwd = sessionCwd
     }
 
+    private func requestOutcome(_ request: KotoRuntimeRequest) -> String {
+        if request.status == .cancelled { return "已取消" }
+        if request.decision == .decline { return "已拒绝" }
+        if request.kind == .elicitation { return "已回复" }
+        switch request.decision {
+        case .accept, .acceptForSession, .acceptAlways: return "已允许"
+        default: return "已处理"
+        }
+    }
+
     public var body: some View {
         switch item {
         case .stepGroup(_, let steps, let isStreaming):
@@ -162,6 +172,16 @@ public struct KotoADEWorkItemView: View {
 
         case .standaloneTool(_, let summary):
             KotoADEStepRowView(step: .toolCall(id: summary.toolCallId, summary: summary))
+
+        case .requestHistory(let request):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(request.title).font(.subheadline.weight(.medium))
+                if let message = request.message, message != request.title {
+                    Text(message).font(.footnote).textSelection(.enabled)
+                }
+                Text(requestOutcome(request)).font(.caption)
+            }
+            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
         case .intermediateMarkdown(_, let text):
             KotoStreamingMarkdownView(markdown: text, isStreaming: false, sessionCwd: sessionCwd)
@@ -403,17 +423,23 @@ public struct KotoADEStepRowView: View {
             .kotoPointerCursor()
 
             if isExpanded {
-                if let input = KotoJSONDisplayFormatter.format(summary.rawInput) {
-                    Text("输入").font(.caption).foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    inlineDetailBox(content: input, copyPayload: input)
-                }
-                if let output = KotoJSONDisplayFormatter.format(summary.rawOutput) {
-                    Text("输出").font(.caption).foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    inlineDetailBox(content: output, copyPayload: output)
-                }
+                toolDetail("输入", value: summary.rawInput)
+                toolDetail("输出", value: summary.rawOutput)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func toolDetail(_ title: String, value: KotoJSONValue?) -> some View {
+        if let content = KotoJSONDisplayFormatter.format(value, maxLength: .max) {
+            Text(title).font(.caption).foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            if case .string(let raw) = value {
+                inlineDetailBox(content: content, copyPayload: raw)
+            } else {
+                inlineDetailBox(content: content, copyPayload: content)
+            }
+        }
     }
 
     private func inlineDetailBox(content: String, copyPayload: String) -> some View {
@@ -764,7 +790,7 @@ private struct KotoMacTurnWorkView: View {
             case .singleStep(let step): return [step]
             case .standaloneTool(_, let summary):
                 return [.toolCall(id: summary.toolCallId, summary: summary)]
-            case .intermediateMarkdown: return []
+            case .intermediateMarkdown, .requestHistory: return []
             }
         }
         let summary = KotoADEStepGroupAggregator.summarize(steps: steps, isStreaming: turn.isRunning)

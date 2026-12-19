@@ -19,6 +19,13 @@ struct SessionPathMarkdownTests {
         #expect(String(parsed.characters).contains("查看 文件"))
     }
 
+    @Test func fileLabelShowsItsLineRangeWithoutChangingTheDestination() throws {
+        let parsed = try KotoSessionPathMarkdownParser(cwd: "/repo")
+            .attributedString(for: "[sync.ts](src/sync.ts#L28-L31)")
+        #expect(String(parsed.characters).contains("sync.ts:28–31"))
+        #expect(parsed.runs.last?.link?.fragment == "L28-L31")
+    }
+
     @Test func explicitRelativeFileLinkHasAnAbsoluteInAppDestination() throws {
         let parser = KotoSessionPathMarkdownParser(cwd: "/worktrees/a")
         let parsed = try parser.attributedString(for: "[查看 README 第 10–15 行](README.md#L10-L15)")

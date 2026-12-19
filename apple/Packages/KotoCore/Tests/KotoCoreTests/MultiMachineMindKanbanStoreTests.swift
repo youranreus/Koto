@@ -83,6 +83,27 @@ struct MultiMachineMindKanbanStoreTests {
         )
     }
 
+    @Test @MainActor func earlierPageArrivingAfterLiveReplyPreservesBothAndDoesNotRollBack() throws {
+        let store = KotoStore(cache: nil)
+        let session = TestFixtures.makeSession(sessionId: "s", projectId: "p", machineId: "m", title: "History")
+        func frame(_ seq: Int) throws -> KotoEventFrame {
+            KotoEventFrame(channel: "session:s", event: "session.assistant_message", seq: seq,
+                           epochId: "epoch", timestamp: "2026-12-11T10:00:00Z",
+                           payload: try KotoJSONCodec.encodeToObject(KotoSessionAssistantMessagePayload(
+                            sessionId: "s", turnId: "t-\(seq)", text: "消息 \(seq)"
+                           )))
+        }
+        func snapshot(_ seq: Int) throws -> KotoSessionSnapshot {
+            .init(epochId: "epoch", sessionSeq: seq, session: session, queuedTurns: [],
+                  pendingRuntimeRequests: [], recentEvents: [try frame(seq)], generatedAt: session.createdAt)
+        }
+        store.applySessionSnapshot(try snapshot(3))
+        store.applySessionSnapshot(try snapshot(2), history: [try frame(1)])
+        let detail = try #require(store.sessionDetailsById["s"])
+        #expect(detail.lastSessionSeq == 3)
+        #expect(detail.transcript.compactMap(\.seq) == [1, 2, 3])
+    }
+
     @Test @MainActor func isolatesLocalVsHubEpochRotationAndResyncRequiredSnapshots() async throws {
         let db = try KotoCacheDatabase(inMemory: true)
         let store = KotoStore(cache: db, ephemeralFlushInterval: .zero)

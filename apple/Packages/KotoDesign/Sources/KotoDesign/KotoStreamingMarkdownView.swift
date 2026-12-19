@@ -141,35 +141,38 @@ public struct KotoADETableStyle: StructuredText.TableStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-        configuration.label
-            .background(KotoDesignTokens.Colors.paneBackground)
-            .textual.tableCellSpacing(horizontal: Self.borderWidth, vertical: Self.borderWidth)
-            .textual.blockSpacing(.init(top: 8, bottom: 20))
-            .textual.tableBackground { layout in
-                Canvas { context, _ in
-                    if let firstRow = layout.rowIndices.first {
-                        let headerRect = layout.rowBounds(firstRow)
-                        context.fill(
-                            Path(headerRect.integral),
-                            with: .style(KotoDesignTokens.Colors.fillQuaternary)
-                        )
+        Overflow { state in
+            configuration.label
+                .background(KotoDesignTokens.Colors.paneBackground)
+                .textual.tableBackground { layout in
+                    Canvas { context, _ in
+                        if let firstRow = layout.rowIndices.first {
+                            let headerRect = layout.rowBounds(firstRow)
+                            context.fill(
+                                Path(headerRect.integral),
+                                with: .style(KotoDesignTokens.Colors.fillQuaternary)
+                            )
+                        }
                     }
                 }
-            }
-            .textual.tableOverlay { layout in
-                Canvas { context, _ in
-                    for divider in layout.dividers() {
-                        context.fill(
-                            Path(divider),
-                            with: .style(KotoDesignTokens.Colors.borderSecondary)
-                        )
+                .textual.tableOverlay { layout in
+                    Canvas { context, _ in
+                        for divider in layout.horizontalDividers() {
+                            context.fill(
+                                Path(CGRect(x: divider.minX, y: divider.midY, width: divider.width, height: Self.borderWidth)),
+                                with: .style(KotoDesignTokens.Colors.borderSecondary)
+                            )
+                        }
                     }
                 }
-            }
-            .clipShape(shape)
-            .overlay(
-                shape.strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: Self.borderWidth)
-            )
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: Self.borderWidth)
+                )
+                .frame(minWidth: state.containerWidth, alignment: .leading)
+        }
+        .textual.tableCellSpacing(horizontal: Self.borderWidth, vertical: Self.borderWidth)
+        .textual.blockSpacing(.init(top: 8, bottom: 20))
     }
 }
 
@@ -417,6 +420,13 @@ struct KotoSessionPathMarkdownParser: MarkupParser {
                 var icon = AttributedString("\u{FFFC}", attributes: attributes)
                 icon.textual.attachment = AnyAttachment(SessionFileAttachment(path: location.path))
                 decorated.append(icon)
+                if let lines = location.lines, String(label.characters) == (location.path as NSString).lastPathComponent {
+                    decorated.append(AttributedString(label))
+                    let suffix = lines.lowerBound == lines.upperBound
+                        ? ":\(lines.lowerBound)" : ":\(lines.lowerBound)–\(lines.upperBound)"
+                    decorated.append(AttributedString(suffix, attributes: attributes))
+                    continue
+                }
             }
             decorated.append(AttributedString(label))
         }
@@ -551,11 +561,16 @@ private struct PromptReference: Textual.Attachment {
 
     var body: some View {
         KotoInlineChipView(segment: segment, metrics: .userMessage)
+            .frame(width: chipSize.width, height: chipSize.height)
     }
 
     func baselineOffset(in environment: TextEnvironmentValues) -> CGFloat { -4 }
 
     func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        chipSize
+    }
+
+    private var chipSize: CGSize {
         let metrics = KotoInlineChipMetrics.userMessage
         let label: String
         switch segment.displaySegment {
@@ -565,8 +580,8 @@ private struct PromptReference: Textual.Attachment {
         let width = (label as NSString).size(withAttributes: [
             .font: UIFont.boldSystemFont(ofSize: metrics.fontSize)
         ]).width
-        return CGSize(width: min(ceil(width) + metrics.iconSize + metrics.iconLabelSpacing,
-                                 metrics.maxChipWidth, proposal.width ?? .infinity),
+        return CGSize(width: min(ceil(width) + metrics.iconSize + metrics.iconLabelSpacing + 4,
+                                 metrics.maxChipWidth),
                       height: metrics.chipHeight)
     }
 }
@@ -582,6 +597,10 @@ private struct PromptParser: MarkupParser {
             } else {
                 var reference = AttributedString("\u{FFFC}")
                 reference.textual.attachment = AnyAttachment(PromptReference(segment: segment))
+                if case .file(_, let path, _) = segment.displaySegment, !path.hasSuffix("/"),
+                   let url = URL(string: path), let location = KotoSessionFileLocation(url: url, cwd: "") {
+                    reference.link = location.previewURL
+                }
                 result.append(reference)
             }
         }

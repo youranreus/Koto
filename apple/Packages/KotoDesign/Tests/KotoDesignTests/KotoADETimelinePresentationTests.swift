@@ -6,6 +6,17 @@ import Testing
 
 @Suite("ADE Agent Reply Timeline & Aggregators")
 struct KotoADETimelinePresentationTests {
+    @Test func assistantAnchorSurvivesHistoryPrependAndStreamFinalization() {
+        let draft = KotoActiveStreamPresentation(turnId: "t2", thinking: "", toolCalls: [], markdown: "正文", isRunning: true)
+        let streaming = KotoADETimelineBuilder.build(entries: [], activeStream: draft)
+        let final = KotoADETimelineBuilder.build(entries: [
+            TranscriptEntry(id: "a1", seq: 1, turnId: "t1", timestamp: "", kind: .assistantMessage(text: "旧消息")),
+            TranscriptEntry(id: "a2", seq: 2, turnId: "t2", timestamp: "", kind: .assistantMessage(text: "正文"))
+        ])
+        #expect(streaming.last?.id == final.last?.id)
+        #expect(Set(final.map(\.id)).count == 2)
+    }
+
     @Test func durationFormatterFollowsNarrowCeilRules() {
         #expect(KotoADEDurationFormatter.formatNarrow(durationMs: nil) == nil)
         #expect(KotoADEDurationFormatter.formatNarrow(durationMs: 0) == nil)

@@ -2095,6 +2095,28 @@ public final class KotoStore {
 
     internal func applySessionSnapshot(_ snapshot: KotoSessionSnapshot, history: [KotoEventFrame]?) {
         let sessionId = snapshot.session.sessionId
+        // A live refresh can finish while the older Hub pages are in flight.
+        // Prepend the missing prefix without rolling back the live draft or approvals.
+        if let history, var current = sessionDetailsById[sessionId],
+           current.epochId == snapshot.epochId, current.lastSessionSeq > snapshot.sessionSeq {
+            let boundary = current.events.first?.seq ?? current.lastSessionSeq + 1
+            var older = SessionDetailState(sessionId: sessionId)
+            var seen: Set<Int> = []
+            for frame in (history + snapshot.recentEvents).sorted(by: { $0.seq < $1.seq })
+                where frame.seq < boundary && seen.insert(frame.seq).inserted {
+                reduceSessionEvent(frame, into: &older, emitNotices: false)
+            }
+            guard !older.events.isEmpty else { return }
+            let ids = Set(current.transcript.map(\.id))
+            let sequences = Set(current.transcript.compactMap(\.seq))
+            current.events.insert(contentsOf: older.events, at: 0)
+            current.transcript.insert(contentsOf: older.transcript.filter {
+                !ids.contains($0.id) && !sequences.contains($0.seq ?? -1)
+            }, at: 0)
+            sessionDetailsById[sessionId] = current
+            try? cache?.saveSessionDetail(current, machineId: snapshot.session.machineId)
+            return
+        }
         sessionsById[sessionId] = snapshot.session
         try? cache?.upsertSession(snapshot.session)
 

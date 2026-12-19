@@ -74,6 +74,11 @@ struct KotoIOSSessionsTabView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if group == .working {
                     KotoIOSWorkingTime(turn: model.store.sessionDetailsById[session.sessionId]?.activeTurn)
+                        .task(id: session.activeTurnId) {
+                            guard model.selectedTab == .sessions, row.isTargetMachineOnline,
+                                  model.store.sessionDetailsById[session.sessionId]?.activeTurn?.startedAt == nil else { return }
+                            await model.store.hydrateActiveSessionOverviews(sessionIds: [session.sessionId])
+                        }
                 } else {
                     TimelineView(.periodic(from: .now, by: 60)) { tick in
                         Text(KotoRelativeTimeFormatter.format(isoTimestamp: session.lastActivityAt, now: tick.date))

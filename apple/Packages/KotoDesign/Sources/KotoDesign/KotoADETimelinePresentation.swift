@@ -492,6 +492,7 @@ public enum KotoADEWorkItem: Sendable, Equatable, Identifiable {
     case stepGroup(id: String, steps: [KotoADEStepItem], isStreaming: Bool)
     case singleStep(KotoADEStepItem)
     case standaloneTool(id: String, summary: KotoToolCallSummary)
+    case requestHistory(KotoRuntimeRequest)
     case intermediateMarkdown(id: String, text: String)
 
     public var id: String {
@@ -502,6 +503,8 @@ public enum KotoADEWorkItem: Sendable, Equatable, Identifiable {
             return step.id
         case .standaloneTool(let id, _):
             return id
+        case .requestHistory(let request):
+            return "req:\(request.requestId)"
         case .intermediateMarkdown(let id, _):
             return id
         }
@@ -548,7 +551,6 @@ public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
     case assistantTurn(KotoADEAssistantTurn)
     case turnStatus(TranscriptEntry)
     case handoffReceived(TranscriptEntry)
-    case requestHistory(TranscriptEntry)
 
     public var id: String {
         switch self {
@@ -558,7 +560,7 @@ public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
             return turn.id
         case .turnStatus(let entry):
             return entry.id
-        case .handoffReceived(let entry), .requestHistory(let entry):
+        case .handoffReceived(let entry):
             return entry.id
         }
     }
@@ -581,6 +583,13 @@ public enum KotoADETimelineBuilder: Sendable {
 
         var rawSegments: [KotoADETimelineSegment] = []
         var currentBuffer: PendingTurnBuffer?
+        // A steer can split one turn into several visible blocks. Keep the first
+        // block stable across draft promotion and key later blocks by their entry.
+        var seenTurns: Set<String> = []
+        func blockID(turnId: String?, fallback: String) -> String {
+            guard let turnId, seenTurns.insert(turnId).inserted else { return "ade-entry-\(fallback)" }
+            return "ade-turn-\(turnId)"
+        }
 
         func flushBuffer(isRunning: Bool) {
             guard let buffer = currentBuffer, !buffer.entries.isEmpty else {
@@ -599,11 +608,8 @@ public enum KotoADETimelineBuilder: Sendable {
 
         for entry in entries {
             switch entry.kind {
-            case .runtimeRequest(let request):
-                if request.status == .resolved || request.status == .cancelled {
-                    flushBuffer(isRunning: false)
-                    rawSegments.append(.requestHistory(entry))
-                }
+            case .runtimeRequest(let request) where request.status != .resolved && request.status != .cancelled:
+                continue
             case .strategyUpdated, .harnessLifecycle:
                 continue
 
@@ -621,14 +627,14 @@ public enum KotoADETimelineBuilder: Sendable {
                     rawSegments.append(.turnStatus(entry))
                 }
 
-            case .thinking, .toolCall, .assistantMessage:
+            case .thinking, .toolCall, .assistantMessage, .runtimeRequest:
                 if let existing = currentBuffer {
                     // Start a new turn if both have explicit differing turnIds
                     if let existingTurnId = existing.turnId,
                        let nextTurnId = entry.turnId,
                        existingTurnId != nextTurnId {
                         flushBuffer(isRunning: false)
-                        currentBuffer = PendingTurnBuffer(id: "ade-turn-\(entry.id)", turnId: entry.turnId, entries: [entry])
+                        currentBuffer = PendingTurnBuffer(id: blockID(turnId: entry.turnId, fallback: entry.id), turnId: entry.turnId, entries: [entry])
                     } else {
                         currentBuffer?.entries.append(entry)
                         if currentBuffer?.turnId == nil {
@@ -636,7 +642,7 @@ public enum KotoADETimelineBuilder: Sendable {
                         }
                     }
                 } else {
-                    currentBuffer = PendingTurnBuffer(id: "ade-turn-\(entry.id)", turnId: entry.turnId, entries: [entry])
+                    currentBuffer = PendingTurnBuffer(id: blockID(turnId: entry.turnId, fallback: entry.id), turnId: entry.turnId, entries: [entry])
                 }
             }
         }
@@ -656,7 +662,7 @@ public enum KotoADETimelineBuilder: Sendable {
             } else {
                 flushBuffer(isRunning: false)
                 let streamBuffer = PendingTurnBuffer(
-                    id: "ade-stream-\(activeStream.turnId)",
+                    id: blockID(turnId: activeStream.turnId, fallback: "stream-\(activeStream.turnId)"),
                     turnId: activeStream.turnId,
                     entries: []
                 )
@@ -794,7 +800,7 @@ public enum KotoADETimelineBuilder: Sendable {
                     }
                 case .standaloneTool:
                     shouldWrapInWorkGroup = false
-                case .intermediateMarkdown:
+                case .intermediateMarkdown, .requestHistory:
                     shouldWrapInWorkGroup = true
                 }
             } else {
@@ -833,6 +839,9 @@ public enum KotoADETimelineBuilder: Sendable {
 
         for entry in entries {
             switch entry.kind {
+            case .runtimeRequest(let request):
+                flushPending()
+                result.append(.requestHistory(request))
             case .thinking(let text):
                 pendingSteps.append(.thinking(id: entry.id, text: text, isStreaming: false))
 

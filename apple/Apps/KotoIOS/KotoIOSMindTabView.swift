@@ -19,7 +19,7 @@ private final class MindScrollTracking {
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
     @State private var scroll = MindScrollTracking()
-    @State private var readingID: String?
+    @State private var readingPosition = ScrollPosition(idType: String.self)
     @State private var isUserScrollDragging = false
     @State private var scrollToBottomToken = 0
 
@@ -43,43 +43,40 @@ struct KotoIOSMindTabView: View {
         let unknownBanner = model.activeMindUnknownTurnPresentation
         let pendingProposals = model.activeMindSessionDispatchProposals.filter { $0.status == .pending }
 
-        return ScrollViewReader { proxy in
-            ScrollView {
-                mindTimelineContent(
-                    entries: entries,
-                    streamingReply: conversation.streamingReply,
-                    isRunning: isRunning,
-                    unknownBanner: unknownBanner,
-                    pendingProposals: pendingProposals
-                )
-            }
-            .scrollPosition(id: $readingID)
-            .followConversation(
-                state: $scroll.follow, dragging: $isUserScrollDragging,
-                proxy: proxy, bottomID: "ios-mind-bottom"
+        return ScrollView {
+            mindTimelineContent(
+                entries: entries,
+                streamingReply: conversation.streamingReply,
+                isRunning: isRunning,
+                unknownBanner: unknownBanner,
+                pendingProposals: pendingProposals
             )
-            .onChange(of: model.isMindSubmitting) { _, sending in
-                guard sending else { return }
-                scroll.follow.userDidSendMessage()
-                proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
+        }
+        .followConversation(
+            state: $scroll.follow, dragging: $isUserScrollDragging,
+            position: $readingPosition, bottomID: "ios-mind-bottom"
+        )
+        .onChange(of: model.isMindSubmitting) { _, sending in
+            guard sending else { return }
+            scroll.follow.userDidSendMessage()
+            readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
+        }
+        .onChange(of: model.activeMindSessionId) { _, _ in
+            scroll.follow.resetForSessionSwitch()
+            readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
+            guard new > old, !isUserScrollDragging, scroll.follow.isPinnedToBottom else { return }
+            readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
+        }
+        .onChange(of: scrollToBottomToken) { _, _ in
+            withAnimation(.easeOut(duration: 0.18)) {
+                readingPosition.scrollTo(id: "ios-mind-bottom", anchor: .bottom)
             }
-            .onChange(of: model.activeMindSessionId) { _, _ in
-                scroll.follow.resetForSessionSwitch()
-                proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                guard new > old, !isUserScrollDragging, scroll.follow.isPinnedToBottom else { return }
-                proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
-            }
-            .onChange(of: scrollToBottomToken) { _, _ in
-                withAnimation(.easeOut(duration: 0.18)) {
-                    proxy.scrollTo("ios-mind-bottom", anchor: .bottom)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if scroll.showsBottomButton {
-                    scrollToBottomButton
-                }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if scroll.showsBottomButton {
+                scrollToBottomButton
             }
         }
     }
@@ -934,9 +931,10 @@ struct ProjectReferenceSheet: View {
 extension View {
     func followConversation(
         state: Binding<KotoStreamScrollFollowState>, dragging: Binding<Bool>,
-        proxy: ScrollViewProxy, bottomID: String
+        position: Binding<ScrollPosition>, bottomID: String
     ) -> some View {
         self
+            .scrollPosition(position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
@@ -950,7 +948,7 @@ extension View {
             } action: { previous, newSnapshot in
                 if state.wrappedValue.isPinnedToBottom, !dragging.wrappedValue,
                    previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
-                    proxy.scrollTo(bottomID, anchor: .bottom)
+                    position.wrappedValue.scrollTo(id: bottomID, anchor: .bottom)
                 }
                 state.wrappedValue.handleGeometryChange(newSnapshot, isUserDragging: dragging.wrappedValue)
             }
