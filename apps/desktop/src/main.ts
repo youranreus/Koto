@@ -36,6 +36,7 @@ import { pastedAttachment } from "./attachment-input.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { checkService } from "./managed.ts";
+import { importLegacyPairing, migrateLegacyFlag } from "./migrate-legacy.ts";
 import { readNativeStatus, runRegistrationProbe } from "./native.ts";
 import { previewUrl } from "./preview-store.ts";
 import { DesktopProfile } from "./profile.ts";
@@ -59,6 +60,7 @@ import { manualUpdate, showUpdateReceipt } from "./update-main.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
+const migrateLegacy = !sandboxCheck && process.argv.includes(migrateLegacyFlag);
 let rejectedByMain = false;
 
 // The old Swift app and Electron must never share profile directories.
@@ -567,8 +569,58 @@ function start() {
   present();
 }
 
+async function runLegacyMigration() {
+  app.dock?.hide();
+  if (process.stdin.isTTY) {
+    process.stderr.write("请通过迁移脚本从 stdin 传入老版配对数据，不要手动交互运行。\n");
+    app.exit(1);
+    return;
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const maxBytes = 64 * 1024;
+  try {
+    for await (const chunk of process.stdin) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        process.stderr.write("迁移输入超过安全上限（64 KiB），已中止。\n");
+        app.exit(1);
+        return;
+      }
+      chunks.push(buf);
+    }
+    const raw = Buffer.concat(chunks).toString("utf8").trim();
+    if (!raw) {
+      process.stderr.write("未收到老版配对凭证。\n");
+      app.exit(1);
+      return;
+    }
+    const force = process.argv.includes("--force");
+    const result = importLegacyPairing(
+      join(app.getPath("userData"), "connections"),
+      safeStorage,
+      raw,
+      { force },
+    );
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    app.exit(0);
+  } catch (error) {
+    const code = error instanceof Error ? error.message.split(":")[0] : "migration_failed";
+    process.stderr.write(`迁移失败（${code}）。\n`);
+    app.exit(1);
+  }
+}
+
 if (sandboxCheck && process.argv.filter((arg) => arg.startsWith("--koto-test-")).length !== 1) {
   app.exit(1);
+} else if (migrateLegacy) {
+  if (!app.requestSingleInstanceLock()) {
+    process.stderr.write("请先退出正在运行的 Koto 桌面端后再执行迁移。\n");
+    app.exit(2);
+  } else {
+    void app.whenReady().then(runLegacyMigration);
+  }
 } else if (app.requestSingleInstanceLock()) {
   app.on("open-url", (event, url) => {
     event.preventDefault();

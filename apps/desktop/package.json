@@ -17,6 +17,7 @@
     "preview:build": "node dev/build-preview.ts",
     "build": "node scripts/build.ts",
     "package:mac": "pnpm build && node scripts/package.ts",
+    "migrate:legacy": "node scripts/migrate-legacy.ts",
     "test:browser": "node scripts/build.ts --legacy-fixture && playwright test",
     "smoke:attachments": "node scripts/attachment-gestures.cjs",
     "smoke:package": "node scripts/smoke.ts --packaged",
