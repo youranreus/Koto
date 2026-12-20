@@ -1665,7 +1665,6 @@ extension KotoStore {
         )
         for sessionId in remoteSessionIds {
             forgetRecentSession(sessionId)
-            stopVisibleReplay(sessionId)
             activeSubscribedSessionIds.remove(sessionId)
             cancelRemoteSessionRefreshTask(for: sessionId)
             overviewHydrationInFlightSessionIds.remove(sessionId)

@@ -57,7 +57,7 @@ extension KotoIOSModel {
 
     var activeCodingSessionDetail: SessionDetailState? {
         guard let activeCodingSessionId else { return nil }
-        return store.displaySessionDetail(activeCodingSessionId)
+        return store.sessionDetailsById[activeCodingSessionId]
     }
 
     var activeCodingProject: KotoProject? {

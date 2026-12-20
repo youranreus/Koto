@@ -67,3 +67,61 @@ test("sidebar reflects remote settle and reopen without navigation or polling", 
     await server.close();
   }
 });
+
+test("reconnect shows the complete recovered reply on the first change", async ({ page }) => {
+  const server = await startDevServer({ port: 0, strictPort: false });
+  try {
+    const initial: View = {
+      ...view,
+      sessionEpoch: "epoch",
+      rows: [
+        { kind: "user", text: "提问", id: "u" },
+        { kind: "assistant", text: "开头", id: "turn:reply:0" },
+      ],
+    };
+    await page.addInitScript((initial) => {
+      Object.assign(window, {
+        kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+        koto: {
+          listen: (notify: (next: View) => void) => {
+            Object.assign(window, { pushFrame: notify });
+            return () => {};
+          },
+          system: async () => ({}),
+          onSystem: () => () => {},
+          local: async () => initial,
+        },
+      });
+    }, initial);
+    await page.goto(`${server.url}/app?desktop=koto`);
+    await expect(page.getByText("开头", { exact: true })).toBeVisible();
+    const first = await page.evaluate(async (initial) => {
+      const push = (window as unknown as { pushFrame: (next: View) => void }).pushFrame;
+      push({ ...initial, revision: 2, connected: false, detail: "loading" });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const answer = `开头${"中文👩🏽‍💻".repeat(300)}末尾`;
+      const changed = new Promise<boolean>((resolve) => {
+        const observer = new MutationObserver(() => {
+          const body = document.querySelector(".codingTranscript")?.textContent ?? "";
+          if (!body.includes("开头中文")) return;
+          observer.disconnect();
+          resolve(body.includes(answer));
+        });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
+      push({
+        ...initial,
+        revision: 3,
+        rows: initial.rows.map((row) =>
+          row.kind === "assistant" ? { ...row, text: answer } : row,
+        ),
+      });
+      return changed;
+    }, initial);
+    expect(first).toBe(true);
+  } finally {
+    await server.close();
+  }
+});

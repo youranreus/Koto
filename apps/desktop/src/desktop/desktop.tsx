@@ -108,7 +108,6 @@ import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
-import { useVisibleReplay } from "./visible-replay.ts";
 import {
   closeLiveBatchTabs,
   closeLiveTab,
@@ -230,8 +229,7 @@ export default function Desktop({
 }) {
   const control = typeof runtime === "object" ? runtime : undefined;
   const live = runtime !== "mock";
-  const [received, setView] = useState<View>();
-  const view = useVisibleReplay(received);
+  const [view, setView] = useState<View>();
   const progress = view?.sessionId ? view.readProgress?.[view.sessionId] : undefined;
   const readingId = view?.sessionId;
   const readingKey = view?.targetKey;
@@ -242,8 +240,7 @@ export default function Desktop({
     progress.readSeq < progress.completedSeq &&
     progress.machineId === view?.machineId &&
     progress.epochId === view?.sessionEpoch &&
-    view?.detail === "ready" &&
-    !view.replaying;
+    view?.detail === "ready";
   useEffect(() => {
     if (!readable || !readingKey || !readingId || !completed) return;
     let pending = false;

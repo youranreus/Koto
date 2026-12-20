@@ -54,7 +54,6 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
-  replaying?: boolean;
   readProgress?: Record<string, import("./read-progress.ts").Progress>;
   installationPath?: string;
   backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];

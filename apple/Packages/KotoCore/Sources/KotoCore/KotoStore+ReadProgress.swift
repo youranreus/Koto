@@ -62,9 +62,9 @@ extension KotoStore {
     }
 
     /// Capture the actual completed reply that can be marked after layout. A later
-    /// directory update or a pending visual replay invalidates this target.
+    /// directory update or moving to the background invalidates this target.
     public func visibleReadTarget(_ id: String) -> VisibleReadTarget? {
-        guard !replaySuspended, hubConnectionState.isConnected, hasUnreadReply(id), !isReplayingSession(id),
+        guard !readTrackingSuspended, hubConnectionState.isConnected, hasUnreadReply(id),
               let progress = readProgress[id], let detail = sessionDetailsById[id],
               !detail.isStale, detail.epochId == progress.epochId, detail.lastSessionSeq >= progress.completedSeq,
               let end = detail.events.last(where: { $0.seq == progress.completedSeq }),

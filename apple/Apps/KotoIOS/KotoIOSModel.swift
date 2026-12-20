@@ -265,7 +265,7 @@ final class KotoIOSModel {
     }
 
     func handleScenePhaseChange(_ phase: MobileScenePhase) {
-        store.suspendVisibleReplay(phase != .active)
+        store.readTrackingSuspended = phase != .active
         lifecycleController.handleScenePhaseChange(phase)
         if phase == .active {
             Task {

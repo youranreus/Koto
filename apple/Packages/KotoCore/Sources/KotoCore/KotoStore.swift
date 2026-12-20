@@ -26,9 +26,7 @@ public final class KotoStore {
     @ObservationIgnored var recentSessionTasks: [String: Task<Void, Never>] = [:]
     var readProgress: [String: SessionReadProgress] = [:]
     @ObservationIgnored var readListTask: Task<Void, Never>?
-    var visibleReplays: [String: VisibleReplay] = [:]
-    @ObservationIgnored var replayTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored var replaySuspended = false
+    public var readTrackingSuspended = false
     var pendingSessionEdits: [String: [PendingSessionEdit]] = [:]
     var strategyBatches: [String: [StrategyBatch]] = [:]
     public internal(set) var sessionsById: [String: KotoCodingSession] = [:] {
@@ -803,7 +801,6 @@ public final class KotoStore {
 
     public func closeSession(_ sessionId: String) async {
         forgetRecentSession(sessionId)
-        stopVisibleReplay(sessionId)
         activeSubscribedSessionIds.remove(sessionId)
         cancelRemoteSessionRefreshTask(for: sessionId)
         if var detail = sessionDetailsById[sessionId] {
@@ -2224,10 +2221,6 @@ public final class KotoStore {
             }
         }
 
-        if !isLocalMachine(snapshot.session.machineId),
-           remoteStreamEpochs[sessionId] == nil || sessionDetailsById[sessionId]?.activeDraft?.hasChunkGap == true {
-            beginVisibleReplayIfNeeded(detail)
-        }
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.saveSessionDetail(detail, machineId: snapshot.session.machineId)
@@ -2278,7 +2271,6 @@ public final class KotoStore {
         }
 
         reduceSessionEvent(frame, into: &detail, emitNotices: true)
-        if remoteResumeTasks[sessionId] != nil { beginVisibleReplayIfNeeded(detail) }
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
@@ -2388,7 +2380,6 @@ public final class KotoStore {
 
         // Single batched write back to @Observable dictionaries
         for (sessionId, detail) in modifiedSessions {
-            if remoteResumeTasks[sessionId] != nil { beginVisibleReplayIfNeeded(detail) }
             sessionDetailsById[sessionId] = detail
             if let machine = sessionsById[sessionId]?.machineId, !isLocalMachine(machine) {
                 if detail.activeDraft?.hasChunkGap == true {
@@ -3240,7 +3231,6 @@ public final class KotoStore {
 
     internal func removeSessionLocally(sessionId: String) {
         forgetRecentSession(sessionId)
-        stopVisibleReplay(sessionId)
         activeSubscribedSessionIds.remove(sessionId)
         cancelRemoteSessionRefreshTask(for: sessionId)
         sessionResyncInFlight.remove(sessionId)

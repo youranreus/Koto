@@ -182,8 +182,7 @@ extension CodingResumeTests {
             if case .req(let req) = frame { return req.method == "hub.session.transcript" }
             return false
         } })
-        #expect(store.displaySessionDetail("long")?.transcript.last?.kind == .assistantMessage(text: "reply 300"))
-        #expect(!store.isReplayingSession("long"))
+        #expect(store.sessionDetailsById["long"]?.transcript.last?.kind == .assistantMessage(text: "reply 300"))
     }
 }
 
@@ -218,6 +217,9 @@ extension CodingResumeTests {
                                  timestamp: session.updatedAt, payload: ["turnId": .string("turn")])
         store.sessionDetailsById["one"] = SessionDetailState(sessionId: "one", epochId: "m", lastSessionSeq: 4,
                                                               events: [end], transcript: [entry])
+        store.readTrackingSuspended = true
+        #expect(store.visibleReadTarget("one") == nil)
+        store.readTrackingSuspended = false
         let target = try #require(store.visibleReadTarget("one"))
         let action = Task { await store.markReplyRead(target) }
         try #require(await waitUntil { socket.sentFrames.count >= 2 })
