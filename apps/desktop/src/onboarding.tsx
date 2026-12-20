@@ -702,8 +702,7 @@ function Composer({
             const data = event.clipboardData;
             if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
               event.preventDefault();
-              if (data.files?.length > 1) setPasteError("请每次粘贴一个文件。");
-              else if (!busy) {
+              if (!busy) {
                 setPasteError("");
                 onComposerAction?.({ kind: "pasteAttachment", ...target });
               }

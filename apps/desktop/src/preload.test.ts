@@ -352,3 +352,51 @@ it("enforces trusted button gestures on dispatch approval, panic stop, handoff, 
     retryBtn.remove();
   }
 });
+
+it.each(["drop", "paste"])(
+  "routes a trusted six-file %s as one batch with the appropriate grant",
+  async (type) => {
+    vi.resetModules();
+    electron.ipcRenderer.invoke.mockClear().mockResolvedValue({ revision: 1 });
+    electron.webUtils.getPathForFile.mockImplementation((file: File) => `/picked/${file.name}`);
+    const listeners: EventListener[] = [];
+    const spy = vi.spyOn(window, "addEventListener").mockImplementation((name, fn) => {
+      if (name === type && typeof fn === "function") listeners.push(fn);
+    });
+    try {
+      await import("./preload.ts");
+    } finally {
+      spy.mockRestore();
+    }
+    const { dropChannel, localChannel } = await import("./access.ts");
+    const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+    const target = { targetKey: "device", projectId: "p", sessionId: "s" };
+    const area = document.createElement("div");
+    Object.assign(area.dataset, { composer: "", ...target });
+    const input = area.appendChild(document.createElement("textarea"));
+    const files = Array.from({ length: 6 }, (_, i) => new File([""], `${i}.txt`));
+    const event = {
+      type,
+      target: input,
+      isTrusted: true,
+      eventPhase: Event.CAPTURING_PHASE,
+      preventDefault: vi.fn(),
+      [type === "drop" ? "dataTransfer" : "clipboardData"]: { files },
+    } as unknown as Event;
+    for (const fn of listeners) fn(event);
+    if (type === "paste") await bridge.local({ ...target, kind: "pasteAttachment" });
+    expect(electron.ipcRenderer.invoke).toHaveBeenCalledTimes(1);
+    if (type === "paste") {
+      expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(localChannel, {
+        kind: "pasteAttachment",
+        ...target,
+      });
+      return;
+    }
+    expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(
+      dropChannel,
+      { kind: "attachFile", ...target },
+      files.map((f) => `/picked/${f.name}`),
+    );
+  },
+);

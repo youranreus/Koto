@@ -2,7 +2,6 @@
 // limits before sending bytes to the authenticated Machine.
 export const pasteThreshold = 32 * 1024;
 export const pasteLimit = 10 * 1024 * 1024;
-export const maxPastes = 5;
 export function pasteSize(text: string) {
   return new TextEncoder().encode(text).length;
 }

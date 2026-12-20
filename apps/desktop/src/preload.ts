@@ -70,6 +70,17 @@ window.addEventListener(
   },
   true,
 );
+// Only native File objects from the trusted event cross this boundary.
+// Never accept a path supplied by the renderer or silently drop a file.
+function importFiles(target: NonNullable<ReturnType<typeof composerTarget>>, files: FileList) {
+  const paths = Array.from(files, (file) => webUtils.getPathForFile(file));
+  const intent =
+    "assistant" in target
+      ? { kind: "assistant", targetKey: target.targetKey, action: { kind: "attachFile" } }
+      : { kind: "attachFile", ...target };
+  return ipcRenderer.invoke(dropChannel, intent, paths);
+}
+
 window.addEventListener(
   "drop",
   (event) => {
@@ -77,14 +88,7 @@ window.addEventListener(
     event.preventDefault();
     const target = composerTarget(event);
     if (!target) return;
-    const files = event.dataTransfer.files;
-    // Never expose the native path or import a subset of a multi-file drop.
-    const path = files.length === 1 && files[0] ? webUtils.getPathForFile(files[0]) : "";
-    const intent =
-      "assistant" in target
-        ? { kind: "assistant", targetKey: target.targetKey, action: { kind: "attachFile" } }
-        : { kind: "attachFile", ...target };
-    void ipcRenderer.invoke(dropChannel, intent, path).then(
+    void importFiles(target, event.dataTransfer.files).then(
       (view: View) => {
         for (const listener of listeners) listener(view);
       },
@@ -313,6 +317,8 @@ contextBridge.exposeInMainWorld("koto", {
             current.target.sessionId !== intent.sessionId)
       )
         throw Error("拒绝访问");
+      // Paste always goes through Main's native clipboard confirmation,
+      // including multi-file selections. Only drop grants paths directly.
     }
     return ipcRenderer.invoke(localChannel, intent);
   },

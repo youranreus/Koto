@@ -54,7 +54,7 @@ import { blankWorkbench } from "../design/workbench-state.ts";
 import { type FileLocation, fileLocation } from "../file-access.ts";
 import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
-import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
+import { pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
 import type { SessionItem } from "../session-search.ts";
@@ -2243,9 +2243,7 @@ function ConnectedWindow({
     const data = event.clipboardData;
     if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
       event.preventDefault();
-      if (data.files?.length > 1) {
-        pushToast({ message: "请每次粘贴一个文件或图片", tone: "danger" });
-      } else if (!busy) {
+      if (!busy) {
         void run({ kind: "pasteAttachment", ...target });
       }
       return;
@@ -3024,13 +3022,11 @@ function ConnectedWindow({
       event.preventDefault();
       if (size > pasteLimit) {
         setAssistantComposerProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
-      } else if (assistantAttachments.length >= maxPastes) {
-        setAssistantComposerProblem("每条消息最多添加 5 个附件，请先移除部分附件。");
       } else {
         void handleAssistantAction({ kind: "pasteText", text: pastedText });
       }
     },
-    [assistantAttachments.length, handleAssistantAction],
+    [handleAssistantAction],
   );
 
   const assistantComposerConfig = useMemo<
@@ -3052,7 +3048,6 @@ function ConnectedWindow({
         void handleAssistantAction({ kind: "pasteAttachment" });
       },
       onPaste: handleAssistantPaste,
-      maxAttachments: maxPastes,
       removeAttachment: (id) => {
         void handleAssistantAction({ kind: "removeAttachment", id });
       },
