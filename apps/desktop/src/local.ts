@@ -37,10 +37,6 @@ function isDirectoryPath(path: string): boolean {
   }
 }
 
-function isImagePath(path: string): boolean {
-  return /\.(?:png|jpe?g|webp|gif)$/i.test(path);
-}
-
 function formatLocalPathToken(
   filePath: string,
   projectRoot: string | undefined,
@@ -553,6 +549,18 @@ export function transcript({
                   : `${frame.seq}:att:${index}`;
               return {
                 id,
+                ...(!expired &&
+                file.thumbnailId === id &&
+                typeof file.pixelWidth === "number" &&
+                typeof file.pixelHeight === "number"
+                  ? {
+                      imageRatio:
+                        typeof file.imageOrientation === "number" && file.imageOrientation >= 5
+                          ? file.pixelHeight / file.pixelWidth
+                          : file.pixelWidth / file.pixelHeight,
+                      imageVersion: String(file.sha256),
+                    }
+                  : {}),
                 filename: expired ? `${name}（已过期）` : name,
                 ...(expired ? { expired: true } : {}),
               };
@@ -1004,6 +1012,9 @@ export class LocalDesktop {
   workspaceDiff(sessionId: string) {
     return this.client.workspaceDiff(sessionId);
   }
+  attachmentImage(sessionId: string, id: string, thumbnail: boolean) {
+    return this.client.attachmentImage(sessionId, id, thumbnail);
+  }
   workspaceFiles(sessionId: string) {
     return this.client.workspaceFiles(sessionId);
   }
@@ -1090,12 +1101,15 @@ export class LocalDesktop {
           }
         : undefined,
       tokenUsage: latestUsage(state),
+      sessionEpoch: state.sessionEpoch,
+      completedSeq: state.events.findLast((event) => event.event === "session.turn.completed")?.seq,
       rows: transcript(state),
       detail: state.detail,
       pending: !!state.pending,
       historyTruncated: state.historyTruncated,
       manualReturnId: state.manualReturnId,
       returnableId: state.returnableId,
+      attachmentUploads: state.attachmentUploads,
       composerTarget: state.composerTarget,
       composer: state.composer && {
         ...state.composer,
@@ -1219,11 +1233,8 @@ export class LocalDesktop {
           return this.view();
         }
         if (this.services.localPaths) {
-          // Local machine session: reference real local file path directly (no #att placeholder).
-          // For local images, also import into AttachmentVault so multimodal models receive image bytes.
-          if (isImagePath(attachment.path)) {
-            this.client.attachFile(target, attachment.path);
-          }
+          // Keep the authorized local path and transfer the selected file version.
+          this.client.attachFile(target, attachment.path);
           appendDraftToken(
             formatLocalPathToken(attachment.path, snapshot.project?.rootPath, false),
           );
@@ -1408,8 +1419,9 @@ export class LocalDesktop {
           });
           break;
         }
+        case "retryAttachment":
         case "removeAttachment":
-          this.client.removeAttachment(
+          this.client[intent.kind](
             composerTarget(this.client.snapshot(), intent),
             intent.attachmentId,
           );

@@ -13,8 +13,10 @@ export interface LocalConnection {
   readonly machineId: string;
   readonly epochId: string;
   readonly connected: boolean;
+  readonly preupload?: boolean;
   readonly terminalScope?: string;
   openPty?(id: string): PtyStream;
+  attachmentImage?: ReturnType<typeof import("./attachment-image.ts").imageReader>;
   uploadAttachment?(input: AttachmentInput): Promise<unknown>;
   uploadText?(text: string, filename: string): Promise<unknown>;
   /** Available only on authenticated direct loopback, never on Hub proxies. */
@@ -30,6 +32,9 @@ export interface LocalConnection {
     onSnapshot: (snapshot: SessionSnapshot) => void,
     afterSeq?: number,
   ): Promise<() => void>;
+  onSessionUpdate?(
+    listener: (event: EventFrame, machineSeq: number | undefined) => void,
+  ): () => void;
   onClose(listener: () => void): () => void;
   close(): void;
 }

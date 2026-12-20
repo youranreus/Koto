@@ -154,6 +154,8 @@ it("binds file-only and quote-only submissions to exact nonempty lists, never ra
   const first = { targetKey: "m", kind: "send", projectId: "p", harnessId: "h", prompt: "" };
   const reply = { targetKey: "m", kind: "prompt", sessionId: "s", prompt: "" };
   for (const item of [
+    { ...first, attachmentIds: ["1", "2", "3", "4", "5", "6"] },
+    { ...first, attachmentIds: ["1", "2", "3", "4", "5"], pastedTexts: ["x".repeat(32769)] },
     { ...first, attachmentIds: ["1"] },
     { ...reply, referenceSeqs: [2] },
     { ...reply, attachmentIds: ["1", "2"], referenceSeqs: [2, 3] },
@@ -162,8 +164,6 @@ it("binds file-only and quote-only submissions to exact nonempty lists, never ra
   for (const item of [
     { ...first, attachmentIds: [] },
     { ...first, attachmentIds: ["1", "1"] },
-    { ...first, attachmentIds: ["1", "2", "3", "4", "5", "6"] },
-    { ...first, attachmentIds: ["1", "2", "3", "4", "5"], pastedTexts: ["x".repeat(32769)] },
     { ...first, referenceSeqs: [1] },
     { ...first, kind: "draft", attachmentIds: ["1"] },
     { ...first, attachments: [{ path: "/tmp" }] },

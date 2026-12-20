@@ -52,6 +52,8 @@ type ChunkSink = (bytes: Buffer<ArrayBuffer>, total: number) => Promise<void>;
 
 export interface WorkspaceFiles {
   readInto(path: string, options: ReadOptions, write: ChunkSink): Promise<DocumentInfo>;
+  watch(): Promise<void>;
+  revision(path: string): Promise<string>;
   verify(path: string, revision: string): Promise<void>;
   list(path?: string): Promise<ProjectDirectoryListResult>;
   search(query: string, mode: "name" | "text", signal?: AbortSignal): Promise<ProjectSearchResult>;
@@ -77,10 +79,10 @@ export function workspaceFiles(
     )
       throw Error("wrong_workspace");
   }
-  async function chunk(path: string, offset: number, revision?: string) {
+  async function chunk(path: string, offset: number, revision?: string, metadataOnly = false) {
     assertCurrent();
     const result = projectFileChunkResultSchema.parse(
-      await connection.request("project.file.chunk", {
+      await connection.request(metadataOnly ? "project.file.stat" : "project.file.chunk", {
         ...scope,
         path,
         offset,
@@ -148,6 +150,15 @@ export function workspaceFiles(
       : { ...info, kind: "text" };
   }
   return {
+    async watch() {
+      assertCurrent();
+      await connection.request("project.directory.watch", { ...scope, path: "." });
+      assertCurrent();
+    },
+    async revision(path) {
+      if (!validPath(path)) throw Error("invalid_path");
+      return (await chunk(path, 0, undefined, true)).revision;
+    },
     async verify(path, revision) {
       if (!validPath(path) || !revision) throw Error("invalid_path");
       await chunk(path, 0, revision);

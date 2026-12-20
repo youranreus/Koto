@@ -1,6 +1,6 @@
 # 三端同步实施清单
 
-[技术设计](realtime-session-sync.md) · [决策](../adr/0020-realtime-session-sync.md) · 全部待实施。S 编号仅用于本地拆分。每项连同对应回归用例交付，记录协商能力、设备版本及验收证据。阶段按价值排序，依赖列决定何时能开工。
+[技术设计](realtime-session-sync.md) · [决策](../adr/0020-realtime-session-sync.md) · [实施验证进行中](../verification/session-sync-acceptance.md)。S 编号仅用于本地拆分。每项连同对应回归用例交付，记录协商能力、设备版本及验收证据。阶段按价值排序，依赖列决定何时能开工。
 
 ## 任务和验收
 

@@ -22,6 +22,7 @@ import {
   type StreamMux,
   WssOutboundAdapter,
 } from "@koto/transport";
+import { imageReader } from "./attachment-image.ts";
 import type { AttachmentInput } from "./attachments.ts";
 import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
 import { type HubServices, hubServices } from "./hub-services.ts";
@@ -124,7 +125,7 @@ export async function connectHub(
     deviceId: auth.deviceId,
     token: auth.credential,
     role: "client",
-    capabilities: ["sessionResumeV2"],
+    capabilities: ["sessionResumeV2", "readProgressV1"],
     autoReconnect: false,
   });
   try {
@@ -255,7 +256,13 @@ export async function connectHub(
     };
     if (latest > snapshot.hubSeq) void refresh(true);
     return {
-      services: hubServices(mux, auth, snapshot.epochId, () => !closed),
+      services: hubServices(
+        mux,
+        auth,
+        snapshot.epochId,
+        () => !closed,
+        connection.handshake.negotiatedCapabilities.includes("readProgressV1"),
+      ),
       onAssistantName(listener) {
         // Read settings without blocking machine discovery. A live change takes
         // precedence over any older response. Only the label leaves this scope.
@@ -560,9 +567,18 @@ async function remoteMachine(
     get connected() {
       return connected();
     },
+    onSessionUpdate(listener) {
+      return mux.onChannelEvent(EVENTS_CHANNEL, (frame) => {
+        if (!connected() || frame.epochId !== hubEpoch || frame.event !== "session.updated") return;
+        const seq = frame.payload.machineSeq;
+        listener(frame, typeof seq === "number" && Number.isSafeInteger(seq) ? seq : undefined);
+      });
+    },
+    preupload: true,
     terminalScope: JSON.stringify([auth.hubUrl, auth.hubId, auth.deviceId]),
     openPty: (id) => mux.claimPty(id),
     request,
+    attachmentImage: imageReader(auth.hubUrl, auth.credential),
     uploadAttachment,
     uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
     subscribe,

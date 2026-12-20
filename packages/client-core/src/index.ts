@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
-  ATTACHMENT_MAX_PER_MESSAGE,
+  attachmentMetadataSchema,
   type CodingSession,
+  codingSessionSchema,
   type HarnessConfigPatch,
   harnessCatalogGetResultSchema,
   harnessConfigPatchSchema,
@@ -37,6 +38,7 @@ import {
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
 import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachments.ts";
+import { DraftUploads } from "./draft-uploads.ts";
 
 export * from "./attachments.ts";
 
@@ -160,6 +162,27 @@ export class LocalClient {
   private readonly listeners = new Set<(snapshot: LocalSnapshot) => void>();
   private detail: "idle" | "loading" | "ready" | "failed" = "idle";
   private feed: SessionFeed | undefined;
+  private readonly recent = new Map<
+    string,
+    { feed: SessionFeed; generation: number; close: () => void }
+  >();
+  private retainRecent() {
+    const feed = this.feed,
+      stop = this.unsubscribe;
+    if (!feed || !stop || this.detail !== "ready" || !this.connected) return;
+    const id = feed.session.sessionId;
+    this.recent.get(id)?.close();
+    const close = () => {
+      clearTimeout(timer);
+      this.recent.delete(id);
+      stop();
+    };
+    const timer = setTimeout(close, 30_000);
+    timer.unref?.();
+    this.recent.set(id, { feed, generation: this.generation, close });
+    this.unsubscribe = undefined;
+    if (this.recent.size > 2) this.recent.values().next().value?.close();
+  }
   private unsubscribe: (() => void) | undefined;
   private generation = 0;
   private selection = 0;
@@ -178,6 +201,16 @@ export class LocalClient {
   private readonly sending = new Map<string, LocalConnection>();
   private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
+  private stopUpdates: (() => void) | undefined;
+  private readonly revisions = new Map<string, number>();
+  private readonly optimistic = new Map<
+    string,
+    { id: string; patch: Partial<Pick<CodingSession, "status" | "title">> }
+  >();
+  private visibleSession(session: CodingSession) {
+    const edit = this.optimistic.get(session.sessionId);
+    return edit ? { ...session, ...edit.patch } : session;
+  }
   private stopClose: (() => void) | undefined;
   readonly terminals: Terminals;
   constructor(options: LocalClientOptions) {
@@ -256,7 +289,33 @@ export class LocalClient {
       // Never turn a confirmed send into an unknown write because a cache update failed.
     }
   }
+  private readonly uploads = new DraftUploads();
+  private selectedComposer() {
+    return this.record?.drafts?.find(
+      ({ rootPath, value }) =>
+        rootPath === this.record?.project.rootPath &&
+        value.projectId === this.record.project.projectId &&
+        value.sessionId === this.record.session?.sessionId,
+    )?.value;
+  }
+  retryAttachment(target: DraftTarget, id: string) {
+    const draft = this.draft(target);
+    if (
+      !draft.attachments?.some((a) => a.id === id) &&
+      !draft.pastedTexts?.some((_, i) => id === "paste-" + i)
+    )
+      throw Error("missing_attachment");
+    this.uploads.retry(id);
+    this.publish();
+  }
   private publish() {
+    this.uploads.sync(
+      this.connected ? this.connection : undefined,
+      this.storage.attachments,
+      this.selectedComposer()?.attachments ?? [],
+      this.selectedComposer()?.pastedTexts ?? [],
+      () => this.publish(),
+    );
     const active = this.feed?.session;
     if (active?.status === "settled" || active?.status === "archived")
       this.terminals.release(active.sessionId);
@@ -313,6 +372,7 @@ export class LocalClient {
     const events = this.feed?.events ?? this.savedHistory?.events ?? [];
     const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
     return structuredClone({
+      sessionEpoch: this.connection?.epochId ?? this.record?.epochId,
       machineId:
         this.connection?.machineId ??
         this.record?.project.machineId ??
@@ -321,18 +381,17 @@ export class LocalClient {
       maxRuntimeMode: this.effectiveMaxRuntimeMode(),
       projects:
         this.projects.length || !this.record || this.ready ? this.projects : [this.record.project],
-      sessions: this.sessions,
+      sessions: this.sessions.map((s) => this.visibleSession(s)),
       composerTarget: this.record
         ? { projectId: this.record.project.projectId, sessionId: this.record.session?.sessionId }
         : undefined,
-      composer: this.record?.drafts?.find(
-        ({ rootPath, value }) =>
-          rootPath === this.record?.project.rootPath &&
-          value.projectId === this.record.project.projectId &&
-          value.sessionId === this.record.session?.sessionId,
-      )?.value,
+      composer: this.selectedComposer(),
+      attachmentUploads: this.uploads.statuses(
+        this.selectedComposer()?.attachments ?? [],
+        this.selectedComposer()?.pastedTexts ?? [],
+      ),
       project: this.record?.project,
-      session: session ? this.strategies.visible(session) : undefined,
+      session: session ? this.strategies.visible(this.visibleSession(session)) : undefined,
       queuedTurns: [...(this.feed?.queued ?? [])],
       pending: this.record?.pending,
       manualReturnId: this.manualReturnId(),
@@ -440,6 +499,33 @@ export class LocalClient {
       if (this.record?.pending) await this.reconcile(connection);
       if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
       this.ready = true;
+      this.stopUpdates = connection.onSessionUpdate?.((event, revision) => {
+        if (this.connection !== connection) return;
+        const parsed = codingSessionSchema.safeParse(event.payload.session);
+        if (!parsed.success || parsed.data.machineId !== connection.machineId) return;
+        const next = parsed.data;
+        const id = next.sessionId;
+        const known = this.sessions.find((s) => s.sessionId === id);
+        if (!known || known.projectId !== next.projectId || next.sessionSeq < known.sessionSeq)
+          return;
+        if (revision !== undefined) {
+          if (revision <= (this.revisions.get(id) ?? -1)) return;
+          this.revisions.set(id, revision);
+        } else if (next.updatedAt < known.updatedAt) return;
+        if (event.clientActionId && this.optimistic.get(id)?.id === event.clientActionId)
+          this.optimistic.delete(id);
+        this.sessions[this.sessions.indexOf(known)] = next;
+        const selected = this.feed?.session;
+        if (selected?.sessionId === id && next.sessionSeq >= selected.sessionSeq) {
+          selected.title = next.title;
+          selected.updatedAt = next.updatedAt;
+          if (!next.activeTurnId && !selected.activeTurnId) {
+            selected.status = next.status;
+            selected.harnessLoaded = next.harnessLoaded;
+          }
+        }
+        this.publish();
+      });
       this.terminals.connect(connection);
       this.publish();
       if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
@@ -450,12 +536,17 @@ export class LocalClient {
     }
   }
   disconnect() {
+    for (const parked of this.recent.values()) parked.close();
     const previous = this.connection;
     this.connection = undefined;
     this.ready = false;
     this.syncedDirectory = false;
     this.checkedPending = undefined;
     this.endSubscription();
+    this.stopUpdates?.();
+    this.stopUpdates = undefined;
+    this.revisions.clear();
+    this.optimistic.clear();
     this.stopClose?.();
     this.stopClose = undefined;
     this.terminals.disconnect();
@@ -486,12 +577,15 @@ export class LocalClient {
     );
   }
   sessionDirectory() {
-    return structuredClone({ projects: this.projects, sessions: this.sessions });
+    return structuredClone({
+      projects: this.projects,
+      sessions: this.sessions.map((s) => this.visibleSession(s)),
+    });
   }
   async requestSessions() {
     const connection = this.online();
     const generation = ++this.directoryGeneration;
-    const [projects, { sessions, epochId }] = await Promise.all([
+    const [projects, { sessions, epochId, machineSeq }] = await Promise.all([
       this.projectDirectory(connection),
       connection.request("session.list", {}).then((r) => sessionListResultSchema.parse(r)),
     ]);
@@ -507,6 +601,12 @@ export class LocalClient {
       )
     )
       throw Error("wrong_session_list");
+    for (const [index, row] of sessions.entries()) {
+      if ((this.revisions.get(row.sessionId) ?? 0) > machineSeq) {
+        const live = this.sessions.find((s) => s.sessionId === row.sessionId);
+        if (live) sessions[index] = live;
+      } else this.revisions.set(row.sessionId, machineSeq);
+    }
     // A directory-only refresh must not supersede a pending upload or an
     // explicit return-to-editor confirmation bound to the same record.
     if (this.record) this.storage.save({ ...this.record, directory: projects, sessions });
@@ -552,6 +652,22 @@ export class LocalClient {
       throw Error("wrong_session");
     this.activateProject(project, epochId, session);
     if (this.connected) await this.refreshSession();
+  }
+  async attachmentImage(sessionId: string, id: string, thumbnail: boolean) {
+    const [connection, , assertCurrent] = this.workspaceTarget(sessionId);
+    for (const frame of this.feed?.events ?? []) {
+      if (frame.event !== "session.user_message" || !Array.isArray(frame.payload.attachments))
+        continue;
+      for (const raw of frame.payload.attachments) {
+        const parsed = attachmentMetadataSchema.safeParse(raw);
+        if (!parsed.success || parsed.data.attachmentId !== id) continue;
+        if (!connection.attachmentImage) throw Error("image_unavailable");
+        const result = await connection.attachmentImage(parsed.data, thumbnail);
+        assertCurrent();
+        return result;
+      }
+    }
+    throw Error("missing_image");
   }
   workspaceFiles(sessionId: string) {
     return workspaceFiles(...this.workspaceTarget(sessionId));
@@ -922,6 +1038,7 @@ export class LocalClient {
     const otherFailures = target
       ? previous?.otherFailures
       : previous?.otherFailures?.filter((item) => !matches(item));
+    this.retainRecent();
     this.clearFeed();
     this.save({
       version: 1,
@@ -938,6 +1055,21 @@ export class LocalClient {
       otherFailures,
     });
     this.restoreHistory();
+    const recent = target && this.recent.get(target.sessionId);
+    if (recent && target) {
+      recent.close();
+      const prior = recent.feed.session;
+      if (
+        !stored?.pending &&
+        !stored?.failed &&
+        this.connection?.epochId === epochId &&
+        prior.machineId === target.machineId &&
+        prior.projectId === target.projectId &&
+        prior.cwd === target.cwd
+      ) {
+        this.feed = recent.feed;
+      }
+    }
     this.publish();
     if (
       !target &&
@@ -968,11 +1100,7 @@ export class LocalClient {
     const record = this.record;
     if (!record) throw Error("wrong_draft_target");
     const value = localDraftSchema.parse(input);
-    if (
-      (value.attachments?.length ?? 0) + (value.pastedTexts?.length ?? 0) >
-      ATTACHMENT_MAX_PER_MESSAGE
-    )
-      throw Error("too_many_attachments");
+
     this.draftRevision++;
     this.save({
       ...record,
@@ -1101,6 +1229,37 @@ export class LocalClient {
   reopenSession(sessionId: string) {
     return this.mutateListedSession("session.reopen", sessionId);
   }
+  private async requestEdit(
+    connection: LocalConnection,
+    method: string,
+    sessionId: string,
+    params: Record<string, unknown>,
+  ) {
+    const id = this.newId();
+    if (method !== "session.strategy.update") {
+      const patch: Partial<Pick<CodingSession, "title" | "status">> =
+        method === "session.rename"
+          ? { title: String(params.title) }
+          : { status: method === "session.settle" ? "settled" : "idle" };
+      this.optimistic.set(sessionId, { id, patch });
+      this.publish();
+    }
+    const send = () => connection.request(method, { sessionId, ...params }, id);
+    try {
+      return await send();
+    } catch (error) {
+      if (
+        error instanceof KotoTransportError &&
+        error.code === "timeout" &&
+        this.connection === connection &&
+        connection.connected
+      )
+        return await send();
+      throw error;
+    } finally {
+      if (this.optimistic.get(sessionId)?.id === id) this.optimistic.delete(sessionId);
+    }
+  }
   private async mutateListedSession(
     method: "session.settle" | "session.reopen" | "session.rename",
     sessionId: string,
@@ -1120,7 +1279,7 @@ export class LocalClient {
     this.managing.add(sessionId);
     try {
       const result = sessionStrategyUpdateResultSchema.parse(
-        await connection.request(method, { sessionId, ...params }, this.newId()),
+        await this.requestEdit(connection, method, sessionId, params),
       );
       const next = result.session;
       if (
@@ -1132,6 +1291,8 @@ export class LocalClient {
         result.sessionSeq !== next.sessionSeq
       )
         throw Error("wrong_session");
+      if (result.machineSeq < (this.revisions.get(sessionId) ?? 0)) return next;
+      this.revisions.set(sessionId, result.machineSeq);
       const known = this.sessions.find((s) => s.sessionId === sessionId);
       if (next.sessionSeq >= (known?.sessionSeq ?? target.sessionSeq)) {
         this.remember(next);
@@ -1156,6 +1317,7 @@ export class LocalClient {
       return next;
     } finally {
       this.managing.delete(sessionId);
+      this.publish();
     }
   }
   private readonly strategies = new SessionStrategies();
@@ -1222,7 +1384,7 @@ export class LocalClient {
     try {
       // All four methods return the same full, Machine-confirmed session envelope.
       const result = sessionStrategyUpdateResultSchema.parse(
-        await connection.request(method, { sessionId, ...params }, this.newId()),
+        await this.requestEdit(connection, method, sessionId, params),
       );
       const next = result.session;
       if (
@@ -1239,6 +1401,10 @@ export class LocalClient {
         !this.record
       )
         throw Error("wrong_session");
+      if (!strategy) {
+        if (result.machineSeq < (this.revisions.get(sessionId) ?? 0)) return next;
+        this.revisions.set(sessionId, result.machineSeq);
+      }
       const session = this.feed?.session;
       if (strategy && this.record.session?.sessionId !== sessionId) {
         const item = this.record.inactive?.find((entry) => entry.session?.sessionId === sessionId);
@@ -1275,6 +1441,7 @@ export class LocalClient {
       return next;
     } finally {
       this.managing.delete(sessionId);
+      this.publish();
     }
   }
   async deleteSession(
@@ -1554,6 +1721,7 @@ export class LocalClient {
   private uploadGeneration = 0;
   invalidateUploads() {
     this.uploadGeneration++;
+    this.uploads.clear();
   }
   private async submit(
     input: LocalCreate,
@@ -1609,8 +1777,18 @@ export class LocalClient {
         (!record.session || this.sessionListed(record.session)) &&
         !this.registering;
       const attachmentIds = attachments?.length
-        ? await this.vault().upload(connection, attachments, current, pastedTexts)
-        : await uploadPastes(connection, pastedTexts ?? [], current);
+        ? connection.preupload && !failed
+          ? this.uploads.receipts(connection, attachments)
+          : await this.vault().upload(connection, attachments, current)
+        : [];
+      if (pastedTexts?.length)
+        attachmentIds.push(
+          ...(connection.preupload && !failed
+            ? this.uploads.pasted(connection, pastedTexts)
+            : await uploadPastes(connection, pastedTexts, current)),
+        );
+      if (new Set(attachmentIds).size !== attachmentIds.length)
+        throw Error("invalid_upload_response");
       if (!current()) throw new Error("invalid_upload_target");
       input = { ...input, attachmentIds };
     }
@@ -1983,7 +2161,17 @@ export class LocalClient {
       const stop = await connection.subscribe(
         sessionId,
         (frame) => {
-          if (!current()) return;
+          if (!current()) {
+            const recent = this.recent.get(sessionId);
+            if (recent?.generation === generation) {
+              try {
+                recent.feed.receive(frame);
+              } catch {
+                recent.close();
+              }
+            }
+            return;
+          }
           try {
             if (replay && !snapshotReceived && frame.type === "event" && frame.seq < first) {
               if (

@@ -115,3 +115,165 @@ extension CodingResumeTests {
         #expect(await legacy.inFlightRequestCount == 0)
     }
 }
+
+extension CodingResumeTests {
+    @MainActor @Test func editsAreOptimisticAndLateResponsesCannotRollBackDirectory() async throws {
+        let socket = connection()
+        let router = try await connected(socket)
+        defer { Task { await router.stop() } }
+        let store = KotoStore(hubRouter: router, cache: nil)
+        store.hubConnectionState = await router.state
+        let original = TestFixtures.makeSession(machineId: "remote")
+        let id = original.sessionId
+        store.sessionsById[id] = original
+        let settle = Task { try await store.settleSession(sessionId: id) }
+        try #require(await waitUntil { socket.sentFrames.count >= 2 })
+        guard case .req(let first) = socket.sentFrames.last else { Issue.record("No settle"); return }
+        #expect(store.sessions.first?.status == .settled)
+        #expect(store.sessionsById[id]?.status == .idle)
+        socket.pushServerFrame(.res(.init(id: first.id, ok: false,
+                                           error: .init(code: .conflict, message: "conflict", retryable: false))))
+        await #expect(throws: KotoCoreError.self) { try await settle.value }
+        #expect(store.sessions.first?.status == .idle)
+
+        let edit = Task { try await store.renameSession(sessionId: id, title: "Local") }
+        try #require(await waitUntil { socket.sentFrames.count >= 3 })
+        guard case .req(let rename) = socket.sentFrames.last else { Issue.record("No rename"); return }
+        #expect(store.displaySession(id)?.title == "Local")
+        let latest = TestFixtures.makeSession(machineId: "remote", title: "Newer")
+        store.applyHubEvent(.init(channel: "events", event: "session.updated", seq: 1, epochId: "hub-epoch",
+                                  timestamp: latest.updatedAt, payload: try KotoJSONCodec.encodeToObject(KotoSessionUpdatedPayload(session: latest))))
+        let oldResult = KotoSessionRenameResult(session: TestFixtures.makeSession(machineId: "remote", title: "Local"),
+                                                epochId: "machine", machineSeq: 1, sessionSeq: 0)
+        socket.pushServerFrame(.res(.init(id: rename.id, ok: true, result: try KotoJSONCodec.encodeToValue(oldResult))))
+        _ = try await edit.value
+        #expect(store.displaySession(id)?.title == "Newer")
+    }
+}
+
+extension CodingResumeTests {
+    @MainActor @Test func newestPageAppearsBeforeRemoteHistoryFinishes() async throws {
+        let session = TestFixtures.makeSession(sessionId: "long", machineId: "remote", sessionSeq: 300)
+        let events: [KotoEventFrame] = try (101...300).map { seq in
+            let message = KotoSessionAssistantMessagePayload(sessionId: "long", turnId: "t-\(seq)", text: "reply \(seq)")
+            return .init(channel: "session:long", event: "session.assistant_message", seq: seq,
+                         epochId: "m", timestamp: session.updatedAt, payload: try KotoJSONCodec.encodeToObject(message))
+        }
+        let page = KotoSessionSnapshot(epochId: "m", sessionSeq: 300, session: session, queuedTurns: [],
+                                       pendingRuntimeRequests: [], recentEvents: events, generatedAt: session.createdAt)
+        let result = try KotoJSONCodec.encodeToValue(page)
+        let socket = MockLoopbackConnection { frame, conn in
+            switch frame {
+            case .hello:
+                conn.pushServerFrame(.helloAck(.init(protocolVersion: 1, role: .hub, capabilities: [], epochId: "hub-epoch")))
+            case .req(let req) where req.method == "hub.machine.proxy":
+                conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: result)))
+            default: break
+            }
+        }
+        let router = try await connected(socket)
+        defer { Task { await router.stop() } }
+        let store = KotoStore(hubRouter: router)
+        store.hubConnectionState = await router.state
+        store.sessionsById["long"] = session
+        let open = Task { try await store.openSession("long") }
+        defer { open.cancel() }
+        try #require(await waitUntil { socket.sentFrames.contains { frame in
+            if case .req(let req) = frame { return req.method == "hub.session.transcript" }
+            return false
+        } })
+        #expect(store.displaySessionDetail("long")?.transcript.last?.kind == .assistantMessage(text: "reply 300"))
+        #expect(!store.isReplayingSession("long"))
+    }
+}
+
+extension CodingResumeTests {
+    @MainActor @Test func readAdvancesOnlyToDisplayedCompletionAndNeverRegresses() async throws {
+        let socket = MockLoopbackConnection { frame, conn in
+            if case .hello = frame {
+                conn.pushServerFrame(.helloAck(.init(protocolVersion: 1, role: .hub,
+                    capabilities: ["readProgressV1"], epochId: "hub-epoch")))
+            }
+        }
+        let router = try await connected(socket)
+        defer { Task { await router.stop() } }
+        let store = KotoStore(hubRouter: router)
+        store.hubConnectionState = await router.state
+        let session = TestFixtures.makeSession(sessionId: "one", machineId: "remote", sessionSeq: 4)
+        store.sessionsById["one"] = session
+        func progress(_ completed: Int, _ read: Int) -> [String: KotoJSONValue] {
+            ["machineId": .string("remote"), "sessionId": .string("one"), "epochId": .string("m"),
+             "completedSeq": .int(completed), "readSeq": .int(read)]
+        }
+        func update(_ index: Int, _ completed: Int, _ read: Int) {
+            store.applyHubEvent(.init(channel: "events", event: "read.updated", seq: index, epochId: "hub-epoch",
+                                     timestamp: session.updatedAt, payload: progress(completed,read)))
+        }
+        update(1, 4, 0)
+        #expect(store.hasUnreadReply("one"))
+        #expect(store.visibleReadTarget("one") == nil)
+        let entry = TranscriptEntry(id: "seq:3", seq: 3, turnId: "turn", timestamp: session.updatedAt,
+                                    kind: .assistantMessage(text: "hello"))
+        let end = KotoEventFrame(channel: "session:one", event: "session.turn.completed", seq: 4, epochId: "m",
+                                 timestamp: session.updatedAt, payload: ["turnId": .string("turn")])
+        store.sessionDetailsById["one"] = SessionDetailState(sessionId: "one", epochId: "m", lastSessionSeq: 4,
+                                                              events: [end], transcript: [entry])
+        let target = try #require(store.visibleReadTarget("one"))
+        let action = Task { await store.markReplyRead(target) }
+        try #require(await waitUntil { socket.sentFrames.count >= 2 })
+        guard case .req(let req) = socket.sentFrames.last else { Issue.record("No read request"); return }
+        #expect(req.method == "read.advance")
+        #expect(req.params?["seq"] == .int(4))
+        #expect(req.clientActionId != nil)
+        update(2, 9, 0)
+        socket.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object(progress(4,4)))))
+        await action.value
+        #expect(store.hasUnreadReply("one"))
+        #expect(store.visibleReadTarget("one") == nil)
+        update(3, 9, 9)
+        update(4, 9, 4)
+        #expect(!store.hasUnreadReply("one"))
+    }
+}
+
+extension CodingResumeTests {
+    @MainActor @Test func timedOutMessageKeepsItsActionIDWhenRetried() async throws {
+        let socket = connection()
+        let router = try await connected(socket, timeout: .milliseconds(100))
+        defer { Task { await router.stop() } }
+        let store = KotoStore(hubRouter: router)
+        store.hubConnectionState = await router.state
+        store.sessionsById["one"] = TestFixtures.makeSession(sessionId: "one", machineId: "remote")
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendPrompt(sessionId: "one", prompt: "hello", clientActionId: "stable")
+        }
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.retryFailedUserMessage(sessionId: "one", entryId: "action:stable")
+        }
+        let ids = socket.sentFrames.compactMap { frame -> String? in
+            guard case .req(let req) = frame else { return nil }
+            return req.clientActionId
+        }
+        #expect(ids == ["stable", "stable"])
+        #expect(store.sessionDetailsById["one"]?.transcript.map(\.id) == ["action:stable"])
+    }
+}
+
+extension CodingResumeTests {
+    @MainActor @Test func cancellationNeverSendsAnUnscopedStop() async throws {
+        let socket = connection()
+        let router = try await connected(socket, timeout: .milliseconds(100))
+        defer { Task { await router.stop() } }
+        let store = KotoStore(hubRouter: router)
+        store.hubConnectionState = await router.state
+        store.sessionsById["one"] = TestFixtures.makeSession(sessionId: "one", machineId: "remote")
+        await #expect(throws: KotoCoreError.self) { _ = try await store.cancelTurn(sessionId: "one") }
+        #expect(socket.sentFrames.count == 1)
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.cancelTurn(sessionId: "one", turnId: "original-turn")
+        }
+        guard case .req(let req) = socket.sentFrames.last,
+              case .object(let params) = req.params?["params"] else { Issue.record("Missing cancel"); return }
+        #expect(params["turnId"] == .string("original-turn"))
+    }
+}

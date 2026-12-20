@@ -128,12 +128,17 @@ async function readWindow(file: FileHandle, offset: number, length: number, revi
 }
 
 // Unlike line navigation, a sequential download never scans outside its requested range.
-export async function readSourceChunk(file: FileHandle, params: ProjectFileChunkParams) {
+export async function readSourceChunk(
+  file: FileHandle,
+  params: ProjectFileChunkParams,
+  metadataOnly = false,
+) {
   const { offset } = params;
   if (offset && !params.revision) invalid("Missing revision");
   const { size, revision } = await identity(file);
   if (params.revision && params.revision !== revision) changed();
   if (offset > size || !Number.isSafeInteger(size)) invalid("Invalid file range");
+  if (metadataOnly) return { offset, size, revision, data: "" };
   const bytes = await readWindow(
     file,
     offset,

@@ -77,6 +77,7 @@ export function applyDirectoryEvent(base: Directory, frame: EventFrame): Directo
         (s) => s.sessionId !== payload.sessionId || s.machineId !== payload.machineId,
       );
       break;
+    case "read.updated":
     case "device.enrolled":
       break;
     default:

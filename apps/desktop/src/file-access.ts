@@ -7,6 +7,9 @@ export interface FileTarget {
   scope: string;
 }
 export type FileAction =
+  | { kind: "attachmentImage"; id: string; thumbnail: boolean }
+  | { kind: "watch" }
+  | { kind: "stat"; path: string }
   | { kind: "list"; path: string }
   | { kind: "search"; query: string; mode: "name" | "text" }
   | { kind: "cancelRead"; readId: string }
@@ -38,6 +41,9 @@ export async function decodeSource(
   return { kind: "text", text, path, revision, byteLength };
 }
 export type FileResult =
+  | { kind: "attachmentImage"; uri: string | undefined }
+  | { kind: "stat"; revision: string | null }
+  | { kind: "invalidate" }
   | { kind: "cancelled" }
   | { kind: "list"; entries: Awaited<ReturnType<WorkspaceFiles["list"]>>["entries"] }
   | {
@@ -76,6 +82,21 @@ export function parseFileRequest(args: unknown[]): FileRequest {
   ) {
     const count = Object.keys(request).length;
     switch (request.kind) {
+      case "attachmentImage":
+        if (
+          count === 6 &&
+          text(request.id, 128) &&
+          /^[a-zA-Z0-9_-]+$/.test(request.id) &&
+          typeof request.thumbnail === "boolean"
+        )
+          return request;
+        break;
+      case "watch":
+        if (count === 4) return request;
+        break;
+      case "stat":
+        if (count === 5 && workspacePath(request.path)) return request;
+        break;
       case "list":
         if (count === 5 && (workspacePath(request.path) || request.path === ".")) return request;
         break;

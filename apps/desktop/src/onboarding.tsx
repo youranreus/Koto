@@ -18,7 +18,7 @@ import {
   type OnboardingProps,
   type RequestCard,
 } from "./onboarding-types.ts";
-import { maxPastes, pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
+import { pasteSize, pasteThreshold } from "./paste.ts";
 import {
   type Draft,
   ModelCascadeSelector,
@@ -504,6 +504,7 @@ function Composer({
     !view.pending &&
     !busy &&
     !blocked &&
+    Object.values(view.attachmentUploads ?? {}).every((status) => status === "ready") &&
     !invalidReference &&
     (draft.createWorktree?.createBranch !== false || !!draft.createWorktree.branch?.trim()) &&
     (draft.prompt.trim() || count > 0 || references.length > 0) &&
@@ -701,8 +702,6 @@ function Composer({
             if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
               event.preventDefault();
               if (data.files?.length > 1) setPasteError("请每次粘贴一个文件。");
-              else if (count >= maxPastes)
-                setPasteError("每条消息最多添加 5 个附件，请先移除部分附件。");
               else if (!busy) {
                 setPasteError("");
                 onComposerAction?.({ kind: "pasteAttachment", ...target });
@@ -714,10 +713,7 @@ function Composer({
             setPasteError("");
             if (size <= pasteThreshold) return;
             event.preventDefault();
-            if (size > pasteLimit) setPasteError("粘贴的文本超过 10 MiB，请缩短后再试。");
-            else if (count >= maxPastes)
-              setPasteError("每条消息最多添加 5 个附件，请先移除部分附件。");
-            else update({ ...draft, pastedTexts: [...pastedTexts, text] });
+            update({ ...draft, pastedTexts: [...pastedTexts, text] });
           }}
           onSubmit={submit}
         />
@@ -736,7 +732,7 @@ function Composer({
                   data-attach-button=""
                   aria-label="添加附件"
                   title="添加附件"
-                  disabled={busy || count >= maxPastes}
+                  disabled={busy}
                 >
                   <Icon name="plus" size="base" />
                 </button>

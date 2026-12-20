@@ -14,6 +14,13 @@ export function createHelloFrame(role: ProtocolRole, capabilities: readonly stri
   });
 }
 
+export { sendThumbnail, withImageInfo } from "./attachment-image.ts";
+export {
+  AttachmentParts,
+  type PreparedBlob,
+  streamAttachment,
+  uploadAttachmentParts,
+} from "./attachment-parts.ts";
 export {
   assertLoopbackUrl,
   assertWssEndpointUrl,

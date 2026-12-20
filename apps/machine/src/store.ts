@@ -1843,8 +1843,20 @@ export class MachineStore {
   updateSession(
     sessionId: string,
     patch: UpdateCodingSessionPatch,
-    options?: { readonly emitMachineEvent?: boolean; readonly nowMs?: number },
-  ): { readonly session: CodingSession; readonly machineEvent?: EventFrame } {
+    options?: {
+      readonly emitMachineEvent?: boolean;
+      readonly nowMs?: number;
+      readonly detachedHarness?: boolean;
+      readonly mutation?: {
+        method: "session.settle" | "session.reopen" | "session.rename";
+        clientActionId: string | undefined;
+      };
+    },
+  ): {
+    readonly session: CodingSession;
+    readonly machineEvent?: EventFrame;
+    readonly unloaded?: EventFrame;
+  } {
     this.assertOpen();
     const nowMs = options?.nowMs ?? Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -1925,6 +1937,19 @@ export class MachineStore {
           sessionId,
         );
 
+      const unloaded = options?.detachedHarness
+        ? this.insertSessionEventInTx(
+            sessionId,
+            "session.harness.unloaded",
+            {
+              sessionId,
+              harnessId: existing.harness_id,
+              ...(harnessSessionId ? { harnessSessionId } : {}),
+              reason: "session_settled",
+            },
+            nowMs,
+          )
+        : undefined;
       const updatedRow = this.getSessionRowInTx(sessionId);
       if (updatedRow === undefined) {
         throw new Error(`Session "${sessionId}" disappeared after update`);
@@ -1937,12 +1962,28 @@ export class MachineStore {
           "session.updated",
           { session: updated as unknown as JsonObject },
           nowMs,
+          options.mutation?.clientActionId,
         );
+        const mutation = options.mutation;
+        if (mutation?.clientActionId !== undefined) {
+          this.recordClientActionInTx(
+            mutation.clientActionId,
+            mutation.method,
+            {
+              session: updated,
+              epochId: this.epochId,
+              machineSeq: machineEvent.seq,
+              sessionSeq: updated.sessionSeq,
+            },
+            nowMs,
+          );
+        }
         this.pruneInTx(nowMs);
       }
 
       return {
         session: updated,
+        ...(unloaded ? { unloaded } : {}),
         ...(machineEvent !== undefined ? { machineEvent } : {}),
       };
     });
@@ -4100,7 +4141,9 @@ export class MachineStore {
       if (latest === undefined) {
         return item;
       }
-      return latest.metadata;
+      return latest.metadata.sha256 === item.sha256
+        ? { ...item, ...latest.metadata }
+        : latest.metadata;
     });
   }
 

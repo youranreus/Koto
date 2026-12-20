@@ -7,11 +7,11 @@ export function pasteSize(text: string) {
   return new TextEncoder().encode(text).length;
 }
 export function validPastes(input: unknown): input is string[] {
-  if (!Array.isArray(input) || !input.length || input.length > maxPastes) return false;
+  if (!Array.isArray(input) || !input.length) return false;
   for (const text of input) {
-    if (typeof text !== "string" || text.length > pasteLimit) return false;
+    if (typeof text !== "string") return false;
     const size = pasteSize(text);
-    if (size <= pasteThreshold || size > pasteLimit) return false;
+    if (size <= pasteThreshold) return false;
   }
   return true;
 }

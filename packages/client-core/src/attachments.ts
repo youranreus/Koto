@@ -13,11 +13,7 @@ import fs, {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import {
-  ATTACHMENT_MAX_FILE_BYTES,
-  ATTACHMENT_MAX_PER_MESSAGE,
-  attachmentSourceSchema,
-} from "@koto/protocol";
+import { attachmentSourceSchema } from "@koto/protocol";
 import { z } from "zod";
 import { pastedTextsSchema, uploadPastes } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
@@ -36,7 +32,7 @@ export const attachmentRefSchema = z
       ),
     mimeType: z.string().regex(/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/),
     source: attachmentSourceSchema,
-    sizeBytes: z.number().int().positive().max(ATTACHMENT_MAX_FILE_BYTES),
+    sizeBytes: z.number().int().positive(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .refine(
@@ -49,16 +45,17 @@ export const attachmentRefSchema = z
 export type AttachmentRef = z.infer<typeof attachmentRefSchema>;
 export const attachmentRefsSchema = z
   .array(attachmentRefSchema)
-  .max(ATTACHMENT_MAX_PER_MESSAGE)
+
   .refine((refs) => new Set(refs.map((ref) => ref.id)).size === refs.length);
 export type AttachmentInput = Pick<AttachmentRef, "filename" | "mimeType" | "source"> & {
+  readonly signal?: AbortSignal;
   readonly bytes: Uint8Array;
 };
 function hash(bytes: Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 function checkSize(n: number) {
-  if (n <= 0 || n > ATTACHMENT_MAX_FILE_BYTES) throw Error("invalid_attachment_size");
+  if (n <= 0 || !Number.isSafeInteger(n)) throw Error("invalid_attachment_size");
 }
 function canonical(path: string) {
   if (!isAbsolute(path) || resolve(path) !== path) throw Error("unsafe_attachment_path");
@@ -194,10 +191,10 @@ export class AttachmentVault {
     refs: readonly AttachmentRef[],
     isCurrent: () => boolean,
     pastedTexts: readonly string[] = [],
+    signal?: AbortSignal,
   ) {
     const files = attachmentRefsSchema.parse(refs);
-    if (files.length + pastedTexts.length > ATTACHMENT_MAX_PER_MESSAGE)
-      throw Error("too_many_attachments");
+
     const texts = pastedTexts.length ? pastedTextsSchema.parse(pastedTexts) : [];
     const ids: string[] = [];
     let deadline = Infinity;
@@ -211,7 +208,13 @@ export class AttachmentVault {
         throw Error("attachment_changed");
       const { filename, mimeType, source } = ref;
       const receipt = uploadReceipt(
-        await connection.uploadAttachment({ filename, mimeType, source, bytes }),
+        await connection.uploadAttachment({
+          filename,
+          mimeType,
+          source,
+          bytes,
+          ...(signal ? { signal } : {}),
+        }),
         ref,
         ids,
       );

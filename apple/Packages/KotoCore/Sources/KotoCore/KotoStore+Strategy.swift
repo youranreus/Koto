@@ -14,27 +14,36 @@ extension KotoStore {
 
     /// Overlay unconfirmed choices only for presentation. Cache and replay always use server state.
     public func displaySession(_ id: String) -> KotoCodingSession? {
-        guard let session = sessionsById[id], let batches = strategyBatches[id] else {
-            return sessionsById[id]
+        guard let session = sessionsById[id] else { return nil }
+        let configured = (strategyBatches[id] ?? []).reduce(session) { displayCopy($0, edit: $1) }
+        guard let edits = pendingSessionEdits[id] else { return configured }
+        return edits.reduce(configured) { current, pending in
+            guard pending.base == session else { return current }
+            switch pending.change {
+            case .title(let title): return displayCopy(current, title: title)
+            case .status(let status): return displayCopy(current, status: status)
+            }
         }
-        return batches.reduce(session) { s, edit in
-            let switchingModel = edit.model != nil && edit.model != s.model
-            return KotoCodingSession(
-                sessionId: s.sessionId, projectId: s.projectId, machineId: s.machineId,
-                harnessId: s.harnessId, harnessSessionId: s.harnessSessionId, title: s.title,
-                cwd: s.cwd, worktreeId: s.worktreeId, worktreePath: s.worktreePath, branch: s.branch,
-                status: s.status, runtimeMode: edit.runtimeMode ?? s.runtimeMode,
-                interactionMode: edit.interactionMode ?? s.interactionMode,
-                model: edit.model ?? s.model, thinkingLevel: edit.thinkingLevel ?? (switchingModel ? nil : s.thinkingLevel),
-                availableThinkingLevels: switchingModel ? nil : s.availableThinkingLevels, origin: s.origin,
-                sourceMindSessionId: s.sourceMindSessionId, sourceDispatchProposalId: s.sourceDispatchProposalId,
-                handoffFromSessionId: s.handoffFromSessionId, handoffSource: s.handoffSource,
-                capabilities: s.capabilities, sessionSeq: s.sessionSeq, activeTurnId: s.activeTurnId,
-                queuedTurnCount: s.queuedTurnCount, pendingRuntimeRequestCount: s.pendingRuntimeRequestCount,
-                harnessLoaded: s.harnessLoaded, createdAt: s.createdAt, updatedAt: s.updatedAt,
-                lastActivityAt: s.lastActivityAt
-            )
-        }
+    }
+
+    private func displayCopy(_ s: KotoCodingSession, edit: StrategyBatch? = nil,
+                             title: String? = nil, status: KotoCodingSessionStatus? = nil) -> KotoCodingSession {
+        let switchingModel = edit?.model != nil && edit?.model != s.model
+        return KotoCodingSession(
+            sessionId: s.sessionId, projectId: s.projectId, machineId: s.machineId,
+            harnessId: s.harnessId, harnessSessionId: s.harnessSessionId, title: title ?? s.title,
+            cwd: s.cwd, worktreeId: s.worktreeId, worktreePath: s.worktreePath, branch: s.branch,
+            status: status ?? s.status, runtimeMode: edit?.runtimeMode ?? s.runtimeMode,
+            interactionMode: edit?.interactionMode ?? s.interactionMode,
+            model: edit?.model ?? s.model, thinkingLevel: edit?.thinkingLevel ?? (switchingModel ? nil : s.thinkingLevel),
+            availableThinkingLevels: switchingModel ? nil : s.availableThinkingLevels, origin: s.origin,
+            sourceMindSessionId: s.sourceMindSessionId, sourceDispatchProposalId: s.sourceDispatchProposalId,
+            handoffFromSessionId: s.handoffFromSessionId, handoffSource: s.handoffSource,
+            capabilities: s.capabilities, sessionSeq: s.sessionSeq, activeTurnId: s.activeTurnId,
+            queuedTurnCount: s.queuedTurnCount, pendingRuntimeRequestCount: s.pendingRuntimeRequestCount,
+            harnessLoaded: s.harnessLoaded, createdAt: s.createdAt, updatedAt: s.updatedAt,
+            lastActivityAt: s.lastActivityAt
+        )
     }
 
     public func stageStrategy(

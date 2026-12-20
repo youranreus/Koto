@@ -405,7 +405,8 @@ export function Navigation({
     const canTransition = Boolean(onToggleStatus);
     const hasContextMenu = Boolean(onToggleStatus || onRenameSession || onDeleteSession);
     const runningSince = s.running ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
-    const isUnreadCompleted = !s.running && !isSettled && unreadCompletedIds.has(s.id);
+    const isUnreadCompleted =
+      !s.running && !isSettled && (s.syncedUnread ?? unreadCompletedIds.has(s.id));
     const dir = transitionDirRef.current.get(s.id);
     const exitY = dir === "up" ? -24 : 28;
 

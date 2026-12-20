@@ -17,6 +17,7 @@ import {
   formatRelativeTime,
   formatTimeHm,
 } from "./assistant-bubble.ts";
+import { AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
 import {
   type ActivityTurnItem,
   aggregateFileChanges,
@@ -58,7 +59,7 @@ export interface CodingTurn {
   skillLabels?: ReadonlyMap<string, string>;
   steered?: boolean;
   userTimestampMs: number;
-  userAttachments?: readonly { id: string; name: string; kind: "file" | "image" }[] | undefined;
+  userAttachments?: readonly BubbleAttachment[] | undefined;
   userReferences?: readonly string[] | undefined;
   items: TurnItem[];
   isGenerating: boolean;
@@ -249,7 +250,7 @@ export function UserMessageBubble({
 }: {
   text: string;
   timestampMs: number;
-  attachments?: readonly { id: string; name: string; kind: "file" | "image" }[] | undefined;
+  attachments?: readonly BubbleAttachment[] | undefined;
   references?: readonly string[] | undefined;
   skillLabels?: ReadonlyMap<string, string> | undefined;
   steered?: boolean | undefined;
@@ -335,7 +336,7 @@ export function UserMessageBubble({
   );
   const separateKotoSources = kotoSources.filter((uri) => !inlineKotoUris.has(uri));
   const separateAttachments = attachments?.filter(
-    (att) => !inlineAttachmentIds.has(att.id) && !inlineFileLabels.has(att.name),
+    (att) => !att.image && !inlineAttachmentIds.has(att.id) && !inlineFileLabels.has(att.name),
   );
 
   return (
@@ -353,6 +354,14 @@ export function UserMessageBubble({
           className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
           style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
         >
+          {attachments?.map((att) =>
+            att.image ? (
+              <AttachmentImage
+                key={[att.id, att.image.version, att.image.target.scope].join(":")}
+                attachment={att}
+              />
+            ) : null,
+          )}
           {separateAttachments &&
             separateAttachments.length > 0 &&
             separateAttachments.map((att, idx) => (

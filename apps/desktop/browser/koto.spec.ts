@@ -3027,12 +3027,15 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
   const inlineQuoteChip = input.locator("[data-mention-kind='quote']");
   await expect(inlineQuoteChip).toBeVisible();
   await expect(inlineQuoteChip).toContainText("请检查路由实现");
+  await expect(input).toBeFocused();
+  await input.press("End");
   await input.press("Backspace");
   await input.press("Backspace");
   await expect(inlineQuoteChip).toHaveCount(0);
 
   // 4. Mid-turn steer vs explicit queue
-  await input.fill("立即补充方向");
+  await page.keyboard.insertText("立即补充方向");
+  await expect(input).toContainText("立即补充方向");
   await page
     .locator(".composerActionBtns")
     .getByRole("button", { name: "立即补充", exact: true })

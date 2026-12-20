@@ -88,7 +88,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 11;
+export const HUB_DB_SCHEMA_VERSION = 12;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -96,6 +96,7 @@ const SCRYPT_PARAMS = { N: 16_384, r: 8, p: 1 } as const;
 const CREDENTIAL_PATTERN = /^koto_([cm])_([0-9a-f]{16})_([A-Za-z0-9_-]{32,})$/;
 
 export interface HubStoreOptions {
+  readonly onDeviceRevoked?: (deviceId: string) => void;
   readonly dbPath: string;
   readonly appVersion?: string;
   readonly retentionMaxCount?: number;
@@ -563,7 +564,10 @@ export class HubStore {
   private latestSeq: number;
   private closed = false;
 
+  private readonly onDeviceRevoked: HubStoreOptions["onDeviceRevoked"];
+
   constructor(options: HubStoreOptions) {
+    this.onDeviceRevoked = options.onDeviceRevoked;
     this.dbPath = options.dbPath;
     this.retentionMaxCount = options.retentionMaxCount ?? GLOBAL_EVENT_RETENTION_MAX_COUNT;
     this.retentionMaxAgeMs = options.retentionMaxAgeMs ?? GLOBAL_EVENT_RETENTION_MAX_AGE_MS;
@@ -1077,6 +1081,19 @@ export class HubStore {
               PRIMARY KEY (upload_id, part)
             );
             CREATE INDEX IF NOT EXISTS transcript_parts_entry ON transcript_parts(transcript_id, part);
+          `);
+        }
+        if (currentVersion < 12) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS read_progress(
+              machine_id TEXT NOT NULL, session_id TEXT NOT NULL, epoch_id TEXT NOT NULL,
+              completed_seq INTEGER NOT NULL,read_seq INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(machine_id,session_id,epoch_id)
+            );
+            INSERT OR IGNORE INTO read_progress(machine_id,session_id,epoch_id,completed_seq,read_seq)
+              SELECT machine_id,session_id,epoch_id,MAX(session_seq),MAX(session_seq)
+              FROM session_transcript_events WHERE event='session.turn.completed'
+              GROUP BY machine_id,session_id,epoch_id;
           `);
         }
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
@@ -1630,10 +1647,17 @@ export class HubStore {
       .run(nowIso, deviceId);
   }
 
+  isActiveDevice(deviceId: string) {
+    this.assertOpen();
+    return !!this.db
+      .prepare("SELECT 1 FROM devices WHERE device_id = ? AND status = 'active'")
+      .get(deviceId);
+  }
+
   revokeDevice(deviceId: string, nowMs: number = Date.now()): boolean {
     this.assertOpen();
     const nowIso = new Date(nowMs).toISOString();
-    return this.withTransaction(() => {
+    const revoked = this.withTransaction(() => {
       const res = this.db
         .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE device_id = ?")
         .run(nowIso, deviceId);
@@ -1641,6 +1665,8 @@ export class HubStore {
       this.db.prepare("DELETE FROM apns_device_tokens WHERE device_id = ?").run(deviceId);
       return Number(res.changes) > 0;
     });
+    if (revoked) this.onDeviceRevoked?.(deviceId);
+    return revoked;
   }
 
   listDevices(): HubDeviceSummary[] {
@@ -2202,6 +2228,18 @@ export class HubStore {
           }
           acceptedCount += 1;
 
+          if (frame.event === "session.turn.completed" && frame.epochId === input.epochId) {
+            const updated = this.db
+              .prepare(`INSERT INTO read_progress(machine_id,session_id,epoch_id,completed_seq)
+              VALUES (?,?,?,?) ON CONFLICT(machine_id,session_id,epoch_id) DO UPDATE
+              SET completed_seq=excluded.completed_seq WHERE completed_seq<excluded.completed_seq`)
+              .run(machineId, sessionId, frame.epochId, frame.seq);
+            if (updated.changes) {
+              const progress = this.readProgress(sessionId)[0];
+              if (progress)
+                broadcastEvents.push(this.insertEventInTx("read.updated", progress, nowMs));
+            }
+          }
           if (applyOutcome.runtimeRequestEvent !== undefined) {
             const rrEvent = applyOutcome.runtimeRequestEvent;
             if (rrEvent.kind === "created" && rrEvent.record.request.status === "pending") {
@@ -3073,7 +3111,7 @@ export class HubStore {
           broadcastEvents.push(
             this.insertEventInTx(
               frame.event,
-              { session: parsed.data as unknown as JsonObject },
+              { session: parsed.data as unknown as JsonObject, machineSeq: frame.seq },
               nowMs,
               machineId,
               frame.clientActionId,
@@ -3362,6 +3400,42 @@ export class HubStore {
       createdAt: row.created_at,
       ...(row.last_seen_at !== null ? { lastSeenAt: row.last_seen_at } : {}),
       ...(row.revoked_at !== null ? { revokedAt: row.revoked_at } : {}),
+    });
+  }
+
+  // A Hub belongs to one owner. All paired Clients share the read position;
+  // machine-scoped exclusions must not suppress these owner-level events.
+  readProgress(sessionId?: string): JsonObject[] {
+    return this.db
+      .prepare(`SELECT r.machine_id AS machineId,r.session_id AS sessionId,
+      r.epoch_id AS epochId,r.completed_seq AS completedSeq,r.read_seq AS readSeq
+      FROM read_progress r JOIN coding_sessions s ON s.session_id=r.session_id AND s.machine_id=r.machine_id
+      JOIN machine_cursors c ON c.machine_id=r.machine_id AND c.machine_epoch_id=r.epoch_id
+      WHERE (? IS NULL OR r.session_id=?)`)
+      .all(sessionId ?? null, sessionId ?? null) as JsonObject[];
+  }
+
+  advanceRead(machineId: string, sessionId: string, epochId: string, seq: number, nowMs: number) {
+    return this.withTransaction(() => {
+      const row = this.readProgress(sessionId)[0];
+      if (
+        !row ||
+        row.machineId !== machineId ||
+        row.epochId !== epochId ||
+        seq > Number(row.completedSeq)
+      ) {
+        throw new KotoTransportError(
+          createKotoError("conflict", "会话进度已变更，请稍后重试", true),
+        );
+      }
+      if (Number(row.readSeq) >= seq) return { row };
+      this.db
+        .prepare(
+          "UPDATE read_progress SET read_seq=? WHERE machine_id=? AND session_id=? AND epoch_id=?",
+        )
+        .run(seq, machineId, sessionId, epochId);
+      row.readSeq = seq;
+      return { row, event: this.insertEventInTx("read.updated", row, nowMs) };
     });
   }
 
@@ -3730,7 +3804,9 @@ export class HubStore {
           expiredAt: latest.metadata.expiredAt ?? latest.metadata.expiresAt,
         };
       }
-      return latest.metadata;
+      return latest.metadata.sha256 === item.sha256
+        ? { ...item, ...latest.metadata }
+        : latest.metadata;
     });
     return {
       ...payload,

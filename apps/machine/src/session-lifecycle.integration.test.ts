@@ -250,11 +250,21 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
       { sessionId: a },
       { clientActionId: "settle-a" },
     );
+    let replacement: string | undefined;
     try {
       await draining.promise;
+      await expect(
+        Promise.race([settlement, new Promise((resolve) => setTimeout(() => resolve(null), 2000))]),
+      ).resolves.toMatchObject({ session: { status: "settled" } });
       await expect(secondClient.mux.request("pty.spawn", { sessionId: a })).rejects.toMatchObject({
         kotoError: { code: "forbidden" },
       });
+      await secondClient.mux.request(
+        "session.reopen",
+        { sessionId: a },
+        { clientActionId: "reopen-a" },
+      );
+      replacement = await spawn(a);
     } finally {
       release.resolve();
       await settlement;
@@ -264,7 +274,9 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     for (const id of [first, second]) {
       await expect(resize(id)).rejects.toMatchObject({ kotoError: { code: "not_found" } });
     }
-    await expect(spawn(a)).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    if (!replacement) throw Error("missing replacement");
+    await expect(resize(replacement)).resolves.toMatchObject({ ptyId: replacement, cols: 95 });
+    await mux.request("pty.close", { ptyId: replacement });
     await expect(resize(other)).resolves.toMatchObject({ ptyId: other, cols: 95 });
     await mux.request("pty.close", { ptyId: other });
   });

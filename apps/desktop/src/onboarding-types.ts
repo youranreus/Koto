@@ -78,6 +78,7 @@ export function isDecision(value: unknown): value is RuntimeAnswer["decision"] {
 
 export type ComposerAction = { projectId: string; sessionId?: string } & (
   | { kind: "attachFile" | "pasteAttachment" }
+  | { kind: "retryAttachment"; attachmentId: string }
   | { kind: "removeAttachment"; attachmentId: string }
   | { kind: "quoteMessage" | "removeReference"; sessionId: string; seq: number }
   | { kind: "retryFailed" | "discardFailed"; failedId: string }
@@ -93,6 +94,8 @@ export interface Followup {
 type DisplayAttachments = readonly { id: string; filename: string; sizeBytes: number }[];
 
 export interface LocalView {
+  sessionEpoch?: string | undefined;
+  completedSeq?: number | undefined;
   maxRuntimeMode?: import("@koto/protocol").RuntimeMode | undefined;
   queuedTurns?:
     | readonly {
@@ -201,7 +204,15 @@ export interface LocalView {
     kind: "user" | "step" | "assistant";
     text: string;
     body?: string | undefined;
-    attachments?: readonly { id: string; filename: string; expired?: boolean }[] | undefined;
+    attachments?:
+      | readonly {
+          id: string;
+          filename: string;
+          imageRatio?: number;
+          imageVersion?: string;
+          expired?: boolean;
+        }[]
+      | undefined;
     seq?: number;
     status?: "running" | "success" | "failed" | "pending";
     title?: string;
@@ -235,6 +246,7 @@ export interface LocalView {
   historyTruncated?: boolean;
   manualReturnId?: string | undefined;
   returnableId?: string | undefined;
+  attachmentUploads?: Record<string, "ready" | "failed" | "uploading">;
   composerTarget?: { projectId: string; sessionId?: string | undefined } | undefined;
   composer?:
     | (Omit<LocalDraft, "attachments"> & { attachments?: DisplayAttachments | undefined })

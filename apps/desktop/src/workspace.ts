@@ -21,6 +21,7 @@ import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
 import type { DesktopProfile } from "./profile.ts";
+import { ReadProgress } from "./read-progress.ts";
 import { ReviewSession } from "./review-session.ts";
 import type { ServiceAction, ServiceReport } from "./service-settings.ts";
 import { sessionDirectory } from "./session-directory.ts";
@@ -93,6 +94,9 @@ export class DesktopWorkspace {
   private hubDelay = 1000;
   private localWanted = false;
   private stopping = false;
+  private readonly readProgress = new ReadProgress(() => {
+    if (!this.closed) this.publish(this.view());
+  });
   private lastTopology = "";
   private failure: string | undefined;
 
@@ -216,6 +220,7 @@ export class DesktopWorkspace {
   private terminalTarget: Pick<TerminalRequest, "scope" | "targetKey" | "sessionId"> | undefined;
   close() {
     this.stopTerminal?.();
+    this.readProgress.close();
     this.closed = true;
     this.review.close();
     this.stopReading();
@@ -296,7 +301,7 @@ export class DesktopWorkspace {
       view = { ...view, error: view.error ?? "无法恢复工作台布局，请检查本机文件权限。" };
     }
     this.terminalTarget =
-      workbench && view.sessionId && !view.strategy?.settled
+      view.connected && workbench && view.sessionId && !view.strategy?.settled
         ? { scope: workbench.scope, targetKey: this.key, sessionId: view.sessionId }
         : undefined;
     const terminals = this.terminalTarget
@@ -324,6 +329,7 @@ export class DesktopWorkspace {
       localEnrolled: this.localEnrolled,
       assistantName,
       assistant: this.assistant?.view(),
+      readProgress: this.readProgress.snapshot(),
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
       machineId: this.machine ?? view.machineId,
@@ -467,6 +473,7 @@ export class DesktopWorkspace {
         await dual.connectHub(auth.hubId, (exclude) => this.io.open(auth, exclude));
       if (dual !== this.dual || this.closed) return;
       const services = dual.services();
+      if (services) this.readProgress.connect(services);
       if (services) this.assistant?.connect(services);
       if (this.mode === "remote" && !this.machine) {
         const first = dual.snapshot().machines[0];
@@ -711,7 +718,22 @@ export class DesktopWorkspace {
     if (!current()) throw new StatusDenied();
     if (input.kind === "read") this.stopReading();
     try {
+      if (input.kind === "attachmentImage") {
+        const uri = await active.attachmentImage(input.sessionId, input.id, input.thumbnail);
+        if (!current()) throw new StatusDenied();
+        return { kind: "attachmentImage", uri };
+      }
       const client = active.workspaceFiles(input.sessionId);
+      if (input.kind === "watch") {
+        await client.watch();
+        if (!current()) throw new StatusDenied();
+        return { kind: "invalidate" };
+      }
+      if (input.kind === "stat") {
+        const revision = await client.revision(input.path);
+        if (!current()) throw new StatusDenied();
+        return { kind: "stat", revision };
+      }
       if (input.kind === "list") {
         const { entries } = await client.list(input.path);
         if (!current()) throw new StatusDenied();
@@ -743,6 +765,11 @@ export class DesktopWorkspace {
       return result;
     } catch (error) {
       if (!current() || error instanceof StatusDenied) throw new StatusDenied();
+      if (
+        input.kind === "stat" &&
+        (error as { kotoError?: { code?: string } })?.kotoError?.code === "not_found"
+      )
+        return { kind: "stat", revision: null };
       if (
         input.kind === "read" &&
         error instanceof Error &&
@@ -925,6 +952,19 @@ export class DesktopWorkspace {
     if (intent.kind === "read") return this.view();
     const { targetKey, ...action } = intent;
     if (targetKey !== this.key) throw new StatusDenied();
+    if (action.kind === "markRead") {
+      const view = this.active.view();
+      if (
+        view.sessionId !== action.sessionId ||
+        !view.machineId ||
+        !view.sessionEpoch ||
+        view.completedSeq !== action.seq ||
+        view.detail !== "ready"
+      )
+        throw new StatusDenied();
+      await this.readProgress.mark(view.machineId, action.sessionId, view.sessionEpoch, action.seq);
+      return this.view();
+    }
     if (action.kind === "assistant" || action.kind === "task" || action.kind === "dispatch") {
       const assistant = this.assistant;
       if (!assistant) throw new StatusDenied();

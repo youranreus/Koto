@@ -1,3 +1,4 @@
+import KotoCore
 import KotoDesign
 import SwiftUI
 import UIKit
@@ -10,6 +11,7 @@ extension EnvironmentValues {
 @Observable
 final class ConversationScrollControls {
     var showsBottomButton = false
+    var displayedReply: VisibleReadTarget?
 }
 
 struct ConversationBottomButton: View {
@@ -43,6 +45,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let header: AnyView
     let footer: AnyView
     var rowContext: AnyHashable? = nil
+    var readTarget: VisibleReadTarget? = nil
     let markdownTexts: (Item) -> [String]
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
 
@@ -272,6 +275,17 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             }
         }
         updateVisibleRows(top: contentOffset.y + inset.top, viewport: viewport)
+        // A loaded page is not necessarily visible. Report only after layout
+        // has reached the bottom and use the exact completion from that page.
+        let displayed = end - contentOffset.y <= 1 && !isDragging && !isDecelerating ? source.readTarget : nil
+        if source.controls.displayedReply != displayed {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let source = self.source, self.window != nil else { return }
+                let bottom = max(-self.adjustedContentInset.top, self.contentSize.height - self.bounds.height + self.adjustedContentInset.bottom)
+                source.controls.displayedReply = bottom - self.contentOffset.y <= 1 && !self.isDragging && !self.isDecelerating
+                    ? source.readTarget : nil
+            }
+        }
     }
 
     private func updateVisibleRows(top: CGFloat, viewport: CGFloat) {

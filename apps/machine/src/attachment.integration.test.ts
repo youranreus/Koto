@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,7 +13,12 @@ import {
   sessionPromptResultSchema,
   sessionSnapshotSchema,
 } from "@koto/protocol";
-import { LocalLoopbackAdapter, StreamMux, sessionChannel } from "@koto/transport";
+import {
+  LocalLoopbackAdapter,
+  StreamMux,
+  sessionChannel,
+  uploadAttachmentParts,
+} from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
 
@@ -200,7 +206,7 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
     }
   });
 
-  it("rejects > 5 attachments per message, passes image & text attachments to ACP, and preserves expired metadata placeholder after 7-day TTL cleanup", async () => {
+  it("accepts six attachments per message, passes image & text attachments to ACP, and preserves expired metadata placeholder after 7-day TTL cleanup", async () => {
     const baseDir = createTempDir("koto-att-e2e-");
     const projectDir = join(baseDir, "repo");
     mkdirSync(projectDir, { recursive: true });
@@ -254,9 +260,9 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       );
       const sessionId = createRes.session.sessionId;
 
-      // Upload 6 small attachments
+      // Six attachments, including one larger than the legacy single-request budget.
       const uploadedIds: string[] = [];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 5; i++) {
         const res = await fetch(`${httpBase}/api/v1/attachments`, {
           method: "POST",
           headers: {
@@ -275,20 +281,19 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
         uploadedIds.push(parsed.attachment.attachmentId);
       }
 
-      // 1. Sending > 5 attachments in one message MUST be rejected
-      await expect(
-        mux.request(
-          "session.prompt",
-          {
-            sessionId,
-            prompt: "too many attachments",
-            attachmentIds: uploadedIds,
-          },
-          { clientActionId: "act-too-many" },
-        ),
-      ).rejects.toThrow();
-
-      // 2. Subscribe to session and send a turn with 1 image + 1 text attachment to ACP
+      const large = Buffer.alloc(11 * 1024 * 1024, 65);
+      const response = await uploadAttachmentParts({
+        url: httpBase + "/api/v1/attachments",
+        token: discovery.loopbackToken,
+        filename: "large.bin",
+        mimeType: "application/octet-stream",
+        sizeBytes: large.length,
+        sha256: createHash("sha256").update(large).digest("hex"),
+        read: async (start, length) => large.subarray(start, start + length),
+      });
+      uploadedIds.push(
+        attachmentUploadResponseSchema.parse(await response.json()).attachment.attachmentId,
+      );
       await mux.subscribe({ id: "sub-1", channel: sessionChannel(sessionId) });
 
       let completedTurnText = "";
@@ -313,12 +318,12 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
           {
             sessionId,
             prompt: "ECHO_ATTACHMENTS inspect these",
-            attachmentIds: [uploadedIds[0] as string, uploadedIds[1] as string],
+            attachmentIds: uploadedIds,
           },
           { clientActionId: "act-prompt-1" },
         ),
       );
-      expect(promptRes.turn.attachments).toHaveLength(2);
+      expect(promptRes.turn.attachments).toHaveLength(6);
       expect(promptRes.turn.attachments?.[0]?.kind).toBe("image");
       expect(promptRes.turn.attachments?.[1]?.kind).toBe("text");
 
@@ -328,7 +333,8 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       const blocks = JSON.parse(completedTurnText.slice("ATTACHMENTS:".length)) as Array<
         Record<string, unknown>
       >;
-      expect(blocks).toHaveLength(3);
+      expect(blocks).toHaveLength(7);
+      expect(blocks[6]).toMatchObject({ type: "text", text: expect.stringContaining("large.bin") });
       expect(blocks[0]).toEqual({ type: "text", text: "ECHO_ATTACHMENTS inspect these" });
       expect(blocks[1]).toMatchObject({ type: "image", mimeType: "image/png" });
       expect(Number(blocks[1]?.dataLength)).toBeGreaterThan(0);
@@ -366,7 +372,7 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       const userEvent = snap.recentEvents.find((e) => e.event === "session.user_message");
       expect(userEvent).toBeDefined();
       const eventAttachments = userEvent?.payload.attachments as Array<Record<string, unknown>>;
-      expect(eventAttachments).toHaveLength(2);
+      expect(eventAttachments).toHaveLength(6);
       expect(eventAttachments[0]).toMatchObject({
         attachmentId: uploadedIds[0],
         filename: "shot.png",

@@ -1,7 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { type FileHandle, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ATTACHMENT_HUB_MAX_TOTAL_BYTES,
   ATTACHMENT_MACHINE_TTL_MS,
   ATTACHMENT_MAX_FILE_BYTES,
   type AttachmentMetadata,
@@ -10,7 +12,7 @@ import {
   attachmentUploadResponseSchema,
   type JsonObject,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import { createKotoError, KotoTransportError, uploadAttachmentParts } from "@koto/transport";
 import {
   ATTACHMENT_ID_PATTERN,
   extractTextPreview,
@@ -19,7 +21,7 @@ import {
   parseFilenameFromContentDisposition,
   sanitizeFilename,
 } from "./attachment-manager.ts";
-import { type DiskSpaceCheckOptions, writeFileAtomic } from "./fs-atomic.ts";
+import { assertSufficientDiskSpace, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import type { MachineHubCredentials } from "./hub-credentials.ts";
 import type { MachineStore, StoredAttachmentRecord } from "./store.ts";
 
@@ -68,11 +70,12 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-async function readResponseBytesBounded(
+async function downloadCheckedFile(
   response: Response,
   maxBytes: number,
   attachmentId: string,
-): Promise<Buffer> {
+  handle: FileHandle,
+) {
   const contentLengthHeader = response.headers.get("content-length");
   if (contentLengthHeader !== null) {
     const declared = Number.parseInt(contentLengthHeader, 10);
@@ -98,28 +101,10 @@ async function readResponseBytesBounded(
     }
   }
 
-  if (response.body === null) {
-    const arr = await response.arrayBuffer();
-    if (arr.byteLength > maxBytes) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
-          false,
-          {
-            reason: "file_too_large",
-            attachmentId,
-            maxBytes,
-            actualBytes: arr.byteLength,
-          },
-        ),
-      );
-    }
-    return Buffer.from(arr);
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
+  const hash = createHash("sha256");
+  let prefix = Buffer.alloc(0);
+  const reader = response.body?.getReader();
+  if (!reader) return { length: 0, prefix, sha256: "" };
   let total = 0;
 
   try {
@@ -148,13 +133,16 @@ async function readResponseBytesBounded(
           ),
         );
       }
-      chunks.push(Buffer.from(value));
+      hash.update(value);
+      if (prefix.length < 8192)
+        prefix = Buffer.concat([prefix, value.subarray(0, 8192 - prefix.length)]);
+      await handle.writeFile(value);
     }
   } finally {
     reader.releaseLock();
   }
 
-  return Buffer.concat(chunks, total);
+  return { length: total, prefix, sha256: hash.digest("hex") };
 }
 
 /**
@@ -198,7 +186,7 @@ export class MachineHubAttachmentBridge {
     this.store = options.store;
     this.storageDir = options.storageDir;
     this.isHubConnected = options.isHubConnected;
-    this.maxFileBytes = options.maxFileBytes ?? ATTACHMENT_MAX_FILE_BYTES;
+    this.maxFileBytes = options.maxFileBytes ?? ATTACHMENT_HUB_MAX_TOTAL_BYTES;
     this.ttlMs = options.ttlMs ?? ATTACHMENT_MACHINE_TTL_MS;
     this.backupYieldMs = Math.max(
       0,
@@ -414,7 +402,10 @@ export class MachineHubAttachmentBridge {
 
     let bytes: Buffer;
     try {
-      bytes = readFileSync(record.storagePath as string);
+      bytes =
+        record.metadata.sizeBytes > ATTACHMENT_MAX_FILE_BYTES
+          ? Buffer.alloc(0)
+          : readFileSync(record.storagePath as string);
     } catch {
       return "permanent_skip";
     }
@@ -436,12 +427,37 @@ export class MachineHubAttachmentBridge {
     const signal = AbortSignal.any([this.stopController.signal, timeoutController.signal]);
 
     try {
-      const response = await this.fetchFn(url, {
-        method: "POST",
-        headers,
-        body: new Uint8Array(bytes),
-        signal,
-      });
+      const response =
+        record.metadata.sizeBytes > ATTACHMENT_MAX_FILE_BYTES
+          ? await uploadAttachmentParts({
+              url: String(url),
+              token: this.credentials.credential,
+              filename: record.metadata.filename,
+              mimeType: record.metadata.mimeType,
+              source: record.metadata.source,
+              sizeBytes: record.metadata.sizeBytes,
+              sha256: record.metadata.sha256,
+              attachmentId,
+              signal: this.stopController.signal,
+              fetchFn: this.fetchFn,
+              read: async (start, length) => {
+                const handle = await open(record.storagePath as string, "r");
+                try {
+                  const bytes = Buffer.alloc(length);
+                  const read = await handle.read(bytes, 0, length, start);
+                  if (read.bytesRead !== length) throw Error("attachment_changed");
+                  return bytes;
+                } finally {
+                  await handle.close();
+                }
+              },
+            })
+          : await this.fetchFn(url, {
+              method: "POST",
+              headers,
+              body: new Uint8Array(bytes),
+              signal,
+            });
 
       if (response.status >= 200 && response.status < 300) {
         const rawJson = (await response.json()) as unknown;
@@ -594,77 +610,84 @@ export class MachineHubAttachmentBridge {
         );
       }
 
-      const bytes = await readResponseBytesBounded(response, this.maxFileBytes, attachmentId);
-      if (bytes.length === 0) {
-        throw new KotoTransportError(
-          createKotoError("invalid_request", `Hub attachment "${attachmentId}" is empty`, false, {
-            reason: "empty_attachment",
-            attachmentId,
-          }),
-        );
-      }
-
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const declaredSha = response.headers.get("x-koto-attachment-sha256")?.trim().toLowerCase();
-      if (declaredSha !== undefined && declaredSha.length > 0 && declaredSha !== sha256) {
-        throw new KotoTransportError(
-          createKotoError(
-            "internal_error",
-            `Integrity check failed for Hub attachment "${attachmentId}" (SHA-256 mismatch)`,
-            true,
-            {
-              reason: "attachment_integrity_mismatch",
-              attachmentId,
-            },
-          ),
-        );
-      }
-
-      const mimeType = normalizeMimeType(response.headers.get("content-type") ?? undefined);
-      const rawFilenameHeader = response.headers.get("x-koto-filename");
-      let rawFilename: string | undefined;
-      if (rawFilenameHeader !== null && rawFilenameHeader.length > 0) {
-        try {
-          rawFilename = decodeURIComponent(rawFilenameHeader);
-        } catch {
-          rawFilename = rawFilenameHeader;
-        }
-      } else {
-        rawFilename = parseFilenameFromContentDisposition(
-          response.headers.get("content-disposition") ?? undefined,
-        );
-      }
-      const filename = sanitizeFilename(rawFilename, mimeType);
-      const kind = inferAttachmentKind(mimeType, filename);
-      const textPreview = kind === "text" ? extractTextPreview(bytes) : undefined;
-      const sourceHeader = response.headers.get("x-koto-attachment-source");
-      const parsedSource = sourceHeader
-        ? attachmentSourceSchema.safeParse(sourceHeader)
-        : undefined;
-      const source = parsedSource?.success ? parsedSource.data : undefined;
-
       const storagePath = join(this.storageDir, `${attachmentId}.blob`);
-      writeFileAtomic(storagePath, bytes, {
-        mode: 0o600,
-        ...(this.diskSpaceCheck !== undefined ? { diskSpaceCheck: this.diskSpaceCheck } : {}),
-      });
+      const tempPath = storagePath + "." + randomUUID() + ".tmp";
+      assertSufficientDiskSpace(this.storageDir, this.diskSpaceCheck);
+      const handle = await open(tempPath, "wx", 0o600);
+      try {
+        const bytes = await downloadCheckedFile(response, this.maxFileBytes, attachmentId, handle);
+        await handle.sync();
+        await handle.close();
+        if (bytes.length === 0) {
+          throw new KotoTransportError(
+            createKotoError("invalid_request", `Hub attachment "${attachmentId}" is empty`, false, {
+              reason: "empty_attachment",
+              attachmentId,
+            }),
+          );
+        }
 
-      const record = this.store.upsertDownloadedHubAttachment({
-        attachmentId,
-        filename,
-        mimeType,
-        kind,
-        ...(source !== undefined ? { source } : {}),
-        sizeBytes: bytes.length,
-        sha256,
-        storagePath,
-        ...(textPreview !== undefined ? { textPreview } : {}),
-        createdAtMs: nowMs,
-        expiresAtMs: nowMs + this.ttlMs,
-      });
+        const sha256 = bytes.sha256;
+        const declaredSha = response.headers.get("x-koto-attachment-sha256")?.trim().toLowerCase();
+        if (declaredSha !== undefined && declaredSha.length > 0 && declaredSha !== sha256) {
+          throw new KotoTransportError(
+            createKotoError(
+              "internal_error",
+              `Integrity check failed for Hub attachment "${attachmentId}" (SHA-256 mismatch)`,
+              true,
+              {
+                reason: "attachment_integrity_mismatch",
+                attachmentId,
+              },
+            ),
+          );
+        }
 
-      this.fetchedFromHubCount += 1;
-      return record;
+        const mimeType = normalizeMimeType(response.headers.get("content-type") ?? undefined);
+        const rawFilenameHeader = response.headers.get("x-koto-filename");
+        let rawFilename: string | undefined;
+        if (rawFilenameHeader !== null && rawFilenameHeader.length > 0) {
+          try {
+            rawFilename = decodeURIComponent(rawFilenameHeader);
+          } catch {
+            rawFilename = rawFilenameHeader;
+          }
+        } else {
+          rawFilename = parseFilenameFromContentDisposition(
+            response.headers.get("content-disposition") ?? undefined,
+          );
+        }
+        const filename = sanitizeFilename(rawFilename, mimeType);
+        const kind = inferAttachmentKind(mimeType, filename);
+        const textPreview = kind === "text" ? extractTextPreview(bytes.prefix) : undefined;
+        const sourceHeader = response.headers.get("x-koto-attachment-source");
+        const parsedSource = sourceHeader
+          ? attachmentSourceSchema.safeParse(sourceHeader)
+          : undefined;
+        const source = parsedSource?.success ? parsedSource.data : undefined;
+
+        await rename(tempPath, storagePath);
+
+        const record = this.store.upsertDownloadedHubAttachment({
+          attachmentId,
+          filename,
+          mimeType,
+          kind,
+          ...(source !== undefined ? { source } : {}),
+          sizeBytes: bytes.length,
+          sha256,
+          storagePath,
+          ...(textPreview !== undefined ? { textPreview } : {}),
+          createdAtMs: nowMs,
+          expiresAtMs: nowMs + this.ttlMs,
+        });
+
+        this.fetchedFromHubCount += 1;
+        return record;
+      } finally {
+        await handle.close();
+        await rm(tempPath, { force: true });
+      }
     } finally {
       clearTimeout(timer);
     }

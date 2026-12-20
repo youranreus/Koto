@@ -6,7 +6,6 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
-  readFileSync,
   renameSync,
   unlinkSync,
   writeSync,
@@ -26,8 +25,17 @@ import {
   attachmentUploadResponseSchema,
   type HubDeviceSummary,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import {
+  AttachmentParts,
+  createKotoError,
+  KotoTransportError,
+  type PreparedBlob,
+  sendThumbnail,
+  streamAttachment,
+  withImageInfo,
+} from "@koto/transport";
 import type { HubStore, StoredHubAttachmentRecord } from "./store.ts";
+import { syncEnabled } from "./sync-rollout.ts";
 
 export const DEFAULT_HUB_ATTACHMENT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -436,6 +444,7 @@ export class HubAttachmentManager {
   readonly storageDir: string;
 
   private readonly store: HubStore;
+  private readonly parts: AttachmentParts;
   private readonly maxFileBytes: number;
   private readonly maxRequestBodyBytes: number;
   private readonly ttlMs: number;
@@ -455,6 +464,11 @@ export class HubAttachmentManager {
     this.cleanupIntervalMs =
       options.cleanupIntervalMs ?? DEFAULT_HUB_ATTACHMENT_CLEANUP_INTERVAL_MS;
     this.now = options.now ?? (() => Date.now());
+    this.parts = new AttachmentParts(
+      this.storageDir,
+      Math.min(options.maxFileBytes ?? Number.MAX_SAFE_INTEGER, this.maxTotalBytes),
+      this.now,
+    );
 
     mkdirSync(this.storageDir, { recursive: true, mode: 0o700 });
     chmodSync(this.storageDir, 0o700);
@@ -493,6 +507,7 @@ export class HubAttachmentManager {
     nowMs: number = this.now(),
     options?: { readonly protectAttachmentIds?: readonly string[] },
   ): HubRetentionSweepResult {
+    this.parts.sweep();
     const protectedIds = new Set(options?.protectAttachmentIds ?? []);
     const expiredAtIso = new Date(nowMs).toISOString();
 
@@ -540,7 +555,7 @@ export class HubAttachmentManager {
   }
 
   storeBlob(input: {
-    readonly data: Buffer;
+    readonly data: Buffer | PreparedBlob;
     readonly attachmentId?: string;
     readonly filename?: string;
     readonly mimeType?: string;
@@ -555,7 +570,7 @@ export class HubAttachmentManager {
         }),
       );
     }
-    if (input.data.length > this.maxFileBytes) {
+    if (Buffer.isBuffer(input.data) && input.data.length > this.maxFileBytes) {
       throw new KotoTransportError(
         createKotoError(
           "invalid_request",
@@ -582,8 +597,13 @@ export class HubAttachmentManager {
     const mimeType = normalizeMimeType(input.mimeType);
     const filename = sanitizeFilename(input.filename, mimeType);
     const kind = inferAttachmentKind(mimeType, filename);
-    const sha256 = createHash("sha256").update(input.data).digest("hex");
-    const textPreview = kind === "text" ? extractTextPreview(input.data) : undefined;
+    const sha256 = Buffer.isBuffer(input.data)
+      ? createHash("sha256").update(input.data).digest("hex")
+      : input.data.sha256;
+    const textPreview =
+      kind === "text"
+        ? extractTextPreview(Buffer.isBuffer(input.data) ? input.data : input.data.prefix)
+        : undefined;
     const attachmentId = input.attachmentId ?? randomUUID();
     const storagePath = join(this.storageDir, `${attachmentId}.blob`);
 
@@ -611,12 +631,13 @@ export class HubAttachmentManager {
         existsSync(existing.storagePath)
       ) {
         const touched = this.store.touchAttachmentAccess(attachmentId, nowMs) ?? existing;
-        return { metadata: touched.metadata, created: false };
+        return { metadata: withImageInfo(touched.metadata, touched.storagePath), created: false };
       }
       forceRestore = true;
     }
 
-    writeBlobAtomic(storagePath, input.data, this.storageDir);
+    if (Buffer.isBuffer(input.data)) writeBlobAtomic(storagePath, input.data, this.storageDir);
+    else renameSync(input.data.path, storagePath);
 
     const outcome = this.store.createOrRestoreAttachment({
       attachmentId,
@@ -639,7 +660,7 @@ export class HubAttachmentManager {
     this.enforceRetention(nowMs, { protectAttachmentIds: [attachmentId] });
 
     return {
-      metadata: outcome.record.metadata,
+      metadata: withImageInfo(outcome.record.metadata, outcome.record.storagePath),
       created: outcome.created,
     };
   }
@@ -662,6 +683,27 @@ export class HubAttachmentManager {
     const method = (req.method ?? "GET").toUpperCase();
     const pathname = url.pathname;
 
+    if (
+      pathname === "/api/v1/attachments/uploads" ||
+      pathname.startsWith("/api/v1/attachments/uploads/")
+    ) {
+      return this.parts.handle(
+        req,
+        res,
+        device.deviceId,
+        device.role === "machine",
+        (meta, data) =>
+          this.storeBlob({
+            data,
+            attachmentId: meta.attachmentId,
+            filename: meta.filename,
+            mimeType: meta.mimeType,
+            source: meta.source,
+            uploadedByDeviceId: device.deviceId,
+          }).metadata,
+        syncEnabled("UPLOAD", device.deviceId),
+      );
+    }
     if (pathname === "/api/v1/attachments" && method === "POST") {
       await this.handleUploadRequest(req, res, device);
       return;
@@ -679,12 +721,22 @@ export class HubAttachmentManager {
         return;
       }
 
-      if ((method === "GET" || method === "HEAD") && !rest.includes("/")) {
-        const attachmentId = this.decodeAttachmentId(rest, res);
+      const thumbnail = method === "GET" && rest.endsWith("/thumbnail");
+      if (thumbnail || ((method === "GET" || method === "HEAD") && !rest.includes("/"))) {
+        const attachmentId = this.decodeAttachmentId(
+          thumbnail ? rest.slice(0, -"/thumbnail".length) : rest,
+          res,
+        );
         if (attachmentId === null) {
           return;
         }
-        this.handleDownloadRequest(attachmentId, method === "HEAD", res);
+        await this.handleDownloadRequest(
+          attachmentId,
+          method === "HEAD",
+          res,
+          req.headers.range,
+          thumbnail,
+        );
         return;
       }
     }
@@ -849,14 +901,22 @@ export class HubAttachmentManager {
     const effective = this.isRecordExpiredOrMissing(record, nowMs)
       ? this.expireRecord(record, nowMs)
       : record;
-    sendJson(res, 200, attachmentUploadResponseSchema.parse({ attachment: effective.metadata }));
+    sendJson(
+      res,
+      200,
+      attachmentUploadResponseSchema.parse({
+        attachment: withImageInfo(effective.metadata, effective.storagePath),
+      }),
+    );
   }
 
-  private handleDownloadRequest(
+  private async handleDownloadRequest(
     attachmentId: string,
     headOnly: boolean,
     res: ServerResponse,
-  ): void {
+    range: string | undefined,
+    thumbnail: boolean,
+  ): Promise<void> {
     const record = this.store.getAttachment(attachmentId);
     if (record === undefined) {
       if (headOnly) {
@@ -918,22 +978,19 @@ export class HubAttachmentManager {
       return;
     }
 
-    let bytes: Buffer;
+    if (thumbnail) return sendThumbnail(res, touched.metadata, touched.storagePath);
     try {
-      bytes = readFileSync(touched.storagePath);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      if (code === "ENOENT") {
-        const expired = this.expireRecord(touched, nowMs);
-        this.sendExpiredResponse(attachmentId, headOnly, expired, res);
-        return;
-      }
-      throw err;
+      streamAttachment(
+        touched.storagePath,
+        touched.metadata.sizeBytes,
+        range,
+        res,
+        responseHeaders,
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      this.sendExpiredResponse(attachmentId, headOnly, this.expireRecord(touched, nowMs), res);
     }
-
-    responseHeaders["Content-Length"] = String(bytes.length);
-    res.writeHead(200, responseHeaders);
-    res.end(bytes);
   }
 
   private sendExpiredResponse(

@@ -19,6 +19,7 @@ import {
   approvalQuickDeclineResponseSchema,
   approvalSnapshotResponseSchema,
   attachmentErrorResponseSchema,
+  codingSessionSchema,
   dispatchProposalGetParamsSchema,
   dispatchProposalListParamsSchema,
   dispatchProposalRespondParamsSchema,
@@ -138,10 +139,12 @@ import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
 import { acceptSyncPart, clearSyncParts, stageSyncContent } from "./sync-parts.ts";
+import { syncEnabled } from "./sync-rollout.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
 export const HUB_DAEMON_CAPABILITIES = [
   "sessionResumeV2",
+  "readProgressV1",
   "stream-mux",
   "hub-events",
   "hub-enroll",
@@ -597,6 +600,16 @@ export class HubDaemon {
         "koto-hub-daemon",
       );
       this.store = new HubStore({
+        onDeviceRevoked: (id) => {
+          // A device can have several live sockets (including a network handover).
+          // Stop every relay now, before queued events reach a revoked viewer.
+          for (const [connection, { device, mux }] of this.activeConnections) {
+            if (device.deviceId !== id) continue;
+            this.sessionRelay.unsubscribe(mux);
+            this.eventSubscribers.delete(connection);
+            mux.close({ code: 4001, reason: "device_revoked" });
+          }
+        },
         dbPath: this.config.dbPath,
         appVersion: this.config.version,
         ...(this.options.retentionMaxCount !== undefined
@@ -804,6 +817,14 @@ export class HubDaemon {
           ...(this.options.allowedOrigins !== undefined
             ? { allowedOrigins: this.options.allowedOrigins }
             : {}),
+        },
+        capabilitiesForRequest: (req) => {
+          const device = this.authenticatedRequests.get(req);
+          if (!device) return [];
+          if (device.role === "client" && !syncEnabled("RESUME", device.deviceId)) {
+            return HUB_DAEMON_CAPABILITIES.filter((cap) => cap !== "sessionResumeV2");
+          }
+          return HUB_DAEMON_CAPABILITIES;
         },
         handshake: {
           role: "hub",
@@ -2259,7 +2280,8 @@ export class HubDaemon {
   private handleWsConnection(connection: TransportConnection): void {
     const req = connection.request;
     const device = req !== undefined ? this.authenticatedRequests.get(req) : undefined;
-    if (device === undefined) {
+    // Enrollment can be revoked between HTTP upgrade and handshake completion.
+    if (device === undefined || !this.store?.isActiveDevice(device.deviceId)) {
       connection.close({
         code: 4001,
         reason: "unauthorized",
@@ -2390,7 +2412,10 @@ export class HubDaemon {
             const transition = this.store.setMachineStatus(device.deviceId, "offline", this.now());
             if (transition !== null) {
               for (const ev of transition.events) {
-                void this.broadcastEvent(ev, device.deviceId);
+                void this.broadcastEvent(
+                  ev,
+                  ev.event === "read.updated" ? undefined : device.deviceId,
+                );
               }
             }
           } catch {
@@ -2651,12 +2676,20 @@ export class HubDaemon {
         }
 
         const outcome = this.store.applyMachineSyncHello(params, this.now());
+        if (connection.handshake?.negotiatedCapabilities.includes("sessionResumeV2")) {
+          const source = this.proxyRouter.getConnectedMachine(device.deviceId);
+          if (source?.connection === connection)
+            for (const session of params.sessions) {
+              if (session.machineId === device.deviceId)
+                this.sessionRelay.track(session, params.epochId, source.mux);
+            }
+        }
         this.proxyRouter.updateMachineRuntimeFlags(device.deviceId, {
           status: params.machine.status,
           allowRemoteTerminal: params.machine.allowRemoteTerminal,
         });
         for (const ev of outcome.broadcastEvents) {
-          void this.broadcastEvent(ev, device.deviceId);
+          void this.broadcastEvent(ev, ev.event === "read.updated" ? undefined : device.deviceId);
         }
         for (const deletedReq of outcome.deletedPendingRuntimeRequests) {
           this.withdrawRuntimeRequestApproval({
@@ -2764,7 +2797,7 @@ export class HubDaemon {
           });
         }
         for (const ev of outcome.broadcastEvents) {
-          void this.broadcastEvent(ev, device.deviceId);
+          void this.broadcastEvent(ev, ev.event === "read.updated" ? undefined : device.deviceId);
         }
         if (this.apnsService !== null) {
           if (params.priority === "live") {
@@ -2831,6 +2864,35 @@ export class HubDaemon {
         return this.store.searchContext(params) as unknown as JsonObject;
       }
 
+      case "read.list": {
+        assertDeviceRole(device, "client", req.method);
+        return { items: this.store.readProgress() };
+      }
+      case "read.advance": {
+        assertDeviceRole(device, "client", req.method);
+        const { machineId, sessionId, epochId, seq } = req.params ?? {};
+        if (
+          typeof machineId !== "string" ||
+          typeof sessionId !== "string" ||
+          typeof epochId !== "string" ||
+          typeof seq !== "number" ||
+          !Number.isSafeInteger(seq) ||
+          seq < 0
+        ) {
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "会话阅读进度无效", false),
+          );
+        }
+        const { row, event } = this.store.advanceRead(
+          machineId,
+          sessionId,
+          epochId,
+          seq,
+          this.now(),
+        );
+        if (event) void this.broadcastEvent(event);
+        return row;
+      }
       case "hub.session.content": {
         assertDeviceRole(device, "client", req.method);
         const { machineId, sessionId, epochId, sessionSeq, index } = req.params ?? {};
@@ -2925,6 +2987,18 @@ export class HubDaemon {
             params.method,
             params.params,
           );
+        }
+        if (
+          params.method === "session.snapshot" &&
+          typeof params.params?.sessionId === "string" &&
+          syncEnabled("REPLICA", device.deviceId)
+        ) {
+          const source = this.proxyRouter.getConnectedMachine(params.machineId);
+          const session = this.store.getSession(params.params.sessionId);
+          if (source && session?.machineId === params.machineId && source.status === "online") {
+            const cached = this.sessionRelay.snapshot(session, source.mux);
+            if (cached) return cached;
+          }
         }
         const proxied = await this.proxyRouter.forwardRpc({
           store: this.store,
@@ -3679,7 +3753,14 @@ export class HubDaemon {
     const latestSeq = this.store.getLatestSeq();
     const oldestRetainedSeq = this.store.getOldestRetainedSeq(nowMs);
 
-    let evaluation = validateSubCursor(sub, {
+    // A rolled-back client must get the same filtered snapshot as a cold start,
+    // even if it still has a valid cursor from a previous connection.
+    const device = this.activeConnections.get(connection)?.device;
+    const cursor: SubFrame =
+      device?.role === "client" && !syncEnabled("RESUME", device.deviceId)
+        ? { type: "sub", id: sub.id, channel: sub.channel }
+        : sub;
+    let evaluation = validateSubCursor(cursor, {
       currentEpochId,
       latestSeq,
       ...(oldestRetainedSeq !== undefined ? { oldestRetainedSeq } : {}),
@@ -3940,6 +4021,20 @@ export class HubDaemon {
   }
 
   private async broadcastEvent(frame: EventFrame, machineId?: string): Promise<void> {
+    if (machineId && (frame.event === "session.updated" || frame.event === "session.created")) {
+      const source = this.proxyRouter.getConnectedMachine(machineId);
+      const session = codingSessionSchema.safeParse(frame.payload.session).data;
+      const machine = this.store?.getMachine(machineId);
+      if (
+        source?.connection.handshake?.negotiatedCapabilities.includes("sessionResumeV2") &&
+        machine &&
+        session?.machineId === machineId
+      ) {
+        this.sessionRelay.track(session, machine.epochId, source.mux);
+      }
+    } else if (frame.event === "session.deleted" && typeof frame.payload.sessionId === "string") {
+      this.sessionRelay.drop(frame.payload.sessionId);
+    }
     const sends: Array<Promise<void>> = [];
     for (const [conn, subscriber] of [...this.eventSubscribers]) {
       if (subscriber.mux.state !== "open") {

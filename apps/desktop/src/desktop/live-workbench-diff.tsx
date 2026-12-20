@@ -345,6 +345,8 @@ function LiveDiffFileBody({
 }
 
 export interface LiveWorkbenchDiffProps {
+  workspaceTick?: number;
+  online?: boolean;
   target: FileTarget;
   bridge: DiffBridge;
   workbenchWidth: number;
@@ -357,6 +359,8 @@ export interface LiveWorkbenchDiffProps {
 }
 
 export function LiveWorkbenchDiff({
+  workspaceTick = 0,
+  online = true,
   target,
   bridge,
   workbenchWidth,
@@ -440,11 +444,35 @@ export function LiveWorkbenchDiff({
     setSnapshot(result);
   }
 
+  const checkChanges = useEffectEvent(async () => {
+    if (!online || !snapshot || confirmation || !handleRef.current) return;
+    const token = generationRef.current;
+    const result = await bridge({ ...target, kind: "check", reviewId: snapshot.reviewId }).catch(
+      () => undefined,
+    );
+    if (result?.kind !== "summary") return;
+    if (token !== generationRef.current) {
+      void bridge({ ...target, kind: "close", reviewId: result.reviewId }).catch(() => {});
+      return;
+    }
+    setConfirmation(null);
+    handleRef.current = result.reviewId;
+    rememberBranch(result.summary);
+    setSnapshot(result);
+  });
+  useEffect(() => {
+    if (workspaceTick) void checkChanges();
+  }, [workspaceTick]);
+
   const startInitial = useEffectEvent(() => {
     void refresh(saved[0]?.baseRef ?? "");
   });
 
   useEffect(() => {
+    if (!online) {
+      setConfirmation(null);
+      return;
+    }
     startInitial();
     return () => {
       generationRef.current++;
@@ -458,7 +486,7 @@ export function LiveWorkbenchDiff({
         }).catch(() => {});
       }
     };
-  }, [bridge, target.sessionId, target.targetKey, target.scope]);
+  }, [bridge, target.sessionId, target.targetKey, target.scope, online]);
 
   if (!snapshot) {
     return (
@@ -482,7 +510,10 @@ export function LiveWorkbenchDiff({
   const baseRef = summary.baseRef ?? "";
   const isReadOnly = Boolean(baseRef);
   const writable =
-    summary.isGitRepository && !isReadOnly && isGitReviewVersion(summary.workspaceVersion);
+    online &&
+    summary.isGitRepository &&
+    !isReadOnly &&
+    isGitReviewVersion(summary.workspaceVersion);
   const commitAllowed =
     writable &&
     Boolean(branch) &&

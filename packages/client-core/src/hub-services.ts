@@ -7,6 +7,7 @@ import { postAttachment } from "./pastes.ts";
 
 // Shared only by trusted Main services. Never pass the mux or credentials into IPC.
 export interface HubServices {
+  readonly readProgress?: boolean;
   readonly hubId: string;
   readonly deviceId: string;
   readonly epochId: string;
@@ -26,11 +27,13 @@ export function hubServices(
   auth: HubCredentials,
   epochId: string,
   current: () => boolean,
+  readProgress = false,
 ): HubServices {
   const check = () => {
     if (!current() || mux.state !== "open") throw Error("hub_disconnected");
   };
   return {
+    readProgress,
     hubId: auth.hubId,
     deviceId: auth.deviceId,
     epochId,

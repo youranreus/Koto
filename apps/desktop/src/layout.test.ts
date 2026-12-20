@@ -46,7 +46,13 @@ test("restores pinned tabs and split sizes only for the verified session, machin
   const request = { kind: "layout", targetKey: "device", scope: initial.scope, layout };
   expect(parseIntent(request)).toEqual(request);
   store.save(target, "hub", initial.scope, layout);
+  const offline = { ...target, connected: false };
+  expect(store.open(offline, "hub")).toEqual({ scope: initial.scope, layout });
+  expect(store.open({ ...offline, machineId: "other" }, "hub")).toBeUndefined();
+  expect(store.open(offline, "elsewhere")).toBeUndefined();
+  expect(() => store.save(offline, "hub", initial.scope, layout)).toThrow();
   const restored = new LayoutStore(root);
+  expect(restored.open(offline, "hub")).toBeUndefined();
   expect(restored.open(target, "hub")?.layout).toEqual(layout);
   for (const view of [
     { ...target, machineId: "two" },

@@ -647,14 +647,8 @@ public enum KotoAttachmentComposerPolicy: Sendable {
     }
 
     public static func validateAddition(currentCount: Int, byteSize: Int) -> String? {
-        if currentCount >= KotoAttachmentLimits.maxPerMessage {
-            return "单条消息最多附加 \(KotoAttachmentLimits.maxPerMessage) 个附件"
-        }
         if byteSize <= 0 {
             return "附件内容为空，无法添加"
-        }
-        if byteSize > KotoAttachmentLimits.maxFileBytes {
-            return "单个附件不能超过 10 MiB（当前 \(formatByteSize(byteSize))）"
         }
         return nil
     }

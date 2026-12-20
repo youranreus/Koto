@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ATTACHMENT_MAX_PER_MESSAGE, attachmentMetadataSchema } from "./attachment.ts";
+import { attachmentMetadataSchema } from "./attachment.ts";
 import {
   interactionModeSchema,
   machineSubscribeModeSchema,
@@ -554,7 +554,7 @@ export const sessionCreateParamsSchema = z.object({
   worktreeId: nonEmptyString.optional(),
   createWorktree: sessionCreateWorktreeSpecSchema.optional(),
   prompt: z.string().optional(),
-  attachmentIds: z.array(nonEmptyString).max(ATTACHMENT_MAX_PER_MESSAGE).optional(),
+  attachmentIds: z.array(nonEmptyString).optional(),
 });
 export type SessionCreateParams = z.infer<typeof sessionCreateParamsSchema>;
 
@@ -611,7 +611,7 @@ export type SessionGetResult = z.infer<typeof sessionGetResultSchema>;
 export const sessionPromptParamsSchema = z.object({
   sessionId: nonEmptyString,
   prompt: z.string(),
-  attachmentIds: z.array(nonEmptyString).max(ATTACHMENT_MAX_PER_MESSAGE).optional(),
+  attachmentIds: z.array(nonEmptyString).optional(),
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),

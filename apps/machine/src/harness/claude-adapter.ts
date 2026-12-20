@@ -58,6 +58,7 @@ import {
 import {
   asRecord,
   buildStandardApprovalOptions,
+  EMBEDDED_ATTACHMENT_BUDGET,
   formatAttachmentFallbackNote,
   formatThinkingLevelLabel,
   isAuthErrorMessage,
@@ -1374,8 +1375,14 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
     const imageBlocks: Array<Record<string, unknown>> = [];
     const fallbackNotes: string[] = [];
+    let embedBytes = EMBEDDED_ATTACHMENT_BUDGET;
     for (const attachment of input.attachments ?? []) {
-      if (attachment.kind === "image" && session.capabilities.imageInput) {
+      if (
+        attachment.kind === "image" &&
+        session.capabilities.imageInput &&
+        attachment.sizeBytes <= embedBytes
+      ) {
+        embedBytes -= attachment.sizeBytes;
         try {
           const data = readFileSync(attachment.filePath).toString("base64");
           imageBlocks.push({

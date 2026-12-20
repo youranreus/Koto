@@ -883,6 +883,8 @@ test("routes files through the session, keeps independent tab history and restor
                 truncated: match,
               };
             }
+            if (request.kind === "watch" || request.kind === "attachmentImage")
+              return { kind: "invalidate" };
             const text = `${"line\n".repeat(401)}Begin${"你".repeat(28000)}Change\n${"end\n".repeat(500)}`;
             return {
               kind: "read",

@@ -64,6 +64,7 @@ export const HUB_EVENT_TYPES = [
   "project.removed",
   "session.created",
   "session.updated",
+  "read.updated",
   "session.deleted",
   "sync.resync_required",
   "mind.session.created",

@@ -17,6 +17,7 @@ import {
   type StreamMux,
   sessionChannel,
 } from "@koto/transport";
+import { imageReader } from "./attachment-image.ts";
 import type { AttachmentInput } from "./attachments.ts";
 import { postAttachment, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
@@ -76,8 +77,25 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       get connected() {
         return connected();
       },
+      onSessionUpdate(listener) {
+        const off = mux.onChannelEvent("events", (frame) => {
+          if (frame.epochId === epochId && frame.event === "session.updated")
+            listener(frame, frame.seq);
+        });
+        void mux
+          .subscribe({
+            id: crypto.randomUUID(),
+            channel: "events",
+            epochId,
+            afterSeq: machine.machineSeq,
+          })
+          .catch(() => connection.close());
+        return off;
+      },
+      preupload: true,
       terminalScope: "local",
       openPty: (id) => mux.claimPty(id),
+      attachmentImage: imageReader(`http://${LOOPBACK_HOST}:${port}`, loopbackToken),
       uploadAttachment,
       uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
       requestDrain: (params) => mux.request("machine.drain", jsonObjectSchema.parse(params)),

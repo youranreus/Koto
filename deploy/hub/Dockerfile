@@ -93,7 +93,7 @@ EOF
 FROM node:26-bookworm-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
+    ca-certificates libvips-tools \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --gid 10001 --system koto \
   && useradd --uid 10001 --gid 10001 --system --home-dir /opt/koto --shell /usr/sbin/nologin koto

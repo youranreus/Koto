@@ -2,10 +2,20 @@ import KotoCore
 import KotoDesign
 import KotoProtocol
 import SwiftUI
+import ImageIO
 
 struct KotoIOSCodingSessionDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var model: KotoIOSModel
+
+    private var readTarget: VisibleReadTarget? {
+        guard scenePhase == .active, !model.isCodingDiffViewActive, model.selectedTab == .sessions,
+              !model.isSessionSettingsSheetPresented, !model.isApprovalSheetPresented,
+              !model.isHandoffSheetPresented, fileReference == nil,
+              let id = model.activeCodingSessionId else { return nil }
+        return model.store.visibleReadTarget(id)
+    }
 
     @State private var scrollControls = ConversationScrollControls()
     @State private var scrollToBottomToken = 0
@@ -56,6 +66,12 @@ struct KotoIOSCodingSessionDetailView: View {
             }
 
         }
+        .task(id: readTarget == scrollControls.displayedReply ? readTarget : nil) {
+            guard let target = readTarget, target == scrollControls.displayedReply else { return }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            guard target == readTarget, target == scrollControls.displayedReply else { return }
+            await model.store.markReplyRead(target)
+        }
         .task(id: skillSource) {
             guard let source = skillSource, source.online else { return }
             _ = await model.store.fetchHarnessSkills(
@@ -96,6 +112,16 @@ struct KotoIOSCodingSessionDetailView: View {
         .sheet(isPresented: $model.isHandoffSheetPresented) {
             KotoIOSHandoffSheet(model: model)
         }
+        .task(id: scenePhase == .active && model.isCodingDiffViewActive ? model.activeCodingSessionId : nil) {
+            guard scenePhase == .active, model.isCodingDiffViewActive, let id = model.activeCodingSessionId else { return }
+            while !Task.isCancelled {
+                await model.store.waitForWorkspaceChange(sessionID: id)
+                guard !Task.isCancelled, id == model.activeCodingSessionId else { return }
+                if model.store.isSessionWritable(id), !model.isLoadingCodingDiffSummary {
+                    _ = try? await model.store.refreshSessionDiffSummary(sessionId: id)
+                }
+            }
+        }
         .onChange(of: model.activeCodingSessionDetail?.latestDiff?.diffHash) { _, _ in
             Task {
                 await model.refreshActiveCodingDiffSummary()
@@ -118,7 +144,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     Spacer()
                     KotoADEIconCopyButton(payload: location.path)
                 }
-                if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil,
+                if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil || pane?.failure == .offline,
                    pane?.pendingLocation == nil, tab.targetLines == location.lines, !tab.snapshot.content.isEmpty {
                     ScrollView([.horizontal, .vertical]) {
                         LazyVStack(alignment: .leading, spacing: 5) {
@@ -153,6 +179,14 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .task(id: reference.id) {
             await model.store.openSessionFile(location, sessionID: reference.sessionID)
+        }
+        .task(id: scenePhase == .active ? reference.id : nil) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await model.store.waitForWorkspaceChange(sessionID: reference.sessionID)
+                guard !Task.isCancelled else { return }
+                await model.store.refreshOpenFile(sessionID: reference.sessionID)
+            }
         }
     }
 
@@ -258,6 +292,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                 }),
                 rowContext: skillNames,
+                readTarget: readTarget,
                 markdownTexts: { segment in
                     if case .assistantTurn(let turn) = segment, !turn.isRunning { return turn.markdownSegments }
                     return []
@@ -351,19 +386,25 @@ struct KotoIOSCodingSessionDetailView: View {
                     if !attachments.isEmpty {
                         KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                             ForEach(attachments, id: \.attachmentId) { att in
-                                HStack(spacing: 4) {
-                                    KotoFileIcon(path: att.filename, size: 15)
-                                    Text(att.filename)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .lineLimit(1)
+                                if att.kind == .image, att.thumbnailId != nil, let session = model.activeCodingSessionId {
+                                    CodingImagePreview(attachment: att, store: model.store,
+                                                       target: model.store.attachmentTarget(forSessionId: session))
+                                        .id(att.sha256)
+                                } else {
+                                    HStack(spacing: 4) {
+                                        KotoFileIcon(path: att.filename, size: 15)
+                                        Text(att.filename)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
+                                            .fill(KotoDesignTokens.Colors.surfaceElevated)
+                                    )
                                 }
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(
-                                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                        .fill(KotoDesignTokens.Colors.surfaceElevated)
-                                )
                             }
                         }
                     }
@@ -952,14 +993,18 @@ private struct KotoIOSCodingFloatingComposer: View {
                                 )
                             }
 
-                            if model.codingPendingUploadCount > 0 {
+                            ForEach(model.activeCodingUploads) { upload in
                                 HStack(spacing: 4) {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                    Text("上传中…")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                    if upload.mimeType.hasPrefix("image/") {
+                                        LocalImagePreview(data: upload.data)
+                                    }
+                                    if !upload.failed { ProgressView().controlSize(.mini) }
+                                    Text(upload.filename).lineLimit(1)
+                                    if upload.failed { Button("重试") { model.retryCodingUpload(upload.id) } }
+                                    Button { model.cancelCodingUpload(upload.id) } label: { KotoIcon(.x, size: 10) }
+                                        .accessibilityLabel("移除附件")
                                 }
+                                .font(.system(size: 11))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                             }
@@ -1024,5 +1069,85 @@ private struct KotoIOSCodingFloatingComposer: View {
             .disabled(!isEnabled)
             .accessibilityLabel(state.accessibilityLabel)
         }
+    }
+}
+
+private func scaledImage(_ data: Data, maxPixel: Int) async -> CGImage? {
+    await Task.detached(priority: .utility) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as CGImage? }
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                       kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    }.value
+}
+
+private struct LocalImagePreview: View {
+    let data: Data
+    @State private var preview: CGImage?
+    var body: some View {
+        Color.clear.frame(width: 30, height: 30).overlay {
+            if let preview { Image(decorative: preview, scale: 1).resizable().scaledToFit() }
+        }.task { preview = await scaledImage(data, maxPixel: 90) }
+    }
+}
+
+private struct CodingImagePreview: View {
+    let attachment: KotoAttachmentMetadata
+    let store: KotoStore
+    let target: KotoAttachmentTarget
+    @State private var preview: CGImage?
+    @State private var original: CGImage?
+    @State private var showing = false
+    @State private var unavailable = false
+    private var frameSize: CGSize {
+        let rotated = (attachment.imageOrientation ?? 1) >= 5
+        let width = CGFloat(max(1, (rotated ? attachment.pixelHeight : attachment.pixelWidth) ?? 120))
+        let height = CGFloat(max(1, (rotated ? attachment.pixelWidth : attachment.pixelHeight) ?? 90))
+        let scale = min(180 / width, 150 / height)
+        return CGSize(width: max(44, width * scale), height: max(44, height * scale))
+    }
+    var body: some View {
+        Button { showing = true } label: {
+            KotoDesignTokens.Colors.surfaceSubtle.frame(width: frameSize.width, height: frameSize.height)
+                .overlay {
+                    if let preview { Image(decorative: preview, scale: 1).resizable().scaledToFit() }
+                    else { Text(attachment.isExpired ? "图片已过期" : attachment.filename).lineLimit(1).font(.caption) }
+                }
+        }
+        .disabled(attachment.isExpired)
+        .accessibilityLabel(attachment.filename)
+        .task(id: attachment.status) {
+            if attachment.isExpired { preview = nil; return }
+            preview = await load(thumbnail: true)
+        }
+        .sheet(isPresented: $showing, onDismiss: { original = nil }) {
+            Group {
+                if let original { Image(decorative: original, scale: 1).resizable().scaledToFit() }
+                else if unavailable { Text("图片暂不可用") }
+                else { ProgressView() }
+            }.task {
+                unavailable = false
+                original = await load(thumbnail: false)
+                unavailable = original == nil
+            }
+        }
+    }
+    private func load(thumbnail: Bool) async -> CGImage? {
+        guard thumbnail || attachment.sizeBytes <= 64 * 1024 * 1024 else { return nil }
+        var delay = 1
+        do {
+            while !Task.isCancelled {
+                switch try await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail) {
+                case .available(let data, _): return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
+                case .expired: return nil
+                case .notFound:
+                    try await Task.sleep(for: .seconds(delay))
+                    delay = min(30, delay * 2)
+                }
+            }
+        } catch { return nil }
+        return nil
     }
 }

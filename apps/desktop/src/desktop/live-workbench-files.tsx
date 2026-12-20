@@ -27,6 +27,7 @@ import type { FileTab } from "../layout.ts";
 import { type Editor, editors } from "../settings-access.ts";
 
 export interface LiveWorkbenchFilesProps {
+  workspaceTick?: number;
   bridge: DesktopBridge;
   target: FileTarget;
   directory: string;
@@ -237,6 +238,7 @@ function LiveDirectoryBranch({
 }
 
 export function LiveWorkbenchFiles({
+  workspaceTick = 0,
   bridge,
   target,
   directory,
@@ -277,7 +279,7 @@ export function LiveWorkbenchFiles({
   const [loading, setLoading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
 
-  const dirCacheRef = useRef<Map<string, FileResult>>(new Map());
+  const dirCacheRef = useRef<Map<string, { tick: number; result: FileResult }>>(new Map());
   const readGenRef = useRef(0);
   const gotoInputRef = useRef<HTMLInputElement>(null);
   const launcherInputRef = useRef<HTMLInputElement>(null);
@@ -299,12 +301,13 @@ export function LiveWorkbenchFiles({
     async (dirPath: string): Promise<FileResult> => {
       const cacheKey = `${target.scope}:${dirPath}`;
       const cached = dirCacheRef.current.get(cacheKey);
-      if (cached && cached.kind === "list") return cached;
+      if (cached?.tick === workspaceTick) return cached.result;
       const res = await requestFiles({ kind: "list", path: dirPath });
-      if (res.kind === "list") dirCacheRef.current.set(cacheKey, res);
-      return res;
+      if (res.kind === "list")
+        dirCacheRef.current.set(cacheKey, { tick: workspaceTick, result: res });
+      return res.kind === "list" ? res : (cached?.result ?? res);
     },
-    [requestFiles, target.scope],
+    [requestFiles, target.scope, workspaceTick],
   );
 
   useEffect(() => {
@@ -414,6 +417,35 @@ export function LiveWorkbenchFiles({
       void readFileAction({ kind: "cancelRead", readId });
     };
   }, [readKey, currentPath]);
+
+  const refreshRevision = useEffectEvent((revision: string) => {
+    updateCurrentLocation({ revision, lineByteOffset: null });
+    setReloadToken((n) => n + 1);
+  });
+  const lastCheck = useRef(-1);
+  useEffect(() => {
+    if (
+      !currentPath ||
+      loading ||
+      (!loadedDoc && !loadError) ||
+      lastCheck.current === workspaceTick
+    )
+      return;
+    lastCheck.current = workspaceTick;
+    let active = true;
+    void readFileAction({ kind: "stat", path: currentPath }).then((result) => {
+      if (!active || result.kind !== "stat") return;
+      if (result.revision === null) {
+        setLoadedDoc(null);
+        setLoadError(READ_FAILURE);
+      } else if (result.revision !== (loadedDoc?.revision ?? currentLoc?.revision)) {
+        refreshRevision(result.revision);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [workspaceTick, currentPath, loading, loadedDoc, loadError, currentLoc?.revision]);
 
   const copyText = useCallback(
     (text: string, message: string) => {

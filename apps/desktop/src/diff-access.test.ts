@@ -46,6 +46,24 @@ test("a stale comparison or abandoned read cannot authorize git writes", async (
     return result.reviewId;
   };
   const first = await read();
+  const check = parseDiffRequest([{ ...target, kind: "check", reviewId: first }]);
+  expect(
+    await review.request(
+      check,
+      () => client,
+      () => true,
+    ),
+  ).toEqual({ kind: "validated" });
+  vi.mocked(client.summary).mockResolvedValueOnce({
+    ...summary,
+    diffHash: "changed",
+  } as unknown as Awaited<ReturnType<WorkspaceDiff["summary"]>>);
+  const changed = await review.request(
+    check,
+    () => client,
+    () => true,
+  );
+  expect(changed).toMatchObject({ kind: "summary", summary: { diffHash: "changed" } });
   const second = await read();
   const write = {
     ...target,

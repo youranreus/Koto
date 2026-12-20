@@ -124,7 +124,21 @@ final class KotoIOSModel {
     var diffFileErrorByPath: [String: String] = [:]
 
     var codingPendingAttachmentsBySessionId: [String: [KotoAttachmentMetadata]] = [:]
-    var codingPendingUploadCount: Int = 0
+    struct PendingUpload: Identifiable {
+        let id = UUID()
+        let sessionId: String
+        let data: Data
+        let filename: String
+        let mimeType: String
+        let source: KotoAttachmentSource
+        let feedback: String?
+        var task: Task<Void, Never>?
+        var failed = false
+    }
+
+    var codingUploads: [PendingUpload] = []
+    var activeCodingUploads: [PendingUpload] { codingUploads.filter { $0.sessionId == activeCodingSessionId } }
+    var codingPendingUploadCount: Int { activeCodingUploads.count }
     var isCodingSubmitting: Bool = false
     var codingInlineErrorMessage: String?
 
@@ -246,6 +260,7 @@ final class KotoIOSModel {
     }
 
     func handleScenePhaseChange(_ phase: MobileScenePhase) {
+        store.suspendVisibleReplay(phase != .active)
         lifecycleController.handleScenePhaseChange(phase)
         if phase == .active {
             Task {
@@ -713,7 +728,8 @@ final class KotoIOSModel {
         loadingDiffFilePaths.removeAll()
         diffFileErrorByPath.removeAll()
         codingPendingAttachmentsBySessionId.removeAll()
-        codingPendingUploadCount = 0
+        for upload in codingUploads { upload.task?.cancel() }
+        codingUploads.removeAll()
         isCodingSubmitting = false
         codingInlineErrorMessage = nil
         isSessionSettingsSheetPresented = false

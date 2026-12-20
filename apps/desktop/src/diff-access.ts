@@ -19,6 +19,7 @@ export type WriteChange =
 export type DiffIntent =
   | { kind: "inline"; path: string; diffHash: string }
   | { kind: "summary"; baseRef?: string }
+  | { kind: "check"; reviewId: string }
   | { kind: "close"; reviewId: string }
   | { kind: "validate"; reviewId: string; path: string; range: ChangeScope }
   | { kind: "patch"; reviewId: string; path: string; range: ChangeScope; context: boolean }
@@ -58,6 +59,7 @@ export function parseDiffRequest(args: unknown[]): DiffRequest {
       if (count === 6 && workspacePath(r.path) && text(r.diffHash)) return r;
     } else if (text(r.reviewId)) {
       switch (r.kind) {
+        case "check":
         case "close":
           if (count === 5) return r;
           break;

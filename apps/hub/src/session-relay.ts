@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
+  type CodingSession,
   type EphemeralFrame,
   type EventFrame,
   jsonObjectSchema,
   type ResFrame,
+  type SessionSnapshot,
   sessionEphemeralEventTypeSchema,
+  sessionSnapshotSchema,
   sessionSubscribeAckResultSchema,
 } from "@koto/protocol";
 import {
@@ -33,12 +36,144 @@ interface Feed {
   upstream?: StreamMux;
   detach?: () => void;
   ready: boolean;
+  pinned?: boolean;
+  window?: SessionWindow;
+  snapshot?: SessionSnapshot;
+  snapshotBytes?: number;
+  loading?: boolean;
+  dirty?: boolean;
   join?: (client: StreamMux, viewer: Viewer) => boolean;
 }
 
 // One Machine subscription per session. A write to the socket is not an acknowledgement.
 export class SessionRelay {
+  // Each pinned feed retains at most 2 MiB of events, 3 MiB of draft and
+  // one bounded snapshot. Never evict an open viewer to warm another turn.
+  private readonly maxWarmFeeds = 16;
   private readonly feeds = new Map<string, Feed>();
+
+  // The existing Machine subscription carries live frames even without viewers.
+  // Only retain active turns; a cold or stale entry falls through to the source.
+  track(session: CodingSession, epochId: string, upstream: StreamMux) {
+    const { sessionId, machineId, activeTurnId } = session;
+    let feed = this.feeds.get(sessionId);
+    if (feed && (feed.machineId !== machineId || feed.epochId !== epochId)) {
+      this.drop(sessionId);
+      feed = undefined;
+    }
+    if (!activeTurnId) {
+      if (feed?.pinned) {
+        feed.pinned = false;
+        delete feed.snapshot;
+        delete feed.snapshotBytes;
+        if (!feed.clients.size) this.drop(sessionId);
+      }
+      return;
+    }
+    if (!feed) {
+      feed = { machineId, clients: new Map(), afterSeq: session.sessionSeq, epochId, ready: false };
+      this.feeds.set(sessionId, feed);
+    }
+    feed.pinned = true;
+    if (feed.upstream !== upstream) this.bind(sessionId, feed, upstream);
+    this.trimWarmFeeds();
+    if (
+      this.feeds.get(sessionId) === feed &&
+      (!feed.snapshot || feed.snapshot.sessionSeq < session.sessionSeq)
+    )
+      this.refresh(sessionId, feed);
+  }
+
+  private trimWarmFeeds() {
+    const warm = [...this.feeds].filter(([, entry]) => entry.pinned && !entry.clients.size);
+    const retained = (entry: Feed) =>
+      (entry.window?.retainedBytes ?? 0) + (entry.snapshotBytes ?? 0);
+    let bytes = warm.reduce((sum, [, entry]) => sum + retained(entry), 0);
+    while (warm.length > this.maxWarmFeeds || bytes > 64 * 1024 * 1024) {
+      const oldest = warm.shift();
+      if (!oldest) break;
+      bytes -= retained(oldest[1]);
+      this.drop(oldest[0]);
+    }
+  }
+
+  drop(sessionId: string) {
+    const feed = this.feeds.get(sessionId);
+    feed?.detach?.();
+    this.feeds.delete(sessionId);
+  }
+
+  private refresh(sessionId: string, feed: Feed) {
+    const upstream = feed.upstream;
+    if (!upstream || !feed.pinned || upstream.state !== "open") return;
+    if (feed.loading) {
+      feed.dirty = true;
+      return;
+    }
+    const window = feed.window;
+    feed.loading = true;
+    void upstream
+      .request("session.snapshot", { sessionId })
+      .then((value) => {
+        if (this.feeds.get(sessionId) !== feed || !feed.pinned || feed.window !== window) return;
+        const snapshot = sessionSnapshotSchema.parse(value);
+        if (
+          snapshot.session.machineId !== feed.machineId ||
+          snapshot.epochId !== feed.epochId ||
+          snapshot.session.sessionId !== sessionId
+        )
+          return;
+        if (snapshot.sessionSeq < feed.afterSeq) return;
+        if (snapshot.draftSnapshot) window?.repair(snapshot.draftSnapshot);
+        const bytes = Buffer.byteLength(JSON.stringify(snapshot));
+        if (bytes > 3900000) return;
+        feed.snapshot = snapshot;
+        feed.snapshotBytes = bytes;
+        this.trimWarmFeeds();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (feed.window === window) {
+          feed.loading = false;
+          if (feed.dirty) {
+            feed.dirty = false;
+            this.refresh(sessionId, feed);
+          }
+        }
+      });
+  }
+
+  snapshot(session: CodingSession, upstream: StreamMux) {
+    const feed = this.feeds.get(session.sessionId);
+    if (
+      !feed?.ready ||
+      !feed.pinned ||
+      feed.upstream !== upstream ||
+      upstream.state !== "open" ||
+      feed.machineId !== session.machineId
+    )
+      return;
+    const base = feed.snapshot;
+    const draft = feed.window?.replay(feed.afterSeq, feed.afterSeq)?.draft;
+    if (
+      !base ||
+      base.sessionSeq !== feed.afterSeq ||
+      base.session.activeTurnId !== session.activeTurnId ||
+      session.sessionSeq > base.sessionSeq ||
+      !draft ||
+      draft.turnId !== session.activeTurnId ||
+      draft.chunkIndex < (base.draftSnapshot?.chunkIndex ?? 0)
+    )
+      return;
+    const result = jsonObjectSchema.parse({
+      ...base,
+      source: "activeReplica",
+      session: { ...session, sessionSeq: base.sessionSeq },
+      draftSnapshot: draft,
+    });
+    if (Buffer.byteLength(JSON.stringify(result)) > 3900000) return;
+    return result;
+  }
 
   subscribe(
     sessionId: string,
@@ -74,8 +209,34 @@ export class SessionRelay {
     const viewer = { id, epochId, afterSeq, accepted: false, marker };
     feed.clients.set(client, viewer);
     if (feed.upstream === upstream) {
+      if (epochId !== feed.epochId) {
+        this.unsubscribe(client, sessionId);
+        void client
+          .sendControlFrame({
+            type: "res",
+            id,
+            ok: false,
+            error: createKotoError("resync_required", "会话已更新，请重新加载", true),
+          })
+          .catch(() => {});
+        return;
+      }
       if (!feed.ready) return;
       if (feed.join?.(client, viewer)) return;
+      // A cursor outside the shared suffix must not replace a healthy subscription
+      // for other viewers. Let just this device request a fresh snapshot.
+      if (afterSeq < feed.afterSeq) {
+        this.unsubscribe(client, sessionId);
+        void client
+          .sendControlFrame({
+            type: "res",
+            id,
+            ok: false,
+            error: createKotoError("resync_required", "会话已更新，请重新加载", true),
+          })
+          .catch(() => {});
+        return;
+      }
     }
     this.bind(sessionId, feed, upstream);
   }
@@ -90,6 +251,10 @@ export class SessionRelay {
     for (const [id, feed] of this.feeds) {
       if (sessionId !== undefined && id !== sessionId) continue;
       if (!feed.clients.delete(client) || feed.clients.size) continue;
+      if (feed.pinned) {
+        this.trimWarmFeeds();
+        continue;
+      }
       this.feeds.delete(id);
       feed.detach?.();
     }
@@ -106,6 +271,10 @@ export class SessionRelay {
     feed.ready = false;
     delete feed.join;
     const window = new SessionWindow();
+    feed.window = window;
+    delete feed.snapshot;
+    delete feed.snapshotBytes;
+    feed.loading = false;
     const controller = new AbortController();
     const signal = controller.signal;
     const channel = sessionChannel(sessionId);
@@ -113,7 +282,9 @@ export class SessionRelay {
       feed.afterSeq,
       ...Array.from(feed.clients.values(), (v) => v.afterSeq),
     );
+    let initialDraftPending = false;
     const pending: (EventFrame | EphemeralFrame)[] = [];
+    let pendingBytes = 0;
     const caughtUp = (client: StreamMux, viewer: Viewer) => {
       if (!viewer.marker || viewer.waitingDraft || viewer.throughSeq !== viewer.afterSeq) return;
       delete viewer.throughSeq;
@@ -134,13 +305,41 @@ export class SessionRelay {
     const deliver = (frame: EventFrame | EphemeralFrame) => {
       if (signal.aborted || frame.payload.sessionId !== sessionId) return;
       if (!feed.ready) {
+        pendingBytes += Buffer.byteLength(JSON.stringify(frame));
+        if (pendingBytes > 8 * 1024 * 1024) {
+          feed.detach?.();
+          for (const [client, viewer] of feed.clients) {
+            if (!viewer.accepted)
+              respond(client, viewer, {
+                type: "res",
+                id: viewer.id,
+                ok: false,
+                error: createKotoError("resync_required", "请重新加载会话", true),
+              });
+          }
+          this.drop(sessionId);
+          return;
+        }
         pending.push(frame);
         return;
       }
+      if (
+        frame.type === "event" &&
+        (frame.epochId !== feed.epochId || frame.seq > feed.afterSeq + 1)
+      ) {
+        this.bind(sessionId, feed, upstream);
+        return;
+      }
+      if (frame.type === "ephemeral" && frame.event === "turn_draft_snapshot")
+        initialDraftPending = false;
       window.append(frame);
+      if (feed.pinned && !feed.clients.size) this.trimWarmFeeds();
+      if (window.needsRepair && !feed.loading) this.refresh(sessionId, feed);
       if (frame.type === "event") {
         feed.afterSeq = Math.max(feed.afterSeq, frame.seq);
         feed.epochId = frame.epochId;
+        if (feed.pinned && (feed.snapshot?.sessionSeq ?? 0) < frame.seq)
+          this.refresh(sessionId, feed);
       }
       for (const [client, viewer] of feed.clients) {
         if (client.state !== "open" || !viewer.accepted) continue;
@@ -185,6 +384,7 @@ export class SessionRelay {
           ack.sessionSeq - afterSeq !== (ack.replayCount ?? 0)
         )
           throw Error("Invalid session cursor");
+        initialDraftPending = ack.hasActiveTurn;
         const accept = (client: StreamMux, viewer: Viewer) => {
           viewer.accepted = true;
           viewer.throughSeq = ack.sessionSeq;
@@ -210,6 +410,7 @@ export class SessionRelay {
           const { events, draft } = replay;
           viewer.accepted = true;
           viewer.throughSeq = feed.afterSeq;
+          viewer.waitingDraft = initialDraftPending;
           respond(client, viewer, {
             type: "res",
             id: viewer.id,
@@ -222,7 +423,7 @@ export class SessionRelay {
               epochId: feed.epochId,
               sessionSeq: feed.afterSeq,
               replayCount: events.length,
-              hasActiveTurn: !!draft,
+              hasActiveTurn: initialDraftPending || !!draft,
             },
           });
           for (const { frame } of events)

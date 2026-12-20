@@ -49,6 +49,7 @@ export interface WebSocketServerBaseConfig {
   readonly originPolicy?: OriginPolicy;
   readonly securityDecorator: TransportSecurityDecorator;
   readonly handshake: ServerHandshakeOptions | false;
+  readonly capabilitiesForRequest?: (request: IncomingMessage) => readonly string[];
   readonly defaultRole: ProtocolRole;
   readonly maxPayloadBytes: number;
   readonly httpRequestHandler?: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
@@ -102,6 +103,7 @@ export class WebSocketServerBase {
   protected readonly originPolicy: OriginPolicy | undefined;
   protected readonly securityDecorator: TransportSecurityDecorator;
   protected readonly handshakeConfig: ServerHandshakeOptions | false;
+  private readonly capabilitiesForRequest: WebSocketServerBaseConfig["capabilitiesForRequest"];
   protected readonly defaultRole: ProtocolRole;
   protected readonly maxPayloadBytes: number;
   protected readonly httpRequestHandler:
@@ -132,6 +134,7 @@ export class WebSocketServerBase {
     this.originPolicy = config.originPolicy;
     this.securityDecorator = config.securityDecorator;
     this.handshakeConfig = config.handshake;
+    this.capabilitiesForRequest = config.capabilitiesForRequest;
     this.defaultRole = config.defaultRole;
     this.maxPayloadBytes = config.maxPayloadBytes;
     this.httpRequestHandler = config.httpRequestHandler;
@@ -491,6 +494,9 @@ export class WebSocketServerBase {
             : abortController.signal;
         handshake = await performServerHandshake(decoratedChannel, {
           ...this.handshakeConfig,
+          ...(this.capabilitiesForRequest
+            ? { capabilities: this.capabilitiesForRequest(req) }
+            : {}),
           signal,
         });
       }

@@ -15,6 +15,34 @@ export class SessionWindow {
   private draft: TurnDraftSnapshotPayload | undefined;
   private draftBytes = 0;
   private incomplete = false;
+  private highChunk = 0;
+  private turn: string | null | undefined;
+
+  get retainedBytes() {
+    return this.bytes + (this.draft ? this.draftBytes : 0);
+  }
+
+  get needsRepair() {
+    return this.incomplete && this.draftBytes <= 3 * 1024 * 1024;
+  }
+
+  repair(draft: TurnDraftSnapshotPayload) {
+    if (
+      !this.needsRepair ||
+      draft.chunkIndex < this.highChunk ||
+      (this.turn !== undefined && draft.turnId !== this.turn) ||
+      (this.draft &&
+        (draft.turnId !== this.draft.turnId || draft.chunkIndex < this.draft.chunkIndex))
+    )
+      return;
+    const size = Buffer.byteLength(JSON.stringify(draft));
+    if (size > 3 * 1024 * 1024) return;
+    this.highChunk = draft.chunkIndex;
+    this.turn = draft.turnId;
+    this.draft = structuredClone(draft);
+    this.draftBytes = size;
+    this.incomplete = false;
+  }
 
   append(frame: EventFrame | EphemeralFrame) {
     if (frame.type === "event") {
@@ -24,11 +52,29 @@ export class SessionWindow {
       while (this.events.length > 500 || this.bytes > 2 * 1024 * 1024)
         this.bytes -= this.events.shift()?.bytes ?? 0;
       if (/^session\.turn\.(started|completed|failed|cancelled|interrupted)$/.test(frame.event)) {
+        this.highChunk = 0;
+        this.turn =
+          frame.event === "session.turn.started"
+            ? typeof frame.payload.turnId === "string"
+              ? frame.payload.turnId
+              : undefined
+            : null;
         this.draft = undefined;
         this.draftBytes = 0;
         this.incomplete = false;
       }
       return;
+    }
+    const { turnId, chunkIndex } = frame.payload;
+    if (this.turn !== undefined && turnId !== this.turn) return;
+    if (typeof chunkIndex === "number" && typeof turnId === "string") {
+      if (
+        chunkIndex < this.highChunk ||
+        (chunkIndex === this.highChunk && frame.event !== "turn_draft_snapshot")
+      )
+        return;
+      this.turn = turnId;
+      this.highChunk = chunkIndex;
     }
     const snapshot = frame.event === "turn_draft_snapshot";
     if (snapshot) {

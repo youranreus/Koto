@@ -269,6 +269,15 @@ struct ComposerMentionsStoreTests {
                             path: params.path, entries: [.init(name: "main.swift", directory: false)]
                         )
                         conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))))
+                    } else if req.method == "project.file.stat",
+                              let params = try? KotoJSONCodec.decode(KotoProjectFileChunkParams.self, from: req.params ?? [:]) {
+                        let content = recorded.getFileText(sessionID: params.sessionId)
+                        let result = KotoProjectFileChunkResult(
+                            machineId: "machine-local", projectId: params.projectId, sessionId: params.sessionId,
+                            path: params.path, revision: content == "replaced" ? "v2" : "v1",
+                            offset: 0, size: content.utf8.count, data: ""
+                        )
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try? KotoJSONCodec.encodeToValue(result))))
                     } else if req.method == "project.file.read",
                        let params = try? KotoJSONCodec.decode(KotoProjectFileReadParams.self, from: req.params ?? [:]) {
                         if params.path == "src/demo" {
@@ -613,6 +622,29 @@ struct ComposerMentionsStoreTests {
         #expect(recorded.remoteCount(method: "project.file.read") == (machineID == "machine-remote" ? 4 : 0))
     }
 
+    @Test func openFileInvalidationOnlyReadsChangedWindows() async throws {
+        let recorded = RecordedRPCs()
+        let (store, cleanup) = try await makeDualStore(recorded: recorded)
+        defer { Task { await cleanup() } }
+        let session = TestFixtures.makeSession(machineId: "machine-local")
+        let id = session.sessionId
+        store.sessionsById[id] = session
+        recorded.setFileText("first", sessionID: id)
+        let location = try #require(KotoSessionFileLocation(path: "read.log", lines: 402...402))
+        await store.openSessionFile(location, sessionID: id)
+        await store.refreshOpenFile(sessionID: id)
+        #expect(recorded.localCount(method: "project.file.read") == 1)
+        recorded.setFileText("replaced", sessionID: id)
+        await store.refreshOpenFile(sessionID: id)
+        #expect(recorded.localCount(method: "project.file.stat") == 2)
+        #expect(recorded.localCount(method: "project.file.read") == 2)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.snapshot.startLine == 402)
+        #expect(store.sessionFilePanes[id]?.selectedTab?.lines == ["replaced"])
+        store.hideSessionFiles(sessionID: id)
+        await store.refreshOpenFile(sessionID: id)
+        #expect(recorded.localCount(method: "project.file.stat") == 2)
+    }
+
     @Test func fileReadsRouteToTheSessionMachineAndNeverFallBackWhenOffline() async throws {
         let recorded = RecordedRPCs()
         let (store, cleanup) = try await makeDualStore(recorded: recorded)
@@ -630,6 +662,9 @@ struct ComposerMentionsStoreTests {
         store.machinesById[remote.machineId] = TestFixtures.makeMachineState(machineId: remote.machineId, status: .offline)
         await store.openSessionFile(location, sessionID: remote.sessionId)
         #expect(store.sessionFilePanes[remote.sessionId]?.failure == .offline)
+        await store.refreshOpenFile(sessionID: remote.sessionId)
+        #expect(store.sessionFilePanes[remote.sessionId]?.selectedTab?.lines == ["remote contents"])
+        #expect(recorded.remoteCount(method: "project.file.stat") == 0)
         #expect(recorded.remoteCount(method: "project.file.read") == 1)
         #expect(recorded.localCount(method: "project.file.read") == 0)
     }

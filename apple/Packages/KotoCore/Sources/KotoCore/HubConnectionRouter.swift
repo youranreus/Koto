@@ -91,6 +91,7 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
             "stream-mux",
             "hub-events",
             "sessionResumeV2",
+            "readProgressV1",
             "hub-enroll",
             "exclude-machine-ids",
             "fts5-search",

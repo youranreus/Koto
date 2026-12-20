@@ -2115,6 +2115,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                   transition={{ duration: fade ? 0.16 : 0, ease: "easeOut" }}
                   ref={bindScroll}
                   className="scroll koto-scroll-area"
+                  data-reading-session={active}
                   data-distance-from-bottom={scrollState.distanceFromBottom}
                   data-caught-up={scrollState.caughtUp ? "true" : "false"}
                   key={active}

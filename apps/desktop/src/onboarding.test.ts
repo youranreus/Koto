@@ -252,16 +252,15 @@ it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-sc
   render({ connected: true });
   expect(document.body.textContent).toContain("粘贴的文本-1.txt");
 });
-it("shows a paste limit and retains the previous prompt and attachments for editing", () => {
+it("allows six large pastes and retains the previous prompt and attachments for editing", () => {
   render({ ...connected, projectId: project.id });
   chooseModel("Codex");
   typeDraft("请核对");
   const text = "x".repeat(32769);
   for (let i = 0; i < 6; i++) expect(paste(text)).toBe(true);
-  expect(document.querySelector("[role=alert]")?.textContent).toContain("5 个附件");
-  expect(document.querySelectorAll("li")).toHaveLength(5);
+  expect(document.querySelectorAll("li")).toHaveLength(6);
   expect(paste("a".repeat(10485761))).toBe(true);
-  expect(document.querySelector("[role=alert]")?.textContent).toContain("10 MiB");
+  expect(document.querySelectorAll("li")).toHaveLength(7);
   expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("请核对");
   click("移除");
   expect(document.querySelector("[role=alert]")).toBeNull();
@@ -270,7 +269,7 @@ it("shows a paste limit and retains the previous prompt and attachments for edit
     harnessId: "codex",
     projectId: "one",
     prompt: "请核对",
-    pastedTexts: Array(4).fill(text),
+    pastedTexts: [...Array(5).fill(text), "a".repeat(10485761)],
   });
 });
 
@@ -567,7 +566,7 @@ it("picks, pastes and removes local copies offline, sends just IDs even after ed
   click("发送");
   expect(props.onSend).toHaveBeenCalledOnce();
 });
-it("counts both file copies and pasted text against the limit", () => {
+it("allows a pasted text after five file copies", () => {
   props.onComposerAction = vi.fn();
   render({
     ...connected,
@@ -578,8 +577,7 @@ it("counts both file copies and pasted text against the limit", () => {
     },
   });
   expect(paste("文".repeat(10923))).toBe(true);
-  expect(document.querySelector("[role=alert]")?.textContent).toContain("5 个附件");
-  expect(document.querySelectorAll("li")).toHaveLength(5);
+  expect(document.querySelectorAll("li")).toHaveLength(6);
 });
 it("quotes only authoritative messages and sends a quote without typed text", () => {
   props.onComposerAction = vi.fn();

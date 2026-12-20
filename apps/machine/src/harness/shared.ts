@@ -9,6 +9,9 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+// Leave headroom for base64, framing and the prompt. Excess inputs remain available by path.
+export const EMBEDDED_ATTACHMENT_BUDGET = 8 * 1024 * 1024;
+
 export function formatAttachmentFallbackNote(attachment: HarnessPromptAttachment): string {
   return `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`;
 }

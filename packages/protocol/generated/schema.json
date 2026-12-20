@@ -480,6 +480,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "imageOrientation": {
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
         "kind": {
           "$ref": "#/$defs/AttachmentKind"
         },
@@ -491,6 +496,16 @@
         "mimeType": {
           "minLength": 1,
           "type": "string"
+        },
+        "pixelHeight": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "pixelWidth": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
         },
         "sha256": {
           "minLength": 1,
@@ -508,6 +523,10 @@
           "$ref": "#/$defs/AttachmentStatus"
         },
         "textPreview": {
+          "type": "string"
+        },
+        "thumbnailId": {
+          "minLength": 1,
           "type": "string"
         }
       },
@@ -2979,6 +2998,7 @@
         "project.removed",
         "session.created",
         "session.updated",
+        "read.updated",
         "session.deleted",
         "sync.resync_required",
         "mind.session.created",
@@ -9923,7 +9943,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "maxItems": 5,
           "type": "array"
         },
         "createWorktree": {
@@ -11311,7 +11330,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "maxItems": 5,
           "type": "array"
         },
         "deliveryMode": {

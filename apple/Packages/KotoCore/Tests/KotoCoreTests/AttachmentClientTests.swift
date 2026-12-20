@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import KotoProtocol
 import Testing
@@ -123,32 +124,35 @@ private func makeTestEndpoint(port: Int = 45678, token: String = "secret-loopbac
     #expect(await transport.requestCount() == 1)
 }
 
-@Test func attachmentClientRejectsFilesOver10MiBBeforeSending() async throws {
+@Test func largeAttachmentResumesOnlyMissingParts() async throws {
     let endpoint = try makeTestEndpoint()
+    let data = Data(repeating: 0x41, count: 10 * 1024 * 1024 + 1)
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     let transport = MockAttachmentHTTPTransport { req in
-        let httpResp = HTTPURLResponse(url: req.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
-        return (Data(), httpResp)
-    }
-
-    let client = KotoAttachmentClient(
-        discoveryReader: StubDiscoveryReader(endpoint: endpoint),
-        transport: transport,
-        cacheDirectory: nil
-    )
-
-    let oversized = Data(repeating: 0x41, count: KotoAttachmentLimits.maxFileBytes + 1)
-    do {
-        _ = try await client.upload(data: oversized, filename: "huge.bin", mimeType: "application/octet-stream")
-        Issue.record("Expected oversized upload to throw")
-    } catch let error as KotoCoreError {
-        guard case .wire(let kotoError) = error else {
-            Issue.record("Expected wire error")
-            return
+        let url = try #require(req.url)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer secret-loopback-token")
+        switch url.lastPathComponent {
+        case "uploads":
+            let reply: [String: Any] = ["uploadId": "job", "partBytes": 524288, "received": Array(0..<20)]
+            return (try JSONSerialization.data(withJSONObject: reply), response)
+        case "20":
+            #expect(req.httpMethod == "PUT")
+            #expect(req.httpBody == Data([0x41]))
+            return (Data(), response)
+        case "complete":
+            let metadata = KotoAttachmentMetadata(attachmentId: "att-big", filename: "huge.bin",
+                mimeType: "application/octet-stream", kind: .file, sizeBytes: data.count, sha256: digest,
+                status: .available, createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2027-01-01T00:00:00.000Z")
+            return (try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: metadata)), response)
+        default: throw KotoCoreError.decodingFailed("意外的上传请求")
         }
-        #expect(kotoError.code == .invalidRequest)
-        #expect(kotoError.details?["reason"] == .string("file_too_large"))
     }
-    #expect(await transport.requestCount() == 0)
+    let client = KotoAttachmentClient(discoveryReader: StubDiscoveryReader(endpoint: endpoint),
+                                      transport: transport, cacheDirectory: nil)
+    let uploaded = try await client.upload(data: data, filename: "huge.bin", mimeType: "application/octet-stream")
+    #expect(uploaded.sha256 == digest)
+    #expect(await transport.requestCount() == 3)
 }
 
 @Test func attachmentClientHandles410ExpiredResponse() async throws {
@@ -345,7 +349,7 @@ struct FailingDiscoveryReader: DaemonDiscoveryReader {
     #expect(req3?.authHeader == "Bearer koto_c_0123456789abcdef_HubClientTokenSecretValue")
 }
 
-@Test func attachmentClientEnforces10MiBGuardOnHubRouteAndNeverFallsBackLocalToHub() async throws {
+@Test func attachmentClientNeverFallsBackLocalToHub() async throws {
     let hubEndpoint = KotoHubAttachmentEndpoint(
         baseURL: URL(string: "https://hub.koto.test")!,
         bearerToken: "hub-token"
@@ -380,25 +384,7 @@ struct FailingDiscoveryReader: DaemonDiscoveryReader {
     }
     #expect(await transport.requestCount() == 0)
 
-    // Hub route enforces <= 10 MiB before network send
-    let oversized = Data(repeating: 0x42, count: KotoAttachmentLimits.maxFileBytes + 1)
-    do {
-        _ = try await client.upload(
-            data: oversized,
-            filename: "huge-hub.bin",
-            mimeType: "application/octet-stream",
-            target: .mindSession
-        )
-        Issue.record("Expected oversized Hub upload to throw")
-    } catch let error as KotoCoreError {
-        guard case .wire(let kotoError) = error else {
-            Issue.record("Expected wire error, got \(error)")
-            return
-        }
-        #expect(kotoError.code == .invalidRequest)
-        #expect(kotoError.details?["reason"] == .string("file_too_large"))
-    }
-    #expect(await transport.requestCount() == 0)
+
 }
 
 @Test func attachmentClientHub410ExpiredReturnsPlaceholderAndMissingHubThrows() async throws {
@@ -807,4 +793,23 @@ private final class ToggleableDiscoveryReader: DaemonDiscoveryReader, @unchecked
     #expect(first.attachmentId != second.attachmentId)
     #expect(await transport.requestCount() == 2)
     #expect(await transport.lastRequest()?.url?.host == "hub.koto.test")
+}
+
+@Test func attachmentClientKeepsThumbnailsSeparateFromOriginalsAndContentVersions() async throws {
+    let transport = MockAttachmentHTTPTransport { request in
+        let url = try #require(request.url)
+        let preview = url.lastPathComponent == "thumbnail"
+        return (Data((preview ? "preview" : "original").utf8),
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"image/jpeg"])!)
+    }
+    let client = KotoAttachmentClient(discoveryReader: StubDiscoveryReader(endpoint: try makeTestEndpoint()),
+                                      transport: transport, cacheDirectory: nil)
+    for version in ["a","a","b"] {
+        let result = try await client.download(attachmentId: "att", thumbnail: true, version: version)
+        #expect(result == .available(data: Data("preview".utf8), contentType: "image/jpeg"))
+    }
+    #expect(await transport.requestCount() == 2)
+    let original = try await client.download(attachmentId: "att")
+    #expect(original == .available(data: Data("original".utf8), contentType: "image/jpeg"))
+    #expect(await transport.requestCount() == 3)
 }

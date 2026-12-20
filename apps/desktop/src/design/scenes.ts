@@ -85,6 +85,7 @@ export const samples = [
   ),
 ];
 export type Session = ReturnType<typeof session> & {
+  syncedUnread?: boolean | undefined;
   running?: boolean | undefined;
   runningSinceMs?: number | undefined;
   attention?: boolean | undefined;

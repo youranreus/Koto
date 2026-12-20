@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -357,8 +358,49 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
       offset: 0,
     };
     expect(await remoteHubMux.request("project.file.chunk", range)).toMatchObject({ revision });
+    for (const mux of [localMux, remoteHubMux]) {
+      expect(await mux.request("project.file.stat", range)).toMatchObject({
+        revision,
+        size: Buffer.byteLength(expanded),
+        data: "",
+      });
+    }
     writeFileSync(join(repoDir, "large.md"), "changed");
+    expect(await remoteHubMux.request("project.file.stat", range)).toMatchObject({
+      revision: expect.not.stringMatching(new RegExp(`^${revision}$`)),
+      size: 7,
+      data: "",
+    });
+    await expect(
+      remoteHubMux.request("project.file.chunk", { ...range, offset: 1, revision }),
+    ).rejects.toMatchObject({ kotoError: { code: "conflict" } });
     await expect(fullDocument()).rejects.toMatchObject({ kotoError: { code: "conflict" } });
+    const listing = () =>
+      remoteHubMux.request("project.directory.list", {
+        projectId,
+        sessionId: session.sessionId,
+        expectedCwd: session.cwd,
+        path: ".",
+      });
+    const invalidation = remoteHubMux.request("project.directory.watch", {
+      projectId,
+      sessionId: session.sessionId,
+      expectedCwd: session.cwd,
+      path: ".",
+    });
+    await listing();
+    renameSync(join(repoDir, "large.md"), join(repoDir, "moved.md"));
+    expect(await invalidation).toEqual({ changed: true });
+    expect(await listing()).toMatchObject({
+      entries: expect.arrayContaining([{ name: "moved.md", directory: false }]),
+    });
+    await expect(remoteHubMux.request("project.file.stat", range)).rejects.toMatchObject({
+      kotoError: { code: "not_found" },
+    });
+    rmSync(join(repoDir, "moved.md"));
+    expect(await listing()).toMatchObject({
+      entries: expect.not.arrayContaining([{ name: "moved.md", directory: false }]),
+    });
     for (const path of ["broken.md", "broken.svg"]) {
       for (const bytes of [Buffer.from([0]), Buffer.from([0xff])]) {
         writeFileSync(join(repoDir, path), bytes);
@@ -375,6 +417,9 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
       },
       { clientActionId: "deny-previews" },
     );
+    await expect(
+      remoteHubMux.request("project.file.stat", { ...range, path: "example.md" }),
+    ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
     // Re-authorize before revealing a changed revision or returning any part of a file.
     await expect(
       remoteHubMux.request("project.file.chunk", { ...range, offset: 1, revision }),

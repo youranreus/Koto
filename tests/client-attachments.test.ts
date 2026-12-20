@@ -46,15 +46,14 @@ it("stores independent private copies across restarts and releases only the fina
   reopened.releaseUnused([ref], []);
   expect(readdirSync(copies)).toEqual([]);
 });
-it("rejects directories, symlinks, escapes, empty and oversized input before retaining it", () => {
+it("rejects directories, symlinks, escapes, and empty input before retaining it", () => {
   const path = join(dir, "source");
   writeFileSync(path, "ok");
   symlinkSync(path, join(dir, "link"));
   expect(() => vault.importFile(dir)).toThrow();
   expect(() => vault.importFile(join(dir, "link"))).toThrow();
   expect(() => vault.importBytes({ ...image, filename: "../outside" })).toThrow();
-  for (const size of [0, 10 * 1024 * 1024 + 1])
-    expect(() => vault.importBytes({ ...image, bytes: new Uint8Array(size) })).toThrow();
+  expect(() => vault.importBytes({ ...image, bytes: new Uint8Array(0) })).toThrow();
   symlinkSync(dir, copies);
   expect(() => vault.importBytes(image)).toThrow();
   expect(readdirSync(dir).sort()).toEqual(["attachments", "link", "source"]);

@@ -22,6 +22,7 @@ export interface WssServerAdapterOptions {
   readonly originPolicy?: OriginPolicy;
   readonly securityDecorator?: TransportSecurityDecorator;
   readonly handshake?: ServerHandshakeOptions;
+  readonly capabilitiesForRequest?: (request: IncomingMessage) => readonly string[];
   readonly maxPayloadBytes?: number;
 }
 
@@ -71,6 +72,9 @@ export class WssServerAdapter extends WebSocketServerBase {
       ...(options?.auth !== undefined ? { auth: options.auth } : {}),
       ...(options?.originPolicy !== undefined ? { originPolicy: options.originPolicy } : {}),
       securityDecorator: options?.securityDecorator ?? passthroughSecurityDecorator,
+      ...(options?.capabilitiesForRequest
+        ? { capabilitiesForRequest: options.capabilitiesForRequest }
+        : {}),
       handshake: options?.handshake ?? {
         role: "hub",
         epochId: randomUUID(),

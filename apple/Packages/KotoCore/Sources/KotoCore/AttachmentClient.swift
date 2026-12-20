@@ -1,9 +1,9 @@
+import CryptoKit
 import Foundation
 import KotoProtocol
 
 public enum KotoAttachmentLimits: Sendable {
-    public static let maxFileBytes = 10 * 1024 * 1024 // 10 MiB
-    public static let maxPerMessage = 5
+    static let singleRequestThreshold = 10 * 1024 * 1024
     public static let maxRequestBodyBytes = 12 * 1024 * 1024 // 12 MiB
     public static let pasteTextThresholdBytes = 32 * 1024 // 32 KiB
     public static let machineTTLSeconds = 7 * 24 * 60 * 60 // 7 days on Machine
@@ -149,7 +149,7 @@ public enum AttachmentDownloadResult: Sendable, Equatable {
 /// - Self-hosted Hub (`https://<hub>/api/v1/attachments`, per-device Hub Bearer token)
 ///
 /// Architectural invariants enforced:
-/// - Enforces `<= 10 MiB` per file BEFORE sending on both routes.
+/// - Uses resumable uploads for large files on either route.
 /// - Local targets strictly use loopback discovery and NEVER silently fall back to Hub (ADR-0001).
 /// - Surfaces HTTP `410 Gone` as `.expired(metadata:)` with `ExpiredAttachmentPlaceholder` so
 ///   historical transcripts remain readable.
@@ -238,6 +238,64 @@ public actor KotoAttachmentClient {
         return data
     }
 
+    private var activeUploads = 0
+    private var concurrency = 3
+    private var waitingUploads: [CheckedContinuation<Void, Never>] = []
+
+    private struct Progress: Decodable {
+        let uploadId: String
+        let partBytes: Int
+        let received: Set<Int>
+    }
+
+    private func uploadParts(_ data: Data, filename: String, mimeType: String, source: KotoAttachmentSource?,
+                             endpoint: URL, token: String) async throws -> KotoAttachmentMetadata {
+        func digest(_ value: Data) -> String {
+            SHA256.hash(data: value).map { String(format: "%02x", $0) }.joined()
+        }
+        func send(_ url: URL, _ method: String, _ body: Data? = nil) async throws -> Data {
+            try Task.checkCancellation()
+            var request = URLRequest(url: url)
+            request.httpMethod = method
+            request.httpBody = body
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(method == "PUT" ? "application/octet-stream" : "application/json", forHTTPHeaderField: "Content-Type")
+            if let body, method == "PUT" { request.setValue(digest(body), forHTTPHeaderField: "X-Part-SHA256") }
+            let start = ContinuousClock.now
+            let (result, response) = try await transport.send(request)
+            guard (200...299).contains(response.statusCode) else {
+                throw decodeError(from: result, statusCode: response.statusCode, fallbackMessage: "附件上传失败，请重试")
+            }
+            if method == "PUT" {
+                let elapsed = start.duration(to: .now)
+                if elapsed > .seconds(2) { concurrency = max(1, concurrency - 1) }
+                else if elapsed < .milliseconds(250) { concurrency = min(3, concurrency + 1) }
+            }
+            return result
+        }
+        let sha = digest(data)
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "filename": filename, "mimeType": mimeType, "source": Self.sourceRawValue(source ?? .upload),
+            "sizeBytes": data.count, "sha256": sha,
+        ])
+        let response = try await send(endpoint, "POST", manifest)
+        let progress = try JSONDecoder().decode(Progress.self, from: response)
+        try Self.validateAttachmentId(progress.uploadId)
+        guard (1...1048576).contains(progress.partBytes) else { throw KotoCoreError.decodingFailed("附件分片大小无效") }
+        let location = endpoint.appendingPathComponent(progress.uploadId)
+        for (index, start) in stride(from: data.startIndex, to: data.endIndex, by: progress.partBytes).enumerated() {
+            if progress.received.contains(index) { continue }
+            let part = data.subdata(in: start..<min(data.endIndex, start + progress.partBytes))
+            _ = try await send(location.appendingPathComponent("parts/\(index)"), "PUT", part)
+        }
+        let receipt = try await send(location.appendingPathComponent("complete"), "POST")
+        let attachment = try JSONDecoder().decode(KotoAttachmentUploadResponse.self, from: receipt).attachment
+        guard attachment.sha256 == sha, attachment.sizeBytes == data.count, attachment.status == .available else {
+            throw KotoCoreError.decodingFailed("附件校验失败，请重试")
+        }
+        return attachment
+    }
+
     public func upload(
         data: Data,
         filename: String,
@@ -255,20 +313,15 @@ public actor KotoAttachmentClient {
                 )
             )
         }
-        guard data.count <= KotoAttachmentLimits.maxFileBytes else {
-            throw KotoCoreError.wire(
-                KotoError(
-                    code: .invalidRequest,
-                    message: "单个附件大小不能超过 10 MiB",
-                    retryable: false,
-                    details: [
-                        "reason": .string("file_too_large"),
-                        "maxBytes": .int(KotoAttachmentLimits.maxFileBytes),
-                        "actualBytes": .int(data.count),
-                    ]
-                )
-            )
+        if activeUploads >= concurrency {
+            await withCheckedContinuation { waitingUploads.append($0) }
         }
+        activeUploads += 1
+        defer {
+            activeUploads -= 1
+            if !waitingUploads.isEmpty && activeUploads < concurrency { waitingUploads.removeFirst().resume() }
+        }
+        try Task.checkCancellation()
 
         if let attachmentId {
             try Self.validateAttachmentId(attachmentId)
@@ -277,6 +330,12 @@ public actor KotoAttachmentClient {
         let route = try resolveRoute(for: target)
         let (url, bearerToken) = try resolveEndpointAndToken(route: route, path: "/api/v1/attachments")
 
+        if data.count > KotoAttachmentLimits.singleRequestThreshold {
+            let attachment = try await uploadParts(data, filename: filename, mimeType: mimeType, source: source,
+                                                   endpoint: url.appendingPathComponent("uploads"), token: bearerToken)
+            cacheBlob(data, for: attachment.attachmentId)
+            return attachment
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = data
@@ -308,11 +367,13 @@ public actor KotoAttachmentClient {
 
     public func download(
         attachmentId: String,
-        target: KotoAttachmentTarget = .localMachine
+        target: KotoAttachmentTarget = .localMachine,
+        thumbnail: Bool = false,
+        version: String? = nil
     ) async throws -> AttachmentDownloadResult {
         try Self.validateAttachmentId(attachmentId)
 
-        if let cached = cachedData(for: attachmentId) {
+        if !thumbnail, version == nil, let cached = cachedData(for: attachmentId) {
             return .available(data: cached, contentType: nil)
         }
 
@@ -325,9 +386,18 @@ public actor KotoAttachmentClient {
         let route = try resolveRoute(for: target)
         let (url, bearerToken) = try resolveEndpointAndToken(
             route: route,
-            path: "/api/v1/attachments/\(encodedId)"
+            path: "/api/v1/attachments/\(encodedId)" + (thumbnail ? "/thumbnail" : "")
         )
-
+        let key: String
+        if thumbnail || version != nil {
+            let identity = [url.absoluteString, bearerToken, version ?? ""].joined(separator: "\u{0}")
+            key = "v2." + SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
+            if let cached = cachedData(for: key) {
+                return .available(data: cached, contentType: thumbnail ? "image/jpeg" : nil)
+            }
+        } else {
+            key = attachmentId
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
@@ -335,16 +405,19 @@ public actor KotoAttachmentClient {
         let (responseData, httpResponse) = try await transport.send(request)
         switch httpResponse.statusCode {
         case 200:
-            cacheBlob(responseData, for: attachmentId)
+            if thumbnail && responseData.count > 1024 * 1024 {
+                throw KotoCoreError.decodingFailed("图片预览不可用")
+            }
+            cacheBlob(responseData, for: key)
             return .available(
                 data: responseData,
                 contentType: httpResponse.value(forHTTPHeaderField: "Content-Type")
             )
         case 410:
-            evictCache(for: attachmentId)
+            evictCache(for: key)
             let errResp = try? JSONDecoder().decode(KotoAttachmentErrorResponse.self, from: responseData)
             return .expired(metadata: errResp?.attachment)
-        case 404:
+        case 404, 503:
             return .notFound
         default:
             throw decodeError(
@@ -498,6 +571,7 @@ public actor KotoAttachmentClient {
     }
 
     private func storeInMemory(_ data: Data, for attachmentId: String) {
+        guard data.count <= 4 * 1024 * 1024 else { return }
         if memoryCache.count >= maxMemoryEntries, memoryCache[attachmentId] == nil, let firstKey = memoryCache.keys.first {
             memoryCache.removeValue(forKey: firstKey)
         }

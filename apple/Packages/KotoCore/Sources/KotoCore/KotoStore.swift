@@ -22,6 +22,14 @@ public final class KotoStore {
     public internal(set) var harnessCatalog: KotoHarnessCatalogSnapshot?
     public internal(set) var isRefreshingHarnessCatalog: Bool = false
     public internal(set) var projectsById: [String: KotoProject] = [:]
+    @ObservationIgnored var recentSessionOrder: [String] = []
+    @ObservationIgnored var recentSessionTasks: [String: Task<Void, Never>] = [:]
+    var readProgress: [String: SessionReadProgress] = [:]
+    @ObservationIgnored var readListTask: Task<Void, Never>?
+    var visibleReplays: [String: VisibleReplay] = [:]
+    @ObservationIgnored var replayTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var replaySuspended = false
+    var pendingSessionEdits: [String: [PendingSessionEdit]] = [:]
     var strategyBatches: [String: [StrategyBatch]] = [:]
     public internal(set) var sessionsById: [String: KotoCodingSession] = [:] {
         didSet { invalidateMovedFilePanes() }
@@ -218,7 +226,7 @@ public final class KotoStore {
     }
 
     public var sessions: [KotoCodingSession] {
-        sessionsById.values.sorted { lhs, rhs in
+        sessionsById.keys.compactMap { displaySession($0) }.sorted { lhs, rhs in
             if lhs.lastActivityAt != rhs.lastActivityAt {
                 return lhs.lastActivityAt > rhs.lastActivityAt
             }
@@ -776,6 +784,7 @@ public final class KotoStore {
 
     public func openSession(_ sessionId: String) async throws {
         await syncLocalMachineIdFromDualRouter()
+        forgetRecentSession(sessionId)
         activeSubscribedSessionIds.insert(sessionId)
         if sessionDetailsById[sessionId] == nil {
             sessionDetailsById[sessionId] = SessionDetailState(sessionId: sessionId)
@@ -792,6 +801,8 @@ public final class KotoStore {
     }
 
     public func closeSession(_ sessionId: String) async {
+        forgetRecentSession(sessionId)
+        stopVisibleReplay(sessionId)
         activeSubscribedSessionIds.remove(sessionId)
         cancelRemoteSessionRefreshTask(for: sessionId)
         if var detail = sessionDetailsById[sessionId] {
@@ -1209,12 +1220,13 @@ public final class KotoStore {
 
     public func fetchAttachmentData(
         for attachment: KotoAttachmentMetadata,
-        target: KotoAttachmentTarget = .localMachine
+        target: KotoAttachmentTarget = .localMachine,
+        thumbnail: Bool = false
     ) async throws -> AttachmentDownloadResult {
         if attachment.status == .expired {
             return .expired(metadata: attachment)
         }
-        if let cached = await attachmentClient.cachedData(for: attachment.attachmentId) {
+        if !thumbnail, attachment.kind != .image, let cached = await attachmentClient.cachedData(for: attachment.attachmentId) {
             return .available(data: cached, contentType: attachment.mimeType)
         }
         await syncLocalMachineIdFromDualRouter()
@@ -1232,7 +1244,9 @@ public final class KotoStore {
         }
         let result = try await attachmentClient.download(
             attachmentId: attachment.attachmentId,
-            target: target
+            target: target,
+            thumbnail: thumbnail,
+            version: attachment.kind == .image ? attachment.sha256 : nil
         )
         if case .expired(let updatedMetadata) = result {
             markAttachmentExpiredInMemory(
@@ -1440,7 +1454,9 @@ public final class KotoStore {
             return result
         } catch {
             let kotoError: KotoError
-            if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
+            if case KotoCoreError.timeout = error {
+                kotoError = KotoError(code: .timeout, message: "发送超时，请重试", retryable: true)
+            } else if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
                 kotoError = wireErr
             } else {
                 kotoError = KotoError(
@@ -1454,7 +1470,7 @@ public final class KotoStore {
         }
     }
 
-    /// Retries a previously `.failed` local user message entry with a fresh `clientActionId`
+    /// A timed-out prompt might already be committed. Reconcile using its original ID
     /// without clearing any unrelated draft currently typed in the Composer.
     @discardableResult
     public func retryFailedUserMessage(
@@ -1467,7 +1483,7 @@ public final class KotoStore {
 
         guard var detail = sessionDetailsById[sessionId],
               let index = detail.transcript.firstIndex(where: { $0.id == entryId }),
-              case .userMessage(let text, let attachments, _, .failed) = detail.transcript[index].kind else {
+              case .userMessage(let text, let attachments, let previousID, .failed(let failure)) = detail.transcript[index].kind else {
             throw KotoCoreError.wire(
                 KotoError(code: .notFound, message: "未找到可重试的失败消息", retryable: false)
             )
@@ -1480,7 +1496,7 @@ public final class KotoStore {
             sessionId: sessionId,
             prompt: text,
             attachments: attachments,
-            clientActionId: clientActionId,
+            clientActionId: failure.code == .timeout ? previousID ?? clientActionId : clientActionId,
             clearDraft: false
         )
     }
@@ -1490,7 +1506,11 @@ public final class KotoStore {
         turnId: String? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionCancelResult {
-        try await sendRoutedMachineRequest(
+        guard let turnId = turnId ?? sessionDetailsById[sessionId]?.activeTurn?.turnId ?? sessionsById[sessionId]?.activeTurnId,
+              !turnId.isEmpty else {
+            throw KotoCoreError.wire(KotoError(code: .conflict, message: "当前没有可停止的回复", retryable: false))
+        }
+        return try await sendRoutedMachineRequest(
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.cancel",
             params: KotoSessionCancelParams(sessionId: sessionId, turnId: turnId),
@@ -1723,15 +1743,8 @@ public final class KotoStore {
         sessionId: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let result: KotoSessionSettleResult = try await sendRoutedMachineRequest(
-            targetMachineId: sessionsById[sessionId]?.machineId,
-            method: "session.settle",
-            params: KotoSessionSettleParams(sessionId: sessionId),
-            clientActionId: clientActionId
-        )
-        sessionsById[result.session.sessionId] = result.session
-        try? cache?.upsertSession(result.session)
-        return result.session
+        try await submitSessionEdit(sessionId: sessionId, actionId: clientActionId, change: .status(.settled),
+                                    method: "session.settle", params: KotoSessionSettleParams(sessionId: sessionId))
     }
 
     @discardableResult
@@ -1739,15 +1752,8 @@ public final class KotoStore {
         sessionId: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let result: KotoSessionReopenResult = try await sendRoutedMachineRequest(
-            targetMachineId: sessionsById[sessionId]?.machineId,
-            method: "session.reopen",
-            params: KotoSessionReopenParams(sessionId: sessionId),
-            clientActionId: clientActionId
-        )
-        sessionsById[result.session.sessionId] = result.session
-        try? cache?.upsertSession(result.session)
-        return result.session
+        try await submitSessionEdit(sessionId: sessionId, actionId: clientActionId, change: .status(.idle),
+                                    method: "session.reopen", params: KotoSessionReopenParams(sessionId: sessionId))
     }
 
     @discardableResult
@@ -1756,15 +1762,8 @@ public final class KotoStore {
         title: String,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
-        let result: KotoSessionRenameResult = try await sendRoutedMachineRequest(
-            targetMachineId: sessionsById[sessionId]?.machineId,
-            method: "session.rename",
-            params: KotoSessionRenameParams(sessionId: sessionId, title: title),
-            clientActionId: clientActionId
-        )
-        sessionsById[result.session.sessionId] = result.session
-        try? cache?.upsertSession(result.session)
-        return result.session
+        try await submitSessionEdit(sessionId: sessionId, actionId: clientActionId, change: .title(title),
+                                    method: "session.rename", params: KotoSessionRenameParams(sessionId: sessionId, title: title))
     }
 
     @discardableResult
@@ -2103,7 +2102,8 @@ public final class KotoStore {
         // A live refresh can finish while the older Hub pages are in flight.
         // Prepend the missing prefix without rolling back the live draft or approvals.
         if let history, var current = sessionDetailsById[sessionId],
-           current.epochId == snapshot.epochId, current.lastSessionSeq > snapshot.sessionSeq {
+           current.epochId == snapshot.epochId,
+           current.lastSessionSeq > snapshot.sessionSeq || (!history.isEmpty && current.lastSessionSeq == snapshot.sessionSeq) {
             let boundary = current.events.first?.seq ?? current.lastSessionSeq + 1
             var older = SessionDetailState(sessionId: sessionId)
             var seen: Set<Int> = []
@@ -2159,7 +2159,8 @@ public final class KotoStore {
         // Replay recentEvents in seq order to construct normalized transcript
         var sortedEvents = snapshot.recentEvents.sorted { $0.seq < $1.seq }
         if let history, let first = sortedEvents.first?.seq, first > 1 {
-            let previous = sessionDetailsById[sessionId]?.events ?? []
+            let previous = sessionDetailsById[sessionId]?.epochId == snapshot.epochId
+                ? sessionDetailsById[sessionId]?.events ?? [] : []
             var prefix: [Int: KotoEventFrame] = [:]
             for frame in previous where frame.seq < first { prefix[frame.seq] = frame }
             for frame in history where frame.seq < first { prefix[frame.seq] = frame }
@@ -2206,6 +2207,10 @@ public final class KotoStore {
             }
         }
 
+        if !isLocalMachine(snapshot.session.machineId),
+           remoteStreamEpochs[sessionId] == nil || sessionDetailsById[sessionId]?.activeDraft?.hasChunkGap == true {
+            beginVisibleReplayIfNeeded(detail)
+        }
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.saveSessionDetail(detail, machineId: snapshot.session.machineId)
@@ -2256,6 +2261,7 @@ public final class KotoStore {
         }
 
         reduceSessionEvent(frame, into: &detail, emitNotices: true)
+        if remoteResumeTasks[sessionId] != nil { beginVisibleReplayIfNeeded(detail) }
         sessionDetailsById[sessionId] = detail
         rebuildPendingRuntimeRequestsIndex()
         try? cache?.saveSessionDetail(detail, machineId: sessionsById[sessionId]?.machineId ?? effectiveLocalMachineId)
@@ -2363,6 +2369,7 @@ public final class KotoStore {
 
         // Single batched write back to @Observable dictionaries
         for (sessionId, detail) in modifiedSessions {
+            if remoteResumeTasks[sessionId] != nil { beginVisibleReplayIfNeeded(detail) }
             sessionDetailsById[sessionId] = detail
             if let machine = sessionsById[sessionId]?.machineId, !isLocalMachine(machine) {
                 if detail.activeDraft?.hasChunkGap == true {
@@ -3213,11 +3220,14 @@ public final class KotoStore {
     }
 
     internal func removeSessionLocally(sessionId: String) {
+        forgetRecentSession(sessionId)
+        stopVisibleReplay(sessionId)
         activeSubscribedSessionIds.remove(sessionId)
         cancelRemoteSessionRefreshTask(for: sessionId)
         sessionResyncInFlight.remove(sessionId)
         overviewHydrationInFlightSessionIds.remove(sessionId)
         hydratedOverviewSeqBySessionId.removeValue(forKey: sessionId)
+        readProgress.removeValue(forKey: sessionId)
         sessionsById.removeValue(forKey: sessionId)
         sessionDetailsById.removeValue(forKey: sessionId)
         indexedDiffRequests[sessionId] = nil

@@ -268,6 +268,75 @@ extension KotoStore {
         }
     }
 
+    /// Wait for a content-free hint. A timeout or an older endpoint also triggers
+    /// reconciliation, so an event lost while resubscribing cannot leave stale data.
+    public func waitForWorkspaceChange(sessionID: String) async {
+        guard let session = sessionsById[sessionID], isMachineWritable(session.machineId) else {
+            try? await Task.sleep(for: .seconds(4))
+            return
+        }
+        do {
+            let _: [String: Bool] = try await sendRoutedMachineRequest(
+                targetMachineId: session.machineId, method: "project.directory.watch",
+                params: KotoProjectDirectoryListParams(
+                    expectedCwd: session.cwd, projectId: session.projectId, sessionId: sessionID, path: "."
+                )
+            )
+            try? await Task.sleep(for: .milliseconds(200))
+        } catch {
+            try? await Task.sleep(for: .seconds(4))
+        }
+    }
+
+    public func refreshOpenFile(sessionID: String) async {
+        guard let session = sessionsById[sessionID], isMachineWritable(session.machineId),
+              let pane = sessionFilePanes[sessionID], pane.isVisible, pane.requestID == nil,
+              pane.workspace == FileWorkspace(session), let tab = pane.selectedTab else { return }
+        func stillCurrent() -> Bool {
+            guard !Task.isCancelled, let current = sessionFilePanes[sessionID] else { return false }
+            return current.workspace == pane.workspace && current.isVisible && current.requestID == nil
+                && current.selectedTab?.snapshot == tab.snapshot
+        }
+        do {
+            let info: KotoProjectFileChunkResult = try await sendRoutedMachineRequest(
+                targetMachineId: session.machineId, method: "project.file.stat",
+                params: KotoProjectFileChunkParams(
+                    projectId: session.projectId, sessionId: sessionID, expectedCwd: session.cwd,
+                    path: tab.path, offset: 0
+                )
+            )
+            guard stillCurrent(), info.machineId == session.machineId, info.projectId == session.projectId,
+                  info.path == tab.path, info.sessionId == sessionID, !info.revision.isEmpty,
+                  info.data.isEmpty else { return }
+            if info.revision == tab.snapshot.revision {
+                if pane.failure == .offline || pane.failure == .notFound { sessionFilePanes[sessionID]?.failure = nil }
+                return
+            }
+            let page: KotoProjectFileReadResult = try await sendRoutedMachineRequest(
+                targetMachineId: session.machineId, method: "project.file.read",
+                params: KotoProjectFileReadParams(
+                    preview: tab.snapshot.previewBase64 != nil,
+                    projectId: session.projectId, path: tab.path, sessionId: sessionID,
+                    startLine: tab.snapshot.startLine, revision: info.revision
+                )
+            )
+            guard stillCurrent(), page.machineId == session.machineId, page.projectId == session.projectId,
+                  page.path == tab.path, page.revision == info.revision,
+                  var current = sessionFilePanes[sessionID],
+                  let index = current.tabs.firstIndex(where: { $0.path == tab.path }) else { return }
+            current.tabs[index].snapshot = page
+            current.tabs[index].selection = nil
+            current.tabs[index].selectionAnchor = nil
+            current.failure = nil
+            sessionFilePanes[sessionID] = current
+        } catch {
+            let failure = KotoSessionFileFailure(error)
+            if stillCurrent(), failure == .notFound || failure == .forbidden {
+                sessionFilePanes[sessionID]?.failure = failure
+            }
+        }
+    }
+
     public func selectSessionFile(path: String, sessionID: String) {
         showWorkbenchTab(.file(path), sessionID: sessionID)
     }

@@ -268,15 +268,15 @@ test("dropping a directory (inside or outside workspace) inserts an inline folde
   expect(second.composer?.prompt).toContain(`(${outsideDir}/)`);
   expect(second.composer?.prompt).not.toContain("/](");
 
-  // External non-image file: uses real local path token directly without #att or vault copy
+  // Local files retain the path token and transfer the selected version.
   const third = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideText);
   expect(third.error).toBeUndefined();
   expect(third.composer?.prompt).toContain(`[notes.md](${outsideText})`);
-  expect(third.composer?.attachments ?? []).toHaveLength(0);
+  expect(third.composer?.attachments ?? []).toHaveLength(1);
 
   // External image file: uses real local path token AND attaches image bytes for multimodal models
   const fourth = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideImage);
   expect(fourth.error).toBeUndefined();
   expect(fourth.composer?.prompt).toContain(`[shot.png](${outsideImage})`);
-  expect(fourth.composer?.attachments).toHaveLength(1);
+  expect(fourth.composer?.attachments).toHaveLength(2);
 });

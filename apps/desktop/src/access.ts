@@ -10,7 +10,7 @@ import {
   isDecision,
   type LocalView,
 } from "./onboarding-types.ts";
-import { maxPastes, validPastes } from "./paste.ts";
+import { validPastes } from "./paste.ts";
 import {
   optionFields,
   type SessionIntent,
@@ -35,6 +35,7 @@ export type Device = { machineId: string; name: string; local: boolean; connecte
 export type Intent = { targetKey?: string } & (
   | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
+  | { kind: "markRead"; sessionId: string; seq: number }
   | { kind: "switch"; machineId: string }
   | { kind: "loadSessions" | "finishSetup" }
   | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
@@ -53,6 +54,8 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
+  replaying?: boolean;
+  readProgress?: Record<string, import("./read-progress.ts").Progress>;
   installationPath?: string;
   backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];
   terminals?: import("@koto/client-core").TerminalLayout | undefined;
@@ -165,6 +168,7 @@ export function parseIntent(request: unknown): Intent {
         "layout",
         "refreshWorkspace",
         "mode",
+        "markRead",
         "switch",
         "loadSessions",
         "finishSetup",
@@ -176,6 +180,7 @@ export function parseIntent(request: unknown): Intent {
         "prompt",
         "attachFile",
         "pasteAttachment",
+        "retryAttachment",
         "removeAttachment",
         "quoteMessage",
         "removeReference",
@@ -200,11 +205,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
   const { sessionId, turnId, requestId, decision, selectedOptionId, text, answers } =
     request as Record<string, unknown>;
   const { attachmentIds, referenceSeqs } = request;
-  if (
-    attachmentIds !== undefined &&
-    (!uniqueList(attachmentIds, nonempty) ||
-      attachmentIds.length + (Array.isArray(pastedTexts) ? pastedTexts.length : 0) > maxPastes)
-  )
+  if (attachmentIds !== undefined && !uniqueList(attachmentIds, nonempty))
     throw new StatusDenied("拒绝访问");
   if (referenceSeqs !== undefined && !uniqueList(referenceSeqs, validSeq))
     throw new StatusDenied("拒绝访问");
@@ -266,12 +267,17 @@ function parsePayload(request: Record<string, unknown>): Intent {
           return { kind, machineId: request.machineId, projectId, sessionId };
       }
       break;
+    case "markRead":
+      if (keys.length === 3 && nonempty(sessionId) && validSeq(request.seq))
+        return { kind, sessionId, seq: request.seq };
+      break;
     case "switch":
       if (keys.length === 2 && nonempty(request.machineId))
         return { kind, machineId: request.machineId };
       break;
     case "attachFile":
     case "pasteAttachment":
+    case "retryAttachment":
     case "removeAttachment":
     case "quoteMessage":
     case "removeReference":
@@ -286,7 +292,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
         break;
       }
       if (keys.length !== 2 + Object.keys(target).length) break;
-      if (kind === "removeAttachment" && nonempty(attachmentId))
+      if ((kind === "removeAttachment" || kind === "retryAttachment") && nonempty(attachmentId))
         return { kind, ...target, attachmentId };
       if ((kind === "retryFailed" || kind === "discardFailed") && nonempty(failedId))
         return { kind, ...target, failedId };

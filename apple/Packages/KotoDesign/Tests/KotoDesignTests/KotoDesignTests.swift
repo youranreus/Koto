@@ -640,13 +640,13 @@ private func makeTestSession(
     )
 
     #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 0, byteSize: 1024) == nil)
-    #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 5, byteSize: 1024) != nil)
+    #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 5, byteSize: 1024) == nil)
     #expect(KotoAttachmentComposerPolicy.validateAddition(currentCount: 0, byteSize: 0) != nil)
     #expect(
         KotoAttachmentComposerPolicy.validateAddition(
             currentCount: 0,
-            byteSize: KotoAttachmentLimits.maxFileBytes + 1
-        ) != nil
+            byteSize: 10 * 1024 * 1024 + 1
+        ) == nil
     )
 
     let connected = ConnectionRouterState.connected(

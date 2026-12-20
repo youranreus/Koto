@@ -107,7 +107,11 @@ struct KotoIOSApp: App {
                 .onOpenURL { url in
                     model.handleIncomingURL(url)
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    model.store.releaseRecentSessions()
+                }
                 .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .background { model.store.releaseRecentSessions() }
                     model.handleScenePhaseChange(Self.mapScenePhase(newPhase))
                 }
                 .task {

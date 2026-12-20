@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { constants, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { constants, lstatSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -257,6 +257,44 @@ export class ProjectReadManager {
     return result;
   }
 
+  // One short-lived observer per authorized workspace. Only signal invalidation:
+  // clients re-authorize each read, including after a timeout or a dropped event.
+  private readonly watches = new Map<string, Promise<{ changed: boolean }>>();
+  async watchDirectory(params: ProjectDirectoryListParams) {
+    const { cwd } = resolveTargetDirectory(
+      this.store,
+      params.projectId,
+      params.sessionId,
+      params.expectedCwd,
+    );
+    if (params.path !== "." || !params.expectedCwd)
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Invalid workspace watch", false),
+      );
+    const pending = this.watches.get(cwd);
+    if (pending) return pending;
+    if (this.watches.size >= 32) return { changed: false };
+    const observation = new Promise<{ changed: boolean }>((resolve) => {
+      const observer = watch(
+        cwd,
+        { recursive: process.platform === "darwin", persistent: false },
+        (_, name) => {
+          if (name?.startsWith(".git/") && name !== ".git/HEAD" && name !== ".git/index") return;
+          finish(true);
+        },
+      );
+      const timeout = setTimeout(() => finish(false), 4000);
+      function finish(changed: boolean) {
+        clearTimeout(timeout);
+        observer.close();
+        resolve({ changed });
+      }
+      observer.once("error", () => finish(false));
+    }).finally(() => this.watches.delete(cwd));
+    this.watches.set(cwd, observation);
+    return observation;
+  }
+
   listDirectory(params: ProjectDirectoryListParams): ProjectDirectoryListResult {
     const { cwd, machineId } = resolveTargetDirectory(
       this.store,
@@ -293,13 +331,16 @@ export class ProjectReadManager {
     return { projectId: params.projectId, sessionId: params.sessionId, path, machineId, entries };
   }
 
-  readFileChunk(params: ProjectFileChunkParams): Promise<ProjectFileChunkResult> {
+  readFileChunk(
+    params: ProjectFileChunkParams,
+    metadataOnly = false,
+  ): Promise<ProjectFileChunkResult> {
     return this.withFile(params, async (file, path, machineId) => ({
       projectId: params.projectId,
       sessionId: params.sessionId,
       machineId,
       path,
-      ...(await readSourceChunk(file, params)),
+      ...(await readSourceChunk(file, params, metadataOnly)),
     }));
   }
 

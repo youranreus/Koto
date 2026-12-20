@@ -368,6 +368,8 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
     published = snapshot.events.filter((e) => e.event === "session.assistant_message").length;
   });
   first.selectProject(project.projectId);
+  first.saveDraft({ projectId: project.projectId, prompt: "first", pastedTexts: [pasted] });
+  await expect.poll(() => first.snapshot().attachmentUploads?.["paste-0"]).toBe("ready");
   const session = await first.createSession({ harnessId: "codex", prompt: "first" }, [pasted]);
   expect(first.snapshot().detail).toBe("ready");
   await expect.poll(() => first.snapshot().draft?.text).toBe("working");

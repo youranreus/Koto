@@ -1274,6 +1274,7 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case projectRemoved
     case sessionCreated
     case sessionUpdated
+    case readUpdated
     case sessionDeleted
     case syncResyncRequired
     case mindSessionCreated
@@ -1328,6 +1329,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .sessionCreated
         case "session.updated":
             self = .sessionUpdated
+        case "read.updated":
+            self = .readUpdated
         case "session.deleted":
             self = .sessionDeleted
         case "sync.resync_required":
@@ -1408,6 +1411,8 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("session.created")
         case .sessionUpdated:
             try container.encode("session.updated")
+        case .readUpdated:
+            try container.encode("read.updated")
         case .sessionDeleted:
             try container.encode("session.deleted")
         case .syncResyncRequired:
@@ -3796,6 +3801,10 @@ public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
     public let sha256: String
     public let status: KotoAttachmentStatus
     public let textPreview: String?
+    public let pixelWidth: Int?
+    public let pixelHeight: Int?
+    public let imageOrientation: Int?
+    public let thumbnailId: String?
     public let createdAt: String
     public let expiresAt: String
     public let expiredAt: String?
@@ -3811,6 +3820,10 @@ public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
         sha256: String,
         status: KotoAttachmentStatus,
         textPreview: String? = nil,
+        pixelWidth: Int? = nil,
+        pixelHeight: Int? = nil,
+        imageOrientation: Int? = nil,
+        thumbnailId: String? = nil,
         createdAt: String,
         expiresAt: String,
         expiredAt: String? = nil,
@@ -3825,6 +3838,10 @@ public struct KotoAttachmentMetadata: Codable, Sendable, Equatable {
         self.sha256 = sha256
         self.status = status
         self.textPreview = textPreview
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.imageOrientation = imageOrientation
+        self.thumbnailId = thumbnailId
         self.createdAt = createdAt
         self.expiresAt = expiresAt
         self.expiredAt = expiredAt

@@ -272,6 +272,7 @@ export class SessionManager {
   private readonly onPermissionRequest?: SessionManagerOptions["onPermissionRequest"];
 
   private readonly activeDrafts = new Map<string, ActiveTurnDraft>();
+  private readonly releasing = new Set<Promise<unknown>>();
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inFlightClientActions = new Map<string, Promise<unknown>>();
   private readonly pendingRuntimeRequests = new Map<string, PendingRuntimeRequestWaiter>();
@@ -1613,6 +1614,20 @@ export class SessionManager {
     return result;
   }
 
+  // Preserve receipt order across asynchronous attachment fetches. Only prompt
+  // admission is serialized; stop, approval and unrelated sessions stay available.
+  private readonly promptTails = new Map<string, Promise<SessionPromptResult>>();
+  private admitPrompt(params: SessionPromptParams, clientActionId?: string) {
+    const previous = this.promptTails.get(params.sessionId);
+    const start = () => this.executePromptSession(params, clientActionId);
+    const pending = (previous ? previous.then(start, start) : start()).finally(() => {
+      if (this.promptTails.get(params.sessionId) === pending)
+        this.promptTails.delete(params.sessionId);
+    });
+    this.promptTails.set(params.sessionId, pending);
+    return pending;
+  }
+
   async promptSession(
     params: SessionPromptParams,
     clientActionId?: string,
@@ -1621,7 +1636,7 @@ export class SessionManager {
       "session.prompt",
       clientActionId,
       (cached) => sessionPromptResultSchema.parse(cached),
-      () => this.executePromptSession(params, clientActionId),
+      () => this.admitPrompt(params, clientActionId),
     );
   }
 
@@ -2304,6 +2319,7 @@ export class SessionManager {
     if (
       session.status === "running" ||
       this.activeDrafts.has(session.sessionId) ||
+      this.promptTails.has(session.sessionId) ||
       session.activeTurnId !== undefined ||
       session.queuedTurnCount > 0 ||
       queuedTurns.length > 0
@@ -2322,25 +2338,33 @@ export class SessionManager {
       );
     }
 
-    // Unload idle harness subprocess and close any local PTYs bound to this session
-    await this.unloadIdleSession(session.sessionId, "session_settled");
-    await this.closeSessionPtys?.(session.sessionId);
-
-    let current = this.store.getSession(session.sessionId) ?? session;
-    if (current.status !== "settled" || current.harnessLoaded) {
+    this.clearIdleTimer(session.sessionId);
+    const adapter = this.adapters.get(session.harnessId);
+    const loaded = adapter?.isSessionLoaded(session.sessionId) === true;
+    const changed = session.status !== "settled" || session.harnessLoaded || loaded;
+    let current = session;
+    if (changed) {
       const updated = this.store.updateSession(
         session.sessionId,
+        { status: "settled", harnessLoaded: false },
         {
-          status: "settled",
-          harnessLoaded: false,
+          emitMachineEvent: true,
+          detachedHarness: loaded,
+          mutation: { method: "session.settle", clientActionId },
         },
-        { emitMachineEvent: true },
       );
       current = updated.session;
-      if (updated.machineEvent !== undefined) {
-        this.onMachineEvent(updated.machineEvent);
-      }
+      if (updated.machineEvent) this.onMachineEvent(updated.machineEvent);
+      if (updated.unloaded) this.onSessionEvent(session.sessionId, updated.unloaded);
     }
+    // Each adapter removes the captured instance before its first await. PTYs
+    // similarly capture their handles now. Never look them up by id on completion.
+    const releasing = Promise.allSettled([
+      loaded ? adapter?.unloadSession(session.sessionId) : undefined,
+      this.closeSessionPtys?.(session.sessionId),
+    ]);
+    this.releasing.add(releasing);
+    void releasing.then(() => this.releasing.delete(releasing));
 
     const result = sessionSettleResultSchema.parse({
       session: current,
@@ -2348,7 +2372,7 @@ export class SessionManager {
       machineSeq: this.store.getLatestSeq(),
       sessionSeq: current.sessionSeq,
     });
-    if (clientActionId !== undefined) {
+    if (!changed && clientActionId !== undefined) {
       this.store.saveClientAction(clientActionId, "session.settle", result);
     }
     return result;
@@ -2373,11 +2397,12 @@ export class SessionManager {
         }
 
         let current = session;
-        if (session.status === "settled" || session.status === "archived") {
+        const changed = session.status === "settled" || session.status === "archived";
+        if (changed) {
           const updated = this.store.updateSession(
             session.sessionId,
             { status: "idle" },
-            { emitMachineEvent: true },
+            { emitMachineEvent: true, mutation: { method: "session.reopen", clientActionId } },
           );
           current = updated.session;
           if (updated.machineEvent !== undefined) {
@@ -2391,7 +2416,7 @@ export class SessionManager {
           machineSeq: this.store.getLatestSeq(),
           sessionSeq: current.sessionSeq,
         });
-        if (clientActionId !== undefined) {
+        if (!changed && clientActionId !== undefined) {
           this.store.saveClientAction(clientActionId, "session.reopen", result);
         }
         return result;
@@ -2429,7 +2454,7 @@ export class SessionManager {
         const updated = this.store.updateSession(
           existing.sessionId,
           { title: trimmedTitle },
-          { emitMachineEvent: true },
+          { emitMachineEvent: true, mutation: { method: "session.rename", clientActionId } },
         );
         if (updated.machineEvent !== undefined) {
           this.onMachineEvent(updated.machineEvent);
@@ -2441,9 +2466,7 @@ export class SessionManager {
           machineSeq: this.store.getLatestSeq(),
           sessionSeq: updated.session.sessionSeq,
         });
-        if (clientActionId !== undefined) {
-          this.store.saveClientAction(clientActionId, "session.rename", result);
-        }
+
         return result;
       },
     );
@@ -2851,7 +2874,10 @@ export class SessionManager {
     }
     this.pendingRuntimeRequests.clear();
     this.sessionApprovedRules.clear();
-    await Promise.allSettled([...this.adapters.values()].map((adapter) => adapter.dispose()));
+    await Promise.allSettled([
+      ...this.releasing,
+      ...[...this.adapters.values()].map((adapter) => adapter.dispose()),
+    ]);
   }
 
   private scheduleIdleUnload(sessionId: string): void {

@@ -903,7 +903,9 @@ export class MachineDispatchGuard {
   assertOnlineSourceReadAllowed(input: {
     readonly method:
       | "project.search"
+      | "project.directory.watch"
       | "project.directory.list"
+      | "project.file.stat"
       | "project.file.chunk"
       | "project.file.read"
       | "project.git.status";
@@ -973,7 +975,9 @@ export class MachineDispatchGuard {
   recordOnlineSourceReadAllowed(input: {
     readonly method:
       | "project.search"
+      | "project.directory.watch"
       | "project.directory.list"
+      | "project.file.stat"
       | "project.file.chunk"
       | "project.file.read"
       | "project.git.status";

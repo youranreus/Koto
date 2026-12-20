@@ -110,6 +110,37 @@ export function LiveWorkbenchPanel({
 
   const { tabs, activeTabId, labels } = resolveLiveWorkbenchTabs(layout, view.terminals, transient);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
+  const [workspaceTick, setWorkspaceTick] = useState(0);
+  const observing = view.connected && ["files", "file", "diff"].includes(activeTab?.kind ?? "");
+  const { targetKey, scope, sessionId } = target;
+  const files = bridge.files;
+  useEffect(() => {
+    if (!observing || !files) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const observe = async () => {
+      if (document.hidden) {
+        timer = setTimeout(observe, 1000);
+        return;
+      }
+      const result = await files({ kind: "watch", targetKey, scope, sessionId }).catch(
+        () => undefined,
+      );
+      if (cancelled) return;
+      timer = setTimeout(
+        () => {
+          if (!document.hidden) setWorkspaceTick((n) => n + 1);
+          void observe();
+        },
+        result?.kind === "invalidate" ? 200 : 4000,
+      );
+    };
+    void observe();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [files, observing, targetKey, scope, sessionId]);
   const hasTabs = tabs.length > 0;
   const maximized = layout.right.mode === "maximized";
   const terminalEnabled = Boolean(view.terminals && view.connected && bridge.terminal);
@@ -490,11 +521,12 @@ export function LiveWorkbenchPanel({
           </div>
         ) : activeTab.kind === "files" || activeTab.kind === "file" ? (
           <LiveWorkbenchFiles
+            workspaceTick={workspaceTick}
             key={`${target.scope}:${activeTab.id}`}
             bridge={bridge}
             target={target}
             directory={directory}
-            remote={Boolean(view.remote)}
+            remote={Boolean(view.remote) || !view.connected}
             editor={editor}
             tab={activeTab.fileTab}
             workbenchWidth={panelWidth}
@@ -527,8 +559,10 @@ export function LiveWorkbenchPanel({
         ) : activeTab.kind === "diff" ? (
           bridge.diff ? (
             <LiveWorkbenchDiff
+              workspaceTick={workspaceTick}
               key={target.scope}
               target={target}
+              online={view.connected}
               bridge={bridge.diff}
               workbenchWidth={panelWidth}
               theme={theme}

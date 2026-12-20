@@ -114,6 +114,9 @@ struct KotoIOSSessionsTabView: View {
                 }
                 if group == .needsAttention {
                     Circle().fill(KotoDesignTokens.Colors.statusAttention).frame(width: 7, height: 7)
+                } else if model.store.hasUnreadReply(session.sessionId) {
+                    Circle().fill(KotoDesignTokens.Colors.accentFill).frame(width: 7, height: 7)
+                        .accessibilityLabel("有未读回复")
                 }
                 KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false, iconSize: 16)
             }

@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url";
-import { pasteLimit } from "./paste.ts";
 
 export type NativeAttachment =
   | { path: string }
@@ -43,8 +42,7 @@ export async function pastedAttachment(
   }
   if (!item.types.includes("image/png")) throw Error("invalid_clipboard");
   const image = await item.getType("image/png");
-  if (!(image instanceof Blob) || !image.size || image.size > pasteLimit)
-    throw Error("invalid_attachment_size");
+  if (!(image instanceof Blob) || !image.size) throw Error("invalid_attachment_size");
   return {
     filename: "粘贴的图片.png",
     mimeType: "image/png",

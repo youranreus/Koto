@@ -336,7 +336,12 @@ it("reconciles a lost creation reply including a paste on a fresh client using o
         return response;
       },
     });
-    await writer.registerProject(project);
+    const selected = await writer.registerProject(project);
+    writer.saveDraft({ projectId: selected.projectId, prompt: "write once", pastedTexts: [paste] });
+    await expect(
+      writer.createSession({ harnessId: "codex", prompt: "write once" }, [paste]),
+    ).rejects.toThrow("attachments_not_ready");
+    await expect.poll(() => writer.snapshot().attachmentUploads?.["paste-0"]).toBe("ready");
     await expect(
       writer.createSession({ harnessId: "codex", prompt: "write once" }, [paste]),
     ).rejects.toThrow(id);
@@ -584,8 +589,46 @@ it("reopens a private attachment, sends it alone and recovers a lost quote-only 
     const copy = join(stateFile, "attachments", attachment.id);
     expect(readFileSync(copy, "utf8")).toBe("private content");
     await client.connect(await connectLoopback(discovery));
+    await expect.poll(() => client.snapshot().attachmentUploads?.[attachment.id]).toBe("ready");
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    client.attachBytes(
+      { projectId },
+      { filename: "test.png", mimeType: "image/png", source: "paste_image", bytes: png },
+    );
+    const big = client.snapshot().composer?.attachments?.[0];
+    expect(big?.filename).toBe("sample.txt");
+    client.attachBytes(
+      { projectId },
+      {
+        filename: "large.bin",
+        mimeType: "application/octet-stream",
+        source: "upload",
+        bytes: new Uint8Array(13 * 1024 * 1024),
+      },
+    );
+    await expect(client.createSession({ harnessId: "codex", prompt: "" })).rejects.toThrow(
+      "attachments_not_ready",
+    );
+    await expect
+      .poll(() => Object.values(client.snapshot().attachmentUploads ?? {}))
+      .toEqual(["ready", "ready", "ready"]);
+    expect(prompts).toEqual([]);
     const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "" });
     expect(existsSync(copy)).toBe(false);
+    const files = client.snapshot().events.find((e) => e.event === "session.user_message")?.payload
+      .attachments as { attachmentId: string; thumbnailId: string }[];
+    const image = files[1];
+    if (!image?.thumbnailId) throw Error("missing image");
+    await expect(client.attachmentImage(sessionId, "wrong-id", true)).rejects.toThrow();
+    expect(await client.attachmentImage(sessionId, image.attachmentId, true)).toMatch(
+      /^data:image\/jpeg;base64,/,
+    );
+    expect(await client.attachmentImage(sessionId, image.attachmentId, false)).toBe(
+      "data:image/png;base64," + png.toString("base64"),
+    );
     await expect.poll(() => client.snapshot().events.at(-1)?.event).toBe("session.turn.completed");
     client.disconnect();
     client = reopen();

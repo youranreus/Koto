@@ -956,7 +956,11 @@ export function ComposerPanel(props: ComposerPanelProps) {
                 ? `${connected?.sendButtonLabel ?? "发送"}（Enter）`
                 : `${connected?.sendButtonLabel ?? "发送"}（⌘/Ctrl+Enter）`
           }
-          disabled={isRunning ? !hasContent || disabled : !canSendNow}
+          disabled={
+            isRunning
+              ? !hasContent || disabled || connected?.canSendOverride === false
+              : !canSendNow
+          }
           onClick={() => {
             if (composingRef.current) return;
             if (isRunning) onQueue();

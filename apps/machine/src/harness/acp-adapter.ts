@@ -46,6 +46,7 @@ import {
 } from "./adapter.ts";
 import {
   asRecord,
+  EMBEDDED_ATTACHMENT_BUDGET,
   formatAttachmentFallbackNote,
   formatThinkingLevelLabel,
   isAuthErrorMessage,
@@ -1248,7 +1249,13 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       if (effectivePrompt.length > 0) {
         promptBlocks.push({ type: "text", text: effectivePrompt });
       }
+      let embedBytes = EMBEDDED_ATTACHMENT_BUDGET;
       for (const attachment of input.attachments ?? []) {
+        if (attachment.sizeBytes > embedBytes) {
+          promptBlocks.push({ type: "text", text: formatAttachmentFallbackNote(attachment) });
+          continue;
+        }
+        embedBytes -= attachment.sizeBytes;
         if (attachment.kind === "image" && proc.capabilities.imageInput) {
           const data = readFileSync(attachment.filePath).toString("base64");
           promptBlocks.push({

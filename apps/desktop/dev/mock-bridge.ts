@@ -972,6 +972,8 @@ export function createMockScenarioController(
       if (request.kind === "cancelRead") {
         return { kind: "cancelled" };
       }
+      if (request.kind === "watch" || request.kind === "attachmentImage")
+        return { kind: "invalidate" };
       const found = MOCK_WORKSPACE_FILES.find((file) => file.path === request.path);
       if (!found) {
         return { kind: "error", message: `模拟工作区中不存在文件：${request.path}` };

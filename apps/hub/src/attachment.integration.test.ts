@@ -1017,3 +1017,157 @@ describe("koto-hub HTTP(S) Blob attachment store, auth, idempotency, 30-day TTL 
     expect(secondAtts[0]?.expiredAt).toBeDefined();
   });
 });
+
+it("resumes checked attachment parts only for the owner, rejects overcommit and commits once", async () => {
+  const { daemon, baseUrl } = await startHub({ attachmentMaxTotalBytes: 14 * 1024 * 1024 });
+  const client = await enrollDevice(daemon, baseUrl, "client", "phone");
+  const other = await enrollDevice(daemon, baseUrl, "client", "mac");
+  const bytes = Buffer.alloc(13 * 1024 * 1024 + 27, 31);
+  const sum = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const url = baseUrl + "/api/v1/attachments/uploads";
+  const headers = { Authorization: `Bearer ${client.credential}` };
+  const start = (sizeBytes = bytes.length) =>
+    fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        filename: "data.bin",
+        source: "upload",
+        mimeType: "application/octet-stream",
+        sizeBytes,
+        sha256: sum(bytes),
+      }),
+    });
+  const init = await start();
+  expect(init.status).toBe(201);
+  const { uploadId, partBytes } = (await init.json()) as { uploadId: string; partBytes: number };
+  const item = url + "/" + uploadId;
+  expect(
+    (await fetch(item, { headers: { Authorization: `Bearer ${other.credential}` } })).status,
+  ).toBe(404);
+  expect((await start(15 * 1024 * 1024)).status).toBe(413);
+  const put = (i: number, b: Buffer, digest = sum(b)) =>
+    fetch(item + "/parts/" + i, {
+      method: "PUT",
+      headers: { ...headers, "x-part-sha256": digest },
+      body: new Uint8Array(b),
+    });
+  const first = bytes.subarray(0, partBytes);
+  expect((await put(0, first, "wrong")).status).toBe(400);
+  expect((await put(0, first)).ok).toBe(true);
+  expect((await put(0, first)).ok).toBe(true);
+  expect((await put(0, Buffer.alloc(first.length))).status).toBe(409);
+  const commit = () => fetch(item + "/complete", { method: "POST", headers });
+  expect((await commit()).status).toBe(409);
+  expect(await (await fetch(item, { headers })).json()).toMatchObject({ received: [0] });
+  for (let i = 1; i * partBytes < bytes.length; i++)
+    expect((await put(i, bytes.subarray(i * partBytes, (i + 1) * partBytes))).ok).toBe(true);
+  const result = attachmentUploadResponseSchema.parse(await (await commit()).json());
+  expect(result.attachment.sha256).toBe(sum(bytes));
+  expect(await (await commit()).json()).toEqual(result);
+  const download = await fetch(baseUrl + "/api/v1/attachments/" + result.attachment.attachmentId, {
+    headers: { ...headers, Range: "bytes=13-99" },
+  });
+  expect(download.status).toBe(206);
+  expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes.subarray(13, 100));
+  const abort = await start(1024);
+  const cancelled = url + "/" + ((await abort.json()) as { uploadId: string }).uploadId;
+  expect((await fetch(cancelled, { method: "DELETE", headers })).ok).toBe(true);
+  expect((await fetch(cancelled, { headers })).status).toBe(404);
+});
+
+it("serves bounded image previews separately after a delayed backup, enforcing auth and permanent expiry", async () => {
+  const { daemon, baseUrl } = await startHub();
+  const machine = await enrollDevice(daemon, baseUrl, "machine", "Mac", "machine-photos");
+  const client = await enrollDevice(daemon, baseUrl, "client", "iPhone");
+  const url = baseUrl + "/api/v1/attachments";
+  const id = "image-photo";
+  const preview = url + "/" + id + "/thumbnail";
+  const headers = { Authorization: "Bearer " + client.credential };
+  expect((await fetch(preview, { headers })).status).toBe(404);
+  const original = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const upload = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + machine.credential,
+      "X-Koto-Attachment-Id": id,
+      "Content-Type": "image/png",
+      "X-Koto-Filename": "picture.png",
+    },
+    body: original,
+  });
+  expect(await upload.json()).toMatchObject({
+    attachment: { pixelWidth: 1, pixelHeight: 1, imageOrientation: 1, thumbnailId: id },
+  });
+  expect((await fetch(preview)).status).toBe(401);
+  const response = await fetch(preview, { headers });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/jpeg");
+  expect(
+    Buffer.from(await response.arrayBuffer())
+      .subarray(0, 2)
+      .toString("hex"),
+  ).toBe("ffd8");
+  expect(Buffer.from(await (await fetch(url + "/" + id, { headers })).arrayBuffer())).toEqual(
+    original,
+  );
+});
+
+it("restores uploads after Hub restart and releases a cancelled upload budget", async () => {
+  const { daemon, baseUrl, dataDir } = await startHub({ attachmentMaxTotalBytes: 1024 });
+  const phone = await enrollDevice(daemon, baseUrl, "client", "phone");
+  const bytes = Buffer.from("persist");
+  const headers = { Authorization: "Bearer " + phone.credential };
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const manifest = {
+    filename: "a.txt",
+    mimeType: "text/plain",
+    sizeBytes: bytes.length,
+    sha256,
+    requestId: "draft-a",
+  };
+  const start = (url: string, requestId: string) =>
+    fetch(url + "/api/v1/attachments/uploads", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...manifest, requestId }),
+    });
+  const { uploadId } = (await (await start(baseUrl, "draft-a")).json()) as { uploadId: string };
+  const duplicate = (await (await start(baseUrl, "draft-b")).json()) as { uploadId: string };
+  expect(duplicate.uploadId).not.toBe(uploadId);
+  const path = "/api/v1/attachments/uploads/" + uploadId;
+  expect(
+    (
+      await fetch(baseUrl + path + "/parts/0", {
+        method: "PUT",
+        headers: { ...headers, "x-part-sha256": sha256 },
+        body: new Uint8Array(bytes),
+      })
+    ).status,
+  ).toBe(200);
+  await cleanups.pop()?.();
+  const resumed = await startHub({
+    dataDir,
+    dbPath: join(dataDir, "hub.db"),
+    attachmentMaxTotalBytes: 1024,
+  });
+  const check = await start(resumed.baseUrl, "draft-a");
+  expect(await check.json()).toMatchObject({ uploadId, received: [0] });
+  const done = await fetch(resumed.baseUrl + path + "/complete", { method: "POST", headers });
+  expect(done.status).toBe(201);
+  expect(await (await start(resumed.baseUrl, "draft-a")).json()).toMatchObject({
+    uploadId,
+    received: [0],
+  });
+  expect(
+    (
+      await fetch(resumed.baseUrl + "/api/v1/attachments/uploads/" + duplicate.uploadId, {
+        method: "DELETE",
+        headers,
+      })
+    ).ok,
+  ).toBe(true);
+});

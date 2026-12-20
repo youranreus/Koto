@@ -1,0 +1,69 @@
+import { createHash } from "node:crypto";
+import type { AttachmentMetadata } from "@koto/protocol";
+
+// Scope both cached renditions and credentials to one authenticated connection.
+export function imageReader(base: string, token: string) {
+  const cache = new Map<string, string>();
+  let bytes = 0;
+  return async (image: AttachmentMetadata, thumbnail: boolean) => {
+    if (
+      image.status === "expired" ||
+      image.kind !== "image" ||
+      !image.thumbnailId ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(image.attachmentId)
+    )
+      throw Error("invalid_image");
+    const key = image.attachmentId + ":" + image.sha256 + ":" + thumbnail;
+    if (cache.has(key)) return cache.get(key);
+    const url = new URL(
+      "/api/v1/attachments/" + image.attachmentId + (thumbnail ? "/thumbnail" : ""),
+      base,
+    );
+    const chunks: Buffer[] = [];
+    const budget = thumbnail ? 1024 * 1024 : 64 * 1024 * 1024;
+    if (!thumbnail && image.sizeBytes > budget) throw Error("image_too_large");
+    let mime = "";
+    for (let offset = 0; offset < image.sizeBytes; offset += 1024 * 1024) {
+      const end = Math.min(image.sizeBytes, offset + 1024 * 1024) - 1;
+      const res = await fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          Authorization: "Bearer " + token,
+          ...(thumbnail ? {} : { Range: "bytes=" + offset + "-" + end }),
+        },
+      });
+      if (res.status === 404 || res.status === 503) {
+        await res.body?.cancel();
+        return;
+      }
+      mime = res.headers.get("content-type")?.split(";")[0] ?? "";
+      const length = Number(res.headers.get("content-length"));
+      if (
+        !/^image\/(png|jpeg|webp|gif|avif)$/.test(mime) ||
+        length < 1 ||
+        length > budget ||
+        !Number.isSafeInteger(length) ||
+        (thumbnail ? res.status !== 200 : res.status !== 206 || length !== end - offset + 1)
+      ) {
+        await res.body?.cancel();
+        throw Error("image_unavailable");
+      }
+      chunks.push(Buffer.from(await res.arrayBuffer()));
+      if (thumbnail) break;
+    }
+    const data = Buffer.concat(chunks);
+    if (!thumbnail && createHash("sha256").update(data).digest("hex") !== image.sha256)
+      throw Error("invalid_image");
+    const uri = "data:" + mime + ";base64," + data.toString("base64");
+    if (bytes + uri.length > 32 * 1024 * 1024) {
+      cache.clear();
+      bytes = 0;
+    }
+    if (uri.length <= 32 * 1024 * 1024 && !cache.has(key)) {
+      bytes += uri.length;
+      cache.set(key, uri);
+    }
+    return uri;
+  };
+}

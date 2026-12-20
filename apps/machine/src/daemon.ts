@@ -2345,6 +2345,7 @@ export class MachineDaemon {
           );
         }
 
+        case "project.directory.watch":
         case "project.directory.list": {
           if (!this.projectReader) {
             throw new KotoTransportError(
@@ -2361,15 +2362,19 @@ export class MachineDaemon {
           const reader = this.projectReader;
           return await this.auditedSourceRead(
             {
-              method: "project.directory.list",
+              method: req.method,
               ...parsed.data,
               rawParams,
               isLocal: connection.isLocal,
             },
-            () => reader.listDirectory(parsed.data),
+            () =>
+              req.method === "project.directory.watch"
+                ? reader.watchDirectory(parsed.data)
+                : reader.listDirectory(parsed.data),
           );
         }
 
+        case "project.file.stat":
         case "project.file.chunk": {
           const reader = this.projectReader;
           if (!reader)
@@ -2385,14 +2390,14 @@ export class MachineDaemon {
           const { projectId, sessionId, path } = parsed.data;
           return await this.auditedSourceRead(
             {
-              method: "project.file.chunk",
+              method: req.method,
               projectId,
               sessionId,
               path,
               rawParams,
               isLocal: connection.isLocal,
             },
-            () => reader.readFileChunk(parsed.data),
+            () => reader.readFileChunk(parsed.data, req.method === "project.file.stat"),
           );
         }
 

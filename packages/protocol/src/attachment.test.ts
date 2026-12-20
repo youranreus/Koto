@@ -87,7 +87,7 @@ describe("@koto/protocol attachment schemas", () => {
     expect(errResp.attachment?.status).toBe("expired");
   });
 
-  it("validates message attachment references and enforces max 5 attachments per message", () => {
+  it("validates message attachment references and supports six attachments per message", () => {
     const validPrompt = sessionPromptParamsSchema.parse({
       sessionId: "sess-1",
       prompt: "",
@@ -101,14 +101,14 @@ describe("@koto/protocol attachment schemas", () => {
         prompt: "too many",
         attachmentIds: ["a1", "a2", "a3", "a4", "a5", "a6"],
       }),
-    ).toThrow();
+    ).not.toThrow();
 
     expect(() =>
       sessionCreateParamsSchema.parse({
         projectId: "proj-1",
         attachmentIds: ["a1", "a2", "a3", "a4", "a5", "a6"],
       }),
-    ).toThrow();
+    ).not.toThrow();
 
     const attachment = {
       attachmentId: "att-1",

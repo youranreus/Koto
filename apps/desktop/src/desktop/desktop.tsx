@@ -107,6 +107,7 @@ import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
+import { useVisibleReplay } from "./visible-replay.ts";
 import {
   closeLiveBatchTabs,
   closeLiveTab,
@@ -228,7 +229,43 @@ export default function Desktop({
 }) {
   const control = typeof runtime === "object" ? runtime : undefined;
   const live = runtime !== "mock";
-  const [view, setView] = useState<View>();
+  const [received, setView] = useState<View>();
+  const view = useVisibleReplay(received);
+  const progress = view?.sessionId ? view.readProgress?.[view.sessionId] : undefined;
+  const readingId = view?.sessionId;
+  const readingKey = view?.targetKey;
+  const completed = view?.completedSeq;
+  const readable =
+    !!progress &&
+    progress.completedSeq === completed &&
+    progress.readSeq < progress.completedSeq &&
+    progress.machineId === view?.machineId &&
+    progress.epochId === view?.sessionEpoch &&
+    view?.detail === "ready" &&
+    !view.replaying;
+  useEffect(() => {
+    if (!readable || !readingKey || !readingId || !completed) return;
+    let pending = false;
+    const read = () => {
+      if (pending || !document.hasFocus() || document.visibilityState !== "visible") return;
+      const element = document.querySelector<HTMLElement>(
+        `[data-reading-session="${CSS.escape(readingId)}"][data-caught-up="true"]`,
+      );
+      if (!element || !element.getClientRects().length) return;
+      pending = true;
+      void bridge
+        .local({ kind: "markRead", targetKey: readingKey, sessionId: readingId, seq: completed })
+        .catch(() => {
+          pending = false;
+        });
+    };
+    const timer = window.setInterval(read, 500);
+    window.addEventListener("focus", read);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", read);
+    };
+  }, [readable, readingKey, readingId, completed, bridge]);
   const [error, setError] = useState("");
   const toastQueue = useToastQueue();
   const pushToast = useCallback(
@@ -853,6 +890,7 @@ function turns(
   view: View,
   skillLabels: ReadonlyMap<string, string>,
   opts: {
+    files?: DesktopBridge["files"];
     watchedTurnIds: ReadonlySet<string>;
     isStopping: boolean;
     startingLabel?: string | undefined;
@@ -873,6 +911,25 @@ function turns(
           ? row.attachments.map((att) => ({
               id: att.id,
               name: att.filename,
+              ...(att.imageRatio &&
+              att.imageVersion &&
+              opts.files &&
+              view.targetKey &&
+              view.sessionId &&
+              view.workbench?.scope
+                ? {
+                    image: {
+                      ratio: att.imageRatio,
+                      version: att.imageVersion,
+                      files: opts.files,
+                      target: {
+                        targetKey: view.targetKey,
+                        sessionId: view.sessionId,
+                        scope: view.workbench.scope,
+                      },
+                    },
+                  }
+                : {}),
               kind: (/\.(?:png|jpe?g|webp|gif)(?:（已过期）)?$/i.test(att.filename)
                 ? "image"
                 : "file") as "image" | "file",
@@ -1397,6 +1454,10 @@ function ConnectedWindow({
         : undefined;
       return {
         id: row.sessionId,
+        syncedUnread: (() => {
+          const p = view.readProgress?.[row.sessionId];
+          return p && p.machineId === row.machineId ? p.readSeq < p.completedSeq : undefined;
+        })(),
         project: { name: row.project, root: row.projectPath ?? row.path, device: row.machine },
         title: isActiveLive ? (view.session?.title ?? row.title) : row.title,
         tool: toolForHarnessId(harnessIdForTool(row.tool)),
@@ -1979,7 +2040,22 @@ function ConnectedWindow({
     () => Array.from(new Set([...inlineReferenceSeqs, ...messageReferences.map((r) => r.seq)])),
     [inlineReferenceSeqs, messageReferences],
   );
-  const attachmentCount = files.length + pastedTexts.length;
+  const uploadItems = [
+    ...files,
+    ...pastedTexts.map((_, index) => ({
+      id: "paste-" + index,
+      filename: "粘贴的文本-" + (index + 1) + ".txt",
+    })),
+  ];
+  const waitingFiles = uploadItems.filter(
+    (file) =>
+      view.attachmentUploads?.[file.id] === "uploading" ||
+      (file.id.startsWith("paste-") &&
+        view.attachmentUploads &&
+        view.attachmentUploads[file.id] === undefined),
+  );
+  const failedFiles = uploadItems.filter((file) => view.attachmentUploads?.[file.id] === "failed");
+  const uploadsBlocked = waitingFiles.length > 0 || failedFiles.length > 0;
   const selected = {
     ...(files.length ? { attachmentIds: files.map((file) => file.id) } : {}),
     ...(pastedTexts.length ? { pastedTexts } : {}),
@@ -2070,6 +2146,7 @@ function ConnectedWindow({
       references: [],
     })),
     codingTurns: turns(view, skillLabels, {
+      files: bridge.files,
       watchedTurnIds: watchedTurnIdsRef.current,
       isStopping,
       startingLabel,
@@ -2092,7 +2169,8 @@ function ConnectedWindow({
       files.length > 0 ||
       pastedTexts.length > 0 ||
       (Boolean(sessionId) && messageReferences.length > 0);
-    if (disabled || !model || !tool || tool.unavailable || !hasDraftPayload) return;
+    if (uploadsBlocked || disabled || !model || !tool || tool.unavailable || !hasDraftPayload)
+      return;
     if (draftTimerRef.current !== undefined) {
       clearTimeout(draftTimerRef.current);
       draftTimerRef.current = undefined;
@@ -2150,11 +2228,6 @@ function ConnectedWindow({
       event.preventDefault();
       if (data.files?.length > 1) {
         pushToast({ message: "请每次粘贴一个文件或图片", tone: "danger" });
-      } else if (attachmentCount >= maxPastes) {
-        pushToast({
-          message: `每条消息最多添加 ${maxPastes} 个附件，请先移除部分附件`,
-          tone: "danger",
-        });
       } else if (!busy) {
         void run({ kind: "pasteAttachment", ...target });
       }
@@ -2164,14 +2237,7 @@ function ConnectedWindow({
     const size = pasteSize(text);
     if (size <= pasteThreshold) return;
     event.preventDefault();
-    if (size > pasteLimit) {
-      pushToast({ message: "粘贴的文本超过 10 MiB，请缩短后再试", tone: "danger" });
-    } else if (attachmentCount >= maxPastes) {
-      pushToast({
-        message: `每条消息最多添加 ${maxPastes} 个附件，请先移除部分附件`,
-        tone: "danger",
-      });
-    } else {
+    {
       const nextIndex = pastedTexts.length + 1;
       const pasteToken = formatInlinePasteToken(nextIndex);
       const sepStr = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
@@ -3576,7 +3642,7 @@ function ConnectedWindow({
               if (!sessionId) return;
               void run({ kind: "removeReference", projectId, sessionId, seq });
             },
-            maxAttachments: maxPastes,
+            canSendOverride: uploadsBlocked ? false : undefined,
             removeAttachment: (attachmentId) => {
               void run({ kind: "removeAttachment", ...target, attachmentId });
             },
@@ -3623,59 +3689,75 @@ function ConnectedWindow({
             isWorktree: effectiveIsWorktree,
             branchControl: sessionId ? branchControl : null,
             controls: (
-              <CascadingModelPicker
-                sessionKind="coding"
-                tool={activeToolName}
-                model={model?.id ?? "暂无模型"}
-                effort={effort}
-                disabled={disabled}
-                deferred={!!nextStrategy}
-                catalog={modelCatalog}
-                levels={levels.map((l) => ({
-                  value: l.value,
-                  label: thinkingLevelName(l.value, l.label),
-                }))}
-                onChangeModel={(nextModel, pickedHarnessId) => {
-                  if (sessionId && pickedHarnessId && pickedHarnessId !== activeHarnessId) {
-                    setHandoffModal({
-                      sessionId,
-                      targetHarnessId: pickedHarnessId as HarnessId,
-                      modelId: nextModel,
-                    });
-                    return;
-                  }
-                  if (sessionId && view.turnActive) {
-                    setNextStrategy({ model: nextModel });
-                  } else if (sessionId) {
-                    void run({ kind: "strategy", projectId, sessionId, model: nextModel });
-                  } else {
-                    const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
-                    if (pickedHarnessId) {
-                      setDefaultHarnessId(pickedHarnessId);
-                      writeStoredDefaultHarness(pickedHarnessId);
+              <>
+                {waitingFiles.length > 0 && (
+                  <span role="status">正在上传 {waitingFiles.length} 个附件</span>
+                )}
+                {failedFiles.map((file) => (
+                  <button
+                    key={file.id}
+                    type="button"
+                    onClick={() =>
+                      void run({ kind: "retryAttachment", ...target, attachmentId: file.id })
                     }
-                    const nextDraft: Draft = {
-                      ...draft,
-                      harnessId: nextHarness,
-                      model: nextModel,
-                      thinkingLevel: undefined,
-                    };
-                    update(nextDraft);
-                    scheduleDraftPersist(nextDraft);
-                  }
-                }}
-                onChangeEffort={(thinkingLevel) => {
-                  if (sessionId && view.turnActive) {
-                    setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
-                  } else if (sessionId) {
-                    void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
-                  } else {
-                    const nextDraft: Draft = { ...draft, thinkingLevel };
-                    update(nextDraft);
-                    scheduleDraftPersist(nextDraft);
-                  }
-                }}
-              />
+                  >
+                    重试上传 {file.filename}
+                  </button>
+                ))}
+                <CascadingModelPicker
+                  sessionKind="coding"
+                  tool={activeToolName}
+                  model={model?.id ?? "暂无模型"}
+                  effort={effort}
+                  disabled={disabled}
+                  deferred={!!nextStrategy}
+                  catalog={modelCatalog}
+                  levels={levels.map((l) => ({
+                    value: l.value,
+                    label: thinkingLevelName(l.value, l.label),
+                  }))}
+                  onChangeModel={(nextModel, pickedHarnessId) => {
+                    if (sessionId && pickedHarnessId && pickedHarnessId !== activeHarnessId) {
+                      setHandoffModal({
+                        sessionId,
+                        targetHarnessId: pickedHarnessId as HarnessId,
+                        modelId: nextModel,
+                      });
+                      return;
+                    }
+                    if (sessionId && view.turnActive) {
+                      setNextStrategy({ model: nextModel });
+                    } else if (sessionId) {
+                      void run({ kind: "strategy", projectId, sessionId, model: nextModel });
+                    } else {
+                      const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
+                      if (pickedHarnessId) {
+                        setDefaultHarnessId(pickedHarnessId);
+                        writeStoredDefaultHarness(pickedHarnessId);
+                      }
+                      const nextDraft: Draft = {
+                        ...draft,
+                        harnessId: nextHarness,
+                        model: nextModel,
+                        thinkingLevel: undefined,
+                      };
+                      update(nextDraft);
+                      scheduleDraftPersist(nextDraft);
+                    }
+                  }}
+                  onChangeEffort={(thinkingLevel) => {
+                    if (sessionId && view.turnActive) {
+                      setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
+                    } else if (sessionId) {
+                      void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
+                    } else {
+                      const nextDraft: Draft = { ...draft, thinkingLevel };
+                      update(nextDraft);
+                      scheduleDraftPersist(nextDraft);
+                    }
+                  }}
+                />
+              </>
             ),
             canStop: !!view.stopTarget && !busy,
           },

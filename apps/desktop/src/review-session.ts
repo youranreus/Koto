@@ -58,6 +58,26 @@ export class ReviewSession {
       return { kind: "closed" };
     }
     const { summary, client } = active;
+    if (input.kind === "check") {
+      const next = await client.summary(
+        summary.baseRef ? { compare: true, baseRef: summary.baseRef } : {},
+      );
+      if (!current() || this.writing || active !== this.active) throw Error("会话已变更");
+      if (
+        next.workspaceVersion === summary.workspaceVersion &&
+        next.diffHash === summary.diffHash &&
+        next.branch === summary.branch &&
+        next.stagedHash === summary.stagedHash &&
+        next.unstagedHash === summary.unstagedHash &&
+        next.isGitRepository === summary.isGitRepository
+      )
+        return { kind: "validated" };
+      const reviewId = randomUUID();
+      this.pending?.abort();
+      this.pending = new AbortController();
+      this.active = { ...active, reviewId, summary: next };
+      return { kind: "summary", reviewId, summary: next };
+    }
     if (input.kind === "validate") {
       await client.validate(summary, input.path, input.range);
       if (!current() || active !== this.active) throw Error("会话已变更");

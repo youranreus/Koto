@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, renameSync, unlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join } from "node:path";
 import {
+  ATTACHMENT_HUB_MAX_TOTAL_BYTES,
   ATTACHMENT_MACHINE_TTL_MS,
   ATTACHMENT_MAX_FILE_BYTES,
-  ATTACHMENT_MAX_PER_MESSAGE,
   ATTACHMENT_MAX_REQUEST_BODY_BYTES,
   type AttachmentKind,
   type AttachmentMetadata,
@@ -14,7 +14,15 @@ import {
   attachmentSourceSchema,
   attachmentUploadResponseSchema,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import {
+  AttachmentParts,
+  createKotoError,
+  KotoTransportError,
+  type PreparedBlob,
+  sendThumbnail,
+  streamAttachment,
+  withImageInfo,
+} from "@koto/transport";
 import { type DiskSpaceCheckOptions, writeFileAtomic } from "./fs-atomic.ts";
 import type { MachineStore, StoredAttachmentRecord } from "./store.ts";
 
@@ -314,6 +322,7 @@ function headerValue(req: IncomingMessage, name: string): string | undefined {
 export class AttachmentManager {
   private readonly store: MachineStore;
   private readonly storageDir: string;
+  private readonly parts: AttachmentParts;
   private readonly maxFileBytes: number;
   private readonly maxRequestBodyBytes: number;
   private readonly maxPerMessage: number;
@@ -330,10 +339,15 @@ export class AttachmentManager {
     this.storageDir = options.storageDir;
     this.maxFileBytes = options.maxFileBytes ?? ATTACHMENT_MAX_FILE_BYTES;
     this.maxRequestBodyBytes = options.maxRequestBodyBytes ?? ATTACHMENT_MAX_REQUEST_BODY_BYTES;
-    this.maxPerMessage = options.maxPerMessage ?? ATTACHMENT_MAX_PER_MESSAGE;
+    this.maxPerMessage = options.maxPerMessage ?? Number.POSITIVE_INFINITY;
     this.ttlMs = options.ttlMs ?? ATTACHMENT_MACHINE_TTL_MS;
     this.cleanupIntervalMs = options.cleanupIntervalMs ?? DEFAULT_ATTACHMENT_CLEANUP_INTERVAL_MS;
     this.now = options.now ?? (() => Date.now());
+    this.parts = new AttachmentParts(
+      this.storageDir,
+      Math.min(options.maxFileBytes ?? Number.MAX_SAFE_INTEGER, ATTACHMENT_HUB_MAX_TOTAL_BYTES),
+      this.now,
+    );
     this.diskSpaceCheck = options.diskSpaceCheck;
     this.hubBridge = options.hubBridge ?? null;
   }
@@ -368,6 +382,7 @@ export class AttachmentManager {
   }
 
   sweepExpired(nowMs: number = this.now()): number {
+    this.parts.sweep();
     const expiredRecords = this.store.listExpiredAvailableAttachments(nowMs);
     const expiredAtIso = new Date(nowMs).toISOString();
     let count = 0;
@@ -381,7 +396,7 @@ export class AttachmentManager {
   }
 
   storeBlob(input: {
-    readonly data: Buffer;
+    readonly data: Buffer | PreparedBlob;
     readonly filename?: string;
     readonly mimeType?: string;
     readonly source?: AttachmentSource;
@@ -394,7 +409,7 @@ export class AttachmentManager {
         }),
       );
     }
-    if (input.data.length > this.maxFileBytes) {
+    if (Buffer.isBuffer(input.data) && input.data.length > this.maxFileBytes) {
       throw new KotoTransportError(
         createKotoError(
           "invalid_request",
@@ -413,15 +428,22 @@ export class AttachmentManager {
     const mimeType = normalizeMimeType(input.mimeType);
     const filename = sanitizeFilename(input.filename, mimeType);
     const kind = inferAttachmentKind(mimeType, filename);
-    const sha256 = createHash("sha256").update(input.data).digest("hex");
-    const textPreview = kind === "text" ? extractTextPreview(input.data) : undefined;
+    const sha256 = Buffer.isBuffer(input.data)
+      ? createHash("sha256").update(input.data).digest("hex")
+      : input.data.sha256;
+    const textPreview =
+      kind === "text"
+        ? extractTextPreview(Buffer.isBuffer(input.data) ? input.data : input.data.prefix)
+        : undefined;
     const attachmentId = randomUUID();
     const storagePath = join(this.storageDir, `${attachmentId}.blob`);
 
-    writeFileAtomic(storagePath, input.data, {
-      mode: 0o600,
-      ...(this.diskSpaceCheck !== undefined ? { diskSpaceCheck: this.diskSpaceCheck } : {}),
-    });
+    if (!Buffer.isBuffer(input.data)) renameSync(input.data.path, storagePath);
+    else
+      writeFileAtomic(storagePath, input.data, {
+        mode: 0o600,
+        ...(this.diskSpaceCheck !== undefined ? { diskSpaceCheck: this.diskSpaceCheck } : {}),
+      });
 
     const record = this.store.createAttachment({
       attachmentId,
@@ -442,7 +464,7 @@ export class AttachmentManager {
     // Fire-and-forget low-priority background backup to Hub (never blocks local upload or turn)
     this.hubBridge?.notifyLocalAttachmentStored(record.metadata.attachmentId);
 
-    return record.metadata;
+    return withImageInfo(record.metadata, record.storagePath);
   }
 
   async resolveForTurn(
@@ -469,7 +491,7 @@ export class AttachmentManager {
     }
 
     const resolved: ResolvedTurnAttachment[] = [];
-    for (const id of attachmentIds) {
+    const resolve = async (id: string): Promise<ResolvedTurnAttachment> => {
       if (!ATTACHMENT_ID_PATTERN.test(id)) {
         throw new KotoTransportError(
           createKotoError("invalid_request", `Invalid attachment ID format: "${id}"`, false, {
@@ -481,11 +503,10 @@ export class AttachmentManager {
 
       const record = this.store.getAttachment(id);
       if (record !== undefined && !this.isRecordExpiredOrMissing(record, nowMs)) {
-        resolved.push({
-          metadata: record.metadata,
+        return {
+          metadata: withImageInfo(record.metadata, record.storagePath),
           filePath: record.storagePath as string,
-        });
-        continue;
+        };
       }
 
       // If missing locally (or locally expired/cleaned up) and paired with Hub,
@@ -493,11 +514,10 @@ export class AttachmentManager {
       if (this.hubBridge !== null) {
         try {
           const fetched = await this.hubBridge.fetchAttachmentFromHub(id, nowMs);
-          resolved.push({
-            metadata: fetched.metadata,
+          return {
+            metadata: withImageInfo(fetched.metadata, fetched.storagePath),
             filePath: fetched.storagePath as string,
-          });
-          continue;
+          };
         } catch (err) {
           if (
             record !== undefined &&
@@ -532,8 +552,11 @@ export class AttachmentManager {
           attachmentId: id,
         }),
       );
-    }
+    };
 
+    for (let i = 0; i < attachmentIds.length; i += 3) {
+      resolved.push(...(await Promise.all(attachmentIds.slice(i, i + 3).map(resolve))));
+    }
     return resolved;
   }
 
@@ -551,13 +574,30 @@ export class AttachmentManager {
     const method = (req.method ?? "GET").toUpperCase();
     const pathname = url.pathname;
 
+    if (
+      pathname === "/api/v1/attachments/uploads" ||
+      pathname.startsWith("/api/v1/attachments/uploads/")
+    ) {
+      return this.parts.handle(req, res, "local", false, (meta, data) =>
+        this.storeBlob({
+          data,
+          filename: meta.filename,
+          mimeType: meta.mimeType,
+          source: meta.source,
+        }),
+      );
+    }
     if (pathname === "/api/v1/attachments" && method === "POST") {
       await this.handleUploadRequest(req, res);
       return;
     }
 
     if (pathname.startsWith("/api/v1/attachments/") && method === "GET") {
-      const rawId = pathname.slice("/api/v1/attachments/".length);
+      const thumbnail = pathname.endsWith("/thumbnail");
+      const rawId = pathname.slice(
+        "/api/v1/attachments/".length,
+        thumbnail ? -"/thumbnail".length : undefined,
+      );
       let attachmentId: string;
       try {
         attachmentId = decodeURIComponent(rawId);
@@ -567,7 +607,7 @@ export class AttachmentManager {
         });
         return;
       }
-      this.handleDownloadRequest(attachmentId, res);
+      await this.handleDownloadRequest(attachmentId, res, req.headers.range, thumbnail);
       return;
     }
 
@@ -662,7 +702,12 @@ export class AttachmentManager {
     }
   }
 
-  private handleDownloadRequest(attachmentId: string, res: ServerResponse): void {
+  private async handleDownloadRequest(
+    attachmentId: string,
+    res: ServerResponse,
+    range: string | undefined,
+    thumbnail: boolean,
+  ): Promise<void> {
     if (!ATTACHMENT_ID_PATTERN.test(attachmentId)) {
       sendJson(
         res,
@@ -711,7 +756,8 @@ export class AttachmentManager {
       return;
     }
 
-    const bytes = readFileSync(record.storagePath as string);
+    if (thumbnail && record.storagePath)
+      return sendThumbnail(res, record.metadata, record.storagePath);
     const asciiFallback = (() => {
       let ascii = "";
       for (let i = 0; i < record.metadata.filename.length; i += 1) {
@@ -733,9 +779,8 @@ export class AttachmentManager {
       /[!'()*]/g,
       (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
     );
-    res.writeHead(200, {
+    streamAttachment(record.storagePath as string, record.metadata.sizeBytes, range, res, {
       "Content-Type": record.metadata.mimeType,
-      "Content-Length": String(bytes.length),
       "Content-Disposition": `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`,
       "X-Content-Type-Options": "nosniff",
       ETag: `"${record.metadata.sha256}"`,
@@ -743,7 +788,6 @@ export class AttachmentManager {
       "X-Koto-Filename": encodeURIComponent(record.metadata.filename),
       "Cache-Control": "private, max-age=3600",
     });
-    res.end(bytes);
   }
 
   private isRecordExpiredOrMissing(record: StoredAttachmentRecord, nowMs: number): boolean {

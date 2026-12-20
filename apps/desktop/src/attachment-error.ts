@@ -19,9 +19,9 @@ export function attachmentError(error: unknown) {
     case "selection_changed":
       return "草稿已更改，请检查附件和引用后再发送。";
     case "invalid_attachment_size":
-      return "请添加非空文件，每个附件不能超过 10 MiB。";
+      return "请添加非空文件。";
     case "too_many_attachments":
-      return "每条消息最多添加 5 个附件。";
+      return "目标设备不支持这么多附件，请先升级。";
     case "single_attachment":
       return "一次只能添加一个文件。";
     case "invalid_reference":

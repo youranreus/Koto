@@ -680,10 +680,12 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
       },
     });
 
-    // Wait for DesktopWorkspace to reconnect & see the interrupted turn event
+    // Replay can expose the interruption while the subscription is still loading.
+    // Match the composer readiness gate before sending the follow-up.
     const interruptedView = await waitFor("interrupted turn after Machine restart", () => {
       const v = ws.currentView();
       return v.connected &&
+        v.detail === "ready" &&
         v.sessionId === agySessionId &&
         !v.turnActive &&
         v.rows.some((r) => r.eventKind === "turn_interrupted")
@@ -694,12 +696,13 @@ describe("isolated dev Machine + DesktopWorkspace integration", () => {
     expect(interruptedRow?.errorMessage).toContain("restarted");
 
     // 5. Follow-up on unresumable context must FAIL EXPLICITLY with unresumable message (NEVER fake continuation)
-    await ws.run({
+    const followUp = await ws.run({
       kind: "prompt",
       targetKey: must(interruptedView.targetKey, "unresumable.tk"),
       sessionId: agySessionId,
       prompt: "尝试继续原上下文",
     });
+    expect(followUp.error).toBeUndefined();
     const unresumableView = await waitFor("unresumable turn_failed", () => {
       const v = ws.currentView();
       return !v.turnActive && v.rows.some((r) => r.eventKind === "turn_failed") ? v : false;

@@ -57,7 +57,7 @@ extension KotoIOSModel {
 
     var activeCodingSessionDetail: SessionDetailState? {
         guard let activeCodingSessionId else { return nil }
-        return store.sessionDetailsById[activeCodingSessionId]
+        return store.displaySessionDetail(activeCodingSessionId)
     }
 
     var activeCodingProject: KotoProject? {
@@ -245,7 +245,7 @@ extension KotoIOSModel {
         codingSessionOpenTask = Task { [weak self] in
             guard let self else { return }
             if let previousId, previousId != sessionId {
-                await self.store.closeSession(previousId)
+                self.store.retainRecentSession(previousId)
             }
             guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
 
@@ -292,9 +292,7 @@ extension KotoIOSModel {
         diffFileErrorByPath.removeAll()
 
         if let closingId {
-            Task {
-                await store.closeSession(closingId)
-            }
+            store.retainRecentSession(closingId)
         }
     }
 
@@ -428,28 +426,42 @@ extension KotoIOSModel {
             return
         }
 
-        codingPendingUploadCount += 1
-        codingInlineErrorMessage = nil
-        let target = store.attachmentTarget(forSessionId: sessionId)
+        let upload = PendingUpload(sessionId: sessionId, data: data, filename: filename,
+                                   mimeType: mimeType, source: source, feedback: successFeedback)
+        codingUploads.append(upload)
+        retryCodingUpload(upload.id)
+    }
 
-        Task {
-            defer { codingPendingUploadCount = max(0, codingPendingUploadCount - 1) }
+    func cancelCodingUpload(_ id: UUID) {
+        codingUploads.first { $0.id == id }?.task?.cancel()
+        codingUploads.removeAll { $0.id == id }
+    }
+
+    func retryCodingUpload(_ id: UUID) {
+        guard let index = codingUploads.firstIndex(where: { $0.id == id && $0.task == nil }),
+              codingUploads[index].sessionId == activeCodingSessionId else { return }
+        let item = codingUploads[index]
+        let target = store.attachmentTarget(forSessionId: item.sessionId)
+        codingUploads[index].failed = false
+        codingInlineErrorMessage = nil
+        codingUploads[index].task = Task {
             do {
                 let metadata = try await store.uploadAttachment(
-                    data: data,
-                    filename: filename,
-                    mimeType: mimeType,
-                    source: source,
-                    target: target
+                    data: item.data, filename: item.filename, mimeType: item.mimeType,
+                    source: item.source, target: target
                 )
-                var current = codingPendingAttachmentsBySessionId[sessionId] ?? []
-                current.append(metadata)
-                codingPendingAttachmentsBySessionId[sessionId] = current
-                if let successFeedback {
-                    showFeedback(successFeedback)
+                try Task.checkCancellation()
+                guard target == store.attachmentTarget(forSessionId: item.sessionId) else {
+                    throw CancellationError()
                 }
+                codingUploads.removeAll { $0.id == id }
+                codingPendingAttachmentsBySessionId[item.sessionId, default: []].append(metadata)
+                if activeCodingSessionId == item.sessionId, let feedback = item.feedback { showFeedback(feedback) }
             } catch {
-                codingInlineErrorMessage = "附件上传失败：\(error.localizedDescription)"
+                guard let index = codingUploads.firstIndex(where: { $0.id == id }) else { return }
+                codingUploads[index].task = nil
+                codingUploads[index].failed = true
+                if activeCodingSessionId == item.sessionId { codingInlineErrorMessage = "附件上传失败，请重试或移除" }
             }
         }
     }
@@ -511,12 +523,12 @@ extension KotoIOSModel {
     func interruptActiveCodingTurn() {
         guard let sessionId = activeCodingSessionId,
               isActiveCodingSessionWritable,
-              !isCodingSubmitting else {
+              !isCodingSubmitting,
+              let activeTurnId = activeCodingSessionDetail?.activeTurn?.turnId ?? activeCodingSession?.activeTurnId else {
             return
         }
         isCodingSubmitting = true
         codingInlineErrorMessage = nil
-        let activeTurnId = activeCodingSessionDetail?.activeTurn?.turnId ?? activeCodingSession?.activeTurnId
 
         Task {
             defer { isCodingSubmitting = false }

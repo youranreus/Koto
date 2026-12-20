@@ -838,6 +838,10 @@ extension KotoStore {
                 try? cache?.deleteProject(projectId: payload.projectId)
             }
 
+        case .readUpdated:
+            if let progress = try? KotoJSONCodec.decode(SessionReadProgress.self, from: frame.payload) {
+                mergeReadProgress(progress, fromEvent: true)
+            }
         case .sessionCreated:
             if let payload = try? KotoJSONCodec.decode(KotoSessionCreatedPayload.self, from: frame.payload),
                payload.session.machineId != localId {
@@ -1158,6 +1162,7 @@ extension KotoStore {
                 lastNotice = .resyncedHubDirectory(reason: payload.reason)
             }
 
+            loadReadProgress(hubRouter)
             for id in activeSubscribedSessionIds {
                 if let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) {
                     scheduleRemoteSessionRefresh(sessionId: id, machineId: machine, immediate: true)
@@ -1328,25 +1333,26 @@ extension KotoStore {
            cached.activeDraft == snapshot.draftSnapshot.map({ ActiveTurnDraft(from: $0) }) {
             return
         }
-        var prefix: [KotoEventFrame] = []
-        if snapshot.recentEvents.count >= 200, let first = snapshot.recentEvents.map(\.seq).min(), first > 1,
-           cached?.events.first?.seq != 1 || (cached?.events.count ?? 0) < first - 1 {
-            do {
-                let history = try await indexedHistory(
-                    sessionId: session.sessionId, machineId: session.machineId, beforeSeq: first
-                )
-                prefix = history.entries.map(\.eventFrame)
-            } catch {
-                try Task.checkCancellation()
-                if sessionsById[session.sessionId]?.machineId == session.machineId {
-                    applySessionSnapshot(snapshot, history: [])
-                }
-                throw error
-            }
-        }
         try Task.checkCancellation()
         guard sessionsById[session.sessionId]?.machineId == session.machineId else { return }
-        applySessionSnapshot(snapshot, history: prefix)
+        // Publish the tail and attach the live listener before loading the prefix.
+        applySessionSnapshot(snapshot, history: [])
+        await resumeRemoteStream(snapshot)
+        if snapshot.recentEvents.count >= 200, let first = snapshot.recentEvents.map(\.seq).min(), first > 1,
+           cached?.epochId != snapshot.epochId || cached?.events.first?.seq != 1 || (cached?.events.count ?? 0) < first - 1 {
+            let history = try await indexedHistory(
+                sessionId: session.sessionId, machineId: session.machineId, beforeSeq: first
+            )
+            try Task.checkCancellation()
+            guard sessionsById[session.sessionId]?.machineId == session.machineId,
+                  sessionDetailsById[session.sessionId]?.epochId == snapshot.epochId else { return }
+            let prefix = history.entries.filter { $0.epochId == snapshot.epochId }.map(\.eventFrame)
+            if !prefix.isEmpty { applySessionSnapshot(snapshot, history: prefix) }
+        }
+    }
+
+    private func resumeRemoteStream(_ snapshot: KotoSessionSnapshot) async {
+        let session = snapshot.session
         let id = session.sessionId
         guard activeSubscribedSessionIds.contains(id), let hubRouter else { return }
         if remoteResumeTasks[id] != nil { sessionDetailsById[id]?.isSubscribed = false }
@@ -1540,6 +1546,13 @@ extension KotoStore {
     internal func applyRemoteIndexedTranscript(_ result: KotoHubSessionTranscriptResult) {
         let sessionId = result.sessionId
         let cached = sessionDetailsById[sessionId]
+        // An equally recent persisted transcript cannot replace an in-flight,
+        // unsaved draft during a Machine outage.
+        if let cached, cached.activeDraft != nil, cached.lastSessionSeq >= (result.entries.last?.sessionSeq ?? 0),
+           result.entries.last?.epochId == nil || result.entries.last?.epochId == cached.epochId {
+            sessionDetailsById[sessionId]?.isSubscribed = false
+            return
+        }
         if let cached, cached.lastSessionSeq > (result.entries.last?.sessionSeq ?? 0),
            !cached.events.isEmpty { return }
         let sorted = result.entries.sorted { $0.sessionSeq < $1.sessionSeq }
@@ -1596,6 +1609,7 @@ extension KotoStore {
     }
 
     private func clearHubOnlyStatePreservingLocal() {
+        resetReadProgress()
         let localId = effectiveLocalMachineId
 
         for machineId in Array(machinesById.keys) where machineId != localId {
@@ -1611,6 +1625,8 @@ extension KotoStore {
                 .map(\.sessionId)
         )
         for sessionId in remoteSessionIds {
+            forgetRecentSession(sessionId)
+            stopVisibleReplay(sessionId)
             activeSubscribedSessionIds.remove(sessionId)
             cancelRemoteSessionRefreshTask(for: sessionId)
             overviewHydrationInFlightSessionIds.remove(sessionId)
