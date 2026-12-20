@@ -252,7 +252,11 @@ private struct MindTimeline: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> MindTimelineScrollView {
-        MindTimelineScrollView()
+        let scrollView = MindTimelineScrollView()
+        // Match the SwiftUI conversation edges under the floating header and composer.
+        scrollView.topEdgeEffect.style = .soft
+        scrollView.bottomEdgeEffect.style = .soft
+        return scrollView
     }
 
     func updateUIView(_ view: MindTimelineScrollView, context: Context) {
