@@ -26,6 +26,9 @@ _Avoid_: App, Frontend, Terminal
 运行在 **Machine** 上的外部编码 Agent 执行器（如 Claude Code、Codex、Cursor ACP）。
 _Avoid_: Runner, Agent, Backend
 
+**Koto Runtime Context**（基础上下文）:
+Koto 向 **Harness** 提供的当前 **Coding Session** 的运行信息与 **Client** 展示约定，范围限于本次会话所在的 **Machine**、**Project** 和实际可用的能力。
+
 **Project**:
 某台 **Machine** 上的代码仓库或工作目录，作为一等上下文对象同时对 ADE 视图与 **Mind** 可见。
 _Avoid_: Workspace, Repo
