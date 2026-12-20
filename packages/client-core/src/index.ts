@@ -326,7 +326,12 @@ export class LocalClient {
   private commit(next: LocalRecord) {
     this.storage.save(next);
     try {
-      this.storage.attachments?.releaseUnused(allAttachments(this.record), allAttachments(next));
+      const retained = allAttachments(next);
+      const keys = new Set(retained.map((file) => file.id));
+      for (const id of this.pathChips.keys()) {
+        if (!keys.has(id)) this.pathChips.delete(id);
+      }
+      this.storage.attachments?.releaseUnused(allAttachments(this.record), retained);
     } catch {
       // Cleanup cannot undo a committed write or invalidate a confirmed receipt.
     }
@@ -1099,9 +1104,14 @@ export class LocalClient {
       )?.value ?? { projectId: target.projectId, sessionId: target.sessionId, prompt: "" }
     );
   }
+  // Keep local path identity out of the persisted attachment format and the wire.
+  private readonly pathChips = new Map<string, string>();
+  attachmentChip(id: string) {
+    return this.pathChips.get(id);
+  }
   private draftRevision = 0;
   private readonly importing = new Map<number, number>();
-  async stageAttachment(target: DraftTarget, path: string) {
+  async stageAttachment(target: DraftTarget, path: string, inlineToken?: string) {
     this.draft(target);
     const vault = this.vault();
     const selection = this.selection;
@@ -1115,7 +1125,7 @@ export class LocalClient {
         vault.releaseUnused([ref], []);
         throw Error("invalid_upload_target");
       }
-      this.attach(target, () => ref);
+      this.attach(target, () => ref, inlineToken);
     } finally {
       const count = (this.importing.get(selection) ?? 1) - 1;
       if (count) this.importing.set(selection, count);
@@ -1143,13 +1153,35 @@ export class LocalClient {
     if (!this.storage.attachments) throw Error("attachment_storage_unavailable");
     return this.storage.attachments;
   }
-  private attach(target: DraftTarget, select: (vault: AttachmentVault) => AttachmentRef) {
+  private attach(
+    target: DraftTarget,
+    select: (vault: AttachmentVault) => AttachmentRef,
+    inlineToken?: string,
+  ) {
     const draft = this.draft(target);
     const vault = this.vault();
     const ref = select(vault);
     try {
-      this.replaceDraft({ ...draft, attachments: [...(draft.attachments ?? []), ref] });
+      // Publish the file and its local path in one snapshot. Otherwise the
+      // renderer inserts a temporary chip before the path arrives.
+      let prompt = draft.prompt;
+      if (inlineToken && !prompt.includes(inlineToken)) {
+        const separator = prompt && !/\s$/.test(prompt) ? " " : "";
+        prompt += `${separator}${inlineToken} `;
+      }
+      const attachments = [...(draft.attachments ?? [])];
+      const index = inlineToken
+        ? attachments.findIndex((item) => this.pathChips.get(item.id) === inlineToken)
+        : -1;
+      if (index >= 0 && attachments[index]?.sha256 === ref.sha256) {
+        vault.releaseUnused([ref], []);
+        return;
+      }
+      if (inlineToken) this.pathChips.set(ref.id, inlineToken);
+      attachments[index < 0 ? attachments.length : index] = ref;
+      this.replaceDraft({ ...draft, prompt, attachments });
     } catch (error) {
+      this.pathChips.delete(ref.id);
       // A directory fsync may have failed after rename. Check durable state before deletion.
       try {
         vault.releaseUnused([ref], allAttachments(this.storage.load()));
@@ -1166,7 +1198,13 @@ export class LocalClient {
   removeAttachment(target: DraftTarget, id: string) {
     const draft = this.draft(target);
     if (!draft.attachments?.some((a) => a.id === id)) throw Error("missing_attachment");
-    this.replaceDraft({ ...draft, attachments: draft.attachments.filter((a) => a.id !== id) });
+    const token = this.pathChips.get(id);
+    const prompt = token ? draft.prompt.replace(token, "") : draft.prompt;
+    this.replaceDraft({
+      ...draft,
+      prompt,
+      attachments: draft.attachments.filter((a) => a.id !== id),
+    });
   }
   quoteMessage(target: DraftTarget, seq: number) {
     const draft = this.draft(target);

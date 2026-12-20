@@ -74,6 +74,66 @@ function fixture(after: (fn: () => void) => void) {
   return { client, storage, path, attachment, desktop };
 }
 const attach = { kind: "attachFile", projectId: "p" } as const;
+test("a dropped local file is first published together with its path chip", async ({
+  onTestFinished,
+}) => {
+  const { client, path } = fixture(onTestFinished);
+  const desktop = new LocalDesktop(
+    client,
+    { localPaths: true, pick: async () => undefined },
+    vi.fn(),
+  );
+  onTestFinished(() => desktop.close());
+  const prompts: string[] = [];
+  const unsubscribe = client.subscribe(({ composer }) => {
+    if (composer?.attachments?.length) prompts.push(composer.prompt);
+  });
+  onTestFinished(() => {
+    unsubscribe();
+  });
+  await desktop.run({ kind: "draft", projectId: "p", prompt: "keep" });
+  const result = await desktop.run(attach, path);
+  expect(result.composer?.attachments).toHaveLength(1);
+  expect(new Set(prompts)).toEqual(new Set([`keep [a.txt](${path}) `]));
+});
+
+test("dropping the same path twice keeps one upload and different paths stay independent", async ({
+  onTestFinished,
+}) => {
+  const { client, path } = fixture(onTestFinished);
+  const desktop = new LocalDesktop(
+    client,
+    { localPaths: true, pick: async () => undefined },
+    vi.fn(),
+  );
+  onTestFinished(() => desktop.close());
+  const first = await desktop.run(attach, path);
+  const second = await desktop.run(attach, path);
+  expect(second.composer).toEqual(first.composer);
+  const other = join(path, "..", "other");
+  mkdirSync(other);
+  const sameName = join(other, "a.txt");
+  writeFileSync(sameName, "abc");
+  const both = await desktop.run(attach, sameName);
+  expect(both.composer?.attachments).toHaveLength(2);
+  writeFileSync(sameName, "changed");
+  const changed = await desktop.run(attach, sameName);
+  expect(changed.composer?.attachments?.map((a) => a.sizeBytes)).toEqual([3, 7]);
+  expect(changed.composer?.attachments?.[0]).toEqual(first.composer?.attachments?.[0]);
+  const files = changed.composer?.attachments ?? [];
+  expect(files.map((file) => file.inlineToken)).toEqual([
+    `[a.txt](${path})`,
+    `[a.txt](${sameName})`,
+  ]);
+  const removed = await desktop.run({
+    kind: "removeAttachment",
+    projectId: "p",
+    attachmentId: files[0]?.id ?? "",
+  });
+  expect(removed.composer?.attachments).toEqual([files[1]]);
+  expect(removed.composer?.prompt.trim()).toBe(`[a.txt](${sameName})`);
+});
+
 test("offline native selection and removal survive restart without showing source paths", async ({
   onTestFinished,
 }) => {

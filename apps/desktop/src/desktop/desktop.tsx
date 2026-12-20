@@ -2034,8 +2034,10 @@ function ConnectedWindow({
       for (const att of added) {
         const alreadyRepresented =
           nextPrompt.includes(`(#att-${att.id})`) ||
-          hasRealPathTokenForFile(nextPrompt, att.filename) ||
-          hasRealPathTokenForFile(serverDraftPrompt, att.filename);
+          (att.inlineToken
+            ? nextPrompt.includes(att.inlineToken) || serverDraftPrompt.includes(att.inlineToken)
+            : hasRealPathTokenForFile(nextPrompt, att.filename) ||
+              hasRealPathTokenForFile(serverDraftPrompt, att.filename));
         if (!alreadyRepresented) {
           const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
           nextPrompt = `${nextPrompt}${sepStr}${formatInlineAttachmentToken(att.id, att.filename)} `;
@@ -3782,9 +3784,10 @@ function ConnectedWindow({
               const nextAttIds = extractInlineAttachmentIds(nextPrompt);
               for (const f of files) {
                 const removedByPlaceholder = prevAttIds.has(f.id) && !nextAttIds.has(f.id);
-                const removedByRealPath =
-                  hasRealPathTokenForFile(prompt, f.filename) &&
-                  !hasRealPathTokenForFile(nextPrompt, f.filename);
+                const removedByRealPath = f.inlineToken
+                  ? prompt.includes(f.inlineToken) && !nextPrompt.includes(f.inlineToken)
+                  : hasRealPathTokenForFile(prompt, f.filename) &&
+                    !hasRealPathTokenForFile(nextPrompt, f.filename);
                 if (removedByPlaceholder || removedByRealPath) {
                   void run({ kind: "removeAttachment", ...target, attachmentId: f.id });
                 }

@@ -91,7 +91,12 @@ export interface Followup {
   referenceSeqs?: number[];
   deliveryMode?: import("@koto/protocol").PromptDeliveryMode;
 }
-type DisplayAttachments = readonly { id: string; filename: string; sizeBytes: number }[];
+type DisplayAttachments = readonly {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  inlineToken?: string;
+}[];
 
 export interface LocalView {
   sessionEpoch?: string | undefined;

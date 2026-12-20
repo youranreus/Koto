@@ -826,8 +826,11 @@ export function transcript({
   });
 }
 
-function displayAttachments(files: LocalDraft["attachments"]) {
-  return files?.map(({ id, filename, sizeBytes }) => ({ id, filename, sizeBytes }));
+function displayAttachments(files: LocalDraft["attachments"], client?: LocalClient) {
+  return files?.map(({ id, filename, sizeBytes }) => {
+    const inlineToken = client?.attachmentChip(id);
+    return { id, filename, sizeBytes, ...(inlineToken ? { inlineToken } : {}) };
+  });
 }
 
 function operationLabel(kind: unknown) {
@@ -1114,7 +1117,7 @@ export class LocalDesktop {
       composerTarget: state.composerTarget,
       composer: state.composer && {
         ...state.composer,
-        attachments: displayAttachments(state.composer.attachments),
+        attachments: displayAttachments(state.composer.attachments, this.client),
       },
       requests: state.runtimeRequests.map(card),
       stopTarget:
@@ -1233,13 +1236,10 @@ export class LocalDesktop {
           appendDraftToken(formatLocalPathToken(attachment.path, snapshot.project?.rootPath, true));
           return this.view();
         }
-        await this.client.stageAttachment(target, attachment.path);
-        if (this.services.localPaths && current()) {
-          appendDraftToken(
-            formatLocalPathToken(attachment.path, snapshot.project?.rootPath, false),
-          );
-          return this.view();
-        }
+        const inlineToken = this.services.localPaths
+          ? formatLocalPathToken(attachment.path, snapshot.project?.rootPath, false)
+          : undefined;
+        await this.client.stageAttachment(target, attachment.path, inlineToken);
       } else {
         this.client.attachBytes(target, attachment);
       }
