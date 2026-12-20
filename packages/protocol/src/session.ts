@@ -558,6 +558,20 @@ export const sessionCreateParamsSchema = z.object({
 });
 export type SessionCreateParams = z.infer<typeof sessionCreateParamsSchema>;
 
+export const sessionCreationGetParamsSchema = z.object({
+  clientActionId: z.string().min(1),
+});
+export type SessionCreationGetParams = z.infer<typeof sessionCreationGetParamsSchema>;
+
+export const sessionCreationGetResultSchema = z.object({
+  pending: z.boolean().optional(),
+  created: z.boolean().optional(),
+  deleted: z.boolean().optional(),
+  session: codingSessionSchema.optional(),
+  firstTurnAccepted: z.boolean().optional(),
+});
+export type SessionCreationGetResult = z.infer<typeof sessionCreationGetResultSchema>;
+
 export const sessionCreateResultSchema = z.object({
   session: codingSessionSchema,
   turn: sessionTurnSchema.optional(),

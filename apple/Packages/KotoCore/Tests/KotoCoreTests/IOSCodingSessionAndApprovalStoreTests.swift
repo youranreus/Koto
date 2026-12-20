@@ -108,7 +108,7 @@ struct IOSCodingSessionAndApprovalStoreTests {
         }
     }
 
-    enum FirstReply: CaseIterable, Sendable { case accepted, rejected, lostAccepted, lostRejected }
+    enum FirstReply: CaseIterable, Sendable { case accepted, rejected, lostAccepted, lostRejected, deleted, unsupported, expired }
 
     @Test(arguments: FirstReply.allCases, [true, false])
     func firstSendReconcilesThroughHubAfterRelaunch(reply: FirstReply, attachmentOnly: Bool) async throws {
@@ -167,6 +167,18 @@ struct IOSCodingSessionAndApprovalStoreTests {
                         ))))
                     } else if method == "session.creation.get", let object = try? KotoJSONCodec.encodeToObject(session) {
                         #expect(params["clientActionId"] != nil)
+                        if reply == .deleted {
+                            conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([
+                                "deleted": .bool(true), "firstTurnAccepted": .bool(true)
+                            ]))))
+                            return
+                        }
+                        if reply == .unsupported {
+                            conn.pushServerFrame(.res(.init(id: req.id, ok: false, error: .init(
+                                code: .invalidRequest, message: "unknown method", retryable: false
+                            ))))
+                            return
+                        }
                         conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([
                             "session": .object(object), "firstTurnAccepted": .bool(accepted)
                         ]))))
@@ -185,7 +197,7 @@ struct IOSCodingSessionAndApprovalStoreTests {
             let file = KotoAttachmentMetadata(
                 attachmentId: "original", filename: "a.txt", mimeType: "text/plain", kind: .text,
                 sizeBytes: 1, sha256: String(repeating: "a", count: 64), status: .available,
-                createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2099-01-09T10:00:00.000Z"
+                createdAt: "2026-12-10T10:00:00.000Z", expiresAt: reply == .expired ? "2020-01-01T00:00:00.000Z" : "2099-01-09T10:00:00.000Z"
             )
             return (try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: file)),
                     HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
@@ -204,15 +216,14 @@ struct IOSCodingSessionAndApprovalStoreTests {
         ], updatedAt: "2026-12-12T06:00:00.000Z")
         let draft = NewCodingDraft(directory: directory)
         draft.target = .init(machine: "a", project: "p", harness: .codex)
-        if attachmentOnly {
+        if attachmentOnly || reply == .expired {
             try draft.add(Data([42]), filename: "a.txt", mime: "text/plain", source: .upload)
-        } else {
-            draft.text = "hello"
         }
+        if !attachmentOnly { draft.text = "hello" }
         #expect(!draft.canSend(using: store))
         #expect(draft.target?.machine == "a")
         draft.target = .init(machine: "b", project: "q", harness: .codex)
-        if attachmentOnly {
+        if !draft.files.isEmpty {
             #expect(!draft.canSend(using: store))
             try await draft.upload(using: store)
         }
@@ -223,6 +234,22 @@ struct IOSCodingSessionAndApprovalStoreTests {
         #expect(await draft.send(using: store) == .rejected)
         store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .online)
         #expect(recorder.proxiedMethods.isEmpty)
+        let photo = try #require(draft.beginPhotoImport())
+        #expect(!draft.canSend(using: store))
+        draft.target = .init(machine: "a", project: "p", harness: .codex)
+        #expect(draft.target?.machine == "b")
+        #expect(draft.endPhotoImport(photo))
+        draft.mode = .fullAccess
+        #expect(!draft.canSend(using: store))
+        draft.mode = .autoAcceptEdits
+        if reply == .expired {
+            #expect(await draft.send(using: store) == .rejected)
+            #expect(recorder.proxiedMethods.isEmpty)
+            try await draft.upload(using: store)
+            #expect(await transport.requestCount() == 2)
+            await store.stop()
+            return
+        }
         let outcome = await draft.send(using: store)
         if reply == .accepted || reply == .rejected {
             #expect(outcome == (accepted ? .accepted("created") : .rejected))
@@ -234,12 +261,24 @@ struct IOSCodingSessionAndApprovalStoreTests {
         }
         #expect(outcome == .pending)
         #expect(await draft.send(using: store) == .pending)
+        if reply == .deleted || reply == .unsupported {
+            let restored = NewCodingDraft(directory: directory)
+            _ = await restored.confirm(using: store)
+            #expect(restored.rejection != nil)
+            #expect((restored.pendingID != nil) == (reply == .unsupported))
+            #expect(restored.hasContent == (reply == .unsupported))
+            #expect(store.sessions.isEmpty)
+            #expect(!restored.canSend(using: store))
+            await store.stop()
+            return
+        }
         store.sessionsById["created"] = session
+        if !accepted { store.setComposerDraft("later", for: "created") }
         let resumed = NewCodingDraft(directory: directory)
         #expect(resumed.pendingID == draft.pendingID)
         #expect(await resumed.confirm(using: store) == (accepted ? .accepted("created") : .retry("created")))
         #expect(store.sessions.map(\.sessionId) == ["created"])
-        #expect(store.composerDraft(for: "created") == (accepted || attachmentOnly ? "" : "hello"))
+        #expect(store.composerDraft(for: "created") == (accepted ? "" : attachmentOnly ? "later" : "hello\n\nlater"))
         #expect(recorder.proxiedMethods.map(\.machineId) == ["b", "b"])
         #expect(recorder.proxiedMethods.map(\.method) == ["session.create", "session.creation.get"])
         let reopened = NewCodingDraft(directory: directory)
@@ -258,6 +297,14 @@ struct IOSCodingSessionAndApprovalStoreTests {
             let file = try #require(reopened.retryFiles(for: "created").first)
             #expect(try reopened.bytes(file) == Data([42]))
             let metadata = try #require(file.metadata)
+            let later = KotoAttachmentMetadata(
+                attachmentId: "later", filename: "b.txt", mimeType: "text/plain", kind: .text,
+                sizeBytes: 1, sha256: String(repeating: "b", count: 64), status: .available,
+                createdAt: metadata.createdAt, expiresAt: metadata.expiresAt
+            )
+            let merged = reopened.restoringAttachments(for: "created", into: [later])
+            #expect(merged.map(\.attachmentId) == ["original", "later"])
+            #expect(reopened.restoringAttachments(for: "created", into: merged) == merged)
             let retry = try await reopened.retryAttachments(for: "created", selected: [metadata], using: store)
             #expect(retry.count == 1)
             #expect(await transport.requestCount() == 2)

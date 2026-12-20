@@ -5,6 +5,20 @@ import KotoCore
 
 @MainActor
 struct NewCodingDraftTests {
+    @Test func discardedPhotoDoesNotJoinTheNextDraftEvenOnTheSameDevice() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        let target = NewCodingDraft.Target(machine: "a", project: "p", harness: .codex)
+        draft.target = target
+        let photo = try #require(draft.beginPhotoImport())
+        #expect(draft.hasContent)
+        draft.discard()
+        draft.target = target
+        #expect(!draft.endPhotoImport(photo))
+        #expect(!draft.hasContent)
+    }
+
     @Test func switchingMachinesScopesChoicesAndNeverSubstitutesAnInvalidDraft() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

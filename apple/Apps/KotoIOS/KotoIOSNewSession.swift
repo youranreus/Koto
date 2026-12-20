@@ -35,35 +35,6 @@ extension KotoIOSModel {
         newDraft.thinking = picker.activeThinkingLevel
     }
 
-    var draftModes: [KotoRuntimeMode] {
-        guard let target = newDraft.target, let agent = draftAgent else { return [] }
-        let ceiling = KotoStrategyPolicy.effectiveMaxRuntimeMode(
-            machineMax: store.machinesById[target.machine]?.maxRuntimeMode,
-            projectMax: store.projectsById[target.project]?.maxRuntimeMode
-        )
-        return KotoStrategyPolicy.allRuntimeModes.filter {
-            KotoStrategyPolicy.isAllowed($0, ceiling: ceiling) &&
-            KotoStrategyPolicy.supports($0, availableModes: agent.capabilities.availableModes)
-        }
-    }
-
-    var draftNotice: String? {
-        guard let target = newDraft.target else { return "点按标题选择设备和项目" }
-        if newDraft.saveFailed { return "无法保存草稿，请检查手机存储空间" }
-        if !store.isHubConnected { return "连接已断开，恢复后请手动发送" }
-        guard let machine = store.machinesById[target.machine] else { return "设备已失效，点按标题重新选择" }
-        if machine.status != .online { return "设备离线，点按标题可更换设备" }
-        if store.isMachinePanicLocked(target.machine) { return "紧急停止已生效，暂时无法发送" }
-        if store.projectsById[target.project]?.machineId != target.machine { return "项目已失效，点按标题重新选择" }
-        guard let agent = draftAgent else { return "智能体不可用，点按标题重新选择" }
-        if !draftModes.contains(newDraft.mode) { return "请重新选择执行权限" }
-        if let id = newDraft.model, !agent.models.isEmpty, !agent.models.contains(where: { $0.id == id }) {
-            return "请重新选择模型"
-        }
-        if let depth = newDraft.thinking, draftPicker?.activeThinkingLevel != depth { return "请重新选择思考深度" }
-        return nil
-    }
-
     func changeNewText(_ value: String) {
         if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: newDraft.text, new: value) {
             let name = KotoAttachmentComposerPolicy.makePastedTextFilename()
@@ -78,6 +49,19 @@ extension KotoIOSModel {
     @discardableResult
     func addNewFile(_ data: Data, _ name: String, _ mime: String, source: KotoAttachmentSource = .upload) -> Bool {
         guard codingPath == [Self.newRoute], activeCodingSessionId == nil, !creating, newDraft.pendingID == nil else { return false }
+        return saveNewFile(data, name, mime, source: source)
+    }
+
+    func importPhoto(_ token: UUID, data: Data?) {
+        guard newDraft.endPhotoImport(token) else { return }
+        guard let data else {
+            draftError = "无法读取照片，请重新选择"
+            return
+        }
+        _ = saveNewFile(data, "photo.jpg", "image/jpeg", source: .upload)
+    }
+
+    private func saveNewFile(_ data: Data, _ name: String, _ mime: String, source: KotoAttachmentSource) -> Bool {
         if let error = KotoAttachmentComposerPolicy.validateAddition(currentCount: newDraft.files.count, byteSize: data.count) {
             draftError = error
             return false
@@ -93,7 +77,7 @@ extension KotoIOSModel {
     }
 
     func sendFirstMessage() {
-        guard !creating, draftNotice == nil, newDraft.canSend(using: store) else { return }
+        guard !creating, newDraft.canSend(using: store) else { return }
         creating = true
         draftError = nil
         Task {
@@ -108,11 +92,16 @@ extension KotoIOSModel {
         while !Task.isCancelled && newDraft.pendingID == action {
             if !creating, store.isHubConnected, let machine = newDraft.target?.machine,
                store.machinesById[machine]?.status == .online {
+                let previous = newDraft.rejection
                 let result = await newDraft.confirm(using: store)
+                if result == .pending, let message = newDraft.rejection, previous != message,
+                   codingPath != [Self.newRoute] {
+                    showFeedback(message)
+                }
                 handleCreation(result)
                 if result != .pending { return }
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(newDraft.rejection == nil ? 2 : 60))
         }
     }
 
@@ -120,6 +109,9 @@ extension KotoIOSModel {
         let visible = codingPath == [Self.newRoute] && activeCodingSessionId == nil
         switch result {
         case .pending: break
+        case .deleted:
+            if visible { codingPath = [] }
+            showFeedback(newDraft.rejection ?? "会话已删除")
         case .rejected:
             let message = newDraft.rejection ?? "未能新建会话，请检查项目和智能体后重试"
             if visible { draftError = message } else { showFeedback(message) }
@@ -128,9 +120,7 @@ extension KotoIOSModel {
             if case .retry = result {
                 let message = "会话已创建，消息未发送，请在原会话中重试"
                 if visible { codingInlineErrorMessage = message } else { showFeedback(message) }
-                if activeCodingSessionId == id {
-                    codingPendingAttachmentsBySessionId[id] = newDraft.retryFiles(for: id).compactMap(\.metadata)
-                }
+                restoreRetryAttachments(for: id)
                 if store.sessionsById[id] == nil { Task { await store.refreshDirectoryNow(includingSessionId: id) } }
             }
         }
@@ -154,7 +144,7 @@ struct NewCodingTargetSheet: View {
     private var agents: [KotoHarnessCatalogEntry] { model.readyAgents(machine) }
     private var online: Bool { store.isHubConnected && store.machinesById[machine]?.status == .online }
     private var valid: Bool {
-        online && loaded == machine && !store.isMachinePanicLocked(machine) &&
+        !draft.importingPhoto && online && loaded == machine && !store.isMachinePanicLocked(machine) &&
         projects.contains { $0.projectId == project } && agents.contains { $0.harnessId == agent }
     }
 
@@ -307,7 +297,7 @@ struct NewCodingPage: View {
                     }
                     .padding(12)
                     .background(KotoDesignTokens.Colors.surfaceSubtle, in: RoundedRectangle(cornerRadius: 18))
-                    Text(model.creating ? "发送中…" : "正在确认发送结果").font(.footnote).foregroundStyle(.secondary)
+                    Text(model.creating ? "发送中…" : draft.rejection ?? "正在确认发送结果").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding()
@@ -325,7 +315,7 @@ struct NewCodingPage: View {
                     .padding(.horizontal, 14).frame(minHeight: 44)
                     .kotoFloatingControlGlass(interactive: true)
                 }
-                .buttonStyle(.plain).disabled(waiting)
+                .buttonStyle(.plain).disabled(waiting || draft.importingPhoto)
             }
             .sharedBackgroundVisibility(.hidden)
         }
@@ -338,14 +328,23 @@ struct NewCodingPage: View {
         .task(id: UploadKey(machine: onlineMachine, files: draft.files.map(\.id), retry: retry)) {
             uploadFailed = false
             guard onlineMachine != nil else { return }
-            do { try await draft.upload(using: store) }
-            catch { if !Task.isCancelled { uploadFailed = true } }
+            do {
+                while !Task.isCancelled {
+                    try await draft.upload(using: store)
+                    guard !draft.files.isEmpty, draft.pendingID == nil else { return }
+                    guard let expiry = draft.nextExpiration, expiry > Date() else {
+                        uploadFailed = true
+                        return
+                    }
+                    try await Task.sleep(for: .seconds(expiry.timeIntervalSinceNow))
+                }
+            } catch { if !Task.isCancelled { uploadFailed = true } }
         }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let notice = model.draftNotice ?? model.draftError {
+            if let notice = draft.notice(using: store) ?? model.draftError {
                 Text(notice).font(.footnote).foregroundStyle(KotoDesignTokens.Colors.statusAttention)
             }
             if uploadFailed { Button("附件上传失败，点按重试") { retry += 1 }.font(.footnote) }
@@ -370,7 +369,7 @@ struct NewCodingPage: View {
                                      skills: nil, placeholder: "发送消息", readOnly: false)
                 Button { model.sendFirstMessage() } label: { KotoIOSComposerIcon(.arrowUp) }
                     .accessibilityLabel("发送")
-                    .disabled(model.draftNotice != nil || !draft.canSend(using: store))
+                    .disabled(!draft.canSend(using: store))
             }
             .padding(3)
             .kotoFloatingComposerGlass(cornerRadius: 23)
@@ -384,33 +383,43 @@ struct NewCodingPage: View {
     private var settings: some View {
         HStack {
             if let agent = model.draftAgent, let picker = model.draftPicker {
-                Menu {
-                    ForEach(agent.models, id: \.id) { item in
-                        Button(item.name) {
-                            draft.model = item.id
-                            draft.thinking = nil
-                            model.matchDefaults()
+                if agent.models.isEmpty {
+                    Text(picker.activeModelLabel)
+                } else {
+                    Picker("模型", selection: Binding(
+                        get: { draft.model ?? "" },
+                        set: { draft.model = $0; draft.thinking = nil; model.matchDefaults() }
+                    )) {
+                        if !agent.models.contains(where: { $0.id == draft.model }) {
+                            Text("请选择模型").tag(draft.model ?? "").disabled(true)
                         }
+                        ForEach(agent.models, id: \.id) { Text($0.name).tag($0.id) }
                     }
-                } label: { Text(picker.activeModelLabel) }
-                .disabled(agent.models.isEmpty).accessibilityLabel("模型")
+                }
                 if !picker.availableThinkingLevels.isEmpty {
-                    Menu {
-                        ForEach(picker.availableThinkingLevels, id: \.value) { level in
-                            Button(level.label) { draft.thinking = level.value }
+                    Picker("思考深度", selection: Binding(
+                        get: { draft.thinking ?? "" }, set: { draft.thinking = $0 }
+                    )) {
+                        if !picker.availableThinkingLevels.contains(where: { $0.value == draft.thinking }) {
+                            Text("思考深度").tag(draft.thinking ?? "").disabled(true)
                         }
-                    } label: { Text(picker.activeThinkingLabel ?? "思考深度") }
-                    .accessibilityLabel("思考深度")
+                        ForEach(picker.availableThinkingLevels, id: \.value) { Text($0.label).tag($0.value) }
+                    }
                 }
             }
             Spacer()
-            Menu {
-                ForEach(Array(model.draftModes.enumerated()), id: \.offset) { _, mode in
-                    Button(KotoStrategyPolicy.displayName(for: mode)) { draft.mode = mode }
+            let modes = draft.allowedModes(using: store)
+            Picker("执行权限", selection: Binding(
+                get: { modes.firstIndex(of: draft.mode) ?? -1 },
+                set: { if modes.indices.contains($0) { draft.mode = modes[$0] } }
+            )) {
+                if !modes.contains(draft.mode) { Text("执行权限").tag(-1).disabled(true) }
+                ForEach(Array(modes.enumerated()), id: \.offset) { index, mode in
+                    Text(KotoStrategyPolicy.displayName(for: mode)).tag(index)
                 }
-            } label: { Text(KotoStrategyPolicy.displayName(for: draft.mode)) }
-            .accessibilityLabel("执行权限")
+            }
         }
+        .pickerStyle(.menu).labelsHidden()
         .font(.footnote).lineLimit(1).padding(.horizontal, 8)
     }
 }

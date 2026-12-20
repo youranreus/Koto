@@ -38,6 +38,7 @@ import {
   type RuntimeRequestStatus,
   runtimeModeSchema,
   runtimeRequestSchema,
+  type SessionCreationGetResult,
   type SessionEventType,
   type SessionOrigin,
   type SessionRuntimeRequestRespondResult,
@@ -57,7 +58,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 13;
+export const MACHINE_DB_SCHEMA_VERSION = 14;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -913,6 +914,15 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 14) {
+          this.db.exec(`
+            CREATE TABLE deleted_session_creations (
+              action_id TEXT PRIMARY KEY,
+              first_turn_accepted INTEGER NOT NULL
+            );
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1659,16 +1669,25 @@ export class MachineStore {
     return row !== undefined ? this.rowToCodingSession(row) : undefined;
   }
 
-  getSessionCreation(clientActionId: string): JsonObject {
+  deletedCreation(clientActionId: string): SessionCreationGetResult | undefined {
+    const deleted = this.db
+      .prepare("SELECT first_turn_accepted FROM deleted_session_creations WHERE action_id = ?")
+      .get(clientActionId);
+    return deleted
+      ? { deleted: true, firstTurnAccepted: !!deleted.first_turn_accepted }
+      : undefined;
+  }
+
+  getSessionCreation(clientActionId: string): SessionCreationGetResult {
     const row = this.db
       .prepare("SELECT session_id FROM coding_sessions WHERE creation_action_id = ?")
       .get(clientActionId) as { session_id: string } | undefined;
-    if (!row) return { created: false };
+    if (!row) return this.deletedCreation(clientActionId) ?? { created: false };
     const session = this.getSession(row.session_id);
     const turn = this.db
       .prepare("SELECT 1 FROM session_turns WHERE session_id = ? AND client_action_id = ?")
       .get(row.session_id, clientActionId);
-    return { session: session as unknown as JsonObject, firstTurnAccepted: !!turn };
+    return { session, firstTurnAccepted: !!turn };
   }
 
   createSession(
@@ -2235,6 +2254,14 @@ export class MachineStore {
     const payloadWorktreeId = input.removedWorktreeId ?? existing.worktreeId;
 
     const event = this.withTransaction(() => {
+      // Keep only the outcome for phones reconciling a lost receipt after deletion.
+      this.db
+        .prepare(`INSERT INTO deleted_session_creations (action_id, first_turn_accepted)
+          SELECT creation_action_id, EXISTS (
+            SELECT 1 FROM session_turns WHERE session_id = coding_sessions.session_id
+              AND client_action_id = creation_action_id
+          ) FROM coding_sessions WHERE session_id = ? AND creation_action_id IS NOT NULL`)
+        .run(input.sessionId);
       this.db.prepare("DELETE FROM runtime_requests WHERE session_id = ?").run(input.sessionId);
       this.db.prepare("DELETE FROM session_events WHERE session_id = ?").run(input.sessionId);
       this.db.prepare("DELETE FROM session_turns WHERE session_id = ?").run(input.sessionId);

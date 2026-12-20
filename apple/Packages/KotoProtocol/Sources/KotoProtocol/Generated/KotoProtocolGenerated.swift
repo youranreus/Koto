@@ -9781,6 +9781,38 @@ public struct KotoSessionCreatedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionCreationGetParams: Codable, Sendable, Equatable {
+    public let clientActionId: String
+
+    public init(
+        clientActionId: String
+    ) {
+        self.clientActionId = clientActionId
+    }
+}
+
+public struct KotoSessionCreationGetResult: Codable, Sendable, Equatable {
+    public let pending: Bool?
+    public let created: Bool?
+    public let deleted: Bool?
+    public let session: KotoCodingSession?
+    public let firstTurnAccepted: Bool?
+
+    public init(
+        pending: Bool? = nil,
+        created: Bool? = nil,
+        deleted: Bool? = nil,
+        session: KotoCodingSession? = nil,
+        firstTurnAccepted: Bool? = nil
+    ) {
+        self.pending = pending
+        self.created = created
+        self.deleted = deleted
+        self.session = session
+        self.firstTurnAccepted = firstTurnAccepted
+    }
+}
+
 public struct KotoSessionDeleteParams: Codable, Sendable, Equatable {
     public let sessionId: String
     public let removeWorktree: Bool?

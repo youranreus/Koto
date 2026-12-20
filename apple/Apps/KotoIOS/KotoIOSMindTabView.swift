@@ -825,6 +825,15 @@ struct KotoIOSComposerInput: View {
         )
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
+            if destination == .newCoding {
+                selectedPhotoItem = nil
+                guard !model.creating, let token = model.newDraft.beginPhotoImport() else { return }
+                Task {
+                    let data = try? await newItem.loadTransferable(type: Data.self)
+                    model.importPhoto(token, data: data)
+                }
+                return
+            }
             let key = draftKey
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self), key == draftKey {

@@ -368,6 +368,8 @@ import {
   sessionCreatedPayloadSchema,
   sessionCreateParamsSchema,
   sessionCreateResultSchema,
+  sessionCreationGetParamsSchema,
+  sessionCreationGetResultSchema,
   sessionDeletedPayloadSchema,
   sessionDeleteParamsSchema,
   sessionDeleteResultSchema,
@@ -615,6 +617,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionResyncRequiredPayloadSchema, { id: "SessionResyncRequiredPayload" });
   registry.add(sessionSubscribeAckResultSchema, { id: "SessionSubscribeAckResult" });
   registry.add(sessionCreateParamsSchema, { id: "SessionCreateParams" });
+  registry.add(sessionCreationGetParamsSchema, { id: "SessionCreationGetParams" });
+  registry.add(sessionCreationGetResultSchema, { id: "SessionCreationGetResult" });
   registry.add(sessionCreateResultSchema, { id: "SessionCreateResult" });
   registry.add(sessionListParamsSchema, { id: "SessionListParams" });
   registry.add(sessionListResultSchema, { id: "SessionListResult" });

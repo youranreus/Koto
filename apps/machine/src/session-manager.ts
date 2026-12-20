@@ -20,6 +20,7 @@ import {
   type SessionCancelResult,
   type SessionCreateParams,
   type SessionCreateResult,
+  type SessionCreationGetResult,
   type SessionDeleteParams,
   type SessionDeleteResult,
   type SessionEventType,
@@ -741,7 +742,7 @@ export class SessionManager {
     };
   }
 
-  getSessionCreation(clientActionId: string) {
+  getSessionCreation(clientActionId: string): SessionCreationGetResult {
     // The session row can be visible while the adapter is still starting.
     if (this.inFlightClientActions.has(`session.create:${clientActionId}`)) {
       return { pending: true };
@@ -753,6 +754,15 @@ export class SessionManager {
     params: SessionCreateParams,
     clientActionId?: string,
   ): Promise<SessionCreateResult> {
+    const deleted = clientActionId && this.store.deletedCreation(clientActionId);
+    if (deleted) {
+      throw new KotoTransportError(
+        createKotoError("conflict", "Session already deleted", false, {
+          deleted: true,
+          firstTurnAccepted: deleted.firstTurnAccepted === true,
+        }),
+      );
+    }
     const result = await this.runWithClientActionIdempotency(
       "session.create",
       clientActionId,

@@ -216,15 +216,18 @@ extension KotoIOSModel {
 
     // MARK: - Coding Session Open / Close / Navigation
 
+    func restoreRetryAttachments(for id: String) {
+        let current = codingPendingAttachmentsBySessionId[id] ?? []
+        codingPendingAttachmentsBySessionId[id] = newDraft.restoringAttachments(for: id, into: current)
+    }
+
     func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false, inPlace: Bool = false) {
         let previousId = activeCodingSessionId
         activeCodingSessionId = sessionId
         if !inPlace { codingPath = [sessionId] }
         if let text = newDraft.retryText(for: sessionId) {
             if store.composerDraft(for: sessionId).isEmpty { store.setComposerDraft(text, for: sessionId) }
-            if codingPendingAttachmentsBySessionId[sessionId] == nil {
-                codingPendingAttachmentsBySessionId[sessionId] = newDraft.retryFiles(for: sessionId).compactMap(\.metadata)
-            }
+            restoreRetryAttachments(for: sessionId)
         }
         highlightedSessionId = sessionId
         selectedTab = .sessions
@@ -475,6 +478,7 @@ extension KotoIOSModel {
             return
         }
 
+        let sendingRetry = newDraft.retryText(for: sessionId) != nil
         isCodingSubmitting = true
         codingInlineErrorMessage = nil
         codingPendingAttachmentsBySessionId[sessionId] = []
@@ -489,14 +493,16 @@ extension KotoIOSModel {
                     attachments: refreshed,
                     clearDraft: store.composerDraft(for: sessionId) == rawText
                 )
-                if newDraft.retryText(for: sessionId) != nil { newDraft.clearRetry(for: sessionId) }
+                if sendingRetry { newDraft.clearRetry(for: sessionId) }
                 if result.steered == true {
                     showFeedback("已实时注入当前执行回合")
                 } else if result.queued {
                     showFeedback("已自动排队为下一轮发送")
                 }
             } catch {
-                codingPendingAttachmentsBySessionId[sessionId] = attachments
+                let current = codingPendingAttachmentsBySessionId[sessionId] ?? []
+                let existing = Set(current.map(\.attachmentId))
+                codingPendingAttachmentsBySessionId[sessionId] = attachments.filter { !existing.contains($0.attachmentId) } + current
                 codingInlineErrorMessage = error.localizedDescription
             }
         }

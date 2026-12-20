@@ -85,6 +85,7 @@ import {
   type SubFrame,
   sessionCancelParamsSchema,
   sessionCreateParamsSchema,
+  sessionCreationGetParamsSchema,
   sessionDeleteParamsSchema,
   sessionDiffChunkParamsSchema,
   sessionDiffPatchParamsSchema,
@@ -2543,13 +2544,15 @@ export class MachineDaemon {
         }
 
         case "session.creation.get": {
-          const id = req.params?.clientActionId;
-          if (typeof id !== "string" || !id || !this.sessions) {
+          const parsed = sessionCreationGetParamsSchema.safeParse(req.params);
+          if (!parsed.success || !this.sessions) {
             throw new KotoTransportError(
               createKotoError("invalid_request", "Expected a creation action id", false),
             );
           }
-          return this.sessions.getSessionCreation(id);
+          return this.sessions.getSessionCreation(
+            parsed.data.clientActionId,
+          ) as unknown as JsonObject;
         }
         case "session.create": {
           this.assertAcceptingMutations();

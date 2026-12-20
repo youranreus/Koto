@@ -23,6 +23,14 @@ public final class NewCodingDraft {
         let mime: String
         let source: KotoAttachmentSource
         public fileprivate(set) var metadata: KotoAttachmentMetadata?
+
+        var expiration: Date? {
+            guard let metadata, metadata.status == .available else { return nil }
+            return (try? Date(metadata.expiresAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
+                ?? (try? Date(metadata.expiresAt, strategy: .iso8601))
+        }
+
+        var ready: Bool { expiration.map { $0 > Date() } ?? false }
     }
 
     private struct Manifest: Codable {
@@ -43,6 +51,19 @@ public final class NewCodingDraft {
     private var state: Manifest { didSet { save() } }
     public private(set) var saveFailed = false
     public private(set) var rejection: String?
+    private var photoImports = Set<UUID>()
+    public var importingPhoto: Bool { !photoImports.isEmpty }
+
+    public func beginPhotoImport() -> UUID? {
+        guard target != nil, pendingID == nil else { return nil }
+        let id = UUID()
+        photoImports.insert(id)
+        return id
+    }
+
+    public func endPhotoImport(_ id: UUID) -> Bool {
+        photoImports.remove(id) != nil
+    }
 
     public init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("NewCodingDraft")) {
         self.directory = directory
@@ -65,7 +86,7 @@ public final class NewCodingDraft {
     public var target: Target? {
         get { state.target }
         set {
-            guard state.action == nil else { return }
+            guard state.action == nil, !importingPhoto else { return }
             var next = state
             if next.target?.machine != newValue?.machine {
                 for i in next.files.indices { next.files[i].metadata = nil }
@@ -96,7 +117,7 @@ public final class NewCodingDraft {
         set { if state.action == nil { state.thinking = newValue } }
     }
     public var files: [File] { state.files }
-    public var hasContent: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
+    public var hasContent: Bool { importingPhoto || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
     public var prompt: String { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !files.isEmpty ? "请查看附件。" : text }
     public var lastMachine: String? { state.lastMachine }
 
@@ -124,6 +145,7 @@ public final class NewCodingDraft {
 
     public func discard() {
         guard state.action == nil else { return }
+        photoImports.removeAll()
         let old = files
         state = Manifest(lastMachine: state.lastMachine, choices: state.choices,
                          retries: state.retries, retryText: state.retryText)
@@ -132,12 +154,12 @@ public final class NewCodingDraft {
 }
 
 extension NewCodingDraft {
+    public var nextExpiration: Date? { files.compactMap(\.expiration).min() }
+
     public func upload(using store: KotoStore) async throws {
         guard let machine = target?.machine, state.action == nil else { return }
         for file in files {
-            if let metadata = file.metadata, metadata.status == .available,
-               let expiry = try? Date(metadata.expiresAt, strategy: .iso8601.time(includingFractionalSeconds: true)),
-               expiry > Date() { continue }
+            if file.ready { continue }
             if let index = files.firstIndex(where: { $0.id == file.id }), files[index].metadata != nil {
                 state.files[index].metadata = nil
             }
@@ -157,27 +179,52 @@ extension NewCodingDraft {
 
 extension NewCodingDraft {
     public enum Result: Equatable {
-        case pending, rejected, accepted(String), retry(String)
+        case pending, rejected, deleted, accepted(String), retry(String)
     }
 
     public var pendingID: String? { state.action }
 
-    public func canSend(using store: KotoStore) -> Bool {
-        guard let target, state.action == nil, !saveFailed, hasContent,
-              store.isHubConnected, store.machinesById[target.machine]?.status == .online,
-              store.projectsById[target.project]?.machineId == target.machine,
-              store.isProjectWritable(target.project), !store.isMachinePanicLocked(target.machine),
-              let entry = store.harnessEntry(for: target.harness, machineId: target.machine),
-              entry.enabled, entry.status == .ready,
-              files.allSatisfy({ $0.metadata?.status == .available }) else { return false }
-        if let model {
-            let selected = entry.models.first { $0.id == model }
-            if !entry.models.isEmpty && selected == nil { return false }
-            if let thinking, selected?.supportedThinkingLevels.contains(where: { $0.value == thinking }) != true {
-                return false
+    public func allowedModes(using store: KotoStore) -> [KotoRuntimeMode] {
+        guard let target, let agent = store.harnessEntry(for: target.harness, machineId: target.machine),
+              agent.enabled, agent.status == .ready else { return [] }
+        let ceiling = KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: store.machinesById[target.machine]?.maxRuntimeMode,
+            projectMax: store.projectsById[target.project]?.maxRuntimeMode
+        )
+        return KotoStrategyPolicy.allRuntimeModes.filter {
+            KotoStrategyPolicy.isAllowed($0, ceiling: ceiling) &&
+            KotoStrategyPolicy.supports($0, availableModes: agent.capabilities.availableModes)
+        }
+    }
+
+    public func notice(using store: KotoStore) -> String? {
+        guard let target else { return "点按标题选择设备和项目" }
+        if importingPhoto { return "正在导入照片…" }
+        if saveFailed { return "无法保存草稿，请检查手机存储空间" }
+        if !store.isHubConnected { return "连接已断开，恢复后请手动发送" }
+        guard let machine = store.machinesById[target.machine] else { return "设备已失效，点按标题重新选择" }
+        if machine.status != .online { return "设备离线，点按标题可更换设备" }
+        if store.isMachinePanicLocked(target.machine) { return "紧急停止已生效，暂时无法发送" }
+        if store.projectsById[target.project]?.machineId != target.machine { return "项目已失效，点按标题重新选择" }
+        guard let agent = store.harnessEntry(for: target.harness, machineId: target.machine),
+              agent.enabled, agent.status == .ready else { return "智能体不可用，点按标题重新选择" }
+        if !store.isProjectWritable(target.project) { return "项目暂时不可写" }
+        if !allowedModes(using: store).contains(mode) { return "请重新选择执行权限" }
+        if let id = model, !agent.models.isEmpty, !agent.models.contains(where: { $0.id == id }) {
+            return "请重新选择模型"
+        }
+        if let depth = thinking {
+            let selected = agent.models.first { $0.id == model }
+            if selected?.supportedThinkingLevels.contains(where: { $0.value == depth }) != true {
+                return "请重新选择思考深度"
             }
         }
-        return true
+        return nil
+    }
+
+    public func canSend(using store: KotoStore) -> Bool {
+        pendingID == nil && hasContent && notice(using: store) == nil &&
+            files.allSatisfy(\.ready)
     }
 
     public func send(using store: KotoStore) async -> Result {
@@ -206,6 +253,9 @@ extension NewCodingDraft {
             return finish(result.session, accepted: true, store: store)
         } catch {
             guard pendingID == id, case KotoCoreError.wire(let wire) = error else { return .pending }
+            if wire.details?["deleted"] == .bool(true) {
+                return finishDeletion(accepted: wire.details?["firstTurnAccepted"] == .bool(true))
+            }
             if case .string(let sessionID) = wire.details?["sessionId"] {
                 guard wire.details?["firstTurnAccepted"] == .bool(false) else { return .pending }
                 if store.sessionsById[sessionID] == nil {
@@ -218,26 +268,16 @@ extension NewCodingDraft {
                 return transfer(to: sessionID, accepted: false, store: store)
             }
             switch wire.code {
-            case .notFound, .invalidRequest, .forbidden, .unauthorized, .conflict, .rateLimited:
-                switch wire.code {
-                case .notFound: rejection = "项目或智能体已失效，请重新选择"
-                case .forbidden, .unauthorized: rejection = "没有执行权限，请检查设备和项目设置"
-                case .invalidRequest: rejection = "请检查模型、思考深度和执行权限"
-                case .rateLimited: rejection = "发送过于频繁，请稍后重试"
-                default: rejection = "未能新建会话，请检查项目后重试"
-                }
-                state.action = nil
-                return .rejected
+            case .notFound: rejection = "项目或智能体已失效，请重新选择"
+            case .forbidden, .unauthorized: rejection = "没有执行权限，请检查设备和项目设置"
+            case .invalidRequest: rejection = "请检查模型、思考深度和执行权限"
+            case .rateLimited: rejection = "发送过于频繁，请稍后重试"
+            case .conflict: rejection = "未能新建会话，请检查项目后重试"
             default: return .pending
             }
+            state.action = nil
+            return .rejected
         }
-    }
-
-    private struct Receipt: Decodable, Sendable {
-        let session: KotoCodingSession?
-        let firstTurnAccepted: Bool?
-        let pending: Bool?
-        let created: Bool?
     }
 
     /// A directory entry alone is not proof that the first message was accepted.
@@ -249,10 +289,14 @@ extension NewCodingDraft {
     private func confirm(using store: KotoStore, knownSession: String?) async -> Result {
         guard let id = pendingID, let target, store.isMachineWritable(target.machine) else { return .pending }
         do {
-            let receipt: Receipt = try await store.sendRoutedMachineRequest(
-                targetMachineId: target.machine, method: "session.creation.get", params: ["clientActionId": id]
+            let receipt: KotoSessionCreationGetResult = try await store.sendRoutedMachineRequest(
+                targetMachineId: target.machine, method: "session.creation.get", params: KotoSessionCreationGetParams(clientActionId: id)
             )
             guard pendingID == id, receipt.pending != true else { return .pending }
+            rejection = nil
+            if receipt.deleted == true {
+                return finishDeletion(accepted: receipt.firstTurnAccepted == true)
+            }
             guard let session = receipt.session else {
                 guard knownSession == nil, receipt.created == false else { return .pending }
                 state.action = nil
@@ -262,32 +306,27 @@ extension NewCodingDraft {
                   session.machineId == target.machine, session.projectId == target.project,
                   let accepted = receipt.firstTurnAccepted else { return .pending }
             return finish(session, accepted: accepted, store: store)
-        } catch { return .pending }
+        } catch {
+            if pendingID == id, case KotoCoreError.wire(let wire) = error,
+               [.invalidRequest, .notFound, .forbidden, .protocolIncompatible].contains(wire.code) {
+                rejection = "暂时无法确认发送结果，请检查设备和服务端版本及访问权限。为避免重复发送，已保留本次请求。"
+            }
+            return .pending
+        }
+    }
+
+    private func finishDeletion(accepted: Bool) -> Result {
+        let old = files
+        state = Manifest(lastMachine: state.lastMachine, choices: state.choices,
+                         retries: state.retries, retryText: state.retryText)
+        erase(old)
+        rejection = accepted ? "消息已发送，会话已在设备上删除" : "会话已在设备上删除，未重新发送消息"
+        return .deleted
     }
 
     private func finish(_ session: KotoCodingSession, accepted: Bool, store: KotoStore) -> Result {
-        let id = session.sessionId
-        let newer = store.sessionsById[id].map {
-            $0.sessionSeq > session.sessionSeq || $0.updatedAt > session.updatedAt
-        } ?? false
-        if !newer {
-            store.sessionsById[id] = session
-            try? store.cache?.upsertSession(session)
-        }
-        // Bridge the gap before the first snapshot, using the same identity as
-        // the authoritative user event without advancing the replay cursor.
-        if accepted, let action = pendingID {
-            var detail = store.sessionDetailsById[id] ?? SessionDetailState(sessionId: id)
-            let entryID = KotoStore.actionEntryId(action)
-            if !detail.transcript.contains(where: { $0.id == entryID }) {
-                detail.transcript.insert(TranscriptEntry(
-                    id: entryID, seq: nil, turnId: nil, timestamp: session.createdAt,
-                    kind: .userMessage(text: prompt, attachments: files.compactMap(\.metadata),
-                                       clientActionId: action, deliveryState: .pending)
-                ), at: 0)
-                store.sessionDetailsById[id] = detail
-            }
-        }
+        store.applyCreationReceipt(session, action: accepted ? pendingID : nil,
+                                   prompt: prompt, attachments: files.compactMap(\.metadata))
         return transfer(to: session.sessionId, accepted: accepted, store: store)
     }
 
@@ -300,8 +339,9 @@ extension NewCodingDraft {
             next.choices[target.machine] = target
         } else {
             next.retries[id] = files
-            next.retryText[id] = text
-            store.setComposerDraft(text, for: id)
+            let combined = [text, store.composerDraft(for: id)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            next.retryText[id] = combined
+            store.setComposerDraft(combined, for: id)
         }
         state = next
         if accepted { erase(previous.files) }
@@ -310,6 +350,13 @@ extension NewCodingDraft {
 
     public func retryText(for id: String) -> String? { state.retryText[id] }
     public func retryFiles(for id: String) -> [File] { state.retries[id] ?? [] }
+
+    public func restoringAttachments(for id: String, into current: [KotoAttachmentMetadata]) -> [KotoAttachmentMetadata] {
+        let existing = Set(current.map(\.attachmentId))
+        let recovered = retryFiles(for: id).compactMap(\.metadata)
+        return recovered.filter { !existing.contains($0.attachmentId) } + current
+    }
+
     public func updateRetryText(_ text: String, for id: String) {
         if state.retryText[id] != nil { state.retryText[id] = text }
     }
@@ -346,6 +393,7 @@ extension NewCodingDraft {
     }
 
     public func reset() {
+        photoImports.removeAll()
         state = Manifest()
         try? FileManager.default.removeItem(at: directory)
     }
@@ -362,5 +410,33 @@ extension NewCodingDraft {
             projects.first { $0 == choice?.project } ?? (original == nil && projects.count == 1 ? projects.first : nil),
             agents.first { $0 == choice?.harness } ?? (original == nil && agents.count == 1 ? agents.first : nil)
         )
+    }
+}
+
+extension KotoStore {
+    func applyCreationReceipt(_ session: KotoCodingSession, action: String?, prompt: String,
+                              attachments: [KotoAttachmentMetadata]) {
+        let id = session.sessionId
+        let newer = sessionsById[id].map {
+            $0.sessionSeq > session.sessionSeq || $0.updatedAt > session.updatedAt
+        } ?? false
+        if !newer {
+            sessionsById[id] = session
+            try? cache?.upsertSession(session)
+        }
+        // Bridge the gap before the first snapshot, using the same identity as
+        // the authoritative user event without advancing the replay cursor.
+        if let action {
+            var detail = sessionDetailsById[id] ?? SessionDetailState(sessionId: id)
+            let entryID = KotoStore.actionEntryId(action)
+            if !detail.transcript.contains(where: { $0.id == entryID }) {
+                detail.transcript.insert(TranscriptEntry(
+                    id: entryID, seq: nil, turnId: nil, timestamp: session.createdAt,
+                    kind: .userMessage(text: prompt, attachments: attachments,
+                                       clientActionId: action, deliveryState: .pending)
+                ), at: 0)
+                sessionDetailsById[id] = detail
+            }
+        }
     }
 }

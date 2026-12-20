@@ -10056,6 +10056,42 @@
       ],
       "type": "object"
     },
+    "SessionCreationGetParams": {
+      "$id": "#/$defs/SessionCreationGetParams",
+      "additionalProperties": false,
+      "properties": {
+        "clientActionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientActionId"
+      ],
+      "type": "object"
+    },
+    "SessionCreationGetResult": {
+      "$id": "#/$defs/SessionCreationGetResult",
+      "additionalProperties": false,
+      "properties": {
+        "created": {
+          "type": "boolean"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "firstTurnAccepted": {
+          "type": "boolean"
+        },
+        "pending": {
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "#/$defs/CodingSession"
+        }
+      },
+      "type": "object"
+    },
     "SessionDeleteParams": {
       "$id": "#/$defs/SessionDeleteParams",
       "additionalProperties": false,

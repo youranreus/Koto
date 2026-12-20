@@ -515,6 +515,18 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     expect(deleteRes.sessionId).toBe(sessionId);
     expect(deleteRes.worktreeRemoved).toBe(false);
 
+    await expect(
+      client.mux.request("session.creation.get", { clientActionId: "act-del-create" }),
+    ).resolves.toEqual({ deleted: true, firstTurnAccepted: true });
+
+    await expect(
+      client.mux.request(
+        "session.create",
+        { projectId: reg.project.projectId, harnessId: "antigravity", prompt: "lost receipt" },
+        { clientActionId: "act-del-create" },
+      ),
+    ).rejects.toMatchObject({ kotoError: { code: "conflict", details: { deleted: true } } });
+
     // SQLite records are completely purged
     expect(daemon.getStore().getSession(sessionId)).toBeUndefined();
     expect(daemon.getStore().listQueuedTurns(sessionId)).toEqual([]);
