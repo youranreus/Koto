@@ -97,6 +97,25 @@ struct IOSCodingSessionAndApprovalStoreTests {
         )
     }
 
+    @Test func reopenUnlocksRowWhenDirectoryConfirmsBeforeReply() {
+        let store = KotoStore()
+        let base = Self.makeSession(id: "s", machineId: "b", projectId: "q", title: "test", status: .settled)
+        store.sessionsById["s"] = base
+        store.pendingSessionEdits["s"] = [.init(id: "first", base: base, change: .status(.idle))]
+        #expect(store.sessions.first?.status == .idle)
+        #expect(store.pendingSessionEditIDs == ["s"])
+
+        let reopened = Self.makeSession(id: "s", machineId: "b", projectId: "q", title: "test", status: .idle)
+        store.sessionsById["s"] = reopened
+        #expect(store.pendingSessionEditIDs.isEmpty)
+        store.pendingSessionEdits["s"]?.append(.init(id: "second", base: reopened, change: .status(.settled)))
+        store.pendingSessionEdits["s"]?.removeAll { $0.id == "first" }
+        #expect(store.pendingSessionEditIDs == ["s"])
+        store.pendingSessionEdits["s"] = nil
+        #expect(store.pendingSessionEditIDs.isEmpty)
+        #expect(store.sessions.first?.status == .idle)
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(3),
         condition: @MainActor () -> Bool

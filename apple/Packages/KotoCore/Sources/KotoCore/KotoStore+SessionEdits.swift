@@ -12,6 +12,16 @@ extension KotoStore {
         let change: Change
     }
 
+    /// Match displaySession's optimistic overlay. A directory update may
+    /// supersede the edit before the command reply reaches this client.
+    public var pendingSessionEditIDs: Set<String> {
+        Set(pendingSessionEdits.compactMap { id, edits in
+            guard let current = sessionsById[id],
+                  edits.contains(where: { $0.base == current }) else { return nil }
+            return id
+        })
+    }
+
     // All three reversible session commands return the same authority envelope.
     private struct SessionEditResult: Decodable, Sendable {
         let session: KotoCodingSession

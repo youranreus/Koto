@@ -11,11 +11,12 @@ struct KotoIOSSessionsTabView: View {
     @State private var renameTarget: KotoIOSSessionRowPresentation?
     @State private var deleteTarget: KotoIOSSessionRowPresentation?
     @State private var titleDraft = ""
-    @State private var pendingIDs: Set<String> = []
+    @State private var deletingIDs: Set<String> = []
     @State private var actionError: String?
 
     var body: some View {
         let sections = model.sessionsListPresentation.sections
+        let pendingIDs = model.store.pendingSessionEditIDs.union(deletingIDs)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if sections.isEmpty {
@@ -49,7 +50,7 @@ struct KotoIOSSessionsTabView: View {
                     .padding(.top, 10)
                     if expanded {
                         ForEach(section.rows) { row in
-                            sessionRow(row, group: section.group)
+                            sessionRow(row, group: section.group, pending: pendingIDs.contains(row.id))
                         }
                     }
                 }
@@ -81,7 +82,7 @@ struct KotoIOSSessionsTabView: View {
         }
     }
 
-    private func sessionRow(_ row: KotoIOSSessionRowPresentation, group: KotoIOSSessionGroup) -> some View {
+    private func sessionRow(_ row: KotoIOSSessionRowPresentation, group: KotoIOSSessionGroup, pending: Bool) -> some View {
         let session = row.session
         return Button {
             model.openCodingSession(session.sessionId)
@@ -96,7 +97,7 @@ struct KotoIOSSessionsTabView: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if pendingIDs.contains(row.id) {
+                if pending {
                     ProgressView().controlSize(.small)
                 } else if group == .working {
                     KotoIOSWorkingTime(turn: model.store.sessionDetailsById[session.sessionId]?.activeTurn)
@@ -127,7 +128,7 @@ struct KotoIOSSessionsTabView: View {
         .contextMenu {
             let iconSize = KotoDesignTokens.Icon.Size.lg
             let settled = session.status == .settled
-            let writable = row.canEdit && !pendingIDs.contains(row.id)
+            let writable = row.canEdit && !pending
             Button {
                 perform(settled ? .reopen : .settle, on: row)
             } label: {
@@ -175,9 +176,8 @@ struct KotoIOSSessionsTabView: View {
 
     private func perform(_ action: SessionAction, on row: KotoIOSSessionRowPresentation) {
         let id = row.id
-        guard pendingIDs.insert(id).inserted else { return }
-        Task {
-            defer { pendingIDs.remove(id) }
+        Task { @MainActor in
+            guard !deletingIDs.contains(id), !model.store.pendingSessionEditIDs.contains(id) else { return }
             guard let current = model.sessionsListPresentation.sections.lazy.flatMap(\.rows)
                 .first(where: { $0.id == id && $0.session.machineId == row.session.machineId }),
                 current.canEdit else {
@@ -206,6 +206,8 @@ struct KotoIOSSessionsTabView: View {
                     try await model.store.renameSession(sessionId: id, title: title)
                     model.showFeedback("已重命名会话")
                 case .delete:
+                    deletingIDs.insert(id)
+                    defer { deletingIDs.remove(id) }
                     try await model.store.deleteSession(sessionId: id, removeWorktree: false)
                     model.showFeedback("已删除会话")
                 }
