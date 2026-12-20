@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { cleanup } from "./session-sync-fixture.ts";
+import { distribution } from "./session-sync-queues.ts";
 
 // One FIFO per direction, shared by every TCP connection on this leg.
 // Arrival time = serialization finish + propagation. Delay is pipelined,
@@ -9,6 +10,7 @@ function direction() {
   let available = 0,
     bytes = 0;
   const jitter: number[] = [];
+  const fifoWait = process.env.KOTO_SYNC_QUEUES === "1" ? ([] as number[]) : undefined;
   function pipe(source: Socket, target: Socket) {
     const queue: { ready: boolean; send: () => void }[] = [];
     let pending = 0,
@@ -26,6 +28,7 @@ function direction() {
       const now = performance.now();
       for (let i = 0; i < data.length; i += 16384) {
         const block = data.subarray(i, i + 16384);
+        fifoWait?.push(Math.max(0, available - now));
         available = Math.max(now, available) + block.length / 2500;
         const due = available + 15;
         pending += block.length;
@@ -59,6 +62,7 @@ function direction() {
     return {
       bytes,
       blocks: jitter.length,
+      ...(fifoWait ? { fifoWaitMs: distribution(fifoWait) } : {}),
       min: jitter[0],
       p95: jitter[Math.ceil(jitter.length * 0.95) - 1],
       max: jitter.at(-1),

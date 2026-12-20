@@ -20,6 +20,7 @@ import {
 } from "../packages/transport/src/index.ts";
 import { cleanup, fixture, options } from "./session-sync-fixture.ts";
 import { networkRoute } from "./session-sync-network.ts";
+import { captureQueues } from "./session-sync-queues.ts";
 
 const samples = Number(process.env.KOTO_SYNC_SAMPLES ?? 100);
 const output = process.env.KOTO_SYNC_REPORT;
@@ -183,6 +184,8 @@ async function measure(loaded: boolean) {
     down = series(),
     gap = series(),
     resume = series();
+  const queues = process.env.KOTO_SYNC_QUEUES === "1" ? captureQueues() : undefined;
+  if (queues) cleanup.push(queues.stop);
   for (let i = 0; i < samples; i++) {
     for (const [sender, metric, method, status] of [
       [b.local, up, "rename", null],
@@ -247,6 +250,7 @@ async function measure(loaded: boolean) {
       }
     });
   }
+  queues?.write(`${output}-queues-${loaded ? "loaded" : "idle"}.json`);
   return {
     localToHub: up.report(),
     settleUp: settleUp.report(),

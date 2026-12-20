@@ -1,3 +1,4 @@
+import { channel as diagnosticsChannel } from "node:diagnostics_channel";
 import {
   type EphemeralFrame,
   type EventFrame,
@@ -174,6 +175,20 @@ const laneOrder = [
   "backup",
 ] as const;
 type Lane = (typeof laneOrder)[number];
+
+// Optional process-local diagnostics. Never attach timing fields to wire frames.
+// Weak keys let aborted, expired and evicted items disappear without a sample.
+const queueWait = diagnosticsChannel("koto.stream-mux.queue");
+const enqueued = new WeakMap<object, number>();
+function enqueue<T extends object>(queue: T[], item: T) {
+  if (queueWait.hasSubscribers) enqueued.set(item, performance.now());
+  queue.push(item);
+}
+function dequeued(lane: Lane, item: object | undefined) {
+  if (!item || !queueWait.hasSubscribers) return;
+  const start = enqueued.get(item);
+  if (start !== undefined) queueWait.publish({ lane, waitMs: performance.now() - start });
+}
 
 function rpcLane(method: string, params?: JsonObject): RpcLane {
   const target =
@@ -448,7 +463,7 @@ class ManagedPtyStream implements PtyStream {
 
     const copy = data.slice();
     return new Promise<void>((resolve, reject) => {
-      this.pendingWrites.push({ data: copy, offset: 0, resolve, reject });
+      enqueue(this.pendingWrites, { data: copy, offset: 0, resolve, reject });
       this.pendingSendBytes += copy.byteLength;
       if (this.sendCreditBytes === 0) {
         this.ensureCreditStarvedTimer();
@@ -507,6 +522,7 @@ class ManagedPtyStream implements PtyStream {
       return null;
     }
 
+    dequeued("pty", head);
     const remaining = head.data.byteLength - head.offset;
     const chunkLen = Math.min(remaining, this.config.maxChunkBytes, this.sendCreditBytes);
     const chunk = head.data.subarray(head.offset, head.offset + chunkLen);
@@ -1170,7 +1186,7 @@ export class StreamMux implements PtyStreamHost {
 
     return new Promise<void>((resolve, reject) => {
       const queue = channel === "events" ? this.directoryQueue : this.authoritativeQueue;
-      queue.push({
+      enqueue(queue, {
         channel,
         order: ++this.outboundOrder,
         frame: { kind: "text", data: serialized },
@@ -1271,6 +1287,8 @@ export class StreamMux implements PtyStreamHost {
             replacementBytes <= MAX_TEXT_FRAME_BYTES &&
             this.ephemeralQueuedBytes + deltaBytes <= this.ephemeralMaxQueuedBytes
           ) {
+            if (coalescedFrame === null && queueWait.hasSubscribers)
+              enqueued.set(existing, performance.now());
             existing.frame = replacement;
             existing.serialized = replacementSerialized;
             existing.bytes = replacementBytes;
@@ -1310,7 +1328,7 @@ export class StreamMux implements PtyStreamHost {
         return { status: "dropped" };
       }
 
-      this.ephemeralQueue.push({
+      enqueue(this.ephemeralQueue, {
         order: ++this.outboundOrder,
         frame: validated,
         serialized,
@@ -1321,7 +1339,12 @@ export class StreamMux implements PtyStreamHost {
       return { status: evictedAny ? "evicted_older" : "queued" };
     }
 
-    this.ephemeralQueue.push({ order: ++this.outboundOrder, frame: validated, serialized, bytes });
+    enqueue(this.ephemeralQueue, {
+      order: ++this.outboundOrder,
+      frame: validated,
+      serialized,
+      bytes,
+    });
     this.ephemeralQueuedBytes += bytes;
     this.schedulePump();
     return { status: "queued" };
@@ -1435,7 +1458,7 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
     const encoded = encodePtyCreditFrame(streamId, creditBytes);
-    this.controlQueue.push({ frame: { kind: "binary", data: encoded } });
+    enqueue(this.controlQueue, { frame: { kind: "binary", data: encoded } });
     this.schedulePump();
   }
 
@@ -1458,7 +1481,7 @@ export class StreamMux implements PtyStreamHost {
 
     if (notifyRemote && this._state === "open") {
       const encoded = encodePtyCloseFrame(stream.channel, error);
-      this.controlQueue.push({ frame: { kind: "binary", data: encoded } });
+      enqueue(this.controlQueue, { frame: { kind: "binary", data: encoded } });
       this.schedulePump();
     }
   }
@@ -1530,7 +1553,7 @@ export class StreamMux implements PtyStreamHost {
 
   private enqueueControlRaw(frame: RawFrame, lane: RpcLane = "control"): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      this.rpcQueues[lane].push({ frame, resolve, reject });
+      enqueue(this.rpcQueues[lane], { frame, resolve, reject });
       this.schedulePump();
     });
   }
@@ -1595,8 +1618,11 @@ export class StreamMux implements PtyStreamHost {
 
   private takeNext(lane: Lane): OutboundControlItem | undefined {
     if (lane === "pty") return this.pickNextPtyChunk() ?? undefined;
-    if (lane !== "directory" && lane !== "session" && lane !== "delta")
-      return this.rpcQueues[lane].shift();
+    if (lane !== "directory" && lane !== "session" && lane !== "delta") {
+      const item = this.rpcQueues[lane].shift();
+      dequeued(lane, item);
+      return item;
+    }
     // A fairness grant must never take a newer delta across its own
     // session's snapshot or catch-up marker, or vice versa.
     const channel =
@@ -1613,11 +1639,13 @@ export class StreamMux implements PtyStreamHost {
     const delta = this.ephemeralQueue[deltaIndex];
     if (delta && (!auth || delta.order < auth.order)) {
       this.ephemeralQueue.splice(deltaIndex, 1);
+      dequeued("delta", delta);
       this.ephemeralQueuedBytes -= delta.bytes;
       return { frame: { kind: "text", data: delta.serialized } };
     }
     if (!auth) return;
     queue.splice(authIndex, 1);
+    dequeued(auth.channel === "events" ? "directory" : "session", auth);
     this.authoritativeQueuedBytes -= auth.bytes;
     this.inFlightAuthoritativeBytes = auth.bytes;
     return auth;
@@ -1816,7 +1844,7 @@ export class StreamMux implements PtyStreamHost {
               receivedAt: Date.now(),
             },
           });
-          this.controlQueue.push({ frame: { kind: "text", data: JSON.stringify(pong) } });
+          enqueue(this.controlQueue, { frame: { kind: "text", data: JSON.stringify(pong) } });
           this.schedulePump();
           return;
         }
@@ -1907,7 +1935,7 @@ export class StreamMux implements PtyStreamHost {
         ),
       };
       if (this._state === "open") {
-        this.controlQueue.push({ frame: { kind: "text", data: JSON.stringify(notFound) } });
+        enqueue(this.controlQueue, { frame: { kind: "text", data: JSON.stringify(notFound) } });
         this.schedulePump();
       }
       return;
@@ -1929,7 +1957,7 @@ export class StreamMux implements PtyStreamHost {
           ? serializeSessionView(resFrame)
           : JSON.stringify(resFrame);
       assertTextFrameWithinLimit(serialized);
-      this.rpcQueues[rpcLane(req.method, req.params)].push({
+      enqueue(this.rpcQueues[rpcLane(req.method, req.params)], {
         frame: { kind: "text", data: serialized },
       });
       this.schedulePump();
@@ -1951,7 +1979,7 @@ export class StreamMux implements PtyStreamHost {
         ok: false,
         error: kotoErr,
       };
-      this.controlQueue.push({ frame: { kind: "text", data: JSON.stringify(resFrame) } });
+      enqueue(this.controlQueue, { frame: { kind: "text", data: JSON.stringify(resFrame) } });
       this.schedulePump();
     }
   }
@@ -2009,7 +2037,7 @@ export class StreamMux implements PtyStreamHost {
       params: { sentAt },
     };
 
-    this.controlQueue.push({ frame: { kind: "text", data: JSON.stringify(pingFrame) } });
+    enqueue(this.controlQueue, { frame: { kind: "text", data: JSON.stringify(pingFrame) } });
     this.schedulePump();
 
     this.clearHeartbeatTimeoutTimer();
