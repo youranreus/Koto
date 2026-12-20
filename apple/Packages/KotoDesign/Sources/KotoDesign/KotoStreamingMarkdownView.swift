@@ -1,4 +1,5 @@
 import KotoCore
+import KotoProtocol
 import SwiftUI
 import Textual
 
@@ -615,18 +616,23 @@ private struct PromptReference: Textual.Attachment {
     }
 }
 
-private struct PromptParser: MarkupParser {
+private struct PromptParser: MarkupParser, Hashable {
+    let files: [String]
+    let images: Set<Int>
     let skills: Set<String>
 
     func attributedString(for input: String) throws -> AttributedString {
         var result = AttributedString()
-        for segment in KotoComposerInlineParser.parse(input, availableSkillNames: skills) {
+        for part in SentPromptPart.layout(input, skills: skills, files: files) {
+            let segment = part.segment
             if case .text(let value) = segment {
                 result.append(AttributedString(value))
             } else {
                 var reference = AttributedString("\u{FFFC}")
                 reference.textual.attachment = AnyAttachment(PromptReference(segment: segment))
-                if case .file(_, let path, _) = segment.displaySegment, !path.hasSuffix("/"),
+                if let index = part.attachmentIndex, images.contains(index) || part.appended {
+                    reference.link = URL(string: "koto-sent-attachment://preview/\(index)")
+                } else if case .file(_, let path, _) = segment.displaySegment, !path.hasSuffix("/"),
                    let url = URL(string: path), let location = KotoSessionFileLocation(url: url, cwd: "") {
                     reference.link = location.previewURL
                 }
@@ -639,16 +645,39 @@ private struct PromptParser: MarkupParser {
 
 public struct KotoSentPrompt: View {
     let text: String
-    let skills: Set<String>
+    private let parser: PromptParser
+    private let openAttachment: (Int) -> Void
+    @Environment(\.openURL) private var openURL
 
-    public init(text: String, skills: Set<String>) {
+    public init(
+        text: String,
+        skills: Set<String>,
+        attachments: [KotoAttachmentMetadata] = [],
+        openAttachment: @escaping (Int) -> Void = { _ in }
+    ) {
         self.text = text
-        self.skills = skills
+        self.parser = PromptParser(
+            files: attachments.map(\.filename),
+            images: Set(attachments.indices.filter { attachments[$0].kind == .image }),
+            skills: skills
+        )
+        self.openAttachment = openAttachment
     }
 
     public var body: some View {
-        StructuredText(text, parser: PromptParser(skills: skills))
-            .id(skills)
+        StructuredText(text, parser: parser)
+            .id(parser)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "koto-sent-attachment" else {
+                    openURL(url)
+                    return .handled
+                }
+                guard let index = Int(url.lastPathComponent), parser.files.indices.contains(index) else {
+                    return .discarded
+                }
+                openAttachment(index)
+                return .handled
+            })
             .textual.textSelection(.enabled)
             .contextMenu {
                 Button { UIPasteboard.general.string = text } label: {

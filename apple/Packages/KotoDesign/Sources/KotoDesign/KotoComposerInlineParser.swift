@@ -2,7 +2,7 @@ import Foundation
 import KotoCore
 
 // Preview support is narrower than the set of files with image icons.
-private func isImageFile(path: String) -> Bool {
+func isImageFile(path: String) -> Bool {
     let supported = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "heic", "heif", "avif", "ico"]
     return supported.contains((path as NSString).pathExtension.lowercased())
 }

@@ -382,39 +382,8 @@ struct KotoIOSCodingSessionDetailView: View {
                     .disabled(sourceMindSessionId == nil)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    if !attachments.isEmpty {
-                        KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                            ForEach(attachments, id: \.attachmentId) { att in
-                                if att.kind == .image, att.thumbnailId != nil, let session = model.activeCodingSessionId {
-                                    let target = model.store.attachmentTarget(forSessionId: session)
-                                    CodingImagePreview(attachment: att, store: model.store, target: target)
-                                        .id(target)
-                                        .id([session, att.attachmentId, att.sha256,
-                                             model.store.hubEpochId ?? "", att.isExpired ? "expired" : "available"])
-                                } else {
-                                    HStack(spacing: 4) {
-                                        KotoFileIcon(path: att.filename, size: 15)
-                                        Text(att.filename)
-                                            .font(.system(size: 11, weight: .medium))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.sm, style: .continuous)
-                                            .fill(KotoDesignTokens.Colors.surfaceElevated)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    KotoSentPrompt(text: text, skills: skillNames)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .kotoUserBubble(accented: false)
+                CodingSentMessage(text: text, skills: skillNames, attachments: attachments, model: model)
+                    .kotoUserBubble(accented: false)
 
                 switch deliveryState {
                 case .pending:
@@ -1104,50 +1073,67 @@ struct LocalImagePreview: View {
     }
 }
 
+private struct CodingSentMessage: View {
+    let text: String
+    let skills: Set<String>
+    let attachments: [KotoAttachmentMetadata]
+    let model: KotoIOSModel
+    @State private var selected: Preview?
+
+    private struct Preview: Identifiable {
+        let attachment: KotoAttachmentMetadata
+        let target: KotoAttachmentTarget
+        var id: String { attachment.attachmentId }
+    }
+
+    var body: some View {
+        KotoSentPrompt(text: text, skills: skills, attachments: attachments) { index in
+            guard let session = model.activeCodingSessionId else { return }
+            selected = Preview(attachment: attachments[index], target: model.store.attachmentTarget(forSessionId: session))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .sheet(item: $selected) { item in
+            if item.attachment.kind == .image {
+                CodingImagePreview(attachment: item.attachment, store: model.store, target: item.target)
+            } else {
+                ScrollView {
+                    Text(item.attachment.textPreview ?? item.attachment.filename)
+                        .textSelection(.enabled)
+                        .padding()
+                }
+            }
+        }
+    }
+}
+
 private struct CodingImagePreview: View {
     let attachment: KotoAttachmentMetadata
     let store: KotoStore
     let target: KotoAttachmentTarget
     @State private var preview: CGImage?
     @State private var original: CGImage?
-    @State private var showing = false
     @State private var unavailable = false
-    private var frameSize: CGSize {
-        let rotated = (attachment.imageOrientation ?? 1) >= 5
-        let width = CGFloat(max(1, (rotated ? attachment.pixelHeight : attachment.pixelWidth) ?? 120))
-        let height = CGFloat(max(1, (rotated ? attachment.pixelWidth : attachment.pixelHeight) ?? 90))
-        let scale = min(180 / width, 150 / height)
-        return CGSize(width: max(44, width * scale), height: max(44, height * scale))
-    }
+
     var body: some View {
-        Button { showing = true } label: {
-            KotoDesignTokens.Colors.surfaceSubtle.frame(width: frameSize.width, height: frameSize.height)
-                .overlay {
-                    if let preview { Image(decorative: preview, scale: 1).resizable().scaledToFit() }
-                    else { Text(attachment.isExpired ? "图片已过期" : attachment.filename).lineLimit(1).font(.caption) }
-                }
+        Group {
+            if attachment.isExpired { Text("图片已过期") }
+            else if let image = original ?? preview {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .accessibilityLabel(attachment.filename)
+            } else if unavailable { Text("图片暂不可用") }
+            else { ProgressView() }
         }
-        .disabled(attachment.isExpired)
-        .accessibilityLabel(attachment.filename)
-        .task(id: attachment.status) {
-            if attachment.isExpired { preview = nil; return }
-            let image = await load(thumbnail: true)
-            if !Task.isCancelled { preview = image }
+        .task {
+            guard !attachment.isExpired, attachment.thumbnailId != nil else { return }
+            preview = await load(thumbnail: true)
         }
-        .sheet(isPresented: $showing, onDismiss: { original = nil }) {
-            Group {
-                if let original { Image(decorative: original, scale: 1).resizable().scaledToFit() }
-                else if unavailable { Text("图片暂不可用") }
-                else { ProgressView() }
-            }.task {
-                unavailable = false
-                let image = await load(thumbnail: false)
-                guard !Task.isCancelled else { return }
-                original = image
-                unavailable = original == nil
-            }
+        .task {
+            guard !attachment.isExpired else { return }
+            original = await load(thumbnail: false)
+            unavailable = original == nil
         }
     }
+
     private func load(thumbnail: Bool) async -> CGImage? {
         guard thumbnail || attachment.sizeBytes <= 64 * 1024 * 1024 else { return nil }
         let data = await AttachmentPreview.fetch {
