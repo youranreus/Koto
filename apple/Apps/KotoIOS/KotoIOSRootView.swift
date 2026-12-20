@@ -8,9 +8,11 @@ struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
     @FocusState private var composing: Bool
+    private static let tabHeight: CGFloat = 44
     @State private var controlsHeight: CGFloat = 0
     @State private var pageProgress: CGFloat = 1
-    @GestureState private var draggedTabPosition: CGFloat?
+    @GestureState private var draggingTab = false
+    @State private var draggedTabPosition: CGFloat?
     @State private var settlingTab: KotoIOSTab?
 
     var body: some View {
@@ -87,6 +89,10 @@ struct KotoIOSRootView: View {
             return min(2, max(0, geometry.contentOffset.x / width))
         } action: { _, progress in
             pageProgress = progress
+            if let settlingTab, let index = KotoIOSTab.allCases.firstIndex(of: settlingTab),
+               abs(progress - CGFloat(index)) < 0.001 {
+                self.settlingTab = nil
+            }
         }
         .onScrollPhaseChange { _, phase in
             if phase == .interacting { settlingTab = nil }
@@ -121,7 +127,7 @@ struct KotoIOSRootView: View {
         Group {
             switch tab {
             case .mind:
-                KotoIOSMindTabView(model: model)
+                KotoIOSMindTabView(model: model, showsTabBar: !composing)
             case .sessions:
                 KotoIOSSessionsTabView(model: model)
             case .status:
@@ -144,7 +150,16 @@ struct KotoIOSRootView: View {
                         .padding(.horizontal, 19)
                         .padding(.vertical, 6)
                 }
-                Color.clear.frame(height: controlsHeight).allowsHitTesting(false)
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: controlsHeight)
+                    .background(alignment: .bottom) {
+                        if tab == .mind && !composing {
+                            ConversationTabBackdrop()
+                                .frame(height: Self.tabHeight + 6)
+                        }
+                    }
+                    .allowsHitTesting(false)
             }
         }
         .scrollEdgeEffectHidden(false, for: .vertical)
@@ -315,12 +330,13 @@ struct KotoIOSRootView: View {
         let index = tabs.firstIndex(of: model.selectedTab) ?? 1
         let landing = settlingTab.flatMap { tabs.firstIndex(of: $0) }.map { CGFloat($0) }
         let preview = draggedTabPosition ?? landing ?? pageProgress
-        let position = reduceMotion ? (draggedTabPosition?.rounded() ?? CGFloat(index)) : preview
+        let position = reduceMotion ? (draggedTabPosition?.rounded() ?? landing ?? CGFloat(index)) : preview
         let moving = draggedTabPosition != nil || abs(position - position.rounded()) > 0.004
         let magnify = moving && !reduceMotion
         let drag = DragGesture(minimumDistance: 4)
-            .updating($draggedTabPosition) { value, position, _ in
-                position = KotoIOSTab.position(at: value.location.x, width: width, gap: gap)
+            .updating($draggingTab) { _, active, _ in active = true }
+            .onChanged { value in
+                draggedTabPosition = KotoIOSTab.position(at: value.location.x, width: width, gap: gap)
             }
             .onEnded { value in
                 finishTabDrag(at: KotoIOSTab.position(at: value.location.x, width: width, gap: gap))
@@ -339,7 +355,7 @@ struct KotoIOSRootView: View {
                         .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.iconSecondary)
                         .scaleEffect(magnify && selected ? 1.12 : 1)
                         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: magnify && selected)
-                        .frame(width: width, height: 44)
+                        .frame(width: width, height: Self.tabHeight)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -349,6 +365,10 @@ struct KotoIOSRootView: View {
         }
         .contentShape(Rectangle())
         .highPriorityGesture(drag)
+        .onChange(of: draggingTab) { _, active in
+            // A cancelled gesture has no onEnded callback.
+            if !active { draggedTabPosition = nil }
+        }
         .sensoryFeedback(.selection, trigger: Int(position.rounded())) { _, _ in
             draggedTabPosition != nil
         }
@@ -365,12 +385,12 @@ struct KotoIOSRootView: View {
 
     private func finishTabDrag(at position: CGFloat) {
         let tab = KotoIOSTab.allCases[Int(position.rounded())]
-        // Hold the lens at the destination while the pager catches up after release.
+        // The pager animation can start after the selection transaction has
+        // completed. Hand back to pageProgress only when it reaches this tab.
+        settlingTab = abs(pageProgress - position.rounded()) < 0.001 ? nil : tab
+        draggedTabPosition = nil
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) {
-            settlingTab = !reduceMotion && tab != model.selectedTab ? tab : nil
             model.selectedTab = tab
-        } completion: {
-            if settlingTab == tab { settlingTab = nil }
         }
     }
 
@@ -410,6 +430,23 @@ private struct AssistantRobot: View {
                     LinearKeyframe(1, duration: 0.12)
                 }
             }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct ConversationTabBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        Rectangle()
+            .fill(reduceTransparency ? AnyShapeStyle(KotoDesignTokens.Colors.canvasBackground) : AnyShapeStyle(.ultraThinMaterial))
+            .mask {
+                LinearGradient(
+                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
             .accessibilityHidden(true)
     }
 }

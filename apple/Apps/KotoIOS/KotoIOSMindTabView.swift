@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// Content stream remains strictly solid opaque (§5.3); only the floating composer & switcher chrome use Liquid Glass / Sheets.
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
+    let showsTabBar: Bool
     @State private var scrollControls = ConversationScrollControls()
     @State private var scrollToBottomToken = 0
 
@@ -37,7 +38,7 @@ struct KotoIOSMindTabView: View {
             ConversationTimeline(
                 insets: geometry.safeAreaInsets,
                 horizontalInset: 19, spacing: 14, entries: entries, bottomToken: scrollToBottomToken,
-                controls: scrollControls,
+                controls: scrollControls, hidesBottomEdge: showsTabBar,
                 header: AnyView(VStack(alignment: .leading, spacing: 14) {
                     if !model.activeMindPinnedFocus.isEmpty { pinnedFocusStrip }
                     if let unknownBanner { unknownTurnRecoveryCard(unknownBanner) }
