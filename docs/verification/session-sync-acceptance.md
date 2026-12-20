@@ -106,3 +106,8 @@ Swift Package 测试通过 KotoProtocol 24 项、KotoCore 207 项、KotoDesign 1
 - `pnpm build:dmg` 后校验 Mac 应用签名与 DMG 校验和。空闲时备份并切换到含 `0c79f01` 的构建，保留配对凭据，数据库检查通过。22:08:14 Machine 启动，原 Hub 确认进度 331。iOS Debug 构建和签名校验通过，CoreDevice 返回 1011，未安装。
 - 在 Mac 实际工作台浏览测试项目，使用辅助功能读取文件树和编辑器。创建 607,532 字节的 7,502 行测试文件，自动出现在目录。等长改写后首行从 V1 变为 V2，跳到末尾可见 V2 末行。再次改写后仍在末尾且可见 V3 末行。改名后旧路径提示无法读取，打开新路径可见 V3 首行。删除后文件树移除、旧预览不再显示正文。只删除本次创建的临时文件。
 - `apps/desktop/browser/koto.spec.ts` 模拟上传状态通知，覆盖上传、失败、重试时按钮禁用及回车拦截，上传成功后无自动提交，点击发送仅发一次。与原生选择器桥接用例共 2 项通过，桌面类型检查通过。此测试未传输真实文件。
+
+### 22:17 联测前的回放核对
+
+- `fcda30b` 修正 Mac 回放中工具记录及下一轮提问提前出现。TS 与 Swift 共用 `packages/protocol/fixtures/visible-replay.json` 的逐步可见样例。旧 Mac 在首步同时展示未完正文、后续工具和下一轮提问，修复后只展示当前正文。审批控件独立于消息列表，待发送的本地消息仍可见。TS 6 项、Swift 5 项通过，桌面类型检查和针对性 Biome 检查通过。
+- 待装 Mac 构建为 `fcda30b`，应用签名及 DMG 校验通过，`apps/desktop/dist/KotoMac-arm64.dmg` 的 SHA-256 为 `af4f6966b613397a8f68fb313a03be69ea06b6f831f1cf77a48462a0b282a092`。已签名的 iPhone Debug 包包含 `0c79f01`，之后 Apple 侧仅增加测试。按用户安排推迟真机联测，两包均未覆盖安装。原 Hub 保持不变。
