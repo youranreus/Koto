@@ -79,7 +79,10 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       },
       onSessionUpdate(listener) {
         const off = mux.onChannelEvent("events", (frame) => {
-          if (frame.epochId === epochId && frame.event === "session.updated")
+          if (
+            frame.epochId === epochId &&
+            (frame.event === "session.updated" || frame.event === "session.created")
+          )
             listener(frame, frame.seq);
         });
         void mux

@@ -515,15 +515,20 @@ export class LocalClient {
         const next = parsed.data;
         const id = next.sessionId;
         const known = this.sessions.find((s) => s.sessionId === id);
-        if (!known || known.projectId !== next.projectId || next.sessionSeq < known.sessionSeq)
+        if (known && (known.projectId !== next.projectId || next.sessionSeq < known.sessionSeq))
           return;
+        if (!known && !this.projects.some((project) => project.projectId === next.projectId)) {
+          if (event.event === "session.created") void this.requestSessions().catch(() => {});
+          return;
+        }
         if (revision !== undefined) {
           if (revision <= (this.revisions.get(id) ?? -1)) return;
           this.revisions.set(id, revision);
-        } else if (next.updatedAt < known.updatedAt) return;
+        } else if (known && next.updatedAt < known.updatedAt) return;
         if (event.clientActionId && this.optimistic.get(id)?.id === event.clientActionId)
           this.optimistic.delete(id);
-        this.sessions[this.sessions.indexOf(known)] = next;
+        if (known) this.sessions[this.sessions.indexOf(known)] = next;
+        else this.sessions.push(next);
         const selected = this.feed?.session;
         if (selected?.sessionId === id && next.sessionSeq >= selected.sessionSeq) {
           selected.title = next.title;
@@ -615,6 +620,16 @@ export class LocalClient {
         const live = this.sessions.find((s) => s.sessionId === row.sessionId);
         if (live) sessions[index] = live;
       } else this.revisions.set(row.sessionId, machineSeq);
+    }
+    // A session created after the list snapshot may not appear in it at all.
+    const listed = new Set(sessions.map((s) => s.sessionId));
+    for (const live of this.sessions) {
+      if (
+        !listed.has(live.sessionId) &&
+        (this.revisions.get(live.sessionId) ?? 0) > machineSeq &&
+        projects.some((p) => p.projectId === live.projectId)
+      )
+        sessions.push(live);
     }
     // A directory-only refresh must not supersede a pending upload or an
     // explicit return-to-editor confirmation bound to the same record.

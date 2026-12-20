@@ -178,7 +178,7 @@ export class DesktopWorkspace {
         this.failure = "无法读取本地会话，请检查可用空间与文件权限。";
       }
     }
-    this.dual.subscribe(() => this.changed());
+    this.dual.subscribe((machine) => this.changed(machine));
   }
   start(awaitUpdate = false) {
     if (awaitUpdate && this.mode === "embedded") this.localWanted = false;
@@ -343,11 +343,17 @@ export class DesktopWorkspace {
   private view() {
     return this.wrap(this.active.view());
   }
-  private changed() {
+  private changed(changedMachine?: string) {
     if (this.closed) return;
     const next = this.dual.snapshot();
     const stamp = JSON.stringify(next);
-    if (stamp === this.lastTopology) return;
+    if (stamp === this.lastTopology) {
+      // LocalDesktop publishes the selected Machine. Other connected Machines
+      // also contribute rows to the sidebar, even when topology is unchanged.
+      if (changedMachine && changedMachine !== (this.machine ?? next.localId))
+        this.publish(this.view());
+      return;
+    }
     this.lastTopology = stamp;
     if (this.machine === next.localId && this.machine) this.bind();
     const machines = next.machines

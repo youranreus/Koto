@@ -30,7 +30,7 @@ export class DualClient {
   private readonly online = new Map<string, MachineState>();
   private readonly clients = new Map<string, LocalClient>();
   private readonly opening = new Map<string, Promise<LocalClient>>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(changedMachine?: string) => void>();
   private readonly unlisten: Set<() => void> = new Set();
 
   constructor(options: DualOptions) {
@@ -41,7 +41,7 @@ export class DualClient {
       if (restored && options.localId && restored !== options.localId)
         throw Error("wrong_local_cache");
       this.localId = restored ?? options.localId;
-      this.unlisten.add(options.local.subscribe(() => this.publish()));
+      this.unlisten.add(options.local.subscribe(() => this.publish(this.localId)));
     }
     if (this.hubId)
       for (const { machineId, name } of options.knownRemotes ?? []) {
@@ -54,12 +54,12 @@ export class DualClient {
   services() {
     return this.hub?.services;
   }
-  subscribe(fn: () => void) {
+  subscribe(fn: (changedMachine?: string) => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
-  private publish() {
-    for (const listener of this.listeners) listener();
+  private publish(changedMachine?: string) {
+    for (const listener of this.listeners) listener(changedMachine);
   }
   snapshot() {
     const machines = [...this.names].map(([machineId, name]) => ({
@@ -189,7 +189,7 @@ export class DualClient {
       )
         throw Error("wrong_machine_cache");
       this.clients.set(machineId, client);
-      this.unlisten.add(client.subscribe(() => this.publish()));
+      this.unlisten.add(client.subscribe(() => this.publish(machineId)));
     }
     return client;
   }

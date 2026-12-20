@@ -573,7 +573,12 @@ async function remoteMachine(
     },
     onSessionUpdate(listener) {
       return mux.onChannelEvent(EVENTS_CHANNEL, (frame) => {
-        if (!connected() || frame.epochId !== hubEpoch || frame.event !== "session.updated") return;
+        if (
+          !connected() ||
+          frame.epochId !== hubEpoch ||
+          (frame.event !== "session.updated" && frame.event !== "session.created")
+        )
+          return;
         const seq = frame.payload.machineSeq;
         listener(frame, typeof seq === "number" && Number.isSafeInteger(seq) ? seq : undefined);
       });

@@ -1297,3 +1297,86 @@ test("update reconnect retries once and leaves an unavailable service idle", asy
   io.connect.mockResolvedValueOnce(machine("mac"));
   expect(await app.reconnectAfterUpdate()).toBe(true);
 });
+test("sidebar push tracks external settle and reopen without any clicks", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const { connectLoopback } = await import("@koto/client-core");
+  const { MachineDaemon } = await import("../../machine/src/daemon.ts");
+  const daemon = new MachineDaemon({
+    baseDir: join(dir, "machine"),
+    port: 0,
+    acpOptions: {
+      command: process.execPath,
+      args: [join(import.meta.dirname, "../../machine/src/harness/fake-acp-server.mjs")],
+    },
+    shellCapturer: async () => ({}),
+  });
+  const discovery = await daemon.start();
+  onTestFinished(async () => {
+    await daemon.shutdown();
+  });
+  const actor = await connectLoopback(discovery);
+  onTestFinished(() => actor.close());
+  const call = (method: string, params: Record<string, string>) =>
+    actor.request(method, params, crypto.randomUUID());
+  const { project } = (await call("project.register", { rootPath: dir })) as {
+    project: { projectId: string };
+  };
+  const create = async (projectId = project.projectId) =>
+    (
+      (await call("session.create", {
+        projectId,
+        harnessId: "antigravity",
+        title: "test",
+      })) as { session: { sessionId: string } }
+    ).session.sessionId;
+  const id = await create();
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: actor.machineId });
+  p.pair(auth);
+  const io = services();
+  io.open.mockResolvedValue(hub());
+  io.connect.mockImplementation(() => connectLoopback(discovery));
+  const publish = vi.fn();
+  const app = new DesktopWorkspace(dir, p, io, publish);
+  onTestFinished(() => app.close());
+  const initial = await app.run({ kind: "read" });
+  const ready = await app.run({ kind: "connect", targetKey: initial.targetKey ?? "" });
+  const settled = (sid: string) =>
+    publish.mock.lastCall?.[0].directory.items.find(
+      (item: { sessionId: string }) => item.sessionId === sid,
+    )?.settled;
+  expect(settled(id)).toBe(false);
+  const opened = await app.run({
+    kind: "openProject",
+    targetKey: ready.targetKey ?? "",
+    machineId: actor.machineId,
+    projectId: project.projectId,
+    sessionId: id,
+  });
+  expect(opened.detail).toBe("ready");
+  for (const sessionId of [id, await create()]) {
+    await vi.waitFor(() => expect(settled(sessionId)).toBe(false));
+    await call("session.settle", { sessionId });
+    await vi.waitFor(() => expect(settled(sessionId)).toBe(true));
+    if (sessionId === id) expect(publish.mock.lastCall?.[0].strategy?.settled).toBe(true);
+    await call("session.reopen", { sessionId });
+    await vi.waitFor(() => expect(settled(sessionId)).toBe(false));
+  }
+  const external = mkdtempSync(join(tmpdir(), "koto-external-"));
+  onTestFinished(() => rmSync(external, { recursive: true, force: true }));
+  const registered = (await call("project.register", { rootPath: external })) as {
+    project: { projectId: string };
+  };
+  const sid = await create(registered.project.projectId);
+  await vi.waitFor(() => expect(settled(sid)).toBe(false));
+  const remote = await app.run({
+    kind: "switch",
+    machineId: "other",
+    targetKey: ready.targetKey ?? "",
+  });
+  expect(remote.machineId).toBe("other");
+  await call("session.settle", { sessionId: id });
+  await vi.waitFor(() => expect(settled(id)).toBe(true));
+});
