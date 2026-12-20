@@ -964,21 +964,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                                 )
                             }
 
-                            ForEach(model.activeCodingUploads) { upload in
-                                HStack(spacing: 4) {
-                                    if upload.staged, upload.mimeType.hasPrefix("image/") {
-                                        LocalImagePreview(file: upload.file)
-                                    }
-                                    if !upload.failed { ProgressView().controlSize(.mini) }
-                                    Text(upload.filename).lineLimit(1)
-                                    if upload.failed && upload.staged { Button("重试") { model.retryCodingUpload(upload.id) } }
-                                    Button { model.cancelCodingUpload(upload.id) } label: { KotoIcon(.x, size: 10) }
-                                        .accessibilityLabel("移除附件")
-                                }
-                                .font(.system(size: 11))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                            }
+                            PendingUploadChips(model: model, uploads: model.activeCodingUploads)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -1141,5 +1127,31 @@ private struct CodingImagePreview: View {
         }
         guard let data, !Task.isCancelled else { return nil }
         return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
+    }
+}
+
+struct PendingUploadChips: View {
+    let model: KotoIOSModel
+    let uploads: [KotoIOSModel.PendingUpload]
+
+    var body: some View {
+        ForEach(uploads) { upload in
+            HStack(spacing: 4) {
+                if upload.receipt == nil, upload.staged, upload.mimeType.hasPrefix("image/") {
+                    LocalImagePreview(file: upload.file)
+                }
+                if upload.receipt == nil, !upload.failed { ProgressView().controlSize(.mini) }
+                Text(upload.filename).lineLimit(1)
+                if upload.failed {
+                    if upload.staged { Button("重试") { model.retryUpload(upload.id) } }
+                    else { Text("无法读取").foregroundStyle(KotoDesignTokens.Colors.statusDanger) }
+                }
+                Button { model.cancelUpload(upload.id) } label: { KotoIcon(.x, size: 10) }
+                    .accessibilityLabel("移除附件")
+            }
+            .font(.system(size: 11))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
     }
 }

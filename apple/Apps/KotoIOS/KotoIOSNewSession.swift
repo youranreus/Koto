@@ -40,15 +40,6 @@ extension KotoIOSModel {
         return saveNewFile(data, name, mime, source: source)
     }
 
-    func importPhoto(_ token: UUID, data: Data?) {
-        guard newDraft.endPhotoImport(token) else { return }
-        guard let data else {
-            draftError = "无法读取照片，请重新选择"
-            return
-        }
-        _ = saveNewFile(data, "photo.jpg", "image/jpeg", source: .upload)
-    }
-
     private func saveNewFile(_ data: Data, _ name: String, _ mime: String, source: KotoAttachmentSource) -> Bool {
         if let error = KotoAttachmentComposerPolicy.validateAddition(currentCount: newDraft.files.count, byteSize: data.count) {
             draftError = error

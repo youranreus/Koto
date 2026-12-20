@@ -426,91 +426,102 @@ extension KotoIOSModel {
             return
         }
 
-        stageCodingAttachment(sessionId: sessionId, filename: filename, mimeType: mimeType,
-                              source: source, feedback: successFeedback) { file in
-            try data.write(to: file, options: .atomic)
-        }
+        stageAttachments([KotoAttachmentImport(filename: filename, mime: mimeType) { file in
+            try await Task.detached(priority: .utility) { try data.write(to: file, options: .atomic) }.value
+        }], mind: false, source: source, feedback: successFeedback)
     }
 
-    func importCodingFile(_ url: URL, mimeType: String) {
-        guard let sessionId = activeCodingSessionId, isActiveCodingSessionWritable else {
-            codingInlineErrorMessage = "目标设备离线，暂不可上传附件"
-            return
-        }
-        stageCodingAttachment(sessionId: sessionId, filename: url.lastPathComponent, mimeType: mimeType,
-                              source: .upload, feedback: nil) { file in
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                throw CocoaError(.fileReadUnknown)
-            }
-            try FileManager.default.copyItem(at: url, to: file)
-        }
-    }
-
-    private func stageCodingAttachment(
-        sessionId: String, filename: String, mimeType: String, source: KotoAttachmentSource,
-        feedback: String?, write: @escaping @Sendable (URL) throws -> Void
+    func stageAttachments(
+        _ imports: [KotoAttachmentImport], mind: Bool,
+        source: KotoAttachmentSource = .upload, feedback: String? = nil
     ) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        var upload = PendingUpload(sessionId: sessionId, file: file, filename: filename,
-                                   mimeType: mimeType, source: source, feedback: feedback)
-        let id = upload.id
-        upload.task = Task {
-            do {
-                try await Task.detached(priority: .utility) { try write(file) }.value
-                guard let index = codingUploads.firstIndex(where: { $0.id == id }) else {
+        guard let key = mind ? activeMindDraftKey : activeCodingSessionId else { return }
+        // Reserve all chips before returning. Materialize one selection at a time,
+        // then let AttachmentClient upload staged files concurrently.
+        var previous: Task<Void, Never>?
+        for item in imports {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            var upload = PendingUpload(mind: mind, sessionId: key, file: file, filename: item.filename,
+                                       mimeType: item.mime, source: source, feedback: feedback)
+            let id = upload.id
+            upload.task = Task { [previous] in
+                await previous?.value
+                guard !Task.isCancelled else { return }
+                do {
+                    try await item.copy(file)
+                    try Task.checkCancellation()
+                    guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 > 0 else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    guard let index = pendingUploads.firstIndex(where: { $0.id == id }) else {
+                        try? FileManager.default.removeItem(at: file)
+                        return
+                    }
+                    pendingUploads[index].task = nil
+                    pendingUploads[index].staged = true
+                    retryUpload(id)
+                } catch {
                     try? FileManager.default.removeItem(at: file)
-                    return
+                    guard let index = pendingUploads.firstIndex(where: { $0.id == id }) else { return }
+                    pendingUploads[index].task = nil
+                    pendingUploads[index].failed = true
+                    let message = "无法保存附件，请移除后重新添加"
+                    if mind, activeMindDraftKey == key { mindInlineErrorMessage = message }
+                    if !mind, activeCodingSessionId == key { codingInlineErrorMessage = message }
                 }
-                codingUploads[index].task = nil
-                codingUploads[index].staged = true
-                retryCodingUpload(id)
-            } catch {
-                try? FileManager.default.removeItem(at: file)
-                guard let index = codingUploads.firstIndex(where: { $0.id == id }) else { return }
-                codingUploads[index].task = nil
-                codingUploads[index].failed = true
-                if activeCodingSessionId == sessionId { codingInlineErrorMessage = "无法保存附件，请移除后重新添加" }
             }
+            previous = upload.task
+            pendingUploads.append(upload)
         }
-        codingUploads.append(upload)
     }
 
-    func cancelCodingUpload(_ id: UUID) {
-        if let upload = codingUploads.first(where: { $0.id == id }) {
-            upload.task?.cancel()
-            try? FileManager.default.removeItem(at: upload.file)
-        }
-        codingUploads.removeAll { $0.id == id }
+    func cancelUpload(_ id: UUID) {
+        guard let item = pendingUploads.first(where: { $0.id == id }) else { return }
+        item.task?.cancel()
+        try? FileManager.default.removeItem(at: item.file)
+        pendingUploads.removeAll { $0.id == id }
+        deliverReadyUploads(for: item)
     }
 
-    func retryCodingUpload(_ id: UUID) {
-        guard let index = codingUploads.firstIndex(where: { $0.id == id && $0.task == nil }),
-              codingUploads[index].staged else { return }
-        let item = codingUploads[index]
-        let target = store.attachmentTarget(forSessionId: item.sessionId)
-        codingUploads[index].failed = false
-        codingInlineErrorMessage = nil
-        codingUploads[index].task = Task {
+    private func deliverReadyUploads(for item: PendingUpload) {
+        while let index = pendingUploads.firstIndex(where: {
+            $0.mind == item.mind && $0.sessionId == item.sessionId
+        }), let metadata = pendingUploads[index].receipt {
+            pendingUploads.remove(at: index)
+            if item.mind { mindPendingAttachmentsByKey[item.sessionId, default: []].append(metadata) }
+            else { codingPendingAttachmentsBySessionId[item.sessionId, default: []].append(metadata) }
+        }
+    }
+
+    func retryUpload(_ id: UUID) {
+        guard let index = pendingUploads.firstIndex(where: { $0.id == id && $0.task == nil }),
+              pendingUploads[index].staged, pendingUploads[index].receipt == nil else { return }
+        let item = pendingUploads[index]
+        let target = item.mind ? .mindSession : store.attachmentTarget(forSessionId: item.sessionId)
+        pendingUploads[index].failed = false
+        pendingUploads[index].task = Task {
             do {
                 let metadata = try await store.uploadAttachment(
                     file: item.file, filename: item.filename, mimeType: item.mimeType,
                     source: item.source, target: target
                 )
                 try Task.checkCancellation()
-                guard target == store.attachmentTarget(forSessionId: item.sessionId) else {
+                guard item.mind || target == store.attachmentTarget(forSessionId: item.sessionId) else {
                     throw CancellationError()
                 }
                 try? FileManager.default.removeItem(at: item.file)
-                codingUploads.removeAll { $0.id == id }
-                codingPendingAttachmentsBySessionId[item.sessionId, default: []].append(metadata)
-                if activeCodingSessionId == item.sessionId, let feedback = item.feedback { showFeedback(feedback) }
+                guard let index = pendingUploads.firstIndex(where: { $0.id == id }) else { return }
+                pendingUploads[index].task = nil
+                pendingUploads[index].receipt = metadata
+                deliverReadyUploads(for: item)
+                if let feedback = item.feedback,
+                   item.mind ? activeMindDraftKey == item.sessionId : activeCodingSessionId == item.sessionId {
+                    showFeedback(feedback)
+                }
             } catch {
-                guard let index = codingUploads.firstIndex(where: { $0.id == id }) else { return }
-                codingUploads[index].task = nil
-                codingUploads[index].failed = true
-                if activeCodingSessionId == item.sessionId { codingInlineErrorMessage = "附件上传失败，请重试或移除" }
+                guard let index = pendingUploads.firstIndex(where: { $0.id == id }) else { return }
+                pendingUploads[index].task = nil
+                pendingUploads[index].failed = true
             }
         }
     }

@@ -1,3 +1,5 @@
+import KotoCore
+import UniformTypeIdentifiers
 import KotoDesign
 import KotoProtocol
 import SwiftUI
@@ -49,8 +51,45 @@ final class ComposerTextView: UITextView {
         deleteBackward()
     }
 
+    var pasteAttachments: (([KotoAttachmentImport]) -> Void)?
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), isEditable {
+            let board = UIPasteboard.general
+            if board.hasImages || board.contains(pasteboardTypes: [UTType.fileURL.identifier, UTType.pdf.identifier]) { return true }
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     override func paste(_ sender: Any?) {
-        if let text = UIPasteboard.general.string { insertText(text) }
+        let board = UIPasteboard.general
+        let files = board.itemProviders.enumerated().compactMap { index, provider -> KotoAttachmentImport? in
+            let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+            // Accept representations supplied by the provider. Never open a path from clipboard text.
+            let namedType = provider.suggestedName.flatMap { UTType(filenameExtension: ($0 as NSString).pathExtension) }
+            let fileType = namedType.flatMap { named in
+                types.first { $0.conforms(to: named) && !$0.conforms(to: .url) }
+            }
+            guard let type = fileType ?? types.first(where: {
+                $0.conforms(to: .image) || $0.conforms(to: .pdf)
+            }) else { return nil }
+            let ext = type.preferredFilenameExtension ?? "bin"
+            let name = provider.suggestedName.map { ($0 as NSString).lastPathComponent } ?? "paste-\(index + 1)"
+            return KotoAttachmentImport(filename: name.contains(".") ? name : "\(name).\(ext)",
+                                        mime: type.preferredMIMEType ?? "application/octet-stream") { file in
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
+                        do {
+                            guard let url else { throw error ?? CocoaError(.fileReadUnknown) }
+                            try FileManager.default.copyItem(at: url, to: file)
+                            continuation.resume()
+                        } catch { continuation.resume(throwing: error) }
+                    }
+                }
+            }
+        }
+        if !files.isEmpty { pasteAttachments?(files) }
+        else if let text = board.strings?.joined(separator: "\n") { insertText(text) }
     }
 }
 
@@ -60,6 +99,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
     let selection: ComposerSelection
     let skills: Set<String>?
     let placeholder: String
+    let pasteAttachments: ([KotoAttachmentImport]) -> Void
     @Environment(\.colorScheme) var scheme
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -86,6 +126,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
 
     func updateUIView(_ view: ComposerTextView, context: Context) {
         view.accessibilityLabel = placeholder
+        view.pasteAttachments = pasteAttachments
         let coordinator = context.coordinator
         coordinator.parent = self
         if !focus.wrappedValue && view.isFirstResponder { view.resignFirstResponder() }

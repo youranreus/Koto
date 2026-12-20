@@ -65,7 +65,7 @@ final class KotoIOSModel {
     var selectedMindSessionId: String?
     var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
     var mindPendingAttachmentsByKey: [String: [KotoAttachmentMetadata]] = [:]
-    var mindPendingUploadCount: Int = 0
+    var activeMindUploads: [PendingUpload] { pendingUploads.filter { $0.mind && $0.sessionId == activeMindDraftKey } }
     var isMindSubmitting: Bool = false
     var isMutatingMindSession: Bool = false
     var isResolvingUnknownMindTurn: Bool = false
@@ -125,6 +125,8 @@ final class KotoIOSModel {
 
     var codingPendingAttachmentsBySessionId: [String: [KotoAttachmentMetadata]] = [:]
     struct PendingUpload: Identifiable {
+        let mind: Bool
+        var receipt: KotoAttachmentMetadata?
         let id = UUID()
         let sessionId: String
         let file: URL
@@ -137,8 +139,8 @@ final class KotoIOSModel {
         var staged = false
     }
 
-    var codingUploads: [PendingUpload] = []
-    var activeCodingUploads: [PendingUpload] { codingUploads.filter { $0.sessionId == activeCodingSessionId } }
+    var pendingUploads: [PendingUpload] = []
+    var activeCodingUploads: [PendingUpload] { pendingUploads.filter { !$0.mind && $0.sessionId == activeCodingSessionId } }
     var codingPendingUploadCount: Int { activeCodingUploads.count }
     var isCodingSubmitting: Bool = false
     var codingInlineErrorMessage: String?
@@ -434,7 +436,7 @@ final class KotoIOSModel {
             pendingAttachmentCount: currentMindPendingAttachments.count,
             stagedReferenceCount: currentMindStagedReferences.count,
             isSubmitting: isMindSubmitting,
-            isUploadingAttachments: mindPendingUploadCount > 0,
+            isUploadingAttachments: !activeMindUploads.isEmpty,
             assistantDisplayName: assistantDisplayName
         )
     }
@@ -729,11 +731,11 @@ final class KotoIOSModel {
         loadingDiffFilePaths.removeAll()
         diffFileErrorByPath.removeAll()
         codingPendingAttachmentsBySessionId.removeAll()
-        for upload in codingUploads {
+        for upload in pendingUploads {
             upload.task?.cancel()
             try? FileManager.default.removeItem(at: upload.file)
         }
-        codingUploads.removeAll()
+        pendingUploads.removeAll()
         isCodingSubmitting = false
         codingInlineErrorMessage = nil
         isSessionSettingsSheetPresented = false
@@ -1081,28 +1083,9 @@ final class KotoIOSModel {
             return
         }
 
-        mindPendingUploadCount += 1
-        mindInlineErrorMessage = nil
-        Task {
-            defer { mindPendingUploadCount = max(0, mindPendingUploadCount - 1) }
-            do {
-                let metadata = try await store.uploadAttachment(
-                    data: data,
-                    filename: filename,
-                    mimeType: mimeType,
-                    source: source,
-                    target: .mindSession
-                )
-                var current = mindPendingAttachmentsByKey[key] ?? []
-                current.append(metadata)
-                mindPendingAttachmentsByKey[key] = current
-                if let successFeedback {
-                    showFeedback(successFeedback)
-                }
-            } catch {
-                mindInlineErrorMessage = "附件上传失败：\(error.localizedDescription)"
-            }
-        }
+        stageAttachments([KotoAttachmentImport(filename: filename, mime: mimeType) { url in
+            try await Task.detached(priority: .utility) { try data.write(to: url, options: .atomic) }.value
+        }], mind: true, source: source, feedback: successFeedback)
     }
 
     func removePendingAttachment(attachmentId: String) {

@@ -425,7 +425,7 @@ struct KotoIOSMindFloatingComposer: View {
         } ?? []
 
         VStack(alignment: .leading, spacing: 8) {
-            if !stagedRefs.isEmpty || !attachments.isEmpty {
+            if !stagedRefs.isEmpty || !attachments.isEmpty || !model.activeMindUploads.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(stagedRefs, id: \.uri) { ref in
@@ -473,6 +473,7 @@ struct KotoIOSMindFloatingComposer: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle))
                         }
+                        PendingUploadChips(model: model, uploads: model.activeMindUploads)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -756,7 +757,8 @@ struct KotoIOSComposerInput: View {
     let readOnly: Bool
     @State private var isFileImporterPresented = false
     @State private var isPhotosPickerPresented = false
-    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var pickerKey: String?
+    @State private var selectedPhotos: [PhotosPickerItem] = []
 
     private var draftKey: String? {
         if destination == .newCoding { return KotoIOSModel.newRoute }
@@ -777,10 +779,10 @@ struct KotoIOSComposerInput: View {
     var body: some View {
         Menu {
             Group {
-                Button { isPhotosPickerPresented = true } label: {
+                Button { pickerKey = draftKey; isPhotosPickerPresented = true } label: {
                     KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.lg)
                 }
-                Button { isFileImporterPresented = true } label: {
+                Button { pickerKey = draftKey; isFileImporterPresented = true } label: {
                     KotoIconLabel("选择文件", icon: .file, size: KotoDesignTokens.Icon.Size.lg)
                 }
                 if destination != .newCoding {
@@ -809,53 +811,41 @@ struct KotoIOSComposerInput: View {
         .fileImporter(
             isPresented: $isFileImporterPresented,
             allowedContentTypes: [.data, .image, .plainText, .pdf],
-            allowsMultipleSelection: false
+            allowsMultipleSelection: true
         ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            if destination == .coding {
-                model.importCodingFile(url, mimeType: mimeType)
-                return
-            }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            if destination == .newCoding {
-                Task {
-                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-                    do { try await model.newDraft.importFile(url, mime: mimeType) }
-                    catch { model.draftError = "无法保存附件，请检查手机存储空间" }
-                }
-                return
-            }
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
-            upload(data: data, filename: url.lastPathComponent, mimeType: mimeType)
+            guard pickerKey == draftKey, case .success(let urls) = result else { return }
+            add(urls.map { url in
+                KotoAttachmentImport(url: url, mime: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+            })
         }
         .photosPicker(
             isPresented: $isPhotosPickerPresented,
-            selection: $selectedPhotoItem,
-            matching: .images
+            selection: $selectedPhotos,
+            maxSelectionCount: nil,
+            selectionBehavior: .ordered,
+            matching: .images,
+            preferredItemEncoding: .current
         )
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let newItem else { return }
-            if destination == .newCoding {
-                selectedPhotoItem = nil
-                guard !model.creating, let token = model.newDraft.beginPhotoImport() else { return }
-                Task {
-                    let data = try? await newItem.loadTransferable(type: Data.self)
-                    model.importPhoto(token, data: data)
+        .onChange(of: selectedPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            selectedPhotos = []
+            guard pickerKey == draftKey else { return }
+            add(items.enumerated().map { index, item in
+                let type = item.supportedContentTypes.first { $0.conforms(to: .image) && $0.preferredFilenameExtension != nil } ?? .jpeg
+                return KotoAttachmentImport(
+                    filename: "photo-\(index + 1).\(type.preferredFilenameExtension ?? "jpg")",
+                    mime: type.preferredMIMEType ?? "image/jpeg"
+                ) { destination in
+                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                    try await Task.detached(priority: .utility) { try data.write(to: destination, options: .atomic) }.value
                 }
-                return
-            }
-            let key = draftKey
-            Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self), key == draftKey {
-                    upload(data: data, filename: "photo.jpg", mimeType: "image/jpeg")
-                }
-                selectedPhotoItem = nil
-            }
+            })
         }
 
-        KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills, placeholder: placeholder)
+        KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills, placeholder: placeholder,
+                              pasteAttachments: add)
             .id(draftKey)
             .frame(minHeight: 40)
             .overlay(alignment: focus.wrappedValue ? .leading : .center) {
@@ -865,11 +855,16 @@ struct KotoIOSComposerInput: View {
             }
     }
 
-    private func upload(data: Data, filename: String, mimeType: String) {
-        switch destination {
-        case .mind: model.uploadMindAttachment(data: data, filename: filename, mimeType: mimeType)
-        case .newCoding: model.addNewFile(data, filename, mimeType)
-        case .coding: model.uploadCodingAttachment(data: data, filename: filename, mimeType: mimeType)
+    private func add(_ items: [KotoAttachmentImport]) {
+        guard !readOnly, !items.isEmpty else { return }
+        if destination == .newCoding {
+            guard !model.creating, let token = model.newDraft.beginPhotoImport() else { return }
+            Task {
+                let failed = await model.newDraft.importFiles(items, token: token)
+                if !failed.isEmpty { model.draftError = "部分附件无法读取，请重新选择" }
+            }
+        } else {
+            model.stageAttachments(items, mind: destination == .mind)
         }
     }
 }

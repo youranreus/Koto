@@ -5,6 +5,48 @@ import KotoCore
 
 @MainActor
 struct NewCodingDraftTests {
+    @Test func batchImportKeepsSixSuccessfulItemsInOrderAcrossAReadFailure() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "mac", project: "p", harness: .codex)
+        let items = (0...6).map { n in
+            KotoAttachmentImport(filename: "\(n).png", mime: "image/png") { file in
+                #expect(draft.importingPhoto)
+                if n == 2 { throw CocoaError(.fileReadUnknown) }
+                try Data([UInt8(n)]).write(to: file)
+            }
+        }
+        let failed = await draft.importFiles(items)
+        #expect(failed == ["2.png"])
+        #expect(draft.files.map(\.filename) == ["0.png", "1.png", "3.png", "4.png", "5.png", "6.png"])
+        #expect(!draft.importingPhoto)
+    }
+
+    @Test func discardDuringBatchReclaimsAllCopiesAndDoesNotReachReplacementDraft() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        let target = NewCodingDraft.Target(machine: "mac", project: "p", harness: .codex)
+        draft.target = target
+        var copies: [URL] = []
+        let items = (0...2).map { n in
+            KotoAttachmentImport(filename: "image.png", mime: "image/png") { file in
+                copies.append(file)
+                try Data([UInt8(n)]).write(to: file)
+                if n == 1 {
+                    draft.discard()
+                    draft.target = target
+                }
+            }
+        }
+        _ = await draft.importFiles(items)
+        #expect(copies.count == 2)
+        #expect(copies.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        #expect(draft.files.isEmpty)
+        #expect(!draft.importingPhoto)
+    }
+
     @Test func importedFileRemainsPrivateAndRemovalReclaimsOnlyTheDraftCopy() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

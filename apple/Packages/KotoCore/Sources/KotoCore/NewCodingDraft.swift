@@ -132,22 +132,8 @@ public final class NewCodingDraft {
     }
 
     public func importFile(_ url: URL, mime: String) async throws {
-        guard let token = beginPhotoImport() else { return }
-        let file = File(id: UUID(), filename: url.lastPathComponent, mime: mime, source: .upload)
-        let destination = directory.appendingPathComponent(file.id.uuidString)
-        defer { _ = endPhotoImport(token) }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        do {
-            try await Task.detached(priority: .utility) {
-                let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard info.isRegularFile == true, (info.fileSize ?? 0) > 0 else { throw CocoaError(.fileReadUnknown) }
-                try FileManager.default.copyItem(at: url, to: destination)
-            }.value
-            guard photoImports.contains(token), !Task.isCancelled else { throw CancellationError() }
-            state.files.append(file)
-        } catch {
-            erase([file])
-            throw error
+        if !(await importFiles([.init(url: url, mime: mime)])).isEmpty {
+            throw CocoaError(.fileReadUnknown)
         }
     }
 
@@ -248,7 +234,7 @@ extension NewCodingDraft {
 
     public func notice(using store: KotoStore) -> String? {
         guard let target else { return "点按标题选择设备和项目" }
-        if importingPhoto { return "正在导入照片…" }
+        if importingPhoto { return "正在导入附件…" }
         if saveFailed { return "无法保存草稿，请检查手机存储空间" }
         if !store.isHubConnected { return "连接已断开，恢复后请手动发送" }
         guard let machine = store.machinesById[target.machine] else { return "设备已失效，点按标题重新选择" }
@@ -487,5 +473,62 @@ extension KotoStore {
                 sessionDetailsById[id] = detail
             }
         }
+    }
+}
+
+public struct KotoAttachmentImport {
+    public let filename: String
+    public let mime: String
+    public let copy: @MainActor (URL) async throws -> Void
+
+    public init(url: URL, mime: String) {
+        self.init(filename: url.lastPathComponent, mime: mime) { file in
+            try await Task.detached(priority: .utility) {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                try FileManager.default.copyItem(at: url, to: file)
+            }.value
+        }
+    }
+
+    public init(filename: String, mime: String, copy: @escaping @MainActor (URL) async throws -> Void) {
+        self.filename = filename
+        self.mime = mime
+        self.copy = copy
+    }
+}
+
+extension NewCodingDraft {
+    /// Publish one manifest so adding a batch doesn't restart earlier uploads per file.
+    public func importFiles(_ items: [KotoAttachmentImport], token: UUID? = nil) async -> [String] {
+        guard let token = token ?? beginPhotoImport(), photoImports.contains(token) else { return [] }
+        defer { _ = endPhotoImport(token) }
+        var staged: [File] = []
+        var failed: [String] = []
+        for item in items {
+            guard photoImports.contains(token), !Task.isCancelled else { break }
+            let file = File(id: UUID(), filename: item.filename, mime: item.mime, source: .upload)
+            let destination = directory.appendingPathComponent(file.id.uuidString)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try await item.copy(destination)
+                guard try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 > 0 else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                staged.append(file)
+            } catch {
+                erase([file])
+                failed.append(item.filename)
+            }
+        }
+        guard photoImports.contains(token), !Task.isCancelled else {
+            erase(staged)
+            return []
+        }
+        state.files.append(contentsOf: staged)
+        return failed
     }
 }
