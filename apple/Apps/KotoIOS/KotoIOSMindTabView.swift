@@ -291,28 +291,20 @@ private struct MindMessageRow: View, Equatable {
         resolvedReferences: [KotoMindResolvedReference],
         deliveryState: TranscriptDeliveryState
     ) -> some View {
-        let parts = KotoMindReferenceParser.inlineContent(text)
+        let parts = KotoMindReferenceParser.inlineContent(text, additionalURIs: references.map(\.uri))
         var labelsByURI: [String: String] = [:]
         var resolvedByURI: [String: KotoMindResolvedReference] = [:]
         for ref in resolvedReferences {
             resolvedByURI[KotoURIParser.canonicalizeContextReferenceURI(ref.uri) ?? ref.uri] = ref
         }
-        var seen = Set<String>()
-        for case .reference(let uri, _) in parts { seen.insert(uri) }
-        var separateURIs: [String] = []
         for ref in references {
             let uri = KotoURIParser.canonicalizeContextReferenceURI(ref.uri) ?? ref.uri
-            if seen.insert(uri).inserted { separateURIs.append(uri) }
             if let label = ref.label { labelsByURI[uri] = label }
         }
 
         return HStack {
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
-                if !separateURIs.isEmpty {
-                    referenceChipsRow(uris: separateURIs, labelsByURI: labelsByURI, resolvedByURI: resolvedByURI)
-                }
-
                 inlineMessage(parts, labels: labelsByURI, resolved: resolvedByURI)
                     .tint(KotoDesignTokens.Colors.accentText)
                     .environment(\.openURL, OpenURLAction { url in

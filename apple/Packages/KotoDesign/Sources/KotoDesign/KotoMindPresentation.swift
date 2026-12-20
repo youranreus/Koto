@@ -204,7 +204,7 @@ public enum KotoMindReferenceParser: Sendable {
     }
 
     /// Preserve the original message for copying. Only render context links as mentions.
-    public static func inlineContent(_ source: String) -> [InlineContent] {
+    public static func inlineContent(_ source: String, additionalURIs: [String] = []) -> [InlineContent] {
         let content = (try? AttributedString(markdown: source, options: .init(
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         ))) ?? AttributedString(source)
@@ -245,6 +245,17 @@ public enum KotoMindReferenceParser: Sendable {
                 if start < text.endIndex {
                     parts.append(.text(AttributedString(String(text[start...]), attributes: run.attributes)))
                 }
+            }
+        }
+        // Older drafts stored references outside the text, without insertion offsets.
+        if !additionalURIs.isEmpty {
+            var seen = Set<String>()
+            for case .reference(let uri, _) in parts { seen.insert(uri) }
+            for raw in additionalURIs {
+                guard let uri = KotoURIParser.canonicalizeContextReferenceURI(raw),
+                      seen.insert(uri).inserted else { continue }
+                if !parts.isEmpty { parts.append(.text(AttributedString(" "))) }
+                parts.append(.reference(uri: uri, label: nil))
             }
         }
         return parts

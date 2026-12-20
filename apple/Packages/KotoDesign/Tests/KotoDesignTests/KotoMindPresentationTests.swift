@@ -963,3 +963,15 @@ private func makeMindSettings(
     #expect(parts.contains(.reference(uri: "koto://machine/m/project/p/session/s", label: nil)))
     #expect(parts.last == .text(AttributedString("无效")))
 }
+
+@Test func mindLegacyReferencesJoinBodyOnceWithoutMovingExistingMentions() {
+    let parts = KotoMindReferenceParser.inlineContent(
+        "[本机](koto://machine/m)正文",
+        additionalURIs: ["koto://machine/m", "koto://kanban/t", "koto://kanban/t", "https://example.com"]
+    )
+    #expect(parts == [
+        .reference(uri: "koto://machine/m", label: "本机"),
+        .text(AttributedString("正文")), .text(AttributedString(" ")),
+        .reference(uri: "koto://kanban/t", label: nil)
+    ])
+}
