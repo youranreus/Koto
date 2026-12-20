@@ -1029,7 +1029,7 @@ private struct KotoIOSCodingFloatingComposer: View {
     }
 }
 
-private func scaledImage(_ data: Data, maxPixel: Int) async -> CGImage? {
+func scaledImage(_ data: Data, maxPixel: Int) async -> CGImage? {
     await Task.detached(priority: .utility) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as CGImage? }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,

@@ -719,3 +719,10 @@ public actor KotoAttachmentClient {
         }
     }
 }
+
+extension KotoStore {
+    /// Mind history has only the inline ID. Scope cached bytes to the authenticated Hub.
+    public func fetchMindAttachment(id: String) async throws -> AttachmentDownloadResult {
+        try await attachmentClient.download(attachmentId: id, target: .mindSession, version: "mind")
+    }
+}

@@ -200,6 +200,7 @@ public enum KotoMindReferenceParser: Sendable {
     public enum InlineContent: Equatable, Sendable {
         case text(AttributedString)
         case reference(uri: String, label: String?)
+        case attachment(id: String, label: String)
     }
 
     /// Preserve the original message for copying. Only render context links as mentions.
@@ -208,8 +209,20 @@ public enum KotoMindReferenceParser: Sendable {
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         ))) ?? AttributedString(source)
         var parts: [InlineContent] = []
+        var attachments = Set<String>()
         for (link, range) in content.runs[\.link] {
             let span = content[range]
+            if let link, link.scheme == "koto-attachment" {
+                let label = String(span.characters)
+                let id = link.lastPathComponent
+                if link.absoluteString != "koto-attachment://file/\(id)" ||
+                    id.range(of: #"^[A-Za-z0-9_-]{1,128}$"#, options: .regularExpression) == nil {
+                    parts.append(.text(AttributedString(label)))
+                } else if attachments.insert(id).inserted {
+                    parts.append(.attachment(id: id, label: label))
+                }
+                continue
+            }
             if let link, let uri = KotoURIParser.canonicalizeContextReferenceURI(link.absoluteString) {
                 parts.append(.reference(uri: uri, label: String(span.characters)))
                 continue

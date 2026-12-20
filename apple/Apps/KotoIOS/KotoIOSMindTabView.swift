@@ -235,6 +235,7 @@ private struct MindMessageRow: View, Equatable {
     @ScaledMetric(relativeTo: .body) private var referenceIconSize: CGFloat = 16
     let model: KotoIOSModel
     let markdown: KotoBubbleMarkdownCache
+    @State private var preview: MindAttachment?
     let entry: MindTranscriptEntry
     let previousTimestamp: String?
 
@@ -315,6 +316,14 @@ private struct MindMessageRow: View, Equatable {
                 inlineMessage(parts, labels: labelsByURI, resolved: resolvedByURI)
                     .tint(KotoDesignTokens.Colors.accentText)
                     .environment(\.openURL, OpenURLAction { url in
+                        if url.scheme == "koto-attachment" {
+                            for case .attachment(let id, let label) in parts
+                                where url.absoluteString == "koto-attachment://file/\(id)" {
+                                preview = MindAttachment(id: id, label: label)
+                                return .handled
+                            }
+                            return .discarded
+                        }
                         guard url.scheme?.lowercased() == "koto" else { return .systemAction }
                         guard let target = KotoMindReferenceParser.parse(uri: url.absoluteString) else { return .discarded }
                         model.navigateToContextReference(target)
@@ -322,6 +331,9 @@ private struct MindMessageRow: View, Equatable {
                     })
                     .textSelection(.enabled)
                     .kotoUserBubble(accented: false)
+                    .sheet(item: $preview) { item in
+                        MindAttachmentPreview(item: item, store: model.store)
+                    }
                     .contextMenu {
                         Button { UIPasteboard.general.string = text } label: {
                             KotoIconLabel("复制消息", icon: .copy)
@@ -354,6 +366,13 @@ private struct MindMessageRow: View, Equatable {
             switch part {
             case .text(let content):
                 return Text("\(message)\(Text(content))")
+            case .attachment(let id, let label):
+                let image = KotoIconImage.swiftUIImage(.paperclip, size: referenceIconSize)
+                var title = AttributedString(label)
+                title.link = URL(string: "koto-attachment://file/\(id)")
+                let chip = Text("\(image) \(title)").fontWeight(.medium)
+                    .foregroundStyle(KotoDesignTokens.Colors.accentText)
+                return Text("\(message)\(chip)")
             case .reference(let uri, let label):
                 let chip = model.resolveChip(uri: uri, explicitLabel: labels[uri] ?? label, resolved: resolved[uri])
                 let image = KotoIconImage.swiftUIImage(chip.icon, size: referenceIconSize)
@@ -404,6 +423,43 @@ private struct MindMessageRow: View, Equatable {
                     )
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+private struct MindAttachment: Identifiable {
+    let id: String
+    let label: String
+}
+
+private struct MindAttachmentPreview: View {
+    let item: MindAttachment
+    let store: KotoStore
+    @State private var image: CGImage?
+    @State private var text: String?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .accessibilityLabel(item.label)
+            } else if let text {
+                ScrollView { Text(text).textSelection(.enabled).padding() }
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: item.id) {
+            switch try? await store.fetchMindAttachment(id: item.id) {
+            case .available(let data, _):
+                if let decoded = await scaledImage(data, maxPixel: 3072) {
+                    image = decoded
+                } else {
+                    text = String(data: data.prefix(64 * 1024), encoding: .utf8) ?? "附件暂不可用"
+                }
+            case .expired: text = "附件已过期"
+            default: text = "附件暂不可用"
             }
         }
     }

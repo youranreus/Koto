@@ -618,19 +618,20 @@ private struct PromptReference: Textual.Attachment {
 
 private struct PromptParser: MarkupParser, Hashable {
     let files: [String]
+    let attachmentIDs: [String]
     let images: Set<Int>
     let skills: Set<String>
 
     func attributedString(for input: String) throws -> AttributedString {
         var result = AttributedString()
-        for part in SentPromptPart.layout(input, skills: skills, files: files) {
+        for part in SentPromptPart.layout(input, skills: skills, files: files, attachmentIDs: attachmentIDs) {
             let segment = part.segment
             if case .text(let value) = segment {
                 result.append(AttributedString(value))
             } else {
                 var reference = AttributedString("\u{FFFC}")
                 reference.textual.attachment = AnyAttachment(PromptReference(segment: segment))
-                if let index = part.attachmentIndex, images.contains(index) || part.appended {
+                if let index = part.attachmentIndex, images.contains(index) || part.opensAttachment {
                     reference.link = URL(string: "koto-sent-attachment://preview/\(index)")
                 } else if case .file(_, let path, _) = segment.displaySegment, !path.hasSuffix("/"),
                    let url = URL(string: path), let location = KotoSessionFileLocation(url: url, cwd: "") {
@@ -658,6 +659,7 @@ public struct KotoSentPrompt: View {
         self.text = text
         self.parser = PromptParser(
             files: attachments.map(\.filename),
+            attachmentIDs: attachments.map(\.attachmentId),
             images: Set(attachments.indices.filter { attachments[$0].kind == .image }),
             skills: skills
         )

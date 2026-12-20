@@ -954,3 +954,12 @@ private func makeMindSettings(
     #expect(String(body.characters) == " 能看到吗？\n，koto://machine/example 网站")
     #expect(body.runs.contains { $0.link?.host == "example.com" })
 }
+
+@Test func mindInlineAttachmentsCoexistWithRemoteMentionsAndRejectInvalidIDs() {
+    let parts = KotoMindReferenceParser.inlineContent(
+        "看[照片.png](koto-attachment://file/a_1) @koto://machine/m/project/p/session/s [无效](koto-attachment://file/a/b)"
+    )
+    #expect(parts.contains(.attachment(id: "a_1", label: "照片.png")))
+    #expect(parts.contains(.reference(uri: "koto://machine/m/project/p/session/s", label: nil)))
+    #expect(parts.last == .text(AttributedString("无效")))
+}

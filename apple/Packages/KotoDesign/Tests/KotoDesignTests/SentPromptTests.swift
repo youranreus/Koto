@@ -2,6 +2,15 @@ import Testing
 @testable import KotoDesign
 
 @Suite struct SentPromptTests {
+    @Test func explicitUploadBindsBeforeSameNamedWorkspaceFile() {
+        let parts = SentPromptPart.layout(
+            "[photo.png](dir/photo.png)看[别名](koto-attachment://file/b)再看[photo.png](koto-attachment://file/a)",
+            skills: [], files: ["photo.png", "photo.png"], attachmentIDs: ["a", "b"]
+        )
+        #expect(parts.map(\.attachmentIndex) == [nil, nil, 1, nil, 0])
+        #expect(parts[2].segment == .file(basename: "photo.png", relativePath: "photo.png", isImage: true))
+    }
+
     @Test func draggedImageIsBoundOnceAndUnmentionedFilesStayInline() {
         let parts = SentPromptPart.layout(
             "看 [图.png](附件测试/图.png) [记录.txt](记录.txt)",
