@@ -424,102 +424,101 @@ struct KotoIOSMindFloatingComposer: View {
             trigger.kind == .file ? model.referencePickerCandidates(query: trigger.query) : nil
         } ?? []
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            if !stagedRefs.isEmpty || !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(stagedRefs, id: \.uri) { ref in
+                            let chip = KotoMindReferenceParser.resolveChipPresentation(
+                                uri: ref.uri,
+                                explicitLabel: ref.label,
+                                machinesById: model.store.machinesById,
+                                projectsById: model.store.projectsById,
+                                sessionsById: model.store.sessionsById,
+                                tasksById: model.store.kanbanTasksById
+                            )
+                            HStack(spacing: 4) {
+                                KotoIcon(chip.icon, size: 11)
+                                Text(chip.title)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                                Button {
+                                    model.removeStagedReference(uri: ref.uri)
+                                } label: {
+                                    KotoIcon(.x, size: 10)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .foregroundStyle(KotoDesignTokens.accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(KotoDesignTokens.accentColor.opacity(0.13)))
+                        }
+
+                        ForEach(attachments, id: \.attachmentId) { attachment in
+                            HStack(spacing: 4) {
+                                KotoIcon(attachment.kind == .image ? .image : .file, size: 11)
+                                Text(attachment.filename)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                                Button {
+                                    model.removePendingAttachment(attachmentId: attachment.attachmentId)
+                                } label: {
+                                    KotoIcon(.x, size: 10)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle))
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 6)
+            }
+
+            HStack(alignment: .bottom, spacing: 2) {
+                KotoIOSComposerInput(
+                    model: model, destination: .mind, focus: focus, selection: selection, skills: nil,
+                    placeholder: gate.isReadOnly ? gate.placeholder : "给\(model.assistantDisplayName)发消息",
+                    readOnly: gate.isReadOnly
+                )
+
+                // Send or Stop button
+                if model.isActiveMindSessionRunning && model.store.isHubConnected {
+                    Button {
+                        model.interruptActiveMindSession()
+                    } label: {
+                        KotoIOSComposerIcon(.stop)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("停止\(model.assistantDisplayName)回复")
+                } else if model.currentMindDraftText.isEmpty && attachments.isEmpty && stagedRefs.isEmpty {
+                    Button { model.isReferencePickerPresented = true } label: {
+                        KotoIOSComposerIcon(.atSign)
+                    }
+                    .accessibilityLabel("添加引用")
+                    .disabled(gate.isReadOnly)
+                } else {
+                    Button {
+                        model.sendMindMessage()
+                    } label: {
+                        KotoIOSComposerIcon(.arrowUp)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!gate.canSend)
+                    .accessibilityLabel("发送给\(model.assistantDisplayName)")
+                }
+            }
+        }
+        .padding(3)
+        .kotoFloatingComposerGlass(cornerRadius: 23)
+        .overlay(alignment: .top) {
             if !mentionCandidates.isEmpty {
                 mentionAutocompleteBar(mentionCandidates)
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-                if !stagedRefs.isEmpty || !attachments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(stagedRefs, id: \.uri) { ref in
-                                let chip = KotoMindReferenceParser.resolveChipPresentation(
-                                    uri: ref.uri,
-                                    explicitLabel: ref.label,
-                                    machinesById: model.store.machinesById,
-                                    projectsById: model.store.projectsById,
-                                    sessionsById: model.store.sessionsById,
-                                    tasksById: model.store.kanbanTasksById
-                                )
-                                HStack(spacing: 4) {
-                                    KotoIcon(chip.icon, size: 11)
-                                    Text(chip.title)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Button {
-                                        model.removeStagedReference(uri: ref.uri)
-                                    } label: {
-                                        KotoIcon(.x, size: 10)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .foregroundStyle(KotoDesignTokens.accentColor)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(KotoDesignTokens.accentColor.opacity(0.13)))
-                            }
-
-                            ForEach(attachments, id: \.attachmentId) { attachment in
-                                HStack(spacing: 4) {
-                                    KotoIcon(attachment.kind == .image ? .image : .file, size: 11)
-                                    Text(attachment.filename)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Button {
-                                        model.removePendingAttachment(attachmentId: attachment.attachmentId)
-                                    } label: {
-                                        KotoIcon(.x, size: 10)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle))
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
-                }
-
-                HStack(alignment: .bottom, spacing: 2) {
-                    KotoIOSComposerInput(
-                        model: model, destination: .mind, focus: focus, selection: selection, skills: nil,
-                        placeholder: gate.isReadOnly ? gate.placeholder : "给\(model.assistantDisplayName)发消息",
-                        readOnly: gate.isReadOnly
-                    )
-
-                    // Send or Stop button
-                    if model.isActiveMindSessionRunning && model.store.isHubConnected {
-                        Button {
-                            model.interruptActiveMindSession()
-                        } label: {
-                            KotoIOSComposerIcon(.stop)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("停止\(model.assistantDisplayName)回复")
-                    } else if model.currentMindDraftText.isEmpty && attachments.isEmpty && stagedRefs.isEmpty {
-                        Button { model.isReferencePickerPresented = true } label: {
-                            KotoIOSComposerIcon(.atSign)
-                        }
-                        .accessibilityLabel("添加引用")
-                        .disabled(gate.isReadOnly)
-                    } else {
-                        Button {
-                            model.sendMindMessage()
-                        } label: {
-                            KotoIOSComposerIcon(.arrowUp)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!gate.canSend)
-                        .accessibilityLabel("发送给\(model.assistantDisplayName)")
-                    }
-                }
-            }
-            .padding(3)
-            .kotoFloatingComposerGlass(cornerRadius: 23)
         }
     }
 

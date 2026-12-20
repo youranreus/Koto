@@ -286,6 +286,8 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
+        let panelInset: CGFloat = 8
+        let panelHeight = min(242, CGFloat(items.count) * 56)
         // Keep a stable container while the asynchronous search has no rows.
         VStack(spacing: 0) {
             if !items.isEmpty {
@@ -302,11 +304,14 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                         }
                     }
                 }
-                .frame(height: min(242, CGFloat(items.count) * 56))
-                .padding(8)
+                .frame(height: panelHeight)
+                .padding(panelInset)
                 .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.settingsCard)
             }
         }
+        // Anchor the panel's bottom above the editor without enlarging its safe-area bar.
+        .fixedSize(horizontal: false, vertical: true)
+        .offset(y: -(panelHeight + 2 * panelInset + 6))
     }
 }
 

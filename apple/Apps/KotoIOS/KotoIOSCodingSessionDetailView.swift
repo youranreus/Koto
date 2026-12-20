@@ -80,7 +80,7 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .scrollEdgeEffectHidden(false, for: .vertical)
         .scrollEdgeEffectStyle(.soft, for: .vertical)
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if !model.isCodingDiffViewActive {
                 bottomComposerInset
             }
@@ -915,9 +915,6 @@ private struct KotoIOSCodingFloatingComposer: View {
         let pendingAttachments = model.activeCodingPendingAttachments
 
         VStack(alignment: .leading, spacing: 6) {
-            if let trigger = selection.trigger, let session = model.activeCodingSession, !gate.isReadOnly {
-                ProjectCompletions(model: model, session: session, trigger: trigger, selection: selection)
-            }
             if let offlineNotice = gate.offlineNotice, gate.isReadOnly {
                 HStack(spacing: 5) {
                     KotoIcon(.wifiOff, size: 11)
@@ -995,6 +992,11 @@ private struct KotoIOSCodingFloatingComposer: View {
             }
             .padding(3)
             .kotoFloatingComposerGlass(cornerRadius: 23)
+        }
+        .overlay(alignment: .top) {
+            if let trigger = selection.trigger, let session = model.activeCodingSession, !gate.isReadOnly {
+                ProjectCompletions(model: model, session: session, trigger: trigger, selection: selection)
+            }
         }
     }
 

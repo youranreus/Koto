@@ -61,6 +61,14 @@ struct KotoIOSRootView: View {
                 pager(viewport: geometry.size)
             }
         }
+        .overlay(alignment: .top) {
+            if !model.store.isHubConnected && !model.store.isGlobalPanicActive {
+                connectionTip
+                    .padding(.top, model.selectedTab == .mind ? conversationHeaderHeight : 6)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.isHubConnected)
         .overlay(alignment: .bottom) {
             bottomControls
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
@@ -152,7 +160,7 @@ struct KotoIOSRootView: View {
             }
             .background { ConversationEdgeBackdrop() }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if tab == .mind {
                     KotoIOSMindFloatingComposer(model: model, focus: $composing)
@@ -180,7 +188,7 @@ struct KotoIOSRootView: View {
     private func pageHeader(_ tab: KotoIOSTab) -> some View {
         VStack(spacing: 6) {
             header(tab)
-            globalStatusBanner
+            panicBanner
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity)
@@ -297,10 +305,10 @@ struct KotoIOSRootView: View {
         }
     }
 
-    // MARK: - Compact Solid Global Banner (Panic Stop / Offline Read-Only)
+    // MARK: - Connection and emergency status
 
     @ViewBuilder
-    private var globalStatusBanner: some View {
+    private var panicBanner: some View {
         if model.store.isGlobalPanicActive {
             Button {
                 model.isPanicSheetPresented = true
@@ -328,40 +336,35 @@ struct KotoIOSRootView: View {
                 )
             }
             .buttonStyle(.plain)
-        } else if !model.store.isHubConnected {
-            let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
-            HStack(spacing: 8) {
-                KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
-                Text("\(hubSummary.label) · 本地只读缓存（草稿已保留）")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if model.store.isHubConfigured {
-                    Button("重连") {
-                        model.lifecycleController.triggerManualReconnect()
-                    }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
-                } else {
-                    Button("配对") {
-                        model.isSettingsSheetPresented = true
-                    }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(KotoDesignTokens.accentColor)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                    .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-            )
         }
+    }
+
+    private var connectionTip: some View {
+        let state = model.store.hubConnectionState
+        let summary = KotoHubConnectionPresentation.summary(for: state)
+        return HStack(spacing: 7) {
+            switch state {
+            case .connecting, .reconnecting:
+                ProgressView().controlSize(.small)
+            default:
+                KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.sm, color: summary.tint)
+            }
+            Text(summary.label)
+                .font(.subheadline.weight(.medium))
+                .accessibilityHint("本地内容只读，草稿已保留")
+            if case .connecting = state {
+                EmptyView()
+            } else if model.store.isHubConfigured {
+                Button("重连") { model.lifecycleController.triggerManualReconnect() }
+            } else {
+                Button("配对") { model.isSettingsSheetPresented = true }
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .tint(KotoDesignTokens.accentColor)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 34)
+        .kotoFloatingControlGlass(interactive: false)
     }
 
     private var bottomFloatingNavBar: some View {
