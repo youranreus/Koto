@@ -749,6 +749,7 @@ struct KotoIOSComposerInput: View {
     let skills: Set<String>?
     let placeholder: String
     let readOnly: Bool
+    var newUploadIDs: Set<UUID> = []
     @State private var isFileImporterPresented = false
     @State private var isPhotosPickerPresented = false
     @State private var pickerKey: String?
@@ -838,11 +839,15 @@ struct KotoIOSComposerInput: View {
             })
         }
 
+        let uploads = destination == .mind ? model.activeMindUploads : model.activeCodingUploads
         if destination != .newCoding {
-            ComposerUploadStatus(model: model, uploads: destination == .mind ? model.activeMindUploads : model.activeCodingUploads)
+            ComposerUploadStatus(model: model, uploads: uploads)
         }
         KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills,
                               mindReferences: referenceLabels, placeholder: placeholder,
+                              uploading: destination == .newCoding ? newUploadIDs : Set(uploads.compactMap {
+                                  !$0.failed && $0.receipt == nil ? $0.id : nil
+                              }),
                               pasteAttachments: add)
             .id(draftKey)
             .frame(minHeight: 40)

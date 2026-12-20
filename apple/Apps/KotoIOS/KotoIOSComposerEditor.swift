@@ -36,7 +36,41 @@ final class ComposerSelection {
     }
 }
 
+private final class UploadAttachment: NSTextAttachment {}
+
 final class ComposerTextView: UITextView {
+    static let spinnerSpace: CGFloat = 20
+    private var spinners: [ObjectIdentifier: UIActivityIndicatorView] = [:]
+    var tracksUploads = false
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard tracksUploads || !spinners.isEmpty else { return }
+        var remaining = spinners
+        textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
+            guard let attachment = value as? UploadAttachment,
+                  let start = position(from: beginningOfDocument, offset: range.location),
+                  let end = position(from: start, offset: 1),
+                  let token = textRange(from: start, to: end) else { return }
+            let rect = firstRect(for: token)
+            guard !rect.isEmpty, !rect.isInfinite else { return }
+            let key = ObjectIdentifier(attachment)
+            let spinner = remaining.removeValue(forKey: key) ?? UIActivityIndicatorView(style: .medium)
+            if spinner.superview == nil {
+                spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
+                spinner.isUserInteractionEnabled = false
+                addSubview(spinner)
+                spinner.startAnimating()
+                spinners[key] = spinner
+            }
+            spinner.center = CGPoint(x: rect.minX + attachment.bounds.width - Self.spinnerSpace / 2, y: rect.midY)
+        }
+        for (key, spinner) in remaining {
+            spinner.removeFromSuperview()
+            spinners[key] = nil
+        }
+    }
+
     var activeTrigger: KotoComposerActiveTrigger? {
         guard isFirstResponder, selectedRange.length == 0, markedTextRange == nil else { return nil }
         return KotoComposerMentionEngine.detectActiveTrigger(in: text, cursorUTF16Offset: selectedRange.location)
@@ -115,6 +149,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
     let skills: Set<String>?
     let mindReferences: [String: KotoMindReferenceChipPresentation]?
     let placeholder: String
+    let uploading: Set<UUID>
     let pasteAttachments: ([KotoAttachmentImport]) -> Void
     @Environment(\.colorScheme) var scheme
 
@@ -161,6 +196,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         var parent: KotoIOSComposerEditor
         var rendering = false
         var renderedSelection: KotoComposerActiveTrigger?
+        var lastUploading: Set<UUID> = []
         var lastScheme: ColorScheme?
         var lastSkills: Set<String>?
         var lastReferences: [String: KotoMindReferenceChipPresentation]?
@@ -186,6 +222,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !rendering, let view = textView as? ComposerTextView else { return }
+            if view.tracksUploads { view.setNeedsLayout() }
             if view.markedTextRange == nil {
                 parent.draft = view.markdown(NSRange(location: 0, length: view.textStorage.length))
             }
@@ -229,9 +266,10 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
             }
             let projected = zip(parts, chips).map { part, chip in chip ? "\u{FFFC}" : part.source }.joined()
             let original = view.markdown(NSRange(location: 0, length: view.textStorage.length))
-            guard view.text != projected || draft != original || lastScheme != parent.scheme || lastSkills != parent.skills || lastReferences != parent.mindReferences else { return }
+            guard lastUploading != parent.uploading || view.text != projected || draft != original || lastScheme != parent.scheme || lastSkills != parent.skills || lastReferences != parent.mindReferences else { return }
             rendering = true
             defer { rendering = false }
+            lastUploading = parent.uploading
             lastScheme = parent.scheme
             lastSkills = parent.skills
             lastReferences = parent.mindReferences
@@ -253,10 +291,14 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
                 for (i, offset) in [start, end].enumerated() where offset > position {
                     offsets[i] -= min(length, offset - position) - 1
                 }
-                let chip = inlineChip(part).fixedSize().environment(\.colorScheme, parent.scheme)
+                let uploading = !parent.uploading.isEmpty &&
+                    !DraftAttachmentToken.ids(in: part.source).isDisjoint(with: parent.uploading)
+                // Reserve the animated indicator's space inside the atomic tag, even at a line break.
+                let chip = inlineChip(part).padding(.trailing, uploading ? ComposerTextView.spinnerSpace : 0)
+                    .fixedSize().environment(\.colorScheme, parent.scheme)
                 let renderer = ImageRenderer(content: chip)
                 renderer.scale = view.traitCollection.displayScale
-                let attachment = NSTextAttachment()
+                let attachment = uploading ? UploadAttachment() : NSTextAttachment()
                 attachment.image = renderer.uiImage
                 let size = attachment.image?.size ?? .zero
                 attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
@@ -264,7 +306,9 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
                 token.addAttribute(.kotoReferenceSource, value: part.source, range: NSRange(location: 0, length: 1))
                 output.append(token)
             }
+            view.tracksUploads = !parent.uploading.isEmpty
             view.textStorage.setAttributedString(output)
+            view.setNeedsLayout()
             view.selectedRange = original == draft
                 ? NSRange(location: offsets[0], length: offsets[1] - offsets[0])
                 : NSRange(location: output.length, length: 0)

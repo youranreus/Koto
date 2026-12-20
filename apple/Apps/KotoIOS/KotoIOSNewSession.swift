@@ -417,10 +417,9 @@ struct NewCodingPage: View {
             if uploadFailed { Button("附件上传失败，点按重试") { retry += 1 }.font(.footnote) }
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(model: model, destination: .newCoding, focus: $focus, selection: selection,
-                                     skills: nil, placeholder: "发送消息", readOnly: false)
-                if !uploadFailed, onlineMachine != nil, draft.files.contains(where: { $0.metadata == nil }) {
-                    ProgressView().controlSize(.mini)
-                }
+                                     skills: nil, placeholder: "发送消息", readOnly: false,
+                                     newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
+                                        Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil }))
                 Button { model.sendFirstMessage() } label: { KotoIOSComposerIcon(.arrowUp) }
                     .accessibilityLabel("发送")
                     .disabled(!draft.canSend(using: store))

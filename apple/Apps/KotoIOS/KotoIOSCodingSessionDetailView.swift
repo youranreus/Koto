@@ -1116,8 +1116,6 @@ struct ComposerUploadStatus: View {
                 }
             }
             .font(.footnote)
-        } else if uploads.contains(where: { !$0.failed && $0.receipt == nil }) {
-            ProgressView().controlSize(.mini)
         }
     }
 }
