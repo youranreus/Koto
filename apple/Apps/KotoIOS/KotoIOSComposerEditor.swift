@@ -253,7 +253,11 @@ struct ProjectCompletions: View {
     var body: some View {
         let choices = items
         let key = request
-        ComposerSuggestions(items: choices) { choice in
+        ComposerSuggestions(
+            items: choices,
+            loading: key.fileQuery != nil && response?.0 != key,
+            emptyLabel: key.fileQuery == nil ? nil : "没有找到文件"
+        ) { choice in
             guard selection.trigger == trigger else { return }
             _ = selection.insert(choice.insertionToken + " ")
         } row: { choice in
@@ -282,28 +286,41 @@ struct ProjectCompletions: View {
 
 struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
     let items: [Item]
+    var loading = false
+    var emptyLabel: String? = nil
     let select: (Item) -> Void
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
         let panelInset: CGFloat = 8
-        let panelHeight = min(242, CGFloat(items.count) * 56)
+        let panelHeight = min(242, CGFloat(max(1, items.count)) * 56)
         // Keep a stable container while the asynchronous search has no rows.
         VStack(spacing: 0) {
-            if !items.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(items) { item in
-                            Button { select(item) } label: {
-                                HStack(spacing: 12) { row(item) }
-                                    .padding(9)
-                                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                                    .contentShape(Rectangle())
+            if loading || !items.isEmpty || emptyLabel != nil {
+                Group {
+                    if loading {
+                        ProgressView("正在查找文件…")
+                            .progressViewStyle(.circular)
+                            .controlSize(.small)
+                    } else if items.isEmpty, let emptyLabel {
+                        Text(emptyLabel).font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(items) { item in
+                                    Button { select(item) } label: {
+                                        HStack(spacing: 12) { row(item) }
+                                            .padding(9)
+                                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
+                .frame(maxWidth: .infinity)
                 .frame(height: panelHeight)
                 .padding(panelInset)
                 .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.settingsCard)

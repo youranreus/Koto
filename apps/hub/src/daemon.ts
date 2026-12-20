@@ -134,6 +134,7 @@ import {
   MachineProxyRouter,
 } from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
+import { SessionRelay } from "./session-relay.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
@@ -334,6 +335,7 @@ export class HubDaemon {
   private readonly now: () => number;
   private readonly maxCatchupLag: number;
   private readonly rateLimiter: EnrollRateLimiter;
+  private readonly sessionRelay = new SessionRelay();
   private readonly ptyRelay = new PtyRelay();
   private readonly proxyRouter: MachineProxyRouter;
   private readonly authenticatedRequests = new WeakMap<IncomingMessage, HubDeviceSummary>();
@@ -991,6 +993,7 @@ export class HubDaemon {
   private async cleanupResources(): Promise<void> {
     this.issuedMachineEnrollCache.clear();
     this.eventSubscribers.clear();
+    this.sessionRelay.clear();
     this.mindSessionSubscribers.clear();
     this.proxyRouter.clearAll();
 
@@ -2311,6 +2314,7 @@ export class HubDaemon {
         status: "online",
         allowRemoteTerminal: storedMachine?.allowRemoteTerminal ?? false,
       });
+      this.sessionRelay.reconnect(device.deviceId, mux);
       if (previous !== undefined && previous.connection !== connection) {
         try {
           previous.mux.close();
@@ -2373,6 +2377,7 @@ export class HubDaemon {
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
       this.removeMindSessionSubscriberAll(connection);
+      this.sessionRelay.unsubscribe(mux);
       this.activeConnections.delete(connection);
 
       if (device.role === "machine") {
@@ -3520,11 +3525,44 @@ export class HubDaemon {
           ok: false,
           error: createKotoError(
             "forbidden",
-            "Only paired clients may subscribe to Mind session streams",
+            "Only paired clients may subscribe to session streams",
             false,
           ),
         });
         await mux.sendControlFrame(errRes).catch(() => {});
+        return;
+      }
+
+      // Coding clients resume from a Machine snapshot. Mind has no Machine cursor.
+      if (sub.afterSeq !== undefined && sub.epochId !== undefined) {
+        const session = this.store.getSession(parsedChannel.sessionId);
+        if (!session) {
+          await mux
+            .sendControlFrame({
+              type: "res",
+              id: sub.id,
+              ok: false,
+              error: createKotoError("not_found", "Session not found", false),
+            })
+            .catch(() => {});
+          return;
+        }
+        this.sessionRelay.subscribe(
+          session.sessionId,
+          session.machineId,
+          mux,
+          this.proxyRouter.getConnectedMachine(session.machineId)?.mux,
+          sub.afterSeq,
+          sub.epochId,
+        );
+        await mux
+          .sendControlFrame({
+            type: "res",
+            id: sub.id,
+            ok: true,
+            result: { status: "subscribed", channel: sub.channel, sessionId: session.sessionId },
+          })
+          .catch(() => this.sessionRelay.unsubscribe(mux, session.sessionId));
         return;
       }
 
@@ -3772,7 +3810,9 @@ export class HubDaemon {
   }
 
   private handleUnsubscribe(connection: TransportConnection, unsub: UnsubFrame): void {
+    const client = this.activeConnections.get(connection)?.mux;
     if (unsub.channel === undefined) {
+      if (client) this.sessionRelay.unsubscribe(client);
       this.eventSubscribers.delete(connection);
       this.removeMindSessionSubscriberAll(connection);
       return;
@@ -3782,6 +3822,7 @@ export class HubDaemon {
       if (parsed.kind === "events") {
         this.eventSubscribers.delete(connection);
       } else if (parsed.kind === "session") {
+        if (client) this.sessionRelay.unsubscribe(client, parsed.sessionId);
         this.removeMindSessionSubscriber(parsed.sessionId, connection);
       }
     } catch {

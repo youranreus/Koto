@@ -863,6 +863,13 @@ extension KotoStore {
                 }
                 sessionsById[payload.session.sessionId] = payload.session
                 try? cache?.upsertSession(payload.session)
+                if let detail = sessionDetailsById[payload.session.sessionId],
+                   detail.isSubscribed, !detail.isStale, detail.lastSessionSeq >= payload.session.sessionSeq,
+                   detail.activeDraft?.hasChunkGap != true,
+                   previousSession?.status == payload.session.status,
+                   previousPendingCount == payload.session.pendingRuntimeRequestCount {
+                    break
+                }
                 if activeSubscribedSessionIds.contains(payload.session.sessionId)
                     || payload.session.pendingRuntimeRequestCount > 0
                     || (previousPendingCount > 0 && payload.session.pendingRuntimeRequestCount == 0) {
@@ -1061,9 +1068,25 @@ extension KotoStore {
         case .event(let eventFrame):
             if eventFrame.channel == "events" {
                 applyHubEvent(eventFrame)
+            } else if let id = Self.sessionId(fromChannel: eventFrame.channel),
+                      activeSubscribedSessionIds.contains(id),
+                      let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) {
+                applySessionEvent(eventFrame)
+                switch eventFrame.event {
+                case "session.turn.completed", "session.turn.cancelled", "session.turn.failed", "session.turn.interrupted":
+                    if sessionsById[id]?.status == .running {
+                        scheduleRemoteSessionRefresh(sessionId: id, machineId: machine, immediate: true)
+                    }
+                default: break
+                }
             }
 
         case .ephemeral(let ephemeralFrame):
+            if !ephemeralFrame.event.hasPrefix("mind."),
+               let id = Self.sessionId(fromChannel: ephemeralFrame.channel) {
+                guard activeSubscribedSessionIds.contains(id),
+                      let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) else { return }
+            }
             enqueueEphemeral(ephemeralFrame)
         }
     }
@@ -1271,6 +1294,7 @@ extension KotoStore {
         // A quiet running turn can return the same snapshot repeatedly. Avoid
         // replaying the transcript and rewriting the cache in that case.
         if let cached, !cached.isStale, cached.isSubscribed,
+           remoteStreamEpochs[session.sessionId] == snapshot.epochId,
            session.status == .running, sessionsById[session.sessionId] == session,
            cached.epochId == snapshot.epochId, cached.lastSessionSeq == snapshot.sessionSeq,
            cached.events.first?.seq == 1, cached.events.count == snapshot.sessionSeq,
@@ -1298,6 +1322,17 @@ extension KotoStore {
         try Task.checkCancellation()
         guard sessionsById[session.sessionId]?.machineId == session.machineId else { return }
         applySessionSnapshot(snapshot, history: prefix)
+        // Resume only after the local reducer has a base cursor for replay.
+        if activeSubscribedSessionIds.contains(session.sessionId),
+           remoteStreamEpochs[session.sessionId] != snapshot.epochId, let hubRouter {
+            remoteStreamEpochs[session.sessionId] = snapshot.epochId
+            do {
+                try await hubRouter.resumeCodingSession(sessionId: session.sessionId,
+                                                        afterSeq: snapshot.sessionSeq, epochId: snapshot.epochId)
+            } catch {
+                remoteStreamEpochs[session.sessionId] = nil
+            }
+        }
     }
 
     internal func openRemoteSession(_ sessionId: String, machineId: String) async throws {
@@ -1336,12 +1371,14 @@ extension KotoStore {
     }
 
     internal func cancelRemoteSessionRefreshTask(for sessionId: String) {
+        remoteStreamEpochs[sessionId] = nil
         remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
         remoteSessionRefreshTasks.removeValue(forKey: sessionId)?.cancel()
         remoteSessionRefreshNeedsRerun.removeValue(forKey: sessionId)
     }
 
     internal func cancelAllRemoteSessionRefreshTasks() {
+        remoteStreamEpochs.removeAll()
         for task in remoteDraftChecks.values { task.cancel() }
         remoteDraftChecks.removeAll()
         for task in remoteSessionRefreshTasks.values {
@@ -1353,7 +1390,7 @@ extension KotoStore {
 
     // Machine draft deltas need not produce Hub directory events. Only check an
     // open, running session after a quiet interval, never alongside a live refresh.
-    private func scheduleDraftCheck(sessionId: String, machineId: String) {
+    internal func scheduleDraftCheck(sessionId: String, machineId: String) {
         remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
         guard activeSubscribedSessionIds.contains(sessionId), hubConnectionState.isConnected,
               sessionsById[sessionId]?.machineId == machineId,

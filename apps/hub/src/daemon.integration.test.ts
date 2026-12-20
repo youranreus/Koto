@@ -1131,3 +1131,104 @@ describe("HubDaemon integration", () => {
     await hungPromise;
   });
 });
+
+it("relays an open Coding session once to multiple viewers and detaches the last viewer", async () => {
+  const { daemon, wsUrl } = await startHub();
+  const store = daemon.getStore();
+  async function peer(role: "client" | "machine") {
+    const { code } = store.issueEnrollCode({
+      role,
+      issuedBy: role === "client" ? "cli" : "client:test",
+    });
+    const { device, credential } = store.consumeEnrollCode({ code, role, deviceName: role });
+    const { mux } = await connectPeer({
+      wsUrl,
+      role,
+      token: credential,
+      deviceId: device.deviceId,
+    });
+    return { mux, id: device.deviceId };
+  }
+  const { mux: source, id: machineId } = await peer("machine");
+  const { mux: a } = await peer("client");
+  const { mux: b } = await peer("client");
+  const now = "2026-12-11T12:00:00.000Z";
+  const defaultCaps = {
+    resumeSession: true,
+    loadSession: true,
+    listSessions: true,
+    cancelTurn: true,
+    steerTurn: false,
+    requestPermission: true,
+    thinkingStream: true,
+    planStream: true,
+    diffStream: true,
+    imageInput: true,
+    embeddedContext: true,
+    rewindCheckpoint: false,
+  };
+
+  store.upsertSession({
+    sessionId: "sess-a",
+    projectId: "proj-a",
+    machineId,
+    harnessId: "antigravity",
+    title: "Source Session",
+    cwd: "/Users/dev/a",
+    status: "idle",
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    origin: "user",
+    capabilities: defaultCaps,
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    harnessLoaded: false,
+    createdAt: now,
+    updatedAt: now,
+    lastActivityAt: now,
+  });
+
+  const channel = "session:sess-a";
+  const subscriptions: string[] = [];
+  source.onSubscribe((sub) => subscriptions.push(sub.channel));
+  const removed: (string | undefined)[] = [];
+  source.onUnsubscribe((sub) => removed.push(sub.channel));
+  const received: string[] = [];
+  for (const mux of [a, b]) {
+    mux.onChannelEvent(channel, (f) => received.push(f.event));
+    mux.onChannelEphemeral(channel, (f) => received.push(f.event));
+    await mux.subscribe({ id: "watch", channel, afterSeq: 1, epochId: "machine-epoch" });
+    await mux.request("hub.status");
+  }
+  await expect.poll(() => subscriptions).toEqual([channel]);
+  const payload = { sessionId: "sess-a", turnId: "t1" };
+  await source.sendEvent({
+    type: "event",
+    channel,
+    event: "session.turn.started",
+    seq: 2,
+    epochId: "machine-epoch",
+    timestamp: now,
+    payload,
+  });
+  source.sendEphemeral({
+    type: "ephemeral",
+    channel,
+    event: "turn.text_delta",
+    payload: { ...payload, delta: "hello", chunkIndex: 1 },
+  });
+  await expect
+    .poll(() => received.slice().sort())
+    .toEqual([
+      "session.turn.started",
+      "session.turn.started",
+      "turn.text_delta",
+      "turn.text_delta",
+    ]);
+  await a.unsubscribe({ id: "stop", channel });
+  await a.request("hub.status");
+  expect(removed).toEqual([]);
+  await b.unsubscribe({ id: "stop", channel });
+  await expect.poll(() => removed).toEqual([channel]);
+});

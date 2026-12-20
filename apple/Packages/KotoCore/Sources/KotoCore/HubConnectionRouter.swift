@@ -343,6 +343,15 @@ public actor HubConnectionRouter {
         throw KotoCoreError.decodingFailed("Missing error in failed Mind session subscribe response")
     }
 
+    // The snapshot remains usable even with a legacy Hub. Never block opening
+    // the conversation on a subscription acknowledgement.
+    func resumeCodingSession(sessionId: String, afterSeq: Int, epochId: String) async throws {
+        guard let connection = activeConnection else { throw KotoCoreError.readOnlyDisconnected }
+        let frame = KotoSubFrame(id: makeFrameId(prefix: "hsub"), channel: "session:\(sessionId)",
+                                 afterSeq: afterSeq, epochId: epochId)
+        try await sendWireFrame(.sub(frame), over: connection)
+    }
+
     public func unsubscribe(channel: String) async throws {
         guard let connection = activeConnection else {
             throw KotoCoreError.readOnlyDisconnected

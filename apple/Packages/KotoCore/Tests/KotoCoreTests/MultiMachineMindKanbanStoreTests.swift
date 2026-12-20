@@ -1716,6 +1716,26 @@ struct MultiMachineMindKanbanStoreTests {
         try await store.openSession("s-remote-live")
         #expect(store.sessionDetailsById["s-remote-live"]?.pendingRuntimeRequests.isEmpty == true)
 
+        // A Machine event and text delta arrive without a Hub directory update.
+        let liveChannel = "session:s-remote-live"
+        let started = "2026-12-11T10:01:01Z"
+        box.connection?.pushServerFrame(.event(KotoEventFrame(
+            channel: liveChannel, event: "session.turn.started", seq: 2, epochId: "rem-ep-1",
+            timestamp: started, payload: try KotoJSONCodec.encodeToObject(KotoSessionTurnStartedPayload(
+                sessionId: "s-remote-live", turnId: "turn-remote-1", startedAt: started
+            ))
+        )))
+        box.connection?.pushServerFrame(.ephemeral(KotoEphemeralFrame(
+            channel: liveChannel, event: "turn.text_delta",
+            payload: try KotoJSONCodec.encodeToObject(KotoTurnStreamDeltaPayload(
+                sessionId: "s-remote-live", turnId: "turn-remote-1", delta: "Need", chunkIndex: 1
+            )), chunkIndex: 1
+        )))
+        #expect(await waitUntilMain {
+            store.sessionDetailsById["s-remote-live"]?.activeDraft?.text == "Need"
+        })
+        #expect(box.getSnapshotCallCount() == 1)
+
         // Advance remote state to stage 1 (assistant reply + pending Runtime Request) and push Hub session.updated event
         box.setStage(1)
         let updateFrame = KotoEventFrame(

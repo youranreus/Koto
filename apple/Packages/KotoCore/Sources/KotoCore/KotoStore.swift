@@ -516,6 +516,7 @@ public final class KotoStore {
     @ObservationIgnored internal var hubResyncInFlight: Bool = false
     @ObservationIgnored internal var sessionResyncInFlight: Set<String> = []
     @ObservationIgnored internal var remoteSessionRefreshTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var remoteStreamEpochs: [String: String] = [:]
     @ObservationIgnored internal var remoteDraftChecks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var remoteSessionRefreshInFlight: Set<String> = []
     @ObservationIgnored internal var remoteSessionRefreshNeedsRerun: [String: String] = [:]
@@ -797,6 +798,7 @@ public final class KotoStore {
             sessionDetailsById[sessionId] = detail
         }
         if let targetMachineId = sessionsById[sessionId]?.machineId, !isLocalMachine(targetMachineId) {
+            try? await hubRouter?.unsubscribe(channel: "session:\(sessionId)")
             return
         }
         if connectionState.isConnected, let router {
@@ -2180,6 +2182,12 @@ public final class KotoStore {
         detail.activeDraft = snapshot.draftSnapshot.flatMap { draft in
             draft.turnId == detail.finalizedReplyTurnId ? nil : ActiveTurnDraft(from: draft)
         }
+        if let previous = sessionDetailsById[sessionId], previous.epochId == snapshot.epochId,
+           let draft = previous.activeDraft, draft.turnId == detail.activeTurn?.turnId,
+           draft.turnId != detail.finalizedReplyTurnId,
+           draft.lastChunkIndex > (detail.activeDraft?.lastChunkIndex ?? -1) {
+            detail.activeDraft = draft
+        }
         detail.isStale = false
 
         // Re-attach any pending/failed or ahead-of-snapshot confirmed bubbles not yet in snapshot
@@ -2219,7 +2227,8 @@ public final class KotoStore {
 
         // If epoch changed on session stream, mark stale and trigger resync
         let detailEpochMismatch = detail.epochId != nil && detail.epochId != frame.epochId
-        let storeEpochMismatch = epochId != nil && epochId != frame.epochId
+        let isRemote = sessionsById[sessionId].map { !isLocalMachine($0.machineId) } ?? false
+        let storeEpochMismatch = !isRemote && epochId != nil && epochId != frame.epochId
         if detailEpochMismatch || storeEpochMismatch {
             detail.isStale = true
             detail.pendingRuntimeRequests = []
@@ -2354,6 +2363,13 @@ public final class KotoStore {
         // Single batched write back to @Observable dictionaries
         for (sessionId, detail) in modifiedSessions {
             sessionDetailsById[sessionId] = detail
+            if let machine = sessionsById[sessionId]?.machineId, !isLocalMachine(machine) {
+                if detail.activeDraft?.hasChunkGap == true {
+                    scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: machine)
+                } else {
+                    scheduleDraftCheck(sessionId: sessionId, machineId: machine)
+                }
+            }
         }
         for (sessionId, detail) in modifiedMindSessions {
             mindSessionDetailsById[sessionId] = detail
@@ -2554,6 +2570,10 @@ public final class KotoStore {
     }
 
     private func triggerSessionResyncIfConnected(sessionId: String) {
+        if let machineId = sessionsById[sessionId]?.machineId, !isLocalMachine(machineId) {
+            scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: machineId)
+            return
+        }
         guard !sessionResyncInFlight.contains(sessionId), connectionState.isConnected, let router else { return }
         sessionResyncInFlight.insert(sessionId)
         Task { @MainActor [weak self] in
