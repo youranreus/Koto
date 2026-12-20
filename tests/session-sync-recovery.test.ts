@@ -284,22 +284,43 @@ it("retains committed messages once across Machine and Client restarts", {
   await expect.poll(() => next.client.snapshot().session?.title, eventually).toBe("after-restart");
 });
 
-it("receives a committed answer once when the stream finished offline", {
-  timeout: 15000,
-}, async () => {
-  const f = await fixture();
-  const credential = await enroll(f);
-  const { hub, client } = await viewer(f, "completed-offline", credential);
-  const push = await start(f);
-  push("draft");
-  await expect.poll(() => client.snapshot().draft?.text, eventually).toBe("draft");
-  hub.close();
-  await expect.poll(() => client.snapshot().connected, eventually).toBe(false);
-  push("✅");
-  f.done.resolve();
-  await delay(2000);
-  const direct = await connectHub(credential, options);
-  cleanup.push(() => direct.close());
-  await client.connect(await direct.openMachine(f.b.machineId));
-  await complete(f, "draft✅", client);
-});
+it.each(process.env.KOTO_SYNC_LONG ? [2000, 30000, "overflow"] : [2000, "overflow"])(
+  "receives a committed answer once when the stream finished offline (%s)",
+  { timeout: 50000 },
+  async (scenario) => {
+    const f = await fixture();
+    const fast = await viewer(f, "fast", await enroll(f));
+    const credential = await enroll(f);
+    const { hub, client } = await viewer(f, "completed-offline", credential);
+    const push = await start(f);
+    push("draft");
+    await expect.poll(() => client.snapshot().draft?.text, eventually).toBe("draft");
+    const before = client.snapshot().session?.sessionSeq ?? 0;
+    hub.close();
+    await expect.poll(() => client.snapshot().connected, eventually).toBe(false);
+    if (scenario === "overflow") {
+      for (let i = 0; i < 505; i++) {
+        f.plans.get("recover")?.(i);
+        if (i % 25 === 0) await delay(10);
+      }
+      await expect
+        .poll(() => fast.client.snapshot().session?.sessionSeq, eventually)
+        .toBeGreaterThan(before + 500);
+    }
+    push("✅");
+    f.done.resolve();
+    await expect.poll(() => messages(fast.client), eventually).toEqual(["draft✅"]);
+    if (typeof scenario === "number") await delay(scenario);
+    const resumed = performance.now();
+    const direct = await connectHub(credential, options);
+    const directoryMs = performance.now() - resumed;
+    cleanup.push(() => direct.close());
+    await client.connect(await direct.openMachine(f.b.machineId));
+    await complete(f, "draft✅", client, fast.client);
+    record(`completed-${scenario}`, {
+      directoryMs,
+      verifiedMs: performance.now() - resumed,
+      advanced: (client.snapshot().session?.sessionSeq ?? 0) - before,
+    });
+  },
+);
