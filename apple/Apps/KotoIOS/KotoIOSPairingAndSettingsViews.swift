@@ -13,25 +13,7 @@ struct KotoIOSOnboardingView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xl, style: .continuous)
-                                .fill(KotoDesignTokens.accentColor.opacity(0.14))
-                                .frame(width: 56, height: 56)
-                            KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.hero, color: KotoDesignTokens.accentColor)
-                        }
-
-                        Text("欢迎使用 Koto")
-                            .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-
-                        Text("配对你的自建 Hub，随时随地与\(model.assistantDisplayName)交流、管理任务看板，并在移动端安全审批跨设备派发。")
-                            .font(KotoDesignTokens.Typography.body)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    }
-                    .padding(.top, 12)
-
+                VStack(spacing: 20) {
                     KotoIOSPairingFormSection(model: model)
 
                     HStack(alignment: .top, spacing: 8) {
@@ -50,7 +32,8 @@ struct KotoIOSOnboardingView: View {
                 .padding(20)
             }
             .background(KotoDesignTokens.Colors.canvasBackground)
-            .navigationBarHidden(true)
+            .navigationTitle("配对 Hub")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $model.isQRScannerPresented) {
                 KotoIOSQRCodeScannerSheet(
                     onScanned: { code in
@@ -71,249 +54,176 @@ struct KotoIOSPairingFormSection: View {
     @Bindable var model: KotoIOSModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: 18) {
+            KotoIcon(.network, size: 48)
+                .padding(.top, 10)
+            Text("连接你的自建 Hub")
             Picker("配对方式", selection: $model.pairingInputMode) {
                 ForEach(KotoIOSPairingInputMode.allCases) { mode in
                     Text(mode.label).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
+            .onChange(of: model.pairingInputMode) { model.pairingErrorMessage = nil }
 
-            if model.pairingInputMode == .uri {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("配对链接")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-
-                    TextField(
-                        "粘贴客户端配对链接",
-                        text: $model.pairingURIDraft,
-                        axis: .vertical
-                    )
-                    .font(.system(size: 13, design: .monospaced))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .lineLimit(2...4)
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.surfaceElevated)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                    )
-
-                    HStack(spacing: 10) {
-                        Button {
-                            if let clip = UIPasteboard.general.string {
-                                model.pairingURIDraft = clip.trimmingCharacters(in: .whitespacesAndNewlines)
-                                model.pairingErrorMessage = nil
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                KotoIcon(.clipboardPaste, size: KotoDesignTokens.Icon.Size.sm)
-                                Text("从剪贴板粘贴")
-                            }
-                            .font(.system(size: 13, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            model.isQRScannerPresented = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                KotoIcon(.scanQr, size: KotoDesignTokens.Icon.Size.sm)
-                                Text("扫码配对")
-                            }
-                            .font(.system(size: 13, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("自建 Hub 地址（HTTPS）")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        TextField("https://koto.example.com", text: $model.pairingHubURLDraft)
-                            .font(.system(size: 14, design: .monospaced))
+            VStack(alignment: .leading, spacing: 12) {
+                if model.pairingInputMode == .manual {
+                    field("Hub 地址") {
+                        TextField("https://hub.example.com", text: $model.pairingHubURLDraft)
                             .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(10)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-                            )
                     }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("一次性客户端配对码")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        SecureField("一次性客户端配对码", text: $model.pairingCodeDraft)
-                            .font(.system(size: 14, design: .monospaced))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(10)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                                    .fill(KotoDesignTokens.Colors.surfaceElevated)
-                            )
+                    Divider()
+                    field("一次性配对码") {
+                        SecureField("输入客户端配对码", text: $model.pairingCodeDraft)
+                    }
+                } else {
+                    field("配对链接") {
+                        TextField("粘贴客户端配对链接", text: $model.pairingURIDraft, axis: .vertical)
+                            .lineLimit(1...4)
+                    }
+                    Button {
+                        if let clip = UIPasteboard.general.string {
+                            model.pairingURIDraft = clip.trimmingCharacters(in: .whitespacesAndNewlines)
+                            model.pairingErrorMessage = nil
+                        }
+                    } label: {
+                        KotoIconLabel("从剪贴板粘贴", icon: .clipboardPaste)
                     }
                 }
             }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(15)
+            .background(KotoDesignTokens.Colors.bubbleAgent,
+                        in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard))
 
-            if let error = model.pairingErrorMessage, !error.isEmpty {
-                HStack(spacing: 6) {
-                    KotoIcon(.triangleAlert, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.Colors.statusDanger)
-                    Text(error)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                }
+            if let error = model.pairingErrorMessage {
+                Text(error).font(.footnote).foregroundStyle(KotoDesignTokens.Colors.statusDanger)
             }
 
-            Button {
-                model.enrollHubFromCurrentDraft()
-            } label: {
-                HStack(spacing: 8) {
-                    if model.isEnrollingHub {
-                        ProgressView()
-                            .tint(.white)
+            VStack(spacing: 4) {
+                Button { model.enrollHubFromCurrentDraft() } label: {
+                    HStack {
+                        if model.isEnrollingHub { ProgressView().tint(KotoDesignTokens.Colors.textOnPrimary) }
+                        Text(model.isEnrollingHub ? "正在配对…" : "配对并连接 Hub")
                     }
-                    Text(model.isEnrollingHub ? "正在配对 Hub…" : "配对并连接 Hub")
-                        .font(.system(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 32)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .buttonStyle(KotoCapsuleButtonStyle(variant: .primary, size: .lg))
+                Button { model.isQRScannerPresented = true } label: {
+                    KotoIconLabel("扫码配对", icon: .scanQr, size: 20)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(KotoDesignTokens.accentColor)
-            .disabled(model.isEnrollingHub)
         }
+        .disabled(model.isEnrollingHub)
+    }
+
+    private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+            content().font(.body)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 // MARK: - Settings Sheet (Hub Connection, Lifecycle Diagnostics, Pairing & Unpair)
 
+private struct SettingsSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background(scheme == .dark ? KotoDesignTokens.Colors.canvasBackground : Color(uiColor: .systemGroupedBackground))
+    }
+}
+
 struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.dismiss) private var dismiss
     @State private var assistantNameDraft: String = ""
+    @State private var showPanic = false
+    @State private var copied = false
+    @AppStorage("iosAppearance") private var appearance = IOSAppearance.system
+
+    private var hubSummary: KotoHubConnectionSummary {
+        KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
+    }
+
+    private func setting(_ icon: KotoIconName, _ title: String, _ detail: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            KotoIcon(icon, size: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .padding(.vertical, 4)
+    }
 
     var body: some View {
         NavigationStack(path: $model.settingsPath) {
             List {
-                if model.store.isHubConfigured {
-                    Section("助理名称") {
-                        HStack(spacing: 8) {
-                            TextField("默认「助理」，留空恢复默认", text: $assistantNameDraft)
-                                .disabled(!model.store.isHubConnected || model.isSavingAssistantName)
-                            Button(model.isSavingAssistantName ? "保存中…" : "保存") {
-                                model.updateAssistantDisplayName(assistantNameDraft)
-                            }
-                            .disabled(!model.store.isHubConnected || model.isSavingAssistantName)
-                        }
-                    }
-                }
-
-                NavigationLink(value: SettingsPage.hub) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Hub 连接")
-                        if let address = model.store.hubCredential?.hubUrl {
-                            Text(address).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
                 Section {
-                    Toggle(
-                        "开启审批推送通知",
-                        isOn: Binding(
-                            get: { model.apnsCoordinator.isPushEnabledByUser },
-                            set: { model.setPushNotificationsEnabled($0) }
-                        )
-                    )
-                    .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
-
-                    HStack {
-                        Text("系统通知权限")
-                        Spacer()
-                        Text(model.apnsCoordinator.authorizationStatus.displayLabel)
-                            .foregroundStyle(
-                                model.apnsCoordinator.authorizationStatus.isGranted
-                                    ? KotoDesignTokens.Colors.statusOnline
-                                    : KotoDesignTokens.Colors.textSecondary
-                            )
+                    NavigationLink(value: SettingsPage.assistant) {
+                        setting(.messages, model.assistantDisplayName, "我的助理")
                     }
-
-                    HStack {
-                        Text("推送注册状态")
-                        Spacer()
-                        Text(model.apnsCoordinator.registrationStatus.displayLabel)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(apnsRegistrationTint)
-                            .multilineTextAlignment(.trailing)
-                    }
-
-                    if model.store.isHubConfigured && model.apnsCoordinator.isPushEnabledByUser {
-                        if model.apnsCoordinator.authorizationStatus == .notDetermined {
-                            Button {
-                                model.requestPushNotificationPermission()
-                            } label: {
-                                KotoIconLabel("申请远程通知权限", icon: .bellDot, size: KotoDesignTokens.Icon.Size.sm)
-                            }
-                        } else if model.apnsCoordinator.authorizationStatus == .denied {
-                            Button {
-                                model.openSystemNotificationSettings()
-                            } label: {
-                                KotoIconLabel("前往系统设置开启通知", icon: .settings, size: KotoDesignTokens.Icon.Size.sm)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("推送通知（APNs）")
-                } footer: {
-                    Text("仅推送待审批的派发请求与权限请求。锁屏通知仅提供「打开审阅」与「拒绝」，批准操作必须解锁进入应用确认；未开启权限或 Hub 未配置推送证书时自动降级为端内实时审批。")
-                        .font(.system(size: 11.5))
                 }
-
-                if !model.machinePostureItems.isEmpty {
-                    Section("已连接设备 (\(model.machinePostureItems.count))") {
-                        ForEach(model.machinePostureItems) { machine in
-                            HStack {
-                                Circle()
-                                    .fill(machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : machine.statusTint)
-                                    .frame(width: 8, height: 8)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(machine.name)
-                                        .font(.system(size: 14, weight: .medium))
-                                    Text("\(machine.platformArchLabel) · 上限 \(machine.localCeilingLabel)")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                }
-                                Spacer()
-                                Text(machine.isPanicLocked ? "已紧急停止" : machine.statusLabel)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : machine.statusTint)
-                            }
-                        }
+                Section {
+                    NavigationLink(value: SettingsPage.hub) {
+                        setting(.network, "Hub 连接", model.hubHostLabel + " · " + hubSummary.label)
+                    }
+                    NavigationLink(value: SettingsPage.appearance) {
+                        setting(.circle, "外观")
+                    }
+                    NavigationLink(value: SettingsPage.notifications) {
+                        setting(.bellDot, "推送通知")
+                    }
+                }
+                Section {
+                    Button(role: .destructive) { showPanic = true } label: {
+                        setting(.octagonAlert, "紧急停止")
                     }
                 }
             }
+            .contentMargins(.top, 18, for: .scrollContent)
+            .listSectionSpacing(24)
+            .modifier(SettingsSurface())
             .navigationDestination(for: SettingsPage.self) { page in
                 switch page {
                 case .hub: hubDetail
                 case .pairing: replacement
+                case .notifications: notifications
+                case .assistant: assistantSettings
+                case .diagnostics: diagnostics
+                case .appearance:
+                    List {
+                        HStack {
+                            Text("外观")
+                            Spacer()
+                            KotoSelect(selection: $appearance, options: IOSAppearance.allCases, label: { $0.label })
+                        }
+                    }
+                    .overlay {
+                        if KotoFloatingMenuHost.shared.isMenuPresented {
+                            Color.clear.contentShape(Rectangle())
+                                .onTapGesture { KotoFloatingMenuHost.shared.dismissActive() }
+                        }
+                        KotoFloatingMenuOverlay()
+                    }
+                    .coordinateSpace(name: KotoFloatingMenuCoordinateSpace.name)
+                    .modifier(SettingsSurface())
+                    .navigationTitle("外观")
                 }
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                    Button { dismiss() } label: { KotoIcon(.x, size: 20) }
+                        .accessibilityLabel("关闭")
                 }
             }
             .onAppear {
@@ -323,33 +233,91 @@ struct KotoIOSSettingsSheet: View {
                 assistantNameDraft = newValue ?? ""
             }
         }
-        .interactiveDismissDisabled(model.isEnrollingHub)
+        .sheet(isPresented: $showPanic) { KotoIOSPanicStopSheet(model: model) }
+        .preferredColorScheme(appearance.scheme)
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(model.isChangingHub)
         .presentationContentInteraction(.scrolls)
         .onChange(of: model.settingsPath) { old, new in
             if old.last == .pairing, new.last != .pairing { model.clearPairingInput() }
         }
     }
 
-    private var hubDetail: some View {
-        let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
-        return List {
-            if let credential = model.store.hubCredential {
-                Section("当前连接") {
-                    HStack {
-                        Text(URL(string: credential.hubUrl)?.host ?? "Hub")
-                        Spacer()
-                        Text(hubSummary.label).foregroundStyle(hubSummary.tint)
-                    }
-                    LabeledContent("Hub 地址", value: credential.hubUrl)
-                    LabeledContent("设备 ID", value: credential.deviceId)
+    private var assistantSettings: some View {
+        List {
+            Section("助理名称") {
+                TextField("默认「助理」，留空恢复默认", text: $assistantNameDraft)
+                Button(model.isSavingAssistantName ? "保存中…" : "保存") {
+                    model.updateAssistantDisplayName(assistantNameDraft)
                 }
-                .textSelection(.enabled)
-                Section {
-                    NavigationLink("重新配对", value: SettingsPage.pairing)
-                    Button("解除配对", role: .destructive) { model.isConfirmingUnpair = true }
-                }
-                .disabled(model.isEnrollingHub)
             }
+            .disabled(!model.store.isHubConnected || model.isSavingAssistantName)
+        }
+        .modifier(SettingsSurface())
+        .navigationTitle("我的助理")
+    }
+
+    private var notifications: some View {
+        List {
+            Section {
+                Toggle(
+                    "开启审批推送通知",
+                    isOn: Binding(
+                        get: { model.apnsCoordinator.isPushEnabledByUser },
+                        set: { model.setPushNotificationsEnabled($0) }
+                    )
+                )
+                .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
+
+                HStack {
+                    Text("系统通知权限")
+                    Spacer()
+                    Text(model.apnsCoordinator.authorizationStatus.displayLabel)
+                        .foregroundStyle(
+                            model.apnsCoordinator.authorizationStatus.isGranted
+                                ? KotoDesignTokens.Colors.statusOnline
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+                }
+
+                HStack {
+                    Text("推送注册状态")
+                    Spacer()
+                    Text(model.apnsCoordinator.registrationStatus.displayLabel)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(apnsRegistrationTint)
+                        .multilineTextAlignment(.trailing)
+                }
+
+                if model.store.isHubConfigured && model.apnsCoordinator.isPushEnabledByUser {
+                    if model.apnsCoordinator.authorizationStatus == .notDetermined {
+                        Button {
+                            model.requestPushNotificationPermission()
+                        } label: {
+                            KotoIconLabel("申请远程通知权限", icon: .bellDot, size: KotoDesignTokens.Icon.Size.sm)
+                        }
+                    } else if model.apnsCoordinator.authorizationStatus == .denied {
+                        Button {
+                            model.openSystemNotificationSettings()
+                        } label: {
+                            KotoIconLabel("前往系统设置开启通知", icon: .settings, size: KotoDesignTokens.Icon.Size.sm)
+                        }
+                    }
+                }
+            } header: {
+                Text("审批通知")
+            } footer: {
+                Text("仅推送待审批的派发请求与权限请求。锁屏通知仅提供「打开审阅」与「拒绝」，批准操作必须解锁进入应用确认；未开启权限或 Hub 未配置推送证书时自动降级为端内实时审批。")
+                    .font(.system(size: 11.5))
+            }
+
+        }
+        .modifier(SettingsSurface())
+        .navigationTitle("推送通知")
+    }
+
+    private var diagnostics: some View {
+        List {
             Section("连接详情") {
                 if let netPath = model.lifecycleController.networkPath {
                     HStack {
@@ -382,34 +350,123 @@ struct KotoIOSSettingsSheet: View {
                     }
                 }
             }
+            if !model.machinePostureItems.isEmpty {
+                Section("设备 (\(model.machinePostureItems.count))") {
+                    ForEach(model.machinePostureItems) { machine in
+                        HStack {
+                            Circle()
+                                .fill(machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : machine.statusTint)
+                                .frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(machine.name)
+                                    .font(.system(size: 14, weight: .medium))
+                                Text("\(machine.platformArchLabel) · 上限 \(machine.localCeilingLabel)")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                            }
+                            Spacer()
+                            Text(machine.isPanicLocked ? "已紧急停止" : machine.statusLabel)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : machine.statusTint)
+                        }
+                    }
+                }
+            }
         }
+        .modifier(SettingsSurface())
+        .navigationTitle("连接详情")
+    }
+
+    private var hubDetail: some View {
+        List {
+            if let credential = model.store.hubCredential {
+                Section {
+                    HStack {
+                        setting(.network, URL(string: credential.hubUrl)?.host ?? "Hub")
+                        Spacer()
+                        ConnectionBadge(label: hubSummary.label, tint: hubSummary.tint)
+                    }
+                    HStack {
+                        connectionValue("Hub 地址", credential.hubUrl)
+                        Spacer()
+                        Button {
+                            UIPasteboard.general.string = credential.hubUrl
+                            copied = true
+                        } label: {
+                            KotoIcon(copied ? .check : .copy, size: 20)
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(copied ? "已复制" : "复制地址")
+                        .task(id: copied) {
+                            guard copied else { return }
+                            try? await Task.sleep(for: .seconds(2))
+                            if !Task.isCancelled { copied = false }
+                        }
+                    }
+                    connectionValue("设备 ID", credential.deviceId)
+                }
+                Section {
+                    NavigationLink(value: SettingsPage.pairing) { setting(.link, "重新配对") }
+                    Button(role: .destructive) { model.isConfirmingUnpair = true } label: {
+                        if model.isUnpairingHub {
+                            ProgressView("正在解除配对…")
+                        } else {
+                            setting(.unlink, "解除配对")
+                        }
+                    }
+                } footer: {
+                    Text("配对码仅可使用一次。更换 Hub 或重新配对时，请使用新的配对码。")
+                }
+            }
+            NavigationLink("连接详情", value: SettingsPage.diagnostics)
+        }
+        .contentMargins(.top, 18, for: .scrollContent)
+        .listSectionSpacing(24)
+        .modifier(SettingsSurface())
+        .disabled(model.isChangingHub)
+        .navigationBarBackButtonHidden(model.isUnpairingHub)
         .navigationTitle("Hub 连接")
+        .navigationBarTitleDisplayMode(.inline)
         .alert("解除 Hub 配对", isPresented: $model.isConfirmingUnpair) {
             Button("取消", role: .cancel) {}
             Button("确认解除", role: .destructive) {
                 model.unpairHub()
             }
         } message: {
-            Text("将断开 Hub 连接、删除本机钥匙串中的凭证并清空本地只读缓存。")
+            Text("将断开与 \(model.hubHostLabel) 的连接，删除本机钥匙串中的凭证并清空本地缓存。")
         }
     }
 
+    private func connectionValue(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Text(value).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        .padding(.vertical, 4)
+    }
+
     private var replacement: some View {
-        List {
+        ScrollView {
             if let target = model.pendingReplacement, let current = model.store.hubCredential {
-                Section("确认更换 Hub") {
+                VStack(spacing: 20) {
                     LabeledContent("当前地址", value: current.hubUrl)
                     LabeledContent("新地址", value: target.hubURL.absoluteString)
                     Text("配对成功后，本机将改用新凭证连接。")
-                    Button("确认替换") { model.confirmReplacement() }
-                    Button("取消", role: .cancel) { model.clearPairingInput() }
+                    Button { model.confirmReplacement() } label: {
+                        Text("确认替换并配对").frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(KotoCapsuleButtonStyle(variant: .primary, size: .lg))
+                    Button("取消", role: .cancel) { model.settingsPath = [.hub] }
                 }
             } else {
                 KotoIOSPairingFormSection(model: model)
-                    .disabled(model.isEnrollingHub)
             }
         }
-        .navigationTitle("重新配对")
+        .contentMargins(19, for: .scrollContent)
+        .modifier(SettingsSurface())
+        .navigationTitle(model.pendingReplacement == nil ? "重新配对" : "确认更换 Hub")
+        .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(model.isEnrollingHub)
 
         .sheet(isPresented: $model.isQRScannerPresented) {

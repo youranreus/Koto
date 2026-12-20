@@ -41,10 +41,31 @@ private final class UIApplicationBackgroundTaskAsserter: MobileBackgroundTaskAss
     }
 }
 
+enum IOSAppearance: String, CaseIterable {
+    case system, dark, light
+
+    var label: String {
+        switch self {
+        case .system: "跟随系统"
+        case .dark: "深色"
+        case .light: "浅色"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .dark: .dark
+        case .light: .light
+        }
+    }
+}
+
 @main
 struct KotoIOSApp: App {
     @UIApplicationDelegateAdaptor(KotoIOSAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("iosAppearance") private var appearance = IOSAppearance.system
     @State private var model: KotoIOSModel
 
     init() {
@@ -82,6 +103,7 @@ struct KotoIOSApp: App {
     var body: some Scene {
         WindowGroup {
             KotoIOSRootView(model: model)
+                .preferredColorScheme(appearance.scheme)
                 .onOpenURL { url in
                     model.handleIncomingURL(url)
                 }

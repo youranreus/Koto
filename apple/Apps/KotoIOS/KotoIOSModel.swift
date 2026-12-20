@@ -6,11 +6,11 @@ import Observation
 import UIKit
 import UniformTypeIdentifiers
 
-enum SettingsPage: Hashable { case hub, pairing }
+enum SettingsPage: Hashable { case hub, pairing, notifications, assistant, diagnostics, appearance }
 
 enum KotoIOSPairingInputMode: String, CaseIterable, Identifiable, Sendable {
-    case uri
     case manual
+    case uri
 
     var id: String { rawValue }
 
@@ -49,11 +49,13 @@ final class KotoIOSModel {
 
     // MARK: - Hub Pairing Draft State
 
-    var pairingInputMode: KotoIOSPairingInputMode = .uri
+    var pairingInputMode: KotoIOSPairingInputMode = .manual
     var pairingURIDraft: String = ""
     var pairingHubURLDraft: String = ""
     var pairingCodeDraft: String = ""
-    var isEnrollingHub: Bool = false
+    private(set) var isEnrollingHub = false
+    private(set) var isUnpairingHub = false
+    var isChangingHub: Bool { isEnrollingHub || isUnpairingHub }
     var pairingErrorMessage: String?
     var isConfirmingUnpair: Bool = false
     var pendingReplacement: KotoEnrollURI?
@@ -125,6 +127,12 @@ final class KotoIOSModel {
     var runtimeRequestErrorById: [String: String] = [:]
     var isHydratingApprovals: Bool = false
     var isSavingAssistantName: Bool = false
+
+    var hubHostLabel: String {
+        guard let value = store.hubCredential?.hubUrl,
+              let url = URL(string: value), let host = url.host else { return "尚未配对" }
+        return host + (url.port.map { ":\($0)" } ?? "")
+    }
 
     var assistantDisplayName: String {
         store.assistantDisplayName
@@ -465,7 +473,7 @@ final class KotoIOSModel {
             let link = try KotoIOSDeepLink.parse(url)
             switch link {
             case .enroll(let enrollURI):
-                guard !isEnrollingHub else { return }
+                guard !isChangingHub else { return }
                 clearPairingInput()
                 enrollHub(using: enrollURI)
 
@@ -520,7 +528,7 @@ final class KotoIOSModel {
     // MARK: - Hub Pairing & Unpair
 
     func enrollHubFromCurrentDraft() {
-        guard !isEnrollingHub else { return }
+        guard !isChangingHub else { return }
         pairingErrorMessage = nil
 
         switch pairingInputMode {
@@ -562,7 +570,7 @@ final class KotoIOSModel {
     }
 
     private func enrollHub(using uri: KotoEnrollURI) {
-        guard !isEnrollingHub else { return }
+        guard !isChangingHub else { return }
         guard uri.hubURL.scheme?.lowercased() == "https", uri.hubURL.user == nil,
               uri.hubURL.password == nil, uri.hubURL.query == nil, uri.hubURL.fragment == nil else {
             pairingErrorMessage = "请输入有效的 HTTPS 地址"
@@ -586,7 +594,7 @@ final class KotoIOSModel {
     }
 
     private func performEnrollment(_ uri: KotoEnrollURI) {
-        guard !isEnrollingHub else { return }
+        guard !isChangingHub else { return }
         isEnrollingHub = true
         pairingErrorMessage = nil
         let deviceName = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -638,7 +646,10 @@ final class KotoIOSModel {
     }
 
     func unpairHub() {
+        guard !isChangingHub, store.isHubConfigured else { return }
+        isUnpairingHub = true
         Task {
+            defer { isUnpairingHub = false }
             // Unregister APNs Device Token BEFORE clearing Keychain credentials!
             await apnsCoordinator.prepareForHubUnpair()
             await store.unpairHub()

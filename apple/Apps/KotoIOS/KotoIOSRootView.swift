@@ -232,33 +232,60 @@ struct KotoIOSRootView: View {
     }
 
     private var statusPage: some View {
-        ScrollView {
-            VStack(spacing: 18) {
+        let summary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
+        let devices = model.machinePostureItems
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
                 Button {
                     model.settingsPath = [.hub]
                     model.isSettingsSheetPresented = true
                 } label: {
-                    HStack {
-                        KotoIcon(.monitorSmartphone)
-                        Text("Hub")
+                    HStack(spacing: 12) {
+                        KotoIcon(.network, size: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Hub")
+                            Text(model.hubHostLabel)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
-                        Text(KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState).label)
-                        KotoIcon(.chevronRight)
+                        ConnectionBadge(label: summary.label, tint: summary.tint)
+                        KotoIcon(.chevronRight, size: 14)
                     }
+                    .padding(.vertical, 15)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                ForEach(model.machinePostureItems) { machine in
-                    HStack {
-                        KotoIcon(.monitorSmartphone)
-                        Text(machine.name)
-                        Spacer()
-                        Text(machine.isPanicLocked ? "已紧急停止" : machine.statusLabel)
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .statusCard()
+
+                if !devices.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("设备").font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary).padding(.leading, 4)
+                        VStack(spacing: 0) {
+                            ForEach(devices) { machine in
+                                if machine.id != devices.first?.id { Divider() }
+                                HStack(spacing: 12) {
+                                    KotoIcon(.desktop, size: 20)
+                                    Text(machine.name)
+                                    Spacer()
+                                    ConnectionBadge(
+                                        label: machine.isPanicLocked ? "已紧急停止" : machine.statusLabel,
+                                        tint: machine.isPanicLocked ? KotoDesignTokens.Colors.statusDanger : machine.statusTint
+                                    )
+                                }
+                                .padding(.vertical, 15)
+                            }
+                        }
+                        .statusCard()
                     }
                 }
-                Button("紧急停止", role: .destructive) { model.isPanicSheetPresented = true }
+                Button(role: .destructive) { model.isPanicSheetPresented = true } label: {
+                    KotoIconLabel("紧急停止", icon: .octagonAlert, size: 20)
+                        .frame(minHeight: 44)
+                }
             }
-            .padding(20)
+            .padding(19)
         }
         .sheet(isPresented: Binding(
             get: { model.selectedTaskForDetail != nil },
@@ -520,5 +547,26 @@ private struct ConversationEdgeBlur: UIViewRepresentable {
                 self.animator = animator
             }
         }
+    }
+}
+
+struct ConnectionBadge: View {
+    let label: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(tint).frame(width: 8, height: 8)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private extension View {
+    func statusCard() -> some View {
+        padding(.horizontal, 15)
+            .background(KotoDesignTokens.Colors.surfaceElevated,
+                        in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard))
     }
 }

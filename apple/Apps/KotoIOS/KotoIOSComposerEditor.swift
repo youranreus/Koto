@@ -72,6 +72,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         view.font = .preferredFont(forTextStyle: .body)
         view.delegate = context.coordinator
         view.keyboardDismissMode = .interactive
+        view.smartInsertDeleteType = .no
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         selection.editor = view
         return view
@@ -90,9 +91,11 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         if !focus.wrappedValue && view.isFirstResponder { view.resignFirstResponder() }
         guard view.markedTextRange == nil else { return }
         coordinator.render(view)
-        if selection.trigger != view.activeTrigger {
+        // Reading the observable trigger synchronously here can render a stale
+        // binding between UIKit selection and text callbacks, resetting the caret.
+        if coordinator.renderedSelection != view.activeTrigger {
             Task { @MainActor [weak view] in
-                if let view, selection.editor === view { selection.update(view) }
+                if let view, selection.editor === view { coordinator.refresh(view) }
             }
         }
     }
@@ -100,6 +103,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var parent: KotoIOSComposerEditor
         var rendering = false
+        var renderedSelection: KotoComposerActiveTrigger?
         var lastScheme: ColorScheme?
         var lastSkills: Set<String>?
         init(_ parent: KotoIOSComposerEditor) { self.parent = parent }
@@ -116,16 +120,18 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
 
         func textViewDidChangeSelection(_ textView: UITextView) { refresh(textView) }
 
-        private func refresh(_ textView: UITextView) {
+        func refresh(_ textView: UITextView) {
             guard !rendering, let view = textView as? ComposerTextView else { return }
+            renderedSelection = view.activeTrigger
             parent.selection.update(view)
         }
 
         func textViewDidChange(_ textView: UITextView) {
             guard !rendering, let view = textView as? ComposerTextView else { return }
+            if view.markedTextRange == nil {
+                parent.draft = view.markdown(NSRange(location: 0, length: view.textStorage.length))
+            }
             refresh(view)
-            guard view.markedTextRange == nil else { return }
-            parent.draft = view.markdown(NSRange(location: 0, length: view.textStorage.length))
             view.invalidateIntrinsicContentSize()
         }
 
@@ -287,17 +293,18 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                     LazyVStack(spacing: 0) {
                         ForEach(items) { item in
                             Button { select(item) } label: {
-                                HStack(spacing: 10) { row(item) }
-                                    .padding(.horizontal, 12)
-                                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                HStack(spacing: 12) { row(item) }
+                                    .padding(9)
+                                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .frame(height: CGFloat(min(items.count, 4)) * 48)
-                .background(KotoDesignTokens.Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: 16))
+                .frame(height: min(242, CGFloat(items.count) * 56))
+                .padding(8)
+                .background(KotoDesignTokens.Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard))
             }
         }
     }
@@ -309,7 +316,7 @@ struct ComposerSuggestionLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline.weight(.medium))
+            Text(title).font(.body)
             if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
         }
         .lineLimit(1)

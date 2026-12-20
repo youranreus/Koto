@@ -272,7 +272,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
             )
             .id(model.activeCodingSessionId)
-            .ignoresSafeArea(.container, edges: .vertical)
+            // The timeline applies geometry.safeAreaInsets itself. Shrinking its
+            // bounds for the keyboard as well would count the keyboard twice.
+            .ignoresSafeArea(.all, edges: .vertical)
         }
         .overlay(alignment: .bottomTrailing) {
             ConversationBottomButton(controls: scrollControls) { scrollToBottomToken += 1 }
