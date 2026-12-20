@@ -836,6 +836,17 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
         text: `BIG_MARKER_${i} ${bigChunk}`,
       });
     }
+    const largeOutput = "大文件🧪".repeat(340000);
+    offlineMachine.getStore().appendSessionEvent(sessId, "session.tool_call.updated", {
+      sessionId: sessId,
+      turnId: "big-turn-6",
+      toolCall: {
+        toolCallId: "tool",
+        title: "Large output",
+        status: "completed",
+        rawOutput: largeOutput,
+      },
+    });
     await offlineMachine.shutdown({ drainTimeoutMs: 500 });
 
     // Reconnect Machine and verify backfill stayed strictly <= 1 MiB per batch across >= 2 batches
@@ -860,7 +871,16 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       sessionId: sessId,
       limit: 20,
     })) as unknown as HubSessionTranscriptResult;
-    expect(transcript.totalCount).toBe(6);
+    expect(transcript.totalCount).toBe(7);
+    expect(transcript.entries[6]?.payload.toolCall).toEqual({
+      toolCallId: "tool",
+      title: "Large output",
+      status: "completed",
+    });
+    const indexed = hub.getStore().getSessionTranscript({ sessionId: sessId, afterSeq: 6 });
+    expect(
+      (indexed.entries[0]?.payload.toolCall as { rawOutput: string }).rawOutput === largeOutput,
+    ).toBe(true);
 
     // 5. Verify Machine-side independent remote PTY enforcement (even if Hub proxy check were bypassed)
     const directToMachine = await (async () => {

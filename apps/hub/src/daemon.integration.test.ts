@@ -1258,3 +1258,46 @@ it("relays an open Coding session once to multiple viewers and detaches the last
   await b.unsubscribe({ id: "stop", channel });
   await expect.poll(() => removed).toEqual([channel]);
 });
+
+it("keeps partial uploads connection-local and commits only a complete ordered replay", async () => {
+  const { store, peer } = await setupSessionPeers();
+  const { mux, id: machineId } = await peer("machine");
+  const { mux: other } = await peer("machine");
+  const id = "partial";
+  const sessionId = "parts-session";
+  const bytes = Buffer.from(
+    JSON.stringify({
+      machineId,
+      epochId: "ep",
+      priority: "live",
+      batchId: id,
+      events: [
+        {
+          type: "event",
+          channel: "session:" + sessionId,
+          event: "session.assistant_message",
+          seq: 1,
+          epochId: "ep",
+          timestamp: new Date().toISOString(),
+          payload: { sessionId, text: "流式输出" },
+        },
+      ],
+    }),
+  );
+  const first = { id, index: 0, last: false, data: bytes.subarray(0, 100).toString("base64") };
+  const last = { id, index: 1, last: true, data: bytes.subarray(100).toString("base64") };
+  const method = "hub.machine.sync.part";
+  expect(await mux.request(method, first)).toEqual({ pending: true });
+  await expect(other.request(method, last)).rejects.toMatchObject({
+    kotoError: { code: "invalid_request" },
+  });
+  await expect(mux.request(method, { ...last, index: 2 })).rejects.toMatchObject({
+    kotoError: { code: "invalid_request" },
+  });
+  expect(store.getSessionTranscript({ sessionId, machineId }).totalCount).toBe(0);
+  await mux.request(method, first);
+  await expect(mux.request(method, last)).resolves.toMatchObject({ acceptedCount: 1 });
+  await mux.request(method, first);
+  await expect(mux.request(method, last)).resolves.toMatchObject({ duplicateCount: 1 });
+  expect(store.getSessionTranscript({ sessionId, machineId }).totalCount).toBe(1);
+});

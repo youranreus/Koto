@@ -134,6 +134,7 @@ import {
   MachineProxyRouter,
 } from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
+import { acceptSyncPart, clearSyncParts } from "./sync-parts.ts";
 import { SessionRelay } from "./session-relay.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
@@ -2377,6 +2378,7 @@ export class HubDaemon {
     connection.onClose(() => {
       this.eventSubscribers.delete(connection);
       this.removeMindSessionSubscriberAll(connection);
+      clearSyncParts(connection);
       this.sessionRelay.unsubscribe(mux);
       this.activeConnections.delete(connection);
 
@@ -2676,14 +2678,18 @@ export class HubDaemon {
             });
           }
         }
-        return outcome.result as unknown as JsonObject;
+        return { ...outcome.result, syncPartVersion: 1 } as unknown as JsonObject;
       }
 
+      case "hub.machine.sync.part":
       case "hub.machine.sync.push": {
         assertDeviceRole(device, "machine", req.method);
-        const params = parseRpcParams(hubMachineSyncBatchParamsSchema, req.params, req.method);
-        const byteLen = utf8ByteLength(JSON.stringify(req.params));
-        if (byteLen > HUB_MACHINE_BACKFILL_MAX_BYTES) {
+        const fragmented = req.method === "hub.machine.sync.part";
+        const raw = fragmented ? acceptSyncPart(connection, req.params) : req.params;
+        if (fragmented && !raw) return { pending: true };
+        const params = parseRpcParams(hubMachineSyncBatchParamsSchema, raw, req.method);
+        const byteLen = utf8ByteLength(JSON.stringify(raw));
+        if (!fragmented && byteLen > HUB_MACHINE_BACKFILL_MAX_BYTES) {
           // Older Machines already isolate indivisible events. Keep the transport's
           // 4 MiB hard limit and never extend the budget for a batch or metadata.
           const [only] = params.events;

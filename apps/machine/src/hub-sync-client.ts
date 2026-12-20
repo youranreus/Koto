@@ -183,6 +183,8 @@ export class MachineHubSyncClient {
   private activeConnection: TransportConnection | null = null;
   private activeMux: StreamMux | null = null;
   private synced = false;
+  private supportsParts = false;
+  private readonly deferredChannels = new Set<string>();
   private closed = false;
   private syncGeneration = 0;
 
@@ -570,6 +572,8 @@ export class MachineHubSyncClient {
       }
 
       const helloResult = hubMachineSyncHelloResultSchema.parse(rawHelloRes);
+      this.supportsParts = (rawHelloRes as JsonObject).syncPartVersion === 1;
+      this.deferredChannels.clear();
       this.lastHubEpochId = helloResult.hubEpochId;
       this.lastAckedMachineSeq = helloResult.ackedMachineSeq;
 
@@ -598,7 +602,7 @@ export class MachineHubSyncClient {
             priority: "backfill",
             batchId: `backfill-${generation}-${pass}-${maxIndexPlaceholder}-${"0".repeat(36)}`,
           };
-          const chunks = chunkEventsForBackfill(missedEvents, {
+          const chunks = chunkEventsForBackfill(this.readyEvents(missedEvents), {
             maxEvents: this.backfillMaxBatchEvents,
             maxBytes: this.backfillMaxBatchBytes,
             batchEnvelope: backfillEnvelope,
@@ -622,10 +626,7 @@ export class MachineHubSyncClient {
             };
 
             const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
-            const rawBatchRes = await mux.request(
-              "hub.machine.sync.push",
-              batchParams as unknown as JsonObject,
-            );
+            const rawBatchRes = await this.pushBatch(mux, batchParams, batchBytes);
             if (!this.isGenerationActive(generation, connection, mux)) {
               return;
             }
@@ -634,7 +635,6 @@ export class MachineHubSyncClient {
             this.backfillBatchesSent += 1;
             this.backfillEventsSent += chunk.events.length;
             this.maxBatchEvents = Math.max(this.maxBatchEvents, chunk.events.length);
-            this.maxBatchBytes = Math.max(this.maxBatchBytes, batchBytes);
             this.lastHubEpochId = batchRes.hubEpochId;
             this.lastAckedMachineSeq = Math.max(this.lastAckedMachineSeq, batchRes.ackedMachineSeq);
             cursorMachineSeq = Math.max(cursorMachineSeq, batchRes.ackedMachineSeq);
@@ -679,17 +679,86 @@ export class MachineHubSyncClient {
     }
   }
 
+  // Directory and session cursors are independent. Never advance a session
+  // past an untransferable record. Its full history stays in SQLite for replay.
+  private readyEvents(events: EventFrame[]) {
+    const directory: EventFrame[] = [];
+    const sessions: EventFrame[] = [];
+    for (const frame of events) {
+      if (frame.channel === "events") {
+        directory.push(frame);
+        continue;
+      }
+      if (this.deferredChannels.has(frame.channel)) continue;
+      if (utf8ByteLength(JSON.stringify(frame)) > 16 * MACHINE_BACKFILL_MAX_BATCH_BYTES - 4096) {
+        this.deferredChannels.add(frame.channel);
+        const error = new Error(`Deferred oversized sync event ${frame.channel} at ${frame.seq}`);
+        if (this.onSyncError) this.onSyncError(error);
+        else console.warn(error.message);
+        continue;
+      }
+      sessions.push(frame);
+    }
+    return directory.concat(sessions);
+  }
+
+  private async pushBatch(mux: StreamMux, batch: HubMachineSyncBatchParams, bytes: number) {
+    if (
+      !this.supportsParts ||
+      bytes <= MACHINE_BACKFILL_MAX_BATCH_BYTES ||
+      batch.events.length !== 1 ||
+      !batch.events[0]?.channel.startsWith("session:")
+    ) {
+      this.maxBatchBytes = Math.max(this.maxBatchBytes, bytes);
+      return mux.request("hub.machine.sync.push", batch as unknown as JsonObject);
+    }
+    const encoded = Buffer.from(JSON.stringify(batch));
+    // 512 KiB raw stays below the batch budget after base64 and RPC framing.
+    const size = MACHINE_BACKFILL_MAX_BATCH_BYTES / 2;
+    for (let offset = 0; offset < encoded.length; offset += size) {
+      const last = offset + size >= encoded.length;
+      const part = {
+        id: batch.batchId,
+        index: offset / size,
+        last,
+        data: encoded.subarray(offset, offset + size).toString("base64"),
+      };
+      this.maxBatchBytes = Math.max(this.maxBatchBytes, utf8ByteLength(JSON.stringify(part)));
+      const result = await mux.request("hub.machine.sync.part", part);
+      if (last) return result;
+      // Service new directory events between parts so a long replay cannot
+      // hold up a newly created conversation. Retain them until acknowledged.
+      const directory = this.pendingLiveEvents.filter((event) => event.channel === "events");
+      if (directory.length && this.activeMux === mux) {
+        const envelope = {
+          machineId: batch.machineId,
+          epochId: batch.epochId,
+          priority: "live" as const,
+          batchId: randomUUID(),
+        };
+        const [next] = chunkEventsForBackfill(directory, { batchEnvelope: envelope });
+        if (next) {
+          await this.sendLiveBatch(mux, { ...envelope, events: [...next.events] });
+          for (const event of next.events) {
+            const index = this.pendingLiveEvents.indexOf(event);
+            if (index >= 0) this.pendingLiveEvents.splice(index, 1);
+          }
+        }
+      }
+    }
+    throw new Error("Empty sync batch");
+  }
+
   private async sendLiveBatch(
     mux: StreamMux,
     batchParams: HubMachineSyncBatchParams,
   ): Promise<void> {
     const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
-    const rawRes = await mux.request("hub.machine.sync.push", batchParams as unknown as JsonObject);
+    const rawRes = await this.pushBatch(mux, batchParams, batchBytes);
     const batchRes = hubMachineSyncBatchResultSchema.parse(rawRes);
     this.liveBatchesSent += 1;
     this.liveEventsSent += batchParams.events.length;
     this.maxBatchEvents = Math.max(this.maxBatchEvents, batchParams.events.length);
-    this.maxBatchBytes = Math.max(this.maxBatchBytes, batchBytes);
     this.lastHubEpochId = batchRes.hubEpochId;
     this.lastAckedMachineSeq = Math.max(this.lastAckedMachineSeq, batchRes.ackedMachineSeq);
   }
@@ -716,7 +785,8 @@ export class MachineHubSyncClient {
         mux.state === "open" &&
         this.pendingLiveEvents.length > 0
       ) {
-        const drained = this.pendingLiveEvents.splice(0);
+        const drained = this.readyEvents(this.pendingLiveEvents.splice(0));
+        if (!drained.length) continue;
         const machine = this.getMachineState();
         const epochId = this.store.getEpochId();
         const batchIdTemplate = `live-${"0".repeat(36)}`;

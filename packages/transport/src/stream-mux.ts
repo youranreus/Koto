@@ -258,6 +258,27 @@ function isWorktreeRpc(method: string, params?: JsonObject): boolean {
   return false;
 }
 
+// A snapshot or transcript page can exceed one frame even if each stored
+// event fits. Preserve every sequence and tool summary, omitting optional raw
+// arguments/results only on oversized display frames. Sync requests stay intact.
+function serializeSessionView(frame: EventFrame | ResFrame): string {
+  const serialized = JSON.stringify(frame);
+  if (utf8ByteLength(serialized) <= MAX_TEXT_FRAME_BYTES) return serialized;
+  return JSON.stringify(frame, (_key, value) => {
+    if (value?.event !== "session.tool_call" && value?.event !== "session.tool_call.updated")
+      return value;
+    const call = value.payload?.toolCall;
+    if (!call || typeof call !== "object") return value;
+    return {
+      ...value,
+      payload: {
+        ...value.payload,
+        toolCall: { ...call, rawInput: undefined, rawOutput: undefined },
+      },
+    };
+  });
+}
+
 function assertTextFrameWithinLimit(serialized: string): number {
   const bytes = utf8ByteLength(serialized);
   if (bytes > MAX_TEXT_FRAME_BYTES) {
@@ -868,7 +889,10 @@ export class StreamMux implements PtyStreamHost {
         ),
       );
     }
-    const serialized = JSON.stringify(validated);
+    const serialized =
+      validated.type === "res" && !validated.ok
+        ? serializeSessionView(validated)
+        : JSON.stringify(validated);
     try {
       assertTextFrameWithinLimit(serialized);
     } catch (err) {
@@ -1014,7 +1038,7 @@ export class StreamMux implements PtyStreamHost {
       );
     }
 
-    const serialized = JSON.stringify(validated);
+    const serialized = serializeSessionView(validated);
     let bytes: number;
     try {
       bytes = assertTextFrameWithinLimit(serialized);
@@ -1754,7 +1778,10 @@ export class StreamMux implements PtyStreamHost {
         ok: true,
         ...(result !== undefined ? { result } : {}),
       });
-      const serialized = JSON.stringify(resFrame);
+      const serialized =
+        req.method === "session.snapshot" || req.method === "hub.session.transcript"
+          ? serializeSessionView(resFrame)
+          : JSON.stringify(resFrame);
       assertTextFrameWithinLimit(serialized);
       this.controlQueue.push({ frame: { kind: "text", data: serialized } });
       this.schedulePump();
