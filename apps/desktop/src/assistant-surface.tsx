@@ -11,7 +11,7 @@ import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
 import type { AssistantAction, CollaborationIntent } from "./assistant-actions.ts";
-import { pasteLimit, pasteSize, pasteThreshold } from "./paste.ts";
+import { pasteSize, pasteThreshold } from "./paste.ts";
 import { TaskBoard } from "./task-board.tsx";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
@@ -468,8 +468,7 @@ export function AssistantSurface({
               const size = pasteSize(text);
               if (size <= pasteThreshold) return;
               event.preventDefault();
-              if (size > pasteLimit) setProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
-              else act({ kind: "pasteText", text });
+              act({ kind: "pasteText", text });
             }}
             onSubmit={send}
           />

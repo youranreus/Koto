@@ -614,6 +614,7 @@ test("one assistant surface handles shell commands, native task links, streaming
   const inlineText = "更新的草稿" + "x".repeat(32 * 1024);
   await expect(draft).toHaveText(inlineText);
   expect(await paste("好")).toBe(false);
+  expect(await paste("x".repeat(10 * 1024 * 1024))).toBe(false);
   await expect(draft).toHaveText(inlineText);
   await button("任务抽屉").click();
   await expect(page.getByText("跟踪发布")).toBeVisible();
@@ -625,6 +626,7 @@ test("one assistant surface handles shell commands, native task links, streaming
     "interrupt",
     "retry",
     "draft",
+    "pasteText",
     "pasteText",
     "attach",
   ]);

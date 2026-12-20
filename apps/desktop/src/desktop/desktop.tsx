@@ -54,7 +54,7 @@ import { blankWorkbench } from "../design/workbench-state.ts";
 import { type FileLocation, fileLocation } from "../file-access.ts";
 import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
-import { pasteLimit, pasteSize, pasteThreshold } from "../paste.ts";
+import { pasteSize, pasteThreshold } from "../paste.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
 import type { SessionItem } from "../session-search.ts";
@@ -3020,11 +3020,7 @@ function ConnectedWindow({
       const size = pasteSize(pastedText);
       if (size <= pasteThreshold) return;
       event.preventDefault();
-      if (size > pasteLimit) {
-        setAssistantComposerProblem("粘贴的文本超过 10 MiB，请缩短后再试。");
-      } else {
-        void handleAssistantAction({ kind: "pasteText", text: pastedText });
-      }
+      void handleAssistantAction({ kind: "pasteText", text: pastedText });
     },
     [handleAssistantAction],
   );
