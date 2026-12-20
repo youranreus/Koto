@@ -2126,8 +2126,21 @@ public final class KotoStore {
             try? cache?.saveSessionDetail(current, machineId: snapshot.session.machineId)
             return
         }
-        sessionsById[sessionId] = snapshot.session
-        try? cache?.upsertSession(snapshot.session)
+        // A delayed detail page can still fill missing history. Its summary must
+        // not undo a newer directory update, including a same-seq manual edit.
+        let incoming = snapshot.session
+        let knownEpoch = machinesById[incoming.machineId]?.epochId ?? sessionDetailsById[sessionId]?.epochId
+        let keepSummary = sessionsById[sessionId].map { current in
+            current.machineId == incoming.machineId &&
+                (knownEpoch == nil || knownEpoch == snapshot.epochId) &&
+                (current.sessionSeq > snapshot.sessionSeq ||
+                 (current.sessionSeq == snapshot.sessionSeq && incoming.sessionSeq == snapshot.sessionSeq &&
+                  current.updatedAt > incoming.updatedAt))
+        } ?? false
+        if !keepSummary {
+            sessionsById[sessionId] = incoming
+            try? cache?.upsertSession(incoming)
+        }
 
         // Preserve any local unconfirmed pending/failed bubbles whose clientActionId is not yet in snapshot events,
         // as well as any freshly confirmed remote user messages whose seq is ahead of a lagging snapshot.

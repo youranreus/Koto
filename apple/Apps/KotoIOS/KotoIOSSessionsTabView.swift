@@ -223,15 +223,15 @@ struct KotoIOSSessionsTabView: View {
 struct KotoIOSWorkingTime: View {
     let turn: KotoSessionTurn?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var rotating = false
 
     var body: some View {
         HStack(spacing: 5) {
-            KotoIcon(.circleDashed, size: 15)
-                .rotationEffect(.degrees(rotating && !reduceMotion ? 360 : 0))
-                .onAppear {
-                    withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) { rotating = true }
-                }
+            // Keep the spinner off the transaction that moves rows between groups.
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { tick in
+                let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2)
+                KotoIcon(.circleDashed, size: 15)
+                    .rotationEffect(.degrees(reduceMotion ? 0 : phase * 300))
+            }
             if let start = turn?.startedAt.flatMap(KotoADETimestampFormatter.parseISO8601) {
                 Text(start, style: .timer).fixedSize()
             } else {

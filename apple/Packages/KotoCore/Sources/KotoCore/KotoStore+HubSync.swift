@@ -298,6 +298,9 @@ extension KotoStore {
                         method: "session.snapshot",
                         params: KotoSessionSnapshotParams(sessionId: sessionId)
                     ) {
+                        guard !Task.isCancelled, snapshot.session.sessionId == sessionId,
+                              snapshot.session.machineId == session.machineId,
+                              sessionsById[sessionId]?.machineId == session.machineId else { continue }
                         applySessionSnapshot(snapshot, history: [])
                     } else if let transcriptResult = try? await hubRouter.fetchSessionTranscript(
                         KotoHubSessionTranscriptParams(sessionId: sessionId, machineId: session.machineId, limit: 20)
@@ -639,6 +642,9 @@ extension KotoStore {
     ) {
         let localId = effectiveLocalMachineId
 
+        // A refresh may finish after newer directory events on the live socket.
+        guard hubEpochId != snapshot.epochId || snapshot.hubSeq >= lastHubSeq else { return }
+        let previousMachines = hubEpochId == snapshot.epochId ? machinesById : [:]
         if let currentEpoch = hubEpochId, currentEpoch != snapshot.epochId {
             approvalWatermarksByKey.removeAll()
         }
@@ -693,13 +699,23 @@ extension KotoStore {
         }
 
         // Replace ONLY remote (non-local) sessions
-        let incomingRemoteSessions = (snapshot.sessions ?? []).filter { $0.machineId != localId }
-        for (sessionId, session) in sessionsById where session.machineId != localId {
-            sessionsById.removeValue(forKey: sessionId)
+        // The directory and an open session travel independently. Even a newer
+        // Hub sequence can describe an older turn than the visible Machine detail.
+        let incomingRemoteSessions = (snapshot.sessions ?? []).compactMap { session -> KotoCodingSession? in
+            guard session.machineId != localId else { return nil }
+            if let oldMachine = previousMachines[session.machineId],
+               oldMachine.epochId == machinesById[session.machineId]?.epochId,
+               let current = sessionsById[session.sessionId], current.machineId == session.machineId,
+               current.sessionSeq > session.sessionSeq {
+                return current
+            }
+            return session
         }
+        var nextSessions = sessionsById.filter { $0.value.machineId == localId }
         for session in incomingRemoteSessions {
-            sessionsById[session.sessionId] = session
+            nextSessions[session.sessionId] = session
         }
+        if sessionsById != nextSessions { sessionsById = nextSessions }
 
         if markRemoteSessionDetailsStale {
             let validRemoteSessionIds = Set(incomingRemoteSessions.map(\.sessionId))

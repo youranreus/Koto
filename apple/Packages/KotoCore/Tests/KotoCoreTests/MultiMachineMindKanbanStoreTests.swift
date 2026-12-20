@@ -1864,3 +1864,35 @@ struct MultiMachineMindKanbanStoreTests {
         #expect(store.harnessEntry(for: .claude, machineId: "m-remote") == nil)
     }
 }
+
+extension MultiMachineMindKanbanStoreTests {
+    @Test @MainActor func lateRunningSnapshotsCannotRestartFinishedRows() throws {
+        let store = KotoStore()
+        let running = TestFixtures.makeSession(sessionId: "s", machineId: "m", status: .running, sessionSeq: 38)
+        let finished = TestFixtures.makeSession(sessionId: "s", machineId: "m", status: .idle, sessionSeq: 42)
+        func directory(_ session: KotoCodingSession, _ seq: Int, epoch: String = "hub") {
+            store.applyHubDirectorySnapshot(.init(
+                epochId: epoch, hubSeq: seq, hub: makeHubState(epochId: epoch, hubSeq: seq),
+                machines: [TestFixtures.makeMachineState(machineId: "m", name: "Mac", epochId: "mac", machineSeq: seq)],
+                projects: [], sessions: [session], generatedAt: session.updatedAt
+            ), markRemoteSessionDetailsStale: false)
+        }
+        directory(finished, 60)
+        directory(running, 59)
+        #expect(store.lastHubSeq == 60)
+        #expect(store.sessionsById["s"]?.status == .idle)
+        directory(finished, 61)
+        let late = KotoSessionSnapshot(epochId: "mac", sessionSeq: 38, session: running, queuedTurns: [],
+                                       pendingRuntimeRequests: [], recentEvents: [], generatedAt: running.updatedAt)
+        store.applySessionSnapshot(late, history: [])
+        #expect(store.sessionsById["s"]?.status == .idle)
+        #expect(store.sessionDetailsById["s"]?.lastSessionSeq == 38)
+        // A current Hub directory may lag a direct read from the Machine.
+        directory(running, 62)
+        #expect(store.sessionsById["s"]?.status == .idle)
+        #expect(store.lastHubSeq == 62)
+        directory(running, 1, epoch: "replacement")
+        #expect(store.sessionsById["s"]?.status == .running)
+        #expect(store.lastHubSeq == 1)
+    }
+}
