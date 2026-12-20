@@ -127,7 +127,7 @@ struct KotoIOSRootView: View {
         Group {
             switch tab {
             case .mind:
-                KotoIOSMindTabView(model: model, showsTabBar: !composing)
+                KotoIOSMindTabView(model: model)
             case .sessions:
                 KotoIOSSessionsTabView(model: model)
             case .status:
@@ -154,9 +154,9 @@ struct KotoIOSRootView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: controlsHeight)
                     .background(alignment: .bottom) {
-                        if tab == .mind && !composing {
-                            ConversationTabBackdrop()
-                                .frame(height: Self.tabHeight + 6)
+                        if tab != .mind && !composing {
+                            ListTabBackdrop()
+                                .frame(height: Self.tabHeight + 28)
                         }
                     }
                     .allowsHitTesting(false)
@@ -434,20 +434,25 @@ private struct AssistantRobot: View {
     }
 }
 
-private struct ConversationTabBackdrop: View {
+private struct ListTabBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        Rectangle()
-            .fill(reduceTransparency ? AnyShapeStyle(KotoDesignTokens.Colors.canvasBackground) : AnyShapeStyle(.ultraThinMaterial))
-            .mask {
-                LinearGradient(
-                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18)],
-                    startPoint: .top, endPoint: .bottom
-                )
+        Group {
+            if reduceTransparency {
+                KotoDesignTokens.Colors.canvasBackground
+            } else {
+                Rectangle().fill(.thinMaterial)
             }
-            .ignoresSafeArea(.container, edges: .bottom)
-            .accessibilityHidden(true)
+        }
+        .mask {
+            LinearGradient(
+                stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.36)],
+                startPoint: .top, endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .accessibilityHidden(true)
     }
 }
 

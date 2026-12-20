@@ -40,7 +40,6 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let entries: [Item]
     let bottomToken: Int
     let controls: ConversationScrollControls
-    var hidesBottomEdge = false
     let header: AnyView
     let footer: AnyView
     var rowContext: AnyHashable? = nil
@@ -60,7 +59,6 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     }
 
     func updateUIView(_ view: ConversationScrollView<Item>, context: Context) {
-        view.bottomEdgeEffect.isHidden = hidesBottomEdge
         view.update(self, size: context.environment.dynamicTypeSize)
     }
 }
