@@ -139,6 +139,9 @@ Koto 是一个面向**单人多机**场景的一体化个人智能体与开发�
     - **HTML 产物**。第二期统一在右侧文件页签内切换源码与预览。对话中的 HTML 代码块仅提供预览入口，点击后以临时内容打开，无需先保存文件。预览允许内联 CSS 和 JavaScript，隔离登录状态，不开放 Koto 原生接口，限制本地文件访问与外部网络请求。
 
 ### 5.2 iOS Client 交互骨架（[探索 iOS 移动端 Liquid Glass 下的 Mind、Task 看板与远程监看交互](https://github.com/youranreus/Koto/issues/13)）
+
+> **iOS 改版以 [方案 A · #146](https://github.com/youranreus/Koto/issues/146) 为准。** 下文 §5.2 和 §5.3 中的旧三标签顺序、常驻审批球与旧原型导航仅作历史对照。保留审批能力及推送安全边界。拆票和实现前先看新规格的原始依据表。
+
 - **全局导航**：居左 Liquid Glass 顶栏标题胶囊（右侧配 **Panic Stop** 等轻量入口）+ 底部 iOS 26 悬浮 Liquid Glass 三标签胶囊（`Mind` / `Task` / `会话`）+ 右侧常驻独立圆形 Liquid Glass **审批球**（汇总待决 **Dispatch Proposal** 与 **Runtime Request** 角标，点击直呼审批堆叠 Sheet）。
 - **极简 Coding Session 对话页**：顶栏仅保留返回键、两行标题（会话标题 / `Project · Machine`）与右侧单一简化 Diff 按钮（切换按文件展开的紧凑只读 Unified Diff，无终端/文件树）；正文为标准对话流 + 嵌套可折叠工具调用条 + 内联 **Runtime Request** 审批卡；底部悬浮 Liquid Glass 输入框含 `+`、**Harness** 图标 `▾`（点击弹出「会话设置」Sheet 调整模型、`Thinking Level`、`RuntimeMode`/`InteractionMode`、交回 **Mind** 或发起 **Handoff**）与智能发送/中断键。
 - **移动端唤醒与锁屏审批**：切后台 10s 排空主动断连；APNs 设 `apns-collapse-id` 跨端联动撤回，锁屏仅允许「拒绝（直调 `POST /api/v1/approvals/quick-decline`）」或「打开审阅（解锁后先 1-RTT 拉目标审批快照秒开 Sheet，后台并行追平 `lastHubSeq`）」。
