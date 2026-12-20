@@ -27,6 +27,7 @@ export function captureQueues() {
         [...samples].map(([lane, times]) => [lane, distribution(times)]),
       );
       writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
+      return report;
     },
   };
 }
