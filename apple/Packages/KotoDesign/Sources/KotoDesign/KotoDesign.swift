@@ -718,7 +718,7 @@ public enum KotoBubbleCornerRadii: Sendable {
 
 public extension View {
     /// Applies user message bubble styling (`18pt / 6pt` continuous corners,
-    /// top specular glaze, and Koto Blue accent or neutral monochrome fill).
+    /// symmetric insets, and an accent or neutral hover fill).
     func kotoUserBubble(
         accented: Bool,
         continuedFromPrevious: Bool = false,
@@ -735,22 +735,10 @@ public extension View {
         return self
             .font(.body)
             .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
-            .foregroundStyle(KotoDesignTokens.Colors.textOnPrimary)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
-            .background {
-                ZStack {
-                    shape.fill(accented ? KotoDesignTokens.Colors.bubbleUserAccent : KotoDesignTokens.Colors.bubbleUserMono)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [KotoDesignTokens.Colors.specularQuaternary, .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                }
-            }
+            .foregroundStyle(accented ? KotoDesignTokens.Colors.textOnPrimary : KotoDesignTokens.Colors.textPrimary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(shape.fill(accented ? KotoDesignTokens.Colors.bubbleUserAccent : KotoDesignTokens.Colors.fillHover))
             .clipShape(shape)
     }
 

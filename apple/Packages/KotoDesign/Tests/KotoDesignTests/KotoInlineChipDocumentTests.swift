@@ -7,9 +7,11 @@ import AppKit
 @Suite("Inline Chip Document Projection & Mapping")
 @MainActor
 struct KotoInlineChipDocumentTests {
-    @Test func inlineLabelsUseBoldWeight() {
+    @Test func referenceLabelsInheritRegularWeightWithoutChangingLegacyChips() {
         let skill = KotoComposerInlineSegment.skill(name: "ask-matt")
         let file = KotoComposerInlineSegment.file(basename: "a.md", relativePath: "a.md", isImage: false)
+        #expect(!KotoInlineChipStyle.inlineReference.usesBoldLabel(for: skill))
+        #expect(!KotoInlineChipStyle.inlineReference.usesBoldLabel(for: file))
         #expect(KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: skill))
         #expect(KotoInlineChipStyle.standard.usesBoldLabel(for: skill))
         #expect(KotoInlineChipStyle.onAccentBubble.usesBoldLabel(for: file))

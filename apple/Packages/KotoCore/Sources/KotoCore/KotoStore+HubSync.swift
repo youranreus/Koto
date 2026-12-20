@@ -869,7 +869,7 @@ extension KotoStore {
                     scheduleRemoteSessionRefresh(
                         sessionId: payload.session.sessionId,
                         machineId: payload.session.machineId,
-                        immediate: false
+                        immediate: previousSession?.status == .running && payload.session.status != .running
                     )
                 }
             }
@@ -1052,6 +1052,7 @@ extension KotoStore {
                 lastNotice = .hubUnauthorized(err)
                 markAllMindSubscriptionsInactive()
             case .unconfigured, .disconnected, .reconnecting:
+                cancelAllRemoteSessionRefreshTasks()
                 markAllMindSubscriptionsInactive()
             case .connecting:
                 break
@@ -1114,6 +1115,12 @@ extension KotoStore {
             case .resyncRequired(let payload):
                 applyHubDirectorySnapshot(payload.snapshot, markRemoteSessionDetailsStale: true)
                 lastNotice = .resyncedHubDirectory(reason: payload.reason)
+            }
+
+            for id in activeSubscribedSessionIds {
+                if let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) {
+                    scheduleRemoteSessionRefresh(sessionId: id, machineId: machine, immediate: true)
+                }
             }
 
             // Re-subscribe all open Mind sessions for live ephemeral streaming
@@ -1261,6 +1268,17 @@ extension KotoStore {
     private func applyRemoteSnapshot(_ snapshot: KotoSessionSnapshot) async throws {
         let session = snapshot.session
         let cached = sessionDetailsById[session.sessionId]
+        // A quiet running turn can return the same snapshot repeatedly. Avoid
+        // replaying the transcript and rewriting the cache in that case.
+        if let cached, !cached.isStale, cached.isSubscribed,
+           session.status == .running, sessionsById[session.sessionId] == session,
+           cached.epochId == snapshot.epochId, cached.lastSessionSeq == snapshot.sessionSeq,
+           cached.events.first?.seq == 1, cached.events.count == snapshot.sessionSeq,
+           cached.activeTurn == snapshot.activeTurn, cached.queuedTurns == snapshot.queuedTurns,
+           cached.pendingRuntimeRequests == snapshot.pendingRuntimeRequests,
+           cached.activeDraft == snapshot.draftSnapshot.map({ ActiveTurnDraft(from: $0) }) {
+            return
+        }
         var prefix: [KotoEventFrame] = []
         if snapshot.recentEvents.count >= 200, let first = snapshot.recentEvents.map(\.seq).min(), first > 1,
            cached?.events.first?.seq != 1 || (cached?.events.count ?? 0) < first - 1 {
@@ -1297,6 +1315,7 @@ extension KotoStore {
                     params: KotoSessionSnapshotParams(sessionId: sessionId)
                 )
                 try await applyRemoteSnapshot(snapshot)
+                scheduleDraftCheck(sessionId: sessionId, machineId: machineId)
                 return
             } catch let error as KotoCoreError {
                 // If target Machine went offline mid-flight, gracefully fall back to Hub indexed read-only history
@@ -1317,16 +1336,40 @@ extension KotoStore {
     }
 
     internal func cancelRemoteSessionRefreshTask(for sessionId: String) {
+        remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
         remoteSessionRefreshTasks.removeValue(forKey: sessionId)?.cancel()
         remoteSessionRefreshNeedsRerun.removeValue(forKey: sessionId)
     }
 
     internal func cancelAllRemoteSessionRefreshTasks() {
+        for task in remoteDraftChecks.values { task.cancel() }
+        remoteDraftChecks.removeAll()
         for task in remoteSessionRefreshTasks.values {
             task.cancel()
         }
         remoteSessionRefreshTasks.removeAll()
         remoteSessionRefreshNeedsRerun.removeAll()
+    }
+
+    // Machine draft deltas need not produce Hub directory events. Only check an
+    // open, running session after a quiet interval, never alongside a live refresh.
+    private func scheduleDraftCheck(sessionId: String, machineId: String) {
+        remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
+        guard activeSubscribedSessionIds.contains(sessionId), hubConnectionState.isConnected,
+              sessionsById[sessionId]?.machineId == machineId,
+              machinesById[machineId]?.status == .online,
+              sessionsById[sessionId]?.status == .running,
+              remoteSessionRefreshTasks[sessionId] == nil else { return }
+        remoteDraftChecks[sessionId] = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.remoteDraftChecks[sessionId] = nil
+            guard self.activeSubscribedSessionIds.contains(sessionId),
+                  self.sessionsById[sessionId]?.machineId == machineId,
+                  self.machinesById[machineId]?.status == .online,
+                  self.sessionsById[sessionId]?.status == .running else { return }
+            self.scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: machineId, immediate: true)
+        }
     }
 
     /// Schedules a coalesced/debounced live snapshot refresh for an open remote Coding Session.
@@ -1351,6 +1394,9 @@ extension KotoStore {
             return
         }
 
+        remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
+        // Keep the first deadline under a continuous stream of updates.
+        if !immediate, remoteSessionRefreshTasks[sessionId] != nil { return }
         remoteSessionRefreshTasks[sessionId]?.cancel()
         let debounce = immediate ? .zero : remoteSessionRefreshDebounce
         remoteSessionRefreshTasks[sessionId] = Task { @MainActor [weak self] in
@@ -1375,6 +1421,8 @@ extension KotoStore {
             remoteSessionRefreshInFlight.remove(sessionId)
             if let nextMachineId = remoteSessionRefreshNeedsRerun.removeValue(forKey: sessionId) {
                 scheduleRemoteSessionRefresh(sessionId: sessionId, machineId: nextMachineId, immediate: false)
+            } else {
+                scheduleDraftCheck(sessionId: sessionId, machineId: machineId)
             }
         }
 

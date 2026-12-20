@@ -7,11 +7,13 @@ import AppKit
 public enum KotoInlineChipStyle: Equatable, Hashable, Sendable {
     /// Standard blue/purple text on neutral composer or transcript surfaces.
     case standard
+    /// Desktop inline references inherit the message weight and accent.
+    case inlineReference
     /// High-contrast text on accented user message bubbles.
     case onAccentBubble
 
     func usesBoldLabel(for segment: KotoComposerInlineSegment) -> Bool {
-        true
+        self != .inlineReference
     }
 }
 
@@ -53,6 +55,12 @@ public struct KotoInlineChipMetrics: Equatable, Hashable, Sendable {
         lineHeight: 22,
         iconSize: 15
     )
+
+    #if os(iOS)
+    public static let inlineReference = KotoInlineChipMetrics(
+        fontSize: 17, chipHeight: 21, lineHeight: 22, iconSize: 15
+    )
+    #endif
 
     /// Metrics calibrated for sent user message bubbles (`15pt` body, `24pt` fixed line height).
     public static let userMessage = KotoInlineChipMetrics(
@@ -96,6 +104,7 @@ public struct KotoInlineChipView: View {
 
     public var body: some View {
         let tint: Color = {
+            if style == .inlineReference { return KotoDesignTokens.Colors.accentText }
             if style == .onAccentBubble { return KotoDesignTokens.Colors.textOnPrimary }
             if case .skill = segment { return KotoDesignTokens.Colors.mentionSkillText }
             return KotoDesignTokens.Colors.mentionFileText

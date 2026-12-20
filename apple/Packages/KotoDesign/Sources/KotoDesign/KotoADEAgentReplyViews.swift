@@ -2,6 +2,29 @@ import Foundation
 import KotoProtocol
 import SwiftUI
 
+public struct KotoWorkDisclosureAction: Sendable {
+    private let willToggle: @MainActor @Sendable () -> Void
+
+    public init(_ willToggle: @escaping @MainActor @Sendable () -> Void = {}) {
+        self.willToggle = willToggle
+    }
+
+    @MainActor func callAsFunction(_ expanded: Binding<Bool>) {
+        willToggle()
+        #if os(iOS)
+        // Hosting rows are measured asynchronously. Animating their intrinsic
+        // height inside the previous frame would expand around the row center.
+        expanded.wrappedValue.toggle()
+        #else
+        withAnimation(.easeOut(duration: 0.2)) { expanded.wrappedValue.toggle() }
+        #endif
+    }
+}
+
+public extension EnvironmentValues {
+    @Entry var kotoWorkDisclosure = KotoWorkDisclosureAction()
+}
+
 // MARK: - Neutral Shimmer Effect & Press Scale Button Style
 
 /// Sweeping neutral shimmer for streaming ADE steps (replaces spinners and green checkmarks).
@@ -84,6 +107,7 @@ private struct KotoADEChevronView: View {
 public struct KotoADEWorkGroupView: View {
     private let sessionCwd: String?
     private let workGroup: KotoADEWorkGroup
+    @Environment(\.kotoWorkDisclosure) private var toggleDisclosure
     @State private var isExpanded: Bool
     @State private var isHovered = false
 
@@ -96,9 +120,7 @@ public struct KotoADEWorkGroupView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
             Button {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isExpanded.toggle()
-                }
+                toggleDisclosure($isExpanded)
             } label: {
                 HStack(spacing: 4) {
                     Text(workGroup.headerAction)
@@ -194,6 +216,7 @@ public struct KotoADEWorkItemView: View {
 public struct KotoADEStepGroupView: View {
     private let steps: [KotoADEStepItem]
     private let isStreaming: Bool
+    @Environment(\.kotoWorkDisclosure) private var toggleDisclosure
     @State private var isExpanded: Bool
     @State private var isHovered = false
 
@@ -209,9 +232,7 @@ public struct KotoADEStepGroupView: View {
 
         VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.stepRowGap) {
             Button {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isExpanded.toggle()
-                }
+                toggleDisclosure($isExpanded)
             } label: {
                 HStack(spacing: 4) {
                     Text(header.action)
@@ -299,6 +320,7 @@ public struct KotoADEStepGroupView: View {
 public struct KotoADEStepRowView: View {
     private let step: KotoADEStepItem
     private let allowsInlineExpand: Bool
+    @Environment(\.kotoWorkDisclosure) private var toggleDisclosure
     @State private var isExpanded = false
     @State private var isHovered = false
 
@@ -327,9 +349,7 @@ public struct KotoADEStepRowView: View {
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 guard canExpand else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isExpanded.toggle()
-                }
+                toggleDisclosure($isExpanded)
             } label: {
                 HStack(spacing: 6) {
                     Text(isStreaming ? "正在思考" : "已思考")
@@ -386,9 +406,7 @@ public struct KotoADEStepRowView: View {
         return VStack(alignment: .leading, spacing: 6) {
             Button {
                 guard hasDetails else { return }
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isExpanded.toggle()
-                }
+                toggleDisclosure($isExpanded)
             } label: {
                 HStack(spacing: 6) {
                     if let path = KotoADEToolCategory.extractPath(from: summary) {

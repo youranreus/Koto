@@ -537,7 +537,7 @@ public struct KotoStreamingMarkdownView: View, Equatable {
                     .tint(KotoDesignTokens.Colors.accentText)
             }
 
-            if isStreaming {
+            if isStreaming && markdown.isEmpty {
                 KotoStreamingPulseIndicator()
             }
         }
@@ -562,45 +562,23 @@ public struct KotoStreamingMarkdownView: View, Equatable {
                     .tint(KotoDesignTokens.Colors.accentText)
             }
 
-            if isStreaming {
+            if isStreaming && markdown.isEmpty {
                 KotoStreamingPulseIndicator()
             }
         }
     }
 }
 
-/// Minimal animated streaming indicator shown while a Harness turn is actively emitting output.
+/// Show a single planning status until visible output takes over.
 /// Automatically disables pulsing animation when `accessibilityReduceMotion` is active.
 public struct KotoStreamingPulseIndicator: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isPulsing = false
-
     public init() {}
 
     public var body: some View {
-        #if os(macOS)
-        Text("生成中…")
+        Text("正在规划下一步")
             .font(KotoDesignTokens.Typography.transcriptBody)
             .foregroundStyle(KotoDesignTokens.Colors.textPrimary.opacity(0.6))
             .modifier(KotoADEShimmerModifier(isActive: true))
-        #else
-        HStack(spacing: 5) {
-            Circle()
-                .fill(KotoDesignTokens.accentColor)
-                .frame(width: 6, height: 6)
-                .opacity(KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) && isPulsing ? 0.35 : 1.0)
-            Text("生成中…")
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-        }
-        .padding(.top, 2)
-        .onAppear {
-            guard KotoMotion.allowsContinuousPulse(reduceMotion: reduceMotion) else { return }
-            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
-                isPulsing = true
-            }
-        }
-        #endif
     }
 }
 
@@ -611,7 +589,7 @@ private struct PromptReference: Textual.Attachment {
     var selectionStyle: AttachmentSelectionStyle { .text }
 
     var body: some View {
-        KotoInlineChipView(segment: segment, metrics: .userMessage)
+        KotoInlineChipView(segment: segment, style: .inlineReference, metrics: .inlineReference)
             .frame(width: chipSize.width, height: chipSize.height)
     }
 
@@ -622,14 +600,14 @@ private struct PromptReference: Textual.Attachment {
     }
 
     private var chipSize: CGSize {
-        let metrics = KotoInlineChipMetrics.userMessage
+        let metrics = KotoInlineChipMetrics.inlineReference
         let label: String
         switch segment.displaySegment {
         case .file(let name, _, _), .skill(let name): label = name
         case .text(let value): label = value
         }
         let width = (label as NSString).size(withAttributes: [
-            .font: UIFont.boldSystemFont(ofSize: metrics.fontSize)
+            .font: UIFont.systemFont(ofSize: metrics.fontSize)
         ]).width
         return CGSize(width: min(ceil(width) + metrics.iconSize + metrics.iconLabelSpacing + 4,
                                  metrics.maxChipWidth),

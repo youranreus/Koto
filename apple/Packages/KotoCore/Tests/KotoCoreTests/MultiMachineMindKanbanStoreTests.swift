@@ -1740,6 +1740,12 @@ struct MultiMachineMindKanbanStoreTests {
                 && store.pendingRuntimeRequestsById["req-remote-1"] != nil
         })
 
+        // Draft-only changes need not advance the Hub directory sequence.
+        let callsBeforeSilence = box.getSnapshotCallCount()
+        #expect(await waitUntilMain(timeout: .seconds(3)) {
+            box.getSnapshotCallCount() > callsBeforeSilence
+        })
+
         // Respond to the remote Runtime Request -> MUST immediately clear pending card AND refresh remote snapshot to stage 2!
         try await store.respondToRuntimeRequest(
             sessionId: "s-remote-live",
@@ -1759,7 +1765,8 @@ struct MultiMachineMindKanbanStoreTests {
                 && store.pendingRuntimeRequestsById["req-remote-1"] == nil
         })
 
-        #expect(box.getSnapshotCallCount() >= 3)
+        #expect(box.getSnapshotCallCount() >= 4)
+        #expect(store.remoteDraftChecks["s-remote-live"] == nil)
         await store.stop()
     }
 

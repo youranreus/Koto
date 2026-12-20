@@ -80,6 +80,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var columnWidth: CGFloat = 0
     private var lastOffset: CGFloat = 0
     private var following = true
+    private var disclosureRow: Row?
     private var previousEnd: CGFloat = 0
     private var bottomButton: Bool?
     private var buffer: CGFloat = 0
@@ -140,6 +141,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private func unmount(_ key: Row) {
         mounted.removeValue(forKey: key)?.removeFromSuperview()
         pending[key] = nil
+        if disclosureRow == key { disclosureRow = nil }
     }
 
     private func configure(_ key: Row, at index: Int) {
@@ -156,6 +158,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             content
                 .environment(\.conversationBubbleWidth, width * 0.86)
                 .environment(\.openURL, openURL)
+                .environment(\.kotoWorkDisclosure, KotoWorkDisclosureAction { [weak self] in
+                    self?.disclosureRow = key
+                })
                 .frame(width: width, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
@@ -165,6 +170,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                     self.pending[key] = measured
                     self.setNeedsLayout()
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
         }.margins(.all, 0)
         if let host = mounted[key] as? UIContentView {
             host.configuration = configuration
@@ -228,6 +234,12 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         }
         var correction: CGFloat = 0
         if needsRebuild || !pending.isEmpty {
+            // Keep the disclosure header
+            // stationary even when the old transcript fit entirely on screen.
+            if let key = disclosureRow, pending[key] != nil {
+                following = false
+                disclosureRow = nil
+            }
             heights.merge(pending) { _, new in new }
             pending.removeAll(keepingCapacity: true)
             let oldOffset = contentOffset.y

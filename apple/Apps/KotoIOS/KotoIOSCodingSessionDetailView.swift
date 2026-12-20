@@ -302,12 +302,7 @@ struct KotoIOSCodingSessionDetailView: View {
             }
 
         case .assistantTurn(let turn):
-            VStack(alignment: .leading, spacing: 8) {
-                if turn.isRunning {
-                    KotoIOSWorkingTime(turn: model.activeCodingSessionDetail?.activeTurn)
-                }
-                KotoADEAssistantTurnView(turn: turn, sessionCwd: model.activeCodingSession?.cwd, markdownCache: markdownCache)
-            }
+            KotoADEAssistantTurnView(turn: turn, sessionCwd: model.activeCodingSession?.cwd, markdownCache: markdownCache)
 
         case .turnStatus(let entry):
             if case .turnStatus(let status, let stopReason, let errorMessage) = entry.kind {

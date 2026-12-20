@@ -179,7 +179,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
                 for (i, offset) in [start, end].enumerated() where offset > position {
                     offsets[i] -= min(length, offset - position) - 1
                 }
-                let chip = KotoInlineChipView(segment: segment)
+                let chip = KotoInlineChipView(segment: segment, style: .inlineReference, metrics: .inlineReference)
                     .fixedSize().environment(\.colorScheme, parent.scheme)
                 let renderer = ImageRenderer(content: chip)
                 renderer.scale = view.traitCollection.displayScale
@@ -263,7 +263,7 @@ struct ProjectCompletions: View {
                 else { KotoFileIcon(path: path) }
                 ComposerSuggestionLabel(title: name, detail: folder)
             case .skill(let name, let description, let scope, _):
-                KotoIcon(.zap, color: KotoDesignTokens.Colors.mentionSkillText)
+                KotoIcon(.zap, color: KotoDesignTokens.Colors.iconSecondary)
                 ComposerSuggestionLabel(title: name, detail: scope.displayLabel + " · " + description)
             case .command: EmptyView()
             }
@@ -304,7 +304,7 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                 }
                 .frame(height: min(242, CGFloat(items.count) * 56))
                 .padding(8)
-                .background(KotoDesignTokens.Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard))
+                .kotoFloatingComposerGlass(cornerRadius: KotoDesignTokens.Radius.settingsCard)
             }
         }
     }
