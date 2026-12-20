@@ -2,9 +2,18 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { View } from "../access.ts";
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+function replaySuffix(visible: string, authoritative: string) {
+  if (!authoritative.startsWith(visible)) return "";
+  // The next chunk can finish the last visible grapheme. Complete it in
+  // place, then animate only the entirely new graphemes.
+  const segments = segmenter.segment(authoritative);
+  const boundary = visible.length ? segments.containing(visible.length - 1) : undefined;
+  const offset = boundary ? boundary.index + boundary.segment.length : 0;
+  return authoritative.slice(offset);
+}
+
 export function replaySegments(visible: string, authoritative: string) {
-  if (!authoritative.startsWith(visible)) return [];
-  return Array.from(segmenter.segment(authoritative.slice(visible.length)), (s) => s.segment);
+  return Array.from(segmenter.segment(replaySuffix(visible, authoritative)), (s) => s.segment);
 }
 
 type Row = View["rows"][number];
@@ -25,7 +34,10 @@ export class VisibleReplay {
   private playing = false;
   private seen = false;
   private lastRevision = -1;
-  private backlog = new Map<string, { text: string; ends: number[]; start: number }>();
+  private backlog = new Map<
+    string,
+    { text: string; ends: number[]; start: number; prefix: number }
+  >();
   project(
     view: Pick<
       View,
@@ -65,7 +77,9 @@ export class VisibleReplay {
           const pending = this.backlog.get(id);
           if (pending?.text === text) continue;
           if (pending && text.startsWith(pending.text)) {
-            let end = pending.text.length;
+            // The last queued grapheme can still absorb a modifier or a ZWJ.
+            pending.ends.pop();
+            let end = pending.ends.at(-1) ?? pending.prefix;
             for (const part of segmenter.segment(text.slice(end))) {
               end += part.segment.length;
               pending.ends.push(end);
@@ -73,16 +87,20 @@ export class VisibleReplay {
             pending.text = text;
             continue;
           }
-          const suffix = replaySegments(last, text);
+          const suffix = replaySuffix(last, text);
           if (!suffix.length) {
             this.previous.set(id, text);
             this.backlog.delete(id);
             continue;
           }
-          let end = last.length;
+          const prefix = text.length - suffix.length;
           this.backlog.set(id, {
             text,
-            ends: suffix.map((part) => (end += part.length)),
+            prefix,
+            ends: Array.from(
+              segmenter.segment(suffix),
+              ({ index, segment }) => prefix + index + segment.length,
+            ),
             start: 0,
           });
         }

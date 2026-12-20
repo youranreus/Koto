@@ -12,6 +12,18 @@
       "authoritative": "文é👍🏼",
       "graphemes": ["é", "👍🏼"]
     },
+    {
+      "name": "resume inside emoji",
+      "visible": "收到👩",
+      "authoritative": "收到👩🏽‍💻继续回复",
+      "graphemes": ["继", "续", "回", "复"]
+    },
+    {
+      "name": "resume before combining mark",
+      "visible": "Cafe",
+      "authoritative": "Café好了",
+      "graphemes": ["好", "了"]
+    },
     { "name": "duplicate", "visible": "收到", "authoritative": "收到", "graphemes": [] },
     { "name": "corrected answer", "visible": "答案 A", "authoritative": "答案 B", "graphemes": [] },
     {

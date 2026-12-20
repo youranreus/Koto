@@ -9,7 +9,9 @@ struct VisibleReplay {
     var budget = 0
 
     static func suffix(visible: String, authoritative: String) -> Substring {
-        guard authoritative.hasPrefix(visible) else { return "" }
+        // A modifier or combining mark can extend the last displayed
+        // Character. Finish that Character without skipping the new text.
+        guard authoritative.hasPrefix(visible) || authoritative.utf8.starts(with: visible.utf8) else { return "" }
         return authoritative.dropFirst(visible.count)
     }
 

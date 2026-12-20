@@ -49,3 +49,22 @@ test("correction to the last visible prefix cancels an obsolete replay", () => {
   show(3, true, "甲乙丙丁戊");
   expect(show(4, true, "甲乙").playing).toBe(false);
 });
+
+test("a split emoji completes in place and replay never exposes an incomplete queued emoji", () => {
+  const playback = new VisibleReplay();
+  const show = (revision: number, connected: boolean, text: string) =>
+    playback.project({
+      revision,
+      connected,
+      machineId: "m",
+      sessionId: "s",
+      detail: "ready",
+      rows: [{ kind: "assistant", text, id: "t:reply" }],
+    }).rows[0]?.text;
+  show(1, true, "👩");
+  show(2, false, "👩");
+  expect(show(3, true, "👩🏽‍💻甲乙👍")).toBe("👩🏽‍💻甲");
+  expect(show(4, true, "👩🏽‍💻甲乙👍🏼丙")).toBe("👩🏽‍💻甲乙");
+  expect(show(4, true, "👩🏽‍💻甲乙👍🏼丙")).toBe("👩🏽‍💻甲乙👍🏼");
+  expect(show(4, true, "👩🏽‍💻甲乙👍🏼丙")).toBe("👩🏽‍💻甲乙👍🏼丙");
+});

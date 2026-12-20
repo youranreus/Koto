@@ -37,6 +37,19 @@ struct VisibleReplayTests {
 }
 
 extension VisibleReplayTests {
+    @Test func resumeCompletesSplitEmojiBeforePlayingNewCharacters() {
+        let old = ActiveTurnDraft(sessionId: "s", turnId: "t", text: "👩")
+        var replay = VisibleReplay(afterSeq: 1, draft: old)
+        var detail = SessionDetailState(sessionId: "s")
+        detail.activeDraft = ActiveTurnDraft(sessionId: "s", turnId: "t", text: "👩🏽‍💻甲乙👍🏼丙")
+        for (budget, text) in ["👩🏽‍💻", "👩🏽‍💻甲", "👩🏽‍💻甲乙", "👩🏽‍💻甲乙👍🏼", "👩🏽‍💻甲乙👍🏼丙"].enumerated() {
+            replay.budget = budget
+            let result = replay.project(detail)
+            #expect(result.visible.activeDraft?.text == text)
+            #expect(result.remaining == 4 - budget)
+        }
+    }
+
     @Test func sharedVisibleSuffix() throws {
         struct Vector: Decodable {
             let name: String
