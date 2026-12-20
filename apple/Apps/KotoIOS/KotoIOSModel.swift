@@ -79,6 +79,15 @@ final class KotoIOSModel {
 
     var inFlightDispatchProposalIds: Set<String> = []
     var dispatchProposalErrorById: [String: String] = [:]
+    enum StopReason: String, CaseIterable {
+        case unspecified = "不填写"
+        case unexpected = "执行异常"
+        case wrongTarget = "选错设备或会话"
+        case security = "安全风险"
+        case custom = "自定义"
+    }
+
+    var globalPanicReason: StopReason = .unspecified
     var globalPanicReasonDraft: String = ""
     var isMutatingGlobalPanic: Bool = false
     var inFlightPanicMachineIds: Set<String> = []
@@ -1358,7 +1367,11 @@ final class KotoIOSModel {
 
     func triggerGlobalPanicStop() {
         guard store.isHubConnected, !isMutatingGlobalPanic else { return }
-        let trimmed = globalPanicReasonDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = switch globalPanicReason {
+        case .unspecified: ""
+        case .custom: globalPanicReasonDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        default: globalPanicReason.rawValue
+        }
         let reason = trimmed.isEmpty ? "ios_manual_global_panic" : trimmed
 
         isMutatingGlobalPanic = true
@@ -1367,6 +1380,7 @@ final class KotoIOSModel {
             defer { isMutatingGlobalPanic = false }
             do {
                 let result = try await store.triggerPanicStop(scope: .global, reason: reason)
+                globalPanicReason = .unspecified
                 globalPanicReasonDraft = ""
                 showFeedback("全局紧急停止已激活（作废 \(result.cancelledProposalIds.count) 项派发请求）")
             } catch {

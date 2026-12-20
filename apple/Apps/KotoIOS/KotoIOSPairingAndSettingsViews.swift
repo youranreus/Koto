@@ -140,9 +140,17 @@ private struct SettingsSurface: ViewModifier {
     }
 }
 
+private struct SheetCloseButton: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button { dismiss() } label: { KotoIcon(.x, size: 20) }
+            .accessibilityLabel("关闭")
+    }
+}
+
 struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
-    @Environment(\.dismiss) private var dismiss
     @State private var assistantNameDraft: String = ""
     @State private var showPanic = false
     @State private var copied = false
@@ -200,20 +208,13 @@ struct KotoIOSSettingsSheet: View {
                 case .diagnostics: diagnostics
                 case .appearance:
                     List {
-                        HStack {
-                            Text("外观")
-                            Spacer()
-                            KotoSelect(selection: $appearance, options: IOSAppearance.allCases, label: { $0.label })
+                        Picker("外观", selection: $appearance) {
+                            ForEach(IOSAppearance.allCases, id: \.self) { option in
+                                Text(option.label).tag(option)
+                            }
                         }
+                        .pickerStyle(.menu)
                     }
-                    .overlay {
-                        if KotoFloatingMenuHost.shared.isMenuPresented {
-                            Color.clear.contentShape(Rectangle())
-                                .onTapGesture { KotoFloatingMenuHost.shared.dismissActive() }
-                        }
-                        KotoFloatingMenuOverlay()
-                    }
-                    .coordinateSpace(name: KotoFloatingMenuCoordinateSpace.name)
                     .modifier(SettingsSurface())
                     .navigationTitle("外观")
                 }
@@ -222,8 +223,7 @@ struct KotoIOSSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { KotoIcon(.x, size: 20) }
-                        .accessibilityLabel("关闭")
+                    SheetCloseButton()
                 }
             }
             .onAppear {
@@ -499,7 +499,6 @@ struct KotoIOSSettingsSheet: View {
 
 struct KotoIOSPanicStopSheet: View {
     @Bindable var model: KotoIOSModel
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -517,9 +516,19 @@ struct KotoIOSPanicStopSheet: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
                         if !model.store.isGlobalPanicActive {
-                            TextField("停止原因（可选）", text: $model.globalPanicReasonDraft)
-                                .textFieldStyle(.roundedBorder)
-                                .disabled(!model.store.isHubConnected || model.isMutatingGlobalPanic)
+                            Picker("停止原因（可选）", selection: $model.globalPanicReason) {
+                                ForEach(KotoIOSModel.StopReason.allCases, id: \.self) { reason in
+                                    Text(reason.rawValue).tag(reason)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .disabled(!model.store.isHubConnected || model.isMutatingGlobalPanic)
+
+                            if model.globalPanicReason == .custom {
+                                TextField("输入停止原因", text: $model.globalPanicReasonDraft, axis: .vertical)
+                                    .lineLimit(1...4)
+                                    .disabled(!model.store.isHubConnected || model.isMutatingGlobalPanic)
+                            }
 
                             Button(role: .destructive) {
                                 model.triggerGlobalPanicStop()
@@ -596,7 +605,7 @@ struct KotoIOSPanicStopSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                    SheetCloseButton()
                 }
             }
         }

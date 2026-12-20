@@ -229,7 +229,8 @@ struct KotoIOSRootView: View {
                     .accessibilityLabel(approval.accessibilityLabel)
                 } else {
                     Button { model.isSettingsSheetPresented = true } label: {
-                        KotoIcon(.settings).frame(width: 44, height: 44)
+                        KotoIcon(.settings, size: KotoDesignTokens.Icon.Size.xl)
+                            .frame(width: 44, height: 44)
                     }
                     .kotoFloatingOrbGlass(interactive: true)
                     .accessibilityLabel("设置")
@@ -290,8 +291,10 @@ struct KotoIOSRootView: View {
                 }
                 Button(role: .destructive) { model.isPanicSheetPresented = true } label: {
                     KotoIconLabel("紧急停止", icon: .octagonAlert, size: 20)
-                        .frame(minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(.bordered)
+                .tint(KotoDesignTokens.Colors.statusDanger)
             }
             .padding(19)
         }
