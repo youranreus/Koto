@@ -312,17 +312,19 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
         }
       });
 
+      const inline = `ECHO_ATTACHMENTS inspect [shot.png](koto-attachment://file/${uploadedIds[0]}) and [ref](koto-attachment://file/unknown)`;
       const promptRes = sessionPromptResultSchema.parse(
         await mux.request(
           "session.prompt",
           {
             sessionId,
-            prompt: "ECHO_ATTACHMENTS inspect these",
+            prompt: inline,
             attachmentIds: uploadedIds,
           },
           { clientActionId: "act-prompt-1" },
         ),
       );
+      expect(promptRes.turn.prompt).toBe(inline);
       expect(promptRes.turn.attachments).toHaveLength(6);
       expect(promptRes.turn.attachments?.[0]?.kind).toBe("image");
       expect(promptRes.turn.attachments?.[1]?.kind).toBe("text");
@@ -335,7 +337,10 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       >;
       expect(blocks).toHaveLength(7);
       expect(blocks[6]).toMatchObject({ type: "text", text: expect.stringContaining("large.bin") });
-      expect(blocks[0]).toEqual({ type: "text", text: "ECHO_ATTACHMENTS inspect these" });
+      expect(blocks[0]).toEqual({
+        type: "text",
+        text: "ECHO_ATTACHMENTS inspect shot.png and [ref](koto-attachment://file/unknown)",
+      });
       expect(blocks[1]).toMatchObject({ type: "image", mimeType: "image/png" });
       expect(Number(blocks[1]?.dataLength)).toBeGreaterThan(0);
       expect(blocks[2]).toMatchObject({

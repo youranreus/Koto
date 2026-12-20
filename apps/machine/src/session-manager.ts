@@ -152,6 +152,17 @@ export function minRuntimeMode(...modes: Array<RuntimeMode | undefined>): Runtim
   return lowest;
 }
 
+// Preserve inline links in history, but deliver the verified filename to the
+// harness, which receives the associated file separately.
+function harnessPrompt(text: string, files?: HarnessPromptAttachment[]): string {
+  if (!files?.length || !text.includes("koto-attachment://file/")) return text;
+  const names = new Map(files.map((file) => [file.attachmentId, file.filename]));
+  return text.replace(
+    /\[(?:\\.|[^[\]\\\r\n])+\]\(koto-attachment:\/\/file\/([\w-]+)\)/g,
+    (link, id: string) => names.get(id) ?? link,
+  );
+}
+
 function buildPermissionRuleSignature(req: HarnessPermissionRequest): string {
   const toolKind = req.toolCall?.kind ?? "unknown";
   const toolTitle = req.toolCall?.title ?? req.title ?? "unknown";
@@ -3232,7 +3243,7 @@ export class SessionManager {
         {
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
-          prompt: turn.prompt,
+          prompt: harnessPrompt(turn.prompt, harnessAttachments),
           ...(harnessAttachments !== undefined ? { attachments: harnessAttachments } : {}),
           runtimeMode: effectiveRuntimeMode,
           interactionMode: "default",
