@@ -239,6 +239,24 @@ struct KotoIOSPresentationTests {
         )
     }
 
+    @Test func sessionMenuRefreshesOnReopenAndConfirmation() {
+        func row(_ status: KotoCodingSessionStatus) -> KotoIOSSessionRowPresentation {
+            let session = makeCodingSession(id: "same", machineId: "m", projectId: "p", title: "test", status: status)
+            return .init(session: session, projectName: "p", machineName: "m", isTargetMachineOnline: true,
+                         isTargetMachinePanicLocked: false, isWritable: true, liveSummary: nil,
+                         diffStats: nil, sourceMindSessionId: nil)
+        }
+        let completed = row(.settled)
+        let reopened = row(.idle)
+        #expect(completed.id == reopened.id)
+        #expect(completed.menu(pending: false).settled)
+        #expect(!reopened.menu(pending: false).settled)
+        #expect(!reopened.menu(pending: true).writable)
+        #expect(reopened.menu(pending: false).writable && reopened.menu(pending: false).idle)
+        #expect(completed.menu(pending: false) != reopened.menu(pending: false))
+        #expect(reopened.menu(pending: true) != reopened.menu(pending: false))
+    }
+
     @Test func sessionsListFiltersByMachineGroupsSettledAndExtractsLiveSummaryAndDiffStats() {
         let macOnline = makeMachine(id: "m-online", name: "Mac Studio", status: .online)
         let macOffline = makeMachine(id: "m-offline", name: "MacBook Air", status: .offline)

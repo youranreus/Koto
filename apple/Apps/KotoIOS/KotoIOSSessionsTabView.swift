@@ -84,6 +84,7 @@ struct KotoIOSSessionsTabView: View {
 
     private func sessionRow(_ row: KotoIOSSessionRowPresentation, group: KotoIOSSessionGroup, pending: Bool) -> some View {
         let session = row.session
+        let menu = row.menu(pending: pending)
         return Button {
             model.openCodingSession(session.sessionId)
         } label: {
@@ -97,7 +98,7 @@ struct KotoIOSSessionsTabView: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if pending {
+                if menu.pending {
                     ProgressView().controlSize(.small)
                 } else if group == .working {
                     KotoIOSWorkingTime(turn: model.store.sessionDetailsById[session.sessionId]?.activeTurn)
@@ -127,14 +128,14 @@ struct KotoIOSSessionsTabView: View {
         .buttonStyle(.plain)
         .contextMenu {
             let iconSize = KotoDesignTokens.Icon.Size.lg
-            let settled = session.status == .settled
-            let writable = row.canEdit && !pending
+            let settled = menu.settled
+            let writable = menu.writable
             Button {
                 perform(settled ? .reopen : .settle, on: row)
             } label: {
                 KotoIconLabel(settled ? "重新打开" : "标记为完成", icon: settled ? .undo2 : .check, size: iconSize)
             }
-            .disabled(!writable || !row.isIdle)
+            .disabled(!writable || !menu.idle)
             Button {
                 titleDraft = session.title
                 renameTarget = row
@@ -158,8 +159,9 @@ struct KotoIOSSessionsTabView: View {
             Button(role: .destructive) { deleteTarget = row } label: {
                 KotoIconLabel("删除会话", icon: .trash, size: iconSize)
             }
-            .disabled(!writable || !row.isIdle)
+            .disabled(!writable || !menu.idle)
         }
+        .id(menu)
     }
 
     private var trimmedTitle: String {
@@ -215,16 +217,6 @@ struct KotoIOSSessionsTabView: View {
                 actionError = "未能确认操作结果，请刷新列表后重试。"
             }
         }
-    }
-}
-
-private extension KotoIOSSessionRowPresentation {
-    var canEdit: Bool { isWritable && !isTargetMachinePanicLocked }
-
-    var isIdle: Bool {
-        session.status != .running && session.status != .awaitingApproval &&
-            session.activeTurnId == nil && session.queuedTurnCount == 0 &&
-            session.pendingRuntimeRequestCount == 0
     }
 }
 

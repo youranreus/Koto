@@ -342,6 +342,34 @@ public struct KotoIOSSessionRowPresentation: Sendable, Equatable, Identifiable {
 
     public var id: String { session.sessionId }
 
+    public var canEdit: Bool { isWritable && !isTargetMachinePanicLocked }
+
+    public var isIdle: Bool {
+        session.status != .running && session.status != .awaitingApproval &&
+            session.activeTurnId == nil && session.queuedTurnCount == 0 &&
+            session.pendingRuntimeRequestCount == 0
+    }
+
+    /// SwiftUI can reuse the native context menu when a session moves between sections.
+    /// Rebuild its host only when the actions, their targets or availability change.
+    public struct MenuState: Hashable, Sendable {
+        let sessionId: String
+        let machineId: String
+        let title: String
+        let source: String?
+        public let settled: Bool
+        public let writable: Bool
+        public let idle: Bool
+        public let pending: Bool
+    }
+
+    public func menu(pending: Bool) -> MenuState {
+        MenuState(sessionId: id, machineId: session.machineId, title: session.title,
+                  source: sourceMindSessionId, settled: session.status == .settled,
+                  writable: canEdit && !pending, idle: isIdle, pending: pending)
+    }
+
+
     public init(
         session: KotoCodingSession,
         projectName: String,
