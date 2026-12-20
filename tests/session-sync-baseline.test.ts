@@ -114,8 +114,7 @@ function series() {
   };
 }
 
-async function measure(loaded: boolean) {
-  expect(Number.isSafeInteger(samples) && samples > 0).toBe(true);
+async function fixture() {
   const { server, dir, enrollUri } = await setup();
   const credential = await enrollHub(enrollUri, "baseline", options);
   const done = Promise.withResolvers<void>();
@@ -166,6 +165,42 @@ async function measure(loaded: boolean) {
   const auth = await connectHub(credential, options);
   cleanup.push(() => auth.close());
   const remote = await auth.openMachine(b.machineId);
+  return { b, credential, auth, remote, statusId, streamId, streams, create, dir };
+}
+
+it("stops the old Hub viewer including directory refreshes when the same session is reopened", async () => {
+  const { b, remote, statusId } = await fixture();
+  const old: string[] = [];
+  const next: string[] = [];
+  const off = await remote.subscribe(
+    statusId,
+    () => {},
+    (s) => {
+      old.push(s.session.title);
+    },
+  );
+  cleanup.push(off);
+  cleanup.push(
+    await remote.subscribe(
+      statusId,
+      () => {},
+      (s) => {
+        next.push(s.session.title);
+      },
+    ),
+  );
+  await b.local.request(
+    "session.rename",
+    { sessionId: statusId, title: "new" },
+    crypto.randomUUID(),
+  );
+  await expect.poll(() => next).toEqual(["status", "new"]);
+  expect(old).toEqual(["status"]);
+});
+
+async function measure(loaded: boolean) {
+  expect(Number.isSafeInteger(samples) && samples > 0).toBe(true);
+  const { b, credential, auth, remote, statusId, streamId, streams, create, dir } = await fixture();
   const direct = new LocalClient({ storage: new FileLocalStorage(join(dir, "direct")) });
   const viaHub = new LocalClient({ storage: new FileLocalStorage(join(dir, "hub-client")) });
   await direct.connect(b.local);

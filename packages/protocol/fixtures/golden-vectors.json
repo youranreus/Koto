@@ -1,6 +1,47 @@
 {
   "frames": [
     {
+      "name": "session_resume_negotiated",
+      "frame": {
+        "type": "hello_ack",
+        "protocolVersion": 1,
+        "role": "hub",
+        "epochId": "hub-1",
+        "capabilities": ["stream-mux", "sessionResumeV2"]
+      }
+    },
+    {
+      "name": "session_resume_accepted",
+      "frame": {
+        "type": "res",
+        "id": "viewer-1",
+        "ok": true,
+        "result": {
+          "status": "subscribed",
+          "sessionId": "session-1",
+          "epochId": "machine-1",
+          "mode": "up_to_date",
+          "sessionSeq": 42,
+          "replayCount": 0,
+          "hasActiveTurn": false
+        }
+      }
+    },
+    {
+      "name": "session_resume_caught_up",
+      "frame": {
+        "type": "ephemeral",
+        "event": "session.caught_up",
+        "channel": "session:session-1",
+        "payload": {
+          "sessionId": "session-1",
+          "subscriptionId": "viewer-1",
+          "epochId": "machine-1",
+          "throughSeq": 42
+        }
+      }
+    },
+    {
       "name": "hello_minimal",
       "frame": {
         "type": "hello",

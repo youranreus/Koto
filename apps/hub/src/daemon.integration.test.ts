@@ -1217,14 +1217,29 @@ it("relays an open Coding session once to multiple viewers and detaches the last
 
   const channel = "session:sess-a";
   const subscriptions: string[] = [];
-  source.onSubscribe((sub) => subscriptions.push(sub.channel));
+  source.onSubscribe((sub) => {
+    subscriptions.push(sub.channel);
+    void source.sendControlFrame({
+      type: "res",
+      id: sub.id,
+      ok: true,
+      result: {
+        status: "subscribed",
+        mode: "up_to_date",
+        sessionId: "sess-a",
+        epochId: "machine-epoch",
+        sessionSeq: 1,
+        hasActiveTurn: false,
+      },
+    });
+  });
   const removed: (string | undefined)[] = [];
   source.onUnsubscribe((sub) => removed.push(sub.channel));
   const received: string[] = [];
   for (const mux of [a, b]) {
     mux.onChannelEvent(channel, (f) => received.push(f.event));
     mux.onChannelEphemeral(channel, (f) => received.push(f.event));
-    await mux.subscribe({ id: "watch", channel, afterSeq: 1, epochId: "machine-epoch" });
+    await mux.subscribeConfirmed({ id: "watch", channel, afterSeq: 1, epochId: "machine-epoch" });
     await mux.request("hub.status");
   }
   await expect.poll(() => subscriptions).toEqual([channel]);
@@ -1252,6 +1267,17 @@ it("relays an open Coding session once to multiple viewers and detaches the last
       "turn.text_delta",
       "turn.text_delta",
     ]);
+  const { mux: late } = await peer("client");
+  const replay: string[] = [];
+  late.onChannelEvent(channel, (frame) => replay.push(frame.event));
+  late.onChannelEphemeral(channel, (frame) => replay.push(String(frame.payload.text)));
+  await expect(
+    late.subscribeConfirmed({ id: "late", channel, afterSeq: 1, epochId: "machine-epoch" }),
+  ).resolves.toMatchObject({ sessionSeq: 2, replayCount: 1, hasActiveTurn: true });
+  await expect.poll(() => replay).toEqual(["session.turn.started", "hello"]);
+  expect(subscriptions).toEqual([channel]);
+  await late.unsubscribe({ id: "stop-late", channel });
+  await late.request("hub.status");
   await a.unsubscribe({ id: "stop", channel });
   await a.request("hub.status");
   expect(removed).toEqual([]);

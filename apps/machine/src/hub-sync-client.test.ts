@@ -196,6 +196,7 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
 
     let helloAttempts = 0;
     const receivedSessionSeqs = new Set<number>();
+    const backfillCounts: number[] = [];
 
     const server = new WssServerAdapter({ host: "127.0.0.1", port: 0, path: "/ws" });
     server.onConnection((conn) => {
@@ -219,6 +220,14 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
         }
         if (req.method === "hub.machine.sync.push") {
           const params = req.params as unknown as HubMachineSyncBatchParams;
+          if (params.priority === "backfill") {
+            const count = params.events.filter(
+              (e) => e.channel === `session:${session.sessionId}`,
+            ).length;
+            if (count) backfillCounts.push(count);
+            if (backfillCounts.length === 1)
+              await new Promise((resolve) => setTimeout(resolve, 200));
+          }
           for (const ev of params.events) {
             if (ev.channel === `session:${session.sessionId}`) {
               receivedSessionSeqs.add(ev.seq);
@@ -278,13 +287,14 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
       const ev = store.appendSessionEvent(session.sessionId, "session.assistant_message", {
         sessionId: session.sessionId,
         turnId: `t-${i}`,
-        text: `durable-while-unsynced-${i}`,
+        text: `durable-while-unsynced-${i}${"z".repeat(240 * 1024)}`,
       });
       client.enqueueLiveEvent(ev);
     }
 
     await client.waitForSynced(5_000);
     expect(helloAttempts).toBe(3);
+    expect(backfillCounts[1]).toBeLessThan(backfillCounts[0] ?? 0);
     expect(syncErrors.length).toBeGreaterThanOrEqual(2);
     expect(client.isSynced).toBe(true);
 

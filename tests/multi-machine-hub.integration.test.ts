@@ -878,6 +878,17 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
         rawOutput: largeOutput,
       },
     });
+    const giant = "超长输出🐳".repeat(1_060_000);
+    offlineMachine.getStore().appendSessionEvent(sessId, "session.tool_call.updated", {
+      sessionId: sessId,
+      turnId: "big-turn-6",
+      toolCall: { toolCallId: "giant", title: "Huge", status: "completed", rawOutput: giant },
+    });
+    offlineMachine.getStore().appendSessionEvent(sessId, "session.assistant_message", {
+      sessionId: sessId,
+      turnId: "big-turn-6",
+      text: "survived",
+    });
     await offlineMachine.shutdown({ drainTimeoutMs: 500 });
 
     // Reconnect Machine and verify backfill stayed strictly <= 1 MiB per batch across >= 2 batches
@@ -902,7 +913,11 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       sessionId: sessId,
       limit: 20,
     })) as unknown as HubSessionTranscriptResult;
-    expect(transcript.totalCount).toBe(7);
+    expect(transcript.totalCount).toBe(9);
+    expect(transcript.entries[8]?.payload.text).toBe("survived");
+    const entry = transcript.entries[7];
+    if (!entry) throw new Error("missing large event");
+    const content = entry.payload.contentRef as JsonObject;
     expect(transcript.entries[6]?.payload.toolCall).toEqual({
       toolCallId: "tool",
       title: "Large output",
@@ -979,7 +994,7 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
     );
 
-    // 7. Verify paired machine credentials receive `forbidden` on all 6 cross-machine Hub read/search RPCs
+    // 7. Machine credentials cannot read cross-machine content.
     const secondMachineCode = hub.issueLocalEnrollCode({ role: "machine" });
     const machineEnrollHttp = await fetch(`${hubInfo.httpUrl}/api/v1/enroll`, {
       method: "POST",
@@ -1013,6 +1028,7 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       ["hub.sessions.list", {}],
       ["hub.search", { query: "BIG_MARKER_1" }],
       ["hub.session.transcript", { sessionId: sessId }],
+      ["hub.session.content", { sessionId: sessId }],
       ["hub.session.diff_summary", { sessionId: sessId }],
     ];
     for (const [method, params] of forbiddenMachineQueryRpcs) {
@@ -1020,5 +1036,36 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
         (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
       );
     }
+
+    // 8. Recovery does not depend on a running source Machine or an in-memory partial.
+    await reconnected.shutdown({ drainTimeoutMs: 500 });
+    await hub.shutdown({ drainTimeoutMs: 500 });
+    const restored = new HubDaemon({ dataDir: hubDir, host: "127.0.0.1", port: 0 });
+    const restoredInfo = await restored.start();
+    cleanupFns.push(() => restored.shutdown({ drainTimeoutMs: 500 }).then(() => undefined));
+    const restoredAdapter = new WssOutboundAdapter({
+      url: restoredInfo.wsUrl,
+      allowInsecureLoopbackWs: true,
+      role: "client",
+      deviceId: clientCred.deviceId,
+      token: clientCred.credential,
+      autoReconnect: false,
+    });
+    cleanupFns.push(() => restoredAdapter.close());
+    const restoredMux = (await restoredAdapter.connect()).createStreamMux();
+    const parts: Buffer[] = [];
+    for (let index = 0; index < Number(content.partCount); index++) {
+      const part = (await restoredMux.request("hub.session.content", {
+        sessionId: sessId,
+        machineId: entry.machineId,
+        epochId: entry.epochId,
+        sessionSeq: entry.sessionSeq,
+        index,
+      })) as JsonObject;
+      parts.push(Buffer.from(String(part.data), "base64"));
+    }
+    expect(JSON.parse(Buffer.concat(parts).toString("utf8")).toolCall.rawOutput === giant).toBe(
+      true,
+    );
   });
 });

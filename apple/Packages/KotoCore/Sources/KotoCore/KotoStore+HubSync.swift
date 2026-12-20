@@ -1052,10 +1052,12 @@ extension KotoStore {
                 hubIncompatibleError = nil
                 await handleHubConnected(info)
             case .incompatible(let err):
+                cancelAllRemoteSessionRefreshTasks()
                 hubIncompatibleError = err
                 lastNotice = .hubProtocolIncompatible(err)
                 markAllMindSubscriptionsInactive()
             case .unauthorized(let err):
+                cancelAllRemoteSessionRefreshTasks()
                 lastNotice = .hubUnauthorized(err)
                 markAllMindSubscriptionsInactive()
             case .unconfigured, .disconnected, .reconnecting:
@@ -1086,6 +1088,22 @@ extension KotoStore {
                let id = Self.sessionId(fromChannel: ephemeralFrame.channel) {
                 guard activeSubscribedSessionIds.contains(id),
                       let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) else { return }
+                if ephemeralFrame.event == "session.caught_up" {
+                    guard let pending = remoteResumeTasks[id],
+                          ephemeralFrame.payload["subscriptionId"] == .string(pending.id) else { return }
+                    ephemeralBatcher?.flushNow()
+                    remoteResumeTasks[id] = nil
+                    guard let detail = sessionDetailsById[id], !detail.isStale,
+                          detail.epochId == remoteStreamEpochs[id],
+                          case .int(let throughSeq) = ephemeralFrame.payload["throughSeq"],
+                          detail.lastSessionSeq >= throughSeq else {
+                        remoteStreamEpochs[id] = nil
+                        scheduleRemoteSessionRefresh(sessionId: id, machineId: machine)
+                        return
+                    }
+                    sessionDetailsById[id]?.isSubscribed = true
+                    return
+                }
             }
             enqueueEphemeral(ephemeralFrame)
         }
@@ -1276,7 +1294,14 @@ extension KotoStore {
                   page.entries.allSatisfy({ $0.sessionId == sessionId && $0.machineId == machineId }) else {
                 throw KotoCoreError.decodingFailed("会话来源不一致")
             }
-            entries += page.entries
+            for entry in page.entries {
+                if case .object = entry.payload["contentRef"] {
+                    let router = try requireConnectedHubRouter()
+                    entries.append(try await router.readTranscriptContent(entry))
+                } else {
+                    entries.append(entry)
+                }
+            }
             guard page.hasMore else { break }
             guard let next = page.entries.last?.sessionSeq, next > (cursor ?? -1) else {
                 throw KotoCoreError.decodingFailed("无法继续加载历史消息")
@@ -1322,17 +1347,42 @@ extension KotoStore {
         try Task.checkCancellation()
         guard sessionsById[session.sessionId]?.machineId == session.machineId else { return }
         applySessionSnapshot(snapshot, history: prefix)
-        // Resume only after the local reducer has a base cursor for replay.
-        if activeSubscribedSessionIds.contains(session.sessionId),
-           remoteStreamEpochs[session.sessionId] != snapshot.epochId, let hubRouter {
-            remoteStreamEpochs[session.sessionId] = snapshot.epochId
+        let id = session.sessionId
+        guard activeSubscribedSessionIds.contains(id), let hubRouter else { return }
+        if remoteResumeTasks[id] != nil { sessionDetailsById[id]?.isSubscribed = false }
+        guard remoteStreamEpochs[id] != snapshot.epochId else { return }
+        remoteResumeTasks.removeValue(forKey: id)?.task.cancel()
+        remoteStreamEpochs[id] = snapshot.epochId
+        guard hubConnectionState.connectedInfo?.negotiatedCapabilities.contains("sessionResumeV2") == true else {
             do {
-                try await hubRouter.resumeCodingSession(sessionId: session.sessionId,
-                                                        afterSeq: snapshot.sessionSeq, epochId: snapshot.epochId)
+                try await hubRouter.resumeCodingSession(sessionId: id, afterSeq: snapshot.sessionSeq, epochId: snapshot.epochId)
             } catch {
-                remoteStreamEpochs[session.sessionId] = nil
+                remoteStreamEpochs[id] = nil
+                sessionDetailsById[id]?.isSubscribed = false
+            }
+            return
+        }
+        // Keep the event consumer free to reduce replay events. Only its ordered
+        // marker, after the local cursor reaches the boundary, marks this live.
+        sessionDetailsById[id]?.isSubscribed = false
+        let generation = UUID().uuidString
+        let task = Task { @MainActor [weak self] in
+            do {
+                try Task.checkCancellation()
+                try await hubRouter.resumeCodingSession(sessionId: id, afterSeq: snapshot.sessionSeq,
+                                                        epochId: snapshot.epochId, subscriptionId: generation)
+            } catch {
+                guard let self, self.remoteResumeTasks[id]?.id == generation else { return }
+                self.remoteStreamEpochs[id] = nil
+                if !Task.isCancelled, (error as? KotoCoreError)?.kotoError?.retryable != false {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard self.remoteResumeTasks[id]?.id == generation else { return }
+                    self.scheduleRemoteSessionRefresh(sessionId: id, machineId: session.machineId)
+                }
+                self.remoteResumeTasks[id] = nil
             }
         }
+        remoteResumeTasks[id] = (generation, task)
     }
 
     internal func openRemoteSession(_ sessionId: String, machineId: String) async throws {
@@ -1371,6 +1421,7 @@ extension KotoStore {
     }
 
     internal func cancelRemoteSessionRefreshTask(for sessionId: String) {
+        remoteResumeTasks.removeValue(forKey: sessionId)?.task.cancel()
         remoteStreamEpochs[sessionId] = nil
         remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
         remoteSessionRefreshTasks.removeValue(forKey: sessionId)?.cancel()
@@ -1378,6 +1429,9 @@ extension KotoStore {
     }
 
     internal func cancelAllRemoteSessionRefreshTasks() {
+        for pending in remoteResumeTasks.values { pending.task.cancel() }
+        remoteResumeTasks.removeAll()
+        for id in remoteStreamEpochs.keys { sessionDetailsById[id]?.isSubscribed = false }
         remoteStreamEpochs.removeAll()
         for task in remoteDraftChecks.values { task.cancel() }
         remoteDraftChecks.removeAll()

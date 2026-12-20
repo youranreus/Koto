@@ -42,6 +42,7 @@ import {
   type FrameChannelCloseEvent,
   type FrameChannelCloseOptions,
   type RawFrame,
+  rawFrameByteLength,
   utf8ByteLength,
 } from "./frame-channel.ts";
 import { unrefTimer } from "./timers.ts";
@@ -161,6 +162,41 @@ export interface StreamMuxStats {
   readonly missedHeartbeats: number;
 }
 
+type RpcLane = "control" | "files" | "history" | "backup";
+const laneOrder = [
+  "control",
+  "directory",
+  "session",
+  "delta",
+  "pty",
+  "files",
+  "history",
+  "backup",
+] as const;
+type Lane = (typeof laneOrder)[number];
+
+function rpcLane(method: string, params?: JsonObject): RpcLane {
+  const target =
+    method === "hub.machine.proxy" && typeof params?.method === "string" ? params.method : method;
+  switch (target) {
+    case "hub.session.content":
+    case "project.file.chunk":
+    case "project.file.read":
+    case "session.diff.chunk":
+    case "session.diff.patch":
+      return "files";
+    case "hub.session.transcript":
+      return "history";
+    case "hub.machine.sync.push":
+      return params?.priority === "backfill" ? "backup" : "control";
+    case "hub.machine.sync.content":
+    case "hub.machine.sync.part":
+      return "backup";
+    default:
+      return "control";
+  }
+}
+
 interface OutboundControlItem {
   readonly frame: RawFrame;
   readonly resolve?: () => void;
@@ -168,6 +204,8 @@ interface OutboundControlItem {
 }
 
 interface OutboundAuthoritativeItem {
+  readonly order: number;
+  readonly channel: string;
   readonly frame: RawFrame;
   readonly bytes: number;
   readonly resolve: () => void;
@@ -175,6 +213,7 @@ interface OutboundAuthoritativeItem {
 }
 
 interface OutboundEphemeralItem {
+  readonly order: number;
   frame: EphemeralFrame;
   serialized: string;
   bytes: number;
@@ -702,6 +741,17 @@ export class StreamMux implements PtyStreamHost {
 
   // Priority outbound queues
   private readonly controlQueue: OutboundControlItem[] = [];
+  private readonly rpcQueues: Record<RpcLane, OutboundControlItem[]> = {
+    control: this.controlQueue,
+    files: [],
+    history: [],
+    backup: [],
+  };
+  private readonly directoryQueue: OutboundAuthoritativeItem[] = [];
+  private burstBytes = 0;
+  private burstFrames = 0;
+  private nextFairLane = 0;
+  private outboundOrder = 0;
   private readonly authoritativeQueue: OutboundAuthoritativeItem[] = [];
   private authoritativeQueuedBytes = 0;
   private inFlightAuthoritativeBytes = 0;
@@ -937,11 +987,46 @@ export class StreamMux implements PtyStreamHost {
           : this.defaultRpcTimeoutMs;
     const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
 
+    return this.awaitResponse(id, method, serialized, timeoutMs, rpcLane(method, params));
+  }
+
+  private awaitResponse(
+    id: string,
+    method: string,
+    serialized: string,
+    timeoutMs: number,
+    lane: RpcLane,
+    signal?: AbortSignal,
+  ): Promise<JsonValue | undefined> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    if (id.startsWith(INTERNAL_PING_ID_PREFIX) || this.pendingRequests.has(id)) {
+      return Promise.reject(
+        new KotoTransportError(
+          createKotoError("protocol_error", "Duplicate or reserved request ID", false, { id }),
+        ),
+      );
+    }
+    const frame: RawFrame = { kind: "text", data: serialized };
+    const queue = this.rpcQueues[lane];
+    const discardQueued = () => {
+      const index = queue.findIndex((item) => item.frame === frame);
+      if (index >= 0) queue.splice(index, 1);
+    };
+    let registration: PendingRpc;
+    const abort = () => {
+      const entry = this.pendingRequests.get(id);
+      if (!entry || entry !== registration) return;
+      this.pendingRequests.delete(id);
+      if (entry.timer !== null) clearTimeout(entry.timer);
+      discardQueued();
+      entry.reject(signal?.reason);
+    };
     return new Promise<JsonValue | undefined>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       if (timeoutMs > 0) {
         timer = setTimeout(() => {
           if (this.pendingRequests.delete(id)) {
+            discardQueued();
             reject(
               new KotoTransportError(
                 createKotoError(
@@ -957,11 +1042,13 @@ export class StreamMux implements PtyStreamHost {
         unrefTimer(timer);
       }
 
-      this.pendingRequests.set(id, { resolve, reject, timer });
+      registration = { resolve, reject, timer };
+      this.pendingRequests.set(id, registration);
 
-      void this.enqueueControlRaw({ kind: "text", data: serialized }).catch((err) => {
+      signal?.addEventListener("abort", abort, { once: true });
+      void this.enqueueControlRaw(frame, lane).catch((err) => {
         const pending = this.pendingRequests.get(id);
-        if (pending !== undefined) {
+        if (pending === registration) {
           this.pendingRequests.delete(id);
           if (pending.timer !== null) {
             clearTimeout(pending.timer);
@@ -969,7 +1056,25 @@ export class StreamMux implements PtyStreamHost {
           pending.reject(err);
         }
       });
-    });
+    }).finally(() => signal?.removeEventListener("abort", abort));
+  }
+
+  async subscribeConfirmed(
+    sub: Omit<SubFrame, "type">,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<JsonValue | undefined> {
+    if (this._state !== "open") return this.rejectClosed();
+    parseLogicalChannel(sub.channel);
+    const serialized = JSON.stringify(subFrameSchema.parse({ type: "sub", ...sub }));
+    assertTextFrameWithinLimit(serialized);
+    return this.awaitResponse(
+      sub.id,
+      "subscribe",
+      serialized,
+      options?.timeoutMs ?? this.defaultRpcTimeoutMs,
+      "control",
+      options?.signal,
+    );
   }
 
   subscribe(sub: Omit<SubFrame, "type">): Promise<void> {
@@ -1038,7 +1143,18 @@ export class StreamMux implements PtyStreamHost {
       );
     }
 
-    const serialized = serializeSessionView(validated);
+    return this.enqueueReliable(validated.channel, serializeSessionView(validated));
+  }
+
+  /** Replay drafts and catch-up markers share the durable lane without consuming a session sequence. */
+  async sendReliableEphemeral(frame: EphemeralFrame): Promise<void> {
+    if (this._state !== "open") return this.rejectClosed();
+    const validated = ephemeralFrameSchema.parse(frame);
+    parseLogicalChannel(validated.channel);
+    return this.enqueueReliable(validated.channel, JSON.stringify(validated));
+  }
+
+  private enqueueReliable(channel: string, serialized: string): Promise<void> {
     let bytes: number;
     try {
       bytes = assertTextFrameWithinLimit(serialized);
@@ -1053,7 +1169,10 @@ export class StreamMux implements PtyStreamHost {
     }
 
     return new Promise<void>((resolve, reject) => {
-      this.authoritativeQueue.push({
+      const queue = channel === "events" ? this.directoryQueue : this.authoritativeQueue;
+      queue.push({
+        channel,
+        order: ++this.outboundOrder,
         frame: { kind: "text", data: serialized },
         bytes,
         resolve,
@@ -1125,11 +1244,17 @@ export class StreamMux implements PtyStreamHost {
     if (atHighWater) {
       for (let i = this.ephemeralQueue.length - 1; i >= 0; i -= 1) {
         const existing = this.ephemeralQueue[i];
-        if (
-          existing !== undefined &&
-          existing.frame.channel === validated.channel &&
-          existing.frame.event === validated.event
-        ) {
+        if (existing !== undefined && existing.frame.channel === validated.channel) {
+          // Never fold a delta backwards across another event or a reliable barrier.
+          if (
+            existing.frame.event !== validated.event ||
+            existing.frame.payload.turnId !== validated.payload.turnId ||
+            existing.frame.payload.subscriptionId !== validated.payload.subscriptionId ||
+            this.reliableLane(validated.channel).some(
+              (item) => item.channel === validated.channel && item.order > existing.order,
+            )
+          )
+            break;
           const coalescedFrame = this.ephemeralCoalescer
             ? this.ephemeralCoalescer(existing.frame, validated)
             : defaultCoalesceEphemeral(existing.frame, validated, this.ephemeralMaxQueuedBytes);
@@ -1184,13 +1309,18 @@ export class StreamMux implements PtyStreamHost {
         return { status: "dropped" };
       }
 
-      this.ephemeralQueue.push({ frame: validated, serialized, bytes });
+      this.ephemeralQueue.push({
+        order: ++this.outboundOrder,
+        frame: validated,
+        serialized,
+        bytes,
+      });
       this.ephemeralQueuedBytes += bytes;
       this.schedulePump();
       return { status: evictedAny ? "evicted_older" : "queued" };
     }
 
-    this.ephemeralQueue.push({ frame: validated, serialized, bytes });
+    this.ephemeralQueue.push({ order: ++this.outboundOrder, frame: validated, serialized, bytes });
     this.ephemeralQueuedBytes += bytes;
     this.schedulePump();
     return { status: "queued" };
@@ -1397,9 +1527,9 @@ export class StreamMux implements PtyStreamHost {
     return error;
   }
 
-  private enqueueControlRaw(frame: RawFrame): Promise<void> {
+  private enqueueControlRaw(frame: RawFrame, lane: RpcLane = "control"): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      this.controlQueue.push({ frame, resolve, reject });
+      this.rpcQueues[lane].push({ frame, resolve, reject });
       this.schedulePump();
     });
   }
@@ -1425,85 +1555,100 @@ export class StreamMux implements PtyStreamHost {
     return null;
   }
 
-  private async runPump(): Promise<void> {
-    try {
-      while (this._state === "open") {
-        // Priority 0: control frames (incl. Ping/Pong & PTY CREDIT/CLOSE)
-        const control = this.controlQueue.shift();
-        if (control !== undefined) {
-          try {
-            await this.channel.send(control.frame);
-            control.resolve?.();
-          } catch (err) {
-            control.reject?.(err);
-          }
-          continue;
-        }
+  private reliableLane(channel: string) {
+    return channel === "events" ? this.directoryQueue : this.authoritativeQueue;
+  }
 
-        // Priority 1: authoritative events & session:<sessionId>
-        const auth = this.authoritativeQueue.shift();
-        if (auth !== undefined) {
-          this.authoritativeQueuedBytes = Math.max(0, this.authoritativeQueuedBytes - auth.bytes);
-          this.inFlightAuthoritativeBytes = auth.bytes;
-          try {
-            await this.channel.send(auth.frame);
-            auth.resolve();
-          } catch (err) {
-            auth.reject(err);
-          } finally {
-            this.inFlightAuthoritativeBytes = 0;
-          }
-          continue;
+  private laneReady(lane: Lane): boolean {
+    switch (lane) {
+      case "directory":
+        return this.directoryQueue.length > 0;
+      case "session":
+        return this.authoritativeQueue.length > 0;
+      case "delta":
+        return this.ephemeralQueue.length > 0;
+      case "pty":
+        for (const stream of this.ptyStreams.values()) {
+          if (stream.hasReadyOutboundChunk()) return true;
         }
-
-        // Priority 2: PTY binary DATA chunks (round-robin, credit-gated)
-        const ptyChunk = this.pickNextPtyChunk();
-        if (ptyChunk !== null) {
-          try {
-            await this.channel.send(ptyChunk.frame);
-            ptyChunk.resolve?.();
-          } catch (err) {
-            ptyChunk.reject?.(err);
-          }
-          continue;
-        }
-
-        // Priority 3: ephemeral transient frames
-        const eph = this.ephemeralQueue.shift();
-        if (eph !== undefined) {
-          this.ephemeralQueuedBytes = Math.max(0, this.ephemeralQueuedBytes - eph.bytes);
-          try {
-            await this.channel.send({ kind: "text", data: eph.serialized });
-          } catch {
-            // Best-effort transient frame; channel close handles disconnect notification
-          }
-          continue;
-        }
-
-        break;
-      }
-    } finally {
-      this.pumping = false;
-      if (this._state === "open" && this.hasReadyOutboundWork()) {
-        this.schedulePump();
-      }
+        return false;
+      default:
+        return this.rpcQueues[lane].length > 0;
     }
   }
 
-  private hasReadyOutboundWork(): boolean {
-    if (
-      this.controlQueue.length > 0 ||
-      this.authoritativeQueue.length > 0 ||
-      this.ephemeralQueue.length > 0
-    ) {
-      return true;
-    }
-    for (const stream of this.ptyStreams.values()) {
-      if (stream.hasReadyOutboundChunk()) {
-        return true;
+  private nextLane(): Lane | undefined {
+    // Bound priority bursts by bytes and frames. Rotate one grant through
+    // ready lanes so continuous traffic cannot starve a large transfer.
+    if (this.burstFrames >= 16 || this.burstBytes >= 256 * 1024) {
+      this.burstFrames = 0;
+      this.burstBytes = 0;
+      for (let i = 0; i < laneOrder.length; i++) {
+        const lane = laneOrder[this.nextFairLane];
+        this.nextFairLane = (this.nextFairLane + 1) % laneOrder.length;
+        if (lane && this.laneReady(lane)) return lane;
       }
     }
-    return false;
+    return laneOrder.find((lane) => this.laneReady(lane));
+  }
+
+  private takeNext(lane: Lane): OutboundControlItem | undefined {
+    if (lane === "pty") return this.pickNextPtyChunk() ?? undefined;
+    if (lane !== "directory" && lane !== "session" && lane !== "delta")
+      return this.rpcQueues[lane].shift();
+    // A fairness grant must never take a newer delta across its own
+    // session's snapshot or catch-up marker, or vice versa.
+    const channel =
+      lane === "delta"
+        ? this.ephemeralQueue[0]?.frame.channel
+        : lane === "directory"
+          ? "events"
+          : this.authoritativeQueue[0]?.channel;
+    if (!channel) return;
+    const queue = this.reliableLane(channel);
+    const authIndex = queue.findIndex((item) => item.channel === channel);
+    const auth = queue[authIndex];
+    const deltaIndex = this.ephemeralQueue.findIndex((item) => item.frame.channel === channel);
+    const delta = this.ephemeralQueue[deltaIndex];
+    if (delta && (!auth || delta.order < auth.order)) {
+      this.ephemeralQueue.splice(deltaIndex, 1);
+      this.ephemeralQueuedBytes -= delta.bytes;
+      return { frame: { kind: "text", data: delta.serialized } };
+    }
+    if (!auth) return;
+    queue.splice(authIndex, 1);
+    this.authoritativeQueuedBytes -= auth.bytes;
+    this.inFlightAuthoritativeBytes = auth.bytes;
+    return auth;
+  }
+
+  private async runPump(): Promise<void> {
+    try {
+      while (this._state === "open") {
+        const lane = this.nextLane();
+        if (!lane) break;
+        const item = this.takeNext(lane);
+        if (!item) break;
+        this.burstFrames++;
+        this.burstBytes += rawFrameByteLength(item.frame);
+        try {
+          await this.channel.send(item.frame);
+          item.resolve?.();
+        } catch (err) {
+          item.reject?.(err);
+        } finally {
+          this.inFlightAuthoritativeBytes = 0;
+        }
+      }
+    } finally {
+      this.pumping = false;
+      if (this._state === "open" && laneOrder.some((lane) => this.laneReady(lane))) {
+        this.schedulePump();
+      } else {
+        this.burstFrames = 0;
+        this.burstBytes = 0;
+      }
+    }
   }
 
   // ---- Inbound dispatch ----
@@ -1783,7 +1928,9 @@ export class StreamMux implements PtyStreamHost {
           ? serializeSessionView(resFrame)
           : JSON.stringify(resFrame);
       assertTextFrameWithinLimit(serialized);
-      this.controlQueue.push({ frame: { kind: "text", data: serialized } });
+      this.rpcQueues[rpcLane(req.method, req.params)].push({
+        frame: { kind: "text", data: serialized },
+      });
       this.schedulePump();
     } catch (err) {
       if (this._state !== "open") {
@@ -1981,9 +2128,10 @@ export class StreamMux implements PtyStreamHost {
     }
     this.pendingRequests.clear();
 
-    for (const item of this.controlQueue.splice(0)) {
-      item.reject?.(closeErr);
+    for (const queue of Object.values(this.rpcQueues)) {
+      for (const item of queue.splice(0)) item.reject?.(closeErr);
     }
+    for (const item of this.directoryQueue.splice(0)) item.reject(closeErr);
     for (const item of this.authoritativeQueue.splice(0)) {
       item.reject(closeErr);
     }

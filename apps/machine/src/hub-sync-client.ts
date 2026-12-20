@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   type CodingSession,
   type EventFrame,
@@ -15,6 +15,7 @@ import {
   isLoopbackHostname,
   MACHINE_BACKFILL_MAX_BATCH_BYTES,
   MACHINE_BACKFILL_MAX_BATCH_EVENTS,
+  MAX_TEXT_FRAME_BYTES,
   type StreamMux,
   type TransportConnection,
   utf8ByteLength,
@@ -32,6 +33,27 @@ export const DEFAULT_MAX_LIVE_PUSH_RETRIES = 2;
 export const DEFAULT_MAX_PENDING_LIVE_EVENTS = 1_000;
 const ENVELOPE_OVERHEAD_RESERVE_BYTES = 512;
 const MAX_OVERFLOW_BACKFILL_PASSES = 5;
+
+function summarizeForTransfer(frame: EventFrame): EventFrame {
+  const { sessionId, turnId, projectId, text, toolCall } = frame.payload;
+  const summary: JsonObject = {};
+  for (const [k, v] of Object.entries({ sessionId, turnId, projectId })) {
+    if (typeof v === "string") summary[k] = v;
+  }
+  if (typeof text === "string") summary.text = text.slice(0, 1024).replace(/[\uD800-\uDBFF]$/, "");
+  if (toolCall && typeof toolCall === "object" && !Array.isArray(toolCall)) {
+    const { rawInput: _input, rawOutput: _output, ...rest } = toolCall;
+    summary.toolCall =
+      utf8ByteLength(JSON.stringify(rest)) < 8192
+        ? rest
+        : {
+            toolCallId: toolCall.toolCallId ?? "",
+            title: String(toolCall.title ?? "").slice(0, 256),
+            status: toolCall.status ?? "completed",
+          };
+  }
+  return { ...frame, payload: summary };
+}
 
 export interface ChunkEventsOptions {
   readonly maxEvents?: number;
@@ -58,6 +80,14 @@ export function chunkEventsForBackfill(
   events: readonly EventFrame[],
   options: ChunkEventsOptions = {},
 ): EventBatchChunk[] {
+  return [...backfillChunks(events, options)];
+}
+
+// Keep sizing lazy: the previous acknowledgement changes the next byte budget.
+function* backfillChunks(
+  events: readonly EventFrame[],
+  options: ChunkEventsOptions,
+): Generator<EventBatchChunk> {
   const maxEvents = Math.max(
     1,
     Math.min(
@@ -65,20 +95,19 @@ export function chunkEventsForBackfill(
       MACHINE_BACKFILL_MAX_BATCH_EVENTS,
     ),
   );
-  const maxBytes = Math.max(
-    1024,
-    Math.min(
-      options.maxBytes ?? MACHINE_BACKFILL_MAX_BATCH_BYTES,
-      MACHINE_BACKFILL_MAX_BATCH_BYTES,
-    ),
-  );
+  const maxBytes = () =>
+    Math.max(
+      1024,
+      Math.min(
+        options.maxBytes ?? MACHINE_BACKFILL_MAX_BATCH_BYTES,
+        MACHINE_BACKFILL_MAX_BATCH_BYTES,
+      ),
+    );
   const emptyEnvelopeBytes =
     options.batchEnvelope !== undefined
       ? utf8ByteLength(JSON.stringify({ ...options.batchEnvelope, events: [] }))
       : (options.envelopeOverheadBytes ?? ENVELOPE_OVERHEAD_RESERVE_BYTES) + 2;
-  const payloadBudget = Math.max(0, maxBytes - emptyEnvelopeBytes);
-
-  const chunks: EventBatchChunk[] = [];
+  let payloadBudget = Math.max(0, maxBytes() - emptyEnvelopeBytes);
   let current: EventFrame[] = [];
   let currentEventsBytes = 0;
 
@@ -91,10 +120,11 @@ export function chunkEventsForBackfill(
       (current.length >= maxEvents ||
         currentEventsBytes + separatorBytes + serializedBytes > payloadBudget)
     ) {
-      chunks.push({
+      yield {
         events: current,
         estimatedBytes: emptyEnvelopeBytes + currentEventsBytes,
-      });
+      };
+      payloadBudget = Math.max(0, maxBytes() - emptyEnvelopeBytes);
       current = [];
       currentEventsBytes = 0;
     }
@@ -104,13 +134,11 @@ export function chunkEventsForBackfill(
   }
 
   if (current.length > 0) {
-    chunks.push({
+    yield {
       events: current,
       estimatedBytes: emptyEnvelopeBytes + currentEventsBytes,
-    });
+    };
   }
-
-  return chunks;
 }
 
 export interface HubSyncBackfillStats {
@@ -184,6 +212,7 @@ export class MachineHubSyncClient {
   private activeMux: StreamMux | null = null;
   private synced = false;
   private supportsParts = false;
+  private supportsContent = false;
   private readonly deferredChannels = new Set<string>();
   private closed = false;
   private syncGeneration = 0;
@@ -573,6 +602,7 @@ export class MachineHubSyncClient {
 
       const helloResult = hubMachineSyncHelloResultSchema.parse(rawHelloRes);
       this.supportsParts = (rawHelloRes as JsonObject).syncPartVersion === 1;
+      this.supportsContent = (rawHelloRes as JsonObject).syncContentVersion === 1;
       this.deferredChannels.clear();
       this.lastHubEpochId = helloResult.hubEpochId;
       this.lastAckedMachineSeq = helloResult.ackedMachineSeq;
@@ -602,20 +632,23 @@ export class MachineHubSyncClient {
             priority: "backfill",
             batchId: `backfill-${generation}-${pass}-${maxIndexPlaceholder}-${"0".repeat(36)}`,
           };
-          const chunks = chunkEventsForBackfill(this.readyEvents(missedEvents), {
+          const ceiling = Math.min(this.backfillMaxBatchBytes, MACHINE_BACKFILL_MAX_BATCH_BYTES);
+          let budget = ceiling;
+          const chunks = backfillChunks(this.readyEvents(missedEvents), {
             maxEvents: this.backfillMaxBatchEvents,
-            maxBytes: this.backfillMaxBatchBytes,
+            get maxBytes() {
+              return budget;
+            },
             batchEnvelope: backfillEnvelope,
           });
 
-          for (let i = 0; i < chunks.length; i += 1) {
+          let i = 0;
+          for (const chunk of chunks) {
+            if (i > 0) await delay(this.backfillYieldMs);
             if (!this.isGenerationActive(generation, connection, mux)) {
               return;
             }
-            const chunk = chunks[i];
-            if (chunk === undefined || chunk.events.length === 0) {
-              continue;
-            }
+            i++;
 
             const batchParams: HubMachineSyncBatchParams = {
               machineId: machine.machineId,
@@ -626,12 +659,22 @@ export class MachineHubSyncClient {
             };
 
             const batchBytes = utf8ByteLength(JSON.stringify(batchParams));
+            const sent = performance.now();
             const rawBatchRes = await this.pushBatch(mux, batchParams, batchBytes);
+            const elapsed = performance.now() - sent;
+            // One batch in flight. Back off when its RTT consumes most of the
+            // interactive deadline; recover gradually on a healthy connection.
+            if (elapsed >= 150)
+              budget = Math.min(ceiling, Math.max(64 * 1024, Math.floor(budget / 2)));
+            else if (elapsed < 75) budget = Math.min(ceiling, budget + 64 * 1024);
             if (!this.isGenerationActive(generation, connection, mux)) {
               return;
             }
 
             const batchRes = hubMachineSyncBatchResultSchema.parse(rawBatchRes);
+            if (chunk.events[0]?.channel.startsWith("session:")) {
+              await this.serviceDirectory(mux, batchParams);
+            }
             this.backfillBatchesSent += 1;
             this.backfillEventsSent += chunk.events.length;
             this.maxBatchEvents = Math.max(this.maxBatchEvents, chunk.events.length);
@@ -640,11 +683,6 @@ export class MachineHubSyncClient {
             cursorMachineSeq = Math.max(cursorMachineSeq, batchRes.ackedMachineSeq);
             for (const [sid, sseq] of Object.entries(batchRes.ackedSessionSeqs)) {
               cursorSessionSeqs[sid] = Math.max(cursorSessionSeqs[sid] ?? 0, sseq);
-            }
-
-            // Low-priority yield between batches so control-plane RPCs & live traffic are never starved
-            if (i + 1 < chunks.length) {
-              await delay(this.backfillYieldMs);
             }
           }
         }
@@ -684,13 +722,22 @@ export class MachineHubSyncClient {
   private readyEvents(events: EventFrame[]) {
     const directory: EventFrame[] = [];
     const sessions: EventFrame[] = [];
+    const legacyBudget = this.supportsParts
+      ? 16 * MACHINE_BACKFILL_MAX_BATCH_BYTES
+      : MAX_TEXT_FRAME_BYTES;
     for (const frame of events) {
       if (frame.channel === "events") {
         directory.push(frame);
         continue;
       }
       if (this.deferredChannels.has(frame.channel)) continue;
-      if (utf8ByteLength(JSON.stringify(frame)) > 16 * MACHINE_BACKFILL_MAX_BATCH_BYTES - 4096) {
+      const legacyLimit =
+        !this.supportsParts &&
+        frame.event !== "session.tool_call" &&
+        frame.event !== "session.tool_call.updated"
+          ? MACHINE_BACKFILL_MAX_BATCH_BYTES
+          : legacyBudget;
+      if (!this.supportsContent && utf8ByteLength(JSON.stringify(frame)) > legacyLimit - 4096) {
         this.deferredChannels.add(frame.channel);
         const error = new Error(`Deferred oversized sync event ${frame.channel} at ${frame.seq}`);
         if (this.onSyncError) this.onSyncError(error);
@@ -704,7 +751,7 @@ export class MachineHubSyncClient {
 
   private async pushBatch(mux: StreamMux, batch: HubMachineSyncBatchParams, bytes: number) {
     if (
-      !this.supportsParts ||
+      (!this.supportsParts && !this.supportsContent) ||
       bytes <= MACHINE_BACKFILL_MAX_BATCH_BYTES ||
       batch.events.length !== 1 ||
       !batch.events[0]?.channel.startsWith("session:")
@@ -712,41 +759,65 @@ export class MachineHubSyncClient {
       this.maxBatchBytes = Math.max(this.maxBatchBytes, bytes);
       return mux.request("hub.machine.sync.push", batch as unknown as JsonObject);
     }
-    const encoded = Buffer.from(JSON.stringify(batch));
+    const [frame] = batch.events;
+    if (!frame) throw new Error("Empty sync batch");
+    const content =
+      this.supportsContent &&
+      (!this.supportsParts ||
+        bytes > 16 * MACHINE_BACKFILL_MAX_BATCH_BYTES ||
+        frame.event === "session.assistant_message" ||
+        frame.event === "session.user_message");
+    const encoded = Buffer.from(JSON.stringify(content ? frame.payload : batch));
+    const digest = content ? createHash("sha256") : undefined;
     // 512 KiB raw stays below the batch budget after base64 and RPC framing.
     const size = MACHINE_BACKFILL_MAX_BATCH_BYTES / 2;
     for (let offset = 0; offset < encoded.length; offset += size) {
       const last = offset + size >= encoded.length;
+      const slice = encoded.subarray(offset, offset + size);
+      digest?.update(slice);
       const part = {
         id: batch.batchId,
         index: offset / size,
         last,
-        data: encoded.subarray(offset, offset + size).toString("base64"),
+        data: slice.toString("base64"),
+        ...(last && digest
+          ? {
+              sha256: digest.digest("hex"),
+              batch: { ...batch, events: [summarizeForTransfer(frame)] },
+            }
+          : {}),
       };
       this.maxBatchBytes = Math.max(this.maxBatchBytes, utf8ByteLength(JSON.stringify(part)));
-      const result = await mux.request("hub.machine.sync.part", part);
+      const result = await mux.request(
+        content ? "hub.machine.sync.content" : "hub.machine.sync.part",
+        part as unknown as JsonObject,
+      );
       if (last) return result;
-      // Service new directory events between parts so a long replay cannot
-      // hold up a newly created conversation. Retain them until acknowledged.
-      const directory = this.pendingLiveEvents.filter((event) => event.channel === "events");
-      if (directory.length && this.activeMux === mux) {
-        const envelope = {
-          machineId: batch.machineId,
-          epochId: batch.epochId,
-          priority: "live" as const,
-          batchId: randomUUID(),
-        };
-        const [next] = chunkEventsForBackfill(directory, { batchEnvelope: envelope });
-        if (next) {
-          await this.sendLiveBatch(mux, { ...envelope, events: [...next.events] });
-          for (const event of next.events) {
-            const index = this.pendingLiveEvents.indexOf(event);
-            if (index >= 0) this.pendingLiveEvents.splice(index, 1);
-          }
+      await this.serviceDirectory(mux, batch);
+    }
+    throw new Error("Empty sync batch");
+  }
+
+  private async serviceDirectory(mux: StreamMux, batch: HubMachineSyncBatchParams) {
+    // Service new directory events between parts so a long replay cannot
+    // hold up a newly created conversation. Retain them until acknowledged.
+    const directory = this.pendingLiveEvents.filter((event) => event.channel === "events");
+    if (directory.length && this.activeMux === mux) {
+      const envelope = {
+        machineId: batch.machineId,
+        epochId: batch.epochId,
+        priority: "live" as const,
+        batchId: randomUUID(),
+      };
+      const [next] = chunkEventsForBackfill(directory, { batchEnvelope: envelope });
+      if (next) {
+        await this.sendLiveBatch(mux, { ...envelope, events: [...next.events] });
+        for (const event of next.events) {
+          const index = this.pendingLiveEvents.indexOf(event);
+          if (index >= 0) this.pendingLiveEvents.splice(index, 1);
         }
       }
     }
-    throw new Error("Empty sync batch");
   }
 
   private async sendLiveBatch(

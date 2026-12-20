@@ -35,9 +35,16 @@ import {
 import {
   jsonObjectSchema,
   projectListResultSchema,
+  type ResFrame,
   sessionCreateResultSchema,
+  sessionSnapshotSchema,
 } from "../packages/protocol/src/index.ts";
-import { StreamMux, WssServerAdapter } from "../packages/transport/src/index.ts";
+import {
+  StreamMux,
+  sessionChannel,
+  WssOutboundAdapter,
+  WssServerAdapter,
+} from "../packages/transport/src/index.ts";
 import { runtimeScenario } from "./fixtures/runtime-ui.ts";
 
 const options = { allowInsecureLoopback: true };
@@ -239,40 +246,7 @@ it.each(["other", "same"])(
   async (source) => {
     const { server, dir, enrollUri } = await setup();
     const auth = await enrollHub(enrollUri, "test", options);
-    const b = await attach(server, dir, "gaps", {
-      harnessId: "codex",
-      getDefaultCapabilities: createDefaultCodexCapabilities,
-      async createSession() {
-        return {
-          harnessId: "codex",
-          harnessSessionId: crypto.randomUUID(),
-          capabilities: createDefaultCodexCapabilities(),
-        };
-      },
-      async resumeSession() {
-        throw Error("unexpected resume");
-      },
-      async prompt() {
-        throw Error("unexpected prompt");
-      },
-      async cancel() {},
-      async unloadSession() {},
-      isSessionLoaded() {
-        return true;
-      },
-      async dispose() {},
-    });
-    const projectId = projectListResultSchema.parse(await b.local.request("project.list", {}))
-      .projects[0]?.projectId;
-    const create = async (title: string) =>
-      sessionCreateResultSchema.parse(
-        await b.local.request(
-          "session.create",
-          { projectId, title, harnessId: "codex" },
-          crypto.randomUUID(),
-        ),
-      ).session.sessionId;
-    const a = await create("A");
+    const { b, create, a } = await sessionFixture(server, dir);
     const other = await create("B");
     const hub = await connectHub(auth, { ...options, refreshMs: 15 });
     cleanup.push(() => hub.close());
@@ -338,6 +312,7 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   const credential = await enrollHub(enrollUri, "test", options);
   const finish = Promise.withResolvers<void>();
   const pasted = "消息".repeat(6000);
+  const push = Promise.withResolvers<(text: string) => void>();
   let cwd = "";
   const commands: string[] = [];
   let attachment: string | undefined;
@@ -362,6 +337,7 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
         attachment = path ? readFileSync(path, "utf8") : undefined;
         writeFileSync(join(cwd, "changed.txt"), input.prompt, { flag: "wx" });
         cb.onTextDelta("working");
+        push.resolve((text) => cb.onTextDelta(text));
         await finish.promise;
       }
       cb.onTextDelta("completed");
@@ -397,8 +373,7 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   await expect.poll(() => first.snapshot().draft?.text).toBe("working");
   expect(attachment).toBe(pasted);
   expect(readFileSync(join(b.project, "changed.txt"), "utf8")).toBe("first");
-  // There is no coding-session channel on Hub. Check that idle draft
-  // sampling backs off, then hold a real proxy response across completion.
+  // A held metadata refresh must not stall the active stream or rewind it after completion.
   const request = StreamMux.prototype.request;
   const held = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -434,7 +409,16 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
     )
     .toBeTruthy();
   hold = true;
+  await b.local.request(
+    "session.rename",
+    { sessionId: session.sessionId, title: "renamed" },
+    crypto.randomUUID(),
+  );
   await held.promise;
+  (await push.promise)(" streaming");
+  await expect
+    .poll(() => first.snapshot().draft?.text, { timeout: 1000 })
+    .toBe("working streaming");
   const before = snapshots;
   finish.resolve();
   await expect
@@ -447,7 +431,8 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   expect(snapshots).toBe(before);
   release.resolve();
   await expect.poll(() => published).toBe(1);
-  expect(snapshots).toBe(before + 1);
+  await expect.poll(() => snapshots).toBe(before + 1);
+  expect(first.snapshot().draft).toBeUndefined();
   wire.mockRestore();
   await first.promptSession({ sessionId: session.sessionId, prompt: "next" });
   await expect.poll(() => published).toBe(2);
@@ -1677,3 +1662,95 @@ it("restores pinned worktree files and review across a desktop restart without k
     }),
   ).toMatchObject({ document: { text: `right${"\n".repeat(926)}` } });
 }, 20000);
+
+async function sessionFixture(server: HubDaemon, dir: string) {
+  const b = await attach(server, dir, "gaps", {
+    harnessId: "codex",
+    getDefaultCapabilities: createDefaultCodexCapabilities,
+    async createSession() {
+      return {
+        harnessId: "codex",
+        harnessSessionId: crypto.randomUUID(),
+        capabilities: createDefaultCodexCapabilities(),
+      };
+    },
+    async resumeSession() {
+      throw Error("unexpected resume");
+    },
+    async prompt() {
+      throw Error("unexpected prompt");
+    },
+    async cancel() {},
+    async unloadSession() {},
+    isSessionLoaded() {
+      return true;
+    },
+    async dispose() {},
+  });
+  const projectId = projectListResultSchema.parse(await b.local.request("project.list", {}))
+    .projects[0]?.projectId;
+  const create = async (title: string) =>
+    sessionCreateResultSchema.parse(
+      await b.local.request(
+        "session.create",
+        { projectId, title, harnessId: "codex" },
+        crypto.randomUUID(),
+      ),
+    ).session.sessionId;
+  const a = await create("A");
+
+  return { b, create, a };
+}
+
+it("relays Machine resync_required instead of acknowledging a stale session cursor", async () => {
+  const { server, dir, enrollUri } = await setup();
+  const auth = await enrollHub(enrollUri, "watcher", options);
+  const { a } = await sessionFixture(server, dir);
+  const directory = await connectHub(auth, options);
+  cleanup.push(() => directory.close());
+  await expect.poll(() => directory.directory().sessions?.length).toBe(1);
+  const viewer = await enrollHub(
+    server.issueLocalEnrollCode({ role: "client" }).enrollUri,
+    "second",
+    options,
+  );
+  const adapter = new WssOutboundAdapter({
+    url: viewer.wsUrl,
+    allowInsecureLoopbackWs: true,
+    deviceId: viewer.deviceId,
+    token: viewer.credential,
+    role: "client",
+    autoReconnect: false,
+    capabilities: ["sessionResumeV2"],
+  });
+  cleanup.push(() => adapter.close());
+  const connection = await adapter.connect();
+  const mux = connection.createStreamMux();
+  const responses: ResFrame[] = [];
+  mux.onControlFrame((frame) => {
+    if (frame.type === "res") responses.push(frame);
+  });
+  await mux.subscribe({ id: "old", channel: sessionChannel(a), afterSeq: 0, epochId: "stale" });
+  await expect.poll(() => responses.length).toBe(1);
+  expect(responses[0]).toMatchObject({
+    id: "old",
+    ok: false,
+    error: { code: "resync_required", details: { sessionId: a } },
+  });
+  const snapshot = sessionSnapshotSchema.parse(responses[0]?.error?.details?.snapshot);
+  const order: string[] = [];
+  mux.onControlFrame((frame) => {
+    if (frame.type === "res" && frame.id === "valid" && frame.ok) order.push("accepted");
+  });
+  mux.onEphemeral((frame) => {
+    if (frame.event === "session.caught_up" && frame.payload.subscriptionId === "valid")
+      order.push("caught_up");
+  });
+  await mux.subscribe({
+    id: "valid",
+    channel: sessionChannel(a),
+    afterSeq: snapshot.sessionSeq,
+    epochId: snapshot.epochId,
+  });
+  await expect.poll(() => order).toEqual(["accepted", "caught_up"]);
+});

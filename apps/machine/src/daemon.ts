@@ -191,6 +191,7 @@ import { MachineStore } from "./store.ts";
 import { WorktreeManager } from "./worktree-manager.ts";
 
 export const MACHINE_DAEMON_CAPABILITIES = [
+  "sessionResumeV2",
   "stream-mux",
   "local-loopback",
   "projects",
@@ -3931,13 +3932,34 @@ export class MachineDaemon {
           payload: draftSnapshot as unknown as JsonObject,
         });
         try {
-          await mux.sendEphemeral(snapshotFrame);
+          await mux.sendReliableEphemeral(snapshotFrame);
         } catch {
           removeIfSame(subscriber);
           return;
         }
       }
 
+      if (
+        connection.handshake?.negotiatedCapabilities.includes("sessionResumeV2") &&
+        this.sessionSubscribers.get(sessionId)?.get(connection) === subscriber
+      ) {
+        try {
+          await mux.sendReliableEphemeral({
+            type: "ephemeral",
+            channel: sessionChannel(sessionId),
+            event: "session.caught_up",
+            payload: {
+              sessionId,
+              subscriptionId: sub.id,
+              epochId: currentEpochId,
+              throughSeq: lastSeq,
+            },
+          });
+        } catch {
+          removeIfSame(subscriber);
+          return;
+        }
+      }
       await this.drainSessionSubscriberQueue(connection, subscriber);
       return;
     }

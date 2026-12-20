@@ -90,6 +90,7 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
         capabilities: [String] = [
             "stream-mux",
             "hub-events",
+            "sessionResumeV2",
             "hub-enroll",
             "exclude-machine-ids",
             "fts5-search",
@@ -149,6 +150,14 @@ public actor HubConnectionRouter {
     private var heartbeatTask: Task<Void, Never>?
     private var nextFrameId: UInt64 = 0
 
+    private struct CodingResume {
+        let sessionId: String
+        let epochId: String
+        let afterSeq: Int
+        var accepted: KotoResFrame?
+        var throughSeq: Int?
+    }
+    private var codingResumes: [String: CodingResume] = [:]
     private var pendingResponses: [String: PendingResponseEntry] = [:]
     private var drainWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var eventSubscribers: [UUID: AsyncStream<HubRouterIncomingEvent>.Continuation] = [:]
@@ -343,16 +352,57 @@ public actor HubConnectionRouter {
         throw KotoCoreError.decodingFailed("Missing error in failed Mind session subscribe response")
     }
 
-    // The snapshot remains usable even with a legacy Hub. Never block opening
-    // the conversation on a subscription acknowledgement.
-    func resumeCodingSession(sessionId: String, afterSeq: Int, epochId: String) async throws {
+    // Old Hubs may never acknowledge a Coding Session subscription. In v2
+    // keep the original timeout active until the ordered replay boundary.
+    func resumeCodingSession(sessionId: String, afterSeq: Int, epochId: String,
+                             subscriptionId: String? = nil) async throws {
         guard let connection = activeConnection else { throw KotoCoreError.readOnlyDisconnected }
-        let frame = KotoSubFrame(id: makeFrameId(prefix: "hsub"), channel: "session:\(sessionId)",
-                                 afterSeq: afterSeq, epochId: epochId)
-        try await sendWireFrame(.sub(frame), over: connection)
+        let id = subscriptionId ?? makeFrameId(prefix: "hsub")
+        let frame = KotoSubFrame(id: id, channel: "session:\(sessionId)", afterSeq: afterSeq, epochId: epochId)
+        guard state.connectedInfo?.negotiatedCapabilities.contains("sessionResumeV2") == true else {
+            try await sendWireFrame(.sub(frame), over: connection)
+            return
+        }
+        cancelCodingResume(channel: frame.channel)
+        codingResumes[id] = CodingResume(sessionId: sessionId, epochId: epochId, afterSeq: afterSeq)
+        defer { codingResumes[id] = nil }
+        let response = try await sendFrameAndAwaitResponse(id: id, wireFrame: .sub(frame),
+                                                           timeout: configuration.defaultRPCTimeout)
+        if let error = response.error { throw KotoCoreError.wire(error) }
+    }
+
+    private func cancelCodingResume(channel: String) {
+        for (id, resume) in codingResumes where channel == "session:\(resume.sessionId)" {
+            cancelPendingResponse(id: id)
+        }
+    }
+
+    private func acceptCodingResume(_ response: KotoResFrame, for resume: CodingResume) {
+        guard let result = response.result,
+              let ack = try? KotoJSONCodec.decode(KotoSessionSubscribeAckResult.self, from: result),
+              ack.status == "subscribed", ack.sessionId == resume.sessionId, ack.epochId == resume.epochId,
+              ack.sessionSeq >= resume.afterSeq else {
+            failPendingResponse(id: response.id, error: KotoCoreError.decodingFailed("会话同步进度不匹配"))
+            return
+        }
+        codingResumes[response.id]?.accepted = response
+        codingResumes[response.id]?.throughSeq = ack.sessionSeq
+    }
+
+    private func finishCodingResume(_ frame: KotoEphemeralFrame) {
+        guard case .string(let id) = frame.payload["subscriptionId"],
+              pendingResponses[id] != nil, let resume = codingResumes[id],
+              let response = resume.accepted, let throughSeq = resume.throughSeq,
+              frame.channel == "session:\(resume.sessionId)",
+              frame.payload["sessionId"] == .string(resume.sessionId),
+              frame.payload["epochId"] == .string(resume.epochId),
+              frame.payload["throughSeq"] == .int(throughSeq) else { return }
+        broadcast(.ephemeral(frame))
+        completePendingResponse(id: id, returning: response)
     }
 
     public func unsubscribe(channel: String) async throws {
+        cancelCodingResume(channel: channel)
         guard let connection = activeConnection else {
             throw KotoCoreError.readOnlyDisconnected
         }
@@ -1236,10 +1286,18 @@ public actor HubConnectionRouter {
     private func handleIncomingWireFrame(_ frame: KotoWireFrame) {
         switch frame {
         case .res(let resFrame):
-            completePendingResponse(id: resFrame.id, returning: resFrame)
+            if resFrame.ok, let resume = codingResumes[resFrame.id] {
+                acceptCodingResume(resFrame, for: resume)
+            } else {
+                completePendingResponse(id: resFrame.id, returning: resFrame)
+            }
         case .event(let eventFrame):
             broadcast(.event(eventFrame))
         case .ephemeral(let ephemeralFrame):
+            if ephemeralFrame.event == "session.caught_up" {
+                finishCodingResume(ephemeralFrame)
+                return
+            }
             ptyStreams.receive(ephemeralFrame)
             broadcast(.ephemeral(ephemeralFrame))
         case .req(let reqFrame):

@@ -516,6 +516,7 @@ public final class KotoStore {
     @ObservationIgnored internal var hubResyncInFlight: Bool = false
     @ObservationIgnored internal var sessionResyncInFlight: Set<String> = []
     @ObservationIgnored internal var remoteSessionRefreshTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored internal var remoteResumeTasks: [String: (id: String, task: Task<Void, Never>)] = [:]
     @ObservationIgnored internal var remoteStreamEpochs: [String: String] = [:]
     @ObservationIgnored internal var remoteDraftChecks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var remoteSessionRefreshInFlight: Set<String> = []

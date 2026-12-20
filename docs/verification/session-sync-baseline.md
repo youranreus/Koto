@@ -8,7 +8,7 @@
 
 ```sh
 KOTO_SYNC_SAMPLES=100 KOTO_SYNC_REPORT=/tmp/koto-sync \
-  pnpm exec vitest run tests/session-sync-baseline.test.ts
+  pnpm exec vitest run tests/session-sync-baseline.test.ts -t "real Machine and Hub"
 ```
 
 报告分别写入 /tmp/koto-sync-idle.json 和 /tmp/koto-sync-loaded.json。未指定报告前缀时跳过测量。每个指标独立统计 3 秒超时及调用错误，按成功样本的最近秩计算分位数。出现失败或超时仍写出该场景报告，并使测试失败。报告只包含计数和耗时。

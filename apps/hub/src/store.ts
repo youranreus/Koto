@@ -88,7 +88,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 10;
+export const HUB_DB_SCHEMA_VERSION = 11;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -577,6 +577,8 @@ export class HubStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
 
     this.migrateIfNeeded(options.appVersion ?? "0.1.0");
+    // Incomplete uploads have no cursor. A reconnect replays them from Machine SQLite.
+    this.db.exec("DELETE FROM transcript_parts WHERE transcript_id IS NULL");
     this.hubId = this.loadOrInitMeta("hub_id", () => randomUUID());
     this.epochId = this.loadOrInitMeta("epoch_id", () => randomUUID());
     this.latestSeq = this.loadOrInitLatestSeq();
@@ -1067,6 +1069,16 @@ export class HubStore {
           `);
         }
 
+        if (currentVersion < 11) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS transcript_parts (
+              upload_id TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL,
+              transcript_id INTEGER REFERENCES session_transcript_events(id) ON DELETE CASCADE,
+              PRIMARY KEY (upload_id, part)
+            );
+            CREATE INDEX IF NOT EXISTS transcript_parts_entry ON transcript_parts(transcript_id, part);
+          `);
+        }
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -2006,9 +2018,43 @@ export class HubStore {
     return outcome;
   }
 
+  stageContentPart(uploadId: string, index: number, bytes: Buffer) {
+    this.assertOpen();
+    this.db
+      .prepare("INSERT INTO transcript_parts (upload_id, part, data) VALUES (?, ?, ?)")
+      .run(uploadId, index, bytes);
+  }
+
+  discardContentParts(uploadId: string) {
+    if (!this.closed)
+      this.db
+        .prepare("DELETE FROM transcript_parts WHERE upload_id = ? AND transcript_id IS NULL")
+        .run(uploadId);
+  }
+
+  readContentPart(
+    machineId: string,
+    sessionId: string,
+    epochId: string,
+    seq: number,
+    index: number,
+  ) {
+    this.assertOpen();
+    const row = this.db
+      .prepare(`
+      SELECT p.data FROM session_transcript_events e JOIN transcript_parts p ON p.transcript_id = e.id
+      WHERE e.machine_id = ? AND e.session_id = ? AND e.epoch_id = ? AND e.session_seq = ? AND p.part = ?
+    `)
+      .get(machineId, sessionId, epochId, seq, index) as { data: Uint8Array } | undefined;
+    if (!row)
+      throw new KotoTransportError(createKotoError("not_found", "找不到这段会话内容", false));
+    return { data: Buffer.from(row.data).toString("base64") };
+  }
+
   applyMachineSyncBatch(
     input: HubMachineSyncBatchParams,
     nowMs: number = Date.now(),
+    contentUploadId?: string,
   ): MachineSyncBatchOutcome {
     this.assertOpen();
     const nowIso = new Date(nowMs).toISOString();
@@ -2125,6 +2171,16 @@ export class HubStore {
             continue;
           }
 
+          if (contentUploadId && applyOutcome.status === "inserted") {
+            this.db
+              .prepare(`
+              UPDATE transcript_parts SET transcript_id = (
+                SELECT id FROM session_transcript_events
+                WHERE machine_id = ? AND session_id = ? AND epoch_id = ? AND session_seq = ?
+              ) WHERE upload_id = ? AND transcript_id IS NULL
+            `)
+              .run(machineId, sessionId, frame.epochId, frame.seq, contentUploadId);
+          }
           const currentSessionAck = ackedSessionSeqs[sessionId] ?? 0;
           if (frame.epochId === input.epochId) {
             const nextSessionAck = Math.max(currentSessionAck, frame.seq);

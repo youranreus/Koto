@@ -44,7 +44,11 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
   ) {
     throw invalidTarget();
   }
-  const connection = await new LocalLoopbackAdapter({ url: wsUrl, token: loopbackToken }).connect();
+  const connection = await new LocalLoopbackAdapter({
+    url: wsUrl,
+    token: loopbackToken,
+    handshake: { role: "client", capabilities: ["sessionResumeV2"] },
+  }).connect();
   try {
     if (connection.handshake?.peerRole !== "machine" || connection.handshake.epochId !== epochId) {
       throw invalidTarget();
@@ -87,7 +91,12 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
               : {}),
         });
       },
-      subscribe: subscriptions(mux, machineId, epochId),
+      subscribe: subscriptions(
+        mux,
+        machineId,
+        epochId,
+        connection.handshake.negotiatedCapabilities.includes("sessionResumeV2"),
+      ),
       onClose: (listener) => connection.onClose(listener),
       close: () => connection.close(),
     };
@@ -99,13 +108,16 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
 
 // A cursorless subscription establishes the baseline on the same stream as subsequent events.
 // Install listeners synchronously in the acknowledgement handler before the next frame can arrive.
-function subscriptions(
+export function subscriptions(
   mux: StreamMux,
   machineId: string,
   epochId: string,
+  marker: boolean,
+  remoteSignal?: AbortSignal,
 ): LocalConnection["subscribe"] {
   const active = new Map<string, () => void>();
   return async (sessionId, onFrame, onSnapshot, afterSeq) => {
+    remoteSignal?.throwIfAborted();
     const channel = sessionChannel(sessionId);
     active.get(channel)?.();
     const id = crypto.randomUUID();
@@ -129,6 +141,7 @@ function subscriptions(
           let replayThrough: number | undefined;
           let expected = afterSeq;
           let waitingDraft = false;
+          let pendingMarker: number | undefined;
           if (frame.ok && afterSeq !== undefined) {
             const ack = sessionSubscribeAckResultSchema.parse(frame.result);
             const count = ack.sessionSeq - afterSeq;
@@ -143,7 +156,8 @@ function subscriptions(
               throw invalidTarget();
             if (count > 0) replayThrough = ack.sessionSeq;
             waitingDraft = ack.hasActiveTurn;
-          } else if (frame.error?.code === "resync_required") {
+            if (marker) pendingMarker = ack.sessionSeq;
+          } else if (!remoteSignal && frame.error?.code === "resync_required") {
             const payload = sessionResyncRequiredPayloadSchema.parse(frame.error.details);
             const { snapshot } = payload;
             if (
@@ -160,7 +174,13 @@ function subscriptions(
           } else throw frame.error ? new KotoTransportError(frame.error) : invalidTarget();
           offAck();
           const complete = () => {
-            if (replayThrough !== undefined || waitingDraft) return;
+            if (
+              stopped ||
+              replayThrough !== undefined ||
+              waitingDraft ||
+              pendingMarker !== undefined
+            )
+              return;
             clearTimeout(timer);
             active.set(channel, stop);
             resolve(stop);
@@ -178,6 +198,21 @@ function subscriptions(
           });
           offChunks = mux.onEphemeral((chunk) => {
             if (chunk.channel !== channel) return;
+            if (chunk.event === "session.caught_up") {
+              const p = chunk.payload;
+              if (p.subscriptionId !== id || pendingMarker === undefined) return;
+              if (
+                p.sessionId !== sessionId ||
+                p.epochId !== epochId ||
+                p.throughSeq !== pendingMarker ||
+                waitingDraft ||
+                replayThrough !== undefined
+              )
+                return fail(invalidTarget());
+              pendingMarker = undefined;
+              complete();
+              return;
+            }
             if (waitingDraft) {
               if (
                 replayThrough !== undefined ||
@@ -203,6 +238,7 @@ function subscriptions(
         offClose();
         offEvents?.();
         offChunks?.();
+        remoteSignal?.removeEventListener("abort", cancel);
         active.delete(channel);
         if (mux.state === "open") void mux.unsubscribe({ id, channel }).catch(() => {});
       }
@@ -210,7 +246,9 @@ function subscriptions(
         stop();
         reject(error);
       }
-      active.set(channel, () => fail(new Error("Session subscription superseded")));
+      const cancel = () => fail(new Error("Session subscription superseded"));
+      remoteSignal?.addEventListener("abort", cancel, { once: true });
+      active.set(channel, cancel);
       void mux
         .subscribe({ id, channel, ...(afterSeq === undefined ? {} : { epochId, afterSeq }) })
         .catch(fail);

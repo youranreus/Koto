@@ -137,10 +137,11 @@ import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
-import { acceptSyncPart, clearSyncParts } from "./sync-parts.ts";
+import { acceptSyncPart, clearSyncParts, stageSyncContent } from "./sync-parts.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
 export const HUB_DAEMON_CAPABILITIES = [
+  "sessionResumeV2",
   "stream-mux",
   "hub-events",
   "hub-enroll",
@@ -2678,14 +2679,26 @@ export class HubDaemon {
             });
           }
         }
-        return { ...outcome.result, syncPartVersion: 1 } as unknown as JsonObject;
+        return {
+          ...outcome.result,
+          syncPartVersion: 1,
+          syncContentVersion: 1,
+        } as unknown as JsonObject;
       }
 
+      case "hub.machine.sync.content":
       case "hub.machine.sync.part":
       case "hub.machine.sync.push": {
         assertDeviceRole(device, "machine", req.method);
         const fragmented = req.method === "hub.machine.sync.part";
-        const raw = fragmented ? acceptSyncPart(connection, req.params) : req.params;
+        const content =
+          req.method === "hub.machine.sync.content"
+            ? stageSyncContent(connection, this.store, req.params)
+            : undefined;
+        if (req.method === "hub.machine.sync.content" && !content) return { pending: true };
+        const raw = fragmented
+          ? acceptSyncPart(connection, req.params)
+          : (content?.batch ?? req.params);
         if (fragmented && !raw) return { pending: true };
         const params = parseRpcParams(hubMachineSyncBatchParamsSchema, raw, req.method);
         const byteLen = utf8ByteLength(JSON.stringify(raw));
@@ -2723,7 +2736,26 @@ export class HubDaemon {
           );
         }
 
-        const outcome = this.store.applyMachineSyncBatch(params, this.now());
+        if (content) {
+          const [frame] = params.events;
+          if (
+            params.events.length !== 1 ||
+            !frame?.channel.startsWith("session:") ||
+            frame.epochId !== params.epochId ||
+            params.batchId !== req.params?.id ||
+            params.machine ||
+            params.projects ||
+            params.sessions
+          ) {
+            clearSyncParts(connection);
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "会话内容摘要无效", false),
+            );
+          }
+          frame.payload.contentRef = content.ref;
+        }
+        const outcome = this.store.applyMachineSyncBatch(params, this.now(), content?.key);
+        if (content) clearSyncParts(connection);
         const latestMachine = this.store.getMachine(device.deviceId);
         if (latestMachine !== undefined) {
           this.proxyRouter.updateMachineRuntimeFlags(device.deviceId, {
@@ -2797,6 +2829,26 @@ export class HubDaemon {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(hubSearchParamsSchema, req.params, req.method);
         return this.store.searchContext(params) as unknown as JsonObject;
+      }
+
+      case "hub.session.content": {
+        assertDeviceRole(device, "client", req.method);
+        const { machineId, sessionId, epochId, sessionSeq, index } = req.params ?? {};
+        if (
+          typeof machineId !== "string" ||
+          typeof sessionId !== "string" ||
+          typeof epochId !== "string" ||
+          typeof sessionSeq !== "number" ||
+          !Number.isSafeInteger(sessionSeq) ||
+          typeof index !== "number" ||
+          !Number.isSafeInteger(index) ||
+          index < 0
+        ) {
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "会话内容范围无效", false),
+          );
+        }
+        return this.store.readContentPart(machineId, sessionId, epochId, sessionSeq, index);
       }
 
       case "hub.session.transcript": {
@@ -3572,15 +3624,9 @@ export class HubDaemon {
           this.proxyRouter.getConnectedMachine(session.machineId)?.mux,
           sub.afterSeq,
           sub.epochId,
+          sub.id,
+          connection.handshake?.negotiatedCapabilities.includes("sessionResumeV2") === true,
         );
-        await mux
-          .sendControlFrame({
-            type: "res",
-            id: sub.id,
-            ok: true,
-            result: { status: "subscribed", channel: sub.channel, sessionId: session.sessionId },
-          })
-          .catch(() => this.sessionRelay.unsubscribe(mux, session.sessionId));
         return;
       }
 

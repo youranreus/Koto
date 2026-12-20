@@ -25,6 +25,7 @@ import {
 import type { AttachmentInput } from "./attachments.ts";
 import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
 import { type HubServices, hubServices } from "./hub-services.ts";
+import { subscriptions } from "./loopback.ts";
 import { postAttachment, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
@@ -123,12 +124,16 @@ export async function connectHub(
     deviceId: auth.deviceId,
     token: auth.credential,
     role: "client",
+    capabilities: ["sessionResumeV2"],
     autoReconnect: false,
   });
   try {
     const connection = await adapter.connect();
     if (connection.handshake?.peerRole !== "hub") throw invalid();
     const mux = connection.createStreamMux();
+    const streams = connection.handshake.negotiatedCapabilities.includes("sessionResumeV2")
+      ? new Map<string, () => void>()
+      : undefined;
     const excluded = new Set(options.excludeMachineIds);
     let latest = 0;
     let committed = 0;
@@ -316,6 +321,7 @@ export async function connectHub(
           options.refreshMs ?? 80,
           snapshot.epochId,
           () => !loading,
+          streams,
         );
         if (!current()) {
           member.close();
@@ -349,6 +355,7 @@ async function remoteMachine(
   refreshMs: number,
   hubEpoch: string,
   synchronized: () => boolean,
+  streams: Map<string, () => void> | undefined,
 ): Promise<LocalConnection> {
   const { machineId, epochId } = target;
   let closed = false;
@@ -389,16 +396,21 @@ async function remoteMachine(
   }
   const subscribe: LocalConnection["subscribe"] = async (
     sessionId,
-    _onFrame,
+    onFrame,
     onSnapshot,
     afterSeq,
   ) => {
+    const controller = new AbortController();
+    streams?.get(sessionId)?.();
+    streams?.set(sessionId, stop);
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let running = false;
     let dirty = false;
     let seq = afterSeq ?? 0;
     let previous: string | undefined;
+    let draftIndex = 0;
+    let draftTurn: string | undefined;
     let lastEvent = -1;
     let delay = refreshMs;
     let sampling = false;
@@ -431,7 +443,10 @@ async function remoteMachine(
       schedule(false);
     });
     function stop() {
+      if (stopped) return;
       stopped = true;
+      if (streams?.get(sessionId) === stop) streams.delete(sessionId);
+      controller.abort();
       off();
       clearTimeout(timer);
       listeners.delete(stop);
@@ -464,11 +479,27 @@ async function remoteMachine(
       if (
         snapshot.epochId !== epochId ||
         snapshot.session.machineId !== machineId ||
-        snapshot.session.sessionId !== sessionId ||
-        snapshot.sessionSeq < seq
+        snapshot.session.sessionId !== sessionId
       )
         throw invalid();
+      // A delta can overtake the snapshot RPC. Never replace newer state with an older response.
+      if (
+        snapshot.sessionSeq < seq ||
+        (streams &&
+          snapshot.sessionSeq === seq &&
+          draftTurn !== undefined &&
+          draftTurn === snapshot.session.activeTurnId &&
+          (snapshot.draftSnapshot?.chunkIndex ?? 0) < draftIndex)
+      ) {
+        if (!streams || !previous) throw invalid();
+        running = false;
+        dirty = false;
+        schedule(false);
+        return;
+      }
       seq = snapshot.sessionSeq;
+      draftTurn = snapshot.session.activeTurnId;
+      draftIndex = snapshot.draftSnapshot?.chunkIndex ?? 0;
       // Renames update session metadata without appending a session event.
       const revision = JSON.stringify([
         seq,
@@ -480,15 +511,43 @@ async function remoteMachine(
       delay = previous === revision ? Math.min(2000, delay * 2) : refreshMs;
       previous = revision;
       running = false;
-      // The Hub only broadcasts durable directory events. Sample during an active
-      // turn with backoff for unchanged drafts. Durable events preempt sampling.
+      // Older Hubs only broadcast directory changes and require draft sampling.
       if (dirty) {
         dirty = false;
         schedule(false);
-      } else if (snapshot.session.activeTurnId) schedule(true);
+      } else if (!streams && snapshot.session.activeTurnId) schedule(true);
     }
     try {
       await refresh();
+      if (streams) {
+        const resume = subscriptions(mux, machineId, epochId, true, controller.signal);
+        const receive: Parameters<typeof resume>[1] = (frame) => {
+          if (stopped || !connected()) return;
+          if (frame.type === "event") {
+            seq = Math.max(seq, frame.seq);
+          } else if (
+            typeof frame.payload.turnId === "string" &&
+            typeof frame.payload.chunkIndex === "number"
+          ) {
+            if (draftTurn !== frame.payload.turnId) {
+              draftTurn = frame.payload.turnId;
+              draftIndex = 0;
+            }
+            if (frame.event !== "turn_draft_snapshot" && frame.payload.chunkIndex > draftIndex + 1)
+              schedule(false);
+            draftIndex = Math.max(draftIndex, frame.payload.chunkIndex);
+          }
+          onFrame(frame);
+        };
+        try {
+          await resume(sessionId, receive, onSnapshot, seq);
+        } catch (error) {
+          if (stopped || !(error instanceof KotoTransportError) || error.code !== "resync_required")
+            throw error;
+          await refresh();
+          await resume(sessionId, receive, onSnapshot, seq);
+        }
+      }
       return stop;
     } catch (error) {
       stop();

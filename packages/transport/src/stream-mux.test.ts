@@ -720,3 +720,151 @@ describe("StreamMux integration", () => {
     hub.close();
   });
 });
+
+it("waits for the matching subscription response and preserves a rejected cursor", async () => {
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left, { heartbeat: { enabled: false } });
+  const hub = new StreamMux(right, { heartbeat: { enabled: false } });
+  const received: string[] = [];
+  hub.onSubscribe(({ id }) => received.push(id));
+  const first = client.subscribeConfirmed({ id: "a", channel: "events" });
+  const second = client.subscribeConfirmed({ id: "b", channel: "session:s" });
+  await vi.waitFor(() => expect(received).toEqual(["a", "b"]));
+  await hub.sendControlFrame({ type: "res", id: "b", ok: true, result: { throughSeq: 8 } });
+  await expect(second).resolves.toEqual({ throughSeq: 8 });
+  const rejected = expect(first).rejects.toMatchObject({
+    kotoError: { code: "resync_required", details: { expectedEpochId: "next" } },
+  });
+  await hub.sendControlFrame({
+    type: "res",
+    id: "a",
+    ok: false,
+    error: {
+      code: "resync_required",
+      message: "stale",
+      retryable: true,
+      details: { expectedEpochId: "next" },
+    },
+  });
+  await rejected;
+  client.close();
+});
+
+it("releases pending subscriptions on abort, timeout and disconnect", async () => {
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left, { heartbeat: { enabled: false } });
+  const hub = new StreamMux(right, { heartbeat: { enabled: false } });
+  const seen: string[] = [];
+  hub.onSubscribe(({ id }) => seen.push(id));
+  const controller = new AbortController();
+  await expect(
+    client.subscribeConfirmed({ id: "before", channel: "events" }, { signal: AbortSignal.abort() }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  const pending = client.subscribeConfirmed(
+    { id: "cancel", channel: "events" },
+    { signal: controller.signal, timeoutMs: 100 },
+  );
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  await expect(
+    client.subscribeConfirmed({ id: "late", channel: "events" }, { timeoutMs: 10 }),
+  ).rejects.toMatchObject({ kotoError: { code: "timeout" } });
+  expect(seen).toEqual(["cancel", "late"]);
+  const disconnected = client.subscribeConfirmed({ id: "closed", channel: "events" });
+  const failure = expect(disconnected).rejects.toMatchObject({
+    kotoError: { code: "machine_disconnected" },
+  });
+  hub.close();
+  await failure;
+});
+
+it("preserves draft, reliable catch-up and live order despite ephemeral byte pressure", async () => {
+  const { left, right } = createInMemoryDuplexPair();
+  const hub = new StreamMux(left, {
+    heartbeat: { enabled: false },
+    ephemeral: { maxQueuedBytes: 512 },
+  });
+  const client = new StreamMux(right, { heartbeat: { enabled: false } });
+  const order: string[] = [];
+  client.onEvent(({ seq }) => order.push(String(seq)));
+  client.onEphemeral(({ event }) => order.push(event));
+  const channel = sessionChannel("s");
+  const replay = hub.sendEvent(makeEvent(channel, 1));
+  hub.sendEphemeral(makeEphemeral(channel, 1, "a"));
+  const snapshot = hub.sendReliableEphemeral({
+    ...makeEphemeral(channel, 2, "b".repeat(1024)),
+    event: "turn_draft_snapshot",
+  });
+  const marker = hub.sendReliableEphemeral({
+    type: "ephemeral",
+    channel,
+    event: "session.caught_up",
+    payload: {},
+  });
+  const live = hub.sendEvent(makeEvent(channel, 2));
+  await Promise.all([replay, snapshot, marker, live]);
+  await vi.waitFor(() =>
+    expect(order).toEqual(["1", "turn.delta", "turn_draft_snapshot", "session.caught_up", "2"]),
+  );
+  client.close();
+});
+
+it("prioritizes stop and live output over file reads, history and backup without starving backfill", async () => {
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left, { heartbeat: { enabled: false } });
+  const hub = new StreamMux(right, { heartbeat: { enabled: false } });
+  const received: string[] = [];
+  hub.onRequest(({ method }) => {
+    received.push(method);
+    return null;
+  });
+  hub.onEphemeral(() => received.push("delta"));
+  const queued = [
+    client.request("first"),
+    client.request("hub.machine.sync.part"),
+    client.request("hub.session.transcript"),
+    client.request("project.file.read"),
+  ];
+  client.sendEphemeral(makeEphemeral(sessionChannel("s"), 1, "a"));
+  queued.push(client.request("session.stop"));
+  await Promise.all(queued);
+  expect(received).toEqual([
+    "first",
+    "session.stop",
+    "delta",
+    "project.file.read",
+    "hub.session.transcript",
+    "hub.machine.sync.part",
+  ]);
+  const busy = client.request("session.stop");
+  const backup = client.request("hub.machine.sync.part");
+  await Promise.all([
+    busy,
+    backup,
+    ...Array.from({ length: 200 }, () => client.request("session.stop")),
+  ]);
+  expect(received.lastIndexOf("hub.machine.sync.part")).toBeLessThan(received.length - 1);
+  client.close();
+});
+
+it("never coalesces text from a previous turn into the next turn", async () => {
+  const { left, right } = createInMemoryDuplexPair();
+  const sender = new StreamMux(left, {
+    heartbeat: { enabled: false },
+    ephemeral: { maxQueuedFrames: 1 },
+  });
+  const receiver = new StreamMux(right, { heartbeat: { enabled: false } });
+  const seen: EphemeralFrame[] = [];
+  receiver.onEphemeral((frame) => seen.push(frame));
+  const busy = sender.sendEvent(makeEvent("events", 1));
+  for (const turnId of ["old", "new"]) {
+    sender.sendEphemeral({
+      ...makeEphemeral(sessionChannel("s"), 1, turnId),
+      payload: { turnId, delta: turnId },
+    });
+  }
+  await busy;
+  await vi.waitFor(() => expect(seen).toHaveLength(1));
+  expect(seen[0]?.payload).toEqual({ turnId: "new", delta: "new" });
+  sender.close();
+});

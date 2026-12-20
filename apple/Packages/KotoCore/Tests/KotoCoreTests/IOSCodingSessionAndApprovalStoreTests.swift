@@ -733,6 +733,10 @@ struct IOSCodingSessionAndApprovalStoreTests {
                         if let obj = try? KotoJSONCodec.encodeToObject(res) {
                             conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(obj))))
                         }
+                    case "hub.session.content":
+                        let first = req.params?["index"] == .int(0)
+                        let data = first ? "eyJ0ZXh0IjoiQ29tcGw=" : "ZXRlIGhpc3RvcnkiLCJzZXNzaW9uSWQiOiJzZXNzLWFjdGl2ZS1vZmZsaW5lIiwidHVybklkIjoidHVybi1vZmYtMSJ9"
+                        conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object(["data": .string(data)]))))
                     case "hub.session.transcript":
                         let sessionId: String
                         if case .string(let sid) = req.params?["sessionId"] {
@@ -756,6 +760,8 @@ struct IOSCodingSessionAndApprovalStoreTests {
                                 "sessionId": .string(sessionId),
                                 "turnId": .string("turn-off-1"),
                                 "text": .string("Cached offline summary from Hub SQLite index"),
+                                "contentRef": .object(["partCount": .int(2), "bytes": .int(83),
+                                    "sha256": .string("7117e870b2cb1d6a8634973c2b0d9ac2420761e280323485458bf5f5118efc86")]),
                             ],
                             timestamp: "2026-12-12T06:04:00.000Z"
                         )
@@ -847,6 +853,7 @@ struct IOSCodingSessionAndApprovalStoreTests {
 
         // Opening the session follows the sequence cursor across non-contiguous pages.
         try await store.openSession("sess-active-offline")
+        #expect(store.sessionDetailsById["sess-active-offline"]?.events.first?.payload["text"] == .string("Complete history"))
         #expect(store.sessionDetailsById["sess-active-offline"]?.events.map(\.seq) == [4, 9])
         #expect(hubCounter.transcriptCalls.count == 3)
         #expect(recorder.proxiedMethods.allSatisfy { $0.machineId != "mac-offline" })

@@ -1,5 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
 import { HUB_MACHINE_BACKFILL_MAX_BYTES, type JsonObject } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
+import type { HubStore } from "./store.ts";
 
 // At most one partial upload per authenticated Machine connection. Never move
 // durable cursors until the reassembled request passes normal batch validation.
@@ -11,7 +13,26 @@ function invalid(): never {
   throw new KotoTransportError(createKotoError("invalid_request", "Invalid sync fragment", false));
 }
 
+const staged = new WeakMap<
+  object,
+  {
+    id: string;
+    key: string;
+    next: number;
+    length: number;
+    digest: ReturnType<typeof createHash>;
+    expire: NodeJS.Timeout;
+    store: HubStore;
+  }
+>();
+
 export function clearSyncParts(connection: object) {
+  const partial = staged.get(connection);
+  if (partial) {
+    clearTimeout(partial.expire);
+    partial.store.discardContentParts(partial.key);
+    staged.delete(connection);
+  }
   const upload = uploads.get(connection);
   if (upload) clearTimeout(upload.expires);
   uploads.delete(connection);
@@ -71,4 +92,47 @@ export function acceptSyncPart(
   } catch {
     invalid();
   }
+}
+
+// A short-lived, server-owned key isolates concurrent uploads even when two
+// Machines pick the same batch id. Only the final request carries the summary.
+export function stageSyncContent(connection: object, store: HubStore, params?: JsonObject) {
+  const { id, index, data, batch } = params ?? {};
+  if (
+    typeof id !== "string" ||
+    !id ||
+    id.length > 128 ||
+    typeof data !== "string" ||
+    !data ||
+    Buffer.byteLength(JSON.stringify(params)) > HUB_MACHINE_BACKFILL_MAX_BYTES
+  )
+    invalid();
+  if (index === 0) {
+    clearSyncParts(connection);
+    staged.set(connection, {
+      id,
+      key: randomUUID(),
+      next: 0,
+      length: 0,
+      digest: createHash("sha256"),
+      store,
+      expire: setTimeout(() => clearSyncParts(connection), 60_000).unref(),
+    });
+  }
+  const item = staged.get(connection);
+  if (!item || item.id !== id || index !== item.next) invalid();
+  const bytes = Buffer.from(data, "base64");
+  if (!bytes.length || bytes.toString("base64") !== data) invalid();
+  store.stageContentPart(item.key, index, bytes);
+  item.next++;
+  item.expire.refresh();
+  item.digest.update(bytes);
+  item.length += bytes.length;
+  if (batch === undefined) return;
+  const sha256 = item.digest.digest("hex");
+  if (params?.sha256 !== sha256) {
+    clearSyncParts(connection);
+    invalid();
+  }
+  return { key: item.key, batch, ref: { partCount: item.next, bytes: item.length, sha256 } };
 }
