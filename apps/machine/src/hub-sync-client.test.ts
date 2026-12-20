@@ -262,6 +262,8 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
       attachRemoteConnection: (conn) => conn.createStreamMux(),
       backoff: { initialDelayMs: 20, maxDelayMs: 50, jitterRatio: 0 },
       syncRetryDelayMs: 30,
+      maxSyncRetriesBeforeReconnect: 2,
+      maxSyncRetryDelayMs: 70,
       maxPendingLiveEvents: 4,
       backfillYieldMs: 0,
       onSyncError: (err) => syncErrors.push(err),

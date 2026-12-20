@@ -1132,7 +1132,7 @@ describe("HubDaemon integration", () => {
   });
 });
 
-it("relays an open Coding session once to multiple viewers and detaches the last viewer", async () => {
+async function setupSessionPeers() {
   const { daemon, wsUrl } = await startHub();
   const store = daemon.getStore();
   async function peer(role: "client" | "machine") {
@@ -1149,6 +1149,32 @@ it("relays an open Coding session once to multiple viewers and detaches the last
     });
     return { mux, id: device.deviceId };
   }
+  return { store, peer };
+}
+
+it("accepts an isolated oversized tool event without lifting the multi-event limit", async () => {
+  const { peer } = await setupSessionPeers();
+  const { mux, id: machineId } = await peer("machine");
+  const frame = {
+    type: "event",
+    channel: "session:large",
+    event: "session.tool_call.updated",
+    seq: 1,
+    epochId: "ep",
+    timestamp: new Date().toISOString(),
+    payload: { sessionId: "large", output: "x".repeat(1100000) },
+  };
+  const params = { machineId, epochId: "ep", priority: "backfill", batchId: "large" };
+  await expect(
+    mux.request("hub.machine.sync.push", { ...params, events: [frame, frame] }),
+  ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
+  await expect(
+    mux.request("hub.machine.sync.push", { ...params, events: [frame] }),
+  ).resolves.toMatchObject({ acceptedCount: 1, ackedSessionSeqs: { large: 1 } });
+});
+
+it("relays an open Coding session once to multiple viewers and detaches the last viewer", async () => {
+  const { store, peer } = await setupSessionPeers();
   const { mux: source, id: machineId } = await peer("machine");
   const { mux: a } = await peer("client");
   const { mux: b } = await peer("client");

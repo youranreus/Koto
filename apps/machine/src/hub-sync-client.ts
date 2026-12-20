@@ -491,17 +491,18 @@ export class MachineHubSyncClient {
     if (!this.isGenerationActive(generation, connection, mux)) {
       return;
     }
-    if (nextAttempt >= this.maxSyncRetriesBeforeReconnect) {
-      this.adapter.reconnectNow();
-      return;
-    }
     if (this.handshakeRetryTimer !== null) {
       clearTimeout(this.handshakeRetryTimer);
     }
-    const retryDelay = Math.min(
-      this.syncRetryDelayMs * 2 ** Math.max(0, nextAttempt - 1),
-      this.maxSyncRetryDelayMs,
-    );
+    // reconnectNow() only acts on a disconnected adapter. A rejected RPC
+    // leaves the socket open, so keep retrying the durable cursor at a bounded rate.
+    const retryDelay =
+      nextAttempt >= this.maxSyncRetriesBeforeReconnect
+        ? this.maxSyncRetryDelayMs
+        : Math.min(
+            this.syncRetryDelayMs * 2 ** Math.max(0, nextAttempt - 1),
+            this.maxSyncRetryDelayMs,
+          );
     this.handshakeRetryTimer = setTimeout(() => {
       this.handshakeRetryTimer = null;
       if (this.isGenerationActive(generation, connection, mux)) {

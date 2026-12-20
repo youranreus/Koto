@@ -2681,20 +2681,32 @@ export class HubDaemon {
 
       case "hub.machine.sync.push": {
         assertDeviceRole(device, "machine", req.method);
-        if (req.params !== undefined) {
-          const byteLen = utf8ByteLength(JSON.stringify(req.params));
-          if (byteLen > HUB_MACHINE_BACKFILL_MAX_BYTES) {
+        const params = parseRpcParams(hubMachineSyncBatchParamsSchema, req.params, req.method);
+        const byteLen = utf8ByteLength(JSON.stringify(req.params));
+        if (byteLen > HUB_MACHINE_BACKFILL_MAX_BYTES) {
+          // Older Machines already isolate indivisible events. Keep the transport's
+          // 4 MiB hard limit and never extend the budget for a batch or metadata.
+          const [only] = params.events;
+          const eventBytes = only ? utf8ByteLength(JSON.stringify(only)) : 0;
+          if (
+            params.events.length !== 1 ||
+            !only ||
+            !only.channel.startsWith("session:") ||
+            (only.event !== "session.tool_call" && only.event !== "session.tool_call.updated") ||
+            params.machine ||
+            params.projects ||
+            params.sessions ||
+            eventBytes <= HUB_MACHINE_BACKFILL_MAX_BYTES ||
+            byteLen - eventBytes > 4096
+          ) {
             throw new KotoTransportError(
-              createKotoError(
-                "invalid_request",
-                `Sync batch payload (${byteLen} bytes) exceeds 1 MiB limit (${HUB_MACHINE_BACKFILL_MAX_BYTES} bytes)`,
-                false,
-                { byteLen, maxBytes: HUB_MACHINE_BACKFILL_MAX_BYTES },
-              ),
+              createKotoError("invalid_request", "Sync batch exceeds 1 MiB limit", false, {
+                byteLen,
+                maxBytes: HUB_MACHINE_BACKFILL_MAX_BYTES,
+              }),
             );
           }
         }
-        const params = parseRpcParams(hubMachineSyncBatchParamsSchema, req.params, req.method);
         if (params.machineId !== device.deviceId) {
           throw new KotoTransportError(
             createKotoError(
