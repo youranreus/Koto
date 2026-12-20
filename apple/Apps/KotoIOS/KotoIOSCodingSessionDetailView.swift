@@ -939,37 +939,6 @@ private struct KotoIOSCodingFloatingComposer: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                if !pendingAttachments.isEmpty || model.codingPendingUploadCount > 0 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(pendingAttachments, id: \.attachmentId) { att in
-                                HStack(spacing: 4) {
-                                    KotoFileIcon(path: att.filename, size: 15)
-                                    Text(att.filename)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Button {
-                                        model.removeCodingPendingAttachment(attachmentId: att.attachmentId)
-                                    } label: {
-                                        KotoIcon(.x, size: 10)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                                )
-                            }
-
-                            PendingUploadChips(model: model, uploads: model.activeCodingUploads)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
-                }
 
                 HStack(alignment: .bottom, spacing: 2) {
                     KotoIOSComposerInput(
@@ -1130,28 +1099,25 @@ private struct CodingImagePreview: View {
     }
 }
 
-struct PendingUploadChips: View {
+struct ComposerUploadStatus: View {
     let model: KotoIOSModel
     let uploads: [KotoIOSModel.PendingUpload]
 
     var body: some View {
-        ForEach(uploads) { upload in
-            HStack(spacing: 4) {
-                if upload.receipt == nil, upload.staged, upload.mimeType.hasPrefix("image/") {
-                    LocalImagePreview(file: upload.file)
+        let failures = uploads.filter { $0.failed && $0.staged }
+        if failures.count == 1, let failed = failures.first {
+            Button("重试") { model.retryUpload(failed.id) }
+                .font(.footnote)
+                .accessibilityLabel("重试上传" + failed.filename)
+        } else if failures.count > 1 {
+            Menu("重试") {
+                ForEach(failures) { upload in
+                    Button(upload.filename) { model.retryUpload(upload.id) }
                 }
-                if upload.receipt == nil, !upload.failed { ProgressView().controlSize(.mini) }
-                Text(upload.filename).lineLimit(1)
-                if upload.failed {
-                    if upload.staged { Button("重试") { model.retryUpload(upload.id) } }
-                    else { Text("无法读取").foregroundStyle(KotoDesignTokens.Colors.statusDanger) }
-                }
-                Button { model.cancelUpload(upload.id) } label: { KotoIcon(.x, size: 10) }
-                    .accessibilityLabel("移除附件")
             }
-            .font(.system(size: 11))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .font(.footnote)
+        } else if uploads.contains(where: { !$0.failed && $0.receipt == nil }) {
+            ProgressView().controlSize(.mini)
         }
     }
 }

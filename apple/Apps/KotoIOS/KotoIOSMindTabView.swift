@@ -470,7 +470,7 @@ private struct MindAttachmentPreview: View {
 struct KotoIOSMindFloatingComposer: View {
     @Bindable var model: KotoIOSModel
     let focus: Binding<Bool>
-    @State private var selection = ComposerSelection()
+    private var selection: ComposerSelection { model.mindSelection }
 
     var body: some View {
         let gate = model.mindComposerGate
@@ -481,60 +481,6 @@ struct KotoIOSMindFloatingComposer: View {
         } ?? []
 
         VStack(alignment: .leading, spacing: 8) {
-            if !stagedRefs.isEmpty || !attachments.isEmpty || !model.activeMindUploads.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(stagedRefs, id: \.uri) { ref in
-                            let chip = KotoMindReferenceParser.resolveChipPresentation(
-                                uri: ref.uri,
-                                explicitLabel: ref.label,
-                                machinesById: model.store.machinesById,
-                                projectsById: model.store.projectsById,
-                                sessionsById: model.store.sessionsById,
-                                tasksById: model.store.kanbanTasksById
-                            )
-                            HStack(spacing: 4) {
-                                KotoIcon(chip.icon, size: 11)
-                                Text(chip.title)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                                Button {
-                                    model.removeStagedReference(uri: ref.uri)
-                                } label: {
-                                    KotoIcon(.x, size: 10)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .foregroundStyle(KotoDesignTokens.accentColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(KotoDesignTokens.accentColor.opacity(0.13)))
-                        }
-
-                        ForEach(attachments, id: \.attachmentId) { attachment in
-                            HStack(spacing: 4) {
-                                KotoIcon(attachment.kind == .image ? .image : .file, size: 11)
-                                Text(attachment.filename)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                                Button {
-                                    model.removePendingAttachment(attachmentId: attachment.attachmentId)
-                                } label: {
-                                    KotoIcon(.x, size: 10)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(KotoDesignTokens.Colors.surfaceSubtle))
-                        }
-                        PendingUploadChips(model: model, uploads: model.activeMindUploads)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-            }
 
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(
@@ -581,7 +527,7 @@ struct KotoIOSMindFloatingComposer: View {
 
     private func mentionAutocompleteBar(_ candidates: [KotoMindMentionCandidate]) -> some View {
         ComposerSuggestions(items: candidates) { candidate in
-            model.stageReference(candidate) { selection.insert("") }
+            model.stageReference(candidate, replaceTrigger: true)
         } row: { candidate in
             KotoIcon(candidate.icon, color: KotoDesignTokens.accentColor)
             ComposerSuggestionLabel(title: candidate.title, detail: candidate.subtitle)
@@ -900,7 +846,11 @@ struct KotoIOSComposerInput: View {
             })
         }
 
-        KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills, placeholder: placeholder,
+        if destination != .newCoding {
+            ComposerUploadStatus(model: model, uploads: destination == .mind ? model.activeMindUploads : model.activeCodingUploads)
+        }
+        KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills,
+                              mindReferences: referenceLabels, placeholder: placeholder,
                               pasteAttachments: add)
             .id(draftKey)
             .frame(minHeight: 40)
@@ -911,12 +861,28 @@ struct KotoIOSComposerInput: View {
             }
     }
 
+    private var referenceLabels: [String: KotoMindReferenceChipPresentation]? {
+        guard destination == .mind else { return nil }
+        var refs: [String: KotoMindReferenceChipPresentation] = [:]
+        for uri in KotoMindReferenceParser.extractReferenceURIs(from: model.currentMindDraftText) {
+            refs[uri] = KotoMindReferenceParser.resolveChipPresentation(
+                uri: uri, explicitLabel: model.currentMindStagedReferences.first { $0.uri == uri }?.label,
+                machinesById: model.store.machinesById, projectsById: model.store.projectsById,
+                sessionsById: model.store.sessionsById, tasksById: model.store.kanbanTasksById
+            )
+        }
+        return refs
+    }
+
     private func add(_ items: [KotoAttachmentImport]) {
-        guard !readOnly, !items.isEmpty else { return }
+        guard !readOnly, !items.isEmpty, !model.creating || destination != .newCoding else { return }
+        let tags = items.map { $0.token.markdown }.joined(separator: " ") + " "
+        guard destination != .newCoding || model.newDraft.target != nil else { return }
+        if !selection.insertAtCaret(tags) { draft.wrappedValue += tags }
         if destination == .newCoding {
             guard !model.creating, let token = model.newDraft.beginPhotoImport() else { return }
             Task {
-                let failed = await model.newDraft.importFiles(items, token: token)
+                let failed = await model.newDraft.importFiles(items, token: token, inline: true)
                 if !failed.isEmpty { model.draftError = "部分附件无法读取，请重新选择" }
             }
         } else {

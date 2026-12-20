@@ -63,6 +63,8 @@ final class KotoIOSModel {
     // MARK: - Mind Session State
 
     var selectedMindSessionId: String?
+    let mindSelection = ComposerSelection()
+    var draftIDs: [String: UUID] = [:]
     var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
     var mindPendingAttachmentsByKey: [String: [KotoAttachmentMetadata]] = [:]
     var activeMindUploads: [PendingUpload] { pendingUploads.filter { $0.mind && $0.sessionId == activeMindDraftKey } }
@@ -127,7 +129,7 @@ final class KotoIOSModel {
     struct PendingUpload: Identifiable {
         let mind: Bool
         var receipt: KotoAttachmentMetadata?
-        let id = UUID()
+        let id: UUID
         let sessionId: String
         let file: URL
         let filename: String
@@ -736,6 +738,7 @@ final class KotoIOSModel {
             try? FileManager.default.removeItem(at: upload.file)
         }
         pendingUploads.removeAll()
+        draftIDs.removeAll()
         isCodingSubmitting = false
         codingInlineErrorMessage = nil
         isSessionSettingsSheetPresented = false
@@ -951,19 +954,27 @@ final class KotoIOSModel {
 
                 _ = try await store.sendMindMessage(
                     sessionId: targetSessionId,
-                    text: outboundText,
+                    text: draftPrompt(outboundText, selected: pendingAttachments, refreshed: pendingAttachments),
                     attachmentIds: attachmentIds,
                     linkedTaskId: linkedTaskId,
                     references: referencesParam,
                     clearDraft: true
                 )
+                for file in pendingAttachments { draftIDs[file.attachmentId] = nil }
                 if draftKey != "mind:\(targetSessionId)" {
                     store.setComposerDraft("", for: draftKey)
                 }
             } catch {
                 // Restore staged refs/attachments on failure so user loses nothing
-                mindStagedReferencesByKey[draftKey] = stagedRefs
-                mindPendingAttachmentsByKey[draftKey] = pendingAttachments
+                let otherRefs = mindStagedReferencesByKey[draftKey] ?? []
+                let otherFiles = mindPendingAttachmentsByKey[draftKey] ?? []
+                mindStagedReferencesByKey[draftKey] = stagedRefs + otherRefs.filter { ref in
+                    !stagedRefs.contains { $0.uri == ref.uri }
+                }
+                mindPendingAttachmentsByKey[draftKey] = pendingAttachments + otherFiles.filter { file in
+                    !pendingAttachments.contains { $0.attachmentId == file.attachmentId }
+                }
+                restoreTags(in: draftKey, attachments: pendingAttachments, references: stagedRefs)
                 mindInlineErrorMessage = error.localizedDescription
             }
         }
@@ -983,17 +994,23 @@ final class KotoIOSModel {
 
     // MARK: - Mind References, Pins & Attachments
 
-    func stageReference(_ candidate: KotoMindMentionCandidate, consumeTrigger: () -> Bool = { true }) {
+    func stageReference(_ candidate: KotoMindMentionCandidate, replaceTrigger: Bool = false) {
         let key = activeMindDraftKey
-        var list = mindStagedReferencesByKey[key] ?? []
+        let list = mindStagedReferencesByKey[key] ?? []
         guard list.count < KotoMindReferenceParser.maxReferencesPerMessage else {
             showFeedback("单条消息最多引用 \(KotoMindReferenceParser.maxReferencesPerMessage) 项上下文")
             return
         }
-        if !list.contains(where: { $0.uri == candidate.uri }), consumeTrigger() {
-            list.append(KotoMindContextReferenceInput(uri: candidate.uri, label: candidate.title))
-            mindStagedReferencesByKey[key] = list
+        guard !list.contains(where: { $0.uri == candidate.uri }) else { return }
+        let token = "@\(candidate.uri) "
+        if replaceTrigger {
+            guard mindSelection.insert(token) else { return }
+        } else if !mindSelection.insertAtCaret(token) {
+            currentMindDraftText += token
         }
+        mindStagedReferencesByKey[key, default: []].append(
+            KotoMindContextReferenceInput(uri: candidate.uri, label: candidate.title)
+        )
     }
 
     func removeStagedReference(uri: String) {
@@ -1026,6 +1043,9 @@ final class KotoIOSModel {
 
     func handleMindDraftChange(_ newValue: String) {
         let previous = currentMindDraftText
+        let remaining = Set(KotoMindReferenceParser.extractReferenceURIs(from: newValue))
+        mindStagedReferencesByKey[activeMindDraftKey]?.removeAll { !remaining.contains($0.uri) }
+        reconcileAttachments(before: previous, after: newValue, mind: true)
         if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(
             previous: previous,
             new: newValue
@@ -1341,6 +1361,10 @@ final class KotoIOSModel {
             if !refs.contains(where: { $0.uri == taskURI }) {
                 refs.append(refInput)
                 mindStagedReferencesByKey[key] = refs
+                let old = store.composerDraft(for: key)
+                if !KotoMindReferenceParser.extractReferenceURIs(from: old).contains(taskURI) {
+                    store.setComposerDraft(old + (old.isEmpty ? "" : " ") + "@\(taskURI) ", for: key)
+                }
             }
             selectedTab = .mind
             showFeedback("已携带任务引用转入\(assistantDisplayName)会话")

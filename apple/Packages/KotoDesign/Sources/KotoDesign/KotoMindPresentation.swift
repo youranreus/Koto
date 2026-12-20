@@ -250,7 +250,7 @@ public enum KotoMindReferenceParser: Sendable {
         return parts
     }
 
-    private static func referenceMatches(in text: String) -> [(Range<String.Index>, String)] {
+    static func referenceMatches(in text: String) -> [(Range<String.Index>, String)] {
         guard let regex = inlineReferenceRegex else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.matches(in: text, range: range).compactMap { match in

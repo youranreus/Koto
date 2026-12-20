@@ -218,6 +218,9 @@ extension KotoIOSModel {
 
     func restoreRetryAttachments(for id: String) {
         let current = codingPendingAttachmentsBySessionId[id] ?? []
+        for file in newDraft.retryFiles(for: id) {
+            if let metadata = file.metadata { draftIDs[metadata.attachmentId] = file.id }
+        }
         codingPendingAttachmentsBySessionId[id] = newDraft.restoringAttachments(for: id, into: current)
     }
 
@@ -340,6 +343,7 @@ extension KotoIOSModel {
             if !refs.contains(where: { $0.uri == uri }) {
                 refs.append(refInput)
                 mindStagedReferencesByKey[draftKey] = refs
+                restoreTags(in: draftKey, attachments: [], references: [refInput])
             }
             showFeedback("已交回\(assistantDisplayName)并携带会话引用")
         }
@@ -374,6 +378,7 @@ extension KotoIOSModel {
 
     func handleCodingDraftChange(_ newValue: String) {
         let previous = activeCodingDraftText
+        reconcileAttachments(before: previous, after: newValue, mind: false)
         if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(
             previous: previous,
             new: newValue
@@ -431,6 +436,48 @@ extension KotoIOSModel {
         }], mind: false, source: source, feedback: successFeedback)
     }
 
+    func reconcileAttachments(before: String, after: String, mind: Bool) {
+        let removed = DraftAttachmentToken.ids(in: before).subtracting(DraftAttachmentToken.ids(in: after))
+        guard !removed.isEmpty else { return }
+        for item in (mind ? activeMindUploads : activeCodingUploads) where removed.contains(item.id) {
+            cancelUpload(item.id)
+        }
+        for file in (mind ? currentMindPendingAttachments : activeCodingPendingAttachments) {
+            guard let key = draftIDs[file.attachmentId], removed.contains(key) else { continue }
+            if mind { removePendingAttachment(attachmentId: file.attachmentId) }
+            else { removeCodingPendingAttachment(attachmentId: file.attachmentId) }
+            draftIDs[file.attachmentId] = nil
+        }
+    }
+
+    // Failed sends clear the editor before the server replies. Restore only
+    // missing tags, preserving edits and the original retryable message.
+    func restoreTags(
+        in key: String, attachments: [KotoAttachmentMetadata], references: [KotoMindContextReferenceInput] = []
+    ) {
+        let current = store.composerDraft(for: key)
+        let present = DraftAttachmentToken.ids(in: current)
+        let uris = Set(KotoMindReferenceParser.extractReferenceURIs(from: current))
+        var tags = attachments.compactMap { file -> String? in
+            guard let id = draftIDs[file.attachmentId], !present.contains(id) else { return nil }
+            return DraftAttachmentToken(id: id, filename: file.filename).markdown
+        }
+        tags += references.filter { !uris.contains($0.uri) }.map { "@\($0.uri)" }
+        if !tags.isEmpty {
+            store.setComposerDraft(([current] + tags).filter { !$0.isEmpty }.joined(separator: " ") + " ", for: key)
+        }
+    }
+
+    func draftPrompt(
+        _ text: String, selected: [KotoAttachmentMetadata], refreshed: [KotoAttachmentMetadata]
+    ) -> String {
+        var receipts: [UUID: String] = [:]
+        for (file, current) in zip(selected, refreshed) {
+            if let id = draftIDs[file.attachmentId] { receipts[id] = current.attachmentId }
+        }
+        return DraftAttachmentToken.resolved(text, receipts: receipts)
+    }
+
     func stageAttachments(
         _ imports: [KotoAttachmentImport], mind: Bool,
         source: KotoAttachmentSource = .upload, feedback: String? = nil
@@ -438,11 +485,15 @@ extension KotoIOSModel {
         guard let key = mind ? activeMindDraftKey : activeCodingSessionId else { return }
         // Reserve all chips before returning. Materialize one selection at a time,
         // then let AttachmentClient upload staged files concurrently.
+        if source == .pasteText {
+            let token = imports.map { $0.token.markdown }.joined(separator: " ")
+            if mind { currentMindDraftText += token } else { activeCodingDraftText += token }
+        }
         var previous: Task<Void, Never>?
         for item in imports {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            var upload = PendingUpload(mind: mind, sessionId: key, file: file, filename: item.filename,
-                                       mimeType: item.mime, source: source, feedback: feedback)
+            var upload = PendingUpload(mind: mind, id: item.id, sessionId: key, file: file, filename: item.filename,
+                                       mimeType: item.mime, source: item.source ?? source, feedback: feedback)
             let id = upload.id
             upload.task = Task { [previous] in
                 await previous?.value
@@ -487,7 +538,7 @@ extension KotoIOSModel {
         while let index = pendingUploads.firstIndex(where: {
             $0.mind == item.mind && $0.sessionId == item.sessionId
         }), let metadata = pendingUploads[index].receipt {
-            pendingUploads.remove(at: index)
+            draftIDs[metadata.attachmentId] = pendingUploads.remove(at: index).id
             if item.mind { mindPendingAttachmentsByKey[item.sessionId, default: []].append(metadata) }
             else { codingPendingAttachmentsBySessionId[item.sessionId, default: []].append(metadata) }
         }
@@ -561,10 +612,11 @@ extension KotoIOSModel {
                 let refreshed = try await newDraft.retryAttachments(for: sessionId, selected: attachments, using: store)
                 let result = try await store.sendPrompt(
                     sessionId: sessionId,
-                    prompt: promptText,
+                    prompt: draftPrompt(promptText, selected: attachments, refreshed: refreshed),
                     attachments: refreshed,
                     clearDraft: store.composerDraft(for: sessionId) == rawText
                 )
+                for file in attachments { draftIDs[file.attachmentId] = nil }
                 if sendingRetry { newDraft.clearRetry(for: sessionId) }
                 if result.steered == true {
                     showFeedback("已实时注入当前执行回合")
@@ -574,6 +626,7 @@ extension KotoIOSModel {
             } catch {
                 let current = codingPendingAttachmentsBySessionId[sessionId] ?? []
                 let existing = Set(current.map(\.attachmentId))
+                restoreTags(in: sessionId, attachments: attachments)
                 codingPendingAttachmentsBySessionId[sessionId] = attachments.filter { !existing.contains($0.attachmentId) } + current
                 codingInlineErrorMessage = error.localizedDescription
             }

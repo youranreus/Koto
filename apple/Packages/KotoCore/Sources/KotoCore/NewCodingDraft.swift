@@ -104,7 +104,17 @@ public final class NewCodingDraft {
     }
     public var text: String {
         get { state.text }
-        set { if state.action == nil { state.text = newValue } }
+        set {
+            guard state.action == nil else { return }
+            let removed = DraftAttachmentToken.ids(in: state.text).subtracting(DraftAttachmentToken.ids(in: newValue))
+            var next = state
+            next.text = newValue
+            if !removed.isEmpty {
+                erase(files.filter { removed.contains($0.id) })
+                next.files.removeAll { removed.contains($0.id) }
+            }
+            state = next
+        }
     }
     public var mode: KotoRuntimeMode {
         get { state.mode }
@@ -120,7 +130,12 @@ public final class NewCodingDraft {
     }
     public var files: [File] { state.files }
     public var hasContent: Bool { importingPhoto || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
-    public var prompt: String { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !files.isEmpty ? "请查看附件。" : text }
+    public var prompt: String {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !files.isEmpty { return "请查看附件。" }
+        var receipts: [UUID: String] = [:]
+        for file in files { receipts[file.id] = file.metadata?.attachmentId }
+        return DraftAttachmentToken.resolved(text, receipts: receipts)
+    }
     public var lastMachine: String? { state.lastMachine }
 
     public func add(_ data: Data, filename: String, mime: String, source: KotoAttachmentSource) throws {
@@ -477,8 +492,11 @@ extension KotoStore {
 }
 
 public struct KotoAttachmentImport {
+    public let id = UUID()
+    public var token: DraftAttachmentToken { DraftAttachmentToken(id: id, filename: filename) }
     public let filename: String
     public let mime: String
+    public let source: KotoAttachmentSource?
     public let copy: @MainActor (URL) async throws -> Void
 
     public init(url: URL, mime: String) {
@@ -494,23 +512,24 @@ public struct KotoAttachmentImport {
         }
     }
 
-    public init(filename: String, mime: String, copy: @escaping @MainActor (URL) async throws -> Void) {
+    public init(filename: String, mime: String, source: KotoAttachmentSource? = nil, copy: @escaping @MainActor (URL) async throws -> Void) {
         self.filename = filename
         self.mime = mime
+        self.source = source
         self.copy = copy
     }
 }
 
 extension NewCodingDraft {
     /// Publish one manifest so adding a batch doesn't restart earlier uploads per file.
-    public func importFiles(_ items: [KotoAttachmentImport], token: UUID? = nil) async -> [String] {
+    public func importFiles(_ items: [KotoAttachmentImport], token: UUID? = nil, inline: Bool = false) async -> [String] {
         guard let token = token ?? beginPhotoImport(), photoImports.contains(token) else { return [] }
         defer { _ = endPhotoImport(token) }
         var staged: [File] = []
         var failed: [String] = []
         for item in items {
             guard photoImports.contains(token), !Task.isCancelled else { break }
-            let file = File(id: UUID(), filename: item.filename, mime: item.mime, source: .upload)
+            let file = File(id: item.id, filename: item.filename, mime: item.mime, source: item.source ?? .upload)
             let destination = directory.appendingPathComponent(file.id.uuidString)
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -527,6 +546,15 @@ extension NewCodingDraft {
         guard photoImports.contains(token), !Task.isCancelled else {
             erase(staged)
             return []
+        }
+        if inline {
+            let retained = DraftAttachmentToken.ids(in: text)
+            erase(staged.filter { !retained.contains($0.id) })
+            staged.removeAll { !retained.contains($0.id) }
+            let saved = Set(staged.map(\.id))
+            for item in items where !saved.contains(item.id) {
+                text = text.replacingOccurrences(of: item.token.markdown, with: "")
+            }
         }
         state.files.append(contentsOf: staged)
         return failed

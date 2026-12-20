@@ -5,6 +5,25 @@ import KotoCore
 
 @MainActor
 struct NewCodingDraftTests {
+    @Test func inlineDeletionKeepsOnlyTheOtherSameNamedAttachment() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "mac", project: "p", harness: .codex)
+        let files = (0...1).map { n in
+            KotoAttachmentImport(filename: "a].png", mime: "image/png") { file in
+                try Data([UInt8(n)]).write(to: file)
+            }
+        }
+        _ = await draft.importFiles(files)
+        let tags = draft.files.map { DraftAttachmentToken(id: $0.id, filename: $0.filename) }
+        draft.text = "甲" + tags[0].markdown + "乙" + tags[1].markdown
+        draft.text = "甲乙" + tags[1].markdown
+        #expect(draft.files.map(\.id) == [tags[1].id])
+        #expect(DraftAttachmentToken.resolved(draft.text, receipts: [tags[1].id: "abc-2"]) ==
+                #"甲乙[a\].png](koto-attachment://file/abc-2)"#)
+    }
+
     @Test func batchImportKeepsSixSuccessfulItemsInOrderAcrossAReadFailure() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

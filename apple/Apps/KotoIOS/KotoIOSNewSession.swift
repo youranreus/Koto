@@ -27,7 +27,9 @@ extension KotoIOSModel {
         if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: newDraft.text, new: value) {
             let name = KotoAttachmentComposerPolicy.makePastedTextFilename()
             if addNewFile(Data(split.attachmentText.utf8), name, "text/plain", source: .pasteText) {
-                newDraft.text = split.retainedDraftText
+                if let file = newDraft.files.last {
+                    newDraft.text = split.retainedDraftText + DraftAttachmentToken(id: file.id, filename: file.filename).markdown
+                }
             }
         } else {
             newDraft.text = value
@@ -413,25 +415,12 @@ struct NewCodingPage: View {
                 Text(notice).font(.footnote).foregroundStyle(KotoDesignTokens.Colors.statusAttention)
             }
             if uploadFailed { Button("附件上传失败，点按重试") { retry += 1 }.font(.footnote) }
-            if !draft.files.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(draft.files) { file in
-                            Button { draft.remove(file) } label: {
-                                HStack {
-                                    if let url = draft.previewURL(file) { LocalImagePreview(file: url) }
-                                    if file.metadata == nil && onlineMachine != nil && !uploadFailed { ProgressView().controlSize(.mini) }
-                                    Text(file.filename).lineLimit(1)
-                                    KotoIcon(.x, size: 12)
-                                }
-                            }.buttonStyle(.bordered).font(.caption)
-                        }
-                    }
-                }
-            }
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(model: model, destination: .newCoding, focus: $focus, selection: selection,
                                      skills: nil, placeholder: "发送消息", readOnly: false)
+                if !uploadFailed, onlineMachine != nil, draft.files.contains(where: { $0.metadata == nil }) {
+                    ProgressView().controlSize(.mini)
+                }
                 Button { model.sendFirstMessage() } label: { KotoIOSComposerIcon(.arrowUp) }
                     .accessibilityLabel("发送")
                     .disabled(!draft.canSend(using: store))

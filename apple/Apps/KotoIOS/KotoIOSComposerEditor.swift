@@ -21,6 +21,12 @@ final class ComposerSelection {
         editor.insertText(needsSpace ? " @" : "@")
     }
 
+    func insertAtCaret(_ token: String) -> Bool {
+        guard let editor, editor.markedTextRange == nil else { return false }
+        editor.insertText(token)
+        return true
+    }
+
     func insert(_ token: String) -> Bool {
         guard let editor, let trigger, editor.activeTrigger == trigger else { return false }
         editor.selectedRange = trigger.replaceUTF16Range
@@ -89,7 +95,16 @@ final class ComposerTextView: UITextView {
             }
         }
         if !files.isEmpty { pasteAttachments?(files) }
-        else if let text = board.strings?.joined(separator: "\n") { insertText(text) }
+        else if let text = board.strings?.joined(separator: "\n") {
+            if KotoAttachmentComposerPolicy.shouldConvertPastedTextToAttachment(text) {
+                let name = KotoAttachmentComposerPolicy.makePastedTextFilename()
+                pasteAttachments?([KotoAttachmentImport(filename: name, mime: "text/plain", source: .pasteText) { file in
+                    try await Task.detached(priority: .utility) {
+                        try Data(text.utf8).write(to: file, options: .atomic)
+                    }.value
+                }])
+            } else { insertText(text) }
+        }
     }
 }
 
@@ -98,6 +113,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
     let focus: Binding<Bool>
     let selection: ComposerSelection
     let skills: Set<String>?
+    let mindReferences: [String: KotoMindReferenceChipPresentation]?
     let placeholder: String
     let pasteAttachments: ([KotoAttachmentImport]) -> Void
     @Environment(\.colorScheme) var scheme
@@ -147,6 +163,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         var renderedSelection: KotoComposerActiveTrigger?
         var lastScheme: ColorScheme?
         var lastSkills: Set<String>?
+        var lastReferences: [String: KotoMindReferenceChipPresentation]?
         init(_ parent: KotoIOSComposerEditor) { self.parent = parent }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -176,32 +193,48 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
             view.invalidateIntrinsicContentSize()
         }
 
+        @ViewBuilder
+        private func inlineChip(_ part: InlineDraftPart) -> some View {
+            if let uri = part.reference {
+                let ref = parent.mindReferences?[uri]
+                HStack(spacing: 4) {
+                    KotoIcon(ref?.icon ?? .link, size: KotoInlineChipMetrics.inlineReference.iconSize)
+                    Text(ref?.title ?? uri).lineLimit(1).truncationMode(.middle)
+                        .font(.system(size: KotoInlineChipMetrics.inlineReference.fontSize))
+                }
+                .frame(maxWidth: KotoInlineChipMetrics.inlineReference.maxChipWidth)
+                .foregroundStyle(KotoDesignTokens.Colors.accentText)
+            } else if case .file(let name, let path, let image) = part.file, path.hasPrefix("koto-attachment://") {
+                KotoInlineChipView(segment: .file(basename: name, relativePath: name, isImage: image),
+                                   style: .inlineReference, metrics: .inlineReference)
+            } else if let segment = part.file {
+                KotoInlineChipView(segment: segment, style: .inlineReference, metrics: .inlineReference)
+            }
+        }
+
         func render(_ view: ComposerTextView) {
             let draft = parent.draft
-            var segments = parent.skills.map {
-                KotoComposerInlineParser.parse(draft, availableSkillNames: $0)
-            } ?? [.text(draft)]
-            // Leave the token being typed editable, even if it is also the
-            // complete name of a shorter skill in the catalog.
-            if let trigger = view.activeTrigger, trigger.kind == .skill {
-                let start = view.markdown(NSRange(location: 0, length: trigger.replaceUTF16Range.location)).utf16.count
-                var offset = 0
-                for index in segments.indices {
-                    let value = segments[index].plainText
-                    if offset == start, case .skill = segments[index] { segments[index] = .text(value) }
-                    offset += value.utf16.count
-                }
+            let parts = InlineDraftPart.parse(draft, skills: parent.skills, mind: parent.mindReferences != nil)
+            // Keep the skill being typed editable, including a prefix that is itself a skill.
+            let trigger = view.activeTrigger
+            let skillStart = trigger.flatMap { trigger -> Int? in
+                guard trigger.kind == .skill else { return nil }
+                return view.markdown(NSRange(location: 0, length: trigger.replaceUTF16Range.location)).utf16.count
             }
-            let projected = segments.map { segment in
-                if case .text(let text) = segment { return text }
-                return "\u{FFFC}"
-            }.joined()
+            var cursor = 0
+            let chips = parts.map { part in
+                defer { cursor += part.source.utf16.count }
+                if case .skill = part.file, cursor == skillStart { return false }
+                return part.file != nil || part.reference != nil
+            }
+            let projected = zip(parts, chips).map { part, chip in chip ? "\u{FFFC}" : part.source }.joined()
             let original = view.markdown(NSRange(location: 0, length: view.textStorage.length))
-            guard view.text != projected || draft != original || lastScheme != parent.scheme || lastSkills != parent.skills else { return }
+            guard view.text != projected || draft != original || lastScheme != parent.scheme || lastSkills != parent.skills || lastReferences != parent.mindReferences else { return }
             rendering = true
             defer { rendering = false }
             lastScheme = parent.scheme
             lastSkills = parent.skills
+            lastReferences = parent.mindReferences
             let selection = view.selectedRange
             let start = view.markdown(NSRange(location: 0, length: selection.location)).utf16.count
             let end = start + view.markdown(selection).utf16.count
@@ -210,18 +243,17 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
             let font = UIFont.preferredFont(forTextStyle: .body)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label]
             var position = 0
-            for segment in segments {
-                defer { position += segment.plainText.utf16.count }
-                if case .text(let value) = segment {
-                    output.append(NSAttributedString(string: value, attributes: attributes))
+            for (part, isChip) in zip(parts, chips) {
+                let length = part.source.utf16.count
+                defer { position += length }
+                if !isChip {
+                    output.append(NSAttributedString(string: part.source, attributes: attributes))
                     continue
                 }
-                let length = segment.plainText.utf16.count
                 for (i, offset) in [start, end].enumerated() where offset > position {
                     offsets[i] -= min(length, offset - position) - 1
                 }
-                let chip = KotoInlineChipView(segment: segment, style: .inlineReference, metrics: .inlineReference)
-                    .fixedSize().environment(\.colorScheme, parent.scheme)
+                let chip = inlineChip(part).fixedSize().environment(\.colorScheme, parent.scheme)
                 let renderer = ImageRenderer(content: chip)
                 renderer.scale = view.traitCollection.displayScale
                 let attachment = NSTextAttachment()
@@ -229,7 +261,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
                 let size = attachment.image?.size ?? .zero
                 attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
                 let token = NSMutableAttributedString(attachment: attachment)
-                token.addAttribute(.kotoReferenceSource, value: segment.plainText, range: NSRange(location: 0, length: 1))
+                token.addAttribute(.kotoReferenceSource, value: part.source, range: NSRange(location: 0, length: 1))
                 output.append(token)
             }
             view.textStorage.setAttributedString(output)
