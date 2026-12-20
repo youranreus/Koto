@@ -9,6 +9,8 @@ struct KotoIOSRootView: View {
     @Bindable var model: KotoIOSModel
     @FocusState private var composing: Bool
     private static let tabHeight: CGFloat = 44
+    @State private var conversationHeaderHeight: CGFloat = 0
+    @State private var conversationComposerHeight: CGFloat = 0
     @State private var controlsHeight: CGFloat = 0
     @State private var pageProgress: CGFloat = 1
     @GestureState private var draggingTab = false
@@ -135,13 +137,17 @@ struct KotoIOSRootView: View {
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) {
-            pageHeader(tab)
-                .padding(.bottom, tab == .mind ? 16 : 0)
-                .background {
-                    if tab == .mind {
-                        ConversationHeaderBackdrop()
-                    }
+            Group {
+                if tab == .mind {
+                    pageHeader(tab)
+                        .padding(.bottom, 16)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { conversationHeaderHeight = $0 }
+                } else {
+                    pageHeader(tab)
+                        .frame(minHeight: conversationHeaderHeight, alignment: .top)
                 }
+            }
+            .background { ConversationEdgeBackdrop() }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -149,14 +155,16 @@ struct KotoIOSRootView: View {
                     KotoIOSMindFloatingComposer(model: model, focus: $composing)
                         .padding(.horizontal, 19)
                         .padding(.vertical, 6)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { conversationComposerHeight = $0 }
                 }
                 Color.clear
                     .frame(maxWidth: .infinity)
-                    .frame(height: controlsHeight)
-                    .background(alignment: .bottom) {
-                        if tab != .mind && !composing {
-                            ListTabBackdrop()
-                                .frame(height: Self.tabHeight + 28)
+                    // Match the timeline’s bottom inset even on pages without a composer.
+                    .frame(height: controlsHeight + (tab == .mind ? 0 : conversationComposerHeight))
+                    .background {
+                        if tab != .mind {
+                            ConversationEdgeBackdrop(edge: .bottom)
+                                .ignoresSafeArea(.container, edges: .bottom)
                         }
                     }
                     .allowsHitTesting(false)
@@ -434,45 +442,33 @@ private struct AssistantRobot: View {
     }
 }
 
-private struct ListTabBackdrop: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        Group {
-            if reduceTransparency {
-                KotoDesignTokens.Colors.canvasBackground
-            } else {
-                Rectangle().fill(.thinMaterial)
-            }
-        }
-        .mask {
-            LinearGradient(
-                stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.36)],
-                startPoint: .top, endPoint: .bottom
-            )
-        }
-        .ignoresSafeArea(.container, edges: .bottom)
-        .accessibilityHidden(true)
-    }
-}
-
-struct ConversationHeaderBackdrop: View {
+struct ConversationEdgeBackdrop: View {
+    var edge: VerticalEdge = .top
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         if reduceTransparency {
             KotoDesignTokens.Colors.canvasBackground
         } else {
-            AssistantHeaderBlur()
-                .padding(.top, -24)
+            ConversationEdgeBlur(edge: edge)
+                .padding(.top, edge == .top ? -24 : 0)
+                .overlay {
+                    if edge == .bottom {
+                        LinearGradient(
+                            colors: [.clear, KotoDesignTokens.Colors.canvasBackground.opacity(0.72)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    }
+                }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
     }
 }
 
-private struct AssistantHeaderBlur: UIViewRepresentable {
-    func makeUIView(context: Context) -> BlurView { BlurView() }
+private struct ConversationEdgeBlur: UIViewRepresentable {
+    let edge: VerticalEdge
+    func makeUIView(context: Context) -> BlurView { BlurView(edge: edge) }
     func updateUIView(_ uiView: BlurView, context: Context) {}
 
     final class BlurView: UIView {
@@ -480,11 +476,16 @@ private struct AssistantHeaderBlur: UIViewRepresentable {
         private let fade = CAGradientLayer()
         private var animator: UIViewPropertyAnimator?
 
-        override init(frame: CGRect) {
-            super.init(frame: frame)
+        init(edge: VerticalEdge) {
+            super.init(frame: .zero)
             addSubview(blur)
-            fade.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
-            fade.locations = [0, 0.28, 0.66, 1]
+            if edge == .top {
+                fade.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
+                fade.locations = [0, 0.28, 0.66, 1]
+            } else {
+                fade.colors = [UIColor.clear, .black].map(\.cgColor)
+                fade.locations = [0, 0.54]
+            }
             blur.layer.mask = fade
         }
 

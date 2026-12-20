@@ -77,7 +77,7 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             Color.clear.frame(height: 16)
-                .background { ConversationHeaderBackdrop().padding(.top, -44) }
+                .background { ConversationEdgeBackdrop().padding(.top, -44) }
                 .allowsHitTesting(false)
         }
         .scrollEdgeEffectHidden(false, for: .vertical)
