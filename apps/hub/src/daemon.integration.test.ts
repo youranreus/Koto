@@ -1274,7 +1274,7 @@ it("keeps partial uploads connection-local and commits only a complete ordered r
       events: [
         {
           type: "event",
-          channel: "session:" + sessionId,
+          channel: `session:${sessionId}`,
           event: "session.assistant_message",
           seq: 1,
           epochId: "ep",

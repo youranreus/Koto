@@ -878,9 +878,7 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       status: "completed",
     });
     const indexed = hub.getStore().getSessionTranscript({ sessionId: sessId, afterSeq: 6 });
-    expect(
-      (indexed.entries[0]?.payload.toolCall as { rawOutput: string }).rawOutput === largeOutput,
-    ).toBe(true);
+    expect(indexed.entries[0]?.payload.toolCall).toMatchObject({ rawOutput: largeOutput });
 
     // 5. Verify Machine-side independent remote PTY enforcement (even if Hub proxy check were bypassed)
     const directToMachine = await (async () => {

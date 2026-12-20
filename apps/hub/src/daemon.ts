@@ -134,10 +134,10 @@ import {
   MachineProxyRouter,
 } from "./machine-proxy.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
-import { acceptSyncPart, clearSyncParts } from "./sync-parts.ts";
-import { SessionRelay } from "./session-relay.ts";
 import { PtyRelay } from "./pty-relay.ts";
+import { SessionRelay } from "./session-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
+import { acceptSyncPart, clearSyncParts } from "./sync-parts.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
 export const HUB_DAEMON_CAPABILITIES = [

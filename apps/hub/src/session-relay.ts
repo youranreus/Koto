@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sessionEphemeralEventTypeSchema } from "@koto/protocol";
-import { sessionChannel, type StreamMux } from "@koto/transport";
+import { type StreamMux, sessionChannel } from "@koto/transport";
 
 interface Feed {
   machineId: string;
