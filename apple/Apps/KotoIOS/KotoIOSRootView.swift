@@ -6,7 +6,6 @@ import UIKit
 
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable var model: KotoIOSModel
     @FocusState private var composing: Bool
     @State private var controlsHeight: CGFloat = 0
@@ -186,8 +185,11 @@ struct KotoIOSRootView: View {
                 if tab == .sessions {
                     let approval = model.approvalOrbPresentation
                     Button { model.isApprovalSheetPresented = true } label: {
-                        KotoIcon(.bellDot, color: approval.isHighlighted ? KotoDesignTokens.Colors.statusAttention : nil)
-                            .frame(width: 44, height: 44)
+                        KotoIcon(
+                            .bellDot, size: KotoDesignTokens.Icon.Size.xl,
+                            color: approval.isHighlighted ? KotoDesignTokens.Colors.statusAttention : nil
+                        )
+                        .frame(width: 44, height: 44)
                     }
                     .kotoFloatingOrbGlass(interactive: true)
                     .accessibilityLabel(approval.accessibilityLabel)
@@ -314,7 +316,8 @@ struct KotoIOSRootView: View {
         let landing = settlingTab.flatMap { tabs.firstIndex(of: $0) }.map { CGFloat($0) }
         let preview = draggedTabPosition ?? landing ?? pageProgress
         let position = reduceMotion ? (draggedTabPosition?.rounded() ?? CGFloat(index)) : preview
-        let moving = !reduceMotion && (draggedTabPosition != nil || abs(position - position.rounded()) > 0.004)
+        let moving = draggedTabPosition != nil || abs(position - position.rounded()) > 0.004
+        let magnify = moving && !reduceMotion
         let drag = DragGesture(minimumDistance: 4)
             .updating($draggedTabPosition) { value, position, _ in
                 position = KotoIOSTab.position(at: value.location.x, width: width, gap: gap)
@@ -334,8 +337,8 @@ struct KotoIOSRootView: View {
                 } label: {
                     KotoIcon(tab.icon, size: 24, variant: selected ? .fill : .outline)
                         .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.iconSecondary)
-                        .scaleEffect(moving && selected ? 1.12 : 1)
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: moving && selected)
+                        .scaleEffect(magnify && selected ? 1.12 : 1)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: magnify && selected)
                         .frame(width: width, height: 44)
                         .contentShape(Capsule())
                 }
@@ -353,22 +356,10 @@ struct KotoIOSRootView: View {
             Color.clear
                 .frame(width: width, height: 38)
                 .kotoTabSelectionGlass(moving: moving)
-                .shadow(color: .black.opacity(moving ? 0.12 : 0), radius: 6, y: 3)
-                .scaleEffect(x: moving ? 1.33 : 1, y: moving ? 1.08 : 1)
+                .scaleEffect(x: magnify ? 1.33 : 1, y: magnify ? 1.08 : 1)
                 .animation(reduceMotion ? nil : .spring(duration: moving ? 0.13 : 0.42, bounce: 0.18), value: moving)
                 .offset(x: position * (width + gap))
                 .allowsHitTesting(false)
-        }
-        // Refract only the rim so the icon in the center stays legible.
-        .overlay(alignment: .leading) {
-            if moving && !reduceTransparency {
-                Color.clear
-                    .frame(width: width * 1.33, height: 38 * 1.08)
-                    .glassEffect(.clear, in: Capsule())
-                    .mask(Capsule().strokeBorder(lineWidth: 6))
-                    .offset(x: position * (width + gap) - width * 0.165)
-                    .allowsHitTesting(false)
-            }
         }
     }
 

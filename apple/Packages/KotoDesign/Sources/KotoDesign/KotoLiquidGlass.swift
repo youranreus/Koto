@@ -202,12 +202,11 @@ private struct KotoTabSelectionGlass: ViewModifier {
     func body(content: Content) -> some View {
         if reduceTransparency {
             content.kotoFloatingControlGlass(interactive: false)
+        } else if moving {
+            content.glassEffect(.clear, in: Capsule())
         } else {
             content.background {
-                Capsule().fill(KotoDesignTokens.Colors.fillActive.opacity(moving ? 0.15 : 0.92))
-                Color.clear
-                    .glassEffect(.clear, in: Capsule())
-                    .opacity(moving ? 0.48 : 0.04)
+                Capsule().fill(KotoDesignTokens.Colors.fillActive.opacity(0.92))
             }
         }
     }
