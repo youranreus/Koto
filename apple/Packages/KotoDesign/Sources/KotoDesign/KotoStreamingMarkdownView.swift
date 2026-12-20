@@ -455,6 +455,35 @@ struct KotoPreviewMarkdownParser: MarkupParser {
     }
 }
 
+/// Owned by one conversation. NSCache synchronizes access and each miss uses a
+/// fresh Foundation parse with Textual's default attributes and no extensions.
+/// This keeps background work independent of Textual's main-actor view parser.
+nonisolated public final class KotoBubbleMarkdownCache: MarkupParser, @unchecked Sendable, Equatable {
+    private final class Document {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private let documents = NSCache<NSString, Document>()
+
+    public init() {
+        documents.countLimit = 128
+        documents.totalCostLimit = 2 * 1024 * 1024
+    }
+
+    public static func == (lhs: KotoBubbleMarkdownCache, rhs: KotoBubbleMarkdownCache) -> Bool {
+        lhs === rhs
+    }
+
+    public func attributedString(for input: String) throws -> AttributedString {
+        let key = input as NSString
+        if let hit = documents.object(forKey: key) { return hit.value }
+        let result = try AttributedString(markdown: input, including: AttributeScopes.TextualAttributes.self)
+        documents.setObject(Document(result), forKey: key, cost: input.utf8.count)
+        return result
+    }
+}
+
 /// Streaming Markdown rendered using the ADE document or compact bubble typography.
 public struct KotoStreamingMarkdownView: View, Equatable {
     private let markdown: String
@@ -462,8 +491,14 @@ public struct KotoStreamingMarkdownView: View, Equatable {
     private let hugging: Bool
     private let sessionCwd: String?
     private let isolatedPreview: Bool
+    private let bubbleCache: KotoBubbleMarkdownCache?
 
-    public init(markdown: String, isStreaming: Bool = false, hugging: Bool = false, sessionCwd: String? = nil, isolatedPreview: Bool = false) {
+    public init(
+        markdown: String, isStreaming: Bool = false, hugging: Bool = false,
+        sessionCwd: String? = nil, isolatedPreview: Bool = false,
+        bubbleCache: KotoBubbleMarkdownCache? = nil
+    ) {
+        self.bubbleCache = bubbleCache
         self.markdown = markdown
         self.isStreaming = isStreaming
         self.hugging = hugging
@@ -506,11 +541,16 @@ public struct KotoStreamingMarkdownView: View, Equatable {
         }
     }
 
+    private var bubbleParser: any MarkupParser {
+        if !isStreaming, let bubbleCache { return bubbleCache }
+        return AttributedStringMarkdownParser.markdown()
+    }
+
     @ViewBuilder
     private var bubbleContent: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xxs) {
             if !markdown.isEmpty {
-                StructuredText(markdown: markdown)
+                StructuredText(markdown, parser: bubbleParser)
                     .font(.body)
                     .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
