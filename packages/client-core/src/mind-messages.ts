@@ -1,6 +1,6 @@
 import { extractInlineKotoReferenceUris, type MindMessage } from "@koto/protocol";
 
-type Attachment = { filename: string; sizeBytes: number; mimeType: string };
+type Attachment = { attachmentId?: string; filename: string; sizeBytes: number; mimeType: string };
 export type MindBubble = MindMessage & { attachments: Attachment[]; references: string[] };
 
 // Hermes history embeds Hub attachment paths in prompts. Render metadata only.
@@ -8,10 +8,10 @@ export type MindBubble = MindMessage & { attachments: Attachment[]; references: 
 export function mindBubble(message: MindMessage, sources: string[]): MindBubble {
   const attachments: Attachment[] = [];
   const text = message.text.replace(
-    /^- \[Koto Attachment\] id=[a-z0-9_-]+ name=(.+) mime=(\S+) bytes=(\d+) path=.+$/gim,
-    (_, filename: string, mimeType: string, size: string) => {
+    /^- \[Koto Attachment\] id=([a-z0-9_-]+) name=(.+) mime=(\S+) bytes=(\d+) path=.+$/gim,
+    (_, attachmentId: string, filename: string, mimeType: string, size: string) => {
       if (message.role !== "user") return filename;
-      attachments.push({ filename, sizeBytes: Number(size), mimeType });
+      attachments.push({ attachmentId, filename, sizeBytes: Number(size), mimeType });
       return "";
     },
   );

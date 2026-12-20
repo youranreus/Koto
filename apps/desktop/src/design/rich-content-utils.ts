@@ -119,6 +119,18 @@ export type InlineMentionSegment =
   | { kind: "quote"; seq: number; label: string }
   | { kind: "koto"; refKind: KotoReferenceKind; uri: string; label: string };
 
+// A sent attachment is bound by message metadata, never a workspace URL.
+function sentAttachmentId(href: string): string | undefined {
+  const prefix = "koto-attachment://file/";
+  if (!href.startsWith(prefix)) return;
+  try {
+    const id = decodeURIComponent(href.slice(prefix.length));
+    return /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? id : undefined;
+  } catch {
+    return;
+  }
+}
+
 /**
  * Parses inline file & skill mentions inside user messages:
  * - `[file:src/chart.ts:18-24]` or `@src/chart.ts:18-24`
@@ -129,6 +141,7 @@ export function parseInlineMentions(
   leadingReferences?: readonly string[] | undefined,
 ): InlineMentionSegment[] {
   const segments: InlineMentionSegment[] = [];
+  const seenAttachments = new Set<string>();
 
   if (leadingReferences && leadingReferences.length > 0) {
     for (const refStr of leadingReferences) {
@@ -159,13 +172,10 @@ export function parseInlineMentions(
     const raw = match[0] ?? "";
     if (match[2]) {
       const quoteMatch = /^#msg-(\d+)$/.exec(match[2]);
-      const attMatch = /^#att-([^)\r\n]+)$/.exec(match[2]);
+      const attachmentId = sentAttachmentId(match[2]) ?? /^#att-([^)\r\n]+)$/.exec(match[2])?.[1];
       const pasteMatch = /^#paste-(\d+)$/.exec(match[2]);
       const kotoKind = kotoReferenceKind(match[2]);
-      const unescapedLabel = raw
-        .slice(1, raw.lastIndexOf("]("))
-        .replaceAll("\\]", "]")
-        .replaceAll("\\\\", "\\");
+      const unescapedLabel = raw.slice(1, raw.lastIndexOf("](")).replaceAll(/\\([\\[\]])/gu, "$1");
       if (kotoKind) {
         segments.push({
           kind: "koto",
@@ -179,12 +189,14 @@ export function parseInlineMentions(
           seq: Number(quoteMatch[1]),
           label: unescapedLabel,
         });
-      } else if (attMatch || pasteMatch) {
-        segments.push({
-          kind: "attachment",
-          id: attMatch ? (attMatch[1] ?? "") : `paste-${pasteMatch?.[1] ?? ""}`,
-          label: unescapedLabel,
-        });
+      } else if (attachmentId || pasteMatch) {
+        const id = attachmentId ?? `paste-${pasteMatch?.[1] ?? ""}`;
+        if (!seenAttachments.has(id)) {
+          seenAttachments.add(id);
+          segments.push({ kind: "attachment", id, label: unescapedLabel });
+        }
+      } else if (match[2].startsWith("koto-attachment:")) {
+        segments.push({ kind: "text", text: unescapedLabel });
       } else if (/^(?:\/|[A-Za-z]:[/\\])[^)\r\n]+$/.test(match[2])) {
         segments.push({
           kind: "file",

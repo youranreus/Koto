@@ -201,7 +201,14 @@ describe("mapAssistantTranscript", () => {
               status: "complete",
               createdAt: "2026-12-19T01:00:00.000Z",
               references: ["koto://machine/m-remote/project/p-2"],
-              attachments: [{ filename: "log.txt", mimeType: "text/plain", sizeBytes: 128 }],
+              attachments: [
+                {
+                  attachmentId: "a-B_2",
+                  filename: "log.txt",
+                  mimeType: "text/plain",
+                  sizeBytes: 128,
+                },
+              ],
             },
           ],
         },
@@ -250,7 +257,11 @@ describe("mapAssistantTranscript", () => {
       text: "帮我检查 API 仓库",
       references: ["koto://machine/m-remote/project/p-2"],
     });
-    expect(mapped.messages[0]?.attachments?.[0]).toMatchObject({ name: "log.txt", kind: "file" });
+    expect(mapped.messages[0]?.attachments?.[0]).toMatchObject({
+      id: "a-B_2",
+      name: "log.txt",
+      kind: "file",
+    });
     expect(mapped.messages[1]).toMatchObject({
       role: "assistant",
       text: "已发起派发请求，请在下方确认。",

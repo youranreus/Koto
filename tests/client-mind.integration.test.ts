@@ -200,8 +200,15 @@ it("does not post a late upload after invalidation or reuse another pairing", as
   expect(mind.snapshot().draft.text).toBe("keep me");
   const message = mind.snapshot().messages[0];
   expect(message?.text).toBe("请查看附加的文件。");
+  const sent = request.mock.calls.find(([method]) => method === "mind.session.send")?.[1];
+  expect(sent?.attachmentIds).toEqual([expect.any(String)]);
   expect(message?.attachments).toEqual([
-    { filename: "only.txt", sizeBytes: 4, mimeType: "text/plain" },
+    {
+      attachmentId: Array.isArray(sent?.attachmentIds) ? sent.attachmentIds[0] : undefined,
+      filename: "only.txt",
+      sizeBytes: 4,
+      mimeType: "text/plain",
+    },
   ]);
 });
 it("requires explicit recovery of the matching unknown admission without touching the next draft", async () => {

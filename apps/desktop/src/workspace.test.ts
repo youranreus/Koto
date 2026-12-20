@@ -1247,7 +1247,7 @@ test("assistant attachments stay on Hub when local disconnects and an expired re
   expect(result.assistant?.failed?.input.attachments).toEqual(attachments);
   expect(result.assistant?.groups[0]?.messages[0]).toMatchObject({
     text: "历史",
-    attachments: [{ filename: "old.txt", sizeBytes: 4 }],
+    attachments: [{ attachmentId: "old", filename: "old.txt", sizeBytes: 4 }],
   });
   expect(JSON.stringify(result.assistant)).not.toContain("/private/removed");
   expect(result.assistantError).toContain("过期");

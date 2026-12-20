@@ -387,10 +387,11 @@ export function UserMessageBubble({
               );
             }
             if (seg.kind === "attachment") {
+              const name = att?.name ?? seg.label;
               return (
                 <span key={key} className="inlineMentionTag" data-mention-kind="file">
-                  <FileIcon path={seg.label} />
-                  <span>{seg.label}</span>
+                  <FileIcon path={name} />
+                  <span>{name}</span>
                 </span>
               );
             }

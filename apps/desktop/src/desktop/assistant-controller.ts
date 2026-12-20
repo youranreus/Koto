@@ -126,11 +126,15 @@ function isImageMimeOrName(mimeType?: string, filename?: string): boolean {
 
 function mapMindAttachments(
   messageId: string,
-  attachments: readonly { filename: string; mimeType?: string | undefined }[],
+  attachments: readonly {
+    attachmentId?: string;
+    filename: string;
+    mimeType?: string | undefined;
+  }[],
 ): AssistantMessage["attachments"] {
   if (attachments.length === 0) return undefined;
   return attachments.map((file, idx) => ({
-    id: `${messageId}:att:${idx}`,
+    id: file.attachmentId ?? `${messageId}:att:${idx}`,
     name: file.filename,
     kind: isImageMimeOrName(file.mimeType, file.filename) ? "image" : "file",
   }));

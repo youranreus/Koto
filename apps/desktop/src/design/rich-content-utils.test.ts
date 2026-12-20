@@ -69,6 +69,15 @@ describe("rich-content-utils: streaming code, tables, long messages & bubble wid
     });
   });
 
+  test("decodes a single attachment ID and escaped iOS label without interpreting arbitrary URLs", () => {
+    expect(
+      parseInlineMentions(String.raw`[照\[片\]\\1.png](koto-attachment://file/A%2Db_9)`),
+    ).toEqual([{ kind: "attachment", id: "A-b_9", label: "照[片]\\1.png" }]);
+    for (const value of ["bad%ZZ", "one%2Ftwo", "%252F", "id?a", "id#hash"]) {
+      const text = `[x](koto-attachment://file/${value})`;
+      expect(parseInlineMentions(text)).toEqual([{ kind: "text", text: "x" }]);
+    }
+  });
   test("parses inline file & skill mentions and highlights syntax tokens cleanly", () => {
     const segs = parseInlineMentions("[skill:潮汐核对] 请检查 @src/chart.ts:18", [
       "src/scale.ts:4",
