@@ -294,27 +294,27 @@ export class MindClient {
   removeReference(uri: string) {
     this.edit({ references: this.store.state.draft.references.filter((ref) => ref.uri !== uri) });
   }
-  private attach(ref: AttachmentRef) {
+  private attach(refs: AttachmentRef[]) {
     try {
-      this.edit({ attachments: [...this.store.state.draft.attachments, ref] });
+      this.edit({ attachments: [...this.store.state.draft.attachments, ...refs] });
     } catch (error) {
-      this.store.attachments.releaseUnused([ref], this.store.state.draft.attachments);
+      this.store.attachments.releaseUnused(refs, this.store.state.draft.attachments);
       throw error;
     }
   }
-  async importFile(path: string, current: () => boolean) {
+  async importFiles(paths: readonly string[], current: () => boolean) {
     const session = this.session?.sessionId;
     const valid = () =>
       current() && this.session?.sessionId === session && !this.store.state.pending;
-    const ref = await this.store.attachments.importFileAsync(path, valid);
+    const refs = await this.store.attachments.importFiles([...new Set(paths)], valid);
     if (!valid()) {
-      this.store.attachments.releaseUnused([ref], []);
+      this.store.attachments.releaseUnused(refs, []);
       return;
     }
-    this.attach(ref);
+    this.attach(refs);
   }
   importBytes(input: AttachmentInput) {
-    this.attach(this.store.attachments.importBytes(input));
+    this.attach([this.store.attachments.importBytes(input)]);
   }
   removeAttachment(id: string) {
     this.edit({ attachments: this.store.state.draft.attachments.filter((ref) => ref.id !== id) });

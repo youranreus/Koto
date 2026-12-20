@@ -24,8 +24,6 @@ export function attachmentError(error: unknown) {
       return "请添加非空文件。";
     case "too_many_attachments":
       return "目标设备不支持这么多附件，请先升级。";
-    case "single_attachment":
-      return "一次只能添加一个文件。";
     case "invalid_reference":
       return "无法引用这条消息，请重新选择。";
     case "missing_attachment":

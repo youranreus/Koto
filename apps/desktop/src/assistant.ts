@@ -3,7 +3,6 @@ import { extractInlineKotoReferenceUris } from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
-import { maxPastes } from "./paste.ts";
 
 type Snapshot = ReturnType<MindClient["snapshot"]>;
 function draft(input: Snapshot["draft"]) {
@@ -100,7 +99,7 @@ export class AssistantDesktop {
     intent: CollaborationIntent,
     io: AttachmentServices,
     current: () => boolean,
-    dropped?: string,
+    dropped?: readonly string[],
   ) {
     if (intent.kind === "task") return this.tasks.run(intent.action);
     if (intent.kind === "dispatch") return this.dispatch.run(intent.action);
@@ -168,8 +167,6 @@ export class AssistantDesktop {
       case "removeAttachment":
         return mind.removeAttachment(a.id);
       case "pasteText":
-        if (mind.snapshot().draft.attachments.length >= maxPastes)
-          throw Error("too_many_attachments");
         mind.importBytes({
           filename: "粘贴的文本.txt",
           mimeType: "text/plain",
@@ -179,12 +176,10 @@ export class AssistantDesktop {
         return;
       case "attachFile":
       case "pasteAttachment": {
-        if (mind.snapshot().draft.attachments.length >= maxPastes)
-          throw Error("too_many_attachments");
         const file =
-          dropped === undefined ? await io.attachment?.(a.kind, current) : { path: dropped };
+          dropped === undefined ? await io.attachment?.(a.kind, current) : { paths: dropped };
         if (!file || !current()) return;
-        if ("path" in file) await mind.importFile(file.path, current);
+        if ("paths" in file) await mind.importFiles(file.paths, current);
         else mind.importBytes(file);
         return;
       }
@@ -193,8 +188,6 @@ export class AssistantDesktop {
 }
 export function assistantFailure(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  if (message === "invalid_attachment_size") return "请选择大小不超过 10 MiB 的非空文件。";
-  if (message === "too_many_attachments") return "每条消息最多添加 5 个附件。";
   if (message === "draft_changed") return "草稿已经变化，请核对后再发送。";
   if (message === "attachment_changed" || message === "unsafe_attachment_file")
     return "附件已失效，请重新选择文件。";

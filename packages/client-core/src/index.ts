@@ -37,7 +37,7 @@ import {
   worktreeRemoveResultSchema,
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
-import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachments.ts";
+import type { AttachmentInput, AttachmentRef } from "./attachments.ts";
 import { DraftUploads } from "./draft-uploads.ts";
 import { pasteUploadId } from "./paste-upload-id.ts";
 
@@ -1126,23 +1126,40 @@ export class LocalClient {
   }
   private draftRevision = 0;
   private readonly importing = new Map<number, number>();
-  async stageAttachment(target: DraftTarget, path: string, inlineToken?: string) {
+  stageAttachment(target: DraftTarget, path: string) {
+    return this.stageAttachments(target, [{ path }]);
+  }
+  async stageAttachments(
+    target: DraftTarget,
+    entries: readonly (
+      | { path: string; inlineToken?: string | undefined }
+      | { inlineToken: string }
+    )[],
+  ) {
     this.draft(target);
     const vault = this.vault();
     const selection = this.selection;
     const generation = this.uploadGeneration;
     const current = () => selection === this.selection && generation === this.uploadGeneration;
-    this.importing.set(selection, (this.importing.get(selection) ?? 0) + 1);
+    const paths = entries.flatMap((entry) => ("path" in entry ? [entry.path] : []));
+    this.importing.set(selection, (this.importing.get(selection) ?? 0) + paths.length);
     this.publish();
     try {
-      const ref = await vault.importFileAsync(path, current);
+      const refs = await vault.importFiles(paths, current);
       if (!current()) {
-        vault.releaseUnused([ref], []);
+        vault.releaseUnused(refs, []);
         throw Error("invalid_upload_target");
       }
-      this.attach(target, () => ref, inlineToken);
+      let index = 0;
+      this.attach(
+        target,
+        entries.map((entry) => ({
+          inlineToken: entry.inlineToken,
+          ref: "path" in entry ? refs[index++] : undefined,
+        })),
+      );
     } finally {
-      const count = (this.importing.get(selection) ?? 1) - 1;
+      const count = (this.importing.get(selection) ?? paths.length) - paths.length;
       if (count) this.importing.set(selection, count);
       else this.importing.delete(selection);
       this.publish();
@@ -1170,45 +1187,49 @@ export class LocalClient {
   }
   private attach(
     target: DraftTarget,
-    select: (vault: AttachmentVault) => AttachmentRef,
-    inlineToken?: string,
+    entries: readonly { ref?: AttachmentRef | undefined; inlineToken?: string | undefined }[],
   ) {
-    const draft = this.draft(target);
     const vault = this.vault();
-    const ref = select(vault);
+    const staged = entries.flatMap(({ ref }) => (ref ? [ref] : []));
     try {
-      // Publish the file and its local path in one snapshot. Otherwise the
-      // renderer inserts a temporary chip before the path arrives.
+      // A single snapshot prevents an interim placeholder chip or a partially
+      // sendable draft. Re-read the text after staging to retain concurrent edits.
+      const draft = this.draft(target);
       let prompt = draft.prompt;
-      if (inlineToken && !prompt.includes(inlineToken)) {
-        const separator = prompt && !/\s$/.test(prompt) ? " " : "";
-        prompt += `${separator}${inlineToken} `;
-      }
       const attachments = [...(draft.attachments ?? [])];
-      const index = inlineToken
-        ? attachments.findIndex((item) => this.pathChips.get(item.id) === inlineToken)
-        : -1;
-      if (index >= 0 && attachments[index]?.sha256 === ref.sha256) {
-        vault.releaseUnused([ref], []);
-        return;
+      for (const { ref, inlineToken } of entries) {
+        if (inlineToken && !prompt.includes(inlineToken)) {
+          const separator = prompt && !/\s$/.test(prompt) ? " " : "";
+          prompt += `${separator}${inlineToken} `;
+        }
+        if (!ref) continue;
+        const index = inlineToken
+          ? attachments.findIndex((item) => this.pathChips.get(item.id) === inlineToken)
+          : -1;
+        if (index >= 0 && attachments[index]?.sha256 === ref.sha256) {
+          vault.releaseUnused([ref], []);
+          continue;
+        }
+        if (inlineToken) this.pathChips.set(ref.id, inlineToken);
+        attachments[index < 0 ? attachments.length : index] = ref;
       }
-      if (inlineToken) this.pathChips.set(ref.id, inlineToken);
-      attachments[index < 0 ? attachments.length : index] = ref;
-      this.replaceDraft({ ...draft, prompt, attachments });
+      this.replaceDraft({ ...draft, prompt, ...(attachments.length ? { attachments } : {}) });
     } catch (error) {
-      this.pathChips.delete(ref.id);
+      for (const ref of staged) this.pathChips.delete(ref.id);
       // A directory fsync may have failed after rename. Check durable state before deletion.
       try {
-        vault.releaseUnused([ref], allAttachments(this.storage.load()));
+        vault.releaseUnused(staged, allAttachments(this.storage.load()));
       } catch {}
       throw error;
     }
   }
   attachFile(target: DraftTarget, absolutePath: string, mimeType?: string) {
-    this.attach(target, (vault) => vault.importFile(absolutePath, mimeType));
+    this.draft(target);
+    this.attach(target, [{ ref: this.vault().importFile(absolutePath, mimeType) }]);
   }
   attachBytes(target: DraftTarget, input: AttachmentInput) {
-    this.attach(target, (vault) => vault.importBytes(input));
+    this.draft(target);
+    this.attach(target, [{ ref: this.vault().importBytes(input) }]);
   }
   removeAttachment(target: DraftTarget, id: string) {
     const draft = this.draft(target);

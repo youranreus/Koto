@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FileLocalStorage, LocalClient } from "@koto/client-core";
 import { expect, test, vi } from "vitest";
-import { pastedAttachment } from "./attachment-input.ts";
+import { pastedAttachment, validDroppedPaths } from "./attachment-input.ts";
 import { LocalDesktop } from "./local.ts";
 
 test("only native file URLs confirmed by the user or actual clipboard images may be pasted", async () => {
@@ -19,10 +19,10 @@ test("only native file URLs confirmed by the user or actual clipboard images may
   const paste = () => pastedAttachment([entry], confirm);
   expect(await paste()).toBeUndefined();
   expect(entry.getType).toHaveBeenCalledWith(format);
-  expect(confirm).toHaveBeenCalledWith(path);
+  expect(confirm).toHaveBeenCalledWith([path]);
   expect(entry.getType).toHaveBeenCalledTimes(1);
   confirm.mockReturnValue(true);
-  expect(await paste()).toEqual({ path });
+  expect(await paste()).toEqual({ paths: [path] });
   for (const value of [
     path,
     "https://site",
@@ -44,6 +44,37 @@ test("only native file URLs confirmed by the user or actual clipboard images may
   });
   entry.types = ["text/plain"];
   await expect(paste()).rejects.toThrow();
+});
+
+test("the drop channel only accepts complete batches of absolute file paths", () => {
+  expect(validDroppedPaths(["/tmp/a", "/tmp/b"])).toBe(true);
+  for (const invalid of [
+    "/tmp/a",
+    [],
+    ["/tmp/a", ""],
+    ["/tmp/a", "../b"],
+    ["/tmp/a", null],
+    ["a\0b"],
+  ]) {
+    expect(validDroppedPaths(invalid)).toBe(false);
+  }
+});
+
+test("multi-file paste validates the whole list before one confirmation", async () => {
+  const confirm = vi.fn(() => true);
+  const item = (value: string) => ({
+    types: ["text/uri-list"],
+    getType: async () => new Blob([value]),
+  });
+  const paths = ["/tmp/a", "/tmp/b c", "/tmp/d"];
+  const files = [item("file:///tmp/a\r\nfile:///tmp/b%20c"), item("file:///tmp/d")];
+  await expect(
+    pastedAttachment([...files, item("https://example.invalid")], confirm),
+  ).rejects.toThrow();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(await pastedAttachment(files, confirm)).toEqual({ paths });
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm).toHaveBeenCalledWith(paths);
 });
 
 function fixture(after: (fn: () => void) => void) {
@@ -68,7 +99,9 @@ function fixture(after: (fn: () => void) => void) {
   const path = join(dir, "a.txt");
   writeFileSync(path, "abc");
   const client = new LocalClient({ storage });
-  const attachment = vi.fn(async (): Promise<{ path: string } | undefined> => ({ path }));
+  const attachment = vi.fn(
+    async (): Promise<{ paths: string[] } | undefined> => ({ paths: [path] }),
+  );
   const desktop = new LocalDesktop(client, { pick: async () => undefined, attachment }, vi.fn());
   after(() => desktop.close());
   return { client, storage, path, attachment, desktop };
@@ -92,7 +125,7 @@ test("a dropped local file is first published together with its path chip", asyn
     unsubscribe();
   });
   await desktop.run({ kind: "draft", projectId: "p", prompt: "keep" });
-  const result = await desktop.run(attach, path);
+  const result = await desktop.run(attach, [path]);
   expect(result.composer?.attachments).toHaveLength(1);
   expect(new Set(prompts)).toEqual(new Set([`keep [a.txt](${path}) `]));
 });
@@ -107,17 +140,17 @@ test("dropping the same path twice keeps one upload and different paths stay ind
     vi.fn(),
   );
   onTestFinished(() => desktop.close());
-  const first = await desktop.run(attach, path);
-  const second = await desktop.run(attach, path);
+  const first = await desktop.run(attach, [path]);
+  const second = await desktop.run(attach, [path]);
   expect(second.composer).toEqual(first.composer);
   const other = join(path, "..", "other");
   mkdirSync(other);
   const sameName = join(other, "a.txt");
   writeFileSync(sameName, "abc");
-  const both = await desktop.run(attach, sameName);
+  const both = await desktop.run(attach, [sameName]);
   expect(both.composer?.attachments).toHaveLength(2);
   writeFileSync(sameName, "changed");
-  const changed = await desktop.run(attach, sameName);
+  const changed = await desktop.run(attach, [sameName]);
   expect(changed.composer?.attachments?.map((a) => a.sizeBytes)).toEqual([3, 7]);
   expect(changed.composer?.attachments?.[0]).toEqual(first.composer?.attachments?.[0]);
   const files = changed.composer?.attachments ?? [];
@@ -132,6 +165,42 @@ test("dropping the same path twice keeps one upload and different paths stay ind
   });
   expect(removed.composer?.attachments).toEqual([files[1]]);
   expect(removed.composer?.prompt.trim()).toBe(`[a.txt](${sameName})`);
+});
+
+test("a multi-file drop or native selection is committed once, or rolled back in full", async ({
+  onTestFinished,
+}) => {
+  const { client, path } = fixture(onTestFinished);
+  const paths = Array.from({ length: 6 }, (_, index) => join(path, "..", `item-${index}.txt`));
+  const desktop = new LocalDesktop(
+    client,
+    {
+      localPaths: true,
+      pick: async () => undefined,
+      attachment: async () => ({ paths }),
+    },
+    vi.fn(),
+  );
+  onTestFinished(() => desktop.close());
+  const lengths = new Set<number>();
+  const stop = client.subscribe(({ composer }) => {
+    if (composer?.attachments?.length) lengths.add(composer.attachments.length);
+  });
+  onTestFinished(() => {
+    stop();
+  });
+  const failed = await desktop.run(attach, [path, ...paths]);
+  expect(failed.error).toBeTruthy();
+  expect(lengths.size).toBe(0);
+  for (const file of paths) writeFileSync(file, "test");
+  const picked = await desktop.run(attach);
+  expect(picked.composer?.attachments?.map((file) => file.filename)).toEqual(
+    paths.map((_, i) => `item-${i}.txt`),
+  );
+  expect([...lengths]).toEqual([6]);
+  const dropped = await desktop.run(attach, [path, ...paths, path]);
+  expect(dropped.composer?.attachments).toHaveLength(7);
+  expect([...lengths]).toEqual([6, 7]);
 });
 
 test("offline native selection and removal survive restart without showing source paths", async ({
@@ -170,7 +239,7 @@ test("a picker cannot commit after a second cancelled picker, target switch and 
 }) => {
   const { desktop, attachment, path, storage } = fixture(onTestFinished);
   for (const action of ["cancel", "switch", "close"]) {
-    const late = Promise.withResolvers<{ path: string }>();
+    const late = Promise.withResolvers<{ paths: string[] }>();
     attachment.mockReturnValueOnce(late.promise);
     const picking = desktop.run(attach);
     if (action === "cancel") {
@@ -180,7 +249,7 @@ test("a picker cannot commit after a second cancelled picker, target switch and 
       expect((await desktop.run({ kind: "select", projectId: "q" })).projectId).toBe("q");
       await desktop.run({ kind: "select", projectId: "p" });
     } else desktop.close();
-    late.resolve({ path });
+    late.resolve({ paths: [path] });
     await picking;
     expect(new LocalClient({ storage }).snapshot().composer?.attachments).toBeUndefined();
   }
@@ -319,23 +388,23 @@ test("dropping a directory (inside or outside workspace) inserts an inline folde
   const outsideImage = join(outsideDir, "shot.png");
   writeFileSync(outsideImage, Buffer.from([137, 80, 78, 71]));
 
-  const first = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, insideDir);
+  const first = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, [insideDir]);
   expect(first.error).toBeUndefined();
   expect(first.composer?.prompt).toContain("[ui](packages/ui/)");
 
-  const second = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideDir);
+  const second = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, [outsideDir]);
   expect(second.error).toBeUndefined();
   expect(second.composer?.prompt).toContain(`(${outsideDir}/)`);
   expect(second.composer?.prompt).not.toContain("/](");
 
   // Local files retain the path token and transfer the selected version.
-  const third = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideText);
+  const third = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, [outsideText]);
   expect(third.error).toBeUndefined();
   expect(third.composer?.prompt).toContain(`[notes.md](${outsideText})`);
   expect(third.composer?.attachments ?? []).toHaveLength(1);
 
   // External image file: uses real local path token AND attaches image bytes for multimodal models
-  const fourth = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, outsideImage);
+  const fourth = await freshDesktop.run({ kind: "attachFile", projectId: "p" }, [outsideImage]);
   expect(fourth.error).toBeUndefined();
   expect(fourth.composer?.prompt).toContain(`[shot.png](${outsideImage})`);
   expect(fourth.composer?.attachments).toHaveLength(2);

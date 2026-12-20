@@ -342,7 +342,7 @@ test("remote draft accepts a verified drop but refuses delayed native input acro
   const { dir, open } = profile(onTestFinished);
   const p = open();
   p.pair(auth);
-  const selection = Promise.withResolvers<{ path: string }>();
+  const selection = Promise.withResolvers<{ paths: string[] }>();
   const attachment = vi.fn(() => selection.promise);
   const app = new DesktopWorkspace(
     dir,
@@ -365,14 +365,14 @@ test("remote draft accepts a verified drop but refuses delayed native input acro
   const path = join(dir, "input.txt");
   writeFileSync(path, "ok");
   const intent = { kind: "attachFile", projectId: "p", targetKey } as const;
-  expect((await app.run(intent, "")).error).toContain("一个文件");
-  const dropped = await app.run(intent, path);
+  expect((await app.run(intent, [])).error).toContain("无法添加附件");
+  const dropped = await app.run(intent, [path]);
   expect(dropped.composer?.attachments).toHaveLength(1);
   expect(attachment).not.toHaveBeenCalled();
   const delayed = app.run({ ...intent, kind: "pasteAttachment" });
   expect(attachment).toHaveBeenCalledOnce();
   const local = await app.run({ kind: "switch", machineId: "mac", targetKey });
-  selection.resolve({ path });
+  selection.resolve({ paths: [path] });
   expect((await delayed).machineId).toBe("mac");
   const returned = await app.run({
     kind: "switch",
@@ -465,7 +465,7 @@ test("a remote upload completing after switching to the same project locally can
   await app.run({ kind: "draft", ...target, prompt: "remote" });
   const path = join(dir, "input.txt");
   writeFileSync(path, "ok");
-  const draft = await app.run({ kind: "attachFile", ...target }, path);
+  const draft = await app.run({ kind: "attachFile", ...target }, [path]);
   const id = draft.composer?.attachments?.[0]?.id;
   if (!id) throw Error("missing file");
   const sending = app.run({
@@ -633,7 +633,7 @@ test("offline assistant drafts and native copies survive restart but stale or pa
   const p = open();
   p.pair(auth);
   p.save({ ...p.current, mode: "remote" });
-  const io = { ...services(), attachment: vi.fn(async () => ({ path: join(dir, "test.txt") })) };
+  const io = { ...services(), attachment: vi.fn(async () => ({ paths: [join(dir, "test.txt")] })) };
   writeFileSync(join(dir, "test.txt"), "test data");
   const app = new DesktopWorkspace(dir, p, io, vi.fn());
   onTestFinished(() => app.close());
@@ -1157,7 +1157,7 @@ test("assistant attachments stay on Hub when local disconnects and an expired re
   const p = open();
   p.save({ ...p.current, mode: "cli", localId: "mac" });
   p.pair(auth);
-  const io = { ...services(), attachment: async () => ({ path: join(dir, "notes.txt") }) };
+  const io = { ...services(), attachment: async () => ({ paths: [join(dir, "notes.txt")] }) };
   writeFileSync(join(dir, "notes.txt"), "text");
   const local = machine("mac");
   io.connect.mockResolvedValueOnce(local);

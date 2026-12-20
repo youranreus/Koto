@@ -28,7 +28,7 @@ import {
   updatesChannel,
   type View,
 } from "../src/access.ts";
-import { pastedAttachment } from "../src/attachment-input.ts";
+import { pastedAttachment, validDroppedPaths } from "../src/attachment-input.ts";
 import { diffChannel, parseDiffRequest } from "../src/diff-access.ts";
 import { localMachineEnrolled } from "../src/discovery.ts";
 import { fileChannel, parseFileRequest } from "../src/file-access.ts";
@@ -392,22 +392,23 @@ function localWorkspace() {
           const { canceled, filePaths } = await choose(owner, {
             title: "选择附件",
             defaultPath: devConfig.workspaceDir,
-            properties: ["openFile", "noResolveAliases"],
+            properties: ["openFile", "multiSelections", "noResolveAliases"],
           });
-          return active() && !canceled && filePaths.length === 1 && filePaths[0]
-            ? { path: filePaths[0] }
-            : undefined;
+          return active() && !canceled && filePaths.length > 0 ? { paths: filePaths } : undefined;
         }
         const items = await clipboard.read();
         if (!active()) return;
         const input = await pastedAttachment(
           items,
-          (path) =>
+          (paths) =>
             active() &&
             !headless &&
             dialog.showMessageBoxSync(owner, {
-              message: "将这个文件添加为附件？",
-              detail: path,
+              message:
+                paths.length === 1
+                  ? "将这个文件添加为附件？"
+                  : `将这 ${paths.length} 个文件添加为附件？`,
+              detail: paths.join("\n"),
               buttons: ["取消", "添加"],
               defaultId: 0,
               cancelId: 0,
@@ -789,13 +790,13 @@ function registerIpc() {
   ipcMain.handle(dropChannel, async (event, ...args: unknown[]) =>
     recordIpcCall(dropChannel, async () => {
       assertTrusted(event);
-      const [payload, filePath] = args;
+      const [payload, paths] = args;
       const intent = parseIntent(payload);
       if (
         args.length !== 2 ||
         (intent.kind !== "attachFile" &&
           !(intent.kind === "assistant" && intent.action.kind === "attachFile")) ||
-        typeof filePath !== "string" ||
+        !validDroppedPaths(paths) ||
         panels > 0 ||
         !mainWindow ||
         mainWindow.isDestroyed() ||
@@ -804,7 +805,7 @@ function registerIpc() {
         throw new StatusDenied("拒绝访问");
       }
       try {
-        return await activeWorkspace().run(intent, filePath);
+        return await activeWorkspace().run(intent, paths);
       } catch {
         throw Error("无法添加附件");
       }

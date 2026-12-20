@@ -1188,58 +1188,34 @@ export class LocalDesktop {
   }
   private async attach(
     intent: ComposerAction & { kind: "attachFile" | "pasteAttachment" },
-    dropped?: string,
+    dropped?: readonly string[],
   ): Promise<View> {
     const generation = this.generation;
     const current = () => generation === this.generation;
     try {
       composerTarget(this.client.snapshot(), intent);
-      if (dropped === "") throw Error("single_attachment");
-      const appendDraftToken = (token: string) => {
-        const snapshot = this.client.snapshot();
-        const target = composerTarget(snapshot, intent);
-        const currentDraft =
-          snapshot.composer &&
-          snapshot.composer.projectId === target.projectId &&
-          snapshot.composer.sessionId === target.sessionId
-            ? snapshot.composer
-            : {
-                projectId: target.projectId,
-                ...(target.sessionId ? { sessionId: target.sessionId } : {}),
-                prompt: "",
-              };
-        if (!currentDraft.prompt.includes(token)) {
-          const { attachments: _attachments, references: _references, ...editable } = currentDraft;
-          const sepStr =
-            currentDraft.prompt.length > 0 && !/\s$/.test(currentDraft.prompt) ? " " : "";
-          this.client.saveDraft({
-            ...editable,
-            prompt: `${currentDraft.prompt}${sepStr}${token} `,
-          });
-        }
-      };
-
-      if (dropped !== undefined && isDirectoryPath(dropped)) {
-        const snapshot = this.client.snapshot();
-        appendDraftToken(formatLocalPathToken(dropped, snapshot.project?.rootPath, true));
-        return this.view();
-      }
       const attachment =
-        dropped !== undefined
-          ? { path: dropped }
-          : await this.services.attachment?.(intent.kind, current);
+        dropped === undefined
+          ? await this.services.attachment?.(intent.kind, current)
+          : { paths: dropped };
       if (!attachment || !current()) return this.view();
       const snapshot = this.client.snapshot();
       const target = composerTarget(snapshot, intent);
-      if ("path" in attachment) {
-        if (isDirectoryPath(attachment.path)) {
-          appendDraftToken(formatLocalPathToken(attachment.path, snapshot.project?.rootPath, true));
-          return this.view();
-        }
-        const inlineToken = this.services.localPaths
-          ? formatLocalPathToken(attachment.path, snapshot.project?.rootPath, false)
-          : undefined;
-        await this.client.stageAttachment(target, attachment.path, inlineToken);
+      if ("paths" in attachment) {
+        if (!attachment.paths.length || attachment.paths.some((path) => !path))
+          throw Error("invalid_attachment");
+        const entries = [...new Set(attachment.paths)].map((path) => {
+          if (isDirectoryPath(path)) {
+            return { inlineToken: formatLocalPathToken(path, snapshot.project?.rootPath, true) };
+          }
+          return {
+            path,
+            inlineToken: this.services.localPaths
+              ? formatLocalPathToken(path, snapshot.project?.rootPath, false)
+              : undefined,
+          };
+        });
+        await this.client.stageAttachments(target, entries);
       } else {
         this.client.attachBytes(target, attachment);
       }
@@ -1248,12 +1224,12 @@ export class LocalDesktop {
       if (!current()) return this.view();
       const fallback =
         intent.kind === "pasteAttachment"
-          ? "无法粘贴，请复制一张图片或一个文件后重试。"
+          ? "无法粘贴，请复制图片或文件后重试。"
           : "无法添加附件，请检查文件和访问权限后重试。";
       return { ...this.view(), error: attachmentError(error) ?? fallback };
     }
   }
-  async run(intent: Intent, dropped?: string): Promise<View> {
+  async run(intent: Intent, dropped?: readonly string[]): Promise<View> {
     if (intent.kind === "read") return this.view();
     if (intent.kind === "workspaceOptions") {
       try {

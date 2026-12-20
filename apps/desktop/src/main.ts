@@ -32,7 +32,7 @@ import {
   type View,
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
-import { pastedAttachment } from "./attachment-input.ts";
+import { pastedAttachment, validDroppedPaths } from "./attachment-input.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { localMachineEnrolled } from "./discovery.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
@@ -301,21 +301,22 @@ function localWorkspace() {
         if (kind === "attachFile") {
           const { canceled, filePaths } = await choose(owner, {
             title: "选择附件",
-            properties: ["openFile", "noResolveAliases"],
+            properties: ["openFile", "multiSelections", "noResolveAliases"],
           });
-          return active() && !canceled && filePaths.length === 1 && filePaths[0]
-            ? { path: filePaths[0] }
-            : undefined;
+          return active() && !canceled && filePaths.length > 0 ? { paths: filePaths } : undefined;
         }
         const items = await clipboard.read();
         if (!active()) return;
         const input = await pastedAttachment(
           items,
-          (path) =>
+          (paths) =>
             active() &&
             dialog.showMessageBoxSync(owner, {
-              message: "将这个文件添加为附件？",
-              detail: path,
+              message:
+                paths.length === 1
+                  ? "将这个文件添加为附件？"
+                  : `将这 ${paths.length} 个文件添加为附件？`,
+              detail: paths.join("\n"),
               buttons: ["取消", "添加"],
               defaultId: 0,
               cancelId: 0,
@@ -523,14 +524,14 @@ function start() {
   // Isolated preload supplies the OS path of a real File from a trusted drop.
   // The public local channel never accepts a path.
   ipcMain.handle(dropChannel, async (event, ...args: unknown[]) => {
-    const [payload, path] = args;
+    const [payload, paths] = args;
     const intent = localIntent(main?.webContents, event, [payload]);
     if (
       sandboxCheck ||
       args.length !== 2 ||
       (intent.kind !== "attachFile" &&
         !(intent.kind === "assistant" && intent.action.kind === "attachFile")) ||
-      typeof path !== "string" ||
+      !validDroppedPaths(paths) ||
       panels > 0 ||
       !main ||
       main.isDestroyed() ||
@@ -538,7 +539,7 @@ function start() {
     )
       throw new StatusDenied("拒绝访问");
     try {
-      return await activeWorkspace().run(intent, path);
+      return await activeWorkspace().run(intent, paths);
     } catch {
       throw Error("无法添加附件");
     }

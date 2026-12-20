@@ -133,6 +133,20 @@ export class AttachmentVault {
   }
   // Desktop selection streams into a private staging file. Keep a single bounded
   // buffer alive and yield between reads, including when the source is local.
+  async importFiles(paths: readonly string[], current: () => boolean): Promise<AttachmentRef[]> {
+    const staged: AttachmentRef[] = [];
+    try {
+      for (const path of paths) {
+        if (!current()) throw Error("invalid_upload_target");
+        staged.push(await this.importFileAsync(path, current));
+      }
+      if (!current()) throw Error("invalid_upload_target");
+      return staged;
+    } catch (error) {
+      this.releaseUnused(staged, []);
+      throw error;
+    }
+  }
   async importFileAsync(absolutePath: string, current: () => boolean): Promise<AttachmentRef> {
     const path = canonical(absolutePath);
     if ((await realpath(path)) !== path || !(await lstat(path)).isFile())

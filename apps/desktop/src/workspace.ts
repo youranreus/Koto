@@ -947,7 +947,7 @@ export class DesktopWorkspace {
     }
     return { tools };
   }
-  async run(intent: Intent, dropped?: string): Promise<View> {
+  async run(intent: Intent, dropped?: readonly string[]): Promise<View> {
     if (
       this.closed ||
       (dropped !== undefined &&
