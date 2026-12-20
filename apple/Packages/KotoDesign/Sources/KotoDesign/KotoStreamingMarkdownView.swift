@@ -397,9 +397,10 @@ private struct SessionFileAttachment: Textual.Attachment {
 /// Operates on parsed runs so fenced code and ordinary web links stay unchanged.
 struct KotoSessionPathMarkdownParser: MarkupParser {
     let cwd: String
+    var cache: KotoBubbleMarkdownCache? = nil
 
     func attributedString(for input: String) throws -> AttributedString {
-        var result = try AttributedStringMarkdownParser.markdown().attributedString(for: input)
+        var result = try cache?.attributedString(for: input) ?? AttributedStringMarkdownParser.markdown().attributedString(for: input)
         var hasFileLinks = false
         for run in Array(result.runs) {
             let location: KotoSessionFileLocation?
@@ -517,7 +518,8 @@ public struct KotoStreamingMarkdownView: View, Equatable {
 
     private var documentParser: any MarkupParser {
         if isolatedPreview { return KotoPreviewMarkdownParser() }
-        if let sessionCwd { return KotoSessionPathMarkdownParser(cwd: sessionCwd) }
+        if let sessionCwd { return KotoSessionPathMarkdownParser(cwd: sessionCwd, cache: isStreaming ? nil : bubbleCache) }
+        if !isStreaming, let bubbleCache { return bubbleCache }
         return AttributedStringMarkdownParser.markdown()
     }
 

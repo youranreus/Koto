@@ -7,8 +7,7 @@ struct KotoIOSCodingSessionDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
 
-    @State private var scrollFollowState = KotoStreamScrollFollowState()
-    @State private var isUserScrollDragging = false
+    @State private var scrollControls = ConversationScrollControls()
     @State private var scrollToBottomToken = 0
     @State private var reopening = false
     @State private var fileReference: FileReference?
@@ -18,7 +17,6 @@ struct KotoIOSCodingSessionDetailView: View {
         let sessionID: String
         let location: KotoSessionFileLocation
     }
-    @State private var readingPosition = ScrollPosition(idType: String.self)
     @State private var skillNames: Set<String> = []
 
     private struct SkillSource: Equatable {
@@ -229,38 +227,21 @@ struct KotoIOSCodingSessionDetailView: View {
             return false
         })?.id
 
-        let streamSignature = [
-            model.activeCodingSessionId ?? "none",
-            "\(timeline.items.count)",
-            "\(timeline.pendingRuntimeRequests.count)",
-            "\(timeline.activeStream?.markdown.count ?? 0)",
-            "\(timeline.activeStream?.thinking.count ?? 0)",
-            "\(timeline.activeStream?.toolCalls.count ?? 0)",
-            "\(timeline.activeStream?.isRunning ?? false)",
-        ].joined(separator: "|")
-
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
-                if let inlineError = model.codingInlineErrorMessage, !inlineError.isEmpty {
-                    inlineErrorCard(inlineError)
-                }
-
-                if let session, let sourceSessionId = session.handoffFromSessionId {
-                    handoffLineageBanner(session: session, sourceSessionId: sourceSessionId)
-                }
-
-                if timeline.adeSegments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
-                    emptySessionTimelinePlaceholder(session: session)
-                } else {
-                    ForEach(timeline.adeSegments) { segment in
-                        adeSegmentRow(
-                            segment,
-                            annotateAsMindDispatched: isMindOrigin && (segment.id == firstUserEntryId),
-                            sourceMindSessionId: session?.sourceMindSessionId
-                        )
-                        .id(segment.id)
+        let segments = timeline.adeSegments
+        return GeometryReader { geometry in
+            ConversationTimeline(
+                insets: geometry.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
+                entries: segments, bottomToken: scrollToBottomToken, controls: scrollControls,
+                header: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                    if let error = model.codingInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
+                    if let session, let sourceID = session.handoffFromSessionId {
+                        handoffLineageBanner(session: session, sourceSessionId: sourceID)
                     }
-
+                    if segments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
+                        emptySessionTimelinePlaceholder(session: session)
+                    }
+                }),
+                footer: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                     ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
                         KotoIOSRuntimeRequestCardView(
                             request: request,
@@ -282,55 +263,33 @@ struct KotoIOSCodingSessionDetailView: View {
                             onJumpToSession: nil
                         )
                     }
+                }),
+                rowContext: skillNames,
+                markdownTexts: { segment in
+                    if case .assistantTurn(let turn) = segment, !turn.isRunning { return turn.markdownSegments }
+                    return []
+                },
+                row: { index, cache in
+                    let segment = segments[index]
+                    return AnyView(adeSegmentRow(
+                        segment, markdownCache: cache,
+                        annotateAsMindDispatched: isMindOrigin && segment.id == firstUserEntryId,
+                        sourceMindSessionId: session?.sourceMindSessionId
+                    ))
                 }
-
-                Color.clear
-                    .frame(height: 14)
-                    .id("ios-coding-bottom")
-            }
-            .scrollTargetLayout()
-            .padding(.top, 12)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-        }
-        .followConversation(
-            state: $scrollFollowState, dragging: $isUserScrollDragging,
-            position: $readingPosition, bottomID: "ios-coding-bottom"
-        )
-        .onChange(of: model.activeCodingSessionId) { _, _ in
-            scrollFollowState.resetForSessionSwitch()
-            readingPosition.scrollTo(id: "ios-coding-bottom", anchor: .bottom)
-        }
-        .onChange(of: streamSignature) { _, _ in
-            guard scrollFollowState.isPinnedToBottom, !isUserScrollDragging else { return }
-            readingPosition.scrollTo(id: "ios-coding-bottom", anchor: .bottom)
-        }
-        .onChange(of: scrollToBottomToken) { _, _ in
-            withAnimation(.easeOut(duration: 0.18)) {
-                readingPosition.scrollTo(id: "ios-coding-bottom", anchor: .bottom)
-            }
+            )
+            .id(model.activeCodingSessionId)
+            .ignoresSafeArea(.container, edges: .vertical)
         }
         .overlay(alignment: .bottomTrailing) {
-            if scrollFollowState.showsScrollToBottomButton {
-                Button {
-                    scrollFollowState.userDidTapScrollToBottom()
-                    scrollToBottomToken += 1
-                } label: {
-                    KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .kotoFloatingOrbGlass(interactive: true)
-                .padding(.trailing, 16)
-                .padding(.bottom, 10)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
-            }
+            ConversationBottomButton(controls: scrollControls) { scrollToBottomToken += 1 }
         }
     }
 
     @ViewBuilder
     private func adeSegmentRow(
         _ segment: KotoADETimelineSegment,
+        markdownCache: KotoBubbleMarkdownCache,
         annotateAsMindDispatched: Bool,
         sourceMindSessionId: String?
     ) -> some View {
@@ -352,7 +311,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 if turn.isRunning {
                     KotoIOSWorkingTime(turn: model.activeCodingSessionDetail?.activeTurn)
                 }
-                KotoADEAssistantTurnView(turn: turn, sessionCwd: model.activeCodingSession?.cwd)
+                KotoADEAssistantTurnView(turn: turn, sessionCwd: model.activeCodingSession?.cwd, markdownCache: markdownCache)
             }
 
         case .turnStatus(let entry):
@@ -447,7 +406,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     EmptyView()
                 }
             }
-            .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in (width - 32) * 0.86 }
+            .modifier(ProjectBubbleWidth())
         }
     }
 
@@ -926,7 +885,6 @@ struct KotoIOSCodingSessionDetailView: View {
                 .padding()
             } else {
                 KotoIOSCodingFloatingComposer(model: model) {
-                    scrollFollowState.userDidSendMessage()
                     scrollToBottomToken += 1
                 }
                 .padding(.horizontal, 19)
@@ -934,6 +892,14 @@ struct KotoIOSCodingSessionDetailView: View {
             }
         }
         .padding(.top, 6)
+    }
+}
+
+private struct ProjectBubbleWidth: ViewModifier {
+    @Environment(\.conversationBubbleWidth) private var width
+
+    func body(content: Content) -> some View {
+        content.frame(width: width, alignment: .trailing)
     }
 }
 

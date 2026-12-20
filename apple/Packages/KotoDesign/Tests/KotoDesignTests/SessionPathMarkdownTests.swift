@@ -6,6 +6,17 @@ import Textual
 
 @MainActor
 struct SessionPathMarkdownTests {
+    @Test func prefetchKeepsFileDecorationsLocalToTheProject() throws {
+        let cache = KotoBubbleMarkdownCache()
+        let text = "[file](src/App.swift#L12)"
+        _ = try cache.attributedString(for: text)
+        let parser = KotoSessionPathMarkdownParser(cwd: "/repo", cache: cache)
+        let rendered = try parser.attributedString(for: text)
+        #expect(rendered.runs.first?.link?.absoluteString == "koto-session-file:/src/App.swift#L12")
+        #expect(rendered.runs.compactMap { $0.textual.attachment }.count == 1)
+        #expect(try cache.attributedString(for: text).runs.first?.link?.scheme == nil)
+    }
+
     @Test func decoratesOnlySessionFilesAndKeepsLinkedLabels() throws {
         let parser = KotoSessionPathMarkdownParser(cwd: "/worktrees/a")
         let parsed = try parser.attributedString(for: """

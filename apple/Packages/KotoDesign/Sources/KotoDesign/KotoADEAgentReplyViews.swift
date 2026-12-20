@@ -712,10 +712,15 @@ public struct KotoADEFooterView: View {
 public struct KotoADEAssistantTurnView: View {
     private let turn: KotoADEAssistantTurn
     private let unfoldWorkGroupInitially: Bool
+    private let markdownCache: KotoBubbleMarkdownCache?
     private let sessionCwd: String?
     @State private var isTurnHovered = false
 
-    public init(turn: KotoADEAssistantTurn, unfoldWorkGroupInitially: Bool = false, sessionCwd: String? = nil) {
+    public init(
+        turn: KotoADEAssistantTurn, unfoldWorkGroupInitially: Bool = false,
+        sessionCwd: String? = nil, markdownCache: KotoBubbleMarkdownCache? = nil
+    ) {
+        self.markdownCache = markdownCache
         self.turn = turn
         self.unfoldWorkGroupInitially = unfoldWorkGroupInitially
         self.sessionCwd = sessionCwd
@@ -748,7 +753,7 @@ public struct KotoADEAssistantTurnView: View {
                         KotoStreamingMarkdownView(
                             markdown: segment,
                             isStreaming: turn.isRunning && idx == turn.markdownSegments.count - 1,
-                            sessionCwd: sessionCwd
+                            sessionCwd: sessionCwd, bubbleCache: markdownCache
                         )
                         .equatable()
                     }

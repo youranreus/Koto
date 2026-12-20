@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Geometry of the assistant transcript, including the optional banners and live tail.
+/// Geometry of a conversation, including the optional banners and live tail.
 /// Only views near the viewport need to exist. Positions use content coordinates.
 public struct KotoIOSMessageLayout {
     public enum Row: Hashable, Sendable {
@@ -25,7 +25,7 @@ public struct KotoIOSMessageLayout {
     /// Preserve the row crossing the reading line, including the part already
     /// scrolled offscreen. Simultaneous changes below that row do not contribute.
     public mutating func update(
-        messageIDs: [String]?, heights: [Row: CGFloat], readingLine: CGFloat
+        messageIDs: [String]?, heights: [Row: CGFloat], readingLine: CGFloat, spacing: CGFloat = 14
     ) -> CGFloat {
         // During a pull past the top the reading line can be above the first
         // message. A header is not a stable anchor for a prepend below it.
@@ -42,7 +42,7 @@ public struct KotoIOSMessageLayout {
             if key == anchor { correction = y - oldTop }
             tops.append(y)
             let h = heights[key] ?? (key == .header || key == .footer ? 0 : 180)
-            if h > 0 { y += h + 14 }
+            if h > 0 { y += h + spacing }
         }
         height = y + 16
         return correction

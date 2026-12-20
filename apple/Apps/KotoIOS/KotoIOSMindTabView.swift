@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// Content stream remains strictly solid opaque (§5.3); only the floating composer & switcher chrome use Liquid Glass / Sheets.
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
-    @State private var showsBottomButton = false
+    @State private var scrollControls = ConversationScrollControls()
     @State private var scrollToBottomToken = 0
 
     var body: some View {
@@ -34,10 +34,10 @@ struct KotoIOSMindTabView: View {
 
         let isEmpty = entries.isEmpty && pendingProposals.isEmpty && conversation.streamingReply == nil && !isRunning
         return GeometryReader { geometry in
-            MindTimeline(
+            ConversationTimeline(
                 insets: geometry.safeAreaInsets,
-                model: model, entries: entries, bottomToken: scrollToBottomToken,
-                showsBottomButton: $showsBottomButton,
+                horizontalInset: 19, spacing: 14, entries: entries, bottomToken: scrollToBottomToken,
+                controls: scrollControls,
                 header: AnyView(VStack(alignment: .leading, spacing: 14) {
                     if !model.activeMindPinnedFocus.isEmpty { pinnedFocusStrip }
                     if let unknownBanner { unknownTurnRecoveryCard(unknownBanner) }
@@ -52,7 +52,17 @@ struct KotoIOSMindTabView: View {
                         KotoStreamingPulseIndicator().padding(.vertical, 4)
                     }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
-                })
+                }),
+                markdownTexts: { entry in
+                    if case .assistantMessage(let text, _, _) = entry.kind { return [text] }
+                    return []
+                },
+                row: { index, markdown in
+                    AnyView(MindMessageRow(
+                        model: model, markdown: markdown, entry: entries[index],
+                        previousTimestamp: index == 0 ? nil : entries[index - 1].timestamp
+                    ).equatable())
+                }
             )
             .id(model.activeMindSessionId)
             .ignoresSafeArea(.container, edges: .vertical)
@@ -64,22 +74,8 @@ struct KotoIOSMindTabView: View {
             if sending { scrollToBottomToken += 1 }
         }
         .overlay(alignment: .bottomTrailing) {
-            if showsBottomButton { scrollToBottomButton }
+            ConversationBottomButton(controls: scrollControls) { scrollToBottomToken += 1 }
         }
-    }
-
-    private var scrollToBottomButton: some View {
-        Button {
-            scrollToBottomToken += 1
-        } label: {
-            KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
-                .frame(width: 36, height: 36)
-        }
-        .buttonStyle(.plain)
-        .kotoFloatingOrbGlass(interactive: true)
-        .padding(.trailing, 16)
-        .padding(.bottom, 12)
-        .transition(.scale(scale: 0.85).combined(with: .opacity))
     }
 
     // MARK: - Empty Hero & Pinned Focus
@@ -234,249 +230,8 @@ private extension KotoIOSModel {
     }
 }
 
-private extension EnvironmentValues {
-    @Entry var mindBubbleWidth: CGFloat = 0
-}
-
-private struct MindTimeline: UIViewRepresentable {
-    let insets: EdgeInsets
-    let model: KotoIOSModel
-    let entries: [MindTranscriptEntry]
-    let bottomToken: Int
-    @Binding var showsBottomButton: Bool
-    let header: AnyView
-    let footer: AnyView
-
-    static func dismantleUIView(_ view: MindTimelineScrollView, coordinator: ()) {
-        view.detach()
-    }
-
-    func makeUIView(context: Context) -> MindTimelineScrollView {
-        let scrollView = MindTimelineScrollView()
-        // Match the SwiftUI conversation edges under the floating header and composer.
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
-        return scrollView
-    }
-
-    func updateUIView(_ view: MindTimelineScrollView, context: Context) {
-        view.update(self, size: context.environment.dynamicTypeSize)
-    }
-}
-
-/// Index rows in content coordinates. Height corrections above the reading line
-/// move the scroll offset by exactly the same amount, including during deceleration.
-private final class MindTimelineScrollView: UIScrollView {
-    private typealias Row = KotoIOSMessageLayout.Row
-    private var timeline = KotoIOSMessageLayout()
-    private var rows: [Row] { timeline.rows }
-    private let markdown = KotoBubbleMarkdownCache()
-    private var prefetch: Task<Void, Never>?
-    private var prefetchedEdge: Row?
-    private var source: MindTimeline?
-    private var heights: [Row: CGFloat] = [:]
-    private var mounted: [Row: UIView] = [:]
-    private var pending: [Row: CGFloat] = [:]
-    private var textSize: DynamicTypeSize?
-    private var columnWidth: CGFloat = 0
-    private var lastOffset: CGFloat = 0
-    private var following = true
-    private var previousEnd: CGFloat = 0
-    private var bottomButton: Bool?
-    private var buffer: CGFloat = 0
-    private var needsRebuild = true
-    private var jumpToEnd = false
-
-    func update(_ next: MindTimeline, size: DynamicTypeSize) {
-        contentInsetAdjustmentBehavior = .never
-        let insets = UIEdgeInsets(top: next.insets.top, left: 0, bottom: next.insets.bottom, right: 0)
-        if contentInset != insets {
-            contentInset = insets
-            verticalScrollIndicatorInsets = insets
-        }
-        keyboardDismissMode = .interactive
-        alwaysBounceVertical = true
-        if let old = source, old.bottomToken != next.bottomToken {
-            stopScrollingAndZooming()
-            jumpToEnd = true
-        }
-        let previous = source
-        source = next
-        if textSize != size {
-            textSize = size
-            columnWidth = 0
-        }
-        if previous?.entries != next.entries {
-            prefetchedEdge = nil
-            let oldEntries = previous?.entries ?? []
-            let indices = Dictionary(
-                oldEntries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }
-            )
-            var valid: Set<Row> = [.header, .footer]
-            for (i, entry) in next.entries.enumerated() {
-                guard let j = indices[entry.id], oldEntries[j] == entry,
-                      (i == 0 ? nil : next.entries[i - 1].timestamp) == (j == 0 ? nil : oldEntries[j - 1].timestamp)
-                else { continue }
-                valid.insert(.message(entry.id))
-            }
-            for key in mounted.keys where !valid.contains(key) { unmount(key) }
-            heights = heights.filter { valid.contains($0.key) }
-            needsRebuild = true
-        }
-        for key in [Row.header, .footer] where mounted[key] != nil {
-            configure(key, at: 0)
-        }
-        setNeedsLayout()
-    }
-
-    private func unmount(_ key: Row) {
-        mounted.removeValue(forKey: key)?.removeFromSuperview()
-        pending[key] = nil
-    }
-
-    private func configure(_ key: Row, at index: Int) {
-        guard let source else { return }
-        let content: AnyView
-        switch key {
-        case .header: content = source.header
-        case .footer: content = source.footer
-        case .message:
-            let i = index - 1
-            content = AnyView(MindMessageRow(
-                model: source.model, markdown: markdown, entry: source.entries[i],
-                previousTimestamp: i == 0 ? nil : source.entries[i - 1].timestamp
-            ).equatable())
-        }
-        let width = columnWidth
-        let configuration = UIHostingConfiguration {
-            content
-                .environment(\.mindBubbleWidth, width * 0.86)
-                .frame(width: width, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
-                    guard let self, self.columnWidth == width, self.mounted[key] != nil else { return }
-                    let measured = ceil(height)
-                    guard self.heights[key] != measured || self.pending[key] != nil else { return }
-                    self.pending[key] = measured
-                    self.setNeedsLayout()
-                }
-        }.margins(.all, 0)
-        if let host = mounted[key] as? UIContentView {
-            host.configuration = configuration
-        } else {
-            let host = configuration.makeContentView()
-            mounted[key] = host
-            addSubview(host)
-        }
-    }
-
-    func detach() {
-        prefetch?.cancel()
-        source = nil
-    }
-
-    private func prepareMarkdown(beyond edge: Int, step: Int) {
-        guard let source, prefetchedEdge != rows[edge] else { return }
-        prefetchedEdge = rows[edge]
-        prefetch?.cancel()
-        let texts = (1...8).compactMap { distance -> String? in
-            let index = edge - 1 + step * distance
-            guard source.entries.indices.contains(index),
-                  case .assistantMessage(let text, _, _) = source.entries[index].kind else { return nil }
-            return text
-        }
-        guard !texts.isEmpty else { return }
-        prefetch = Task.detached(priority: .utility) { [markdown] in
-            for text in texts {
-                if Task.isCancelled { return }
-                _ = try? markdown.attributedString(for: text)
-            }
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard let source, bounds.width > 38, bounds.height > 0 else { return }
-        let inset = adjustedContentInset
-        let viewport = max(1, bounds.height - inset.top - inset.bottom)
-        let movement = contentOffset.y - lastOffset
-        // Sample before applying layout corrections. Saving the final offset below
-        // prevents our own compensation from looking like a change of direction.
-        // Scroll-to-top and accessibility scrolling can occur without a drag.
-        let endBeforeLayout = max(-inset.top, contentSize.height - bounds.height + inset.bottom)
-        if endBeforeLayout <= -inset.top {
-            following = true
-        } else if !rows.isEmpty && (isDragging || isDecelerating || abs(previousEnd - endBeforeLayout) < 0.5) {
-            if movement < -0.5 && contentOffset.y < previousEnd - 1 { following = false }
-            if movement > 0 && contentOffset.y >= previousEnd - 1 { following = true }
-        }
-        if abs(movement) > 0.5 {
-            let target = min(3 * viewport, viewport + abs(movement) * 16) * (movement < 0 ? -1 : 1)
-            // Grow the lead gradually rather than mounting three screens on a single flick.
-            buffer = min(buffer + 180, max(buffer - 180, target))
-        }
-        let width = bounds.width - 38
-        if columnWidth != width {
-            columnWidth = width
-            for key in mounted.keys { unmount(key) }
-            heights.removeAll()
-            needsRebuild = true
-        }
-        var correction: CGFloat = 0
-        if needsRebuild || !pending.isEmpty {
-            heights.merge(pending) { _, new in new }
-            pending.removeAll(keepingCapacity: true)
-            let oldOffset = contentOffset.y
-            correction = timeline.update(
-                messageIDs: needsRebuild ? source.entries.map(\.id) : nil,
-                heights: heights, readingLine: oldOffset + inset.top
-            )
-            needsRebuild = false
-            contentSize = CGSize(width: bounds.width, height: timeline.height)
-            correction += oldOffset - contentOffset.y
-        }
-        let end = max(-inset.top, contentSize.height - bounds.height + inset.bottom)
-        if jumpToEnd {
-            following = true
-            jumpToEnd = false
-        }
-        if following && !isDragging && !isDecelerating {
-            if abs(contentOffset.y - end) > 0.1 { contentOffset.y = end }
-        } else if correction != 0 {
-            bounds.origin.y = min(end, max(-inset.top, contentOffset.y + correction))
-        }
-        lastOffset = contentOffset.y
-        previousEnd = end
-        let show = !following && end - contentOffset.y > 64
-        if bottomButton != show {
-            bottomButton = show
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.bottomButton == show, self.source?.showsBottomButton != show else { return }
-                self.source?.showsBottomButton = show
-            }
-        }
-        updateVisibleRows(top: contentOffset.y + inset.top, viewport: viewport)
-    }
-
-    private func updateVisibleRows(top: CGFloat, viewport: CGFloat) {
-        let width = columnWidth
-        let first = timeline.index(at: top - max(1.5 * viewport, -buffer))
-        let last = timeline.index(at: top + viewport + max(viewport, buffer))
-        prepareMarkdown(beyond: buffer <= 0 ? first : last, step: buffer <= 0 ? -1 : 1)
-        let visible = Set(rows[first...last])
-        for key in mounted.keys where !visible.contains(key) { unmount(key) }
-        for i in first...last {
-            let key = rows[i]
-            if mounted[key] == nil { configure(key, at: i) }
-            mounted[key]?.frame = CGRect(
-                x: 19, y: timeline.tops[i], width: width, height: max(1, heights[key] ?? 180)
-            )
-        }
-    }
-}
-
 private struct MindMessageRow: View, Equatable {
-    @Environment(\.mindBubbleWidth) private var bubbleWidth
+    @Environment(\.conversationBubbleWidth) private var bubbleWidth
     @ScaledMetric(relativeTo: .body) private var referenceIconSize: CGFloat = 16
     let model: KotoIOSModel
     let markdown: KotoBubbleMarkdownCache
@@ -981,7 +736,7 @@ struct KotoIOSReferencePickerSheet: View {
 }
 
 private struct MindAssistantBubble: ViewModifier {
-    @Environment(\.mindBubbleWidth) var width
+    @Environment(\.conversationBubbleWidth) var width
 
     func body(content: Content) -> some View {
         content.kotoAssistantBubble().frame(width: width, alignment: .leading)
@@ -1154,35 +909,5 @@ struct ProjectReferenceSheet: View {
                 results = files
             }
         }
-    }
-}
-
-extension View {
-    func followConversation(
-        state: Binding<KotoStreamScrollFollowState>, dragging: Binding<Bool>,
-        position: Binding<ScrollPosition>, bottomID: String
-    ) -> some View {
-        self
-            .scrollPosition(position)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: KotoScrollGeometrySnapshot.self) { geometry in
-                KotoScrollGeometrySnapshot(
-                    contentOffsetY: geometry.contentOffset.y,
-                    contentHeight: geometry.contentSize.height,
-                    visibleHeight: geometry.containerSize.height,
-                    topInset: geometry.contentInsets.top,
-                    bottomInset: geometry.contentInsets.bottom
-                )
-            } action: { previous, newSnapshot in
-                if state.wrappedValue.isPinnedToBottom, !dragging.wrappedValue,
-                   previous.visibleHeight != newSnapshot.visibleHeight || previous.bottomInset != newSnapshot.bottomInset {
-                    position.wrappedValue.scrollTo(id: bottomID, anchor: .bottom)
-                }
-                state.wrappedValue.handleGeometryChange(newSnapshot, isUserDragging: dragging.wrappedValue)
-            }
-            .onScrollPhaseChange { _, newPhase in
-                dragging.wrappedValue = (newPhase == .interacting || newPhase == .decelerating)
-            }
     }
 }
