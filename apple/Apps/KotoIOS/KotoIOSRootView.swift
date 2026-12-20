@@ -172,12 +172,11 @@ struct KotoIOSRootView: View {
                     .frame(maxWidth: .infinity)
                     // Match the timeline’s bottom inset even on pages without a composer.
                     .frame(height: controlsHeight + (tab == .mind ? 0 : conversationComposerHeight))
-                    .background {
-                        if tab != .mind {
-                            ConversationEdgeBackdrop(edge: .bottom)
-                                .ignoresSafeArea(.container, edges: .bottom)
-                        }
-                    }
+                    .allowsHitTesting(false)
+            }
+            .background {
+                ConversationEdgeBackdrop(edge: .bottom)
+                    .ignoresSafeArea(.container, edges: .bottom)
                     .allowsHitTesting(false)
             }
         }
