@@ -726,3 +726,54 @@ it("finishes queued backups after generation ends without delaying the live draf
     .poll(stats, { timeout: 10000 })
     .toMatchObject({ backedUpCount: 4, backupFailures: 0 });
 });
+
+it.each(["direct", "hub"])(
+  "stops a streaming turn from %s without stopping another session",
+  async (side) => {
+    const { b, remote, streamId, statusId, streams, dir } = await fixture();
+    const clients = await Promise.all(
+      [b.local, remote].map(async (connection, index) => {
+        const client = new LocalClient({
+          storage: new FileLocalStorage(join(dir, `stop-${index}`)),
+        });
+        cleanup.push(() => client.disconnect());
+        await client.connect(connection);
+        await client.requestSessions();
+        await client.selectSession(streamId);
+        return client;
+      }),
+    );
+    const start = async (sessionId: string, prompt: string) => {
+      const result = await b.local.request(
+        "session.prompt",
+        { sessionId, prompt },
+        crypto.randomUUID(),
+      );
+      await expect.poll(() => streams.has(prompt)).toBe(true);
+      return sessionPromptResultSchema.parse(result).turn.turnId;
+    };
+    const other = await start(statusId, "other");
+    const turnId = await start(streamId, "stop");
+    streams.get("stop")?.("保留这段👩🏽‍💻");
+    for (const client of clients)
+      await expect.poll(() => client.snapshot().draft?.text).toBe("保留这段👩🏽‍💻");
+    const sender = clients[side === "hub" ? 1 : 0];
+    if (!sender) throw Error("missing sender");
+    await sender.stopTurn({ sessionId: streamId, turnId });
+    for (const client of clients) {
+      await expect.poll(() => client.snapshot().session?.status).toBe("idle");
+      const { events, draft } = client.snapshot();
+      expect(draft).toBeUndefined();
+      expect(events.filter((e) => e.event === "session.turn.cancelled")).toHaveLength(1);
+      expect(
+        events.filter((e) => e.event === "session.assistant_message").map((e) => e.payload.text),
+      ).toEqual(["保留这段👩🏽‍💻"]);
+    }
+    await Promise.all(clients.map((client) => client.selectSession(statusId)));
+    streams.get("other")?.("还在生成");
+    for (const client of clients) {
+      await expect.poll(() => client.snapshot().draft?.text).toBe("还在生成");
+      expect(client.snapshot().session?.activeTurnId).toBe(other);
+    }
+  },
+);

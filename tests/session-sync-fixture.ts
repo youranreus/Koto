@@ -91,7 +91,7 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route
   if (route) Object.assign(credential, await route(credential.hubUrl, "client"));
   const done = Promise.withResolvers<void>();
   const plans = new Map<string, (index: number) => void>();
-  const streaming = new Set<string>();
+  const streaming = new Map<string, () => void>();
   const streams = new Map<string, (chunk: string) => void>();
   const b = await attach(
     server,
@@ -122,14 +122,16 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route
           return { stopReason: "end_turn" };
         }
         plans.set(prompt, (index) => cb.onPlanUpdate?.({ explanation: String(index), steps: [] }));
-        streaming.add(harnessSessionId);
+        // Test teardown ends every turn. A user stop ends only the target.
+        const stopped = Promise.withResolvers<void>();
+        streaming.set(harnessSessionId, stopped.resolve);
         streams.set(prompt, (text) => cb.onTextDelta(text));
-        await done.promise;
+        await Promise.race([done.promise, stopped.promise]);
         streaming.delete(harnessSessionId);
         return { stopReason: "end_turn" };
       },
       async cancel(_, harnessSessionId) {
-        if (streaming.has(harnessSessionId)) done.resolve();
+        streaming.get(harnessSessionId)?.();
       },
       async unloadSession() {},
       isSessionLoaded() {
