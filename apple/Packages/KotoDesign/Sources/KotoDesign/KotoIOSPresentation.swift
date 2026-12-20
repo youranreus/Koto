@@ -7,6 +7,12 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
     case sessions, mind, status
 
     public var id: String { rawValue }
+
+    /// Fractional tab index under the finger, including the space between buttons.
+    public static func position(at x: CGFloat, width: CGFloat, gap: CGFloat) -> CGFloat {
+        min(CGFloat(allCases.count - 1), max(0, (x - width / 2) / (width + gap)))
+    }
+
     public var tabTitle: String { tabTitle(assistantDisplayName: KotoStore.defaultAssistantDisplayName) }
     public var headerTitle: String { tabTitle }
 

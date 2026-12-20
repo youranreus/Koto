@@ -6,10 +6,13 @@ import UIKit
 
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable var model: KotoIOSModel
     @FocusState private var composing: Bool
     @State private var controlsHeight: CGFloat = 0
     @State private var pageProgress: CGFloat = 1
+    @GestureState private var draggedTabPosition: CGFloat?
+    @State private var settlingTab: KotoIOSTab?
 
     var body: some View {
         Group {
@@ -85,6 +88,9 @@ struct KotoIOSRootView: View {
             return min(2, max(0, geometry.contentOffset.x / width))
         } action: { _, progress in
             pageProgress = progress
+        }
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting { settlingTab = nil }
         }
         .onChange(of: model.selectedTab) { _, _ in composing = false }
     }
@@ -305,15 +311,24 @@ struct KotoIOSRootView: View {
         let gap: CGFloat = 26
         let tabs = KotoIOSTab.allCases
         let index = tabs.firstIndex(of: model.selectedTab) ?? 1
-        let position = reduceMotion ? CGFloat(index) : pageProgress
-        // Drive the lens from actual displacement so cancelled swipes settle on the original tab.
-        let moving = !reduceMotion && abs(position - position.rounded()) > 0.004
+        let landing = settlingTab.flatMap { tabs.firstIndex(of: $0) }.map { CGFloat($0) }
+        let preview = draggedTabPosition ?? landing ?? pageProgress
+        let position = reduceMotion ? (draggedTabPosition?.rounded() ?? CGFloat(index)) : preview
+        let moving = !reduceMotion && (draggedTabPosition != nil || abs(position - position.rounded()) > 0.004)
+        let drag = DragGesture(minimumDistance: 4)
+            .updating($draggedTabPosition) { value, position, _ in
+                position = KotoIOSTab.position(at: value.location.x, width: width, gap: gap)
+            }
+            .onEnded { value in
+                finishTabDrag(at: KotoIOSTab.position(at: value.location.x, width: width, gap: gap))
+            }
 
         return HStack(spacing: gap) {
             ForEach(tabs.enumerated(), id: \.element) { offset, tab in
                 let selected = Int(position.rounded()) == offset
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.38)) {
+                        settlingTab = nil
                         model.selectedTab = tab
                     }
                 } label: {
@@ -329,14 +344,42 @@ struct KotoIOSRootView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .contentShape(Rectangle())
+        .highPriorityGesture(drag)
+        .sensoryFeedback(.selection, trigger: Int(position.rounded())) { _, _ in
+            draggedTabPosition != nil
+        }
         .background(alignment: .leading) {
             Color.clear
                 .frame(width: width, height: 38)
                 .kotoTabSelectionGlass(moving: moving)
+                .shadow(color: .black.opacity(moving ? 0.12 : 0), radius: 6, y: 3)
                 .scaleEffect(x: moving ? 1.33 : 1, y: moving ? 1.08 : 1)
                 .animation(reduceMotion ? nil : .spring(duration: moving ? 0.13 : 0.42, bounce: 0.18), value: moving)
                 .offset(x: position * (width + gap))
                 .allowsHitTesting(false)
+        }
+        // Refract only the rim so the icon in the center stays legible.
+        .overlay(alignment: .leading) {
+            if moving && !reduceTransparency {
+                Color.clear
+                    .frame(width: width * 1.33, height: 38 * 1.08)
+                    .glassEffect(.clear, in: Capsule())
+                    .mask(Capsule().strokeBorder(lineWidth: 6))
+                    .offset(x: position * (width + gap) - width * 0.165)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func finishTabDrag(at position: CGFloat) {
+        let tab = KotoIOSTab.allCases[Int(position.rounded())]
+        // Hold the lens at the destination while the pager catches up after release.
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) {
+            settlingTab = !reduceMotion && tab != model.selectedTab ? tab : nil
+            model.selectedTab = tab
+        } completion: {
+            if settlingTab == tab { settlingTab = nil }
         }
     }
 

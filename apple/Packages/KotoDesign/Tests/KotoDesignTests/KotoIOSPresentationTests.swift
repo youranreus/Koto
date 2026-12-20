@@ -6,6 +6,15 @@ import Testing
 
 @Suite("KotoIOS Presentation Helpers")
 struct KotoIOSPresentationTests {
+    @Test func tabDragStaysInsideTrackAndSnapsAtMidpoints() {
+        let positions = [-25, 33, 79, 125, 171, 217, 300].map {
+            KotoIOSTab.position(at: CGFloat($0), width: 66, gap: 26)
+        }
+        #expect(positions == [0, 0, 0.5, 1, 1.5, 2, 2])
+        #expect(positions.map { KotoIOSTab.allCases[Int($0.rounded())] } ==
+                [.sessions, .sessions, .mind, .mind, .status, .status, .status])
+    }
+
     private func makeTask(
         id: String,
         title: String,
