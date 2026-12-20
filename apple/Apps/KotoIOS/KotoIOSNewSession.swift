@@ -23,18 +23,6 @@ extension KotoIOSModel {
         return readyAgents(target.machine).first { $0.harnessId == target.harness }
     }
 
-    var draftPicker: KotoComposerModelPickerPresentation? {
-        guard let agent = draftAgent else { return nil }
-        return .buildForNewSession(catalogEntries: [agent], selectedHarnessId: agent.harnessId,
-                                   selectedModelId: newDraft.model, selectedThinkingLevel: newDraft.thinking)
-    }
-
-    func matchDefaults() {
-        guard let picker = draftPicker else { return }
-        newDraft.model = picker.activeModelId
-        newDraft.thinking = picker.activeThinkingLevel
-    }
-
     func changeNewText(_ value: String) {
         if let split = KotoAttachmentComposerPolicy.extractLargeTextForAttachment(previous: newDraft.text, new: value) {
             let name = KotoAttachmentComposerPolicy.makePastedTextFilename()
@@ -133,6 +121,9 @@ struct NewCodingTargetSheet: View {
     @State private var machine = ""
     @State private var project = ""
     @State private var agent: KotoHarnessId?
+    @State private var modelID: String?
+    @State private var thinking: String?
+    @State private var mode = KotoRuntimeMode.approvalRequired
     @State private var loaded: String?
     @State private var failed = false
     @State private var confirmMove = false
@@ -143,40 +134,77 @@ struct NewCodingTargetSheet: View {
     private var projects: [KotoProject] { store.projects(forMachineId: machine) }
     private var agents: [KotoHarnessCatalogEntry] { model.readyAgents(machine) }
     private var online: Bool { store.isHubConnected && store.machinesById[machine]?.status == .online }
+    private var ready: Bool { online && loaded == machine && !store.isMachinePanicLocked(machine) }
+    private var target: NewCodingDraft.Target? {
+        guard ready, let agent, agents.contains(where: { $0.harnessId == agent }),
+              projects.contains(where: { $0.projectId == project }) else { return nil }
+        return .init(machine: machine, project: project, harness: agent)
+    }
+
+    private var modes: [KotoRuntimeMode] {
+        guard let target else { return [] }
+        return NewCodingDraft.allowedModes(for: target, using: store)
+    }
+
+    private var picker: KotoComposerModelPickerPresentation? {
+        guard ready, let entry = agents.first(where: { $0.harnessId == agent }) else { return nil }
+        return .buildForNewSession(catalogEntries: [entry], selectedHarnessId: entry.harnessId,
+                                   selectedModelId: modelID, selectedThinkingLevel: thinking)
+    }
+
+    private var modelIsValid: Bool {
+        guard let entry = agents.first(where: { $0.harnessId == agent }) else { return false }
+        let selected = picker?.activeModelId
+        return entry.models.isEmpty || entry.models.contains { $0.id == selected }
+    }
+
     private var valid: Bool {
-        !draft.importingPhoto && online && loaded == machine && !store.isMachinePanicLocked(machine) &&
-        projects.contains { $0.projectId == project } && agents.contains { $0.harnessId == agent }
+        !draft.importingPhoto && target != nil && modelIsValid && modes.contains(mode)
     }
 
     var body: some View {
         NavigationStack {
-            List {
+            Form {
                 Section {
-                    Menu {
+                    Picker("设备", selection: Binding(get: { machine }, set: { id in
+                        guard id != machine else { return }
+                        loaded = nil
+                        project = ""
+                        agent = nil
+                        machine = id
+                    })) {
+                        if !store.machines.contains(where: { $0.machineId == machine }) {
+                            Text("请选择").tag(machine).disabled(true)
+                        }
                         ForEach(store.machines, id: \.machineId) { device in
-                            Button(device.name + (device.status == .online ? "" : "（离线）")) {
-                                if machine != device.machineId {
-                                    loaded = nil
-                                    project = ""
-                                    agent = nil
-                                    machine = device.machineId
-                                }
-                            }
-                            .disabled(device.status != .online || !store.isHubConnected)
+                            Text(device.name + (device.status == .online ? "" : "（离线）"))
+                                .tag(device.machineId).disabled(device.status != .online)
                         }
-                    } label: { LabeledContent("设备", value: store.machinesById[machine]?.name ?? "请选择") }
-                    Menu {
-                        ForEach(projects, id: \.projectId) { item in
-                            Button(item.name) { project = item.projectId }
+                    }
+                    .disabled(!store.isHubConnected || !store.machines.contains { $0.status == .online } ||
+                              (store.machines.count == 1 && online))
+                    Picker("项目", selection: $project) {
+                        if !projects.contains(where: { $0.projectId == project }) {
+                            Text("请选择").tag(project).disabled(true)
                         }
-                    } label: { LabeledContent("项目", value: projects.first { $0.projectId == project }?.name ?? "请选择") }
-                    .disabled(!online || loaded != machine || projects.isEmpty)
-                    Menu {
-                        ForEach(Array(agents.enumerated()), id: \.offset) { _, item in
-                            Button(item.displayName) { agent = item.harnessId }
+                        ForEach(projects, id: \.projectId) { Text($0.name).tag($0.projectId) }
+                    }
+                    .disabled(!ready || projects.isEmpty || (projects.count == 1 && projects.first?.projectId == project))
+                    Picker("智能体", selection: Binding(
+                        get: { agents.firstIndex { $0.harnessId == agent } ?? -1 },
+                        set: { index in
+                            guard agents.indices.contains(index) else { return }
+                            selectAgent(agents[index].harnessId)
                         }
-                    } label: { LabeledContent("智能体", value: agents.first { $0.harnessId == agent }?.displayName ?? "请选择") }
-                    .disabled(!online || loaded != machine || agents.isEmpty)
+                    )) {
+                        if !agents.contains(where: { $0.harnessId == agent }) {
+                            Text("请选择").tag(-1).disabled(true)
+                        }
+                        ForEach(Array(agents.enumerated()), id: \.offset) { index, item in
+                            Text(item.displayName).tag(index)
+                        }
+                    }
+                    .disabled(!ready || agents.isEmpty || (agents.count == 1 && agents.first?.harnessId == agent))
                 } footer: {
                     if !store.isHubConnected { Text("连接已断开") }
                     else if machine.isEmpty && !store.machines.contains(where: { $0.status == .online }) {
@@ -184,26 +212,30 @@ struct NewCodingTargetSheet: View {
                     }
                     else if !machine.isEmpty && !online { Text("设备离线或已失效，请重新选择") }
                     else if failed { Button("加载失败，点按重试") { Task { await load() } } }
-                    else if online && loaded != machine { ProgressView() }
-                    else if online {
+                    else if online && loaded == machine {
                         if store.isMachinePanicLocked(machine) { Text("紧急停止已生效") }
                         if projects.isEmpty { Text("该设备上还没有项目") }
                         if agents.isEmpty { Text("该设备上没有可用的智能体") }
-                        if draft.hasContent && !valid { Text("请重新选择有效的目标") }
+                        if draft.hasContent && target == nil { Text("请重新选择有效的目标") }
                     }
                 }
-                Button("继续") {
-                    if !draft.files.isEmpty && draft.target?.machine != machine { confirmMove = true }
-                    else { apply() }
-                }
-                .disabled(!valid)
+                settings
                 if draft.hasContent {
                     Button("丢弃草稿", role: .destructive) { confirmDiscard = true }
                 }
             }
             .navigationTitle("新建会话")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .toolbar {
+                SessionFormToolbar(
+                    confirmLabel: "继续", canConfirm: valid,
+                    isLoading: online && loaded != machine && !failed,
+                    cancel: { dismiss() }
+                ) {
+                    if !draft.files.isEmpty && draft.target?.machine != machine { confirmMove = true }
+                    else { apply() }
+                }
+            }
             .alert("将附件重新上传到所选设备？", isPresented: $confirmMove) {
                 Button("取消", role: .cancel) {}
                 Button("重新上传") { apply() }
@@ -220,8 +252,48 @@ struct NewCodingTargetSheet: View {
             .onChange(of: store.machines) { _, _ in if machine.isEmpty { chooseMachine() } }
             .task(id: online ? machine : "") { await load() }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private var settings: some View {
+        let models = ready ? agents.first { $0.harnessId == agent }?.models ?? [] : []
+        let levels = picker?.availableThinkingLevels ?? []
+        Section("模型与思考深度") {
+            Picker("模型", selection: Binding(
+                get: { picker?.activeModelId ?? "" },
+                set: { modelID = $0; thinking = nil }
+            )) {
+                if models.isEmpty || !modelIsValid {
+                    Text(models.isEmpty && picker != nil ? "默认模型" : "请选择")
+                        .tag(picker?.activeModelId ?? "").disabled(true)
+                }
+                ForEach(models, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            .disabled(picker == nil || models.isEmpty || (models.count == 1 && modelIsValid))
+            Picker("思考深度", selection: Binding(
+                get: { picker?.activeThinkingLevel ?? "" }, set: { thinking = $0 }
+            )) {
+                if picker?.activeThinkingLevel == nil {
+                    Text(levels.isEmpty ? "不可用" : "默认").tag("").disabled(true)
+                }
+                ForEach(levels, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .disabled(levels.count <= 1)
+        }
+        Section("执行策略") {
+            let options = modes
+            SessionPermissionPicker(selection: $mode, options: options)
+                .disabled(options.isEmpty || (options.count == 1 && options.contains(mode)))
+        }
+    }
+
+    private func selectAgent(_ id: KotoHarnessId?) {
+        agent = id
+        let restoring = draft.target?.machine == machine && draft.target?.harness == id
+        modelID = restoring ? draft.model : nil
+        thinking = restoring ? draft.thinking : nil
+        mode = restoring ? draft.mode : .approvalRequired
     }
 
     private func chooseMachine() {
@@ -243,15 +315,17 @@ struct NewCodingTargetSheet: View {
             guard !Task.isCancelled, id == machine else { return }
             let choice = draft.suggestion(for: id, projects: projects.map(\.projectId), agents: agents.map(\.harnessId))
             project = choice.project ?? ""
-            agent = choice.harness
+            selectAgent(choice.harness)
             loaded = id
         } catch { if !Task.isCancelled && id == machine { failed = true } }
     }
 
     private func apply() {
-        guard valid, let agent else { return }
-        draft.target = .init(machine: machine, project: project, harness: agent)
-        model.matchDefaults()
+        guard valid, let target, let picker else { return }
+        draft.target = target
+        draft.model = picker.activeModelId
+        draft.thinking = picker.activeThinkingLevel
+        draft.mode = mode
         model.draftError = nil
         dismiss()
         if model.codingPath.isEmpty { model.codingPath = [KotoIOSModel.newRoute] }
@@ -363,7 +437,6 @@ struct NewCodingPage: View {
                     }
                 }
             }
-            settings
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(model: model, destination: .newCoding, focus: $focus, selection: selection,
                                      skills: nil, placeholder: "发送消息", readOnly: false)
@@ -380,46 +453,4 @@ struct NewCodingPage: View {
         }
     }
 
-    private var settings: some View {
-        HStack {
-            if let agent = model.draftAgent, let picker = model.draftPicker {
-                if agent.models.isEmpty {
-                    Text(picker.activeModelLabel)
-                } else {
-                    Picker("模型", selection: Binding(
-                        get: { draft.model ?? "" },
-                        set: { draft.model = $0; draft.thinking = nil; model.matchDefaults() }
-                    )) {
-                        if !agent.models.contains(where: { $0.id == draft.model }) {
-                            Text("请选择模型").tag(draft.model ?? "").disabled(true)
-                        }
-                        ForEach(agent.models, id: \.id) { Text($0.name).tag($0.id) }
-                    }
-                }
-                if !picker.availableThinkingLevels.isEmpty {
-                    Picker("思考深度", selection: Binding(
-                        get: { draft.thinking ?? "" }, set: { draft.thinking = $0 }
-                    )) {
-                        if !picker.availableThinkingLevels.contains(where: { $0.value == draft.thinking }) {
-                            Text("思考深度").tag(draft.thinking ?? "").disabled(true)
-                        }
-                        ForEach(picker.availableThinkingLevels, id: \.value) { Text($0.label).tag($0.value) }
-                    }
-                }
-            }
-            Spacer()
-            let modes = draft.allowedModes(using: store)
-            Picker("执行权限", selection: Binding(
-                get: { modes.firstIndex(of: draft.mode) ?? -1 },
-                set: { if modes.indices.contains($0) { draft.mode = modes[$0] } }
-            )) {
-                if !modes.contains(draft.mode) { Text("执行权限").tag(-1).disabled(true) }
-                ForEach(Array(modes.enumerated()), id: \.offset) { index, mode in
-                    Text(KotoStrategyPolicy.displayName(for: mode)).tag(index)
-                }
-            }
-        }
-        .pickerStyle(.menu).labelsHidden()
-        .font(.footnote).lineLimit(1).padding(.horizontal, 8)
-    }
 }

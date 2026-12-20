@@ -3,6 +3,65 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
+struct SessionFormToolbar: ToolbarContent {
+    let confirmLabel: String
+    let canConfirm: Bool
+    var isLoading = false
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(action: cancel) {
+                KotoIcon(.x, size: KotoDesignTokens.Icon.Size.xl)
+            }
+            .accessibilityLabel("取消")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: confirm) {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .frame(width: KotoDesignTokens.Icon.Size.xl, height: KotoDesignTokens.Icon.Size.xl)
+                } else {
+                    KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xl, color: .white)
+                }
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .tint(canConfirm ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
+            .disabled(!canConfirm || isLoading)
+            .accessibilityLabel(isLoading ? "正在加载" : confirmLabel)
+        }
+    }
+}
+
+struct SessionPermissionPicker: View {
+    @Binding var selection: KotoRuntimeMode
+    let options: [KotoRuntimeMode]
+    var availableModes: [String]? = nil
+
+    var body: some View {
+        Picker("执行权限", selection: Binding(
+            get: { options.firstIndex(of: selection) ?? -1 },
+            set: { if options.indices.contains($0) { selection = options[$0] } }
+        )) {
+            if !options.contains(selection) { Text("请选择").tag(-1).disabled(true) }
+            ForEach(Array(options.enumerated()), id: \.offset) { index, mode in
+                let supported = KotoStrategyPolicy.supports(mode, availableModes: availableModes)
+                KotoIconLabel(
+                    KotoStrategyPolicy.displayName(for: mode) + (supported ? "" : "（当前版本不支持）"),
+                    icon: KotoStrategyPolicy.icon(for: mode),
+                    size: KotoDesignTokens.Icon.Size.lg
+                )
+                .tag(index)
+                .disabled(!supported)
+            }
+        }
+    }
+}
+
 /// Native iOS 26 「会话设置」 Sheet opened by tapping the **Harness icon `▾`** inside
 /// `KotoIOSCodingSessionDetailView` (Issue #13, Issue #57, ADR-0004).
 ///
@@ -67,7 +126,7 @@ struct KotoIOSSessionSettingsSheet: View {
                     // Bound Harness identity (1 Coding Session ↔ 1 Harness)
                     Section {
                         HStack(spacing: 10) {
-                            KotoHarnessBadge(harnessId: session.harnessId, showsLabel: true, iconSize: 18)
+                            KotoHarnessBadge(harnessId: session.harnessId, showsLabel: true, iconSize: KotoDesignTokens.Icon.Size.lg)
                             Spacer()
                             Text("单会话固定绑定")
                                 .font(.system(size: 11.5, weight: .medium))
@@ -124,23 +183,10 @@ struct KotoIOSSessionSettingsSheet: View {
 
                     // Execution permission
                     Section {
-                        let runtimeIndexBinding = Binding<Int>(
-                            get: {
-                                allowedRuntimeModes.firstIndex(of: selectedRuntimeMode) ?? 0
-                            },
-                            set: { idx in
-                                if allowedRuntimeModes.indices.contains(idx) {
-                                    selectedRuntimeMode = allowedRuntimeModes[idx]
-                                }
-                            }
+                        SessionPermissionPicker(
+                            selection: $selectedRuntimeMode, options: allowedRuntimeModes,
+                            availableModes: availableModes
                         )
-                        Picker("执行权限", selection: runtimeIndexBinding) {
-                            ForEach(Array(allowedRuntimeModes.enumerated()), id: \.offset) { idx, mode in
-                                let supported = KotoStrategyPolicy.supports(mode, availableModes: availableModes)
-                                KotoIconLabel(KotoStrategyPolicy.displayName(for: mode) + (supported ? "" : "（当前版本不支持）"), icon: KotoStrategyPolicy.icon(for: mode))
-                                    .tag(idx).disabled(!supported)
-                            }
-                        }
                         .disabled(isReadOnly)
 
                     } header: {
@@ -160,7 +206,7 @@ struct KotoIOSSessionSettingsSheet: View {
                             model.handBackCodingSessionToMind(session)
                         } label: {
                             HStack(spacing: 10) {
-                                KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.accentColor)
+                                KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.lg, color: KotoDesignTokens.accentColor)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("交回\(model.assistantDisplayName)")
                                         .font(.system(size: 14.5, weight: .semibold))
@@ -180,7 +226,7 @@ struct KotoIOSSessionSettingsSheet: View {
                             model.openHandoffSheet()
                         } label: {
                             HStack(spacing: 10) {
-                                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.base, color: KotoDesignTokens.Colors.statusAttention)
+                                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.lg, color: KotoDesignTokens.Colors.statusAttention)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("交接会话")
                                         .font(.system(size: 14.5, weight: .semibold))
@@ -198,24 +244,12 @@ struct KotoIOSSessionSettingsSheet: View {
             .navigationTitle("会话设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        KotoIcon(.x, size: KotoDesignTokens.Icon.Size.sm)
-                    }
-                    .accessibilityLabel("取消")
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        commitSettings()
-                    } label: {
-                        KotoIcon(.check, size: KotoDesignTokens.Icon.Size.sm)
-                    }
-                    .disabled(isReadOnly || !supportedSelection || session == nil)
-                    .accessibilityLabel("应用会话设置")
-                }
+                SessionFormToolbar(
+                    confirmLabel: "应用会话设置",
+                    canConfirm: !isReadOnly && supportedSelection && session != nil,
+                    cancel: { dismiss() },
+                    confirm: { commitSettings() }
+                )
             }
             .onAppear {
                 initializeFromActiveSession()

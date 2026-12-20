@@ -184,8 +184,8 @@ extension NewCodingDraft {
 
     public var pendingID: String? { state.action }
 
-    public func allowedModes(using store: KotoStore) -> [KotoRuntimeMode] {
-        guard let target, let agent = store.harnessEntry(for: target.harness, machineId: target.machine),
+    public static func allowedModes(for target: Target, using store: KotoStore) -> [KotoRuntimeMode] {
+        guard let agent = store.harnessEntry(for: target.harness, machineId: target.machine),
               agent.enabled, agent.status == .ready else { return [] }
         let ceiling = KotoStrategyPolicy.effectiveMaxRuntimeMode(
             machineMax: store.machinesById[target.machine]?.maxRuntimeMode,
@@ -209,7 +209,7 @@ extension NewCodingDraft {
         guard let agent = store.harnessEntry(for: target.harness, machineId: target.machine),
               agent.enabled, agent.status == .ready else { return "智能体不可用，点按标题重新选择" }
         if !store.isProjectWritable(target.project) { return "项目暂时不可写" }
-        if !allowedModes(using: store).contains(mode) { return "请重新选择执行权限" }
+        if !Self.allowedModes(for: target, using: store).contains(mode) { return "请重新选择执行权限" }
         if let id = model, !agent.models.isEmpty, !agent.models.contains(where: { $0.id == id }) {
             return "请重新选择模型"
         }

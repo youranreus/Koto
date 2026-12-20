@@ -778,10 +778,10 @@ struct KotoIOSComposerInput: View {
         Menu {
             Group {
                 Button { isPhotosPickerPresented = true } label: {
-                    KotoIconLabel("照片与截图", icon: .image)
+                    KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.lg)
                 }
                 Button { isFileImporterPresented = true } label: {
-                    KotoIconLabel("选择文件", icon: .file)
+                    KotoIconLabel("选择文件", icon: .file, size: KotoDesignTokens.Icon.Size.lg)
                 }
                 if destination != .newCoding {
                     Button {
@@ -791,14 +791,14 @@ struct KotoIOSComposerInput: View {
                             selection.startFileSearch()
                         }
                     } label: {
-                        KotoIconLabel("添加引用", icon: .atSign)
+                        KotoIconLabel("添加引用", icon: .atSign, size: KotoDesignTokens.Icon.Size.lg)
                     }
                 }
             }
             .disabled(readOnly)
             if destination == .coding, model.activeCodingSession?.harnessId != nil {
                 Button { model.openSessionSettingsSheet() } label: {
-                    KotoIconLabel("会话设置", icon: .settings)
+                    KotoIconLabel("会话设置", icon: .settings, size: KotoDesignTokens.Icon.Size.lg)
                 }
             }
         } label: {
