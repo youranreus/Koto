@@ -57,7 +57,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 12;
+export const MACHINE_DB_SCHEMA_VERSION = 13;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -904,6 +904,15 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 13) {
+          // Keep only the creation identity with the session. Full action responses
+          // still expire after 24 hours, even if a phone stays offline longer.
+          this.db.exec(`
+            ALTER TABLE coding_sessions ADD COLUMN creation_action_id TEXT;
+            CREATE UNIQUE INDEX idx_session_creation_action ON coding_sessions(creation_action_id);
+          `);
+        }
+
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1650,6 +1659,18 @@ export class MachineStore {
     return row !== undefined ? this.rowToCodingSession(row) : undefined;
   }
 
+  getSessionCreation(clientActionId: string): JsonObject {
+    const row = this.db
+      .prepare("SELECT session_id FROM coding_sessions WHERE creation_action_id = ?")
+      .get(clientActionId) as { session_id: string } | undefined;
+    if (!row) return { created: false };
+    const session = this.getSession(row.session_id);
+    const turn = this.db
+      .prepare("SELECT 1 FROM session_turns WHERE session_id = ? AND client_action_id = ?")
+      .get(row.session_id, clientActionId);
+    return { session: session as unknown as JsonObject, firstTurnAccepted: !!turn };
+  }
+
   createSession(
     input: CreateCodingSessionInput,
     nowMs: number = Date.now(),
@@ -1770,6 +1791,9 @@ export class MachineStore {
       );
 
       if (input.clientActionId !== undefined) {
+        this.db
+          .prepare("UPDATE coding_sessions SET creation_action_id = ? WHERE session_id = ?")
+          .run(input.clientActionId, session.sessionId);
         this.recordClientActionInTx(
           input.clientActionId,
           "session.create",

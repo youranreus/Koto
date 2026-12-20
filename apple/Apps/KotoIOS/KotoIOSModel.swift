@@ -107,6 +107,11 @@ final class KotoIOSModel {
     // MARK: - Multi-Machine Coding Sessions, Diff, Settings & Approvals State (#57)
 
     var isSettledSectionExpanded: Bool = false
+    let newDraft = NewCodingDraft()
+    var choosingTarget = false
+    var creating = false
+    var draftError: String?
+    static let newRoute = "local:new-coding"
     var codingPath: [String] = []
     var activeCodingSessionId: String?
 
@@ -671,6 +676,8 @@ final class KotoIOSModel {
     }
 
     private func resetLocalStateAfterUnpair() {
+        newDraft.reset()
+        choosingTarget = false
         mindSessionOpenTask?.cancel()
         mindSessionOpenTask = nil
         mindRefreshTask?.cancel()

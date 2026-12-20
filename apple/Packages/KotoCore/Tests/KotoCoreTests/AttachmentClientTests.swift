@@ -11,7 +11,7 @@ private struct StubDiscoveryReader: DaemonDiscoveryReader {
     }
 }
 
-private actor MockAttachmentHTTPTransport: KotoAttachmentHTTPTransport {
+actor MockAttachmentHTTPTransport: KotoAttachmentHTTPTransport {
     struct RecordedRequest: Sendable {
         let method: String
         let url: URL?
@@ -241,7 +241,7 @@ private func makeTestEndpoint(port: Int = 45678, token: String = "secret-loopbac
     #expect(result.expiredPlaceholder?.textPreview == "Stack trace...")
 }
 
-private struct FailingDiscoveryReader: DaemonDiscoveryReader {
+struct FailingDiscoveryReader: DaemonDiscoveryReader {
     func readEndpoint() throws -> ValidatedLoopbackEndpoint {
         throw KotoCoreError.discoveryNotFound("/tmp/missing/daemon.json")
     }
@@ -776,4 +776,35 @@ private final class ToggleableDiscoveryReader: DaemonDiscoveryReader, @unchecked
     )
     #expect(remoteUploaded == hubMeta)
     #expect(await transport.requestCount() == 1)
+}
+
+@MainActor
+@Test func newCodingDraftReuploadsOriginalBytesWhenMachineChanges() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let transport = MockAttachmentHTTPTransport { request in
+        #expect(request.httpBody == Data([42]))
+        let metadata = KotoAttachmentMetadata(
+            attachmentId: UUID().uuidString, filename: "a.png", mimeType: "image/png", kind: .image,
+            sizeBytes: 1, sha256: String(repeating: "f", count: 64), status: .available,
+            createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2027-01-09T10:00:00.000Z"
+        )
+        return (try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: metadata)),
+                HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
+    }
+    let client = KotoAttachmentClient(discoveryReader: FailingDiscoveryReader(), transport: transport, cacheDirectory: nil)
+    let store = KotoStore(router: nil, cache: nil, attachmentClient: client)
+    await store.configureHubAttachmentEndpoint(.init(baseURL: URL(string: "https://hub.koto.test")!, bearerToken: "token"))
+    let draft = NewCodingDraft(directory: directory)
+    draft.target = .init(machine: "a", project: "p", harness: .codex)
+    try draft.add(Data([42]), filename: "a.png", mime: "image/png", source: .upload)
+    try await draft.upload(using: store)
+    let first = try #require(draft.files.first?.metadata)
+    draft.target = .init(machine: "b", project: "q", harness: .codex)
+    #expect(draft.files.first?.metadata == nil)
+    try await draft.upload(using: store)
+    let second = try #require(draft.files.first?.metadata)
+    #expect(first.attachmentId != second.attachmentId)
+    #expect(await transport.requestCount() == 2)
+    #expect(await transport.lastRequest()?.url?.host == "hub.koto.test")
 }

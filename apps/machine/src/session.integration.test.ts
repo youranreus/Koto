@@ -297,6 +297,10 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       action,
     )) as SessionCreateResult;
     expect(replay.turn).toMatchObject({ ...action, sessionId });
+    await expect(reader.mux.request("session.creation.get", action)).resolves.toMatchObject({
+      firstTurnAccepted: true,
+      session: { sessionId },
+    });
     await expect(
       reader.mux.request("session.prompt", { sessionId, prompt: "other" }, action),
     ).rejects.toSatisfy(

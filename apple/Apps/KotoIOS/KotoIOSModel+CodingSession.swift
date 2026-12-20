@@ -106,6 +106,7 @@ extension KotoIOSModel {
         set {
             guard let sessionId = activeCodingSessionId else { return }
             store.setComposerDraft(newValue, for: sessionId)
+            newDraft.updateRetryText(newValue, for: sessionId)
         }
     }
 
@@ -215,10 +216,16 @@ extension KotoIOSModel {
 
     // MARK: - Coding Session Open / Close / Navigation
 
-    func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false) {
+    func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false, inPlace: Bool = false) {
         let previousId = activeCodingSessionId
         activeCodingSessionId = sessionId
-        codingPath = [sessionId]
+        if !inPlace { codingPath = [sessionId] }
+        if let text = newDraft.retryText(for: sessionId) {
+            if store.composerDraft(for: sessionId).isEmpty { store.setComposerDraft(text, for: sessionId) }
+            if codingPendingAttachmentsBySessionId[sessionId] == nil {
+                codingPendingAttachmentsBySessionId[sessionId] = newDraft.retryFiles(for: sessionId).compactMap(\.metadata)
+            }
+        }
         highlightedSessionId = sessionId
         selectedTab = .sessions
 
@@ -447,6 +454,7 @@ extension KotoIOSModel {
     func removeCodingPendingAttachment(attachmentId: String) {
         guard let sessionId = activeCodingSessionId else { return }
         codingPendingAttachmentsBySessionId[sessionId]?.removeAll { $0.attachmentId == attachmentId }
+        newDraft.removeRetryAttachment(attachmentId, for: sessionId)
     }
 
     func sendCodingPrompt() {
@@ -474,12 +482,14 @@ extension KotoIOSModel {
         Task {
             defer { isCodingSubmitting = false }
             do {
+                let refreshed = try await newDraft.retryAttachments(for: sessionId, selected: attachments, using: store)
                 let result = try await store.sendPrompt(
                     sessionId: sessionId,
                     prompt: promptText,
-                    attachments: attachments,
-                    clearDraft: true
+                    attachments: refreshed,
+                    clearDraft: store.composerDraft(for: sessionId) == rawText
                 )
+                if newDraft.retryText(for: sessionId) != nil { newDraft.clearRetry(for: sessionId) }
                 if result.steered == true {
                     showFeedback("已实时注入当前执行回合")
                 } else if result.queued {

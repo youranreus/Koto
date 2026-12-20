@@ -26,9 +26,23 @@ struct KotoIOSRootView: View {
                     mainShell
                         .toolbar(.hidden, for: .navigationBar)
                         .navigationDestination(for: String.self) { sessionId in
-                            KotoIOSCodingSessionDetailView(model: model)
-                                .id(sessionId)
-                                .onDisappear { model.finishCodingNavigation(sessionId) }
+                            Group {
+                                if sessionId == KotoIOSModel.newRoute && model.activeCodingSessionId == nil {
+                                    NewCodingPage(model: model)
+                                } else {
+                                    KotoIOSCodingSessionDetailView(model: model)
+                                }
+                            }
+                            .id(sessionId)
+                            .onDisappear {
+                                if sessionId == KotoIOSModel.newRoute {
+                                    guard model.codingPath.isEmpty else { return }
+                                    if !model.newDraft.hasContent { model.newDraft.discard() }
+                                    if let id = model.activeCodingSessionId { model.finishCodingNavigation(id) }
+                                } else {
+                                    model.finishCodingNavigation(sessionId)
+                                }
+                            }
                         }
                 }
             }
@@ -44,6 +58,12 @@ struct KotoIOSRootView: View {
             model.clearPairingInput()
         }) {
             KotoIOSSettingsSheet(model: model)
+        }
+        .sheet(isPresented: $model.choosingTarget) {
+            NewCodingTargetSheet(model: model)
+        }
+        .task(id: model.newDraft.pendingID) {
+            await model.reconcileCreation()
         }
         .sheet(isPresented: $model.isPanicSheetPresented) {
             KotoIOSPanicStopSheet(model: model)
@@ -216,6 +236,12 @@ struct KotoIOSRootView: View {
                 Text(tab.headerTitle).font(.largeTitle.bold())
                 Spacer()
                 if tab == .sessions {
+                    Button { model.beginNewSession() } label: {
+                        KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.xl)
+                            .frame(width: 44, height: 44)
+                    }
+                    .kotoFloatingOrbGlass(interactive: true)
+                    .accessibilityLabel("新建会话")
                     let approval = model.approvalOrbPresentation
                     Button { model.isApprovalSheetPresented = true } label: {
                         KotoIcon(

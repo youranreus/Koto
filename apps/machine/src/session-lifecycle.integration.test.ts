@@ -160,6 +160,37 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     }
   });
 
+  it("confirms a rejected first turn even after losing the startup failure reply", async () => {
+    const { projectDir, discovery } = await startDaemon({
+      acpOptions: { command: process.execPath, args: ["-e", "process.exit(1)"] },
+    });
+    const { mux, conn } = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    const { project } = (await mux.request("project.register", { rootPath: projectDir })) as {
+      project: { projectId: string };
+    };
+    const create = () =>
+      mux.request(
+        "session.create",
+        { projectId: project.projectId, harnessId: "antigravity", prompt: "start" },
+        { clientActionId: "startup-failure" },
+      );
+    const failure = await create().catch((e: unknown) => e);
+    const { sessions } = (await mux.request("session.list", {})) as {
+      sessions: { sessionId: string }[];
+    };
+    expect(sessions).toHaveLength(1);
+    const details = { sessionId: sessions[0]?.sessionId, firstTurnAccepted: false };
+    expect(failure).toMatchObject({ kotoError: { details } });
+    await expect(create()).rejects.toMatchObject({ kotoError: { details } });
+    await expect(
+      mux.request("session.creation.get", { clientActionId: "startup-failure" }),
+    ).resolves.toMatchObject({
+      session: { sessionId: details.sessionId },
+      firstTurnAccepted: false,
+    });
+    await conn.close();
+  });
+
   it("extracts deterministic auto-title by stripping Markdown/whitespace and capping at 40 chars", () => {
     expect(
       extractAutoSessionTitle(

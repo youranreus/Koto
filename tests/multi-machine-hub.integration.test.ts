@@ -698,6 +698,37 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
     })) as unknown as HubSearchResult;
     expect(backfillSearch.totalCount).toBe(1);
     expect(backfillSearch.hits[0]?.sessionId).toBe(sessionIdB);
+
+    // iOS sends one combined request. A lost response can be checked without
+    // writing to either Machine, even before the Hub directory catches up.
+    const action = { clientActionId: randomUUID() };
+    const create = () =>
+      clientAllMux.request(
+        "hub.machine.proxy",
+        {
+          machineId: enrolledB.machineId,
+          method: "session.create",
+          params: {
+            projectId: regProjB.project.projectId,
+            harnessId: "antigravity",
+            prompt: "start from phone",
+          },
+        },
+        action,
+      );
+    const [first, duplicate] = await Promise.all([create(), create()]);
+    expect(duplicate).toEqual(first);
+    const lookup = (machineId: string) =>
+      clientAllMux.request("hub.machine.proxy", {
+        machineId,
+        method: "session.creation.get",
+        params: action,
+      });
+    await expect(lookup(enrolledB.machineId)).resolves.toMatchObject({
+      session: { sessionId: (first as unknown as SessionCreateResult).session.sessionId },
+      firstTurnAccepted: true,
+    });
+    await expect(lookup(enrolledA.machineId)).resolves.toEqual({ created: false });
   });
 
   it("enforces 15s vs 60s proxy timeouts, independent Machine-side remote PTY blocking, draining state broadcast, and <= 1 MiB byte-bounded backfill", {

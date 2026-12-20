@@ -108,6 +108,168 @@ struct IOSCodingSessionAndApprovalStoreTests {
         }
     }
 
+    enum FirstReply: CaseIterable, Sendable { case accepted, rejected, lostAccepted, lostRejected }
+
+    @Test(arguments: FirstReply.allCases, [true, false])
+    func firstSendReconcilesThroughHubAfterRelaunch(reply: FirstReply, attachmentOnly: Bool) async throws {
+        let accepted = reply == .accepted || reply == .lostAccepted
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = HubProxyRecorder()
+        let session = Self.makeSession(id: "created", machineId: "b", projectId: "q", title: "电脑标题")
+        let credential = HubCredential(
+            hubId: "hub", deviceId: "ios", role: .client, credential: "token",
+            hubUrl: "https://hub.koto.test", wsUrl: "wss://hub.koto.test/ws",
+            epochId: "epoch", enrolledAt: "2026-12-12T06:00:00.000Z"
+        )
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(.init(protocolVersion: KotoProtocolMetadata.protocolVersion,
+                                                        role: .hub, capabilities: ["stream-mux"], epochId: "epoch")))
+                case .req(let req):
+                    guard req.method == "hub.machine.proxy",
+                          case .string(let machine) = req.params?["machineId"],
+                          case .string(let method) = req.params?["method"],
+                          case .object(let params) = req.params?["params"] else {
+                        conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([:]))))
+                        return
+                    }
+                    recorder.recordProxy(machineId: machine, method: method)
+                    if method == "session.create" {
+                        #expect(req.clientActionId != nil)
+                        #expect(params["projectId"] == .string("q"))
+                        #expect(params["prompt"] == .string(attachmentOnly ? "请查看附件。" : "hello"))
+                        if attachmentOnly { #expect(params["attachmentIds"] == .array([.string("original")])) }
+                        #expect(params["model"] == .string("m"))
+                        #expect(params["thinkingLevel"] == .string("high"))
+                        #expect(params["runtimeMode"] == .string("auto-accept-edits"))
+                        if reply == .rejected {
+                            conn.pushServerFrame(.res(.init(id: req.id, ok: false, error: .init(
+                                code: .forbidden, message: "denied", retryable: false
+                            ))))
+                            return
+                        }
+                        if reply == .accepted {
+                            let turn = KotoSessionTurn(turnId: "t", sessionId: "created", status: .running,
+                                prompt: attachmentOnly ? "请查看附件。" : "hello", runtimeMode: .autoAcceptEdits,
+                                interactionMode: .default, clientActionId: req.clientActionId, createdAt: session.createdAt)
+                            let result = KotoSessionCreateResult(session: session, turn: turn, epochId: "epoch",
+                                                                 machineSeq: 2, sessionSeq: 1)
+                            if let object = try? KotoJSONCodec.encodeToObject(result) {
+                                conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object(object))))
+                            }
+                            return
+                        }
+                        conn.pushServerFrame(.res(.init(id: req.id, ok: false, error: .init(
+                            code: .timeout, message: "lost", retryable: true, details: ["sessionId": .string("created")]
+                        ))))
+                    } else if method == "session.creation.get", let object = try? KotoJSONCodec.encodeToObject(session) {
+                        #expect(params["clientActionId"] != nil)
+                        conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([
+                            "session": .object(object), "firstTurnAccepted": .bool(accepted)
+                        ]))))
+                    }
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "epoch", hubSeq: 0)
+                    if let obj = try? KotoJSONCodec.encodeToObject(ack) {
+                        conn.pushServerFrame(.res(.init(id: sub.id, ok: true, result: .object(obj))))
+                    }
+                default: break
+                }
+            }
+        }
+        let router = HubConnectionRouter(credentialStore: InMemoryHubCredentialStore(initialCredential: credential), dialer: dialer)
+        let transport = MockAttachmentHTTPTransport { request in
+            let file = KotoAttachmentMetadata(
+                attachmentId: "original", filename: "a.txt", mimeType: "text/plain", kind: .text,
+                sizeBytes: 1, sha256: String(repeating: "a", count: 64), status: .available,
+                createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2099-01-09T10:00:00.000Z"
+            )
+            return (try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: file)),
+                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
+        }
+        let client = KotoAttachmentClient(discoveryReader: FailingDiscoveryReader(), transport: transport, cacheDirectory: nil)
+        let store = KotoStore(hubRouter: router, attachmentClient: client)
+        await store.configureHubAttachmentEndpoint(.init(baseURL: URL(string: "https://hub.koto.test")!, bearerToken: "token"))
+        store.start()
+        await waitUntil { store.isHubConnected }
+        store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .online)
+        store.projectsById["q"] = TestFixtures.makeProject(projectId: "q", machineId: "b")
+        store.harnessCatalogsByMachineId["b"] = .init(harnesses: [
+            .init(harnessId: .codex, displayName: "Codex", enabled: true, status: .ready, models: [
+                .init(id: "m", name: "M", supportedThinkingLevels: [.init(value: "high", label: "High")])
+            ], capabilities: TestFixtures.makeCapabilities())
+        ], updatedAt: "2026-12-12T06:00:00.000Z")
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "a", project: "p", harness: .codex)
+        if attachmentOnly {
+            try draft.add(Data([42]), filename: "a.txt", mime: "text/plain", source: .upload)
+        } else {
+            draft.text = "hello"
+        }
+        #expect(!draft.canSend(using: store))
+        #expect(draft.target?.machine == "a")
+        draft.target = .init(machine: "b", project: "q", harness: .codex)
+        if attachmentOnly {
+            #expect(!draft.canSend(using: store))
+            try await draft.upload(using: store)
+        }
+        draft.mode = .autoAcceptEdits
+        draft.model = "m"
+        draft.thinking = "high"
+        store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .offline)
+        #expect(await draft.send(using: store) == .rejected)
+        store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .online)
+        #expect(recorder.proxiedMethods.isEmpty)
+        let outcome = await draft.send(using: store)
+        if reply == .accepted || reply == .rejected {
+            #expect(outcome == (accepted ? .accepted("created") : .rejected))
+            #expect(store.sessions.count == (accepted ? 1 : 0))
+            #expect(NewCodingDraft(directory: directory).hasContent == !accepted)
+            #expect(recorder.proxiedMethods.map(\.machineId) == ["b"])
+            await store.stop()
+            return
+        }
+        #expect(outcome == .pending)
+        #expect(await draft.send(using: store) == .pending)
+        store.sessionsById["created"] = session
+        let resumed = NewCodingDraft(directory: directory)
+        #expect(resumed.pendingID == draft.pendingID)
+        #expect(await resumed.confirm(using: store) == (accepted ? .accepted("created") : .retry("created")))
+        #expect(store.sessions.map(\.sessionId) == ["created"])
+        #expect(store.composerDraft(for: "created") == (accepted || attachmentOnly ? "" : "hello"))
+        #expect(recorder.proxiedMethods.map(\.machineId) == ["b", "b"])
+        #expect(recorder.proxiedMethods.map(\.method) == ["session.create", "session.creation.get"])
+        let reopened = NewCodingDraft(directory: directory)
+        #expect(store.sessionDetailsById["created"]?.transcript.count ?? 0 == (accepted ? 1 : 0))
+        if accepted {
+            let id = try #require(draft.pendingID)
+            let payload = KotoSessionUserMessagePayload(sessionId: "created", turnId: "turn-1",
+                                                        text: draft.prompt, clientActionId: id)
+            store.applySessionEvent(.init(channel: "session:created", event: "session.user_message", seq: 1,
+                                          epochId: "epoch", timestamp: session.createdAt,
+                                          payload: try KotoJSONCodec.encodeToObject(payload), clientActionId: id))
+            #expect(store.sessionDetailsById["created"]?.transcript.count == 1)
+            #expect(store.sessionDetailsById["created"]?.transcript.first?.turnId == "turn-1")
+        }
+        if !accepted && attachmentOnly {
+            let file = try #require(reopened.retryFiles(for: "created").first)
+            #expect(try reopened.bytes(file) == Data([42]))
+            let metadata = try #require(file.metadata)
+            let retry = try await reopened.retryAttachments(for: "created", selected: [metadata], using: store)
+            #expect(retry.count == 1)
+            #expect(await transport.requestCount() == 2)
+            reopened.removeRetryAttachment(metadata.attachmentId, for: "created")
+            #expect(NewCodingDraft(directory: directory).retryFiles(for: "created").isEmpty)
+        }
+        #expect(reopened.pendingID == nil)
+        #expect(!reopened.hasContent)
+        #expect(reopened.lastMachine == (accepted ? "b" : nil))
+        await store.stop()
+    }
+
     @Test func hydratePendingRuntimeRequestsAndConvergeAlreadyResolvedOverHubProxy() async throws {
         let recorder = HubProxyRecorder()
         let onlineMachine = Self.makeMachine(id: "mac-online", name: "Mac Studio", status: .online)

@@ -741,6 +741,14 @@ export class SessionManager {
     };
   }
 
+  getSessionCreation(clientActionId: string) {
+    // The session row can be visible while the adapter is still starting.
+    if (this.inFlightClientActions.has(`session.create:${clientActionId}`)) {
+      return { pending: true };
+    }
+    return this.store.getSessionCreation(clientActionId);
+  }
+
   async createSession(
     params: SessionCreateParams,
     clientActionId?: string,
@@ -760,6 +768,7 @@ export class SessionManager {
       throw new KotoTransportError(
         createKotoError("conflict", "Session exists without a confirmed first turn", false, {
           sessionId: result.session.sessionId,
+          firstTurnAccepted: false,
         }),
       );
     }
@@ -927,7 +936,7 @@ export class SessionManager {
           "internal_error",
           `Failed to start harness "${harnessId}": ${err instanceof Error ? err.message : String(err)}`,
           true,
-          { sessionId: session.sessionId, harnessId },
+          { sessionId: session.sessionId, harnessId, firstTurnAccepted: false },
         ),
       );
     }
@@ -952,7 +961,7 @@ export class SessionManager {
         throw new KotoTransportError(
           {
             ...error.kotoError,
-            details: { ...error.details, sessionId: session.sessionId },
+            details: { ...error.details, sessionId: session.sessionId, firstTurnAccepted: false },
           },
           { cause: error },
         );

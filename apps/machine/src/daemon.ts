@@ -2542,6 +2542,15 @@ export class MachineDaemon {
           )) as unknown as JsonObject;
         }
 
+        case "session.creation.get": {
+          const id = req.params?.clientActionId;
+          if (typeof id !== "string" || !id || !this.sessions) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "Expected a creation action id", false),
+            );
+          }
+          return this.sessions.getSessionCreation(id);
+        }
         case "session.create": {
           this.assertAcceptingMutations();
           const clientActionId = this.requireClientActionId(req);

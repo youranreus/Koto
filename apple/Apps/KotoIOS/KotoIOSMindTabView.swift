@@ -746,7 +746,7 @@ struct KotoIOSComposerIcon: View {
 }
 
 struct KotoIOSComposerInput: View {
-    enum Destination { case mind, coding }
+    enum Destination { case mind, coding, newCoding }
     @Bindable var model: KotoIOSModel
     let destination: Destination
     let focus: Binding<Bool>
@@ -759,13 +759,16 @@ struct KotoIOSComposerInput: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
 
     private var draftKey: String? {
-        destination == .mind ? model.activeMindDraftKey : model.activeCodingSessionId
+        if destination == .newCoding { return KotoIOSModel.newRoute }
+        return destination == .mind ? model.activeMindDraftKey : model.activeCodingSessionId
     }
 
     private var draft: Binding<String> {
         switch destination {
         case .mind:
             Binding(get: { model.currentMindDraftText }, set: { model.handleMindDraftChange($0) })
+        case .newCoding:
+            Binding(get: { model.newDraft.text }, set: { model.changeNewText($0) })
         case .coding:
             Binding(get: { model.activeCodingDraftText }, set: { model.handleCodingDraftChange($0) })
         }
@@ -780,14 +783,16 @@ struct KotoIOSComposerInput: View {
                 Button { isFileImporterPresented = true } label: {
                     KotoIconLabel("选择文件", icon: .file)
                 }
-                Button {
-                    if destination == .mind {
-                        model.isReferencePickerPresented = true
-                    } else {
-                        selection.startFileSearch()
+                if destination != .newCoding {
+                    Button {
+                        if destination == .mind {
+                            model.isReferencePickerPresented = true
+                        } else {
+                            selection.startFileSearch()
+                        }
+                    } label: {
+                        KotoIconLabel("添加引用", icon: .atSign)
                     }
-                } label: {
-                    KotoIconLabel("添加引用", icon: .atSign)
                 }
             }
             .disabled(readOnly)
@@ -842,6 +847,7 @@ struct KotoIOSComposerInput: View {
     private func upload(data: Data, filename: String, mimeType: String) {
         switch destination {
         case .mind: model.uploadMindAttachment(data: data, filename: filename, mimeType: mimeType)
+        case .newCoding: model.addNewFile(data, filename, mimeType)
         case .coding: model.uploadCodingAttachment(data: data, filename: filename, mimeType: mimeType)
         }
     }

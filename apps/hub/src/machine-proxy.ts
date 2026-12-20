@@ -47,6 +47,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "worktree.create",
   "worktree.remove",
   "session.create",
+  "session.creation.get",
   "session.handoff",
   "session.list",
   "session.get",

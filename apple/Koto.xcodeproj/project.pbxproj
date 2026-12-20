@@ -23,6 +23,7 @@
 		10000001000000000000006B /* KotoIOSDiffWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000006B /* KotoIOSDiffWebView.swift */; };
 		10000001000000000000006C /* KotoIOSCodingSessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000006C /* KotoIOSCodingSessionDetailView.swift */; };
 		10000001000000000000006D /* KotoIOSSessionSettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000006D /* KotoIOSSessionSettingsSheet.swift */; };
+		10000001000000000000F152 /* KotoIOSNewSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000F152 /* KotoIOSNewSession.swift */; };
 		10000001000000000000006E /* KotoIOSApnsBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000006E /* KotoIOSApnsBridge.swift */; };
 		100000010000000000000042 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000042 /* Assets.xcassets */; };
 		100000010000000000000021 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000021 /* KotoProtocol */; };
@@ -48,6 +49,7 @@
 		20000001000000000000006B /* KotoIOSDiffWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSDiffWebView.swift; sourceTree = "<group>"; };
 		20000001000000000000006C /* KotoIOSCodingSessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSCodingSessionDetailView.swift; sourceTree = "<group>"; };
 		20000001000000000000006D /* KotoIOSSessionSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSSessionSettingsSheet.swift; sourceTree = "<group>"; };
+		20000001000000000000F152 /* KotoIOSNewSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSNewSession.swift; sourceTree = "<group>"; };
 		20000001000000000000006E /* KotoIOSApnsBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApnsBridge.swift; sourceTree = "<group>"; };
 		20000001000000000000006F /* KotoIOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoIOS.entitlements; sourceTree = "<group>"; };
 		200000010000000000000070 /* KotoIOS.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KotoIOS.Release.entitlements; sourceTree = "<group>"; };
@@ -106,6 +108,7 @@
 				20000001000000000000006B /* KotoIOSDiffWebView.swift */,
 				20000001000000000000006C /* KotoIOSCodingSessionDetailView.swift */,
 				20000001000000000000006D /* KotoIOSSessionSettingsSheet.swift */,
+				20000001000000000000F152 /* KotoIOSNewSession.swift */,
 				20000001000000000000006E /* KotoIOSApnsBridge.swift */,
 				20000001000000000000006F /* KotoIOS.entitlements */,
 				200000010000000000000070 /* KotoIOS.Release.entitlements */,
@@ -215,6 +218,7 @@
 				10000001000000000000006B /* KotoIOSDiffWebView.swift in Sources */,
 				10000001000000000000006C /* KotoIOSCodingSessionDetailView.swift in Sources */,
 				10000001000000000000006D /* KotoIOSSessionSettingsSheet.swift in Sources */,
+				10000001000000000000F152 /* KotoIOSNewSession.swift in Sources */,
 				10000001000000000000006E /* KotoIOSApnsBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
