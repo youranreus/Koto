@@ -1,4 +1,17 @@
 {
+  "ordered": {
+    "prior": "甲",
+    "answer": "甲乙丙",
+    "tool": "read_file",
+    "question": "下一轮",
+    "reply": "丁戊",
+    "frames": [
+      ["甲乙"],
+      ["甲乙丙", "read_file", "下一轮"],
+      ["甲乙丙", "read_file", "下一轮", "丁"],
+      ["甲乙丙", "read_file", "下一轮", "丁戊"]
+    ]
+  },
   "cases": [
     {
       "name": "Chinese with emoji",

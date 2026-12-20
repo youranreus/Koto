@@ -50,6 +50,45 @@ extension VisibleReplayTests {
         }
     }
 
+    private func fixtureData() throws -> Data {
+        var root = URL(fileURLWithPath: #filePath)
+        while root.path != "/" && root.lastPathComponent != "apple" { root.deleteLastPathComponent() }
+        return try Data(contentsOf: root.deletingLastPathComponent().appendingPathComponent("packages/protocol/fixtures/visible-replay.json"))
+    }
+
+    @Test func orderedReplayKeepsLaterRowsBehindTheVisibleAnswer() throws {
+        struct Sample: Decodable {
+            let prior, answer, tool, question, reply: String
+            let frames: [[String]]
+        }
+        struct Fixtures: Decodable { let ordered: Sample }
+        let sample = try JSONDecoder().decode(Fixtures.self, from: fixtureData()).ordered
+        let draft = ActiveTurnDraft(sessionId: "s", turnId: "t", text: sample.prior)
+        var replay = VisibleReplay(afterSeq: 0, draft: draft)
+        var detail = SessionDetailState(sessionId: "s")
+        detail.transcript = [
+            .init(id: "reply", seq: 1, turnId: "t", timestamp: "", kind: .assistantMessage(text: sample.answer)),
+            .init(id: "tool", seq: 2, turnId: "t", timestamp: "",
+                  kind: .toolCall(.init(toolCallId: "call", title: sample.tool, status: .completed))),
+            .init(id: "question", seq: 3, turnId: "next", timestamp: "",
+                  kind: .userMessage(text: sample.question, clientActionId: nil, deliveryState: .confirmed(seq: 3)))
+        ]
+        detail.activeDraft = .init(sessionId: "s", turnId: "next", text: sample.reply)
+        for (index, expected) in sample.frames.enumerated() {
+            replay.budget = index + 1
+            let visible = replay.project(detail).visible
+            var rows = visible.transcript.map { entry -> String in
+                switch entry.kind {
+                case .assistantMessage(let text), .userMessage(let text, _, _, _): return text
+                case .toolCall(let call): return call.title
+                default: return "unexpected"
+                }
+            }
+            if let text = visible.activeDraft?.text, !text.isEmpty { rows.append(text) }
+            #expect(rows == expected)
+        }
+    }
+
     @Test func sharedVisibleSuffix() throws {
         struct Vector: Decodable {
             let name: String
@@ -58,10 +97,7 @@ extension VisibleReplayTests {
             let graphemes: [String]
         }
         struct Fixtures: Decodable { let cases: [Vector] }
-        var root = URL(fileURLWithPath: #filePath)
-        while root.path != "/" && root.lastPathComponent != "apple" { root.deleteLastPathComponent() }
-        let url = root.deletingLastPathComponent().appendingPathComponent("packages/protocol/fixtures/visible-replay.json")
-        let vectors = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        let vectors = try JSONDecoder().decode(Fixtures.self, from: fixtureData())
         for vector in vectors.cases {
             let suffix = VisibleReplay.suffix(visible: vector.visible, authoritative: vector.authoritative)
             #expect(suffix.map(String.init) == vector.graphemes, Comment(rawValue: vector.name))

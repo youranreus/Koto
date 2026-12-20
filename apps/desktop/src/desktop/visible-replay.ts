@@ -121,13 +121,23 @@ export class VisibleReplay {
   }
   private crop(rows: View["rows"]) {
     const remaining = new Map(this.previous);
-    return rows.flatMap((row) => {
-      if (row.kind !== "assistant" && !row.id.endsWith(":thinking")) return [row];
+    const shown: Row[] = [];
+    let cut = false;
+    for (const row of rows) {
+      // Keep local echo independent of the replay cursor. Approval controls
+      // and session state live outside the transcript and remain current.
+      if (cut && row.id !== "pending") continue;
+      if (row.kind !== "assistant" && !row.id.endsWith(":thinking")) {
+        shown.push(row);
+        continue;
+      }
       const id = key(row);
       const visible = remaining.get(id) ?? "";
       remaining.set(id, visible.slice(row.text.length));
-      return visible ? [{ ...row, text: row.text.slice(0, visible.length) }] : [];
-    });
+      if (visible) shown.push({ ...row, text: row.text.slice(0, visible.length) });
+      if (visible.length < row.text.length && this.backlog.has(id)) cut = true;
+    }
+    return shown;
   }
 }
 

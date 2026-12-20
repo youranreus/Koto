@@ -1,19 +1,18 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { replaySegments } from "./visible-replay.ts";
+import { replaySegments, VisibleReplay } from "./visible-replay.ts";
+
+const vectors = JSON.parse(
+  readFileSync(
+    new URL("../../../../packages/protocol/fixtures/visible-replay.json", import.meta.url),
+    "utf8",
+  ),
+);
 
 test("resumes the shared reply samples by grapheme without replaying corrections", () => {
-  const vectors = JSON.parse(
-    readFileSync(
-      new URL("../../../../packages/protocol/fixtures/visible-replay.json", import.meta.url),
-      "utf8",
-    ),
-  );
   for (const entry of vectors.cases)
     expect(replaySegments(entry.visible, entry.authoritative), entry.name).toEqual(entry.graphemes);
 });
-
-import { VisibleReplay } from "./visible-replay.ts";
 
 test("a terminal reply replaces the draft without jumping to the end on reconnect", () => {
   const playback = new VisibleReplay();
@@ -67,4 +66,52 @@ test("a split emoji completes in place and replay never exposes an incomplete qu
   expect(show(4, true, "👩🏽‍💻甲乙👍🏼丙")).toBe("👩🏽‍💻甲乙");
   expect(show(4, true, "👩🏽‍💻甲乙👍🏼丙")).toBe("👩🏽‍💻甲乙👍🏼");
   expect(show(4, true, "👩🏽‍💻甲乙👍🏼丙")).toBe("👩🏽‍💻甲乙👍🏼丙");
+});
+
+test("later tool and user rows wait until the preceding answer is visible", () => {
+  const { ordered } = vectors;
+  const replay = new VisibleReplay();
+  const base = { machineId: "m", sessionId: "s", detail: "ready" as const };
+  const rows = [{ kind: "assistant" as const, id: "t:reply:0", text: ordered.prior }];
+  replay.project({ ...base, revision: 1, connected: true, rows });
+  replay.project({ ...base, revision: 2, connected: false, rows });
+  for (const frame of ordered.frames) {
+    const projected = replay.project({
+      ...base,
+      revision: 3,
+      connected: true,
+      rows: [
+        { kind: "assistant", id: "t:reply", text: ordered.answer },
+        { kind: "step", id: "tool", text: ordered.tool },
+        { kind: "user", id: "u", text: ordered.question },
+        { kind: "assistant", id: "next:reply:0", text: ordered.reply },
+      ],
+    });
+    expect(projected.rows.map((row) => row.text)).toEqual(frame);
+  }
+});
+
+test("interleaved draft tool appears at its text boundary while local echo remains visible", () => {
+  const replay = new VisibleReplay();
+  const base = { machineId: "m", sessionId: "s", detail: "ready" as const };
+  const rows = [{ kind: "assistant" as const, id: "t:reply:0", text: "甲" }];
+  replay.project({ ...base, revision: 1, connected: true, rows });
+  replay.project({ ...base, revision: 2, connected: false, rows });
+  const frame = () =>
+    replay
+      .project({
+        ...base,
+        revision: 3,
+        connected: true,
+        rows: [
+          { kind: "assistant", id: "t:reply:0", text: "甲乙丙" },
+          { kind: "step", id: "call", text: "read_file" },
+          { kind: "assistant", id: "t:reply:2", text: "丁" },
+          { kind: "user", id: "pending", text: "发送中" },
+        ],
+      })
+      .rows.map((row) => row.text);
+  expect(frame()).toEqual(["甲乙", "发送中"]);
+  expect(frame()).toEqual(["甲乙丙", "read_file", "发送中"]);
+  expect(frame()).toEqual(["甲乙丙", "read_file", "丁", "发送中"]);
 });
