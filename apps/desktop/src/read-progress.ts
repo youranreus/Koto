@@ -24,6 +24,15 @@ function valid(row: unknown): row is Progress {
   );
 }
 
+function merge(previous: Progress | undefined, update: Progress): Progress {
+  if (previous?.machineId !== update.machineId || previous.epochId !== update.epochId)
+    return update;
+  const completedSeq = Math.max(previous.completedSeq, update.completedSeq);
+  const readSeq = Math.max(previous.readSeq, update.readSeq);
+  if (completedSeq === previous.completedSeq && readSeq === previous.readSeq) return previous;
+  return { ...update, completedSeq, readSeq };
+}
+
 export class ReadProgress {
   private hub: HubServices | undefined;
   private off: (() => void) | undefined;
@@ -52,10 +61,9 @@ export class ReadProgress {
       if ((this.lastSeq.get(key) ?? -1) >= seq) return;
       this.lastSeq.set(key, seq);
       const prev = this.entries.get(key);
-      if (prev?.epochId === value.epochId && prev.machineId === value.machineId) {
-        if (prev.completedSeq > value.completedSeq || prev.readSeq > value.readSeq) return;
-      }
-      this.entries.set(key, value);
+      const next = merge(prev, value);
+      if (next === prev) return;
+      this.entries.set(key, next);
       return true;
     };
     this.off = hub.onEvent((frame) => {
@@ -101,8 +109,17 @@ export class ReadProgress {
         { machineId, sessionId, epochId, seq },
         randomUUID(),
       );
-      if (this.hub === hub && valid(updated) && this.entries.get(sessionId) === row) {
-        this.entries.set(sessionId, updated);
+      const current = this.entries.get(sessionId);
+      if (
+        this.hub === hub &&
+        valid(updated) &&
+        updated.sessionId === sessionId &&
+        updated.machineId === machineId &&
+        updated.epochId === epochId &&
+        current?.epochId === epochId &&
+        current.machineId === machineId
+      ) {
+        this.entries.set(sessionId, merge(current, updated));
         this.changed();
       }
     } finally {

@@ -1,0 +1,8 @@
+[
+  { "completedSeq": 4, "readSeq": 0, "expectedCompleted": 4, "expectedRead": 0 },
+  { "completedSeq": 9, "readSeq": 0, "expectedCompleted": 9, "expectedRead": 0 },
+  { "completedSeq": 4, "readSeq": 4, "expectedCompleted": 9, "expectedRead": 4 },
+  { "completedSeq": 9, "readSeq": 9, "expectedCompleted": 9, "expectedRead": 9 },
+  { "completedSeq": 12, "readSeq": 4, "expectedCompleted": 12, "expectedRead": 9 },
+  { "completedSeq": 12, "readSeq": 15, "expectedCompleted": 12, "expectedRead": 9 }
+]

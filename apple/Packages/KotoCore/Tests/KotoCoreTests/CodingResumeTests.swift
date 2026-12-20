@@ -306,3 +306,25 @@ extension CodingResumeTests {
         #expect(store.sessionDetailsById["one"]?.transcript.last?.kind == .assistantMessage(text: "新"))
     }
 }
+
+extension CodingResumeTests {
+    @MainActor @Test func sharedReadProgressKeepsBothWatermarksMonotone() throws {
+        struct Step: Decodable {
+            let completedSeq: Int
+            let readSeq: Int
+            let expectedCompleted: Int
+            let expectedRead: Int
+        }
+        var root = URL(fileURLWithPath: #filePath)
+        while root.path != "/" && root.lastPathComponent != "apple" { root.deleteLastPathComponent() }
+        let url = root.deletingLastPathComponent().appendingPathComponent("packages/protocol/fixtures/read-progress.json")
+        let store = KotoStore()
+        store.sessionsById["one"] = TestFixtures.makeSession(sessionId: "one", machineId: "m")
+        for row in try JSONDecoder().decode([Step].self, from: Data(contentsOf: url)) {
+            store.mergeReadProgress(.init(machineId: "m", sessionId: "one", epochId: "e",
+                                          completedSeq: row.completedSeq, readSeq: row.readSeq), fromEvent: true)
+            #expect(store.readProgress["one"]?.completedSeq == row.expectedCompleted)
+            #expect(store.readProgress["one"]?.readSeq == row.expectedRead)
+        }
+    }
+}

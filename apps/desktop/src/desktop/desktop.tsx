@@ -252,7 +252,7 @@ export default function Desktop({
       const element = document.querySelector<HTMLElement>(
         `[data-reading-session="${CSS.escape(readingId)}"][data-caught-up="true"]`,
       );
-      if (!element || !element.getClientRects().length) return;
+      if (!element?.getClientRects().length) return;
       pending = true;
       void bridge
         .local({ kind: "markRead", targetKey: readingKey, sessionId: readingId, seq: completed })

@@ -21,7 +21,8 @@ it("yields between backup writes only while a turn is active and respects cancel
   expect(waits.length).toBeGreaterThan(0);
   active = false;
   const pending = waits.length;
-  const chunks = [a.value!, b.value!];
+  if (a.done || b.done) throw Error("expected at least two backup chunks");
+  const chunks = [a.value, b.value];
   while (true) {
     const next = await reader.read();
     if (next.done) break;

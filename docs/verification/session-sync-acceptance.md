@@ -46,6 +46,12 @@ KOTO_SYNC_SAMPLES=100 KOTO_SYNC_REPORT=/tmp/koto-sync pnpm exec vitest run tests
 - iOS 的待上传对象引用临时文件，按片读取，单个失败不要求重新上传已成功的文件。预览对网络错误退避重试，过期、权限等永久失败终止。Mac 和 iOS 的传输与显示分别验证。
 - 备份让速实验的并发动作组退出前已上传 33 件，13 件完成备份，第 14 件正在传输，无失败。独立排空测试同时提交四件 1 MiB 文件，在备份尚未齐全时获取实时正文，结束生成后核实四件均备份成功。未把测量结束时的未完成项计作成功。
 
+## 自动化检查
+
+2026-12-20 本机运行 pnpm test:all 通过。后续补入共享已读进度样例，重新运行类型检查、Lint 和 Vitest，1,284 项通过，6 项默认跳过。Lint 仍有警告。性能和 30 秒重连用例在上文独立开启。浏览器全套运行时包含桌面 129 项和设计组件 20 项，另增一项缓存先显用例，与原切换会话用例一同通过。桌面沙箱检查通过。
+
+Swift Package 测试通过 KotoProtocol 24 项、KotoCore 207 项、KotoDesign 145 项。TS 和 Swift 从 packages/protocol/fixtures/ 读取 golden-vectors.json、visible-replay.json、session-subscription.json、read-progress.json，分别覆盖事件连续性、可见文本切分、订阅代次及已读进度。已读与已完成分别按最大值合并，迟到的旧回复回执可以推进阅读位置，同时保留新回复的未读状态。
+
 ## 真机与发布条件
 
 已在本机完成签名构建，在已配对的 iPhone 上覆盖安装并启动 Debug 版。未切换生产服务。安装和启动只验证可运行性。
