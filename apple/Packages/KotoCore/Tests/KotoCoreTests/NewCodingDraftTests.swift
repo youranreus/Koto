@@ -159,7 +159,7 @@ extension NewCodingDraftTests {
         let transport = MockAttachmentHTTPTransport { request in
             let name = try #require(request.value(forHTTPHeaderField: "X-Koto-Filename"))
             try await probe.accept(name)
-            let metadata = KotoAttachmentMetadata(attachmentId: name, filename: name, mimeType: "image/png",
+            let metadata = KotoAttachmentMetadata(attachmentId: "img-" + String(name.prefix(1)), filename: name, mimeType: "image/png",
                 kind: .image, sizeBytes: 1, sha256: String(repeating: "a", count: 64), status: .available,
                 createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z")
             let response = HTTPURLResponse(url: try #require(request.url), statusCode: 201, httpVersion: nil, headerFields: nil)!
@@ -174,6 +174,9 @@ extension NewCodingDraftTests {
         let draft = NewCodingDraft(directory: directory)
         draft.target = .init(machine: "target", project: "p", harness: .codex)
         for n in 0..<5 { try draft.add(Data([42]), filename: "\(n).png", mime: "image/png", source: .upload) }
+        // Deliberately edit into a different order from the picker and upload queue.
+        let tags = draft.files.map { DraftAttachmentToken(id: $0.id, filename: $0.filename).markdown }
+        draft.text = "先看 " + [1, 4, 0, 3, 2].map { tags[$0] }.joined(separator: " 再看 ")
         do { try await draft.upload(using: store); Issue.record("expected a partial failure") } catch {}
         #expect(await probe.peak == 3)
         #expect(draft.files.compactMap { $0.metadata?.filename } == ["0.png", "2.png", "3.png", "4.png"])
@@ -182,6 +185,8 @@ extension NewCodingDraftTests {
         #expect(await probe.attempts["0.png"] == 1)
         #expect(await probe.attempts["1.png"] == 2)
         #expect(draft.files.compactMap { $0.metadata?.filename } == draft.files.map(\.filename))
+        let expected = [1, 4, 0, 3, 2].map { "[\($0).png](koto-attachment://file/img-\($0))" }
+        #expect(draft.prompt == "先看 " + expected.joined(separator: " 再看 "))
         draft.target = .init(machine: "other", project: "p", harness: .codex)
         #expect(draft.files.allSatisfy { $0.metadata == nil })
         let previous = await transport.requestCount()

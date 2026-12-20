@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 import type { Intent, View } from "../src/access.ts";
+import { view as workspaceView } from "./workspace.fixture.ts";
 
 let server: DevServerHandle;
 test.beforeAll(async () => {
@@ -5892,4 +5893,77 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
     )
     .toBe(true);
   await expect(page.locator("[data-sidebar-mind='true']")).toContainText("阿琴");
+});
+
+test("手机多图正文先显示，缩略图逆序到达不移动阅读位置，原图按需读取", async ({ page }) => {
+  const waiting = new Map<string, () => void>();
+  const originals: string[] = [];
+  await page.exposeFunction("loadImage", async (id: string, thumbnail: boolean) => {
+    if (thumbnail) await new Promise<void>((resolve) => waiting.set(id, resolve));
+    else originals.push(id);
+    return {
+      kind: "attachmentImage",
+      uri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    };
+  });
+  await page.addInitScript(
+    (initial) => {
+      Object.assign(window, {
+        kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: () => () => {},
+          local: async () => initial,
+          files: ({ id, thumbnail }: { id: string; thumbnail: boolean }) =>
+            (window as unknown as { loadImage: (id: string, thumb: boolean) => unknown }).loadImage(
+              id,
+              thumbnail,
+            ),
+        },
+      });
+    },
+    {
+      ...workspaceView,
+      remote: false,
+      rows: [
+        {
+          id: "u",
+          kind: "user",
+          text: "正文 [a.png](koto-attachment://file/a) 和 [b.png](koto-attachment://file/b)",
+          attachments: ["a", "b"].map((id) => ({
+            id,
+            filename: `${id}.png`,
+            imageRatio: 1,
+            imageVersion: id,
+          })),
+        },
+        { id: "r", kind: "assistant", text: "后续内容\n\n".repeat(80) },
+      ],
+    },
+  );
+  await page.goto(`${server.url}/app?desktop=koto`);
+  const bubble = page.locator(".userBubble");
+  await expect(bubble).toContainText("正文");
+  await expect.poll(() => waiting.size).toBe(2);
+  const tags = bubble.locator("button[data-mention-kind=file]");
+  await expect(tags).toHaveText(["a.png", "b.png"]);
+  await tags.first().scrollIntoViewIfNeeded();
+  await expect(tags.first()).toBeInViewport();
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const top = () => bubble.evaluate((el) => el.getBoundingClientRect().bottom);
+  const before = await top();
+  for (const [id, index] of [
+    ["b", 1],
+    ["a", 0],
+  ] as const) {
+    waiting.get(id)?.();
+    await expect(tags.nth(index).locator(":scope > img")).toHaveJSProperty("naturalWidth", 1);
+    if (id === "b") await expect(tags.first().locator(":scope > img")).toHaveCount(0);
+    expect(await top()).toBeCloseTo(before, 1);
+  }
+  expect(originals).toEqual([]);
+  await tags.last().click();
+  await expect(page.getByRole("dialog").getByAltText("b.png")).toBeVisible();
+  await expect.poll(() => originals).toEqual(["b"]);
 });
