@@ -3046,7 +3046,11 @@ export class SessionManager {
 
     const callbacks = this.wireAdapterCallbacks(session.sessionId);
     let handle: Awaited<ReturnType<HarnessAdapter["resumeSession"]>>;
-    if (session.harnessSessionId !== undefined) {
+    // Codex starts persisting its rollout with the first prompt. The current
+    // turn is already stored here, so a count of one proves no earlier turn.
+    const firstCodexTurn =
+      session.harnessId === "codex" && this.store.countTurnsForSession(session.sessionId) === 1;
+    if (session.harnessSessionId !== undefined && !firstCodexTurn) {
       try {
         handle = await adapter.resumeSession({
           sessionId: session.sessionId,

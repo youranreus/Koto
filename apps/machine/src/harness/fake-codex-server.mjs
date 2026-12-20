@@ -788,6 +788,14 @@ rl.on("line", (line) => {
     }
 
     case "thread/resume": {
+      if (process.argv.includes("--missing-rollout")) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: `no rollout found for thread id ${params.threadId}` },
+        });
+        break;
+      }
       const threadId = params?.threadId;
       const requestedModel =
         typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";

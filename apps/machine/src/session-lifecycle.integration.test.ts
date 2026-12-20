@@ -160,6 +160,57 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     }
   });
 
+  it.each(["reopen", "restart"])(
+    "sends an empty Codex session's first prompt after %s but never replaces lost history",
+    async (scenario) => {
+      const codexOptions = {
+        command: process.execPath,
+        args: [resolve(currentDir, "harness/fake-codex-server.mjs"), "--missing-rollout"],
+      };
+      let { baseDir, projectDir, discovery, daemon } = await startDaemon({ codexOptions });
+      let { mux, conn } = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+      const { project } = (await mux.request("project.register", { rootPath: projectDir })) as {
+        project: { projectId: string };
+      };
+      const { session } = (await mux.request(
+        "session.create",
+        { projectId: project.projectId, harnessId: "codex" },
+        { clientActionId: "empty" },
+      )) as SessionCreateResult;
+      const { sessionId } = session;
+      if (scenario === "restart") {
+        conn.close();
+        await daemon.shutdown();
+        ({ discovery, daemon } = await startDaemon({ baseDir, codexOptions }));
+        ({ mux, conn } = await connectClient(discovery.wsUrl, discovery.loopbackToken));
+      } else {
+        await mux.request("session.settle", { sessionId }, { clientActionId: "settle" });
+        await mux.request("session.reopen", { sessionId }, { clientActionId: "reopen" });
+      }
+      async function send(prompt: string) {
+        const { turn } = (await mux.request(
+          "session.prompt",
+          { sessionId, prompt, deliveryMode: "queue" },
+          { clientActionId: prompt },
+        )) as SessionPromptResult;
+        return waitFor(() => {
+          const current = daemon.getStore().getTurn(turn.turnId);
+          return current?.completedAt ? current : undefined;
+        });
+      }
+      const first = send("first");
+      const queued = scenario === "restart" ? send("queued") : undefined;
+      expect((await first).status).toBe("completed");
+      if (queued) expect((await queued).status).toBe("completed");
+      await mux.request("session.settle", { sessionId }, { clientActionId: "settle-again" });
+      expect(await send("after-settle")).toMatchObject({
+        status: "failed",
+        errorMessage: expect.stringContaining("no rollout found"),
+      });
+      conn.close();
+    },
+  );
+
   it("confirms a rejected first turn even after losing the startup failure reply", async () => {
     const { projectDir, discovery } = await startDaemon({
       acpOptions: { command: process.execPath, args: ["-e", "process.exit(1)"] },
