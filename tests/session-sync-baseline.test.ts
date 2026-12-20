@@ -19,6 +19,7 @@ import {
   LocalLoopbackAdapter,
 } from "../packages/transport/src/index.ts";
 import { cleanup, fixture, options } from "./session-sync-fixture.ts";
+import { networkRoute } from "./session-sync-network.ts";
 
 const samples = Number(process.env.KOTO_SYNC_SAMPLES ?? 100);
 const output = process.env.KOTO_SYNC_REPORT;
@@ -110,11 +111,10 @@ it("stops the old Hub viewer including directory refreshes when the same session
   expect(old).toEqual(["status"]);
 });
 
-async function backgroundLoad({
-  b,
-  streams,
-  create,
-}: Pick<Awaited<ReturnType<typeof fixture>>, "b" | "streams" | "create">) {
+async function backgroundLoad(
+  name: "sync" | "actions",
+  { b, streams, create }: Pick<Awaited<ReturnType<typeof fixture>>, "b" | "streams" | "create">,
+) {
   const prompt = async (sessionId: string, token: string) => {
     await b.local.request("session.prompt", { sessionId, prompt: token }, crypto.randomUUID());
     await expect.poll(() => streams.has(token)).toBe(true);
@@ -131,20 +131,29 @@ async function backgroundLoad({
     bytes: new Uint8Array(1024 * 1024).fill(97),
   };
   let running = true;
+  let uploaded = 0;
   const uploads = (async () => {
     while (running) {
       await b.local.uploadAttachment?.(payload);
+      uploaded++;
       await delay(250);
     }
   })();
   cleanup.push(async () => {
     running = false;
     await uploads;
+    const stats = b.machine.getHubAttachmentBridge()?.getStats();
+    if (output)
+      writeFileSync(`${output}-backup-${name}.json`, JSON.stringify({ uploaded, ...stats }));
+    if (samples >= 100) expect(stats?.backedUpCount).toBeGreaterThan(0);
   });
 }
 async function measure(loaded: boolean) {
   expect(Number.isSafeInteger(samples) && samples > 0).toBe(true);
-  const { b, credential, auth, remote, statusId, streamId, streams, create, dir } = await fixture();
+  const { b, credential, auth, remote, statusId, streamId, streams, create, dir } = await fixture(
+    undefined,
+    networkRoute("sync", loaded),
+  );
   const direct = new LocalClient({ storage: new FileLocalStorage(join(dir, "direct")) });
   const viaHub = new LocalClient({ storage: new FileLocalStorage(join(dir, "hub-client")) });
   await direct.connect(b.local);
@@ -165,7 +174,7 @@ async function measure(loaded: boolean) {
     await expect.poll(() => streams.has(token)).toBe(true);
   };
   await prompt(streamId, "main");
-  if (loaded) await backgroundLoad({ b, streams, create });
+  if (loaded) await backgroundLoad("sync", { b, streams, create });
   const settleUp = series(),
     settleDown = series(),
     reopenUp = series(),
@@ -443,8 +452,11 @@ it.skipIf(!output).each(["idle", "loaded"])(
   "measures two-way approval and turn-specific stop across Clients %s",
   { timeout: 300000 },
   async (mode) => {
-    const { b, remote, create, streams } = await fixture();
-    if (mode === "loaded") await backgroundLoad({ b, streams, create });
+    const { b, remote, create, streams } = await fixture(
+      undefined,
+      networkRoute("actions", mode === "loaded"),
+    );
+    if (mode === "loaded") await backgroundLoad("actions", { b, streams, create });
     const results = {
       approvalUp: series(),
       approvalDown: series(),
@@ -465,10 +477,18 @@ it.skipIf(!output).each(["idle", "loaded"])(
         [remote, b.local, results.approvalDown, results.stopDown],
       ] as const) {
         let onEvent: ((event: string, turn: unknown) => void) | undefined;
+        let seen = 0;
+        function receive(frame: { seq: number; event: string; payload: { turnId?: unknown } }) {
+          if (frame.seq <= seen) return;
+          seen = frame.seq;
+          onEvent?.(frame.event, frame.payload.turnId);
+        }
         const unsubscribe = await receiver.subscribe(
           sessionId,
-          (frame) => onEvent?.(frame.event, frame.payload.turnId),
-          () => {},
+          (frame) => {
+            if (frame.type === "event") receive(frame);
+          },
+          (snapshot) => snapshot.recentEvents.forEach(receive),
         );
         try {
           for (let i = block; i < Math.min(block + 10, samples); i++) {
@@ -497,7 +517,7 @@ it.skipIf(!output).each(["idle", "loaded"])(
                   crypto.randomUUID(),
                 ),
               ).turn.turnId;
-              await opened.promise;
+              await eventWithin(opened.promise, "created", receiver.connected);
               const req = sessionSnapshotSchema.parse(
                 await b.local.request("session.snapshot", { sessionId }),
               ).pendingRuntimeRequests[0];
@@ -518,7 +538,7 @@ it.skipIf(!output).each(["idle", "loaded"])(
                   );
                 return (await observed.promise) - start;
               });
-              await closed.promise;
+              await eventWithin(closed.promise, "closed", receiver.connected);
             }
           }
         } finally {
@@ -639,3 +659,66 @@ it.skipIf(!output)(
     expect(uplink).toBeGreaterThan(0);
   },
 );
+
+it("does not create an unread reply for an empty completed turn", async () => {
+  const { b, auth, streamId, streams, done } = await fixture();
+  await b.local.request(
+    "session.prompt",
+    { sessionId: streamId, prompt: "empty" },
+    crypto.randomUUID(),
+  );
+  await expect.poll(() => streams.has("empty")).toBe(true);
+  await expect
+    .poll(() => auth.directory().sessions?.find((s) => s.sessionId === streamId)?.activeTurnId)
+    .toBeTruthy();
+  done.resolve();
+  await expect
+    .poll(() => auth.directory().sessions?.find((s) => s.sessionId === streamId)?.status)
+    .toBe("idle");
+  await b.machine.waitForHubSynced(5000);
+  expect(await auth.services?.request("read.list", {})).toMatchObject({ items: [] });
+});
+
+async function eventWithin(promise: Promise<void>, name: string, connected: boolean) {
+  const abort = new AbortController();
+  try {
+    await Promise.race([
+      promise,
+      delay(5000, undefined, { signal: abort.signal }).then(() => {
+        throw Error(`missing ${name}, connected=${connected}`);
+      }),
+    ]);
+  } finally {
+    abort.abort();
+  }
+}
+
+it("finishes queued backups after generation ends without delaying the live draft", {
+  timeout: 15000,
+}, async () => {
+  const { b, remote, streamId, streams, done } = await fixture();
+  await b.local.request(
+    "session.prompt",
+    { sessionId: streamId, prompt: "drain" },
+    crypto.randomUUID(),
+  );
+  await expect.poll(() => streams.has("drain")).toBe(true);
+  for (let i = 0; i < 4; i++) {
+    await b.local.uploadAttachment?.({
+      filename: `queue-${i}.txt`,
+      source: "upload",
+      mimeType: "text/plain",
+      bytes: new Uint8Array(1024 * 1024).fill(97 + i),
+    });
+  }
+  const stats = () => b.machine.getHubAttachmentBridge()?.getStats();
+  streams.get("drain")?.("生成未受阻");
+  await expect
+    .poll(() => remote.request("session.snapshot", { sessionId: streamId }))
+    .toMatchObject({ draftSnapshot: { text: "生成未受阻" } });
+  expect(stats()?.backedUpCount).toBeLessThan(4);
+  done.resolve();
+  await expect
+    .poll(stats, { timeout: 10000 })
+    .toMatchObject({ backedUpCount: 4, backupFailures: 0 });
+});

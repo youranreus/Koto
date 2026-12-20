@@ -1,6 +1,6 @@
 # Mac、Hub 与 iOS 会话实时同步技术设计
 
-2026-12-20 · 设计稿，尚未实现。产品约束见 [ADR 0020](../adr/0020-realtime-session-sync.md)，执行顺序见[任务清单](realtime-session-sync-tasks.md)。以下新增字段、能力名、数值起点均为实施建议。范围限定 Coding Session；Mind、PTY 和 APNs 保留既有语义，共用传输层要做回归。
+2026-12-20 · 设计基准。[实施与验收进度](../verification/session-sync-acceptance.md)。产品约束见 [ADR 0020](../adr/0020-realtime-session-sync.md)，执行顺序见[任务清单](realtime-session-sync-tasks.md)。以下新增字段、能力名、数值起点均为实施建议。范围限定 Coding Session；Mind、PTY 和 APNs 保留既有语义，共用传输层要做回归。
 
 ## 1. 数据归属和路径
 

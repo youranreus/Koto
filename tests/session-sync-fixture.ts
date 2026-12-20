@@ -7,7 +7,11 @@ import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
 import { buildStandardApprovalOptions } from "../apps/machine/src/harness/shared.ts";
-import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
+import {
+  enrollMachineWithHub,
+  loadHubCredentials,
+  saveHubCredentials,
+} from "../apps/machine/src/hub-credentials.ts";
 import { connectHub, enrollHub } from "../packages/client-core/src/hub.ts";
 import { connectLoopback } from "../packages/client-core/src/index.ts";
 import {
@@ -34,19 +38,33 @@ async function setup() {
   const enrollUri = server.issueLocalEnrollCode({ role: "client" }).enrollUri;
   return { dir, server, enrollUri };
 }
+type Route = (
+  hubUrl: string,
+  leg: "machine" | "client",
+) => Promise<{ hubUrl: string; wsUrl: string }>;
 async function attach(
   server: HubDaemon,
   dir: string,
   label: string,
   adapter?: HarnessAdapter,
   hubAttachmentFetchFn?: typeof fetch,
+  route?: Route,
 ) {
   const baseDir = join(dir, label);
-  const { machineId } = await enrollMachineWithHub({
+  const { machineId, credentialsPath } = await enrollMachineWithHub({
     baseDir,
     enrollUri: server.issueLocalEnrollCode({ role: "machine" }).enrollUri,
     deviceName: label,
   });
+  if (route) {
+    const original = loadHubCredentials(credentialsPath);
+    if (!original) throw Error("missing machine enrollment");
+    saveHubCredentials(
+      credentialsPath,
+      { ...original, ...(await route(original.hubUrl, "machine")) },
+      { force: true },
+    );
+  }
   const machine = new MachineDaemon({
     baseDir,
     port: 0,
@@ -67,9 +85,10 @@ async function attach(
   return { machineId, machine, project, local, discovery };
 }
 
-export async function fixture(hubAttachmentFetchFn?: typeof fetch) {
+export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route) {
   const { server, dir, enrollUri } = await setup();
   const credential = await enrollHub(enrollUri, "baseline", options);
+  if (route) Object.assign(credential, await route(credential.hubUrl, "client"));
   const done = Promise.withResolvers<void>();
   const plans = new Map<string, (index: number) => void>();
   const streaming = new Set<string>();
@@ -121,6 +140,7 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch) {
       },
     },
     hubAttachmentFetchFn,
+    route,
   );
   cleanup.push(() => done.resolve());
   const projectId = projectListResultSchema.parse(await b.local.request("project.list", {}))
