@@ -19,7 +19,7 @@ const meta = {
 it("validates the whole set before uploading and never returns partial or stale IDs", async () => {
   const uploadText = vi.fn().mockResolvedValue({ attachment: meta });
   const connection = { connected: true, uploadText };
-  for (const texts of [[text, "x"], Array(6).fill(text), ["a".repeat(10 * 1024 * 1024 + 1)]]) {
+  for (const texts of [[text, "x"], [], ["a".repeat(32768)]]) {
     await expect(uploadPastes(connection, texts, () => true)).rejects.toThrow();
   }
   expect(uploadText).not.toHaveBeenCalled();
@@ -87,4 +87,20 @@ it("persists the paste before an attachment-only create, keeping both ID and edi
     pending?.clientActionId,
   );
   expect(client.snapshot().pending).toEqual(pending);
+});
+
+it("accepts six large pastes including one above the old single-file cutoff", async () => {
+  const input = [...Array<string>(5).fill(text), "a".repeat(10 * 1024 * 1024 + 1)];
+  let count = 0;
+  const uploadText = vi.fn(async (value: string, filename: string) => ({
+    attachment: {
+      ...meta,
+      filename,
+      attachmentId: `attachment-${++count}`,
+      sizeBytes: value.length,
+      sha256: createHash("sha256").update(value).digest("hex"),
+    },
+  }));
+  const ids = await uploadPastes({ connected: true, uploadText }, input, () => true);
+  expect(ids).toEqual(input.map((_, i) => `attachment-${i + 1}`));
 });

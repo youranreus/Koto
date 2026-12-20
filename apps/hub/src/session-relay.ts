@@ -7,6 +7,7 @@ import {
   type ResFrame,
   type SessionSnapshot,
   sessionEphemeralEventTypeSchema,
+  sessionResyncRequiredPayloadSchema,
   sessionSnapshotSchema,
   sessionSubscribeAckResultSchema,
 } from "@koto/protocol";
@@ -42,6 +43,7 @@ interface Feed {
   snapshotBytes?: number;
   loading?: boolean;
   dirty?: boolean;
+  retries?: number;
   join?: (client: StreamMux, viewer: Viewer) => boolean;
 }
 
@@ -209,39 +211,27 @@ export class SessionRelay {
     const viewer = { id, epochId, afterSeq, accepted: false, marker };
     feed.clients.set(client, viewer);
     if (feed.upstream === upstream) {
-      if (epochId !== feed.epochId) {
-        this.unsubscribe(client, sessionId);
-        void client
-          .sendControlFrame({
-            type: "res",
-            id,
-            ok: false,
-            error: createKotoError("resync_required", "会话已更新，请重新加载", true),
-          })
-          .catch(() => {});
-        return;
-      }
-      if (!feed.ready) return;
-      if (feed.join?.(client, viewer)) return;
+      if (epochId === feed.epochId && (!feed.ready || feed.join?.(client, viewer))) return;
       // A cursor outside the shared suffix must not replace a healthy subscription
-      // for other viewers. Let just this device request a fresh snapshot.
-      if (afterSeq < feed.afterSeq) {
-        this.unsubscribe(client, sessionId);
-        void client
-          .sendControlFrame({
-            type: "res",
-            id,
-            ok: false,
-            error: createKotoError("resync_required", "会话已更新，请重新加载", true),
-          })
-          .catch(() => {});
-        return;
-      }
+      // while another viewer is still waiting for its own fixed replay boundary.
+      this.unsubscribe(client, sessionId);
+      void client
+        .sendControlFrame({
+          type: "res",
+          id,
+          ok: false,
+          error: createKotoError("resync_required", "会话已更新，请重新加载", true),
+        })
+        .catch(() => {});
+      return;
     }
     this.bind(sessionId, feed, upstream);
   }
 
-  reconnect(machineId: string, upstream: StreamMux) {
+  private readonly taggedUpstreams = new WeakSet<StreamMux>();
+
+  reconnect(machineId: string, upstream: StreamMux, tagged = false) {
+    if (tagged) this.taggedUpstreams.add(upstream);
     for (const [id, feed] of this.feeds) {
       if (feed.machineId === machineId) this.bind(id, feed, upstream);
     }
@@ -278,13 +268,21 @@ export class SessionRelay {
     const controller = new AbortController();
     const signal = controller.signal;
     const channel = sessionChannel(sessionId);
-    const afterSeq = Math.min(
-      feed.afterSeq,
-      ...Array.from(feed.clients.values(), (v) => v.afterSeq),
-    );
+    const upstreamId = randomUUID();
+    const tagged = this.taggedUpstreams.has(upstream);
+    // The shared upstream only needs the contiguous cursor already delivered
+    // to this relay. Recovery snapshots reset that cursor independently of viewers.
+    let afterSeq = feed.afterSeq;
+    for (const viewer of feed.clients.values()) {
+      if (!viewer.accepted) afterSeq = Math.min(afterSeq, viewer.afterSeq);
+    }
     let initialDraftPending = false;
     const pending: (EventFrame | EphemeralFrame)[] = [];
     let pendingBytes = 0;
+    const removeCurrent = (client: StreamMux, viewer: Viewer) => {
+      if (this.feeds.get(sessionId) === feed && feed.clients.get(client) === viewer)
+        this.unsubscribe(client, sessionId);
+    };
     const caughtUp = (client: StreamMux, viewer: Viewer) => {
       if (!viewer.marker || viewer.waitingDraft || viewer.throughSeq !== viewer.afterSeq) return;
       delete viewer.throughSeq;
@@ -293,6 +291,7 @@ export class SessionRelay {
           type: "ephemeral",
           channel,
           event: "session.caught_up",
+          subscriptionId: viewer.id,
           payload: {
             sessionId,
             subscriptionId: viewer.id,
@@ -300,10 +299,11 @@ export class SessionRelay {
             throughSeq: viewer.afterSeq,
           },
         })
-        .catch(() => this.unsubscribe(client, sessionId));
+        .catch(() => removeCurrent(client, viewer));
     };
     const deliver = (frame: EventFrame | EphemeralFrame) => {
       if (signal.aborted || frame.payload.sessionId !== sessionId) return;
+      if (tagged && frame.subscriptionId !== upstreamId) return;
       if (!feed.ready) {
         pendingBytes += Buffer.byteLength(JSON.stringify(frame));
         if (pendingBytes > 8 * 1024 * 1024) {
@@ -346,11 +346,19 @@ export class SessionRelay {
         if (frame.type === "event") {
           if (frame.epochId !== viewer.epochId || frame.seq <= viewer.afterSeq) continue;
           viewer.afterSeq = frame.seq;
-          void client.sendEvent(frame).catch(() => this.unsubscribe(client, sessionId));
+          void client
+            .sendEvent({ ...frame, subscriptionId: viewer.marker ? viewer.id : undefined })
+            .catch(() => removeCurrent(client, viewer));
         } else if (frame.event === "turn_draft_snapshot") {
           viewer.waitingDraft = false;
-          void client.sendReliableEphemeral(frame).catch(() => this.unsubscribe(client, sessionId));
-        } else client.sendEphemeral(frame);
+          void client
+            .sendReliableEphemeral({
+              ...frame,
+              subscriptionId: viewer.marker ? viewer.id : undefined,
+            })
+            .catch(() => removeCurrent(client, viewer));
+        } else
+          client.sendEphemeral({ ...frame, subscriptionId: viewer.marker ? viewer.id : undefined });
         caughtUp(client, viewer);
       }
     };
@@ -367,14 +375,11 @@ export class SessionRelay {
     };
     const respond = (client: StreamMux, viewer: Viewer, response: ResFrame) => {
       void client.sendControlFrame(response).catch(() => {
-        if (feed.clients.get(client) === viewer) this.unsubscribe(client, sessionId);
+        removeCurrent(client, viewer);
       });
     };
     void upstream
-      .subscribeConfirmed(
-        { id: randomUUID(), channel, afterSeq, epochId: feed.epochId },
-        { signal },
-      )
+      .subscribeConfirmed({ id: upstreamId, channel, afterSeq, epochId: feed.epochId }, { signal })
       .then((result) => {
         if (signal.aborted) return;
         const ack = sessionSubscribeAckResultSchema.parse(result);
@@ -427,17 +432,20 @@ export class SessionRelay {
             },
           });
           for (const { frame } of events)
-            void client.sendEvent(frame).catch(() => this.unsubscribe(client, sessionId));
+            void client
+              .sendEvent({ ...frame, subscriptionId: viewer.marker ? viewer.id : undefined })
+              .catch(() => removeCurrent(client, viewer));
           if (draft)
             void client
               .sendReliableEphemeral({
                 type: "ephemeral",
                 event: "turn_draft_snapshot",
+                subscriptionId: viewer.marker ? viewer.id : undefined,
                 channel,
                 chunkIndex: draft.chunkIndex,
                 payload: jsonObjectSchema.parse(draft),
               })
-              .catch(() => this.unsubscribe(client, sessionId));
+              .catch(() => removeCurrent(client, viewer));
           viewer.afterSeq = feed.afterSeq;
           caughtUp(client, viewer);
           return true;
@@ -460,7 +468,9 @@ export class SessionRelay {
           }
           accept(client, viewer);
         }
+        feed.retries = 0;
         feed.ready = true;
+        if (feed.pinned && !feed.snapshot && !feed.loading) this.refresh(sessionId, feed);
         for (const frame of pending) deliver(frame);
         pending.length = 0;
       })
@@ -473,13 +483,59 @@ export class SessionRelay {
           if (!viewer.accepted) {
             respond(client, viewer, { type: "res", id: viewer.id, ok: false, error: failure });
             this.unsubscribe(client, sessionId);
+          } else if (viewer.marker) {
+            void client
+              .sendReliableEphemeral({
+                type: "ephemeral",
+                channel,
+                event: "session.resync_required",
+                subscriptionId: viewer.id,
+                payload: { sessionId, subscriptionId: viewer.id, epochId: viewer.epochId },
+              })
+              .catch(() => removeCurrent(client, viewer));
           }
         }
-        if (!signal.aborted) {
-          feed.detach?.();
-          delete feed.upstream;
-          delete feed.detach;
+        if (signal.aborted) return;
+        feed.detach?.();
+        delete feed.detach;
+        delete feed.upstream;
+        if (
+          failure.code === "forbidden" ||
+          failure.code === "not_found" ||
+          failure.code === "unauthorized"
+        ) {
+          this.drop(sessionId);
+          return;
         }
+        if (failure.code === "resync_required") {
+          const reset = sessionResyncRequiredPayloadSchema.safeParse(failure.details).data;
+          if (
+            !reset ||
+            reset.sessionId !== sessionId ||
+            reset.expectedEpochId !== feed.epochId ||
+            reset.snapshot.epochId !== feed.epochId ||
+            reset.snapshot.session.machineId !== feed.machineId ||
+            reset.snapshot.session.sessionId !== sessionId ||
+            reset.latestSessionSeq !== reset.snapshot.sessionSeq
+          ) {
+            this.drop(sessionId);
+            return;
+          }
+          feed.afterSeq = reset.latestSessionSeq;
+        }
+        if (upstream.state !== "open") return; // reconnect() owns the next attempt
+        const attempt = feed.retries ?? 0;
+        feed.retries = attempt + 1;
+        const backoff = Math.min(10000, 150 * 2 ** Math.min(attempt, 7));
+        const timer = setTimeout(
+          () => {
+            if (this.feeds.get(sessionId) !== feed || upstream.state !== "open") return;
+            this.bind(sessionId, feed, upstream);
+          },
+          backoff * (1 + Math.random() * 0.3),
+        );
+        timer.unref();
+        feed.detach = () => clearTimeout(timer);
       });
   }
 }

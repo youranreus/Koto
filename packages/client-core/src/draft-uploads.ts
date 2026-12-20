@@ -1,4 +1,5 @@
 import type { AttachmentRef, AttachmentVault } from "./attachments.ts";
+import { pasteUploadId } from "./paste-upload-id.ts";
 import { uploadPastes } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
@@ -6,6 +7,7 @@ type Upload = {
   text?: string | undefined;
   status: "uploading" | "ready" | "failed";
   receipt?: string;
+  expiresAt?: number;
   controller: AbortController;
 };
 export class DraftUploads {
@@ -35,11 +37,15 @@ export class DraftUploads {
     if (!connection?.preupload) return;
     const items = [
       ...files,
-      ...texts.map((text, index) => ({ text, id: "paste-" + index, index })),
+      ...texts.map((text, index) => ({ text, id: pasteUploadId(index), index })),
     ];
     const current = new Map(items.map((item) => [item.id, "text" in item ? item.text : undefined]));
     for (const [key, job] of this.jobs) {
-      if (!current.has(key) || current.get(key) !== job.text) {
+      if (
+        !current.has(key) ||
+        current.get(key) !== job.text ||
+        (job.expiresAt ?? Infinity) <= Date.now()
+      ) {
         job.controller.abort();
         this.jobs.delete(key);
       }
@@ -55,10 +61,13 @@ export class DraftUploads {
       this.active++;
       const start = performance.now();
       const valid = () => this.jobs.get(file.id) === job && this.connection === connection;
+      const expires = (at: number) => {
+        job.expiresAt = at;
+      };
       const pending =
         "text" in file
-          ? uploadPastes(connection, [file.text], valid, file.index)
-          : (vault?.upload(connection, [file], valid, [], job.controller.signal) ??
+          ? uploadPastes(connection, [file.text], valid, file.index, job.controller.signal, expires)
+          : (vault?.upload(connection, [file], valid, [], job.controller.signal, expires) ??
             Promise.reject(Error("missing_vault")));
       void pending
         .then(
@@ -86,7 +95,7 @@ export class DraftUploads {
   ): Record<string, Upload["status"]> {
     if (!this.connection?.preupload) return {};
     return Object.fromEntries(
-      [...files.map((f) => f.id), ...texts.map((_, i) => "paste-" + i)].map((id) => [
+      [...files.map((f) => f.id), ...texts.map((_, i) => pasteUploadId(i))].map((id) => [
         id,
         this.jobs.get(id)?.status ?? "uploading",
       ]),
@@ -94,8 +103,13 @@ export class DraftUploads {
   }
   pasted(connection: LocalConnection, texts: readonly string[]) {
     return texts.map((text, index) => {
-      const job = this.jobs.get("paste-" + index);
-      if (this.connection !== connection || !job?.receipt || job.text !== text)
+      const job = this.jobs.get(pasteUploadId(index));
+      if (
+        this.connection !== connection ||
+        (job?.expiresAt ?? Infinity) <= Date.now() ||
+        !job?.receipt ||
+        job.text !== text
+      )
         throw Error("attachments_not_ready");
       return job.receipt;
     });
@@ -103,7 +117,12 @@ export class DraftUploads {
   receipts(connection: LocalConnection, files: readonly AttachmentRef[]) {
     const ids = files.map(({ id }) => {
       const job = this.jobs.get(id);
-      if (this.connection !== connection || !job?.receipt) throw Error("attachments_not_ready");
+      if (
+        this.connection !== connection ||
+        (job?.expiresAt ?? Infinity) <= Date.now() ||
+        !job?.receipt
+      )
+        throw Error("attachments_not_ready");
       return job.receipt;
     });
     if (new Set(ids).size !== ids.length) throw Error("invalid_upload_response");

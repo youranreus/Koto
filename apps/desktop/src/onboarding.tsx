@@ -504,6 +504,7 @@ function Composer({
     !view.pending &&
     !busy &&
     !blocked &&
+    !view.importingAttachments &&
     Object.values(view.attachmentUploads ?? {}).every((status) => status === "ready") &&
     !invalidReference &&
     (draft.createWorktree?.createBranch !== false || !!draft.createWorktree.branch?.trim()) &&

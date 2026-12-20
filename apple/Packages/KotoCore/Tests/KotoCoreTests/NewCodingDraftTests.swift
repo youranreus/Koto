@@ -5,6 +5,25 @@ import KotoCore
 
 @MainActor
 struct NewCodingDraftTests {
+    @Test func importedFileRemainsPrivateAndRemovalReclaimsOnlyTheDraftCopy() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let original = directory.appendingPathComponent("photo.png")
+        try Data([42]).write(to: original)
+        let draft = NewCodingDraft(directory: directory.appendingPathComponent("draft"))
+        draft.target = .init(machine: "mac", project: "p", harness: .codex)
+        try await draft.importFile(original, mime: "image/png")
+        let file = try #require(draft.files.first)
+        let copy = try #require(draft.previewURL(file))
+        #expect(original != copy)
+        try Data([43]).write(to: original)
+        #expect(try Data(contentsOf: copy) == Data([42]))
+        draft.remove(file)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(try Data(contentsOf: original) == Data([43]))
+    }
+
     @Test func discardedPhotoDoesNotJoinTheNextDraftEvenOnTheSameDevice() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -56,5 +75,62 @@ struct NewCodingDraftTests {
         restored.discard()
         #expect(!NewCodingDraft(directory: directory).hasContent)
         #expect(throws: (any Error).self) { try restored.bytes(file) }
+    }
+}
+
+private actor DraftUploadProbe {
+    var active = 0
+    var peak = 0
+    var attempts = [String: Int]()
+    func accept(_ name: String) async throws {
+        active += 1
+        peak = max(peak, active)
+        attempts[name, default: 0] += 1
+        defer { active -= 1 }
+        try await Task.sleep(for: .milliseconds(name == "0.png" ? 60 : 10))
+        if name == "1.png" && attempts[name] == 1 { throw URLError(.networkConnectionLost) }
+    }
+}
+
+extension NewCodingDraftTests {
+    @Test func preuploadsThreeFilesInOrderAndRetriesOnlyTheFailure() async throws {
+        let probe = DraftUploadProbe()
+        let transport = MockAttachmentHTTPTransport { request in
+            let name = try #require(request.value(forHTTPHeaderField: "X-Koto-Filename"))
+            try await probe.accept(name)
+            let metadata = KotoAttachmentMetadata(attachmentId: name, filename: name, mimeType: "image/png",
+                kind: .image, sizeBytes: 1, sha256: String(repeating: "a", count: 64), status: .available,
+                createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z")
+            let response = HTTPURLResponse(url: try #require(request.url), statusCode: 201, httpVersion: nil, headerFields: nil)!
+            return (try JSONEncoder().encode(KotoAttachmentUploadResponse(attachment: metadata)), response)
+        }
+        let client = KotoAttachmentClient(discoveryReader: FailingDiscoveryReader(), transport: transport, cacheDirectory: nil)
+        let store = KotoStore(router: nil, cache: nil, attachmentClient: client)
+        await store.configureHubAttachmentEndpoint(KotoHubAttachmentEndpoint(
+            baseURL: URL(string: "https://hub.koto.test")!, bearerToken: "token"))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "target", project: "p", harness: .codex)
+        for n in 0..<5 { try draft.add(Data([42]), filename: "\(n).png", mime: "image/png", source: .upload) }
+        do { try await draft.upload(using: store); Issue.record("expected a partial failure") } catch {}
+        #expect(await probe.peak == 3)
+        #expect(draft.files.compactMap { $0.metadata?.filename } == ["0.png", "2.png", "3.png", "4.png"])
+        #expect(!draft.canSend(using: store))
+        try await draft.upload(using: store)
+        #expect(await probe.attempts["0.png"] == 1)
+        #expect(await probe.attempts["1.png"] == 2)
+        #expect(draft.files.compactMap { $0.metadata?.filename } == draft.files.map(\.filename))
+        draft.target = .init(machine: "other", project: "p", harness: .codex)
+        #expect(draft.files.allSatisfy { $0.metadata == nil })
+        let previous = await transport.requestCount()
+        let outstanding = Task { try await draft.upload(using: store) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await transport.requestCount() == previous, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(await transport.requestCount() > previous)
+        draft.target = .init(machine: "third", project: "p", harness: .codex)
+        draft.target = .init(machine: "other", project: "p", harness: .codex)
+        try await outstanding.value
+        #expect(draft.files.allSatisfy { $0.metadata == nil })
     }
 }

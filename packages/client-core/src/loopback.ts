@@ -19,7 +19,7 @@ import {
 } from "@koto/transport";
 import { imageReader } from "./attachment-image.ts";
 import type { AttachmentInput } from "./attachments.ts";
-import { postAttachment, textInput } from "./pastes.ts";
+import { postAttachment, postFileParts, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
 function invalidTarget() {
@@ -97,7 +97,9 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
       openPty: (id) => mux.claimPty(id),
       attachmentImage: imageReader(`http://${LOOPBACK_HOST}:${port}`, loopbackToken),
       uploadAttachment,
-      uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
+      uploadFileParts: postFileParts(`http://${LOOPBACK_HOST}:${port}`, loopbackToken),
+      uploadText: (text, filename, signal) =>
+        uploadAttachment({ ...textInput(text, filename), ...(signal ? { signal } : {}) }),
       requestDrain: (params) => mux.request("machine.drain", jsonObjectSchema.parse(params)),
       async request(method, params, clientActionId) {
         return mux.request(method, jsonObjectSchema.parse(params), {
@@ -205,6 +207,7 @@ export function subscriptions(
           };
           offEvents = mux.onEvent((event) => {
             if (event.channel !== channel || event.epochId !== epochId) return;
+            if (marker && event.subscriptionId !== id) return;
             if (replayThrough !== undefined) {
               if (expected === undefined || event.seq !== expected + 1)
                 return fail(invalidTarget());
@@ -215,7 +218,14 @@ export function subscriptions(
             } else onFrame(event);
           });
           offChunks = mux.onEphemeral((chunk) => {
-            if (chunk.channel !== channel) return;
+            if (chunk.channel !== channel || (marker && chunk.subscriptionId !== id)) return;
+            if (chunk.event === "session.resync_required" && pendingMarker !== undefined) {
+              return fail(
+                new KotoTransportError(
+                  createKotoError("resync_required", "会话已更新，请重新加载", true),
+                ),
+              );
+            }
             if (chunk.event === "session.caught_up") {
               const p = chunk.payload;
               if (p.subscriptionId !== id || pendingMarker === undefined) return;

@@ -525,6 +525,7 @@ public final class KotoStore {
     @ObservationIgnored internal var sessionResyncInFlight: Set<String> = []
     @ObservationIgnored internal var remoteSessionRefreshTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var remoteResumeTasks: [String: (id: String, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored internal var remoteSubscriptionIds: [String: String] = [:]
     @ObservationIgnored internal var remoteStreamEpochs: [String: String] = [:]
     @ObservationIgnored internal var remoteDraftChecks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var remoteSessionRefreshInFlight: Set<String> = []
@@ -1188,7 +1189,8 @@ public final class KotoStore {
 
     @discardableResult
     public func uploadAttachment(
-        data: Data,
+        data: Data? = nil,
+        file: URL? = nil,
         filename: String,
         mimeType: String,
         source: KotoAttachmentSource? = nil,
@@ -1210,6 +1212,7 @@ public final class KotoStore {
         }
         return try await attachmentClient.upload(
             data: data,
+            file: file,
             filename: filename,
             mimeType: mimeType,
             source: source,
@@ -1246,7 +1249,8 @@ public final class KotoStore {
             attachmentId: attachment.attachmentId,
             target: target,
             thumbnail: thumbnail,
-            version: attachment.kind == .image ? attachment.sha256 : nil
+            version: attachment.kind == .image ? attachment.sha256 : nil,
+            originalSize: !thumbnail && attachment.kind == .image ? attachment.sizeBytes : nil
         )
         if case .expired(let updatedMetadata) = result {
             markAttachmentExpiredInMemory(
@@ -2293,6 +2297,8 @@ public final class KotoStore {
             guard let sessionId = Self.sessionId(fromChannel: frame.channel) else {
                 continue
             }
+            // A batch may still be queued when a session closes and reopens.
+            guard frame.subscriptionId == remoteSubscriptionIds[sessionId] else { continue }
             var detail = modifiedSessions[sessionId]
                 ?? sessionDetailsById[sessionId]
                 ?? SessionDetailState(sessionId: sessionId)

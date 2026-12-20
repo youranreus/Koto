@@ -1018,7 +1018,10 @@ describe("koto-hub HTTP(S) Blob attachment store, auth, idempotency, 30-day TTL 
   });
 });
 
-it("resumes checked attachment parts only for the owner, rejects overcommit and commits once", async () => {
+// This scenario performs more than 35 sequential HTTP requests and a full-file digest.
+it("resumes checked attachment parts only for the owner, rejects overcommit and commits once", {
+  timeout: 20000,
+}, async () => {
   const { daemon, baseUrl } = await startHub({ attachmentMaxTotalBytes: 14 * 1024 * 1024 });
   const client = await enrollDevice(daemon, baseUrl, "client", "phone");
   const other = await enrollDevice(daemon, baseUrl, "client", "mac");

@@ -391,7 +391,7 @@ public actor HubConnectionRouter {
     }
 
     private func finishCodingResume(_ frame: KotoEphemeralFrame) {
-        guard case .string(let id) = frame.payload["subscriptionId"],
+        guard case .string(let id) = frame.payload["subscriptionId"], frame.subscriptionId == id,
               pendingResponses[id] != nil, let resume = codingResumes[id],
               let response = resume.accepted, let throughSeq = resume.throughSeq,
               frame.channel == "session:\(resume.sessionId)",

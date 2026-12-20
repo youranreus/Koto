@@ -2338,7 +2338,11 @@ export class HubDaemon {
         status: "online",
         allowRemoteTerminal: storedMachine?.allowRemoteTerminal ?? false,
       });
-      this.sessionRelay.reconnect(device.deviceId, mux);
+      this.sessionRelay.reconnect(
+        device.deviceId,
+        mux,
+        handshake.negotiatedCapabilities.includes("sessionResumeV2"),
+      );
       if (previous !== undefined && previous.connection !== connection) {
         try {
           previous.mux.close();

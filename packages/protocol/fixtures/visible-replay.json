@@ -1,9 +1,24 @@
 {
   "cases": [
-    { "name": "Chinese with emoji", "visible": "生成", "authoritative": "生成结果👩🏽‍💻完成", "graphemes": ["结", "果", "👩🏽‍💻", "完", "成"] },
-    { "name": "combining mark", "visible": "文", "authoritative": "文é👍🏼", "graphemes": ["é", "👍🏼"] },
+    {
+      "name": "Chinese with emoji",
+      "visible": "生成",
+      "authoritative": "生成结果👩🏽‍💻完成",
+      "graphemes": ["结", "果", "👩🏽‍💻", "完", "成"]
+    },
+    {
+      "name": "combining mark",
+      "visible": "文",
+      "authoritative": "文é👍🏼",
+      "graphemes": ["é", "👍🏼"]
+    },
     { "name": "duplicate", "visible": "收到", "authoritative": "收到", "graphemes": [] },
     { "name": "corrected answer", "visible": "答案 A", "authoritative": "答案 B", "graphemes": [] },
-    { "name": "new turn", "visible": "", "authoritative": "你好🇨🇳", "graphemes": ["你", "好", "🇨🇳"] }
+    {
+      "name": "new turn",
+      "visible": "",
+      "authoritative": "你好🇨🇳",
+      "graphemes": ["你", "好", "🇨🇳"]
+    }
   ]
 }

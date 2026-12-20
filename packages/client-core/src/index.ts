@@ -39,6 +39,7 @@ import {
 import { KotoTransportError } from "@koto/transport";
 import type { AttachmentInput, AttachmentRef, AttachmentVault } from "./attachments.ts";
 import { DraftUploads } from "./draft-uploads.ts";
+import { pasteUploadId } from "./paste-upload-id.ts";
 
 export * from "./attachments.ts";
 
@@ -302,7 +303,7 @@ export class LocalClient {
     const draft = this.draft(target);
     if (
       !draft.attachments?.some((a) => a.id === id) &&
-      !draft.pastedTexts?.some((_, i) => id === "paste-" + i)
+      !draft.pastedTexts?.some((_, i) => id === pasteUploadId(i))
     )
       throw Error("missing_attachment");
     this.uploads.retry(id);
@@ -386,6 +387,9 @@ export class LocalClient {
         ? { projectId: this.record.project.projectId, sessionId: this.record.session?.sessionId }
         : undefined,
       composer: this.selectedComposer(),
+      ...(this.importing.has(this.selection)
+        ? { importingAttachments: this.importing.get(this.selection) }
+        : {}),
       attachmentUploads: this.uploads.statuses(
         this.selectedComposer()?.attachments ?? [],
         this.selectedComposer()?.pastedTexts ?? [],
@@ -1096,6 +1100,29 @@ export class LocalClient {
     );
   }
   private draftRevision = 0;
+  private readonly importing = new Map<number, number>();
+  async stageAttachment(target: DraftTarget, path: string) {
+    this.draft(target);
+    const vault = this.vault();
+    const selection = this.selection;
+    const generation = this.uploadGeneration;
+    const current = () => selection === this.selection && generation === this.uploadGeneration;
+    this.importing.set(selection, (this.importing.get(selection) ?? 0) + 1);
+    this.publish();
+    try {
+      const ref = await vault.importFileAsync(path, current);
+      if (!current()) {
+        vault.releaseUnused([ref], []);
+        throw Error("invalid_upload_target");
+      }
+      this.attach(target, () => ref);
+    } finally {
+      const count = (this.importing.get(selection) ?? 1) - 1;
+      if (count) this.importing.set(selection, count);
+      else this.importing.delete(selection);
+      this.publish();
+    }
+  }
   private replaceDraft(input: LocalDraft) {
     const record = this.record;
     if (!record) throw Error("wrong_draft_target");
@@ -1731,6 +1758,7 @@ export class LocalClient {
     deliveryMode?: PromptDeliveryMode,
   ) {
     const connection = this.online();
+    if (this.importing.has(this.selection)) throw Error("attachments_not_ready");
     if (input.worktreeId && input.createWorktree) throw Error("ambiguous_worktree");
     const record = this.record;
     const retry = followUp ?? record?.failed?.sessionId;

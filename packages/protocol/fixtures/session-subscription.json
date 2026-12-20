@@ -1,0 +1,85 @@
+{
+  "chunks": [
+    {
+      "type": "ephemeral",
+      "channel": "session:one",
+      "subscriptionId": "old",
+      "event": "turn.text_delta",
+      "chunkIndex": 1,
+      "payload": {
+        "sessionId": "one",
+        "turnId": "turn",
+        "chunkIndex": 1,
+        "delta": "旧"
+      }
+    },
+    {
+      "type": "ephemeral",
+      "channel": "session:one",
+      "event": "turn.text_delta",
+      "chunkIndex": 1,
+      "payload": {
+        "sessionId": "one",
+        "turnId": "turn",
+        "chunkIndex": 1,
+        "delta": "无"
+      }
+    },
+    {
+      "type": "ephemeral",
+      "channel": "session:one",
+      "subscriptionId": "current",
+      "event": "turn.text_delta",
+      "chunkIndex": 1,
+      "payload": {
+        "sessionId": "one",
+        "turnId": "turn",
+        "chunkIndex": 1,
+        "delta": "新"
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "event",
+      "channel": "session:one",
+      "subscriptionId": "old",
+      "event": "session.assistant_message",
+      "seq": 1,
+      "epochId": "m",
+      "timestamp": "2026-12-11T10:00:00Z",
+      "payload": {
+        "sessionId": "one",
+        "turnId": "turn",
+        "text": "旧"
+      }
+    },
+    {
+      "type": "event",
+      "channel": "session:one",
+      "event": "session.assistant_message",
+      "seq": 1,
+      "epochId": "m",
+      "timestamp": "2026-12-11T10:00:00Z",
+      "payload": {
+        "sessionId": "one",
+        "turnId": "turn",
+        "text": "无"
+      }
+    },
+    {
+      "type": "event",
+      "channel": "session:one",
+      "subscriptionId": "current",
+      "event": "session.assistant_message",
+      "seq": 1,
+      "epochId": "m",
+      "timestamp": "2026-12-11T10:00:00Z",
+      "payload": {
+        "sessionId": "one",
+        "turnId": "turn",
+        "text": "新"
+      }
+    }
+  ]
+}

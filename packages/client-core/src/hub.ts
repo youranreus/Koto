@@ -27,7 +27,7 @@ import type { AttachmentInput } from "./attachments.ts";
 import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
 import { type HubServices, hubServices } from "./hub-services.ts";
 import { subscriptions } from "./loopback.ts";
-import { postAttachment, textInput } from "./pastes.ts";
+import { postAttachment, postFileParts, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
 
 export type HubCredentials = HubEnrollResponse & { role: "client" };
@@ -530,6 +530,10 @@ async function remoteMachine(
         const resume = subscriptions(mux, machineId, epochId, true, controller.signal);
         const receive: Parameters<typeof resume>[1] = (frame) => {
           if (stopped || !connected()) return;
+          if (frame.type === "ephemeral" && frame.event === "session.resync_required") {
+            schedule(false);
+            return;
+          }
           if (frame.type === "event") {
             seq = Math.max(seq, frame.seq);
           } else if (
@@ -580,7 +584,9 @@ async function remoteMachine(
     request,
     attachmentImage: imageReader(auth.hubUrl, auth.credential),
     uploadAttachment,
-    uploadText: (text, filename) => uploadAttachment(textInput(text, filename)),
+    uploadFileParts: postFileParts(auth.hubUrl, auth.credential),
+    uploadText: (text, filename, signal) =>
+      uploadAttachment({ ...textInput(text, filename), ...(signal ? { signal } : {}) }),
     subscribe,
     onClose(listener) {
       listeners.add(listener);

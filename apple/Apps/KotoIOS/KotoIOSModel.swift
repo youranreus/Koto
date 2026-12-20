@@ -127,13 +127,14 @@ final class KotoIOSModel {
     struct PendingUpload: Identifiable {
         let id = UUID()
         let sessionId: String
-        let data: Data
+        let file: URL
         let filename: String
         let mimeType: String
         let source: KotoAttachmentSource
         let feedback: String?
         var task: Task<Void, Never>?
         var failed = false
+        var staged = false
     }
 
     var codingUploads: [PendingUpload] = []
@@ -728,7 +729,10 @@ final class KotoIOSModel {
         loadingDiffFilePaths.removeAll()
         diffFileErrorByPath.removeAll()
         codingPendingAttachmentsBySessionId.removeAll()
-        for upload in codingUploads { upload.task?.cancel() }
+        for upload in codingUploads {
+            upload.task?.cancel()
+            try? FileManager.default.removeItem(at: upload.file)
+        }
         codingUploads.removeAll()
         isCodingSubmitting = false
         codingInlineErrorMessage = nil

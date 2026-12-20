@@ -13,10 +13,10 @@ export function imageReader(base: string, token: string) {
       !/^[a-zA-Z0-9_-]{1,128}$/.test(image.attachmentId)
     )
       throw Error("invalid_image");
-    const key = image.attachmentId + ":" + image.sha256 + ":" + thumbnail;
+    const key = `${image.attachmentId}:${image.sha256}:${thumbnail}`;
     if (cache.has(key)) return cache.get(key);
     const url = new URL(
-      "/api/v1/attachments/" + image.attachmentId + (thumbnail ? "/thumbnail" : ""),
+      `/api/v1/attachments/${image.attachmentId}${thumbnail ? "/thumbnail" : ""}`,
       base,
     );
     const chunks: Buffer[] = [];
@@ -26,15 +26,18 @@ export function imageReader(base: string, token: string) {
     for (let offset = 0; offset < image.sizeBytes; offset += 1024 * 1024) {
       const end = Math.min(image.sizeBytes, offset + 1024 * 1024) - 1;
       const res = await fetch(url, {
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(15000),
         headers: {
-          Authorization: "Bearer " + token,
-          ...(thumbnail ? {} : { Range: "bytes=" + offset + "-" + end }),
+          Authorization: `Bearer ${token}`,
+          ...(thumbnail ? {} : { Range: `bytes=${offset}-${end}` }),
         },
-      });
-      if (res.status === 404 || res.status === 503) {
-        await res.body?.cancel();
+      }).catch(() => undefined);
+      // Undefined means "try again"; invalid metadata, authorization failures
+      // and expired objects stop the renderer's retry loop.
+      if (!res) return;
+      if ([404, 408, 429, 500, 502, 503, 504].includes(res.status)) {
+        await res.body?.cancel().catch(() => {});
         return;
       }
       mime = res.headers.get("content-type")?.split(";")[0] ?? "";
@@ -46,16 +49,19 @@ export function imageReader(base: string, token: string) {
         !Number.isSafeInteger(length) ||
         (thumbnail ? res.status !== 200 : res.status !== 206 || length !== end - offset + 1)
       ) {
-        await res.body?.cancel();
+        await res.body?.cancel().catch(() => {});
         throw Error("image_unavailable");
       }
-      chunks.push(Buffer.from(await res.arrayBuffer()));
+      const body = await res.arrayBuffer().catch(() => undefined);
+      if (!body) return;
+      if (body.byteLength !== length) throw Error("invalid_image");
+      chunks.push(Buffer.from(body));
       if (thumbnail) break;
     }
     const data = Buffer.concat(chunks);
     if (!thumbnail && createHash("sha256").update(data).digest("hex") !== image.sha256)
       throw Error("invalid_image");
-    const uri = "data:" + mime + ";base64," + data.toString("base64");
+    const uri = `data:${mime};base64,${data.toString("base64")}`;
     if (bytes + uri.length > 32 * 1024 * 1024) {
       cache.clear();
       bytes = 0;

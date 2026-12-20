@@ -134,3 +134,21 @@ it("isolates missing target directories and refuses to acquire a non-private vau
   expect(() => foreign.releaseUnused([{ ...ref, id: `A${ref.id.slice(1)}` }], [])).toThrow();
   expect(readdirSync(join(dir, "remote", "target", "attachments"))).toEqual([ref.id]);
 });
+
+it("copies large files incrementally, honors cancellation and removes staging files", async () => {
+  const source = join(dir, "selected.bin");
+  const bytes = Buffer.alloc(13 * 1024 * 1024, 17);
+  writeFileSync(source, bytes);
+  const syncRead = vi.spyOn(fs, "readSync");
+  const file = await vault.importFileAsync(source, () => true);
+  expect(syncRead).not.toHaveBeenCalled();
+  expect(file.sizeBytes).toBe(bytes.length);
+  expect(readFileSync(join(copies, file.id)).equals(bytes)).toBe(true);
+  let checks = 0;
+  await expect(vault.importFileAsync(source, () => ++checks < 3)).rejects.toThrow(
+    "invalid_upload_target",
+  );
+  symlinkSync(source, join(dir, "symbolic"));
+  await expect(vault.importFileAsync(join(dir, "symbolic"), () => true)).rejects.toThrow();
+  expect(readdirSync(copies)).toEqual([file.id]);
+});

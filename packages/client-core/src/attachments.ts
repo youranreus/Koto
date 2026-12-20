@@ -12,8 +12,9 @@ import fs, {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import { attachmentSourceSchema } from "@koto/protocol";
+import { ATTACHMENT_MAX_FILE_BYTES, attachmentSourceSchema } from "@koto/protocol";
 import { z } from "zod";
 import { pastedTextsSchema, uploadPastes } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
@@ -130,6 +131,79 @@ export class AttachmentVault {
     ensurePrivate(path);
     return path;
   }
+  // Desktop selection streams into a private staging file. Keep a single bounded
+  // buffer alive and yield between reads, including when the source is local.
+  async importFileAsync(absolutePath: string, current: () => boolean): Promise<AttachmentRef> {
+    const path = canonical(absolutePath);
+    if ((await realpath(path)) !== path || !(await lstat(path)).isFile())
+      throw Error("unsafe_attachment_path");
+    const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = await fd.stat();
+      if (!stat.isFile()) throw Error("unsafe_attachment_file");
+      checkSize(stat.size);
+      const dir = this.directory();
+      const id = randomUUID();
+      const temp = join(dir, id + ".tmp");
+      const final = join(dir, id);
+      const output = await open(temp, "wx", 0o600);
+      let renamed = false;
+      try {
+        const hash = createHash("sha256");
+        const buffer = Buffer.alloc(Math.min(512 * 1024, stat.size));
+        let copied = 0;
+        while (copied < stat.size) {
+          if (!current()) throw Error("invalid_upload_target");
+          const { bytesRead } = await fd.read(
+            buffer,
+            0,
+            Math.min(buffer.length, stat.size - copied),
+            copied,
+          );
+          if (bytesRead === 0) throw Error("attachment_changed");
+          const chunk = buffer.subarray(0, bytesRead);
+          hash.update(chunk);
+          await output.writeFile(chunk);
+          copied += bytesRead;
+        }
+        const after = await fd.stat();
+        if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
+          throw Error("attachment_changed");
+        const ref = attachmentRefSchema.parse({
+          id,
+          filename: basename(path),
+          mimeType: mimeTypes[extname(path).toLowerCase()] ?? "application/octet-stream",
+          source: "upload",
+          sizeBytes: copied,
+          sha256: hash.digest("hex"),
+        });
+        await output.sync();
+        await output.close();
+        if (!current()) throw Error("invalid_upload_target");
+        await rename(temp, final);
+        renamed = true;
+        const parent = await open(
+          dir,
+          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+        );
+        try {
+          await parent.sync();
+        } finally {
+          await parent.close();
+        }
+        if (!current()) throw Error("invalid_upload_target");
+        return ref;
+      } catch (error) {
+        await rm(renamed ? final : temp, { force: true });
+        throw error;
+      } finally {
+        await output.close();
+      }
+    } finally {
+      await fd.close();
+    }
+  }
+
   importFile(absolutePath: string, mimeType?: string) {
     const path = canonical(absolutePath);
     return this.importBytes({
@@ -187,11 +261,15 @@ export class AttachmentVault {
   }
 
   async upload(
-    connection: Pick<LocalConnection, "connected" | "uploadAttachment" | "uploadText">,
+    connection: Pick<
+      LocalConnection,
+      "connected" | "uploadAttachment" | "uploadText" | "uploadFileParts"
+    >,
     refs: readonly AttachmentRef[],
     isCurrent: () => boolean,
     pastedTexts: readonly string[] = [],
     signal?: AbortSignal,
+    expires?: (at: number) => void,
   ) {
     const files = attachmentRefsSchema.parse(refs);
 
@@ -203,6 +281,41 @@ export class AttachmentVault {
       throw Error("invalid_upload_target");
     for (const ref of files) {
       if (!current() || !connection.uploadAttachment) throw Error("invalid_upload_target");
+      if (connection.uploadFileParts && ref.sizeBytes > ATTACHMENT_MAX_FILE_BYTES) {
+        const handle = await open(
+          join(this.directory(), ref.id),
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        );
+        try {
+          const stat = await handle.stat();
+          if (
+            !stat.isFile() ||
+            stat.size !== ref.sizeBytes ||
+            stat.nlink !== 1 ||
+            stat.uid !== process.getuid?.() ||
+            (stat.mode & 0o077) !== 0
+          )
+            throw Error("unsafe_attachment_file");
+          const response = await connection.uploadFileParts(
+            ref,
+            async (offset, length) => {
+              if (!current()) throw Error("invalid_upload_target");
+              const bytes = Buffer.alloc(length);
+              const part = await handle.read(bytes, 0, length, offset);
+              if (part.bytesRead !== length) throw Error("attachment_changed");
+              return bytes;
+            },
+            signal,
+          );
+          const receipt = uploadReceipt(response, ref, ids);
+          deadline = Math.min(deadline, receipt.expiresAt);
+          expires?.(deadline);
+          ids.push(receipt.id);
+          continue;
+        } finally {
+          await handle.close();
+        }
+      }
       const bytes = read(join(this.directory(), ref.id), true);
       if (bytes.length !== ref.sizeBytes || hash(bytes) !== ref.sha256)
         throw Error("attachment_changed");
@@ -219,6 +332,7 @@ export class AttachmentVault {
         ids,
       );
       deadline = Math.min(deadline, receipt.expiresAt);
+      expires?.(deadline);
       if (!current()) throw Error("invalid_upload_response");
       ids.push(receipt.id);
     }

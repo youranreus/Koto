@@ -920,7 +920,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
           type="button"
           size="sm"
           variant="secondary"
-          disabled={disabled}
+          disabled={disabled || connected?.canSendOverride === false}
           onClick={() => onSteer()}
         >
           立即补充
@@ -1310,7 +1310,13 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}
                     onSubmit={() => {
                       if (isRunning) {
-                        if (connected.disableQueue || !hasContent || disabled) return;
+                        if (
+                          connected.disableQueue ||
+                          !hasContent ||
+                          disabled ||
+                          connected.canSendOverride === false
+                        )
+                          return;
                         if (canSteerDraft) onSteer();
                         else onQueue();
                       } else {

@@ -150,7 +150,10 @@ private func makeTestEndpoint(port: Int = 45678, token: String = "secret-loopbac
     }
     let client = KotoAttachmentClient(discoveryReader: StubDiscoveryReader(endpoint: endpoint),
                                       transport: transport, cacheDirectory: nil)
-    let uploaded = try await client.upload(data: data, filename: "huge.bin", mimeType: "application/octet-stream")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try data.write(to: file)
+    let uploaded = try await client.upload(file: file, filename: "huge.bin", mimeType: "application/octet-stream")
     #expect(uploaded.sha256 == digest)
     #expect(await transport.requestCount() == 3)
 }
@@ -812,4 +815,46 @@ private final class ToggleableDiscoveryReader: DaemonDiscoveryReader, @unchecked
     let original = try await client.download(attachmentId: "att")
     #expect(original == .available(data: Data("original".utf8), contentType: "image/jpeg"))
     #expect(await transport.requestCount() == 3)
+}
+
+@Test @MainActor func attachmentPreviewHTTPFailuresRespectRetryPolicy() async throws {
+    for status in [401, 403, 404, 408, 410, 422, 429, 500, 502, 503, 504] {
+        let transport = MockAttachmentHTTPTransport { request in
+            let url = try #require(request.url)
+            return (Data(), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        let client = KotoAttachmentClient(discoveryReader: StubDiscoveryReader(endpoint: try makeTestEndpoint()),
+                                          transport: transport, cacheDirectory: nil)
+        var retried = false
+        _ = await AttachmentPreview.fetch(sleep: { _ in retried = true; throw CancellationError() }) {
+            try await client.download(attachmentId: "image", thumbnail: true, version: "v1")
+        }
+        #expect(retried == [404, 408, 429, 500, 502, 503, 504].contains(status))
+    }
+}
+
+@Test func attachmentClientValidatesOriginalRangesAndCachesOnlyVerifiedImage() async throws {
+    let bytes = Data(repeating: 41, count: 1024 * 1024) + Data([42])
+    let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    let transport = MockAttachmentHTTPTransport { request in
+        let url = try #require(request.url)
+        let range = try #require(request.value(forHTTPHeaderField: "Range"))
+        #expect(["bytes=0-1048575", "bytes=1048576-1048576"].contains(range))
+        let header = "bytes " + range.dropFirst(6) + "/1048577"
+        let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: [
+            "Content-Range": header, "Content-Type": "image/jpeg",
+        ])!
+        return (range == "bytes=0-1048575" ? Data(bytes.prefix(1048576)) : Data(bytes.suffix(1)), response)
+    }
+    let client = KotoAttachmentClient(discoveryReader: StubDiscoveryReader(endpoint: try makeTestEndpoint()),
+                                      transport: transport, cacheDirectory: nil)
+    for _ in 0..<2 {
+        let value = try await client.download(attachmentId: "att-range", version: digest, originalSize: bytes.count)
+        guard case .available(let found, _) = value else { Issue.record("missing image"); return }
+        #expect(found == bytes)
+    }
+    #expect(await transport.requestCount() == 2)
+    await #expect(throws: (any Error).self) {
+        try await client.download(attachmentId: "att-range", version: String(repeating: "a", count: 64), originalSize: bytes.count)
+    }
 }

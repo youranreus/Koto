@@ -1046,6 +1046,13 @@ extension KotoStore {
         }
     }
 
+    private func acceptsRemoteFrame(_ subscriptionId: String?, sessionId: String) -> Bool {
+        guard hubConnectionState.connectedInfo?.negotiatedCapabilities.contains("sessionResumeV2") == true else {
+            return subscriptionId == nil
+        }
+        return subscriptionId != nil && remoteSubscriptionIds[sessionId] == subscriptionId
+    }
+
     internal func handleHubRouterIncoming(_ incoming: HubRouterIncomingEvent) async {
         switch incoming {
         case .stateChanged(let newState):
@@ -1076,6 +1083,7 @@ extension KotoStore {
                 applyHubEvent(eventFrame)
             } else if let id = Self.sessionId(fromChannel: eventFrame.channel),
                       activeSubscribedSessionIds.contains(id),
+                      acceptsRemoteFrame(eventFrame.subscriptionId, sessionId: id),
                       let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) {
                 applySessionEvent(eventFrame)
                 switch eventFrame.event {
@@ -1091,7 +1099,16 @@ extension KotoStore {
             if !ephemeralFrame.event.hasPrefix("mind."),
                let id = Self.sessionId(fromChannel: ephemeralFrame.channel) {
                 guard activeSubscribedSessionIds.contains(id),
+                      acceptsRemoteFrame(ephemeralFrame.subscriptionId, sessionId: id),
                       let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) else { return }
+                if ephemeralFrame.event == "session.resync_required" {
+                    remoteResumeTasks.removeValue(forKey: id)?.task.cancel()
+                    remoteSubscriptionIds[id] = nil
+                    remoteStreamEpochs[id] = nil
+                    sessionDetailsById[id]?.isSubscribed = false
+                    scheduleRemoteSessionRefresh(sessionId: id, machineId: machine)
+                    return
+                }
                 if ephemeralFrame.event == "session.caught_up" {
                     guard let pending = remoteResumeTasks[id],
                           ephemeralFrame.payload["subscriptionId"] == .string(pending.id) else { return }
@@ -1101,6 +1118,7 @@ extension KotoStore {
                           detail.epochId == remoteStreamEpochs[id],
                           case .int(let throughSeq) = ephemeralFrame.payload["throughSeq"],
                           detail.lastSessionSeq >= throughSeq else {
+                        remoteSubscriptionIds[id] = nil
                         remoteStreamEpochs[id] = nil
                         scheduleRemoteSessionRefresh(sessionId: id, machineId: machine)
                         return
@@ -1363,6 +1381,7 @@ extension KotoStore {
             do {
                 try await hubRouter.resumeCodingSession(sessionId: id, afterSeq: snapshot.sessionSeq, epochId: snapshot.epochId)
             } catch {
+                remoteSubscriptionIds[id] = nil
                 remoteStreamEpochs[id] = nil
                 sessionDetailsById[id]?.isSubscribed = false
             }
@@ -1372,6 +1391,7 @@ extension KotoStore {
         // marker, after the local cursor reaches the boundary, marks this live.
         sessionDetailsById[id]?.isSubscribed = false
         let generation = UUID().uuidString
+        remoteSubscriptionIds[id] = generation
         let task = Task { @MainActor [weak self] in
             do {
                 try Task.checkCancellation()
@@ -1379,6 +1399,7 @@ extension KotoStore {
                                                         epochId: snapshot.epochId, subscriptionId: generation)
             } catch {
                 guard let self, self.remoteResumeTasks[id]?.id == generation else { return }
+                self.remoteSubscriptionIds[id] = nil
                 self.remoteStreamEpochs[id] = nil
                 if !Task.isCancelled, (error as? KotoCoreError)?.kotoError?.retryable != false {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -1428,6 +1449,7 @@ extension KotoStore {
 
     internal func cancelRemoteSessionRefreshTask(for sessionId: String) {
         remoteResumeTasks.removeValue(forKey: sessionId)?.task.cancel()
+        remoteSubscriptionIds[sessionId] = nil
         remoteStreamEpochs[sessionId] = nil
         remoteDraftChecks.removeValue(forKey: sessionId)?.cancel()
         remoteSessionRefreshTasks.removeValue(forKey: sessionId)?.cancel()
@@ -1438,6 +1460,7 @@ extension KotoStore {
         for pending in remoteResumeTasks.values { pending.task.cancel() }
         remoteResumeTasks.removeAll()
         for id in remoteStreamEpochs.keys { sessionDetailsById[id]?.isSubscribed = false }
+        remoteSubscriptionIds.removeAll()
         remoteStreamEpochs.removeAll()
         for task in remoteDraftChecks.values { task.cancel() }
         remoteDraftChecks.removeAll()

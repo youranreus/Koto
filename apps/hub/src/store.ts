@@ -1090,10 +1090,9 @@ export class HubStore {
               completed_seq INTEGER NOT NULL,read_seq INTEGER NOT NULL DEFAULT 0,
               PRIMARY KEY(machine_id,session_id,epoch_id)
             );
-            INSERT OR IGNORE INTO read_progress(machine_id,session_id,epoch_id,completed_seq,read_seq)
-              SELECT machine_id,session_id,epoch_id,MAX(session_seq),MAX(session_seq)
-              FROM session_transcript_events WHERE event='session.turn.completed'
-              GROUP BY machine_id,session_id,epoch_id;
+            CREATE INDEX IF NOT EXISTS idx_session_replies
+              ON session_transcript_events(machine_id,session_id,epoch_id,turn_id)
+              WHERE event='session.assistant_message';
           `);
         }
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
@@ -2228,7 +2227,18 @@ export class HubStore {
           }
           acceptedCount += 1;
 
-          if (frame.event === "session.turn.completed" && frame.epochId === input.epochId) {
+          // Only an actual reply can be acknowledged by a reader. In particular,
+          // approval-only and empty turns have no visible text to mark as read.
+          if (
+            frame.event === "session.turn.completed" &&
+            frame.epochId === input.epochId &&
+            typeof frame.payload.turnId === "string" &&
+            this.db
+              .prepare(`SELECT 1 FROM session_transcript_events
+              WHERE machine_id=? AND session_id=? AND epoch_id=? AND turn_id=?
+              AND event='session.assistant_message' AND text_content <> '' LIMIT 1`)
+              .get(machineId, sessionId, input.epochId, frame.payload.turnId)
+          ) {
             const updated = this.db
               .prepare(`INSERT INTO read_progress(machine_id,session_id,epoch_id,completed_seq)
               VALUES (?,?,?,?) ON CONFLICT(machine_id,session_id,epoch_id) DO UPDATE

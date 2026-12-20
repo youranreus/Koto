@@ -38,7 +38,7 @@ struct CodingResumeTests {
                                                 sessionSeq: 4, hasActiveTurn: false)
         socket.pushServerFrame(.res(.init(id: sub.id, ok: true, result: try KotoJSONCodec.encodeToValue(ack))))
         func marker(_ id: String) -> KotoWireFrame {
-            .ephemeral(.init(channel: sub.channel, event: "session.caught_up", payload: [
+            .ephemeral(.init(subscriptionId: id, channel: sub.channel, event: "session.caught_up", payload: [
                 "sessionId": .string("one"), "epochId": .string("m"), "subscriptionId": .string(id), "throughSeq": .int(4)
             ]))
         }
@@ -88,7 +88,7 @@ extension CodingResumeTests {
         let ack = KotoSessionSubscribeAckResult(mode: .upToDate, epochId: "m", sessionId: "one",
                                                 sessionSeq: 0, hasActiveTurn: false)
         socket.pushServerFrame(.res(.init(id: sub.id, ok: true, result: try KotoJSONCodec.encodeToValue(ack))))
-        socket.pushServerFrame(.ephemeral(.init(channel: sub.channel, event: "session.caught_up", payload: [
+        socket.pushServerFrame(.ephemeral(.init(subscriptionId: sub.id, channel: sub.channel, event: "session.caught_up", payload: [
             "sessionId": .string("one"), "epochId": .string("m"), "subscriptionId": .string(sub.id), "throughSeq": .int(0)
         ])))
         #expect(await waitUntilMain { store.sessionDetailsById["one"]?.isSubscribed == true })
@@ -275,5 +275,34 @@ extension CodingResumeTests {
         guard case .req(let req) = socket.sentFrames.last,
               case .object(let params) = req.params?["params"] else { Issue.record("Missing cancel"); return }
         #expect(params["turnId"] == .string("original-turn"))
+    }
+}
+
+extension CodingResumeTests {
+    @MainActor @Test func lateFramesCannotCrossASubscriptionBoundary() async throws {
+        struct Fixtures: Decodable {
+            let chunks: [KotoEphemeralFrame]
+            let events: [KotoEventFrame]
+        }
+        var root = URL(fileURLWithPath: #filePath)
+        while root.path != "/" && root.lastPathComponent != "apple" { root.deleteLastPathComponent() }
+        let url = root.deletingLastPathComponent().appendingPathComponent("packages/protocol/fixtures/session-subscription.json")
+        let sample = try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: url))
+        let router = try await connected(connection())
+        defer { Task { await router.stop() } }
+        let store = KotoStore(hubRouter: router)
+        store.hubConnectionState = await router.state
+        store.sessionsById["one"] = TestFixtures.makeSession(sessionId: "one", machineId: "remote")
+        store.activeSubscribedSessionIds.insert("one")
+        store.remoteSubscriptionIds["one"] = "old"
+        store.remoteStreamEpochs["one"] = "m"
+        await store.handleHubRouterIncoming(.ephemeral(sample.chunks[0]))
+        store.remoteSubscriptionIds["one"] = "current"
+        for frame in sample.chunks { await store.handleHubRouterIncoming(.ephemeral(frame)) }
+        store.ephemeralBatcher?.flushNow()
+        #expect(store.sessionDetailsById["one"]?.activeDraft?.text == "新")
+        for frame in sample.events { await store.handleHubRouterIncoming(.event(frame)) }
+        #expect(store.sessionDetailsById["one"]?.lastSessionSeq == 1)
+        #expect(store.sessionDetailsById["one"]?.transcript.last?.kind == .assistantMessage(text: "新"))
     }
 }

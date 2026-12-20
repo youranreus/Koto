@@ -1249,6 +1249,7 @@ export class StreamMux implements PtyStreamHost {
           if (
             existing.frame.event !== validated.event ||
             existing.frame.payload.turnId !== validated.payload.turnId ||
+            existing.frame.subscriptionId !== validated.subscriptionId ||
             existing.frame.payload.subscriptionId !== validated.payload.subscriptionId ||
             this.reliableLane(validated.channel).some(
               (item) => item.channel === validated.channel && item.order > existing.order,

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { type FileHandle, open, rename, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { type FileHandle, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ATTACHMENT_HUB_MAX_TOTAL_BYTES,
@@ -21,6 +21,7 @@ import {
   parseFilenameFromContentDisposition,
   sanitizeFilename,
 } from "./attachment-manager.ts";
+import { backupBody } from "./backup-body.ts";
 import { assertSufficientDiskSpace, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import type { MachineHubCredentials } from "./hub-credentials.ts";
 import type { MachineStore, StoredAttachmentRecord } from "./store.ts";
@@ -34,6 +35,7 @@ export interface MachineHubAttachmentBridgeOptions {
   readonly credentials: MachineHubCredentials;
   readonly store: MachineStore;
   readonly storageDir: string;
+  readonly hasActiveTurns?: () => boolean;
   readonly isHubConnected: () => boolean;
   readonly maxFileBytes?: number;
   readonly ttlMs?: number;
@@ -154,6 +156,7 @@ export class MachineHubAttachmentBridge {
 
   private readonly store: MachineStore;
   private readonly storageDir: string;
+  private readonly hasActiveTurns: () => boolean;
   private readonly isHubConnected: () => boolean;
   private readonly maxFileBytes: number;
   private readonly ttlMs: number;
@@ -185,6 +188,7 @@ export class MachineHubAttachmentBridge {
     this.credentials = options.credentials;
     this.store = options.store;
     this.storageDir = options.storageDir;
+    this.hasActiveTurns = options.hasActiveTurns ?? (() => false);
     this.isHubConnected = options.isHubConnected;
     this.maxFileBytes = options.maxFileBytes ?? ATTACHMENT_HUB_MAX_TOTAL_BYTES;
     this.ttlMs = options.ttlMs ?? ATTACHMENT_MACHINE_TTL_MS;
@@ -405,7 +409,7 @@ export class MachineHubAttachmentBridge {
       bytes =
         record.metadata.sizeBytes > ATTACHMENT_MAX_FILE_BYTES
           ? Buffer.alloc(0)
-          : readFileSync(record.storagePath as string);
+          : await readFile(record.storagePath as string);
     } catch {
       return "permanent_skip";
     }
@@ -439,7 +443,16 @@ export class MachineHubAttachmentBridge {
               sha256: record.metadata.sha256,
               attachmentId,
               signal: this.stopController.signal,
-              fetchFn: this.fetchFn,
+              fetchFn: (url, init) => {
+                if (!(init?.body instanceof Uint8Array)) return this.fetchFn(url, init);
+                const headers = new Headers(init.headers);
+                headers.set("Content-Length", String(init.body.byteLength));
+                return this.fetchFn(url, {
+                  ...init,
+                  headers,
+                  ...backupBody(init.body, init.signal ?? signal, this.hasActiveTurns),
+                });
+              },
               read: async (start, length) => {
                 const handle = await open(record.storagePath as string, "r");
                 try {
@@ -454,8 +467,10 @@ export class MachineHubAttachmentBridge {
             })
           : await this.fetchFn(url, {
               method: "POST",
-              headers,
-              body: new Uint8Array(bytes),
+              headers: { ...headers, "Content-Length": String(bytes.length) },
+              ...(bytes.length > 32768
+                ? backupBody(bytes, signal, this.hasActiveTurns)
+                : { body: new Uint8Array(bytes) }),
               signal,
             });
 

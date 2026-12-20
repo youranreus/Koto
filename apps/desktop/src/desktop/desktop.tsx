@@ -1,3 +1,4 @@
+import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
 import "../design/style.css";
 import "./desktop.css";
 import {
@@ -280,13 +281,25 @@ export default function Desktop({
   const [devRuntime, setDevRuntime] = useState<DevRuntimeMeta | undefined>(undefined);
   const lock = useRef(false);
   // Selecting a session publishes an empty feed before its detail arrives.
-  // Keep the current window visible until the navigation RPC settles.
-  const navigation = useRef<{ latest?: View } | null>(null);
+  // Suppress transient empty feeds but allow the selected session's verified
+  // cache to render while its network refresh is still pending.
+  const navigation = useRef<{ latest?: View; target: Intent | undefined } | null>(null);
   const receive = useCallback((next: View) => {
     const pending = navigation.current;
     if (pending) {
-      if (!pending.latest || pending.latest.revision <= next.revision) pending.latest = next;
-      return;
+      if (pending.latest && pending.latest.revision > next.revision) return;
+      pending.latest = next;
+      const target = pending.target;
+      if (
+        target?.kind !== "openProject" ||
+        !target.sessionId ||
+        target.machineId !== next.machineId ||
+        target.projectId !== next.projectId ||
+        target.sessionId !== next.sessionId ||
+        next.detail !== "loading" ||
+        !next.rows.length
+      )
+        return;
     }
     setView((last) => (last && last.revision > next.revision ? last : next));
   }, []);
@@ -300,7 +313,7 @@ export default function Desktop({
           ({ kind }) => kind === "openProject" || kind === "newSession" || kind === "startSession",
         )
       )
-        navigation.current = {};
+        navigation.current = { target: actions.at(-1) };
       setBusy(true);
       setError("");
       let last: View | undefined;
@@ -919,6 +932,7 @@ function turns(
               view.workbench?.scope
                 ? {
                     image: {
+                      online: view.connected,
                       ratio: att.imageRatio,
                       version: att.imageVersion,
                       files: opts.files,
@@ -2043,19 +2057,20 @@ function ConnectedWindow({
   const uploadItems = [
     ...files,
     ...pastedTexts.map((_, index) => ({
-      id: "paste-" + index,
+      id: pasteUploadId(index),
       filename: "粘贴的文本-" + (index + 1) + ".txt",
     })),
   ];
   const waitingFiles = uploadItems.filter(
     (file) =>
       view.attachmentUploads?.[file.id] === "uploading" ||
-      (file.id.startsWith("paste-") &&
+      (isPasteUpload(file.id) &&
         view.attachmentUploads &&
         view.attachmentUploads[file.id] === undefined),
   );
   const failedFiles = uploadItems.filter((file) => view.attachmentUploads?.[file.id] === "failed");
-  const uploadsBlocked = waitingFiles.length > 0 || failedFiles.length > 0;
+  const pendingUploadCount = waitingFiles.length + (view.importingAttachments ?? 0);
+  const uploadsBlocked = pendingUploadCount > 0 || failedFiles.length > 0;
   const selected = {
     ...(files.length ? { attachmentIds: files.map((file) => file.id) } : {}),
     ...(pastedTexts.length ? { pastedTexts } : {}),
@@ -2706,7 +2721,7 @@ function ConnectedWindow({
           重新加载
         </Button>
       </div>
-    ) : view.detail === "loading" ? (
+    ) : view.detail === "loading" && !view.rows.length ? (
       <p>正在加载会话…</p>
     ) : null;
 
@@ -3690,8 +3705,8 @@ function ConnectedWindow({
             branchControl: sessionId ? branchControl : null,
             controls: (
               <>
-                {waitingFiles.length > 0 && (
-                  <span role="status">正在上传 {waitingFiles.length} 个附件</span>
+                {pendingUploadCount > 0 && (
+                  <span role="status">正在上传 {pendingUploadCount} 个附件</span>
                 )}
                 {failedFiles.map((file) => (
                   <button

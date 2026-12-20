@@ -4419,6 +4419,7 @@ public struct KotoDispatchProposalWorkspace: Codable, Sendable, Equatable {
 
 public struct KotoEphemeralFrame: Codable, Sendable, Equatable {
     public let type: String
+    public let subscriptionId: String?
     public let channel: String
     public let event: String
     public let payload: [String: KotoJSONValue]
@@ -4427,6 +4428,7 @@ public struct KotoEphemeralFrame: Codable, Sendable, Equatable {
 
     public init(
         type: String = "ephemeral",
+        subscriptionId: String? = nil,
         channel: String,
         event: String,
         payload: [String: KotoJSONValue],
@@ -4434,6 +4436,7 @@ public struct KotoEphemeralFrame: Codable, Sendable, Equatable {
         timestamp: String? = nil
     ) {
         self.type = type
+        self.subscriptionId = subscriptionId
         self.channel = channel
         self.event = event
         self.payload = payload
@@ -4444,6 +4447,7 @@ public struct KotoEphemeralFrame: Codable, Sendable, Equatable {
 
 public struct KotoEventFrame: Codable, Sendable, Equatable {
     public let type: String
+    public let subscriptionId: String?
     public let channel: String
     public let event: String
     public let seq: Int
@@ -4454,6 +4458,7 @@ public struct KotoEventFrame: Codable, Sendable, Equatable {
 
     public init(
         type: String = "event",
+        subscriptionId: String? = nil,
         channel: String,
         event: String,
         seq: Int,
@@ -4463,6 +4468,7 @@ public struct KotoEventFrame: Codable, Sendable, Equatable {
         clientActionId: String? = nil
     ) {
         self.type = type
+        self.subscriptionId = subscriptionId
         self.channel = channel
         self.event = event
         self.seq = seq

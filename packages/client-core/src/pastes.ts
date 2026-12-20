@@ -20,6 +20,8 @@ export async function uploadPastes(
   pastedTexts: readonly string[],
   isCurrent: () => boolean,
   firstIndex = 0,
+  signal?: AbortSignal,
+  expires?: (at: number) => void,
 ) {
   const texts = pastedTextsSchema.parse(pastedTexts);
   const ids: string[] = [];
@@ -29,7 +31,7 @@ export async function uploadPastes(
       throw Error("invalid_upload_target");
     const filename = `粘贴的文本-${firstIndex + ids.length + 1}.txt`;
     const receipt = uploadReceipt(
-      await connection.uploadText(text, filename),
+      await connection.uploadText(text, filename, ...(signal ? [signal] : [])),
       {
         source: "paste_text",
         mimeType: "text/plain",
@@ -40,6 +42,7 @@ export async function uploadPastes(
       ids,
     );
     deadline = Math.min(deadline, receipt.expiresAt);
+    expires?.(deadline);
     if (!connection.connected || !isCurrent() || deadline <= Date.now())
       throw Error("invalid_upload_response");
     ids.push(receipt.id);
@@ -56,7 +59,7 @@ export async function postAttachment(base: string, token: string, input: Attachm
   const res =
     input.bytes.byteLength > ATTACHMENT_MAX_FILE_BYTES
       ? await uploadAttachmentParts({
-          ...(input.signal ? { signal: input.signal } : {}),
+          ...(input.signal ? { signal: input.signal, cancelOnAbort: true } : {}),
           url: url.toString(),
           token,
           filename: input.filename,
@@ -82,4 +85,28 @@ export async function postAttachment(base: string, token: string, input: Attachm
         });
   if (!res.ok) throw Error("upload_failed");
   return res.json();
+}
+
+export function postFileParts(
+  base: string,
+  token: string,
+): NonNullable<LocalConnection["uploadFileParts"]> {
+  return async (file, read, signal) => {
+    const { filename, mimeType, source, sha256, sizeBytes, id } = file;
+    const response = await uploadAttachmentParts({
+      url: new URL("/api/v1/attachments", base).toString(),
+      token,
+      filename,
+      mimeType,
+      source,
+      sha256,
+      sizeBytes,
+      read,
+      requestId: id,
+      cancelOnAbort: true,
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok) throw Error("upload_failed");
+    return response.json();
+  };
 }

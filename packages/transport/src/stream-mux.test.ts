@@ -847,7 +847,7 @@ it("prioritizes stop and live output over file reads, history and backup without
   client.close();
 });
 
-it("never coalesces text from a previous turn into the next turn", async () => {
+it.each(["turn", "subscription"])("never coalesces text across a %s boundary", async (boundary) => {
   const { left, right } = createInMemoryDuplexPair();
   const sender = new StreamMux(left, {
     heartbeat: { enabled: false },
@@ -857,14 +857,15 @@ it("never coalesces text from a previous turn into the next turn", async () => {
   const seen: EphemeralFrame[] = [];
   receiver.onEphemeral((frame) => seen.push(frame));
   const busy = sender.sendEvent(makeEvent("events", 1));
-  for (const turnId of ["old", "new"]) {
+  for (const delta of ["old", "new"]) {
     sender.sendEphemeral({
-      ...makeEphemeral(sessionChannel("s"), 1, turnId),
-      payload: { turnId, delta: turnId },
+      ...makeEphemeral(sessionChannel("s"), 1, delta),
+      subscriptionId: boundary === "subscription" ? delta : "same",
+      payload: { turnId: boundary === "turn" ? delta : "same", delta },
     });
   }
   await busy;
   await vi.waitFor(() => expect(seen).toHaveLength(1));
-  expect(seen[0]?.payload).toEqual({ turnId: "new", delta: "new" });
+  expect(seen[0]?.payload).toEqual({ turnId: boundary === "turn" ? "new" : "same", delta: "new" });
   sender.close();
 });

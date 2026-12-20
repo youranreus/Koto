@@ -812,10 +812,22 @@ struct KotoIOSComposerInput: View {
             allowsMultipleSelection: false
         ) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { return }
             let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            if destination == .coding {
+                model.importCodingFile(url, mimeType: mimeType)
+                return
+            }
+            let didAccess = url.startAccessingSecurityScopedResource()
+            if destination == .newCoding {
+                Task {
+                    defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+                    do { try await model.newDraft.importFile(url, mime: mimeType) }
+                    catch { model.draftError = "无法保存附件，请检查手机存储空间" }
+                }
+                return
+            }
+            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
             upload(data: data, filename: url.lastPathComponent, mimeType: mimeType)
         }
         .photosPicker(

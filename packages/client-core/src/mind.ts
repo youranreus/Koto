@@ -302,8 +302,16 @@ export class MindClient {
       throw error;
     }
   }
-  importFile(path: string) {
-    this.attach(this.store.attachments.importFile(path));
+  async importFile(path: string, current: () => boolean) {
+    const session = this.session?.sessionId;
+    const valid = () =>
+      current() && this.session?.sessionId === session && !this.store.state.pending;
+    const ref = await this.store.attachments.importFileAsync(path, valid);
+    if (!valid()) {
+      this.store.attachments.releaseUnused([ref], []);
+      return;
+    }
+    this.attach(ref);
   }
   importBytes(input: AttachmentInput) {
     this.attach(this.store.attachments.importBytes(input));

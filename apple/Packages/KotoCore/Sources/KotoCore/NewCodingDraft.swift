@@ -52,6 +52,7 @@ public final class NewCodingDraft {
     public private(set) var saveFailed = false
     public private(set) var rejection: String?
     private var photoImports = Set<UUID>()
+    private var targetRevision = 0
     public var importingPhoto: Bool { !photoImports.isEmpty }
 
     public func beginPhotoImport() -> UUID? {
@@ -89,6 +90,7 @@ public final class NewCodingDraft {
             guard state.action == nil, !importingPhoto else { return }
             var next = state
             if next.target?.machine != newValue?.machine {
+                targetRevision += 1
                 for i in next.files.indices { next.files[i].metadata = nil }
                 next.mode = .approvalRequired
             }
@@ -129,6 +131,31 @@ public final class NewCodingDraft {
         state.files.append(file)
     }
 
+    public func importFile(_ url: URL, mime: String) async throws {
+        guard let token = beginPhotoImport() else { return }
+        let file = File(id: UUID(), filename: url.lastPathComponent, mime: mime, source: .upload)
+        let destination = directory.appendingPathComponent(file.id.uuidString)
+        defer { _ = endPhotoImport(token) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        do {
+            try await Task.detached(priority: .utility) {
+                let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard info.isRegularFile == true, (info.fileSize ?? 0) > 0 else { throw CocoaError(.fileReadUnknown) }
+                try FileManager.default.copyItem(at: url, to: destination)
+            }.value
+            guard photoImports.contains(token), !Task.isCancelled else { throw CancellationError() }
+            state.files.append(file)
+        } catch {
+            erase([file])
+            throw error
+        }
+    }
+
+    public func previewURL(_ file: File) -> URL? {
+        guard file.mime.hasPrefix("image/"), files.contains(where: { $0.id == file.id }) else { return nil }
+        return directory.appendingPathComponent(file.id.uuidString)
+    }
+
     public func bytes(_ file: File) throws -> Data {
         try Data(contentsOf: directory.appendingPathComponent(file.id.uuidString))
     }
@@ -158,22 +185,44 @@ extension NewCodingDraft {
 
     public func upload(using store: KotoStore) async throws {
         guard let machine = target?.machine, state.action == nil else { return }
-        for file in files {
-            if file.ready { continue }
-            if let index = files.firstIndex(where: { $0.id == file.id }), files[index].metadata != nil {
-                state.files[index].metadata = nil
-            }
-            try Task.checkCancellation()
-            guard target?.machine == machine else { return }
-            let metadata = try await store.uploadAttachment(
-                data: bytes(file), filename: file.filename, mimeType: file.mime,
-                source: file.source, target: .codingSession(machineId: machine)
-            )
-            try Task.checkCancellation()
-            guard target?.machine == machine, state.action == nil,
-                  let index = files.firstIndex(where: { $0.id == file.id }) else { continue }
-            state.files[index].metadata = metadata
+        let revision = targetRevision
+        let pending = files.filter { !$0.ready }
+        for index in files.indices where files[index].metadata != nil && !files[index].ready {
+            state.files[index].metadata = nil
         }
+        var failure: (any Error)?
+        await withTaskGroup(of: (UUID, Swift.Result<KotoAttachmentMetadata, any Error>).self) { group in
+            var remaining = pending.makeIterator()
+            var inFlight = 0
+            while !Task.isCancelled, targetRevision == revision, target?.machine == machine, state.action == nil {
+                while inFlight < 3, let file = remaining.next() {
+                    guard files.contains(where: { $0.id == file.id }) else { continue }
+                    let path = directory.appendingPathComponent(file.id.uuidString)
+                    group.addTask {
+                        do {
+                            let receipt = try await store.uploadAttachment(
+                                file: path, filename: file.filename, mimeType: file.mime,
+                                source: file.source, target: .codingSession(machineId: machine)
+                            )
+                            return (file.id, .success(receipt))
+                        } catch { return (file.id, .failure(error)) }
+                    }
+                    inFlight += 1
+                }
+                guard let (id, result) = await group.next() else { return }
+                inFlight -= 1
+                guard !Task.isCancelled, targetRevision == revision, target?.machine == machine, state.action == nil,
+                      let index = files.firstIndex(where: { $0.id == id }) else { continue }
+                // Completion order must not change the order chosen in the composer.
+                switch result {
+                case .success(let metadata): state.files[index].metadata = metadata
+                case .failure(let error): failure = failure ?? error
+                }
+            }
+            group.cancelAll()
+        }
+        try Task.checkCancellation()
+        if let failure, targetRevision == revision { throw failure }
     }
 }
 
@@ -379,7 +428,7 @@ extension NewCodingDraft {
         for (index, item) in selected.enumerated() {
             guard let file = originals.first(where: { $0.metadata?.attachmentId == item.attachmentId }) else { continue }
             result[index] = try await store.uploadAttachment(
-                data: bytes(file), filename: file.filename, mimeType: file.mime,
+                file: directory.appendingPathComponent(file.id.uuidString), filename: file.filename, mimeType: file.mime,
                 source: file.source, target: .codingSession(machineId: machine)
             )
         }

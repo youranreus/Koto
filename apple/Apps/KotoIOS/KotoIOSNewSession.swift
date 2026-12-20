@@ -428,6 +428,7 @@ struct NewCodingPage: View {
                         ForEach(draft.files) { file in
                             Button { draft.remove(file) } label: {
                                 HStack {
+                                    if let url = draft.previewURL(file) { LocalImagePreview(file: url) }
                                     if file.metadata == nil && onlineMachine != nil && !uploadFailed { ProgressView().controlSize(.mini) }
                                     Text(file.filename).lineLimit(1)
                                     KotoIcon(.x, size: 12)

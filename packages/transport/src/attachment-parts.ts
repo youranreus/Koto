@@ -175,7 +175,7 @@ export class AttachmentParts {
       if (sizeBytes > this.quota - reserved) return reject(res, 413);
       const item: Manifest = {
         owner,
-        requestId,
+        ...(requestId === undefined ? {} : { requestId }),
         filename,
         mimeType,
         source: source.data,

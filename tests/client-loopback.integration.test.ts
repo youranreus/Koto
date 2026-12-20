@@ -600,15 +600,16 @@ it("reopens a private attachment, sends it alone and recovers a lost quote-only 
     );
     const big = client.snapshot().composer?.attachments?.[0];
     expect(big?.filename).toBe("sample.txt");
-    client.attachBytes(
-      { projectId },
-      {
-        filename: "large.bin",
-        mimeType: "application/octet-stream",
-        source: "upload",
-        bytes: new Uint8Array(13 * 1024 * 1024),
-      },
+    const largePath = join(project, "large.bin");
+    writeFileSync(largePath, Buffer.alloc(13 * 1024 * 1024));
+    const importing = client.stageAttachment({ projectId }, largePath);
+    expect(client.snapshot().importingAttachments).toBe(1);
+    await expect(client.createSession({ harnessId: "codex", prompt: "" })).rejects.toThrow(
+      "attachments_not_ready",
     );
+    await importing;
+    rmSync(largePath);
+    expect(client.snapshot().importingAttachments).toBeUndefined();
     await expect(client.createSession({ harnessId: "codex", prompt: "" })).rejects.toThrow(
       "attachments_not_ready",
     );

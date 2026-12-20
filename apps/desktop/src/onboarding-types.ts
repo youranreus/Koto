@@ -246,6 +246,7 @@ export interface LocalView {
   historyTruncated?: boolean;
   manualReturnId?: string | undefined;
   returnableId?: string | undefined;
+  importingAttachments?: number | undefined;
   attachmentUploads?: Record<string, "ready" | "failed" | "uploading">;
   composerTarget?: { projectId: string; sessionId?: string | undefined } | undefined;
   composer?:

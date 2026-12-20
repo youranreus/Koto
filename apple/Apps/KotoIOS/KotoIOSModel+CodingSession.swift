@@ -426,20 +426,68 @@ extension KotoIOSModel {
             return
         }
 
-        let upload = PendingUpload(sessionId: sessionId, data: data, filename: filename,
-                                   mimeType: mimeType, source: source, feedback: successFeedback)
+        stageCodingAttachment(sessionId: sessionId, filename: filename, mimeType: mimeType,
+                              source: source, feedback: successFeedback) { file in
+            try data.write(to: file, options: .atomic)
+        }
+    }
+
+    func importCodingFile(_ url: URL, mimeType: String) {
+        guard let sessionId = activeCodingSessionId, isActiveCodingSessionWritable else {
+            codingInlineErrorMessage = "目标设备离线，暂不可上传附件"
+            return
+        }
+        stageCodingAttachment(sessionId: sessionId, filename: url.lastPathComponent, mimeType: mimeType,
+                              source: .upload, feedback: nil) { file in
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            try FileManager.default.copyItem(at: url, to: file)
+        }
+    }
+
+    private func stageCodingAttachment(
+        sessionId: String, filename: String, mimeType: String, source: KotoAttachmentSource,
+        feedback: String?, write: @escaping @Sendable (URL) throws -> Void
+    ) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var upload = PendingUpload(sessionId: sessionId, file: file, filename: filename,
+                                   mimeType: mimeType, source: source, feedback: feedback)
+        let id = upload.id
+        upload.task = Task {
+            do {
+                try await Task.detached(priority: .utility) { try write(file) }.value
+                guard let index = codingUploads.firstIndex(where: { $0.id == id }) else {
+                    try? FileManager.default.removeItem(at: file)
+                    return
+                }
+                codingUploads[index].task = nil
+                codingUploads[index].staged = true
+                retryCodingUpload(id)
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                guard let index = codingUploads.firstIndex(where: { $0.id == id }) else { return }
+                codingUploads[index].task = nil
+                codingUploads[index].failed = true
+                if activeCodingSessionId == sessionId { codingInlineErrorMessage = "无法保存附件，请移除后重新添加" }
+            }
+        }
         codingUploads.append(upload)
-        retryCodingUpload(upload.id)
     }
 
     func cancelCodingUpload(_ id: UUID) {
-        codingUploads.first { $0.id == id }?.task?.cancel()
+        if let upload = codingUploads.first(where: { $0.id == id }) {
+            upload.task?.cancel()
+            try? FileManager.default.removeItem(at: upload.file)
+        }
         codingUploads.removeAll { $0.id == id }
     }
 
     func retryCodingUpload(_ id: UUID) {
         guard let index = codingUploads.firstIndex(where: { $0.id == id && $0.task == nil }),
-              codingUploads[index].sessionId == activeCodingSessionId else { return }
+              codingUploads[index].staged else { return }
         let item = codingUploads[index]
         let target = store.attachmentTarget(forSessionId: item.sessionId)
         codingUploads[index].failed = false
@@ -447,13 +495,14 @@ extension KotoIOSModel {
         codingUploads[index].task = Task {
             do {
                 let metadata = try await store.uploadAttachment(
-                    data: item.data, filename: item.filename, mimeType: item.mimeType,
+                    file: item.file, filename: item.filename, mimeType: item.mimeType,
                     source: item.source, target: target
                 )
                 try Task.checkCancellation()
                 guard target == store.attachmentTarget(forSessionId: item.sessionId) else {
                     throw CancellationError()
                 }
+                try? FileManager.default.removeItem(at: item.file)
                 codingUploads.removeAll { $0.id == id }
                 codingPendingAttachmentsBySessionId[item.sessionId, default: []].append(metadata)
                 if activeCodingSessionId == item.sessionId, let feedback = item.feedback { showFeedback(feedback) }

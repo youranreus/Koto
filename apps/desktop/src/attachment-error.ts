@@ -13,6 +13,8 @@ export function attachmentError(error: unknown) {
   )
     return expiredAttachment;
   switch (error.message) {
+    case "attachments_not_ready":
+      return "请等附件上传完成，失败的附件可重试或移除。";
     case "unresolved_failure":
       return "请先重试或删除之前发送失败的消息。";
     case "wrong_draft_target":

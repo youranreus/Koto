@@ -1110,6 +1110,7 @@ export class LocalDesktop {
       manualReturnId: state.manualReturnId,
       returnableId: state.returnableId,
       attachmentUploads: state.attachmentUploads,
+      ...(state.importingAttachments ? { importingAttachments: state.importingAttachments } : {}),
       composerTarget: state.composerTarget,
       composer: state.composer && {
         ...state.composer,
@@ -1232,15 +1233,13 @@ export class LocalDesktop {
           appendDraftToken(formatLocalPathToken(attachment.path, snapshot.project?.rootPath, true));
           return this.view();
         }
-        if (this.services.localPaths) {
-          // Keep the authorized local path and transfer the selected file version.
-          this.client.attachFile(target, attachment.path);
+        await this.client.stageAttachment(target, attachment.path);
+        if (this.services.localPaths && current()) {
           appendDraftToken(
             formatLocalPathToken(attachment.path, snapshot.project?.rootPath, false),
           );
           return this.view();
         }
-        this.client.attachFile(target, attachment.path);
       } else {
         this.client.attachBytes(target, attachment);
       }

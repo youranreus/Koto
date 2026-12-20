@@ -283,6 +283,7 @@ interface EventSubscriber {
 }
 
 interface SessionSubscriber {
+  readonly subscriptionId: string | undefined;
   readonly sessionId: string;
   readonly connection: TransportConnection;
   readonly mux: StreamMux;
@@ -1272,6 +1273,7 @@ export class MachineDaemon {
       credentials: hubCreds,
       store: this.store,
       storageDir: this.paths.tmpAttachmentsDir,
+      hasActiveTurns: () => this.activeTurns.size > 0,
       isHubConnected: () => this.hubSyncClient?.isSynced ?? false,
       ...(this.options.attachmentMaxFileBytes !== undefined
         ? { maxFileBytes: this.options.attachmentMaxFileBytes }
@@ -3839,6 +3841,9 @@ export class MachineDaemon {
       };
     }
 
+    const subscriptionId = connection.handshake?.negotiatedCapabilities.includes("sessionResumeV2")
+      ? sub.id
+      : undefined;
     const setSubscriber = (subscriber: SessionSubscriber) => {
       let map = this.sessionSubscribers.get(sessionId);
       if (map === undefined) {
@@ -3870,6 +3875,7 @@ export class MachineDaemon {
       const draftSnapshot = this.sessions.getTurnDraftSnapshot(sessionId);
 
       const subscriber: SessionSubscriber = {
+        subscriptionId,
         sessionId,
         connection,
         mux,
@@ -3913,7 +3919,7 @@ export class MachineDaemon {
           return;
         }
         try {
-          await mux.sendEvent(frame);
+          await mux.sendEvent({ ...frame, subscriptionId });
         } catch {
           removeIfSame(subscriber);
           return;
@@ -3937,7 +3943,7 @@ export class MachineDaemon {
           payload: draftSnapshot as unknown as JsonObject,
         });
         try {
-          await mux.sendReliableEphemeral(snapshotFrame);
+          await mux.sendReliableEphemeral({ ...snapshotFrame, subscriptionId });
         } catch {
           removeIfSame(subscriber);
           return;
@@ -3945,7 +3951,7 @@ export class MachineDaemon {
       }
 
       if (
-        connection.handshake?.negotiatedCapabilities.includes("sessionResumeV2") &&
+        subscriptionId &&
         this.sessionSubscribers.get(sessionId)?.get(connection) === subscriber
       ) {
         try {
@@ -3953,6 +3959,7 @@ export class MachineDaemon {
             type: "ephemeral",
             channel: sessionChannel(sessionId),
             event: "session.caught_up",
+            subscriptionId,
             payload: {
               sessionId,
               subscriptionId: sub.id,
@@ -3981,6 +3988,7 @@ export class MachineDaemon {
     });
 
     const subscriber: SessionSubscriber = {
+      subscriptionId,
       sessionId,
       connection,
       mux,
@@ -4043,7 +4051,7 @@ export class MachineDaemon {
         }
         subscriber.lastDeliveredSeq = next.seq;
         try {
-          await subscriber.mux.sendEvent(next);
+          await subscriber.mux.sendEvent({ ...next, subscriptionId: subscriber.subscriptionId });
         } catch {
           removeSelf();
           return;
@@ -4063,7 +4071,10 @@ export class MachineDaemon {
         }
         this.recordDeliveredEphemeral(subscriber, next);
         try {
-          await subscriber.mux.sendEphemeral(next);
+          await subscriber.mux.sendEphemeral({
+            ...next,
+            subscriptionId: subscriber.subscriptionId,
+          });
         } catch {
           removeSelf();
           return;
@@ -4156,11 +4167,13 @@ export class MachineDaemon {
         continue;
       }
       subscriber.lastDeliveredSeq = frame.seq;
-      void subscriber.mux.sendEvent(frame).catch(() => {
-        if (map.get(conn) === subscriber) {
-          map.delete(conn);
-        }
-      });
+      void subscriber.mux
+        .sendEvent({ ...frame, subscriptionId: subscriber.subscriptionId })
+        .catch(() => {
+          if (map.get(conn) === subscriber) {
+            map.delete(conn);
+          }
+        });
     }
     if (map.size === 0) {
       this.sessionSubscribers.delete(sessionId);
@@ -4186,7 +4199,7 @@ export class MachineDaemon {
       }
       this.recordDeliveredEphemeral(subscriber, frame);
       try {
-        subscriber.mux.sendEphemeral(frame);
+        subscriber.mux.sendEphemeral({ ...frame, subscriptionId: subscriber.subscriptionId });
       } catch {
         if (map.get(conn) === subscriber) {
           map.delete(conn);

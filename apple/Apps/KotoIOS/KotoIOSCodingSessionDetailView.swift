@@ -387,9 +387,11 @@ struct KotoIOSCodingSessionDetailView: View {
                         KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                             ForEach(attachments, id: \.attachmentId) { att in
                                 if att.kind == .image, att.thumbnailId != nil, let session = model.activeCodingSessionId {
-                                    CodingImagePreview(attachment: att, store: model.store,
-                                                       target: model.store.attachmentTarget(forSessionId: session))
-                                        .id(att.sha256)
+                                    let target = model.store.attachmentTarget(forSessionId: session)
+                                    CodingImagePreview(attachment: att, store: model.store, target: target)
+                                        .id(target)
+                                        .id([session, att.attachmentId, att.sha256,
+                                             model.store.hubEpochId ?? "", att.isExpired ? "expired" : "available"])
                                 } else {
                                     HStack(spacing: 4) {
                                         KotoFileIcon(path: att.filename, size: 15)
@@ -995,12 +997,12 @@ private struct KotoIOSCodingFloatingComposer: View {
 
                             ForEach(model.activeCodingUploads) { upload in
                                 HStack(spacing: 4) {
-                                    if upload.mimeType.hasPrefix("image/") {
-                                        LocalImagePreview(data: upload.data)
+                                    if upload.staged, upload.mimeType.hasPrefix("image/") {
+                                        LocalImagePreview(file: upload.file)
                                     }
                                     if !upload.failed { ProgressView().controlSize(.mini) }
                                     Text(upload.filename).lineLimit(1)
-                                    if upload.failed { Button("重试") { model.retryCodingUpload(upload.id) } }
+                                    if upload.failed && upload.staged { Button("重试") { model.retryCodingUpload(upload.id) } }
                                     Button { model.cancelCodingUpload(upload.id) } label: { KotoIcon(.x, size: 10) }
                                         .accessibilityLabel("移除附件")
                                 }
@@ -1083,13 +1085,22 @@ private func scaledImage(_ data: Data, maxPixel: Int) async -> CGImage? {
     }.value
 }
 
-private struct LocalImagePreview: View {
-    let data: Data
+struct LocalImagePreview: View {
+    let file: URL
     @State private var preview: CGImage?
     var body: some View {
         Color.clear.frame(width: 30, height: 30).overlay {
             if let preview { Image(decorative: preview, scale: 1).resizable().scaledToFit() }
-        }.task { preview = await scaledImage(data, maxPixel: 90) }
+        }.task(id: file) {
+            let url = file
+            preview = await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil as CGImage? }
+                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                               kCGImageSourceCreateThumbnailWithTransform: true,
+                               kCGImageSourceThumbnailMaxPixelSize: 90] as CFDictionary
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+            }.value
+        }
     }
 }
 
@@ -1120,7 +1131,8 @@ private struct CodingImagePreview: View {
         .accessibilityLabel(attachment.filename)
         .task(id: attachment.status) {
             if attachment.isExpired { preview = nil; return }
-            preview = await load(thumbnail: true)
+            let image = await load(thumbnail: true)
+            if !Task.isCancelled { preview = image }
         }
         .sheet(isPresented: $showing, onDismiss: { original = nil }) {
             Group {
@@ -1129,25 +1141,19 @@ private struct CodingImagePreview: View {
                 else { ProgressView() }
             }.task {
                 unavailable = false
-                original = await load(thumbnail: false)
+                let image = await load(thumbnail: false)
+                guard !Task.isCancelled else { return }
+                original = image
                 unavailable = original == nil
             }
         }
     }
     private func load(thumbnail: Bool) async -> CGImage? {
         guard thumbnail || attachment.sizeBytes <= 64 * 1024 * 1024 else { return nil }
-        var delay = 1
-        do {
-            while !Task.isCancelled {
-                switch try await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail) {
-                case .available(let data, _): return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
-                case .expired: return nil
-                case .notFound:
-                    try await Task.sleep(for: .seconds(delay))
-                    delay = min(30, delay * 2)
-                }
-            }
-        } catch { return nil }
-        return nil
+        let data = await AttachmentPreview.fetch {
+            try await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail)
+        }
+        guard let data, !Task.isCancelled else { return nil }
+        return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
     }
 }

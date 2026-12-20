@@ -786,8 +786,7 @@ test("新建和首发时输入框高度平滑变化，图标和文字保持原�
   }
 });
 
-test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空态", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
+async function setUpSessionSwitch(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
     const items = ["a", "b"].map((id) => ({
       machineId: "local",
@@ -842,7 +841,20 @@ test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空�
               rows: [],
               detail: "idle",
             });
-            await new Promise((resolve) => setTimeout(resolve, 100));
+            if (location.hash === "#cached" && intent.kind === "openProject") {
+              publish({
+                ...view,
+                revision: ++view.revision,
+                machineId: "local",
+                sessionId: "b",
+                session: { title: "b", cwd: "/test" },
+                detail: "loading",
+                rows: [{ kind: "user", id: "b", text: "缓存中的会话内容" }],
+              });
+              await new Promise<void>((resolve) => {
+                Object.assign(window, { finishOpen: resolve });
+              });
+            } else await new Promise((resolve) => setTimeout(resolve, 100));
             view =
               intent.kind === "openProject"
                 ? {
@@ -873,6 +885,21 @@ test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空�
       },
     });
   });
+}
+
+test("切换会话时先显示缓存，详情就绪后再替换", async ({ page }) => {
+  await setUpSessionSwitch(page);
+  await page.goto(`${server.url}/app?desktop=koto#cached`);
+  await expect(page.getByText("原会话内容")).toBeVisible();
+  await page.locator("nav .session").last().click();
+  await expect(page.getByText("缓存中的会话内容")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { finishOpen: () => void }).finishOpen());
+  await expect(page.getByText("目标会话内容")).toBeVisible();
+});
+
+test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空态", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await setUpSessionSwitch(page);
   await page.goto(`${server.url}/app?desktop=koto`);
   await expect(page.getByText("原会话内容")).toBeVisible();
   const controls = await page
@@ -3034,7 +3061,8 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
   await expect(inlineQuoteChip).toHaveCount(0);
 
   // 4. Mid-turn steer vs explicit queue
-  await page.keyboard.insertText("立即补充方向");
+  await input.click();
+  await input.fill("立即补充方向");
   await expect(input).toContainText("立即补充方向");
   await page
     .locator(".composerActionBtns")

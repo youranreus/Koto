@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./paste-upload-id": "./src/paste-upload-id.ts",
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"

@@ -99,6 +99,7 @@ export type UnsubFrame = z.infer<typeof unsubFrameSchema>;
 
 export const eventFrameSchema = z.object({
   type: z.literal("event"),
+  subscriptionId: nonEmptyString.optional(),
   channel: nonEmptyString,
   event: nonEmptyString,
   seq: nonNegativeInt,
@@ -111,6 +112,7 @@ export type EventFrame = z.infer<typeof eventFrameSchema>;
 
 export const ephemeralFrameSchema = z.object({
   type: z.literal("ephemeral"),
+  subscriptionId: nonEmptyString.optional(),
   channel: nonEmptyString,
   event: nonEmptyString,
   payload: jsonObjectSchema,

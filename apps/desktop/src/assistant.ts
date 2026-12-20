@@ -184,7 +184,7 @@ export class AssistantDesktop {
         const file =
           dropped === undefined ? await io.attachment?.(a.kind, current) : { path: dropped };
         if (!file || !current()) return;
-        if ("path" in file) mind.importFile(file.path);
+        if ("path" in file) await mind.importFile(file.path, current);
         else mind.importBytes(file);
         return;
       }

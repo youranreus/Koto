@@ -7,6 +7,7 @@ export interface BubbleAttachment {
   name: string;
   kind: "file" | "image";
   image?: {
+    online?: boolean;
     ratio: number;
     version: string;
     target: FileTarget;
@@ -15,34 +16,46 @@ export interface BubbleAttachment {
 }
 
 export function AttachmentImage({ attachment }: { attachment: BubbleAttachment }) {
-  const { id, name, image } = attachment;
-  const [preview, setPreview] = useState<string>();
-  const [original, setOriginal] = useState<string>();
-  const [open, setOpen] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const files = image?.files;
-  const targetKey = image?.target.targetKey;
-  const sessionId = image?.target.sessionId;
-  const scope = image?.target.scope;
+  const { image, id, name } = attachment;
+  if (!image) return null;
+  const { targetKey, sessionId, scope } = image.target;
+  return (
+    <ScopedImage
+      key={JSON.stringify([targetKey, sessionId, scope, id, image.version])}
+      id={id}
+      name={name}
+      image={image}
+    />
+  );
+}
+
+type ImageSource = NonNullable<BubbleAttachment["image"]>;
+
+function useRendition(image: ImageSource, id: string, thumbnail: boolean, enabled: boolean) {
+  const [uri, setUri] = useState<string>();
+  const {
+    files,
+    target: { targetKey, sessionId, scope },
+  } = image;
   useEffect(() => {
-    if (!files || !targetKey || !sessionId || !scope) return;
+    if (!enabled || uri) return;
     let cancelled = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let delay = 500;
     async function load() {
-      if (cancelled || !files || !targetKey || !sessionId || !scope) return;
+      if (cancelled) return;
       try {
         const response = await files({
           kind: "attachmentImage",
           id,
-          thumbnail: true,
+          thumbnail,
           targetKey,
           sessionId,
           scope,
         });
         if (cancelled || response.kind !== "attachmentImage") return;
         if (response.uri) {
-          setPreview(response.uri);
+          setUri(response.uri);
           return;
         }
         retry = setTimeout(load, delay);
@@ -56,11 +69,19 @@ export function AttachmentImage({ attachment }: { attachment: BubbleAttachment }
       cancelled = true;
       clearTimeout(retry);
     };
-  }, [id, files, targetKey, sessionId, scope]);
+  }, [id, files, targetKey, sessionId, scope, enabled, thumbnail, uri]);
+  return uri;
+}
+
+function ScopedImage({ id, name, image }: { id: string; name: string; image: ImageSource }) {
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const online = image.online ?? true;
+  const preview = useRendition(image, id, true, online);
+  const original = useRendition(image, id, false, open && online);
   useEffect(() => {
     if (open) dialog.current?.showModal();
   }, [open]);
-  if (!image) return null;
   const width = Math.max(44, Math.min(240, 160 * image.ratio));
   const height = Math.max(44, Math.min(160, 240 / image.ratio));
   return (
@@ -69,15 +90,7 @@ export function AttachmentImage({ attachment }: { attachment: BubbleAttachment }
         type="button"
         disabled={!preview}
         style={{ width, height, overflow: "hidden", verticalAlign: "middle" }}
-        onClick={() => {
-          setOpen(true);
-          void image
-            .files({ ...image.target, kind: "attachmentImage", id, thumbnail: false })
-            .then((result) => {
-              if (result.kind === "attachmentImage") setOriginal(result.uri);
-            })
-            .catch(() => {});
-        }}
+        onClick={() => setOpen(true)}
       >
         {preview ? (
           <img

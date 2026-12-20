@@ -17,8 +17,13 @@ export interface LocalConnection {
   readonly terminalScope?: string;
   openPty?(id: string): PtyStream;
   attachmentImage?: ReturnType<typeof import("./attachment-image.ts").imageReader>;
+  uploadFileParts?(
+    file: import("./attachments.ts").AttachmentRef,
+    read: (offset: number, length: number) => Promise<Uint8Array>,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
   uploadAttachment?(input: AttachmentInput): Promise<unknown>;
-  uploadText?(text: string, filename: string): Promise<unknown>;
+  uploadText?(text: string, filename: string, signal?: AbortSignal): Promise<unknown>;
   /** Available only on authenticated direct loopback, never on Hub proxies. */
   requestDrain?(params: MachineDrainParams): Promise<unknown>;
   request(
