@@ -19,7 +19,6 @@
     "dev:connect": "pnpm --filter @koto/desktop dev:connect",
     "dev:machine": "pnpm --filter @koto/desktop dev:machine",
     "dev:reset": "pnpm --filter @koto/desktop dev:reset",
-    "preview:design": "pnpm --filter @koto/desktop preview:design",
     "preview:design-system": "pnpm --filter @koto/desktop preview:design-system",
     "preview:build": "pnpm --filter @koto/desktop preview:build",
     "typecheck": "pnpm -r typecheck && tsc --noEmit -p tsconfig.json",

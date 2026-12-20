@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyDiffAction,
+  blankWorkbench,
   buildSandboxedHtmlDocument,
   closeBatchTabs,
   closeTab,
   computeDiffLayout,
   computeFileTreeLayout,
-  createEmptyWorkbenchState,
   disambiguateTabLabels,
   formatDiffQuote,
   formatSourceQuote,
@@ -17,12 +16,11 @@ import {
   openTerminalTab,
   pinTab,
   reorderTabs,
-  runMockTerminalCommand,
 } from "./workbench-state.ts";
 
 describe("workbench-state · tabs, preview, pinning, reorder & batch close", () => {
   it("single click opens preview (italic) tab and reuses it; double click or drag pins it", () => {
-    let state = createEmptyWorkbenchState("session-1", "/Users/lin/tide");
+    let state = blankWorkbench("session-1", "/Users/lin/tide");
     state = openFileTab(state, "src/chart.ts", { preview: true });
     expect(state.tabs).toHaveLength(1);
     expect(state.tabs[0]?.kind).toBe("file");
@@ -54,7 +52,7 @@ describe("workbench-state · tabs, preview, pinning, reorder & batch close", () 
   });
 
   it("closing active tab prefers right neighbor, else left neighbor, else empty", () => {
-    let state = createEmptyWorkbenchState("s1", "/Users/lin/tide");
+    let state = blankWorkbench("s1", "/Users/lin/tide");
     state = openFileTab(state, "src/chart.ts", { preview: false });
     state = openFileTab(state, "src/scale.ts", { preview: false });
     state = openFileTab(state, "docs/tide-chart.md", { preview: false });
@@ -73,7 +71,7 @@ describe("workbench-state · tabs, preview, pinning, reorder & batch close", () 
   });
 
   it("batch close (others / right / all) ALWAYS preserves terminal tabs", () => {
-    let state = createEmptyWorkbenchState("s1", "/Users/lin/tide");
+    let state = blankWorkbench("s1", "/Users/lin/tide");
     state = openFileTab(state, "src/chart.ts", { preview: false });
     state = openTerminalTab(state);
     state = openDiffTab(state);
@@ -92,7 +90,7 @@ describe("workbench-state · tabs, preview, pinning, reorder & batch close", () 
   });
 
   it("caps file tab navigation history at 100 entries and navigates back/forward", () => {
-    let state = createEmptyWorkbenchState("s1", "/Users/lin/tide");
+    let state = blankWorkbench("s1", "/Users/lin/tide");
     for (let i = 1; i <= 105; i++) {
       state = openFileTab(state, `src/file-${i}.ts`, { preview: true });
     }
@@ -111,7 +109,7 @@ describe("workbench-state · tabs, preview, pinning, reorder & batch close", () 
   });
 
   it("disambiguates duplicate filenames with parent directory secondary labels", () => {
-    let state = createEmptyWorkbenchState("s1", "/Users/lin/tide");
+    let state = blankWorkbench("s1", "/Users/lin/tide");
     state = openFileTab(state, "src/chart/index.ts", { preview: false });
     state = openFileTab(state, "src/cache/index.ts", { preview: false });
     state = openFileTab(state, "src/scale.ts", { preview: false });
@@ -185,7 +183,7 @@ describe("workbench-state · exact responsive breakpoints (479/480, 619/620, 719
   });
 });
 
-describe("workbench-state · quoting, diff actions, terminal & HTML sandbox", () => {
+describe("workbench-state · quoting & HTML sandbox", () => {
   it("formats source and diff quotes with exact paths, line ranges, and (old) annotation", () => {
     const srcQuote = formatSourceQuote("src/chart.ts", 18, 19, [
       '  const mm = String(date.getMinutes()).padStart(2, "0");',
@@ -208,55 +206,6 @@ describe("workbench-state · quoting, diff actions, terminal & HTML sandbox", ()
     expect(newQuote.snippet).not.toContain("(old)");
   });
 
-  it("handles stage, unstage, discard, and reviewed mutations cleanly", () => {
-    const base = [
-      {
-        path: "src/chart.ts",
-        status: "modified" as const,
-        added: 4,
-        removed: 2,
-        staged: false,
-        unstaged: true,
-        reviewed: false,
-        discarded: false,
-        hunks: [],
-      },
-    ];
-    const staged = applyDiffAction(base, "src/chart.ts", "stage");
-    expect(staged[0]?.staged).toBe(true);
-    expect(staged[0]?.unstaged).toBe(false);
-
-    const unstaged = applyDiffAction(staged, "src/chart.ts", "unstage");
-    expect(unstaged[0]?.staged).toBe(false);
-    expect(unstaged[0]?.unstaged).toBe(true);
-
-    const reviewed = applyDiffAction(unstaged, "src/chart.ts", "toggleReviewed");
-    expect(reviewed[0]?.reviewed).toBe(true);
-
-    const discarded = applyDiffAction(reviewed, "src/chart.ts", "discard");
-    expect(discarded[0]?.discarded).toBe(true);
-  });
-
-  it("runs mock terminal commands and keeps two terminals independent", () => {
-    let state = createEmptyWorkbenchState("s1", "/Users/lin/tide");
-    state = openTerminalTab(state);
-    state = openTerminalTab(state);
-    expect(state.tabs).toHaveLength(2);
-    const t1 = state.tabs[0]!;
-    const t2 = state.tabs[1]!;
-    expect(t1.title).toBe("终端 1");
-    expect(t2.title).toBe("终端 2");
-
-    if (t1.kind === "terminal") {
-      const updated = runMockTerminalCommand(t1, "pnpm test", "/Users/lin/tide");
-      expect(updated.lines.some((l) => l.text.includes("src/chart.ts:18"))).toBe(true);
-    }
-    if (t2.kind === "terminal") {
-      const disconnected = runMockTerminalCommand(t2, "disconnect", "/Users/lin/tide");
-      expect(disconnected.status).toBe("disconnected");
-    }
-  });
-
   it("builds strict Grok Bot CSP sandboxed HTML document blocking network/host/storage", () => {
     const doc = buildSandboxedHtmlDocument("<h1>潮位</h1><script>1+1</script>", "light");
     expect(doc).toContain("Content-Security-Policy");
@@ -269,7 +218,7 @@ describe("workbench-state · quoting, diff actions, terminal & HTML sandbox", ()
   });
 
   it("opens HTML preview tab cleanly without clobbering existing tabs", () => {
-    let state = createEmptyWorkbenchState("s1", "/Users/lin/tide");
+    let state = blankWorkbench("s1", "/Users/lin/tide");
     state = openFileTab(state, "src/chart.ts", { preview: false });
     state = openHtmlTab(state, "潮汐预报", "<h1>Hi</h1>");
     expect(state.tabs).toHaveLength(2);

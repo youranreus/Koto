@@ -2,7 +2,7 @@
 
 2026-12-17 已发布[总规格 #136](https://github.com/youranreus/Koto/issues/136) 和九张子票。承接 [桌面迁移 #97](https://github.com/youranreus/Koto/issues/97)、[开发环境 #125](https://github.com/youranreus/Koto/issues/125) 和 [新版交互 #130](https://github.com/youranreus/Koto/issues/130)。替换顺序见 [ADR 0018](../adr/0018-desktop-integration-order.md)。
 
-截至 2026-12-18，开发实例已通过 [M4 实机验收](../migration/koto-desktop-m4.md)。`pnpm dev:koto` 与 `pnpm build:koto` 共用新版桌面。独立包已通过签名、沙盒和新版界面启动检查，仍需验证日常服务下的真实会话与恢复。构建和试用步骤见 [README](../../README.md#在-mac-上试用-koto)。
+截至 2026-12-18，开发实例已通过 [M4 实机验收](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/koto-desktop-m4.md)。`pnpm dev:koto` 与 `pnpm build:koto` 共用新版桌面。独立包已通过签名、沙盒和新版界面启动检查，仍需验证日常服务下的真实会话与恢复。构建和试用步骤见 [README](../../README.md#在-mac-上试用-koto)。
 
 ## 首次交付
 

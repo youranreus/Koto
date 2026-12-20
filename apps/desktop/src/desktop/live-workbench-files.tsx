@@ -785,7 +785,7 @@ export function LiveWorkbenchFiles({
         </div>
       </div>
 
-      {/* Inline Go-to-Line Bar (matches workbench-files.tsx .wbFindBar) */}
+      {/* Inline Go-to-Line Bar */}
       {!isBlank && gotoOpen && (
         <form
           className="wbFindBar"

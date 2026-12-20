@@ -107,11 +107,11 @@
 
 ### 一手素材索引
 
-从仓库根目录定位。**先实际打开 A 稿，操作本票相关路径，再看对应原图与录屏片段，最后核对桌面同场景。** 文本是验收依据，不能代替观看。R0 源稿及设计记录在本次工作区，原始附件在本地忽略目录 `docs/design/ios-chat-local/`，不会随 Git 克隆。表内本地路径不代表公开下载链接。
+从仓库根目录定位。**先实际打开 A 稿，操作本票相关路径，再看对应原图与录屏片段，最后核对桌面同场景。** 文本是验收依据，不能代替观看。R0 源稿及设计记录见下表的 Git 历史链接，原始附件在本地忽略目录 `docs/design/ios-chat-local/`，不会随 Git 克隆。表内本地路径不代表公开下载链接。
 
 | ID | 文件或位置 | 必看场景及边界 |
 | --- | --- | --- |
-| R0 | `docs/design/ios-chat-prototype.html` 默认 A · 悬浮；原始评审快照 `approved-A.html`；记录 `docs/design/ios-chat-navigation.md` | 首屏助理 → 打开相关会话 → 侧滑返回 → 项目分组 → 状态 → 设置 → Hub 连接 → 重新配对。另试工作中、展开步骤、输入 @ / $、浅色。手机框外控件仅用于评审。 |
+| R0 | [方案 A 源稿](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/design/ios-chat-prototype.html) 默认 A · 悬浮；原始评审快照 `approved-A.html`；记录 [导航评审记录](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/design/ios-chat-navigation.md) | 首屏助理 → 打开相关会话 → 侧滑返回 → 项目分组 → 状态 → 设置 → Hub 连接 → 重新配对。另试工作中、展开步骤、输入 @ / $、浅色。手机框外控件仅用于评审。 |
 | R1 | `IMG_1813.jpg`；视频 05–10 秒 | 助理头像紧贴姓名、顶部雾化、分时、气泡与选项、底部悬浮输入框和选中胶囊。保留 Koto 机器人和真实操作，不引入电话按钮。 |
 | R2 | `IMG_1812.jpg`；视频 00–01 秒 | 空态留白、居中问候与底部空间关系。忽略推荐内容与语音入口。 |
 | R3 | `IMG_1814.jpg`；视频 11–14 秒 | 观察三个一级页切换和右上设置入口。状态内容采用 A 稿设备列表，不复制宫格和搜索栏。 |
@@ -125,7 +125,7 @@
 
 ### 工作树与拆票防失真
 
-1. 同机独立工作树先用 `git worktree list --porcelain` 找到原主工作树，直接读取其上述目录及未提交的原型。不要假设 Git 会携带忽略项。异机缺素材时显式列出缺失 ID，向授权方获取私有副本，先做不依赖素材的工作。未看到所需原件不得声称视觉或动效验收通过。不得将原始附件上传到公共 Issue、PR 或提交。
+1. 同机独立工作树先用 `git worktree list --porcelain` 找到原主工作树，直接读取其上述目录，原型从 R0 历史版本提取。不要假设 Git 会携带忽略项。异机缺素材时显式列出缺失 ID，向授权方获取私有副本，先做不依赖素材的工作。未看到所需原件不得声称视觉或动效验收通过。不得将原始附件上传到公共 Issue、PR 或提交。
 2. 代码定位线索：SessionDirectory、desktop 的 navigation 与 message-views、ComposerEditor、MentionNode、FileIcon、AssistantAvatar；KotoIOSRootView、KotoIOSCodingSessionDetailView、KotoIOSMindTabView、KotoIOSSessionsTabView、KotoIOSSettingsSheet、KotoADEWorkGroupView、fetchHarnessSkills、searchProjectFiles。遵循设计系统、图标和中文文案规范。
 3. 建议先做 T1 与 T2 的原生导航、滚动、键盘、玻璃及现有真实会话路径，再补齐 T3–T7 的页面与数据，最后整体验收。拆票可以改变顺序，不能丢掉跨页状态、数据和动效验收。
 4. 每张子票正文保留「父规格与故事号 / 本票逐条决定 / R 编号及目录、文件名、视频秒数 / A 稿点击路径 / 对照组件 / 禁止照搬的旧稿细节 / T 编号及具体步骤与期望 / 需交付的实机证据」。每次继续拆分仍需复制这些内容。拆完反查 1–41 和 T1–T7 的覆盖，不能只把父票压缩成页面清单。

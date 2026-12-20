@@ -1,6 +1,6 @@
 # M1 本机自举与端到端验收报告
 
-> 本文记录当时的验证结果。Swift 桌面目标及归档入口已移除，当前工程状态见 [M9 切换记录](../migration/koto-desktop-m9.md)。
+> 本文记录当时的验证结果。Swift 桌面目标及归档入口已移除，当前工程状态见 [M9 切换记录](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/koto-desktop-m9.md)。
 
 > 关联 Issue：#28（KotoMac 会话内审批、运行控制与本机 `agy acp` 真机自举验收）
 > 验收日期：2026-12-11

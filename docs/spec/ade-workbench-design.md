@@ -1,6 +1,6 @@
 # macOS 工作台样式与交互
 
-2026-12-15 · [浏览器原型](../design/ade-workbench-prototype.html)已通过视觉评审，正式规格见 [#87](https://github.com/youranreus/Koto/issues/87)。承接 [#70](https://github.com/youranreus/Koto/issues/70) 和[工作台分期](ade-workbench.md)。参考 [Grok Build 工作台调研](../research/grok-build-workbench.md)。本文描述目标行为。已实现的部分包括[源码连续滚动与工作台控件调整](https://github.com/youranreus/Koto/commit/2eb57c52f2fd6b3fe6d575185f27c9776bd315fe)和[按需加载补丁与恢复 Markdown 浏览记录](https://github.com/youranreus/Koto/commit/89275f766dd1b0c0fdd6695f6fff08d8a6988b29)。完整验收仍需逐项核对。
+2026-12-15 · [浏览器原型](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/design/ade-workbench-prototype.html)已通过视觉评审，正式规格见 [#87](https://github.com/youranreus/Koto/issues/87)。承接 [#70](https://github.com/youranreus/Koto/issues/70) 和[工作台分期](ade-workbench.md)。参考 [Grok Build 工作台调研](../research/grok-build-workbench.md)。本文描述目标行为。已实现的部分包括[源码连续滚动与工作台控件调整](https://github.com/youranreus/Koto/commit/2eb57c52f2fd6b3fe6d575185f27c9776bd315fe)和[按需加载补丁与恢复 Markdown 浏览记录](https://github.com/youranreus/Koto/commit/89275f766dd1b0c0fdd6695f6fff08d8a6988b29)。完整验收仍需逐项核对。
 
 ## 设计目标与范围
 

@@ -14,7 +14,7 @@
 
 ### Design system
 
-修改 `apps/desktop/`、`packages/design/`、`apple/`、`packages/diff-web/` 界面、设置项控件或 `packages/design-tokens/` 令牌前，先读 `docs/agents/design-system.md`（事实源为 `packages/design-tokens/tokens.json`，多选设置项统一使用 `Select`，交互预览见 `docs/design/design-system-demo.html`）。
+修改 `apps/desktop/`、`packages/design/`、`apple/`、`packages/diff-web/` 界面、设置项控件或 `packages/design-tokens/` 令牌前，先读 `docs/agents/design-system.md`（事实源为 `packages/design-tokens/tokens.json`，多选设置项统一使用 `Select`，交互预览运行 `pnpm preview:design-system`）。
 
 ### Icons
 

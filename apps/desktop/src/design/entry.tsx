@@ -24,7 +24,6 @@ import {
 } from "./message-scroller-rail.tsx";
 import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
-import { buildCrossPreviewHref } from "./preview-links.ts";
 import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
@@ -37,7 +36,6 @@ import {
 } from "./rich-content.tsx";
 import {
   type Fault,
-  faults,
   type Project,
   projects,
   type ReceiverRequest,
@@ -58,9 +56,7 @@ import {
 } from "./scroll-follow.ts";
 import { resolveSessionInfoMode, SessionInfoPanel } from "./session-info-popover.tsx";
 import { initial, motions, Settings, scrollbars, type ThemeChoice, themes } from "./settings.tsx";
-import { Choice, Modal } from "./shared.tsx";
-import { getWorkbenchFixtures } from "./workbench-mock-data.ts";
-import { WorkbenchPanel } from "./workbench-panel.tsx";
+import { Modal } from "./shared.tsx";
 import {
   openBlankFileTab,
   openDiffTab,
@@ -113,17 +109,6 @@ function savePersisted(state: PersistedState): void {
     // Ignore storage quota errors in private browsing
   }
 }
-
-function clearPersisted(): void {
-  try {
-    window.localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore
-  }
-}
-
-const scenes = ["多机协作", "无项目", "新会话", "助理主对话"] as const;
-type Scene = (typeof scenes)[number];
 
 function createInitialSpaces(
   sessionList: readonly Session[],
@@ -517,13 +502,7 @@ function captureScrollSnapshot(el: HTMLElement) {
   };
 }
 
-export function Desktop({
-  reset,
-  connected,
-}: {
-  reset?: () => void;
-  connected?: ConnectedDesktop;
-}) {
+export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const live = !!connected;
   const initialPersisted = useMemo(
     () => (live ? { drafts: {}, foldOverrides: {}, workbenches: {} } : loadPersisted()),
@@ -537,18 +516,9 @@ export function Desktop({
   const reduced = useReducedMotion();
   const fade =
     live && (motions[prefs.motion] === "never" || (motions[prefs.motion] === "user" && !reduced));
-  const [scene, setScene] = useState<Scene>("多机协作");
   const [fault, fail] = useState<Fault>("正常");
-  const [speed, pace] = useState("1×");
   const [modal, show] = useState<
-    | ""
-    | "搜索会话"
-    | "会话导航"
-    | "添加项目文件夹"
-    | "重命名会话"
-    | "删除会话"
-    | "设置"
-    | "演示控制"
+    "" | "搜索会话" | "会话导航" | "添加项目文件夹" | "重命名会话" | "删除会话" | "设置"
   >("");
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
   const [chatWidth, setChatWidth] = useState(() => window.innerWidth);
@@ -945,25 +915,6 @@ export function Desktop({
       : null
     : previewControls();
   const starting = Boolean(draftControls);
-
-  function start(next: Scene) {
-    clearPersisted();
-    scrollPositionsRef.current = {};
-    setZoomPayload(null);
-    setAssistantHtml(null);
-    setLastCopy(null);
-    setScene(next);
-    fail("正常");
-    setSendError("");
-    setFoldOverrides({});
-    setProjects(next === "无项目" ? [] : [...projects]);
-    const nextSessions = next === "无项目" ? [] : samples;
-    setSessions(nextSessions);
-    store(createInitialSpaces(nextSessions, {}));
-    activate(next === "多机协作" && samples[0] ? samples[0].id : "mind");
-    setFresh(undefined);
-    if (next === "新会话") begin(projects[0]);
-  }
 
   const launchMessage = useCallback(
     (
@@ -1388,36 +1339,6 @@ export function Desktop({
     }
   }
 
-  function quoteFromWorkbench(reference: string, snippet?: string) {
-    store((prev) => {
-      const target = prev[active] ?? workspace(active, current);
-      const nextRefs = Array.from(new Set([...target.references, reference]));
-      let nextDraft = target.draft;
-      if (snippet) {
-        nextDraft = target.draft ? `${target.draft}\n\n${snippet}` : snippet;
-      }
-      const nextWb: WorkbenchState = {
-        ...target.workbench,
-        maximized: false,
-        open: overlay ? false : target.workbench.open,
-      };
-      return {
-        ...prev,
-        [active]: {
-          ...target,
-          draft: nextDraft,
-          selectionStart: nextDraft.length,
-          selectionEnd: nextDraft.length,
-          expanded: nextDraft.includes("\n") || target.expanded,
-          references: nextRefs,
-          open: nextWb.open,
-          workbench: nextWb,
-        },
-      };
-    });
-    requestAnimationFrame(() => draftRef.current?.focus());
-  }
-
   function retryLatestTurn() {
     if (active === "mind") {
       launchMessage("mind", "重新整理刚才的结果", [], [], false);
@@ -1428,116 +1349,6 @@ export function Desktop({
   }
 
   // Triggered from Demo Controls (⌘⇧D) to verify edge cases interactively
-  function injectReadingInsertions() {
-    const now = Date.now();
-    if (active === "mind") {
-      const extra: AssistantMessage[] = [
-        {
-          id: `ins-img-${now}`,
-          role: "assistant",
-          text: "",
-          mediaOnly: true,
-          imageCaption: "新到达的东澳湾潮位插图",
-          timestampMs: now,
-        },
-        {
-          id: `ins-msg-${now + 1}`,
-          role: "assistant",
-          text: "刚刚同步了一条新的潮位播报：预计 17:10 起开始落潮。",
-          timestampMs: now + 1000,
-        },
-      ];
-      change({ assistantMessages: [...w.assistantMessages, ...extra] });
-    } else {
-      const extraTurn: CodingTurn = {
-        id: `ins-turn-${now}`,
-        userText: "追加核对最新实测插图与工具输出",
-        userTimestampMs: now,
-        isGenerating: false,
-        completedAtMs: now + 2000,
-        items: [
-          {
-            id: `ins-r1-${now}`,
-            kind: "read",
-            label: "读取新增潮位插图",
-            path: "assets/tide-live.svg",
-            status: "done",
-            startMs: now,
-            completedAtMs: now + 1000,
-          },
-          {
-            id: `ins-md-${now}`,
-            kind: "markdown",
-            text: "![东澳湾实时潮位](tide-coast)\n\n已插入新图片与后续工具输出。",
-            startMs: now + 1200,
-            completedAtMs: now + 2000,
-          },
-        ],
-      };
-      change({ codingTurns: [...w.codingTurns, extraTurn] });
-    }
-  }
-
-  function triggerFailureState(kind: "business" | "technical") {
-    const now = Date.now();
-    if (active === "mind") {
-      const errMsg: AssistantMessage = {
-        id: `err-${now}`,
-        role: "assistant",
-        text:
-          kind === "business"
-            ? "未能生成指定日期的潮汐表。"
-            : "流式连接在输出中途断开，以上为已收到部分。",
-        timestampMs: now,
-        errorKind: kind,
-        errorMessage:
-          kind === "business" ? "缺少 2026-12-20 站点数据" : "上游响应超时（已保留已有正文）",
-      };
-      change({
-        pending: false,
-        assistantWaiting: "none",
-        assistantMessages: [...w.assistantMessages, errMsg],
-      });
-    } else {
-      const errTurn: CodingTurn = {
-        id: `err-turn-${now}`,
-        userText: kind === "business" ? "执行潮位单元测试" : "同步远程构建产物",
-        userTimestampMs: now,
-        isGenerating: false,
-        errorKind: kind,
-        errorMessage:
-          kind === "business"
-            ? "断言失败：满潮刻度偏差超过 5 分钟"
-            : "模型流式通道中断（网络抖动）",
-        completedAtMs: now + 1500,
-        items: [
-          {
-            id: `err-step-${now}`,
-            kind: "command",
-            label: kind === "business" ? "pnpm test src/chart.test.ts" : "sync-artifacts",
-            detail:
-              kind === "business"
-                ? "AssertionError: expected 16:30 to equal 16:25"
-                : "ETIMEDOUT: stream closed unexpectedly",
-            status: "error",
-            startMs: now,
-            completedAtMs: now + 1200,
-          },
-          {
-            id: `err-prose-${now}`,
-            kind: "markdown",
-            text:
-              kind === "business"
-                ? "测试执行阶段发现刻度偏差，你可以展开步骤查看错误堆栈或点击重试。"
-                : "连接中断前已保留部分说明，点击重试可继续执行。",
-            startMs: now + 1300,
-          },
-        ],
-      };
-      change({ pending: false, codingTurns: [...w.codingTurns, errTurn] });
-    }
-  }
-
   // Track scrollbar drag (pointerdown) and keyboard scroll keys so scroll restoration yields to user input
   useEffect(() => {
     void active;
@@ -1845,11 +1656,6 @@ export function Desktop({
           e.preventDefault();
           create();
         }
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "KeyD") {
-        e.preventDefault();
-        if (!modal || modal === "演示控制") show(modal ? "" : "演示控制");
         return;
       }
       if (modal || zoomPayload || assistantHtml) return;
@@ -2605,50 +2411,19 @@ export function Desktop({
               }}
             />
           )}
-          {live
-            ? isAssistantDrawerOpen
-              ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
-              : liveWb?.available &&
-                liveWb.render({
-                  panelWidth: panel,
-                  overlay,
-                  theme: resolvedTheme,
-                  onNotify: notify,
-                  onQuoteToDraft: (refStr, snippet) => {
-                    connected?.quoteReference?.(refStr, snippet);
-                    requestAnimationFrame(focusComposer);
-                  },
-                })
-            : current && (
-                <WorkbenchPanel
-                  key={active}
-                  state={wb}
-                  fixtures={getWorkbenchFixtures(
-                    current.directory,
-                    current.project.device,
-                    current.branch,
-                  )}
-                  panelWidth={panel}
-                  overlay={overlay}
-                  offline={offline}
-                  theme={resolvedTheme}
-                  terminalFontSize={p.terminal}
-                  terminalFontFamily={
-                    p.terminalFont === "SF Mono"
-                      ? '"SF Mono", ui-monospace, monospace'
-                      : p.terminalFont === "Menlo"
-                        ? "Menlo, ui-monospace, monospace"
-                        : "var(--koto-font-mono)"
-                  }
-                  onChangeState={updateWorkbench}
-                  onCloseWorkbench={() => {
-                    updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
-                    requestAnimationFrame(() => draftRef.current?.focus());
-                  }}
-                  onQuoteToDraft={quoteFromWorkbench}
-                  onNotify={notify}
-                />
-              )}
+          {isAssistantDrawerOpen
+            ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
+            : liveWb?.available &&
+              liveWb.render({
+                panelWidth: panel,
+                overlay,
+                theme: resolvedTheme,
+                onNotify: notify,
+                onQuoteToDraft: (refStr, snippet) => {
+                  connected?.quoteReference?.(refStr, snippet);
+                  requestAnimationFrame(focusComposer);
+                },
+              })}
         </aside>
       </div>
 
@@ -2661,7 +2436,7 @@ export function Desktop({
                 key={id}
                 id={id}
                 isMind={id === "mind"}
-                speed={speed}
+                speed="1×"
                 store={store}
                 onStartQueued={startNextQueued}
               />
@@ -2781,108 +2556,6 @@ export function Desktop({
                 </Button>
               </div>
             </div>
-          )}
-          {modal === "演示控制" && (
-            <>
-              <Choice label="场景" items={scenes} value={scene} change={start} />
-              <Choice
-                label="回放速度"
-                items={["0.5×", "1×", "2×", "4×"]}
-                value={speed}
-                change={pace}
-              />
-              <Choice
-                label="主题"
-                items={["跟随系统", "浅色", "深色"] as const}
-                value={prefs.theme}
-                change={(theme) => patch({ theme })}
-              />
-              <Choice label="异常" items={faults} value={fault} change={fail} />
-              <div className="demoReplayActions">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    launchMessage(
-                      active,
-                      active === "mind"
-                        ? "帮我再核对一次东澳湾今晚的落潮窗口"
-                        : "重新核对刻度步长并输出流式代码片段",
-                      [],
-                      [],
-                      false,
-                    );
-                  }}
-                >
-                  {active === "mind" ? "开始助理等待与流式回放" : "开始编码流式回放"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    injectReadingInsertions();
-                  }}
-                >
-                  插入图片与后续消息
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    triggerFailureState("business");
-                  }}
-                >
-                  模拟业务失败
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    triggerFailureState("technical");
-                  }}
-                >
-                  模拟技术异常
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    close();
-                    setSendError("发送失败（模拟网络超时），已为你保留当前草稿与选区。");
-                  }}
-                >
-                  模拟发送失败（保留草稿）
-                </Button>
-              </div>
-              <div className="demoReplayActions">
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    clearPersisted();
-                    reset?.();
-                  }}
-                >
-                  重置演示数据
-                </Button>
-                <a
-                  className="demoCrossLink"
-                  data-testid="demo-open-design-system"
-                  href={buildCrossPreviewHref("design-system", {
-                    theme: resolvedTheme,
-                    uiSize: p.uiSize,
-                    msgSize: p.messageSize,
-                    codeSize: p.codeSize,
-                  })}
-                >
-                  <span>打开设计系统预览</span>
-                  <Icon name="arrow-up-right" size="xs" />
-                </a>
-              </div>
-            </>
           )}
           {modal === "设置" && (
             <Settings

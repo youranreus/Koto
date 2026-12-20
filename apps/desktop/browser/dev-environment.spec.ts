@@ -11,7 +11,7 @@ test.afterAll(async () => {
   await server.close();
 });
 
-test("开发首页显示 Electron 实时连接状态，并提供原型、整窗与审查页入口", async ({ page }) => {
+test("开发首页显示 Electron 实时连接状态，并提供设计系统、整窗与审查页入口", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -25,8 +25,7 @@ test("开发首页显示 Electron 实时连接状态，并提供原型、整窗�
     "href",
     "/review",
   );
-  await expect(page.locator('a[href="/prototypes/koto-design.html"]')).toBeVisible();
-  await expect(page.locator('a[href="/prototypes/swiftui-97-prototype.html"]')).toBeVisible();
+  await expect(page.locator('a[href="/design-system"]')).toBeVisible();
 
   const holdController = new AbortController();
   const holdRes = await fetch(
@@ -46,7 +45,7 @@ test("开发首页显示 Electron 实时连接状态，并提供原型、整窗�
   expect(errors).toEqual([]);
 });
 
-test("整窗场景与两份冻结原型均可独立打开", async ({ page }) => {
+test("整窗场景可独立打开", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -55,11 +54,6 @@ test("整窗场景与两份冻结原型均可独立打开", async ({ page }) => 
   await expect(
     page.getByText("请确认浏览器与桌面窗口共用同一套界面和初始模拟数据。"),
   ).toBeVisible();
-
-  const designProto = await page.request.get(`${server.url}/prototypes/koto-design.html`);
-  expect(designProto.status()).toBe(200);
-  const windowProto = await page.request.get(`${server.url}/prototypes/swiftui-97-prototype.html`);
-  expect(windowProto.status()).toBe(200);
 
   expect(errors).toEqual([]);
 });

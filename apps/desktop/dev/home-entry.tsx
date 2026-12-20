@@ -312,35 +312,15 @@ function DevHomePage() {
           </div>
         </section>
 
-        <section aria-label="冻结 HTML 原型对照">
-          <h2 className={styles.sectionTitle}>冻结 HTML 原型（人工对照）</h2>
-          <div className={styles.grid}>
-            <a className={styles.card} href="/prototypes/koto-design.html">
-              <div className={styles.cardHeader}>
-                <span className={styles.cardTitle}>
-                  <Icon name="file" size="base" />
-                  组件原型
-                </span>
-                <span className={styles.cardPath}>/prototypes/koto-design.html</span>
-              </div>
-              <p className={styles.cardDesc}>
-                冻结的静态组件视觉原型（docs/design/koto-design.html），用于核对基础控件外观。
-              </p>
-            </a>
-
-            <a className={styles.card} href="/prototypes/swiftui-97-prototype.html">
-              <div className={styles.cardHeader}>
-                <span className={styles.cardTitle}>
-                  <Icon name="sidebar" size="base" />
-                  整窗原型
-                </span>
-                <span className={styles.cardPath}>/prototypes/swiftui-97-prototype.html</span>
-              </div>
-              <p className={styles.cardDesc}>
-                冻结的静态整窗视觉原型（docs/design/swiftui-97-prototype.html），用于核对整体布局与层次。
-              </p>
-            </a>
-          </div>
+        <section aria-label="设计系统">
+          <h2 className={styles.sectionTitle}>设计系统</h2>
+          <a className={styles.card} href="/design-system">
+            <div className={styles.cardHeader}>
+              <span className={styles.cardTitle}>打开设计系统</span>
+              <span className={styles.cardPath}>/design-system</span>
+            </div>
+            <p className={styles.cardDesc}>查看颜色、字体、控件和交互示例。</p>
+          </a>
         </section>
 
         <section

@@ -283,7 +283,7 @@ export function MotionFeedbackSection({
               }
             />
             <CopyButton
-              text="docs/design/koto-design-system-131-report.md"
+              text="docs/agents/design-system.md"
               label="仅图标复制"
               copiedLabel="已复制"
               iconOnly

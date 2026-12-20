@@ -4,7 +4,7 @@
 
 先用现有界面验收本地开发环境，依次打通浏览器模拟、Electron 模拟和 Electron 真实联调，再开始界面重建。开发数据与日常使用的数据隔离。
 
-重建期间冻结 [组件原型](../design/koto-design.html) 和 [整窗原型](../design/swiftui-97-prototype.html)，作为独立对照。组件库提供可独立打开的审查页，直接渲染桌面端使用的 React 组件和样式。示例只提供展示容器、数据和触发状态所需的操作。组件审查通过后，仍需在完整窗口中核对布局与交互。
+重建期间曾冻结 [组件原型](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/design/koto-design.html) 和 [整窗原型](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/design/swiftui-97-prototype.html)，作为独立对照。重建完成后移除静态原型，开发首页提供 React 设计系统预览。组件库提供可独立打开的审查页，直接渲染桌面端使用的 React 组件和样式。示例只提供展示容器、数据和触发状态所需的操作。组件审查通过后，仍需在完整窗口中核对布局与交互。
 
 ## 本地开发
 

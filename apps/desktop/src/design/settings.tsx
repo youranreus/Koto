@@ -1299,17 +1299,12 @@ export function Settings({
                     />
                   )}
                   {page === "关于" && (
-                    <>
-                      <p className="about" data-setting-id="about-version">
-                        <img src={logo} width="44" height="44" alt="" />
-                        <span>
-                          Koto Design<small>桌面预览 · 所有设备与操作均为模拟</small>
-                        </span>
-                      </p>
-                      <p>
-                        演示控制<small className="deviceStatus">⌘ ⇧ D</small>
-                      </p>
-                    </>
+                    <p className="about" data-setting-id="about-version">
+                      <img src={logo} width="44" height="44" alt="" />
+                      <span>
+                        Koto Design<small>桌面预览 · 所有设备与操作均为模拟</small>
+                      </span>
+                    </p>
                   )}
                 </div>
                 {activePage === "常规" && connectedGeneral}

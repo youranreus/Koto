@@ -1,5 +1,4 @@
 import { KOTO_TOKENS_CSS } from "@koto/design-tokens/generated";
-import { getWorkbenchFixtures, type MockDiffFile } from "./workbench-mock-data.ts";
 
 export type DiffScope = "lastTurn" | "uncommitted" | "staged" | "unstaged" | "all" | "branch";
 export type DiffLayoutMode = "auto" | "split" | "unified";
@@ -95,7 +94,6 @@ export interface WorkbenchState {
   recentFiles?: string[] | undefined;
   diffTreeOpen: boolean;
   diffTreeWidth: number;
-  diffs: MockDiffFile[];
   nextTabSeq: number;
   nextTerminalSeq: number;
 }
@@ -127,23 +125,7 @@ export function isPreviewablePath(filePath: string | null): boolean {
   return /\.(md|markdown)$/i.test(filePath);
 }
 
-export function createEmptyWorkbenchState(
-  sessionId: string,
-  directory: string,
-  device?: string,
-  branch?: string,
-): WorkbenchState {
-  return blankWorkbench(
-    sessionId,
-    directory,
-    getWorkbenchFixtures(directory, device, branch).diffs,
-  );
-}
-export function blankWorkbench(
-  sessionId: string,
-  directory: string,
-  diffs: readonly MockDiffFile[] = [],
-): WorkbenchState {
+export function blankWorkbench(sessionId: string, directory: string): WorkbenchState {
   return {
     sessionId,
     directory,
@@ -157,7 +139,6 @@ export function blankWorkbench(
     expandedDirs: {},
     diffTreeOpen: true,
     diffTreeWidth: FILE_TREE_DEFAULT_WIDTH,
-    diffs: diffs.map((d) => ({ ...d })),
     nextTabSeq: 1,
     nextTerminalSeq: 1,
   };
@@ -632,51 +613,6 @@ export function computeDiffLayout(
   };
 }
 
-export function filterDiffsByScope(
-  diffs: readonly MockDiffFile[],
-  scope: DiffScope,
-  selectedCommitFiles?: readonly string[] | undefined,
-): MockDiffFile[] {
-  return diffs.filter((file) => {
-    if (file.discarded) return false;
-    if (scope === "branch") {
-      if (selectedCommitFiles && selectedCommitFiles.length > 0) {
-        return selectedCommitFiles.includes(file.path);
-      }
-      return true;
-    }
-    if (scope === "all") return true;
-    if (file.branchOnly) return false;
-    if (scope === "lastTurn") {
-      return file.lastTurn ?? (file.path === "src/chart.ts" || file.path === "src/scale.ts");
-    }
-    if (scope === "uncommitted") return file.staged || file.unstaged;
-    if (scope === "staged") return file.staged;
-    if (scope === "unstaged") return file.unstaged;
-    return true;
-  });
-}
-
-export function applyDiffAction(
-  diffs: readonly MockDiffFile[],
-  path: string,
-  action: "stage" | "unstage" | "discard" | "toggleReviewed",
-): MockDiffFile[] {
-  return diffs.map((file) => {
-    if (file.path !== path) return file;
-    if (action === "stage") {
-      return { ...file, staged: true, unstaged: false };
-    }
-    if (action === "unstage") {
-      return { ...file, staged: false, unstaged: true };
-    }
-    if (action === "discard") {
-      return { ...file, discarded: true, staged: false, unstaged: false };
-    }
-    return { ...file, reviewed: !file.reviewed };
-  });
-}
-
 export function formatSourceQuote(
   path: string,
   startLine: number,
@@ -705,101 +641,6 @@ export function formatDiffQuote(
   const body = selectedLines.join("\n");
   const snippet = body ? `引用 ${reference}\n\`\`\`\n${body}\n\`\`\`` : reference;
   return { reference, snippet };
-}
-
-export function runMockTerminalCommand(
-  tab: TerminalWorkbenchTab,
-  rawCommand: string,
-  directory: string,
-): TerminalWorkbenchTab {
-  const cmd = rawCommand.trim();
-  if (!cmd) return tab;
-  const ts = Date.now();
-  const promptLine: TerminalLine = {
-    id: `cmd-${ts}-${tab.lines.length}`,
-    kind: "prompt",
-    text: `${directory} ❯ ${cmd}`,
-  };
-  const nextHistory = [...tab.commandHistory, cmd];
-
-  if (cmd === "clear") {
-    return { ...tab, lines: [], commandHistory: nextHistory };
-  }
-  if (cmd === "disconnect") {
-    return {
-      ...tab,
-      status: "disconnected",
-      commandHistory: nextHistory,
-      lines: [
-        ...tab.lines,
-        promptLine,
-        {
-          id: `out-${ts}`,
-          kind: "error",
-          text: "连接已中断：模拟会话通道关闭，可点击「重新连接」恢复。",
-        },
-      ],
-    };
-  }
-  if (cmd === "exit") {
-    return {
-      ...tab,
-      status: "exited",
-      commandHistory: nextHistory,
-      lines: [
-        ...tab.lines,
-        promptLine,
-        {
-          id: `out-${ts}`,
-          kind: "system",
-          text: "进程已退出（退出码 0），可点击「重启终端」重新启动。",
-        },
-      ],
-    };
-  }
-
-  let outputs: TerminalLine[];
-  if (cmd === "help") {
-    outputs = [
-      {
-        id: `out-${ts}-1`,
-        kind: "output",
-        text: "可用模拟命令：pwd · ls · git status · pnpm test · clear · disconnect · exit",
-      },
-    ];
-  } else if (cmd === "pwd") {
-    outputs = [{ id: `out-${ts}-1`, kind: "output", text: directory }];
-  } else if (cmd === "ls") {
-    outputs = [{ id: `out-${ts}-1`, kind: "output", text: "docs/  package.json  preview/  src/" }];
-  } else if (cmd.startsWith("git status")) {
-    outputs = [
-      { id: `out-${ts}-1`, kind: "output", text: "位于分支 feat/tide-scale" },
-      {
-        id: `out-${ts}-2`,
-        kind: "output",
-        text: "  修改：src/chart.ts  src/scale.ts  docs/tide-chart.md",
-      },
-      { id: `out-${ts}-3`, kind: "output", text: "  新增：src/stations.ts" },
-    ];
-  } else if (cmd.includes("test")) {
-    outputs = [
-      { id: `out-${ts}-1`, kind: "output", text: "RUN  tide-scale test suite (模拟输出)" },
-      {
-        id: `out-${ts}-2`,
-        kind: "error",
-        text: "FAIL src/chart.ts:18 — 模拟刻度断言提示（点击路径可定位源码）",
-        fileLink: { path: "src/chart.ts", line: 18 },
-      },
-    ];
-  } else {
-    outputs = [{ id: `out-${ts}-1`, kind: "output", text: `[${tab.title}] 已模拟执行：${cmd}` }];
-  }
-
-  return {
-    ...tab,
-    commandHistory: nextHistory,
-    lines: [...tab.lines, promptLine, ...outputs],
-  };
 }
 
 // Strict CSP mirroring Grok Bot 1.11.0 chunk-html-preview-url-wYert2TE.js (REA ev_a7108247...)

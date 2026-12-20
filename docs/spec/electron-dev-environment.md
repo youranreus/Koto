@@ -2,7 +2,7 @@
 
 [总规格 #125](https://github.com/youranreus/Koto/issues/125) 已完成 M0 至 M3 的开发环境交付。承接 [#97](https://github.com/youranreus/Koto/issues/97)，遵循 [ADR 0016](../adr/0016-electron-macos-client.md) 与 [ADR 0017](../adr/0017-desktop-development-and-review.md)。本阶段使用现有界面验证开发链路。UI 重建、日常实例接入、Hub 双路实机联调和发布验收另行推进。
 
-交付记录见 [M0 测试基线](../migration/electron-m0.md)、[M1 双端开发](../migration/electron-m1.md)、[M2 模拟交互](../migration/electron-m2.md) 和 [M3 本机联调](../migration/electron-m3.md)。新版桌面进度见 [Koto Desktop 实装](electron-desktop-integration.md)。
+交付记录见 [M0 测试基线](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/electron-m0.md)、[M1 双端开发](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/electron-m1.md)、[M2 模拟交互](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/electron-m2.md) 和 [M3 本机联调](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/electron-m3.md)。新版桌面进度见 [Koto Desktop 实装](electron-desktop-integration.md)。
 
 ## 原交付计划
 
@@ -30,7 +30,7 @@
 
 - 使用 Node 26 和仓库锁定的 pnpm 版本。提供一条命令启动本地首页和 Electron 模拟窗口，另可单独启动浏览器或桌面。默认不接触日常 Machine。
 - 用同一份初始场景验证两端加载同一 React Renderer。修改 React 与 CSS 时两端热更新；修改 Main 或 Preload 后开发进程重启。保留正式构建、沙盒和 IPC 来源校验。
-- 首页可直达冻结的 HTML 原型、完整应用与独立 React 审查页。以真实基础控件和桌面组合各一例验证复用。基础示例随设计包维护，Storybook 与审查页共享示例，桌面组合由 Desktop 引入。
+- 首页可直达设计系统、完整应用与独立 React 审查页。以真实基础控件和桌面组合各一例验证复用。基础示例随设计包维护，Storybook 与审查页共享示例，桌面组合由 Desktop 引入。
 
 验收时从冷启动到修改同一控件，观察浏览器、Electron 与审查页同步变化。确认停止开发命令后本次启动的进程正常退出。
 

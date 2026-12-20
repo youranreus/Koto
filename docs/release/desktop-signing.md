@@ -12,7 +12,7 @@ pnpm exec vitest run tests/desktop-release.test.ts tests/desktop-release-audit.t
 pnpm exec tsc --noEmit -p tsconfig.json
 ```
 
-原 [P1 签名](../migration/p1-native.md)单参数命令和 [P6 双版本夹具](../migration/p6-update-signed.md)保留本地 Developer ID 与 `--timestamp=none`，只供演练。它们需要本机签名身份，不能作为正式签名证据。
+原 [P1 签名](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/p1-native.md)单参数命令和 [P6 双版本夹具](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/p6-update-signed.md)保留本地 Developer ID 与 `--timestamp=none`，只供演练。它们需要本机签名身份，不能作为正式签名证据。
 
 另在获准使用系统公证检查的隔离 Mac 上，按下列步骤复查历史拒绝。此检查可能联网，不提交公证。用 Bash 从仓库根目录运行。仅解压副本，前后复核原件。只有 notarized 检查在 Gatekeeper 对该应用返回拒绝（退出码 3），且详细复查再次拒绝并报告 `source=Unnotarized Developer ID` 时，负例才通过。意外放行、其他拒绝、缺文件、工具异常或访问受限都应停止。
 

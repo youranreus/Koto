@@ -37,7 +37,7 @@ describe("ElectronStatusTracker", () => {
 });
 
 describe("startDevServer", () => {
-  it("serves homepage, app, review, frozen prototypes, and tracks live Electron hold connections", async () => {
+  it("serves homepage, app, review, design system, and tracks live Electron hold connections", async () => {
     const server = await startDevServer({ port: 0, strictPort: false });
     try {
       const health = await fetch(`${server.url}/__koto_dev/health`);
@@ -58,20 +58,6 @@ describe("startDevServer", () => {
           expect(html).toContain("<title>Koto Design System</title>");
         }
       }
-
-      for (const proto of [
-        "/prototypes/koto-design.html",
-        "/prototypes/swiftui-97-prototype.html",
-      ]) {
-        const res = await fetch(`${server.url}${proto}`);
-        expect(res.status).toBe(200);
-        expect(res.headers.get("content-type")).toContain("text/html");
-        const html = await res.text();
-        expect(html.length).toBeGreaterThan(1000);
-      }
-
-      const forbidden = await fetch(`${server.url}/prototypes/unknown.html`);
-      expect(forbidden.status).toBe(404);
 
       const initialStatus = await (await fetch(`${server.url}/__koto_dev/status`)).json();
       expect(initialStatus.connected).toBe(false);

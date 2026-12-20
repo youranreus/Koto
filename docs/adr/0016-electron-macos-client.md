@@ -16,4 +16,4 @@
 
 ## 验证与生效
 
-[桌面检查](https://github.com/youranreus/Koto/blob/4396a8f/.github/workflows/desktop.yml) 独立于 Apple 无 Node 检查。保留 TS 与生成物零漂移、四个 Swift 包、iOS 模拟器和 TestFlight 归档演练。按 [#136](https://github.com/youranreus/Koto/issues/136) 调整后的顺序，用户在 [M9](../migration/koto-desktop-m9.md) 复核后单独确认移除 Swift 桌面目标，公证和远端 CI 延后。工程切换不代表正式发布获准。签名安装、系统权限、服务常驻及用户实操仍需按候选版本核验。
+[桌面检查](https://github.com/youranreus/Koto/blob/4396a8f/.github/workflows/desktop.yml) 独立于 Apple 无 Node 检查。保留 TS 与生成物零漂移、四个 Swift 包、iOS 模拟器和 TestFlight 归档演练。按 [#136](https://github.com/youranreus/Koto/issues/136) 调整后的顺序，用户在 [M9](https://github.com/youranreus/Koto/blob/a9fd9b752ea1edb9f1b0b939af397da44ccccd2e/docs/migration/koto-desktop-m9.md) 复核后单独确认移除 Swift 桌面目标，公证和远端 CI 延后。工程切换不代表正式发布获准。签名安装、系统权限、服务常驻及用户实操仍需按候选版本核验。

@@ -19,7 +19,7 @@ Koto 在 Apple 原生 UI 与设计预览页中统一使用 **Kubai Icons**（`li
 
 ## Demo 与 Web 预览
 
-- 静态 HTML（如 [`docs/design/design-system-demo.html`](../design/design-system-demo.html)）复用 `kubai-line-svgs.json` 导出的 `<svg class="ic" data-koto-icon="...">` 片段，并将 CSS `svg.ic` 的 `stroke-width` 绑定为 `var(--koto-icon-stroke, 2)`。同一页面存在多个带 `<mask id="__K__-...">` 的图标时，渲染脚本需为 `__K__` 注入唯一前缀。
+- 静态 HTML复用 `kubai-line-svgs.json` 导出的 `<svg class="ic" data-koto-icon="...">` 片段，并将 CSS `svg.ic` 的 `stroke-width` 绑定为 `var(--koto-icon-stroke, 2)`。同一页面存在多个带 `<mask id="__K__-...">` 的图标时，渲染脚本需为 `__K__` 注入唯一前缀。
 
 ## 保留原生/品牌资源的边界
 

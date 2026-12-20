@@ -118,7 +118,6 @@ export function Navigation({
   pendingStatusIds?: ReadonlySet<string> | undefined;
 }) {
   // In live Desktop mode, collapse "已完成" at the bottom above the footer (T3 Code layout).
-  // In static /design preview, keep it expanded initially so all 5 sample sessions stay visible.
   const [settledExpanded, setSettledExpanded] = useState(!connected);
   const [workingExpanded, setWorkingExpanded] = useState(true);
   const [suppressHover, setSuppressHover] = useState(false);

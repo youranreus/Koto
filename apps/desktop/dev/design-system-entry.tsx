@@ -13,7 +13,6 @@ import {
 } from "@koto/design";
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { buildCrossPreviewHref } from "../src/design/preview-links.ts";
 import { ControlsSection } from "./design-system/controls-section.tsx";
 import styles from "./design-system/design-system.module.css";
 import { FoundationsSection } from "./design-system/foundations-section.tsx";
@@ -254,20 +253,6 @@ function DesignSystemApp() {
               <Button size="sm" variant="ghost" onClick={resetDefaults}>
                 恢复默认
               </Button>
-
-              <a
-                className={styles.navLink}
-                data-testid="open-app-preview-link"
-                href={buildCrossPreviewHref("design", {
-                  theme,
-                  uiSize,
-                  msgSize: messageSize,
-                  codeSize,
-                })}
-              >
-                <span>打开应用预览</span>
-                <Icon name="arrow-up-right" size="xs" />
-              </a>
             </div>
           </div>
         </header>

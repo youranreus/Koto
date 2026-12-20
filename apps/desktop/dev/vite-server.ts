@@ -15,14 +15,6 @@ const desktopDir = resolve(devDir, "..");
 const repoRoot = resolve(desktopDir, "../..");
 const require = createRequire(import.meta.url);
 
-const FROZEN_PROTOTYPES = new Map<string, string>([
-  ["/prototypes/koto-design.html", resolve(repoRoot, "docs/design/koto-design.html")],
-  [
-    "/prototypes/swiftui-97-prototype.html",
-    resolve(repoRoot, "docs/design/swiftui-97-prototype.html"),
-  ],
-]);
-
 export interface DevServerOptions {
   port?: number;
   strictPort?: boolean;
@@ -248,26 +240,6 @@ async function handleStaticDevAsset(
   pathname: string,
   pdfWorkerPath: string,
 ): Promise<boolean> {
-  if (pathname.startsWith("/prototypes/")) {
-    const filePath = FROZEN_PROTOTYPES.get(pathname);
-    if (!filePath || req.method !== "GET") {
-      res.statusCode = 404;
-      res.end("Not Found");
-      return true;
-    }
-    try {
-      const html = await readFile(filePath, "utf8");
-      res.statusCode = 200;
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.setHeader("Cache-Control", "no-store");
-      res.end(html);
-    } catch {
-      res.statusCode = 404;
-      res.end("Prototype Not Found");
-    }
-    return true;
-  }
-
   if (pathname === "/pdf.worker.mjs" && req.method === "GET") {
     const worker = await readFile(pdfWorkerPath);
     res.statusCode = 200;
@@ -317,8 +289,6 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
           req.url = `/app.html${parsed.search}`;
         } else if (parsed.pathname === "/review" || parsed.pathname === "/review/") {
           req.url = `/review.html${parsed.search}`;
-        } else if (parsed.pathname === "/design" || parsed.pathname === "/design/") {
-          req.url = `/design.html${parsed.search}`;
         } else if (parsed.pathname === "/design-system" || parsed.pathname === "/design-system/") {
           req.url = `/design-system.html${parsed.search}`;
         }

@@ -245,8 +245,7 @@ function printBanner(url: string, options: RunnerOptions) {
     `  本地开发首页:     ${url}/`,
     `  整窗应用场景:     ${appUrl}`,
     `  React 组件审查页: ${url}/review`,
-    `  组件原型（冻结）: ${url}/prototypes/koto-design.html`,
-    `  整窗原型（冻结）: ${url}/prototypes/swiftui-97-prototype.html`,
+    `  设计系统: ${url}/design-system`,
     "  按 Ctrl+C 停止本次启动的全部开发进程。",
     "",
   ];

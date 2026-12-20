@@ -9,7 +9,7 @@
 - **图标系统入口**：[`docs/agents/icons.md`](./icons.md)（`KotoIcon` / Kubai Line 渲染与清单同步规范）
 - **UI 文案与产品术语入口**：[`docs/agents/ui-copy.md`](./ui-copy.md)（内部领域术语 → 用户可见中文文案映射、助理动态名称规则与禁用清单）
 - **Web 消费入口**：`@koto/design-tokens/generated`（`KOTO_TOKENS_CSS` / `packages/design-tokens/generated/koto-tokens.css`）
-- **交互视觉验收页**：[`docs/design/design-system-demo.html`](../design/design-system-demo.html)（仅锁定视觉语言与原子样式，页面拓扑以现有 SwiftUI 视图与 [ADR-0006](../adr/0006-native-swiftui-client-and-shared-apple-core.md) 为准）
+- **交互视觉验收页**：运行 `pnpm preview:design-system`，在 `/design-system` 查看基础样式和组件交互。离线预览使用 `pnpm preview:build`。
 - **原始取证背景**（仅需溯源设计成因时按需查阅）：[`docs/research/grokbot-design-system.md`](../research/grokbot-design-system.md)（基础表面与 **Mind Session** 气泡语言）、[`docs/research/grok-build-ade-agent-reply-design.md`](../research/grok-build-ade-agent-reply-design.md)（**Coding Session** ADE 回复与工具流语言）
 
 修改任何色彩、圆角、间距或字号令牌时，只编辑 `packages/design-tokens/tokens.json` 并运行 `pnpm design-tokens:codegen`（若影响离线 Diff 岛则同步运行 `pnpm diff-web:build`）。
