@@ -37,7 +37,7 @@ struct KotoIOSOnboardingView: View {
                     HStack(alignment: .top, spacing: 8) {
                         KotoIcon(.twoFactor, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.accentColor)
                             .padding(.top, 2)
-                        Text("本设备凭证将独立存入本地 Keychain 并严格关闭 iCloud 钥匙串同步，可随时在 Hub 侧单独吊销。")
+                        Text("凭证仅保存在本机钥匙串中，不会同步到 iCloud。你可以随时在 Hub 上撤销授权。")
                             .font(KotoDesignTokens.Typography.caption)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
@@ -81,12 +81,12 @@ struct KotoIOSPairingFormSection: View {
 
             if model.pairingInputMode == .uri {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("配对链接（koto://enroll?...）")
+                    Text("配对链接")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
                     TextField(
-                        "koto://enroll?hub=https://...&code=...&role=client",
+                        "粘贴客户端配对链接",
                         text: $model.pairingURIDraft,
                         axis: .vertical
                     )
@@ -150,10 +150,10 @@ struct KotoIOSPairingFormSection: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("一次性客户端配对码（由服务器 `koto-hub` CLI 签发）")
+                        Text("一次性客户端配对码")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        TextField("一次性配对码", text: $model.pairingCodeDraft)
+                        SecureField("一次性客户端配对码", text: $model.pairingCodeDraft)
                             .font(.system(size: 14, design: .monospaced))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -204,34 +204,8 @@ struct KotoIOSSettingsSheet: View {
     @State private var assistantNameDraft: String = ""
 
     var body: some View {
-        let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
-
-        NavigationStack {
+        NavigationStack(path: $model.settingsPath) {
             List {
-                if let pendingURI = model.pendingDeepLinkEnrollURI {
-                    Section("收到新的配对深度链接") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("目标 Hub：\(pendingURI.hubURL.absoluteString)")
-                                .font(.system(size: 13, design: .monospaced))
-                            Text("确认后将替换本机当前 Hub 凭证并重新连接。")
-                                .font(KotoDesignTokens.Typography.caption)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            HStack(spacing: 10) {
-                                Button("取消") {
-                                    model.pendingDeepLinkEnrollURI = nil
-                                }
-                                .buttonStyle(.bordered)
-                                Button("确认替换并配对") {
-                                    model.enrollHub(using: pendingURI)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(KotoDesignTokens.accentColor)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-
                 if model.store.isHubConfigured {
                     Section("助理名称") {
                         HStack(spacing: 8) {
@@ -245,51 +219,11 @@ struct KotoIOSSettingsSheet: View {
                     }
                 }
 
-                Section("Hub 连接") {
-                    HStack {
-                        Text("连接状态")
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(hubSummary.tint)
-                                .frame(width: 8, height: 8)
-                            Text(hubSummary.label)
-                                .foregroundStyle(hubSummary.tint)
-                                .fontWeight(.semibold)
-                        }
-                    }
-
-                    if let netPath = model.lifecycleController.networkPath {
-                        HStack {
-                            Text("当前网络")
-                            Spacer()
-                            Text(netPath.interfaceDisplayLabel)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        }
-                    }
-
-                    HStack {
-                        Text("同步进度")
-                        Spacer()
-                        Text("已同步至第 \(model.store.lastHubSeq) 条")
-                            .font(.system(size: 12.5))
-                            .monospacedDigit()
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    }
-
-                    HStack {
-                        Text("后台连接策略")
-                        Spacer()
-                        Text("切后台后短时保活 · 回前台或切网自动重连")
-                            .font(.system(size: 12))
-                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    }
-
-                    if model.store.isHubConfigured {
-                        Button {
-                            model.lifecycleController.triggerManualReconnect()
-                        } label: {
-                            KotoIconLabel("立即重连并同步", icon: .sync, size: KotoDesignTokens.Icon.Size.sm)
+                NavigationLink(value: SettingsPage.hub) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Hub 连接")
+                        if let address = model.store.hubCredential?.hubUrl {
+                            Text(address).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -316,7 +250,7 @@ struct KotoIOSSettingsSheet: View {
                     }
 
                     HStack {
-                        Text("Hub APNs 注册")
+                        Text("推送注册状态")
                         Spacer()
                         Text(model.apnsCoordinator.registrationStatus.displayLabel)
                             .font(.system(size: 12.5))
@@ -346,25 +280,6 @@ struct KotoIOSSettingsSheet: View {
                         .font(.system(size: 11.5))
                 }
 
-                if let cred = model.store.hubCredential {
-                    Section("本机独立凭证（Keychain 非 iCloud 同步）") {
-                        LabeledContent("Hub 地址", value: cred.hubUrl)
-                        LabeledContent("Device ID", value: cred.deviceId)
-                        LabeledContent("凭证存储", value: "仅本设备 Keychain（禁用 iCloud 同步）")
-
-                        Button(role: .destructive) {
-                            model.isConfirmingUnpair = true
-                        } label: {
-                            KotoIconLabel("解除配对并清除本地凭证与缓存", icon: .unlink, size: KotoDesignTokens.Icon.Size.sm)
-                        }
-                    }
-                } else {
-                    Section("配对自建 Hub") {
-                        KotoIOSPairingFormSection(model: model)
-                            .padding(.vertical, 6)
-                    }
-                }
-
                 if !model.machinePostureItems.isEmpty {
                     Section("已连接设备 (\(model.machinePostureItems.count))") {
                         ForEach(model.machinePostureItems) { machine in
@@ -388,11 +303,17 @@ struct KotoIOSSettingsSheet: View {
                     }
                 }
             }
-            .navigationTitle("连接与设置")
+            .navigationDestination(for: SettingsPage.self) { page in
+                switch page {
+                case .hub: hubDetail
+                case .pairing: replacement
+                }
+            }
+            .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("完成") { dismiss() }
+                    Button("关闭") { dismiss() }
                 }
             }
             .onAppear {
@@ -401,24 +322,105 @@ struct KotoIOSSettingsSheet: View {
             .onChange(of: model.store.mindSettings?.displayName) { _, newValue in
                 assistantNameDraft = newValue ?? ""
             }
-            .alert("解除 Hub 配对", isPresented: $model.isConfirmingUnpair) {
-                Button("取消", role: .cancel) {}
-                Button("确认解除", role: .destructive) {
-                    model.unpairHub()
-                }
-            } message: {
-                Text("将断开 Hub 连接、删除本机 Keychain 凭证并清空本地只读缓存。")
-            }
-            .sheet(isPresented: $model.isQRScannerPresented) {
-                KotoIOSQRCodeScannerSheet(
-                    onScanned: { code in
-                        model.handleScannedQRCode(code)
-                    },
-                    onCancel: {
-                        model.isQRScannerPresented = false
+        }
+        .interactiveDismissDisabled(model.isEnrollingHub)
+        .presentationContentInteraction(.scrolls)
+        .onChange(of: model.settingsPath) { old, new in
+            if old.last == .pairing, new.last != .pairing { model.clearPairingInput() }
+        }
+    }
+
+    private var hubDetail: some View {
+        let hubSummary = KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
+        return List {
+            if let credential = model.store.hubCredential {
+                Section("当前连接") {
+                    HStack {
+                        Text(URL(string: credential.hubUrl)?.host ?? "Hub")
+                        Spacer()
+                        Text(hubSummary.label).foregroundStyle(hubSummary.tint)
                     }
-                )
+                    LabeledContent("Hub 地址", value: credential.hubUrl)
+                    LabeledContent("设备 ID", value: credential.deviceId)
+                }
+                .textSelection(.enabled)
+                Section {
+                    NavigationLink("重新配对", value: SettingsPage.pairing)
+                    Button("解除配对", role: .destructive) { model.isConfirmingUnpair = true }
+                }
+                .disabled(model.isEnrollingHub)
             }
+            Section("连接详情") {
+                if let netPath = model.lifecycleController.networkPath {
+                    HStack {
+                        Text("当前网络")
+                        Spacer()
+                        Text(netPath.interfaceDisplayLabel)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                }
+                HStack {
+                    Text("同步进度")
+                    Spacer()
+                    Text("已同步至第 \(model.store.lastHubSeq) 条")
+                        .font(.system(size: 12.5))
+                        .monospacedDigit()
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                HStack {
+                    Text("后台连接策略")
+                    Spacer()
+                    Text("切后台后短时保活 · 回前台或切网自动重连")
+                        .font(.system(size: 12))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+                if model.store.isHubConfigured {
+                    Button {
+                        model.lifecycleController.triggerManualReconnect()
+                    } label: {
+                        KotoIconLabel("立即重连并同步", icon: .sync, size: KotoDesignTokens.Icon.Size.sm)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Hub 连接")
+        .alert("解除 Hub 配对", isPresented: $model.isConfirmingUnpair) {
+            Button("取消", role: .cancel) {}
+            Button("确认解除", role: .destructive) {
+                model.unpairHub()
+            }
+        } message: {
+            Text("将断开 Hub 连接、删除本机钥匙串中的凭证并清空本地只读缓存。")
+        }
+    }
+
+    private var replacement: some View {
+        List {
+            if let target = model.pendingReplacement, let current = model.store.hubCredential {
+                Section("确认更换 Hub") {
+                    LabeledContent("当前地址", value: current.hubUrl)
+                    LabeledContent("新地址", value: target.hubURL.absoluteString)
+                    Text("配对成功后，本机将改用新凭证连接。")
+                    Button("确认替换") { model.confirmReplacement() }
+                    Button("取消", role: .cancel) { model.clearPairingInput() }
+                }
+            } else {
+                KotoIOSPairingFormSection(model: model)
+                    .disabled(model.isEnrollingHub)
+            }
+        }
+        .navigationTitle("重新配对")
+        .navigationBarBackButtonHidden(model.isEnrollingHub)
+
+        .sheet(isPresented: $model.isQRScannerPresented) {
+            KotoIOSQRCodeScannerSheet(
+                onScanned: { code in
+                    model.handleScannedQRCode(code)
+                },
+                onCancel: {
+                    model.isQRScannerPresented = false
+                }
+            )
         }
     }
 

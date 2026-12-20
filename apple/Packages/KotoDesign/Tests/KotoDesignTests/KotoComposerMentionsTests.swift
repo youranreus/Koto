@@ -7,6 +7,24 @@ import AppKit
 
 @Suite("Composer Mentions, Skills & File-Type Icons")
 struct KotoComposerMentionsTests {
+    @Test func slashAndDollarRankDisplayNamesAndDeduplicateSkills() {
+        let project = KotoComposerPickerItem.skill(name: "audit", description: "", scope: .project, userInvocationOnly: false)
+        let user = KotoComposerPickerItem.skill(name: "audit", description: "", scope: .user, userInvocationOnly: false)
+        let prefix = KotoComposerPickerItem.skill(name: "review-test", description: "", scope: .project, userInvocationOnly: false)
+        for kind in [KotoComposerTriggerKind.skill, .slash] {
+            #expect(KotoComposerMentionEngine.filterSkills(
+                [user, prefix, project], triggerKind: kind, query: "review",
+                displayNames: [project.id: "Review", user.id: "Review"]
+            ) == [project, prefix])
+        }
+    }
+
+    @Test func directoryMatchesDesktopMarkdown() {
+        let item = KotoComposerPickerItem.file(relativePath: "docs/a (b)%/", basename: "a (b)%/",
+                                                 directory: "docs", isImage: false, fileExtension: "")
+        #expect(item.insertionToken == "[a (b)%/](docs/a%20%28b%29%25/)")
+    }
+
     @Test func fileIconsPreferExactNamesThenCompoundSuffixThenLanguage() {
         #expect(KotoFileIcon.token(path: "src/VITEST.CONFIG.TS") == "vitest")
         #expect(KotoFileIcon.token(path: "a.b.SPEC.ts") == "typescript-test")

@@ -1,0 +1,300 @@
+import KotoDesign
+import KotoProtocol
+import SwiftUI
+import UIKit
+
+@MainActor @Observable
+final class ComposerSelection {
+    private(set) var trigger: KotoComposerActiveTrigger?
+    @ObservationIgnored weak var editor: ComposerTextView?
+
+    func update(_ view: ComposerTextView) {
+        trigger = view.activeTrigger
+    }
+
+    func insert(_ token: String) -> Bool {
+        guard let editor, let trigger, editor.activeTrigger == trigger else { return false }
+        editor.selectedRange = trigger.replaceUTF16Range
+        if token.isEmpty { editor.deleteBackward() }
+        else { editor.insertText(token) }
+        return true
+    }
+}
+
+final class ComposerTextView: UITextView {
+    static let source = NSAttributedString.Key("KotoReferenceSource")
+
+    var activeTrigger: KotoComposerActiveTrigger? {
+        guard isFirstResponder, selectedRange.length == 0, markedTextRange == nil else { return nil }
+        return KotoComposerMentionEngine.detectActiveTrigger(in: text, cursorUTF16Offset: selectedRange.location)
+    }
+
+    // UIKit selects an attachment as one character. Only the draft and clipboard
+    // expand that character back to its original Markdown.
+    func markdown(_ range: NSRange) -> String {
+        var result = ""
+        textStorage.enumerateAttribute(Self.source, in: range) { source, part, _ in
+            result += source as? String ?? (textStorage.string as NSString).substring(with: part)
+        }
+        return result
+    }
+
+    override func copy(_ sender: Any?) {
+        UIPasteboard.general.string = markdown(selectedRange)
+    }
+
+    override func cut(_ sender: Any?) {
+        copy(sender)
+        deleteBackward()
+    }
+
+    override func paste(_ sender: Any?) {
+        if let text = UIPasteboard.general.string { insertText(text) }
+    }
+}
+
+struct KotoIOSComposerEditor: UIViewRepresentable {
+    @Binding var draft: String
+    let focus: Binding<Bool>
+    let selection: ComposerSelection
+    let skills: Set<String>?
+    let placeholder: String
+    @Environment(\.colorScheme) var scheme
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> ComposerTextView {
+        let view = ComposerTextView()
+        view.backgroundColor = .clear
+        view.textContainer.lineFragmentPadding = 0
+        view.adjustsFontForContentSizeCategory = true
+        view.font = .preferredFont(forTextStyle: .body)
+        view.delegate = context.coordinator
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        selection.editor = view
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: min(height, UIFont.preferredFont(forTextStyle: .body).lineHeight * 5 + 16))
+    }
+
+    func updateUIView(_ view: ComposerTextView, context: Context) {
+        view.accessibilityLabel = placeholder
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        if !focus.wrappedValue && view.isFirstResponder { view.resignFirstResponder() }
+        guard view.markedTextRange == nil else { return }
+        coordinator.render(view)
+        if selection.trigger != view.activeTrigger {
+            Task { @MainActor [weak view] in
+                if let view, selection.editor === view { selection.update(view) }
+            }
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: KotoIOSComposerEditor
+        var rendering = false
+        var lastScheme: ColorScheme?
+        var lastSkills: Set<String>?
+        init(_ parent: KotoIOSComposerEditor) { self.parent = parent }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.focus.wrappedValue = true
+            refresh(textView)
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            parent.focus.wrappedValue = false
+            refresh(textView)
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) { refresh(textView) }
+
+        private func refresh(_ textView: UITextView) {
+            guard !rendering, let view = textView as? ComposerTextView else { return }
+            parent.selection.update(view)
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            guard !rendering, let view = textView as? ComposerTextView else { return }
+            refresh(view)
+            guard view.markedTextRange == nil else { return }
+            parent.draft = view.markdown(NSRange(location: 0, length: view.textStorage.length))
+            view.invalidateIntrinsicContentSize()
+        }
+
+        func render(_ view: ComposerTextView) {
+            let draft = parent.draft
+            var segments = parent.skills.map {
+                KotoComposerInlineParser.parse(draft, availableSkillNames: $0)
+            } ?? [.text(draft)]
+            // Leave the token being typed editable, even if it is also the
+            // complete name of a shorter skill in the catalog.
+            if let trigger = view.activeTrigger, trigger.kind == .skill {
+                let start = view.markdown(NSRange(location: 0, length: trigger.replaceUTF16Range.location)).utf16.count
+                var offset = 0
+                for index in segments.indices {
+                    let value = segments[index].plainText
+                    if offset == start, case .skill = segments[index] { segments[index] = .text(value) }
+                    offset += value.utf16.count
+                }
+            }
+            let projected = segments.map { segment in
+                if case .text(let text) = segment { return text }
+                return "\u{FFFC}"
+            }.joined()
+            let original = view.markdown(NSRange(location: 0, length: view.textStorage.length))
+            guard view.text != projected || draft != original || lastScheme != parent.scheme || lastSkills != parent.skills else { return }
+            rendering = true
+            defer { rendering = false }
+            lastScheme = parent.scheme
+            lastSkills = parent.skills
+            let selection = view.selectedRange
+            let start = view.markdown(NSRange(location: 0, length: selection.location)).utf16.count
+            let end = start + view.markdown(selection).utf16.count
+            var offsets = [start, end]
+            let output = NSMutableAttributedString()
+            let font = UIFont.preferredFont(forTextStyle: .body)
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label]
+            var position = 0
+            for segment in segments {
+                defer { position += segment.plainText.utf16.count }
+                if case .text(let value) = segment {
+                    output.append(NSAttributedString(string: value, attributes: attributes))
+                    continue
+                }
+                let length = segment.plainText.utf16.count
+                for (i, offset) in [start, end].enumerated() where offset > position {
+                    offsets[i] -= min(length, offset - position) - 1
+                }
+                let chip = KotoInlineChipView(segment: segment)
+                    .fixedSize().environment(\.colorScheme, parent.scheme)
+                let renderer = ImageRenderer(content: chip)
+                renderer.scale = view.traitCollection.displayScale
+                let attachment = NSTextAttachment()
+                attachment.image = renderer.uiImage
+                let size = attachment.image?.size ?? .zero
+                attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+                let token = NSMutableAttributedString(attachment: attachment)
+                token.addAttribute(ComposerTextView.source, value: segment.plainText, range: NSRange(location: 0, length: 1))
+                output.append(token)
+            }
+            view.textStorage.setAttributedString(output)
+            view.selectedRange = original == draft
+                ? NSRange(location: offsets[0], length: offsets[1] - offsets[0])
+                : NSRange(location: output.length, length: 0)
+            view.typingAttributes = attributes
+            view.invalidateIntrinsicContentSize()
+        }
+    }
+}
+
+extension KotoProjectFileSearchEntry {
+    var composerItem: KotoComposerPickerItem {
+        func withSlash(_ value: String) -> String {
+            isDirectory == true && !value.hasSuffix("/") ? value + "/" : value
+        }
+        return .file(relativePath: withSlash(relativePath), basename: withSlash(basename),
+                     directory: directory, isImage: isImage, fileExtension: fileExtension ?? "")
+    }
+}
+
+struct ProjectCompletions: View {
+    let model: KotoIOSModel
+    let session: KotoCodingSession
+    let trigger: KotoComposerActiveTrigger
+    let selection: ComposerSelection
+
+    private struct Request: Equatable {
+        let machine: String
+        let harness: KotoHarnessId
+        let cwd: String
+        let fileQuery: String?
+    }
+
+    @State private var response: (Request, [KotoComposerPickerItem])?
+
+    private var request: Request {
+        Request(machine: session.machineId, harness: session.harnessId, cwd: session.cwd,
+                fileQuery: trigger.kind == .file ? trigger.query : nil)
+    }
+
+    private var items: [KotoComposerPickerItem] {
+        if trigger.kind == .file { return response?.0 == request ? response?.1 ?? [] : [] }
+        let skills = model.store.cachedHarnessSkills(
+            machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd
+        )
+        var names: [String: String] = [:]
+        let choices = skills.filter { !$0.name.contains(where: \.isWhitespace) }.map { skill in
+            let item = KotoComposerPickerItem.skill(
+                name: skill.name, description: skill.description, scope: skill.scope == .project ? .project : .user,
+                userInvocationOnly: skill.userInvocationOnly
+            )
+            names[item.id] = skill.displayName
+            return item
+        }
+        return KotoComposerMentionEngine.filterSkills(
+            choices, triggerKind: trigger.kind, query: trigger.query, displayNames: names
+        )
+    }
+
+    var body: some View {
+        let choices = items
+        let key = request
+        VStack(spacing: 0) {
+            if !choices.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(choices) { choice in
+                            Button {
+                                guard selection.trigger == trigger else { return }
+                                _ = selection.insert(choice.insertionToken + " ")
+                            } label: {
+                                HStack(spacing: 10) {
+                                    switch choice {
+                                    case .file(let path, let name, let folder, _, _):
+                                        if path.hasSuffix("/") { KotoIcon(.folder) }
+                                        else { KotoFileIcon(path: path) }
+                                        label(name, folder)
+                                    case .skill(let name, let description, let scope, _):
+                                        KotoIcon(.zap, color: KotoDesignTokens.Colors.mentionSkillText)
+                                        label(name, scope.displayLabel + " · " + description)
+                                    case .command: EmptyView()
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(choices.count, 4)) * 48)
+                .background(KotoDesignTokens.Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .task(id: key) {
+            if let query = key.fileQuery {
+                let files = await model.store.searchProjectFiles(machineId: key.machine, cwd: key.cwd, query: query)
+                guard !Task.isCancelled else { return }
+                response = (key, files.map(\.composerItem))
+            } else {
+                _ = await model.store.fetchHarnessSkills(machineId: key.machine, harnessId: key.harness, cwd: key.cwd)
+            }
+        }
+    }
+
+    private func label(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline.weight(.medium))
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .truncationMode(.middle)
+    }
+}

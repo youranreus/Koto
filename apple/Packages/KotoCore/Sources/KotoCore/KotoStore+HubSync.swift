@@ -50,6 +50,7 @@ extension KotoStore {
     }
 
     private func completeHubEnrollment(_ credential: HubCredential) async -> HubCredential {
+        invalidateRemoteSkills(clear: true)
         hubCredential = credential
         hubIncompatibleError = nil
         await attachmentClient.setHubEndpoint(credential.attachmentEndpoint)
@@ -74,6 +75,7 @@ extension KotoStore {
         try? enrollmentClient?.unpair()
         try? credentialStore?.clearCredential()
 
+        invalidateRemoteSkills(clear: true)
         hubCredential = nil
         hubConnectionState = .unconfigured
         hubIncompatibleError = nil
@@ -799,6 +801,7 @@ extension KotoStore {
                     machinesById[payload.machine.machineId] = payload.machine
                     try? cache?.upsertMachine(payload.machine, isLocal: false)
                     if payload.machine.status == .online && previousStatus != .online {
+                        invalidateRemoteSkills(machineID: payload.machine.machineId, clear: false)
                         for sessionId in activeSubscribedSessionIds {
                             if sessionsById[sessionId]?.machineId == payload.machine.machineId {
                                 scheduleRemoteSessionRefresh(
@@ -1038,6 +1041,7 @@ extension KotoStore {
             hubConnectionState = newState
             switch newState {
             case .connected(let info):
+                invalidateRemoteSkills(clear: false)
                 hubIncompatibleError = nil
                 await handleHubConnected(info)
             case .incompatible(let err):

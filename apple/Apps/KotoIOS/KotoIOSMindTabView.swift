@@ -413,13 +413,16 @@ private struct MindMessageRow: View, Equatable {
 
 struct KotoIOSMindFloatingComposer: View {
     @Bindable var model: KotoIOSModel
-    let focus: FocusState<Bool>.Binding
+    let focus: Binding<Bool>
+    @State private var selection = ComposerSelection()
 
     var body: some View {
         let gate = model.mindComposerGate
         let stagedRefs = model.currentMindStagedReferences
         let attachments = model.currentMindPendingAttachments
-        let mentionCandidates = model.mindMentionCandidates
+        let mentionCandidates = selection.trigger.flatMap { trigger in
+            trigger.kind == .file ? model.referencePickerCandidates(query: trigger.query) : nil
+        } ?? []
 
         VStack(alignment: .leading, spacing: 6) {
             if !mentionCandidates.isEmpty {
@@ -483,7 +486,7 @@ struct KotoIOSMindFloatingComposer: View {
 
                 HStack(alignment: .bottom, spacing: 2) {
                     KotoIOSComposerInput(
-                        model: model, destination: .mind, focus: focus,
+                        model: model, destination: .mind, focus: focus, selection: selection, skills: nil,
                         placeholder: gate.isReadOnly ? gate.placeholder : "给\(model.assistantDisplayName)发消息",
                         readOnly: gate.isReadOnly
                     )
@@ -525,7 +528,7 @@ struct KotoIOSMindFloatingComposer: View {
             HStack(spacing: 6) {
                 ForEach(candidates) { candidate in
                     Button {
-                        model.stageReference(candidate, removeInlineTrigger: true)
+                        if selection.insert("") { model.stageReference(candidate) }
                     } label: {
                         HStack(spacing: 5) {
                             KotoIcon(candidate.icon, size: 11, color: KotoDesignTokens.accentColor)
@@ -770,7 +773,9 @@ struct KotoIOSComposerInput: View {
     enum Destination { case mind, coding }
     @Bindable var model: KotoIOSModel
     let destination: Destination
-    let focus: FocusState<Bool>.Binding
+    let focus: Binding<Bool>
+    let selection: ComposerSelection
+    let skills: Set<String>?
     let placeholder: String
     let readOnly: Bool
     @State private var isFileImporterPresented = false
@@ -848,13 +853,14 @@ struct KotoIOSComposerInput: View {
             }
         }
 
-        TextField(placeholder, text: draft, axis: .vertical)
-            .focused(focus)
-            .multilineTextAlignment(draft.wrappedValue.isEmpty && !focus.wrappedValue ? .center : .leading)
-            .font(.body)
-            .lineLimit(1...5)
-            .padding(.vertical, 8)
+        KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills, placeholder: placeholder)
+            .id(draftKey)
             .frame(minHeight: 40)
+            .overlay(alignment: focus.wrappedValue ? .leading : .center) {
+                if draft.wrappedValue.isEmpty && !focus.wrappedValue {
+                    Text(placeholder).foregroundStyle(.secondary).lineLimit(1).allowsHitTesting(false)
+                }
+            }
     }
 
     private func upload(data: Data, filename: String, mimeType: String) {
@@ -877,10 +883,7 @@ struct ProjectReferenceSheet: View {
             List(results, id: \.relativePath) { file in
                 Button {
                     guard model.activeCodingSessionId == session.sessionId else { return }
-                    let token = KotoComposerPickerItem.file(
-                        relativePath: file.relativePath, basename: file.basename, directory: file.directory,
-                        isImage: file.isImage, fileExtension: file.fileExtension ?? ""
-                    ).insertionToken
+                    let token = file.composerItem.insertionToken
                     model.handleCodingDraftChange(model.activeCodingDraftText + token + " ")
                     dismiss()
                 } label: {

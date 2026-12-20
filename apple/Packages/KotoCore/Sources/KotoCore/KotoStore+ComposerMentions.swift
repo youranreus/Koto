@@ -109,6 +109,16 @@ extension KotoStore {
 
     // MARK: - Per-Harness Skill Catalog
 
+    func invalidateRemoteSkills(machineID: String? = nil, clear: Bool) {
+        func matches(_ key: HarnessSkillCacheKey) -> Bool {
+            key.machineKey != Self.localComposerMachineCacheKey && (machineID == nil || machineID == key.machineKey)
+        }
+        skillRequests = skillRequests.filter { !matches($0.key) }
+        for (key, entry) in harnessSkillsCache where matches(key) {
+            harnessSkillsCache[key] = clear ? nil : CachedHarnessSkillsEntry(skills: entry.skills, fetchedAt: .distantPast)
+        }
+    }
+
     /// Synchronously returns cached skills for `(machineId, harnessId, cwd)` so UI parsers can
     /// validate `$skill-name` mentions without awaiting an RPC round-trip.
     public func cachedHarnessSkills(
@@ -153,6 +163,11 @@ extension KotoStore {
             return cached.skills
         }
 
+        let request = UUID()
+        skillRequests[key] = request
+        defer {
+            if skillRequests[key] == request { skillRequests[key] = nil }
+        }
         do {
             let result: KotoHarnessSkillsListResult = try await sendRoutedMachineRequest(
                 targetMachineId: machineId,
@@ -160,9 +175,13 @@ extension KotoStore {
                 params: KotoHarnessSkillsListParams(
                     harnessId: harnessId,
                     cwd: normalizedCwd,
-                    forceRefresh: forceRefresh
+                    forceRefresh: forceRefresh || harnessSkillsCache[key]?.fetchedAt == .distantPast
                 )
             )
+            guard skillRequests[key] == request, result.harnessId == harnessId,
+                  Self.normalizeComposerCwd(result.cwd) == normalizedCwd else {
+                return harnessSkillsCache[key]?.skills ?? []
+            }
             harnessSkillsCache[key] = CachedHarnessSkillsEntry(
                 skills: result.skills,
                 fetchedAt: Date()
@@ -198,6 +217,7 @@ extension KotoStore {
                     limit: clampedLimit
                 )
             )
+            guard result.query == query, Self.normalizeComposerCwd(result.cwd) == normalizedCwd else { return [] }
             return result.files
         } catch {
             return []

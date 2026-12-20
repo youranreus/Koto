@@ -6,6 +6,8 @@ import Observation
 import UIKit
 import UniformTypeIdentifiers
 
+enum SettingsPage: Hashable { case hub, pairing }
+
 enum KotoIOSPairingInputMode: String, CaseIterable, Identifiable, Sendable {
     case uri
     case manual
@@ -32,6 +34,7 @@ final class KotoIOSModel {
     // MARK: - Navigation & Global Sheets
 
     var selectedTab: KotoIOSTab = .mind
+    var settingsPath: [SettingsPage] = []
     var isSettingsSheetPresented: Bool = false
     var isPanicSheetPresented: Bool = false
     var isApprovalSheetPresented: Bool = false
@@ -54,14 +57,13 @@ final class KotoIOSModel {
     var isEnrollingHub: Bool = false
     var pairingErrorMessage: String?
     var isConfirmingUnpair: Bool = false
-    var pendingDeepLinkEnrollURI: KotoEnrollURI?
+    var pendingReplacement: KotoEnrollURI?
 
     // MARK: - Mind Session State
 
     var selectedMindSessionId: String?
     var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
     var mindPendingAttachmentsByKey: [String: [KotoAttachmentMetadata]] = [:]
-    var mindMentionQuery: KotoMindMentionQuery?
     var mindPendingUploadCount: Int = 0
     var isMindSubmitting: Bool = false
     var isMutatingMindSession: Bool = false
@@ -345,7 +347,6 @@ final class KotoIOSModel {
         get { store.composerDraft(for: activeMindDraftKey) }
         set {
             store.setComposerDraft(newValue, for: activeMindDraftKey)
-            mindMentionQuery = KotoMindMentionAutocompleteEngine.detectActiveMention(in: newValue)
         }
     }
 
@@ -399,20 +400,6 @@ final class KotoIOSModel {
             isSubmitting: isMindSubmitting,
             isUploadingAttachments: mindPendingUploadCount > 0,
             assistantDisplayName: assistantDisplayName
-        )
-    }
-
-    var mindMentionCandidates: [KotoMindMentionCandidate] {
-        guard let query = mindMentionQuery else { return [] }
-        let stagedURIs = Set(currentMindStagedReferences.map(\.uri))
-        return KotoMindMentionAutocompleteEngine.candidates(
-            query: query.query,
-            machines: store.machines,
-            projects: store.projects,
-            sessions: store.sessions,
-            tasks: store.kanbanTasks,
-            excludingURIs: stagedURIs,
-            limit: 8
         )
     }
 
@@ -480,26 +467,16 @@ final class KotoIOSModel {
             let link = try KotoIOSDeepLink.parse(url)
             switch link {
             case .enroll(let enrollURI):
-                pairingErrorMessage = nil
-                pairingInputMode = .uri
-                pairingURIDraft = enrollURI.formattedString
-                pairingHubURLDraft = enrollURI.hubURL.absoluteString
-                pairingCodeDraft = enrollURI.code
-                if store.isHubConfigured {
-                    // Already paired: confirm before replacing credential in Settings
-                    pendingDeepLinkEnrollURI = enrollURI
-                    isSettingsSheetPresented = true
-                } else {
-                    // Unpaired first launch: enroll immediately from deep link!
-                    enrollHub(using: enrollURI)
-                }
+                guard !isEnrollingHub else { return }
+                clearPairingInput()
+                enrollHub(using: enrollURI)
 
             case .contextReference(let target):
                 navigateToContextReference(target)
             }
         } catch {
-            pairingErrorMessage = error.localizedDescription
-            showFeedback("无法解析链接：\(error.localizedDescription)")
+            pairingErrorMessage = "链接无效，请检查后重试"
+            showFeedback("链接无效，请检查后重试")
         }
     }
 
@@ -555,7 +532,7 @@ final class KotoIOSModel {
                 let parsed = try KotoEnrollURI.parseClient(trimmed)
                 enrollHub(using: parsed)
             } catch {
-                pairingErrorMessage = error.localizedDescription
+                pairingErrorMessage = "配对链接无效，请使用客户端配对链接"
             }
 
         case .manual:
@@ -573,12 +550,44 @@ final class KotoIOSModel {
                 try HubEnrollmentClient.validateHubHTTPURL(url)
                 enrollHub(using: KotoEnrollURI(hubURL: url, code: code, role: .client))
             } catch {
-                pairingErrorMessage = error.localizedDescription
+                pairingErrorMessage = "请输入有效的 HTTPS 地址"
             }
         }
     }
 
-    func enrollHub(using uri: KotoEnrollURI) {
+    func clearPairingInput() {
+        pendingReplacement = nil
+        pairingURIDraft = ""
+        pairingCodeDraft = ""
+        pairingHubURLDraft = ""
+        pairingErrorMessage = nil
+    }
+
+    private func enrollHub(using uri: KotoEnrollURI) {
+        guard !isEnrollingHub else { return }
+        guard uri.hubURL.scheme?.lowercased() == "https", uri.hubURL.user == nil,
+              uri.hubURL.password == nil, uri.hubURL.query == nil, uri.hubURL.fragment == nil else {
+            pairingErrorMessage = "请输入有效的 HTTPS 地址"
+            if store.isHubConfigured { showFeedback("请输入有效的 HTTPS 地址") }
+            return
+        }
+        if store.isHubConfigured {
+            clearPairingInput()
+            pendingReplacement = uri
+            settingsPath = [.hub, .pairing]
+            isSettingsSheetPresented = true
+        } else {
+            performEnrollment(uri)
+        }
+    }
+
+    func confirmReplacement() {
+        guard let target = pendingReplacement else { return }
+        pendingReplacement = nil
+        performEnrollment(target)
+    }
+
+    private func performEnrollment(_ uri: KotoEnrollURI) {
         guard !isEnrollingHub else { return }
         isEnrollingHub = true
         pairingErrorMessage = nil
@@ -597,16 +606,18 @@ final class KotoIOSModel {
                     uriString: uri.formattedString,
                     deviceName: resolvedName
                 )
-                pendingDeepLinkEnrollURI = nil
-                pairingURIDraft = ""
-                pairingCodeDraft = ""
-                pairingHubURLDraft = ""
-                pairingErrorMessage = nil
+                clearPairingInput()
+                if wasAlreadyPaired, isSettingsSheetPresented { settingsPath = [.hub] }
                 lifecycleController.handlePairingStateChanged()
                 await apnsCoordinator.handleHubPaired()
                 showFeedback("已配对自建 Hub")
             } catch {
-                pairingErrorMessage = error.localizedDescription
+                if case KotoCoreError.wire(let failure) = error,
+                   [.unauthorized, .forbidden, .invalidRequest, .conflict].contains(failure.code) {
+                    pairingErrorMessage = "配对码无效或已过期，请获取新码后重试"
+                } else {
+                    pairingErrorMessage = "无法完成配对，请检查 Hub 地址和网络后重试"
+                }
                 if wasAlreadyPaired && store.isHubConfigured {
                     // Re-register with the still-paired prior Hub if re-enrollment failed.
                     await apnsCoordinator.handleHubPaired()
@@ -624,7 +635,7 @@ final class KotoIOSModel {
             let parsed = try KotoEnrollURI.parseClient(trimmed)
             enrollHub(using: parsed)
         } catch {
-            pairingErrorMessage = error.localizedDescription
+            pairingErrorMessage = "二维码无效，请使用客户端配对二维码"
         }
     }
 
@@ -653,7 +664,6 @@ final class KotoIOSModel {
         isReferencePickerPresented = false
         mindStagedReferencesByKey.removeAll()
         mindPendingAttachmentsByKey.removeAll()
-        mindMentionQuery = nil
         mindInlineErrorMessage = nil
         mindUnknownTurnErrorMessage = nil
         pendingMindSessionDeletion = nil
@@ -664,7 +674,7 @@ final class KotoIOSModel {
         editingTask = nil
         pendingTaskDeletion = nil
         highlightedSessionId = nil
-        pendingDeepLinkEnrollURI = nil
+        pendingReplacement = nil
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
         handoffPreviewTask?.cancel()
@@ -734,7 +744,6 @@ final class KotoIOSModel {
         selectedTab = .mind
         mindInlineErrorMessage = nil
         mindUnknownTurnErrorMessage = nil
-        mindMentionQuery = nil
         isMindSessionSwitcherPresented = false
         openMindSessionSerialized(sessionId, closingPreviousId: previousId)
     }
@@ -893,7 +902,6 @@ final class KotoIOSModel {
                 // Clear staged items only once Hub accepts the message or starts delivery
                 mindStagedReferencesByKey[draftKey] = []
                 mindPendingAttachmentsByKey[draftKey] = []
-                mindMentionQuery = nil
 
                 _ = try await store.sendMindMessage(
                     sessionId: targetSessionId,
@@ -929,15 +937,8 @@ final class KotoIOSModel {
 
     // MARK: - Mind References, Pins & Attachments
 
-    func stageReference(_ candidate: KotoMindMentionCandidate, removeInlineTrigger: Bool = false) {
+    func stageReference(_ candidate: KotoMindMentionCandidate) {
         let key = activeMindDraftKey
-        if removeInlineTrigger, let query = mindMentionQuery {
-            let current = store.composerDraft(for: key)
-            let updated = KotoMindMentionAutocompleteEngine.stripMentionToken(from: current, mention: query)
-            store.setComposerDraft(updated, for: key)
-        }
-        mindMentionQuery = nil
-
         var list = mindStagedReferencesByKey[key] ?? []
         guard list.count < KotoMindReferenceParser.maxReferencesPerMessage else {
             showFeedback("单条消息最多引用 \(KotoMindReferenceParser.maxReferencesPerMessage) 项上下文")

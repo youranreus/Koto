@@ -1143,6 +1143,9 @@ struct ComposerMentionsStoreTests {
             forceRefresh: true
         )
         #expect(fallback == remoteSkills)
+
+        await store.unpairHub()
+        #expect(store.cachedHarnessSkills(machineId: "machine-remote", harnessId: .claude, cwd: "/srv/app").isEmpty)
     }
 
     @Test func searchProjectFilesRoutesLocalAndRemoteForwardsQueryLimitAndDegradesGracefully() async throws {

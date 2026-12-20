@@ -17,7 +17,12 @@ struct KotoIOSCodingSessionDetailView: View {
         let sessionID: String
         let location: KotoSessionFileLocation
     }
-    @State private var skillNames: Set<String> = []
+    private var skillNames: Set<String> {
+        guard let source = skillSource else { return [] }
+        return Set(model.store.cachedHarnessSkills(
+            machineId: source.machine, harnessId: source.harness, cwd: source.cwd
+        ).map(\.name))
+    }
 
     private struct SkillSource: Equatable {
         let machine: String
@@ -52,17 +57,10 @@ struct KotoIOSCodingSessionDetailView: View {
 
         }
         .task(id: skillSource) {
-            guard let source = skillSource else { return }
-            let store = model.store
-            skillNames = Set(store.cachedHarnessSkills(
-                machineId: source.machine, harnessId: source.harness, cwd: source.cwd
-            ).map(\.name))
-            guard source.online else { return }
-            let skills = await store.fetchHarnessSkills(
+            guard let source = skillSource, source.online else { return }
+            _ = await model.store.fetchHarnessSkills(
                 machineId: source.machine, harnessId: source.harness, cwd: source.cwd
             )
-            guard !Task.isCancelled, skillSource == source else { return }
-            skillNames = Set(skills.map(\.name))
         }
         .sheet(item: $fileReference) { reference in
             filePreview(reference)
@@ -884,7 +882,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
                 .padding()
             } else {
-                KotoIOSCodingFloatingComposer(model: model) {
+                KotoIOSCodingFloatingComposer(model: model, skills: skillNames) {
                     scrollToBottomToken += 1
                 }
                 .padding(.horizontal, 19)
@@ -913,9 +911,11 @@ private struct DiffFilePatchTaskKey: Hashable {
 
 private struct KotoIOSCodingFloatingComposer: View {
     @Bindable var model: KotoIOSModel
+    let skills: Set<String>
     let onDidSubmitMessage: () -> Void
 
-    @FocusState private var composing: Bool
+    @State private var composing = false
+    @State private var selection = ComposerSelection()
 
     var body: some View {
         let gate = model.activeCodingComposerGate
@@ -923,6 +923,9 @@ private struct KotoIOSCodingFloatingComposer: View {
         let pendingAttachments = model.activeCodingPendingAttachments
 
         VStack(alignment: .leading, spacing: 6) {
+            if let trigger = selection.trigger, let session = model.activeCodingSession, !gate.isReadOnly {
+                ProjectCompletions(model: model, session: session, trigger: trigger, selection: selection)
+            }
             if let offlineNotice = gate.offlineNotice, gate.isReadOnly {
                 HStack(spacing: 5) {
                     KotoIcon(.wifiOff, size: 11)
@@ -979,7 +982,7 @@ private struct KotoIOSCodingFloatingComposer: View {
 
                 HStack(alignment: .bottom, spacing: 2) {
                     KotoIOSComposerInput(
-                        model: model, destination: .coding, focus: $composing,
+                        model: model, destination: .coding, focus: $composing, selection: selection, skills: skills,
                         placeholder: gate.isReadOnly ? gate.placeholder : "发送消息",
                         readOnly: gate.isReadOnly
                     )

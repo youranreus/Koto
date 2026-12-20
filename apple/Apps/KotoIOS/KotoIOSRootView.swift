@@ -7,7 +7,7 @@ import UIKit
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
-    @FocusState private var composing: Bool
+    @State private var composing = false
     private static let tabHeight: CGFloat = 44
     @State private var conversationHeaderHeight: CGFloat = 0
     @State private var conversationComposerHeight: CGFloat = 0
@@ -39,7 +39,10 @@ struct KotoIOSRootView: View {
         .onChange(of: model.store.hubConnectionState) { _, newState in
             model.handleHubConnectionStateChange(newState)
         }
-        .sheet(isPresented: $model.isSettingsSheetPresented) {
+        .sheet(isPresented: $model.isSettingsSheetPresented, onDismiss: {
+            model.settingsPath = []
+            model.clearPairingInput()
+        }) {
             KotoIOSSettingsSheet(model: model)
         }
         .sheet(isPresented: $model.isPanicSheetPresented) {
@@ -231,7 +234,10 @@ struct KotoIOSRootView: View {
     private var statusPage: some View {
         ScrollView {
             VStack(spacing: 18) {
-                Button { model.isSettingsSheetPresented = true } label: {
+                Button {
+                    model.settingsPath = [.hub]
+                    model.isSettingsSheetPresented = true
+                } label: {
                     HStack {
                         KotoIcon(.monitorSmartphone)
                         Text("Hub")

@@ -527,6 +527,7 @@ public final class KotoStore {
     @ObservationIgnored public var onApprovalTerminallyResolved: (@MainActor (_ kind: KotoApprovalKind, _ approvalId: String) -> Void)?
     @ObservationIgnored internal var diffPatchCache = DiffPatchCache()
     internal var harnessSkillsCache: [HarnessSkillCacheKey: CachedHarnessSkillsEntry] = [:]
+    @ObservationIgnored internal var skillRequests: [HarnessSkillCacheKey: UUID] = [:]
     @ObservationIgnored internal var harnessSkillsCacheTTL: TimeInterval = 30
     internal var projectImageThumbnailCache = ProjectImageThumbnailCache()
 

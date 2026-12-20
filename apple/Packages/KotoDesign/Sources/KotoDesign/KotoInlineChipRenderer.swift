@@ -129,7 +129,11 @@ public struct KotoInlineChipView: View {
     private func leadingIcon(tint: Color) -> some View {
         switch segment {
         case .file(_, let relativePath, _):
-            KotoFileIcon(path: relativePath, size: metrics.iconSize)
+            if relativePath.hasSuffix("/") {
+                KotoIcon(.folder, size: metrics.iconSize, color: KotoDesignTokens.Colors.iconSecondary)
+            } else {
+                KotoFileIcon(path: relativePath, size: metrics.iconSize)
+            }
         case .skill:
             KotoIcon(.zap, size: metrics.iconSize)
                 .foregroundStyle(tint)
