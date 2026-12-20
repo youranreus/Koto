@@ -353,7 +353,7 @@ public enum KotoMindReferenceParser: Sendable {
                     canonicalURI: canonical,
                     kind: .kanban,
                     title: task.title,
-                    subtitle: "Task · \(statusLabel)",
+                    subtitle: "任务 · \(statusLabel)",
                     icon: icon(for: .kanban),
                     target: target,
                     isUnavailable: false
@@ -656,8 +656,8 @@ public enum KotoMindMentionAutocompleteEngine: Sendable {
             let statusLabel = KotoKanbanTaskStatusPresentation.label(for: task.status)
             let priorityLabel = KotoKanbanTaskStatusPresentation.priorityLabel(for: task.priority)
             let subtitle = task.labels.isEmpty
-                ? "Task · \(priorityLabel)"
-                : "Task · \(task.labels.prefix(3).joined(separator: ", "))"
+                ? "任务 · \(priorityLabel)"
+                : "任务 · \(task.labels.prefix(3).joined(separator: ", "))"
             let haystacks = [uri, task.taskId, task.description, statusLabel, "task", "kanban"] + task.labels
             let kindBonus = (task.status == .done || task.status == .cancelled) ? 20 : 38
             if let score = matchScore(title: task.title, haystacks: haystacks, kindBonus: kindBonus, onlineBonus: 10) {

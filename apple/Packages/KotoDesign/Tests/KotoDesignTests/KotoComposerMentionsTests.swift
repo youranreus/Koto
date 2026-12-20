@@ -25,6 +25,19 @@ struct KotoComposerMentionsTests {
         #expect(item.insertionToken == "[a (b)%/](docs/a%20%28b%29%25/)")
     }
 
+    @Test func bracketedFilenameStaysOneReference() {
+        let item = KotoComposerPickerItem.file(relativePath: "pages/[id].tsx", basename: "[id].tsx",
+                                                directory: "pages", isImage: false, fileExtension: "tsx")
+        let parts = KotoComposerInlineParser.parse(item.insertionToken, availableSkillNames: [])
+        #expect(parts.map(\.displaySegment) == [.file(basename: "[id].tsx", relativePath: "pages/[id].tsx", isImage: false)])
+        #expect(parts.toPlainText() == item.insertionToken)
+    }
+
+    @Test func adjacentIdenticalReferencesExpandIndividually() {
+        let value = NSAttributedString(string: "\u{FFFC}\u{FFFC}", attributes: [.kotoReferenceSource: "[a](a)"])
+        #expect(value.kotoMarkdown(in: NSRange(location: 0, length: 2)) == "[a](a)[a](a)")
+    }
+
     @Test func fileIconsPreferExactNamesThenCompoundSuffixThenLanguage() {
         #expect(KotoFileIcon.token(path: "src/VITEST.CONFIG.TS") == "vitest")
         #expect(KotoFileIcon.token(path: "a.b.SPEC.ts") == "typescript-test")
@@ -335,9 +348,9 @@ struct KotoComposerMentionsTests {
         let dollarMatches = KotoComposerMentionEngine.filterSkills(skills, triggerKind: .skill, query: "tdd")
         #expect(dollarMatches.map(\.insertionToken) == ["$tdd", "$tdd-helper"])
 
-        // `/sk` (partial `skill:` prefix) shows all skills with project scope sorted before user scope
+        // Only a complete skill: prefix is reserved.
         let slashPrefix = KotoComposerMentionEngine.filterSkills(skills, triggerKind: .slash, query: "sk")
-        #expect(slashPrefix.map(\.insertionToken) == ["$code-review", "$tdd-helper", "$deploy", "$tdd"])
+        #expect(slashPrefix.isEmpty)
 
         // `/skill:rev` matches `code-review`
         let slashSkillQuery = KotoComposerMentionEngine.filterSkills(skills, triggerKind: .slash, query: "skill:rev")

@@ -524,34 +524,11 @@ struct KotoIOSMindFloatingComposer: View {
     }
 
     private func mentionAutocompleteBar(_ candidates: [KotoMindMentionCandidate]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(candidates) { candidate in
-                    Button {
-                        if selection.insert("") { model.stageReference(candidate) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            KotoIcon(candidate.icon, size: 11, color: KotoDesignTokens.accentColor)
-                            Text(candidate.title)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule()
-                                .fill(KotoDesignTokens.Colors.surfaceElevated)
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 2)
+        ComposerSuggestions(items: candidates) { candidate in
+            model.stageReference(candidate) { selection.insert("") }
+        } row: { candidate in
+            KotoIcon(candidate.icon, color: KotoDesignTokens.accentColor)
+            ComposerSuggestionLabel(title: candidate.title, detail: candidate.subtitle)
         }
     }
 }
@@ -808,7 +785,7 @@ struct KotoIOSComposerInput: View {
                     if destination == .mind {
                         model.isReferencePickerPresented = true
                     } else {
-                        model.isProjectReferencePresented = true
+                        selection.startFileSearch()
                     }
                 } label: {
                     KotoIconLabel("添加引用", icon: .atSign)
@@ -867,50 +844,6 @@ struct KotoIOSComposerInput: View {
         switch destination {
         case .mind: model.uploadMindAttachment(data: data, filename: filename, mimeType: mimeType)
         case .coding: model.uploadCodingAttachment(data: data, filename: filename, mimeType: mimeType)
-        }
-    }
-}
-
-struct ProjectReferenceSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let model: KotoIOSModel
-    let session: KotoCodingSession
-    @State private var query = ""
-    @State private var results: [KotoProjectFileSearchEntry] = []
-
-    var body: some View {
-        NavigationStack {
-            List(results, id: \.relativePath) { file in
-                Button {
-                    guard model.activeCodingSessionId == session.sessionId else { return }
-                    let token = file.composerItem.insertionToken
-                    model.handleCodingDraftChange(model.activeCodingDraftText + token + " ")
-                    dismiss()
-                } label: {
-                    HStack {
-                        if file.isDirectory == true {
-                            KotoIcon(.folder)
-                        } else {
-                            KotoFileIcon(path: file.relativePath)
-                        }
-                        Text(file.relativePath)
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            .navigationTitle("引用项目文件")
-            .searchable(text: $query, prompt: "搜索文件或文件夹")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
-            .task(id: query) {
-                let cwd = session.cwd
-                let files = await model.store.searchProjectFiles(machineId: session.machineId, cwd: cwd, query: query)
-                guard !Task.isCancelled else { return }
-                results = files
-            }
         }
     }
 }

@@ -78,8 +78,12 @@ public enum KotoComposerPickerItem: Identifiable, Equatable, Hashable, Sendable 
     public var insertionToken: String {
         switch self {
         case .file(let relativePath, let basename, _, _, _):
-            let label = basename.replacingOccurrences(of: "]", with: "\\]")
+            let label = basename.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
             let target = relativePath.replacingOccurrences(of: "%", with: "%25")
+                .replacingOccurrences(of: "#", with: "%23")
+                .replacingOccurrences(of: "?", with: "%3F")
                 .replacingOccurrences(of: " ", with: "%20")
                 .replacingOccurrences(of: "(", with: "%28")
                 .replacingOccurrences(of: ")", with: "%29")
@@ -294,18 +298,8 @@ public enum KotoComposerMentionEngine: Sendable {
     ) -> [KotoComposerPickerItem] {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        let effectiveNeedle: String
-        if triggerKind == .slash {
-            if trimmed.hasPrefix("skill:") {
-                effectiveNeedle = String(trimmed.dropFirst("skill:".count))
-            } else if !trimmed.isEmpty && "skill:".hasPrefix(trimmed) {
-                effectiveNeedle = ""
-            } else {
-                effectiveNeedle = trimmed
-            }
-        } else {
-            effectiveNeedle = trimmed
-        }
+        let effectiveNeedle = triggerKind == .slash && trimmed.hasPrefix("skill:")
+            ? String(trimmed.dropFirst("skill:".count)) : trimmed
 
         var scored: [(item: KotoComposerPickerItem, score: Int, scopeRank: Int, name: String)] = []
 
@@ -327,12 +321,8 @@ public enum KotoComposerMentionEngine: Sendable {
                 scored.append((item, 1000, scopeRank, lowerName))
             } else if labels.contains(where: { $0.hasPrefix(effectiveNeedle) }) {
                 scored.append((item, 800, scopeRank, lowerName))
-            } else if labels.contains(where: { $0.contains(effectiveNeedle) }) {
+            } else if lowerDesc.contains(effectiveNeedle) || labels.contains(where: { $0.contains(effectiveNeedle) }) {
                 scored.append((item, 600, scopeRank, lowerName))
-            } else if isSubsequence(effectiveNeedle, of: lowerName) {
-                scored.append((item, 400, scopeRank, lowerName))
-            } else if lowerDesc.contains(effectiveNeedle) {
-                scored.append((item, 250, scopeRank, lowerName))
             }
         }
 
@@ -357,16 +347,5 @@ public enum KotoComposerMentionEngine: Sendable {
         default:
             return nil
         }
-    }
-
-    private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
-        var needleIndex = needle.startIndex
-        for ch in haystack {
-            if needleIndex == needle.endIndex { return true }
-            if ch == needle[needleIndex] {
-                needleIndex = needle.index(after: needleIndex)
-            }
-        }
-        return needleIndex == needle.endIndex
     }
 }

@@ -93,11 +93,6 @@ struct KotoIOSCodingSessionDetailView: View {
         ) {
             KotoIOSSessionSettingsSheet(model: model)
         }
-        .sheet(isPresented: $model.isProjectReferencePresented, onDismiss: model.referencePickerDidDismiss) {
-            if let session = model.activeCodingSession {
-                ProjectReferenceSheet(model: model, session: session)
-            }
-        }
         .sheet(isPresented: $model.isHandoffSheetPresented) {
             KotoIOSHandoffSheet(model: model)
         }
@@ -993,7 +988,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                     } else if !model.activeCodingDraftText.isEmpty || !pendingAttachments.isEmpty {
                         smartActionButton(actionState)
                     } else {
-                        Button { model.isProjectReferencePresented = true } label: {
+                        Button { selection.startFileSearch() } label: {
                             KotoIOSComposerIcon(.atSign)
                         }
                         .accessibilityLabel("添加引用")

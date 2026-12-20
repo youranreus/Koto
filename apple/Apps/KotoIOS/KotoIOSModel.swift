@@ -40,7 +40,6 @@ final class KotoIOSModel {
     var isApprovalSheetPresented: Bool = false
     var isMindSessionSwitcherPresented: Bool = false
     var isReferencePickerPresented: Bool = false
-    var isProjectReferencePresented = false
     private var approvalAfterReferenceDismiss = false
 
     var isQRScannerPresented: Bool = false
@@ -182,9 +181,8 @@ final class KotoIOSModel {
             self.isSessionSettingsSheetPresented = false
             self.isHandoffSheetPresented = false
             self.isQRScannerPresented = false
-            if self.isProjectReferencePresented || self.isReferencePickerPresented {
+            if self.isReferencePickerPresented {
                 self.approvalAfterReferenceDismiss = true
-                self.isProjectReferencePresented = false
                 self.isReferencePickerPresented = false
                 return
             }
@@ -660,7 +658,6 @@ final class KotoIOSModel {
         selectedMindSessionId = nil
         selectedTab = .mind
         approvalAfterReferenceDismiss = false
-        isProjectReferencePresented = false
         isReferencePickerPresented = false
         mindStagedReferencesByKey.removeAll()
         mindPendingAttachmentsByKey.removeAll()
@@ -937,14 +934,14 @@ final class KotoIOSModel {
 
     // MARK: - Mind References, Pins & Attachments
 
-    func stageReference(_ candidate: KotoMindMentionCandidate) {
+    func stageReference(_ candidate: KotoMindMentionCandidate, consumeTrigger: () -> Bool = { true }) {
         let key = activeMindDraftKey
         var list = mindStagedReferencesByKey[key] ?? []
         guard list.count < KotoMindReferenceParser.maxReferencesPerMessage else {
             showFeedback("单条消息最多引用 \(KotoMindReferenceParser.maxReferencesPerMessage) 项上下文")
             return
         }
-        if !list.contains(where: { $0.uri == candidate.uri }) {
+        if !list.contains(where: { $0.uri == candidate.uri }), consumeTrigger() {
             list.append(KotoMindContextReferenceInput(uri: candidate.uri, label: candidate.title))
             mindStagedReferencesByKey[key] = list
         }

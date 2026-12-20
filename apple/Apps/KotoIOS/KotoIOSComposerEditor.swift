@@ -12,6 +12,13 @@ final class ComposerSelection {
         trigger = view.activeTrigger
     }
 
+    func startFileSearch() {
+        guard let editor, editor.markedTextRange == nil, editor.becomeFirstResponder() else { return }
+        let prefix = (editor.text as NSString).substring(to: editor.selectedRange.location)
+        let needsSpace = prefix.last.map { !KotoComposerMentionEngine.isAllowedTriggerBoundary($0, for: .file) } ?? false
+        editor.insertText(needsSpace ? " @" : "@")
+    }
+
     func insert(_ token: String) -> Bool {
         guard let editor, let trigger, editor.activeTrigger == trigger else { return false }
         editor.selectedRange = trigger.replaceUTF16Range
@@ -22,8 +29,6 @@ final class ComposerSelection {
 }
 
 final class ComposerTextView: UITextView {
-    static let source = NSAttributedString.Key("KotoReferenceSource")
-
     var activeTrigger: KotoComposerActiveTrigger? {
         guard isFirstResponder, selectedRange.length == 0, markedTextRange == nil else { return nil }
         return KotoComposerMentionEngine.detectActiveTrigger(in: text, cursorUTF16Offset: selectedRange.location)
@@ -32,11 +37,7 @@ final class ComposerTextView: UITextView {
     // UIKit selects an attachment as one character. Only the draft and clipboard
     // expand that character back to its original Markdown.
     func markdown(_ range: NSRange) -> String {
-        var result = ""
-        textStorage.enumerateAttribute(Self.source, in: range) { source, part, _ in
-            result += source as? String ?? (textStorage.string as NSString).substring(with: part)
-        }
-        return result
+        textStorage.kotoMarkdown(in: range)
     }
 
     override func copy(_ sender: Any?) {
@@ -70,6 +71,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.font = .preferredFont(forTextStyle: .body)
         view.delegate = context.coordinator
+        view.keyboardDismissMode = .interactive
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         selection.editor = view
         return view
@@ -180,7 +182,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
                 let size = attachment.image?.size ?? .zero
                 attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
                 let token = NSMutableAttributedString(attachment: attachment)
-                token.addAttribute(ComposerTextView.source, value: segment.plainText, range: NSRange(location: 0, length: 1))
+                token.addAttribute(.kotoReferenceSource, value: segment.plainText, range: NSRange(location: 0, length: 1))
                 output.append(token)
             }
             view.textStorage.setAttributedString(output)
@@ -245,37 +247,19 @@ struct ProjectCompletions: View {
     var body: some View {
         let choices = items
         let key = request
-        VStack(spacing: 0) {
-            if !choices.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(choices) { choice in
-                            Button {
-                                guard selection.trigger == trigger else { return }
-                                _ = selection.insert(choice.insertionToken + " ")
-                            } label: {
-                                HStack(spacing: 10) {
-                                    switch choice {
-                                    case .file(let path, let name, let folder, _, _):
-                                        if path.hasSuffix("/") { KotoIcon(.folder) }
-                                        else { KotoFileIcon(path: path) }
-                                        label(name, folder)
-                                    case .skill(let name, let description, let scope, _):
-                                        KotoIcon(.zap, color: KotoDesignTokens.Colors.mentionSkillText)
-                                        label(name, scope.displayLabel + " · " + description)
-                                    case .command: EmptyView()
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .frame(height: CGFloat(min(choices.count, 4)) * 48)
-                .background(KotoDesignTokens.Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: 16))
+        ComposerSuggestions(items: choices) { choice in
+            guard selection.trigger == trigger else { return }
+            _ = selection.insert(choice.insertionToken + " ")
+        } row: { choice in
+            switch choice {
+            case .file(let path, let name, let folder, _, _):
+                if path.hasSuffix("/") { KotoIcon(.folder) }
+                else { KotoFileIcon(path: path) }
+                ComposerSuggestionLabel(title: name, detail: folder)
+            case .skill(let name, let description, let scope, _):
+                KotoIcon(.zap, color: KotoDesignTokens.Colors.mentionSkillText)
+                ComposerSuggestionLabel(title: name, detail: scope.displayLabel + " · " + description)
+            case .command: EmptyView()
             }
         }
         .task(id: key) {
@@ -288,11 +272,45 @@ struct ProjectCompletions: View {
             }
         }
     }
+}
 
-    private func label(_ title: String, _ detail: String) -> some View {
+struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    let select: (Item) -> Void
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        // Keep a stable container while the asynchronous search has no rows.
+        VStack(spacing: 0) {
+            if !items.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(items) { item in
+                            Button { select(item) } label: {
+                                HStack(spacing: 10) { row(item) }
+                                    .padding(.horizontal, 12)
+                                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(items.count, 4)) * 48)
+                .background(KotoDesignTokens.Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+    }
+}
+
+struct ComposerSuggestionLabel: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.subheadline.weight(.medium))
-            Text(detail).font(.caption).foregroundStyle(.secondary)
+            if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
         }
         .lineLimit(1)
         .truncationMode(.middle)

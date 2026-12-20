@@ -33,6 +33,7 @@ internal struct HarnessSkillCacheKey: Hashable, Sendable {
 internal struct CachedHarnessSkillsEntry: Sendable, Equatable {
     let skills: [KotoHarnessSkillEntry]
     let fetchedAt: Date
+    var needsRefresh = false
 }
 
 internal struct ProjectImageThumbnailCacheKey: Hashable, Sendable {
@@ -115,7 +116,7 @@ extension KotoStore {
         }
         skillRequests = skillRequests.filter { !matches($0.key) }
         for (key, entry) in harnessSkillsCache where matches(key) {
-            harnessSkillsCache[key] = clear ? nil : CachedHarnessSkillsEntry(skills: entry.skills, fetchedAt: .distantPast)
+            harnessSkillsCache[key] = clear ? nil : CachedHarnessSkillsEntry(skills: entry.skills, fetchedAt: entry.fetchedAt, needsRefresh: true)
         }
     }
 
@@ -158,7 +159,7 @@ extension KotoStore {
         )
 
         if !forceRefresh,
-           let cached = harnessSkillsCache[key],
+           let cached = harnessSkillsCache[key], !cached.needsRefresh,
            Date().timeIntervalSince(cached.fetchedAt) < harnessSkillsCacheTTL {
             return cached.skills
         }
@@ -175,7 +176,7 @@ extension KotoStore {
                 params: KotoHarnessSkillsListParams(
                     harnessId: harnessId,
                     cwd: normalizedCwd,
-                    forceRefresh: forceRefresh || harnessSkillsCache[key]?.fetchedAt == .distantPast
+                    forceRefresh: forceRefresh || harnessSkillsCache[key]?.needsRefresh == true
                 )
             )
             guard skillRequests[key] == request, result.harnessId == harnessId,

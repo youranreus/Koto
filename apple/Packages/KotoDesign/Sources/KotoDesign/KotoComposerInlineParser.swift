@@ -16,8 +16,20 @@ public enum KotoComposerInlineSegment: Equatable, Hashable, Sendable {
     /// Keep the original token for editing and sending. Only the chip and its
     /// thumbnail resolve encoded workspace links, never legacy paths like "a%20b".
     var displaySegment: Self {
-        guard case .file(_, let target, _) = self,
-              target.hasPrefix("<./"), target.hasSuffix(">"),
+        guard case .file(let label, let target, let isImage) = self else { return self }
+        if !target.hasPrefix("<./"), label.contains("\\") {
+            var title = ""
+            var remaining = label[...]
+            while let ch = remaining.popFirst() {
+                if ch == "\\", let next = remaining.first, "[]\\".contains(next) {
+                    title.append(remaining.removeFirst())
+                } else {
+                    title.append(ch)
+                }
+            }
+            return .file(basename: title, relativePath: target, isImage: isImage)
+        }
+        guard target.hasPrefix("<./"), target.hasSuffix(">"),
               let link = URLComponents(string: String(target.dropFirst(3).dropLast())),
               link.scheme == nil, link.host == nil, link.query == nil,
               KotoSessionFileLocation(path: link.path) != nil else { return self }
@@ -261,5 +273,26 @@ public enum KotoComposerInlineParser: Sendable {
             || ascii == 46 // .
             || ascii == 58 // :
             || ascii == 95 // _
+    }
+}
+
+public extension NSAttributedString.Key {
+    static let kotoReferenceSource = NSAttributedString.Key("KotoReferenceSource")
+}
+
+public extension NSAttributedString {
+    /// A single attribute run can contain multiple identical attachment characters.
+    func kotoMarkdown(in range: NSRange) -> String {
+        var result = ""
+        let text = string as NSString
+        enumerateAttribute(.kotoReferenceSource, in: range) { source, part, _ in
+            let value = text.substring(with: part)
+            if let source = source as? String {
+                result += value.replacingOccurrences(of: "\u{FFFC}", with: source)
+            } else {
+                result += value
+            }
+        }
+        return result
     }
 }
