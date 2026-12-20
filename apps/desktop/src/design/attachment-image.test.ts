@@ -60,7 +60,87 @@ it("backs off both renditions and clears the open dialog on a target change", as
   await tick(500);
   expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("full");
   await render("B");
-  expect(document.querySelector("img")).toBeNull();
+  expect(document.querySelector('dialog, img[src="thumb"], img[src="full"]')).toBeNull();
   await tick(60000);
   expect(files).toHaveBeenCalledTimes(6);
+});
+
+it("renders a dropped image once in the prompt and opens the attachment from that tag", async ({
+  onTestFinished,
+}) => {
+  const { UserMessageBubble } = await import("./message-views.tsx");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    vi.unstubAllGlobals();
+  });
+  const files = vi.fn<FileBridge>().mockImplementation(async (input) => ({
+    kind: "attachmentImage",
+    uri: input.kind === "attachmentImage" && input.thumbnail ? undefined : "original",
+  }));
+  await act(async () =>
+    root.render(
+      createElement(UserMessageBubble, {
+        timestampMs: Date.now(),
+        text: "查看 [01-Koto.png](附件测试/01-Koto.png) [02.txt](附件测试/02.txt)",
+        attachments: [
+          {
+            id: "a",
+            kind: "image",
+            name: "01-Koto.png",
+            image: {
+              files,
+              version: "v",
+              ratio: 1,
+              target: { targetKey: "a", sessionId: "s", scope: "scope" },
+            },
+          },
+          { id: "b", kind: "file", name: "02.txt" },
+        ],
+      }),
+    ),
+  );
+  const body = host.querySelector(".userBubbleBody");
+  if (!body) throw Error("missing message");
+  expect(body.querySelectorAll("button")).toHaveLength(2);
+  expect(body.textContent).toBe("查看 01-Koto.png 02.txt");
+  expect(files).toHaveBeenCalledTimes(1);
+  expect(files).toHaveBeenCalledWith(expect.objectContaining({ id: "a", thumbnail: true }));
+  await act(async () => body.querySelector("button")?.click());
+  expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("original");
+});
+
+it("keeps an unmentioned namesake accessible after the inline mention", async ({
+  onTestFinished,
+}) => {
+  const { UserMessageBubble } = await import("./message-views.tsx");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+  await act(async () =>
+    root.render(
+      createElement(UserMessageBubble, {
+        timestampMs: 0,
+        text: "读取 [a.txt](one/a.txt)",
+        attachments: [
+          { id: "1", kind: "file", name: "a.txt" },
+          { id: "2", kind: "file", name: "a.txt" },
+        ],
+      }),
+    ),
+  );
+  expect(host.querySelector(".userBubbleBody")?.textContent).toBe("读取 a.txt a.txt");
 });

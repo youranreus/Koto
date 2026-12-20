@@ -306,22 +306,36 @@ export function UserMessageBubble({
     });
   })();
 
-  const inlineAttachmentIds = new Set(
-    segments
-      .filter(
-        (item): item is { seg: { kind: "attachment"; id: string; label: string }; key: string } =>
-          item.seg.kind === "attachment",
-      )
-      .map((item) => item.seg.id),
-  );
-  const inlineFileLabels = new Set(
-    segments
-      .filter(
-        (item): item is { seg: { kind: "file"; path: string; label: string }; key: string } =>
-          item.seg.kind === "file",
-      )
-      .map((item) => item.seg.label.split("/").at(-1) ?? item.seg.label),
-  );
+  // Claim explicit IDs first. Path mentions only carry the file name, so
+  // consume one matching attachment per mention, preserving same-name files.
+  const remaining = new Map(attachments?.map((att) => [att.id, att]));
+  const inline = new Map<string, BubbleAttachment>();
+  for (const { seg, key } of segments) {
+    if (seg.kind !== "attachment") continue;
+    const att = remaining.get(seg.id);
+    if (att) {
+      inline.set(key, att);
+      remaining.delete(att.id);
+    }
+  }
+  const byName = new Map<string, BubbleAttachment[]>();
+  for (const att of Array.from(remaining.values()).reverse()) {
+    const name = att.name.replace(/（已过期）$/, "");
+    const group = byName.get(name);
+    if (group) group.push(att);
+    else byName.set(name, [att]);
+  }
+  for (const { seg, key } of segments) {
+    if (!remaining.size) break;
+    if (seg.kind !== "file" || seg.path.endsWith("/")) continue;
+    const name = seg.path.split("/").at(-1);
+    if (!name || name !== seg.label.split("/").at(-1)) continue;
+    const att = byName.get(name)?.pop();
+    if (att) {
+      inline.set(key, att);
+      remaining.delete(att.id);
+    }
+  }
   const inlineKotoUris = new Set(
     segments
       .filter(
@@ -335,9 +349,7 @@ export function UserMessageBubble({
       .map((item) => item.seg.uri),
   );
   const separateKotoSources = kotoSources.filter((uri) => !inlineKotoUris.has(uri));
-  const separateAttachments = attachments?.filter(
-    (att) => !att.image && !inlineAttachmentIds.has(att.id) && !inlineFileLabels.has(att.name),
-  );
+  const separateAttachments = Array.from(remaining.values());
 
   return (
     <div
@@ -354,26 +366,9 @@ export function UserMessageBubble({
           className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
           style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
         >
-          {attachments?.map((att) =>
-            att.image ? (
-              <AttachmentImage
-                key={[att.id, att.image.version, att.image.target.scope].join(":")}
-                attachment={att}
-              />
-            ) : null,
-          )}
-          {separateAttachments &&
-            separateAttachments.length > 0 &&
-            separateAttachments.map((att, idx) => (
-              <Fragment key={att.id}>
-                <span className="inlineMentionTag" data-mention-kind="file">
-                  <FileIcon path={att.name.replace(/（已过期）$/, "")} />
-                  <span>{att.name}</span>
-                </span>
-                {idx < separateAttachments.length - 1 || segments.length > 0 ? " " : null}
-              </Fragment>
-            ))}
           {segments.map(({ seg, key }) => {
+            const att = inline.get(key);
+            if (att?.image) return <AttachmentImage key={key} attachment={att} />;
             if (seg.kind === "file") {
               const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");
               const displayLabel =
@@ -431,6 +426,19 @@ export function UserMessageBubble({
             }
             return <Fragment key={key}>{seg.text}</Fragment>;
           })}
+          {separateAttachments.map((att, idx) => (
+            <Fragment key={att.id}>
+              {idx > 0 || segments.length > 0 ? " " : null}
+              {att.image ? (
+                <AttachmentImage attachment={att} />
+              ) : (
+                <span className="inlineMentionTag" data-mention-kind="file">
+                  <FileIcon path={att.name.replace(/（已过期）$/, "")} />
+                  <span>{att.name}</span>
+                </span>
+              )}
+            </Fragment>
+          ))}
           <MessageSourceChips
             uris={separateKotoSources}
             onOpenSource={onOpenSource}

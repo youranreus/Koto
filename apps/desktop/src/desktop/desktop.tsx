@@ -932,7 +932,7 @@ function turns(
               view.workbench?.scope
                 ? {
                     image: {
-                      online: view.connected,
+                      online: view.connected && view.detail === "ready",
                       ratio: att.imageRatio,
                       version: att.imageVersion,
                       files: opts.files,

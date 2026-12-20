@@ -1,3 +1,4 @@
+import { FileIcon } from "@koto/design";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FileBridge, FileTarget } from "../file-access.ts";
@@ -82,38 +83,35 @@ function ScopedImage({ id, name, image }: { id: string; name: string; image: Ima
   useEffect(() => {
     if (open) dialog.current?.showModal();
   }, [open]);
-  const width = Math.max(44, Math.min(240, 160 * image.ratio));
-  const height = Math.max(44, Math.min(160, 240 / image.ratio));
   return (
     <>
       <button
         type="button"
-        disabled={!preview}
-        style={{ width, height, overflow: "hidden", verticalAlign: "middle" }}
+        className="inlineMentionTag"
+        data-mention-kind="file"
+        disabled={!online && !preview && !original}
         onClick={() => setOpen(true)}
       >
         {preview ? (
-          <img
-            src={preview}
-            width={width}
-            height={height}
-            style={{ objectFit: "contain" }}
-            alt={name}
-          />
+          <img src={preview} width={16} height={16} style={{ objectFit: "contain" }} alt="" />
         ) : (
-          name
+          <FileIcon path={name} />
         )}
+        <span>{name}</span>
       </button>
       {open &&
-        preview &&
         createPortal(
           <dialog ref={dialog} onClose={() => setOpen(false)}>
             <button type="button" aria-label="关闭图片" onClick={() => dialog.current?.close()}>
-              <img
-                src={original ?? preview}
-                alt={name}
-                style={{ maxWidth: "85vw", maxHeight: "85vh", objectFit: "contain" }}
-              />
+              {original || preview ? (
+                <img
+                  src={original ?? preview}
+                  alt={name}
+                  style={{ maxWidth: "85vw", maxHeight: "85vh", objectFit: "contain" }}
+                />
+              ) : (
+                name
+              )}
             </button>
           </dialog>,
           document.body,
