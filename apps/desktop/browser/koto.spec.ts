@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 import type { Intent, View } from "../src/access.ts";
 
@@ -569,11 +569,12 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   expect(calls.filter((intent) => intent.kind === "prompt")).toHaveLength(1);
 });
 
-test("加号调用原生选取，取消不改输入，支持移除和单独发送附件", async ({ page }) => {
+async function openAttachmentComposer(page: Page) {
   const calls: Intent[] = [];
   await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
   await page.addInitScript(() => {
     let cancelled = false;
+    let publish: (v: View) => void;
     const view: View = {
       revision: 1,
       connected: true,
@@ -596,9 +597,16 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
       pending: false,
     };
     Object.assign(window, {
+      setUploadState(state: "uploading" | "failed" | "ready") {
+        view.attachmentUploads = { attachment: state };
+        publish({ ...view, revision: ++view.revision });
+      },
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
-        listen: () => () => {},
+        listen(fn: typeof publish) {
+          publish = fn;
+          return () => {};
+        },
         async local(intent: Intent) {
           await (
             window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
@@ -612,6 +620,8 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
                 prompt: "",
                 attachments: [{ id: "attachment", filename: "说明.md", sizeBytes: 12 }],
               };
+          } else if (intent.kind === "retryAttachment") {
+            view.attachmentUploads = { attachment: "uploading" };
           } else if (intent.kind === "removeAttachment") {
             view.composer = undefined;
           } else if (intent.kind === "prompt") {
@@ -637,6 +647,46 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
     });
   });
   await page.goto(`${server.url}/app?desktop=koto`);
+  return calls;
+}
+
+test("附件上传失败和重试期间禁止发送，就绪后等待手动发送", async ({ page }) => {
+  const calls = await openAttachmentComposer(page);
+  const input = page.getByRole("textbox", { name: "消息" });
+  const add = page.getByRole("button", { name: "添加附件", exact: true });
+  const send = page.getByRole("button", { name: "发送", exact: true });
+  const prompts = () => calls.filter((intent) => intent.kind === "prompt");
+  const change = (state: "uploading" | "failed" | "ready") =>
+    page.evaluate(
+      (s) =>
+        (
+          window as Window & typeof globalThis & { setUploadState(state: typeof s): void }
+        ).setUploadState(s),
+      state,
+    );
+  await input.fill("手动发送");
+  await add.click(); // First picker invocation is cancelled.
+  await add.click();
+  await expect(input.locator('[data-chip="说明.md"]')).toBeVisible();
+  await change("uploading");
+  await expect(send).toBeDisabled();
+  await input.press("Enter");
+  await change("failed");
+  await expect(send).toBeDisabled();
+  await input.press("Enter");
+  await page.getByRole("button", { name: "重试上传 说明.md" }).click();
+  await expect(page.getByText("正在上传 1 个附件")).toBeVisible();
+  await expect(send).toBeDisabled();
+  await input.press("Enter");
+  await change("ready");
+  await expect(send).toBeEnabled();
+  expect(prompts()).toHaveLength(0);
+  await send.click();
+  await expect.poll(prompts).toMatchObject([{ prompt: "手动发送", attachmentIds: ["attachment"] }]);
+});
+
+test("加号调用原生选取，取消不改输入，支持移除和单独发送附件", async ({ page }) => {
+  const calls = await openAttachmentComposer(page);
   const input = page.getByRole("textbox", { name: "消息" });
   const add = page.getByRole("button", { name: "添加附件", exact: true });
   const inlineChip = input.locator('[data-chip="说明.md"]');
