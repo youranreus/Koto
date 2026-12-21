@@ -41,7 +41,14 @@ import { importLegacyPairing, migrateLegacyFlag } from "./migrate-legacy.ts";
 import { desktopChild, installQuitMonitor, readNativeStatus, showQuit } from "./native.ts";
 import { previewUrl } from "./preview-store.ts";
 import { DesktopProfile } from "./profile.ts";
-import { allowQuit, quitGesture, quitImpact, stopDesktopChild, uncertain } from "./quit.ts";
+import {
+  allowQuit,
+  quitGesture,
+  quitImpact,
+  stopDesktopChild,
+  uncertain,
+  verifyQuit,
+} from "./quit.ts";
 import { checkSandbox } from "./sandbox-check.ts";
 import { migrateLoginService, serviceAction, serviceHost } from "./service-settings.ts";
 import { parseSettings, settingsChannel } from "./settings-access.ts";
@@ -575,7 +582,8 @@ function start() {
   app.on("activate", present);
   // Keep the Mac application and its connections available after closing the last window.
   app.on("window-all-closed", () => {});
-  let confirmed = false;
+  let verifiedChild: ReturnType<typeof desktopChild>;
+  let confirmed: ReturnType<typeof desktopChild>;
   async function withChild<T>(
     read: (connection: Awaited<ReturnType<typeof connectLoopback>>) => Promise<T>,
   ) {
@@ -599,7 +607,7 @@ function start() {
     showQuit,
     () => {
       if (quitting) return;
-      confirmed = !updating;
+      confirmed = updating ? undefined : verifiedChild;
       app.quit();
     },
     async () =>
@@ -608,6 +616,13 @@ function start() {
             () => uncertain,
           )
         : "",
+    async (warned, signal) => {
+      verifiedChild = desktopChild();
+      if (updating || !verifiedChild) return "";
+      return withChild((connection) => verifyQuit(connection, warned, signal)).catch(
+        () => uncertain,
+      );
+    },
   );
   if (!sandboxCheck) installQuitMonitor(key);
   app.on("before-quit", (event) => {
@@ -644,7 +659,7 @@ function start() {
       }) === 1;
     void (async () => {
       if (
-        !confirmed &&
+        confirmed !== child &&
         !(await withChild((connection) => allowQuit(connection, ask)).catch(() => ask(uncertain)))
       ) {
         quitting = false;
