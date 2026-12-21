@@ -18,6 +18,9 @@ _Avoid_: Server, Relay, Cloud
 接入 **Hub** 的一台计算设备（如个人电脑、公司电脑、云主机），负责承载本机 **Project** 与 **Harness**。
 _Avoid_: Node, Host, Worker
 
+**应用托管**：
+本机 **Machine** 的运行周期由桌面 **Client** 管理的模式。关闭窗口仍可继续工作，退出应用后本机服务停止。
+
 **Machine Presence**（设备在线状态）:
 **Hub** 向 **Client** 报告的远端 **Machine** 状态。新建会话时，客户端可按需连接在线设备。客户端尚未建立到设备的连接时，设备仍可能在线。客户端与 Hub 断开后，无法确认远端设备当前是否在线。
 

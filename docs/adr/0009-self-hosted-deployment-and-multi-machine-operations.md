@@ -1,5 +1,7 @@
 # 自建 Hub 单容器部署、用户态 Machine 守护进程与多机升级备份运维架构
 
+> [ADR 0025](0025-managed-machine-lifetime.md) 已调整应用托管的启动、退出与更新策略，待实施。
+
 > 桌面端依 [ADR 0016](0016-electron-macos-client.md) 由 Electron 接管。`KotoMac.app` 为 Electron 应用包。内嵌托管和升级遵循下节，独立 CLI、Hub 部署与备份规则保留。
 
 Koto v1 的自建 **Hub** 采用多架构单容器 All-in-One 镜像配合 `docker compose` 作为唯一官方部署形态（同一非 root 用户内预烘焙 Node.js 26 Active LTS、按 `hermes-version.lock` 锁定的独立 Python 3.14 运行时与只读 `HERMES_MANAGED_DIR`，持久化状态收口于单一 `/data` 卷），由前置反代（默认随栈附带 Caddy 2 自动续期 443，同时兼容宿主机既有 Nginx / Caddy 旁路反代）统一终结灰云直连 TLS；各台 macOS / Linux **Machine** 保持单一内核与 `~/.koto/userdata/` 统一状态目录，采用「双入口」用户态免 `sudo` 托管——macOS 默认由 `KotoMac.app` 在 Release 包内嵌私有 Node.js 26 与 `koto-machine` 并通过原生 `SMAppService.agent` 后台常驻托管，同时保留 Linux 与旧版/无头 macOS 的 `~/.koto/` 独立 CLI 部署（用户级 `launchd` / `systemd --user`）为一等公民；全网遵循「零公网静态口令的分级一次性配对、禁静默自更新与严禁经 **Hub** 远程触发 **Machine** 自升级（仅限本机 CLI 或 macOS **Client** 用户显式确认触发）、活跃回合 60 秒优雅排空、SQLite 迁移前自动本地快照，以及 `koto-hub backup/restore` 在线热备且恢复时强制轮换 `epochId`」的运维与安全基线。

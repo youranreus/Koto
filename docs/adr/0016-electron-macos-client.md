@@ -1,5 +1,7 @@
 # macOS Client 迁至 Electron 与 React
 
+> [ADR 0025](0025-managed-machine-lifetime.md) 已调整应用托管的启动、退出与更新策略，待实施。
+
 > 更新：[ADR 0019](0019-local-checks-and-desktop-release.md) 取代本文的远端 CI 要求。
 
 依据 [#97](https://github.com/youranreus/Koto/issues/97) 和 [#91 的七项修订](https://github.com/youranreus/Koto/issues/91#issuecomment-7727398079)，本决策已替代 [ADR 0006](0006-native-swiftui-client-and-shared-apple-core.md) 的 macOS 条款。Swift 桌面参考基线为 `2eb57c5`，iOS 继续采用 SwiftUI、原有材质、Swift 生成链和离线 Diff。
