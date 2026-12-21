@@ -12,6 +12,7 @@ import {
   updatesChannel,
   type View,
 } from "./access.ts";
+import { copyChannel } from "./clipboard.ts";
 import { diffChannel, gitGesture, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { parseSettings, settingsChannel, settingsGesture } from "./settings-access.ts";
@@ -165,6 +166,19 @@ window.addEventListener(
 );
 
 contextBridge.exposeInMainWorld("koto", {
+  async copy(text: string, html?: string) {
+    const event = activation?.event;
+    activation = undefined;
+    if (
+      !event ||
+      event.eventPhase === Event.NONE ||
+      (event.type !== "click" && event.type !== "keydown") ||
+      !targetElement(event)?.closest("button, [role=button], [role=menuitem], a, input") ||
+      typeof text !== "string"
+    )
+      throw Error("拒绝访问");
+    await ipcRenderer.invoke(copyChannel, text, ...(html === undefined ? [] : [html]));
+  },
   terminal,
   onTerminal,
   settings: async (...args: unknown[]) => {

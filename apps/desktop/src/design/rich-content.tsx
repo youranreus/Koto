@@ -1,5 +1,7 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useContext, useEffect, useId, useState } from "react";
+import { copyFailure, copyText } from "../clipboard.ts";
+import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
 import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
 import {
   getLineNumberDigits,
@@ -48,35 +50,21 @@ export interface RichContentCallbacks {
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }
 
+// The offline UIKit reader forwards the record to its own native bridge.
+function hasReaderBridge() {
+  return Boolean(
+    (window as Window & { webkit?: { messageHandlers?: { reader?: unknown } } }).webkit
+      ?.messageHandlers?.reader,
+  );
+}
+
 export async function writeClipboardDual(
   tsv: string,
   html: string,
   onRecord?: (record: CopyRecord) => void,
 ): Promise<void> {
+  if (!(onRecord && hasReaderBridge())) await copyText(tsv, html);
   onRecord?.({ kind: "table-dual", text: tsv, html, timestampMs: Date.now() });
-  try {
-    if (
-      typeof navigator !== "undefined" &&
-      navigator.clipboard &&
-      "write" in navigator.clipboard &&
-      typeof ClipboardItem !== "undefined"
-    ) {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/plain": new Blob([tsv], { type: "text/plain" }),
-          "text/html": new Blob([html], { type: "text/html" }),
-        }),
-      ]);
-      return;
-    }
-  } catch {
-    // Fall back to writeText below
-  }
-  try {
-    await navigator.clipboard?.writeText(tsv);
-  } catch {
-    // Ignore clipboard permission errors in headless environments
-  }
 }
 
 export async function writeClipboardText(
@@ -84,12 +72,8 @@ export async function writeClipboardText(
   kind: CopyRecord["kind"],
   onRecord?: (record: CopyRecord) => void,
 ): Promise<void> {
+  if (!(onRecord && hasReaderBridge())) await copyText(text);
   onRecord?.({ kind, text, timestampMs: Date.now() });
-  try {
-    await navigator.clipboard?.writeText(text);
-  } catch {
-    // Ignore clipboard permission errors in headless environments
-  }
 }
 
 export function TimedCopyIconButton({
@@ -105,13 +89,7 @@ export function TimedCopyIconButton({
   className?: string;
   showLabel?: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const [copied, confirmCopy] = useCopyFeedback();
 
   return (
     <button
@@ -122,8 +100,7 @@ export function TimedCopyIconButton({
       title={copied ? copiedLabel : label}
       onClick={(e) => {
         e.stopPropagation();
-        void onCopy();
-        setCopied(true);
+        void confirmCopy(label, onCopy);
       }}
     >
       <Icon name={copied ? "check" : "copy"} size="sm" />
@@ -453,6 +430,13 @@ export function RichTableView({
   title?: string;
   callbacks: RichContentCallbacks;
 }) {
+  const notify = useContext(CopyNotice);
+  function copyFromMenu(write: Promise<void>) {
+    void write.then(
+      () => notify("已复制"),
+      () => notify(copyFailure),
+    );
+  }
   const tsv = serializeTableToTsv(table);
   const html = serializeTableToHtml(table);
   const markdown = serializeTableToMarkdown(table);
@@ -485,14 +469,14 @@ export function RichTableView({
       </ContextMenu.Trigger>
       <ContextMenu.Content>
         <ContextMenu.Item
-          onSelect={() => void writeClipboardDual(tsv, html, callbacks.onCopyRecord)}
+          onSelect={() => copyFromMenu(writeClipboardDual(tsv, html, callbacks.onCopyRecord))}
         >
           <Icon name="copy" size="sm" />
           复制为表格
         </ContextMenu.Item>
         <ContextMenu.Item
           onSelect={() =>
-            void writeClipboardText(markdown, "table-markdown", callbacks.onCopyRecord)
+            copyFromMenu(writeClipboardText(markdown, "table-markdown", callbacks.onCopyRecord))
           }
         >
           <Icon name="code" size="sm" />
@@ -654,6 +638,7 @@ export function ZoomOverlay({
   close: () => void;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }) {
+  const [copied, confirmCopy] = useCopyFeedback();
   const [scale, setScale] = useState(1);
 
   return (
@@ -666,28 +651,32 @@ export function ZoomOverlay({
                 variant="secondary"
                 size="sm"
                 onClick={() =>
-                  void writeClipboardDual(
-                    serializeTableToTsv(payload.table),
-                    serializeTableToHtml(payload.table),
-                    onCopyRecord,
+                  void confirmCopy("table", () =>
+                    writeClipboardDual(
+                      serializeTableToTsv(payload.table),
+                      serializeTableToHtml(payload.table),
+                      onCopyRecord,
+                    ),
                   )
                 }
               >
-                <Icon name="copy" size="sm" />
+                <Icon name={copied === "table" ? "check" : "copy"} size="sm" />
                 复制为表格
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() =>
-                  void writeClipboardText(
-                    serializeTableToMarkdown(payload.table),
-                    "table-markdown",
-                    onCopyRecord,
+                  void confirmCopy("markdown", () =>
+                    writeClipboardText(
+                      serializeTableToMarkdown(payload.table),
+                      "table-markdown",
+                      onCopyRecord,
+                    ),
                   )
                 }
               >
-                <Icon name="code" size="sm" />
+                <Icon name={copied === "markdown" ? "check" : "code"} size="sm" />
                 复制 Markdown 原文
               </Button>
             </div>

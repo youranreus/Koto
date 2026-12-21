@@ -2556,6 +2556,49 @@ test("offline navigation keeps the last readable text when the directory has adv
   });
 });
 
+test("an oversized newest history leaves all 64 smaller sessions readable after restart", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-history-budget-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = new FileLocalStorage(dir, { historyBytes: 128 * 1024 });
+  const large = { ...session, sessionId: "large" };
+  storage.directoryCache.save({
+    machineId: "local",
+    epochId: "epoch",
+    projects: [project],
+    sessions: [session, large],
+  });
+  storage.history.save({ epochId: "epoch", session, events: [accepted] });
+  for (let i = 1; i < 64; i++)
+    storage.history.save({
+      epochId: "epoch",
+      session: { ...session, sessionId: String(i) },
+      events: [],
+    });
+  storage.history.save({
+    epochId: "epoch",
+    session: large,
+    events: [
+      {
+        ...accepted,
+        channel: "session:large",
+        payload: { ...accepted.payload, sessionId: "large", text: "x".repeat(128 * 1024) },
+      },
+    ],
+  });
+  await expect
+    .poll(() => storage.history.load("large") === undefined, { timeout: 2000 })
+    .toBe(true);
+  const restarted = new FileLocalStorage(dir);
+  const client = new LocalClient({ storage: restarted });
+  await client.selectSession("large");
+  await client.selectSession("s");
+  expect(client.snapshot().events[0]?.payload.text).toBe("go");
+  for (let i = 1; i < 64; i++)
+    expect(restarted.history.load(String(i))?.session.sessionId).toBe(String(i));
+});
+
 test("background history eviction keeps newer sessions readable across restarts", async ({
   onTestFinished,
 }) => {

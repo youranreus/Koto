@@ -19,10 +19,12 @@ import type {
   Snapshot,
   View,
 } from "../access.ts";
+import { copyFailure, copyText } from "../clipboard.ts";
 import type { ServiceAction, ServiceReport } from "../service-settings.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
 import type { SystemResult } from "../system-types.ts";
+import { useCopyFeedback } from "../use-copy-feedback.ts";
 import { DeviceTabs } from "./device-tabs.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
@@ -1262,7 +1264,12 @@ export function HubAndDevicesSettingsPanel({
     setPairInvalid(false);
     setPending(true);
     try {
-      await navigator.clipboard?.writeText(trimmed).catch(() => {});
+      try {
+        await copyText(trimmed);
+      } catch {
+        onToast({ message: copyFailure, tone: "danger" });
+        return;
+      }
       const ok = await onIntent({ kind: "pair" });
       if (ok) setPairLink("");
     } finally {
@@ -1270,11 +1277,15 @@ export function HubAndDevicesSettingsPanel({
     }
   }
 
+  const [copied, confirmCopy] = useCopyFeedback();
   async function runHubProjectAction(action: ProjectSettingsRequest, successMessage: string) {
     if (!bridge.projects) return;
     setPending(true);
     try {
-      await bridge.projects(action);
+      const projects = bridge.projects;
+      if (action.kind === "copyLink") {
+        if (!(await confirmCopy("link", () => projects(action)))) return;
+      } else await projects(action);
       setConfirmAction(null);
       onToast({ message: successMessage });
     } catch {
@@ -1368,6 +1379,7 @@ export function HubAndDevicesSettingsPanel({
                       )
                     }
                   >
+                    <Icon name={copied ? "check" : "copy"} size="sm" />
                     复制配对链接
                   </Button>
                   {!view.localEnrolled &&

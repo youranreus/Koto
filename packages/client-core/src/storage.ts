@@ -26,7 +26,7 @@ import { terminalRecoverySchema } from "./terminals.ts";
 
 // Each machine has its own private directory. Only disposable transcripts
 // share this budget. Drafts, attachments and outstanding receipts are separate.
-async function pruneHistory(directory: string) {
+async function pruneHistory(directory: string, maxBytes: number) {
   const entries = [];
   for (const name of await readdir(directory)) {
     if (!/^timeline-[a-f0-9]{64}\.json$/.test(name)) continue;
@@ -37,9 +37,13 @@ async function pruneHistory(directory: string) {
   }
   entries.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
   let bytes = 0;
-  for (const [index, { path, stat }] of entries.entries()) {
-    bytes += stat.size;
-    if (index < 64 && bytes <= 128 * 1024 * 1024) continue;
+  let retained = 0;
+  for (const { path, stat } of entries) {
+    if (retained < 64 && bytes + stat.size <= maxBytes) {
+      retained++;
+      bytes += stat.size;
+      continue;
+    }
     // An atomic save may have replaced this file during the scan.
     if (lstatSync(path, { throwIfNoEntry: false })?.ino === stat.ino) rmSync(path, { force: true });
   }
@@ -114,7 +118,7 @@ export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements Lo
   override save(record: LocalRecord) {
     super.save({ ...record, timelineVersion: 2 });
   }
-  constructor(directory: string) {
+  constructor(directory: string, { historyBytes = 128 * 1024 * 1024 } = {}) {
     super(directory, "local.json", (value) => {
       const record = localRecordSchema.parse(value);
       if (record.timelineVersion === 2) return record;
@@ -156,7 +160,7 @@ export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements Lo
         scheduled = true;
         setTimeout(() => {
           scheduled = false;
-          void pruneHistory(directory).catch(() => {});
+          void pruneHistory(directory, historyBytes).catch(() => {});
         }, 500).unref();
       },
     };

@@ -1,4 +1,5 @@
 import type { DesktopBridge } from "../access.ts";
+import { copyFailure, copyText } from "../clipboard.ts";
 
 // Main validates the active target and handles browser choice and loopback checks.
 export async function openTranscriptLink(
@@ -25,9 +26,9 @@ export async function openTranscriptLink(
   }
   if (!web && /^[a-z][a-z0-9+.-]*:/i.test(target) && !/^file:/i.test(target)) return "不支持此链接";
   try {
-    await navigator.clipboard.writeText(web ? target : target.replace(/^file:(?:\/\/)?/i, ""));
+    await copyText(web ? target : target.replace(/^file:(?:\/\/)?/i, ""));
     return web ? "已复制链接" : "已复制路径";
   } catch {
-    return "复制失败，请检查剪贴板权限。";
+    return copyFailure;
   }
 }

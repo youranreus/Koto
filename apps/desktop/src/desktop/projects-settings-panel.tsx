@@ -11,7 +11,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import logo from "../../assets/app-icon/icon-128.png";
 import type { DesktopBridge, ProjectSettingsRequest, View } from "../access.ts";
+import { copyText } from "../clipboard.ts";
 import { runtimeNames } from "../session-actions.ts";
+import { useCopyFeedback } from "../use-copy-feedback.ts";
 import {
   AUTHORIZATION_LEVELS,
   authorizationLabels,
@@ -590,6 +592,7 @@ export function AboutSettingsPanel({
         ? "日常实例 · 仅远程模式"
         : "日常实例 · 应用托管本机后台服务";
 
+  const [copied, confirmCopy] = useCopyFeedback();
   const copyDiagnostics = () => {
     const lines = [
       `Koto Desktop`,
@@ -603,10 +606,9 @@ export function AboutSettingsPanel({
         ? [`隔离工作目录: ${devRuntime.workspaceDir}`, `隔离数据目录: ${devRuntime.desktopDataDir}`]
         : []),
     ];
-    void navigator.clipboard?.writeText(lines.join("\n")).then(
-      () => onToast({ message: "已复制诊断信息" }),
-      () => onToast({ message: "复制失败，请检查剪贴板权限", tone: "danger" }),
-    );
+    void confirmCopy("diagnostics", () => copyText(lines.join("\n"))).then((ok) => {
+      if (ok) onToast({ message: "已复制诊断信息" });
+    });
   };
 
   return (
@@ -658,6 +660,7 @@ export function AboutSettingsPanel({
             <small>复制协议版本、连接状态与已就绪智能体清单，便于排查问题</small>
           </span>
           <Button size="sm" variant="secondary" onClick={copyDiagnostics}>
+            <Icon name={copied ? "check" : "copy"} size="sm" />
             复制诊断信息
           </Button>
         </div>

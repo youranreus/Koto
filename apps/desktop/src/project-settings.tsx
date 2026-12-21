@@ -1,10 +1,11 @@
 import type { ProjectSettingsData } from "@koto/client-core";
-import { Button, Select, Switch, TextArea } from "@koto/design";
+import { Button, Icon, Select, Switch, TextArea } from "@koto/design";
 import { minAuthorizationLevel, minRuntimeMode } from "@koto/protocol";
 import { useEffect, useId, useState } from "react";
 import type { DesktopBridge, Device, Intent, ProjectSettingsRequest, View } from "./access.ts";
 import styles from "./project-settings.module.css";
 import { runtimeNames } from "./session-actions.ts";
+import { useCopyFeedback } from "./use-copy-feedback.ts";
 
 interface Props {
   bridge: DesktopBridge;
@@ -427,6 +428,7 @@ export function HubSettings(props: Props) {
   const [notice, tell] = useState("");
   const [pending, wait] = useState(false);
   const targetKey = view.targetKey ?? "";
+  const [copied, confirmCopy] = useCopyFeedback();
   const status = view.hubStatus ?? "unpaired";
   async function send(action: ProjectSettingsRequest | { kind: "pair" | "reconnectHub" }) {
     wait(true);
@@ -443,7 +445,10 @@ export function HubSettings(props: Props) {
           throw Error();
       } else {
         if (!bridge.projects) throw Error();
-        await bridge.projects(action);
+        const projects = bridge.projects;
+        if (action.kind === "copyLink") {
+          if (!(await confirmCopy("link", () => projects(action)))) return;
+        } else await projects(action);
         tell(
           action.kind === "copyLink"
             ? "已复制一次性设备配对链接"
@@ -484,7 +489,13 @@ export function HubSettings(props: Props) {
           {status === "connected" && (
             <>
               <p>为另一台设备生成一次性配对链接，10 分钟内有效，请勿分享给他人</p>
-              <Action action={{ targetKey, kind: "copyLink" }} label="复制配对链接" send={send} />
+              <Button
+                data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
+                onClick={() => void send({ targetKey, kind: "copyLink" })}
+              >
+                <Icon name={copied ? "check" : "copy"} size="sm" />
+                复制配对链接
+              </Button>
               {view.machines?.some((m) => m.local && m.connected) && (
                 <Action
                   action={{ targetKey, kind: "enrollLocal" }}

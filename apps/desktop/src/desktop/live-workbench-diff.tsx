@@ -23,6 +23,7 @@ import {
 import { type FileDiffMetadata, parsePatchFiles, VirtualizedFileDiff } from "@pierre/diffs";
 import { FileDiff, Virtualizer } from "@pierre/diffs/react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { copyText } from "../clipboard.ts";
 import { ResizeSash } from "../design/resize-sash.tsx";
 import {
   basename,
@@ -39,6 +40,7 @@ import {
   treePaneSizes,
   type WorkspaceLayout,
 } from "../layout.ts";
+import { useCopyFeedback } from "../use-copy-feedback.ts";
 
 type SavedReview = NonNullable<WorkspaceLayout["review"]>;
 type SummarySnapshot = Extract<DiffResult, { kind: "summary" }>;
@@ -378,7 +380,7 @@ export function LiveWorkbenchDiff({
   const [expandedContext, setExpandedContext] = useState<Record<string, boolean>>({});
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [copiedPath, confirmCopy] = useCopyFeedback();
   const [confirmation, setConfirmation] = useState<GitDiffFileSummary | "commit" | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [commitStageAll, setCommitStageAll] = useState(false);
@@ -387,12 +389,6 @@ export function LiveWorkbenchDiff({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const generationRef = useRef(0);
   const handleRef = useRef("");
-
-  useEffect(() => {
-    if (!copiedPath) return;
-    const t = setTimeout(() => setCopiedPath(null), 2000);
-    return () => clearTimeout(t);
-  }, [copiedPath]);
 
   const rememberBranch = useEffectEvent((summary: SessionDiffSummaryResult) => {
     const branch = summary.branch ?? "";
@@ -617,13 +613,9 @@ export function LiveWorkbenchDiff({
   }
 
   function copyPath(filePath: string) {
-    try {
-      void navigator.clipboard?.writeText(filePath);
-    } catch {
-      // ignore
-    }
-    setCopiedPath(filePath);
-    onNotify(`已复制路径：${filePath}`);
+    void confirmCopy(filePath, () => copyText(filePath)).then((ok) => {
+      if (ok) onNotify(`已复制路径：${filePath}`);
+    });
   }
 
   return (

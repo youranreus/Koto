@@ -2,6 +2,17 @@ import Testing
 @testable import KotoDesign
 
 @Suite struct SentPromptTests {
+    @Test func desktopPasteReplaysInTextOrderWithLegacyFileLast() {
+        let parts = SentPromptPart.layout(
+            "[shot.png](koto-attachment://file/b)$review 说明 [shot.png](koto-attachment://file/a)尾部 $PATH",
+            skills: ["review"], files: ["shot.png", "shot.png", "old.png"], attachmentIDs: ["a", "b", "c"]
+        )
+        #expect(parts.compactMap(\.attachmentIndex) == [1, 0, 2])
+        #expect(parts.filter { $0.attachmentIndex == nil }.map(\.segment) == [
+            .skill(name: "review"), .text(" 说明 "), .text("尾部 $PATH"), .text(" ")
+        ])
+    }
+
     @Test func explicitUploadBindsBeforeSameNamedWorkspaceFile() {
         let parts = SentPromptPart.layout(
             "[photo.png](dir/photo.png)看[别名](koto-attachment://file/b)再看[photo.png](koto-attachment://file/a)",

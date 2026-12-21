@@ -7,10 +7,12 @@ import {
   type RuntimeMode,
 } from "@koto/protocol";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { copyText } from "../clipboard.ts";
 import { HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
 import { Modal } from "../design/shared.tsx";
 import type { LocalView } from "../onboarding-types.ts";
 import { runtimeNames, type SessionOptions } from "../session-actions.ts";
+import { useCopyFeedback } from "../use-copy-feedback.ts";
 
 export type DraftWorkspaceChoice =
   | { kind: "main" }
@@ -183,19 +185,11 @@ export function BranchSwitcher({
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(BRANCH_PAGE_SIZE);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [copiedBranch, setCopiedBranch] = useState<string | null>(null);
+  const [copiedBranch, confirmCopy] = useCopyFeedback();
   const [creating, setCreating] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
   const allBranches = useMemo(
     () => Array.from(new Set([branch, ...branches].filter((b) => b.trim().length > 0))),
     [branch, branches],
@@ -233,10 +227,7 @@ export function BranchSwitcher({
   };
 
   const handleCopyBranch = (name: string) => {
-    void navigator.clipboard?.writeText(name).catch(() => {});
-    setCopiedBranch(name);
-    if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopiedBranch(null), 1600);
+    void confirmCopy(name, () => copyText(name));
   };
 
   const commitCreateBranch = (rawName: string) => {

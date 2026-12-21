@@ -11,6 +11,7 @@ import { Settings } from "./settings.tsx";
 import styles from "./shell.module.css";
 import { Shell } from "./shell.tsx";
 import { SuggestedCommandAction } from "./terminal-dock.tsx";
+import { CopyNotice } from "./use-copy-feedback.ts";
 import { useWorkspaceCommands } from "./workspace-commands.ts";
 
 const initial: View = {
@@ -140,7 +141,7 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   };
   if (!targetKey) return view.error ? <p role="alert">{view.error}</p> : <p>正在打开工作台…</p>;
   return (
-    <>
+    <CopyNotice.Provider value={commands.report}>
       {commands.settings && bridge.settings && (
         <Settings bridge={bridge} run={run} view={view} busy={busy} commands={commands} />
       )}
@@ -291,6 +292,6 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
           </>
         )}
       </Shell>
-    </>
+    </CopyNotice.Provider>
   );
 }

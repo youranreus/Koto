@@ -1,6 +1,7 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
 import { useEffect, useRef, useState } from "react";
 import type { DesktopBridge, View } from "../access.ts";
+import { copyPathWithNotice } from "../clipboard.ts";
 import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
 import { basename } from "../design/workbench-state.ts";
 import type { FileLocation, FileTarget } from "../file-access.ts";
@@ -157,12 +158,7 @@ export function LiveWorkbenchPanel({
   const fileTreeOpen = fileTree.pane.mode !== "collapsed";
 
   function copyText(value: string, notice: string) {
-    try {
-      void navigator.clipboard?.writeText(value);
-    } catch {
-      // Ignore in headless environments
-    }
-    onNotify(notice);
+    copyPathWithNotice(value, onNotify, notice);
   }
 
   function quoteAndUnmaximize(reference: string, snippet?: string) {

@@ -1,6 +1,7 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge } from "../access.ts";
+import { copyPathWithNotice } from "../clipboard.ts";
 import { ResizeSash } from "../design/resize-sash.tsx";
 import {
   basename,
@@ -452,12 +453,7 @@ export function LiveWorkbenchFiles({
 
   const copyText = useCallback(
     (text: string, message: string) => {
-      try {
-        void navigator.clipboard?.writeText(text);
-      } catch {
-        // Ignore in headless environments
-      }
-      onNotify(message);
+      copyPathWithNotice(text, onNotify, message);
     },
     [onNotify],
   );

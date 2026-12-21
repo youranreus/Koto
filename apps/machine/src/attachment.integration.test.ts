@@ -263,18 +263,18 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       // Six attachments, including one larger than the legacy single-request budget.
       const uploadedIds: string[] = [];
       for (let i = 0; i < 5; i++) {
+        const image = i % 2 === 0;
         const res = await fetch(`${httpBase}/api/v1/attachments`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${discovery.loopbackToken}`,
-            "Content-Type": i === 0 ? "image/png" : "text/plain",
-            "X-Koto-Filename": i === 0 ? "shot.png" : `log-${i}.txt`,
-            "X-Koto-Attachment-Source": i === 0 ? "paste_image" : "paste_text",
+            "Content-Type": image ? "image/png" : "text/plain",
+            "X-Koto-Filename": i === 2 ? "path.png" : image ? "shot.png" : `log-${i}.txt`,
+            "X-Koto-Attachment-Source": image ? "paste_image" : "paste_text",
           },
-          body:
-            i === 0
-              ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-              : `log content #${i}`,
+          body: image
+            ? Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array(i).fill(0)])
+            : `log content #${i}`,
         });
         expect(res.status).toBe(201);
         const parsed = attachmentUploadResponseSchema.parse(await res.json());
@@ -312,7 +312,7 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
         }
       });
 
-      const inline = `ECHO_ATTACHMENTS inspect [shot.png](koto-attachment://file/${uploadedIds[0]}) and [ref](koto-attachment://file/unknown)`;
+      const inline = `[shot.png](koto-attachment://file/${uploadedIds[4]})ECHO_ATTACHMENTS inspect [shot.png](koto-attachment://file/${uploadedIds[0]}) and [ref](koto-attachment://file/unknown) [path.png](dir/path.png) end`;
       const promptRes = sessionPromptResultSchema.parse(
         await mux.request(
           "session.prompt",
@@ -335,15 +335,17 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       const blocks = JSON.parse(completedTurnText.slice("ATTACHMENTS:".length)) as Array<
         Record<string, unknown>
       >;
-      expect(blocks).toHaveLength(7);
-      expect(blocks[6]).toMatchObject({ type: "text", text: expect.stringContaining("large.bin") });
-      expect(blocks[0]).toEqual({
-        type: "text",
-        text: "ECHO_ATTACHMENTS inspect shot.png and [ref](koto-attachment://file/unknown)",
-      });
-      expect(blocks[1]).toMatchObject({ type: "image", mimeType: "image/png" });
-      expect(Number(blocks[1]?.dataLength)).toBeGreaterThan(0);
-      expect(blocks[2]).toMatchObject({
+      expect(blocks).toHaveLength(9);
+      expect(blocks[8]).toMatchObject({ type: "text", text: expect.stringContaining("large.bin") });
+      expect(blocks[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+      expect(blocks[1]).toEqual({ type: "text", text: "ECHO_ATTACHMENTS inspect " });
+      expect(blocks[2]).toMatchObject({ type: "image", mimeType: "image/png" });
+      expect(blocks[0]?.dataLength).toBe(16);
+      expect(blocks[2]?.dataLength).toBe(12);
+      expect(blocks[3]).toEqual({ type: "text", text: " and ref [path.png](dir/path.png)" });
+      expect(blocks[4]).toMatchObject({ type: "image" });
+      expect(blocks[5]).toEqual({ type: "text", text: " end" });
+      expect(blocks[6]).toMatchObject({
         type: "resource",
         mimeType: "text/plain",
         hasText: true,

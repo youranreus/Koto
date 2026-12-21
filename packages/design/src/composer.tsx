@@ -6,27 +6,23 @@ import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
 import {
   $createParagraphNode,
+  $createRangeSelectionFromDom,
   $createTextNode,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $hasUpdateTag,
   $isNodeSelection,
   $isRangeSelection,
   $isTextNode,
+  $setSelection,
   CLEAR_HISTORY_COMMAND,
   HISTORY_PUSH_TAG,
   PASTE_TAG,
   SKIP_DOM_SELECTION_TAG,
   TextNode,
 } from "lexical";
-import {
-  type ClipboardEventHandler,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ClipboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./composer.module.css";
 import { FileIcon } from "./file-icon.tsx";
 import { MentionNode } from "./mention-node.tsx";
@@ -65,7 +61,10 @@ type Props = {
   panel?: boolean | undefined;
   onChange: (value: string) => void;
   onSubmit: () => void;
-  onPaste?: ClipboardEventHandler<HTMLDivElement>;
+  onPaste?: (
+    event: ClipboardEvent<HTMLDivElement>,
+    insertFile: (label: string, token: string) => boolean,
+  ) => void;
   complete?: Complete | undefined;
   completeEmptyMessages?: { file?: string | undefined; skill?: string | undefined } | undefined;
   context?: string;
@@ -382,7 +381,33 @@ function Editor({
         composing.current = false;
       }}
       onPasteCapture={(event) => {
-        onPaste?.(event);
+        const range = editor.read(() => {
+          const selection =
+            $createRangeSelectionFromDom(window.getSelection(), editor) ?? $getSelection();
+          return $isRangeSelection(selection) ? selection.clone() : null;
+        });
+        onPaste?.(event, (label, token) => {
+          if (!range || previousContext.current !== context || !editor.getRootElement())
+            return false;
+          let inserted = false;
+          const focused = document.activeElement === editor.getRootElement();
+          editor.update(
+            () => {
+              if (
+                !$getNodeByKey(range.anchor.key)?.isAttached() ||
+                !$getNodeByKey(range.focus.key)?.isAttached()
+              )
+                return;
+              $setSelection(range);
+              const chip = new MentionNode({ kind: "file", label, token });
+              range.insertNodes([chip]);
+              chip.selectNext(0, 0);
+              inserted = true;
+            },
+            { discrete: true, tag: focused ? HISTORY_PUSH_TAG : SKIP_DOM_SELECTION_TAG },
+          );
+          return inserted;
+        });
         if (event.defaultPrevented) event.stopPropagation();
       }}
       onKeyDownCapture={(event) => {

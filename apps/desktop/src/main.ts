@@ -33,6 +33,8 @@ import {
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
 import { pastedAttachment, validDroppedPaths } from "./attachment-input.ts";
+import { copyChannel } from "./clipboard.ts";
+import { writeCopy } from "./clipboard-main.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { localMachineEnrolled } from "./discovery.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
@@ -385,6 +387,11 @@ function start() {
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
   );
+  ipcMain.handle(copyChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event) || !main?.isFocused() || panels)
+      throw new StatusDenied("拒绝访问");
+    await writeCopy(args);
+  });
   ipcMain.handle(systemChannel, async (event, ...args: unknown[]) => {
     const intent = systemIntent(main?.webContents, event, args);
     if (intent.kind === "menu") {

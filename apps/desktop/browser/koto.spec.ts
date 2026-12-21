@@ -604,6 +604,11 @@ async function openAttachmentComposer(page: Page) {
       detail: "ready",
       pending: false,
     };
+    const saved = sessionStorage.getItem("pastedDraft");
+    if (saved) {
+      view.composer = JSON.parse(saved);
+      view.attachmentUploads = { attachment: "ready" };
+    }
     Object.assign(window, {
       setUploadState(state: "uploading" | "failed" | "ready") {
         view.attachmentUploads = { attachment: state };
@@ -611,6 +616,9 @@ async function openAttachmentComposer(page: Page) {
       },
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        complete: async () => [
+          { kind: "skill", label: "review", token: "$review", displayName: "Code Review" },
+        ],
         listen(fn: typeof publish) {
           publish = fn;
           return () => {};
@@ -619,7 +627,21 @@ async function openAttachmentComposer(page: Page) {
           await (
             window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
           ).recordIntent(intent);
-          if (intent.kind === "attachFile") {
+          if (intent.kind === "draft" && view.composer?.attachments?.[0]?.filename === "shot.png") {
+            sessionStorage.setItem(
+              "pastedDraft",
+              JSON.stringify({ ...view.composer, prompt: intent.prompt }),
+            );
+          }
+          if (intent.kind === "pasteAttachment") {
+            view.composer = {
+              projectId: "p",
+              sessionId: "s",
+              prompt: "",
+              attachments: [{ id: "attachment", filename: "shot.png", sizeBytes: 12 }],
+            };
+            view.attachmentUploads = { attachment: "uploading" };
+          } else if (intent.kind === "attachFile") {
             if (!cancelled) cancelled = true;
             else
               view.composer = {
@@ -633,18 +655,19 @@ async function openAttachmentComposer(page: Page) {
           } else if (intent.kind === "removeAttachment") {
             view.composer = undefined;
           } else if (intent.kind === "prompt") {
+            const filename = view.composer?.attachments?.[0]?.filename ?? "说明.md";
             view.composer = undefined;
             view.rows = [
               ...view.rows,
               {
                 id: `u-${view.revision + 1}`,
                 kind: "user",
-                text: [intent.prompt, ...(intent.attachmentIds?.length ? ["说明.md"] : [])]
+                text: [intent.prompt, ...(intent.attachmentIds?.length ? [filename] : [])]
                   .filter(Boolean)
                   .join("\n"),
                 body: intent.prompt,
                 ...(intent.attachmentIds?.length
-                  ? { attachments: [{ id: "attachment", filename: "说明.md" }] }
+                  ? { attachments: [{ id: "attachment", filename }] }
                   : {}),
               },
             ];
@@ -657,6 +680,43 @@ async function openAttachmentComposer(page: Page) {
   await page.goto(`${server.url}/app?desktop=koto`);
   return calls;
 }
+
+test("技能后在文字中间粘贴图片，上传和失焦后保留标签和插入点", async ({ page }) => {
+  const calls = await openAttachmentComposer(page);
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.click();
+  await page.keyboard.insertText("$rev");
+  await page.getByRole("option", { name: /Code Review/ }).click();
+  await page.keyboard.insertText("左尾");
+  await input.press("ArrowLeft");
+  await input.evaluate((node) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(input.locator('[data-chip="shot.png"]')).toBeVisible();
+  await expect(input.locator('[data-chip="Code Review"]')).toBeVisible();
+  await page.keyboard.insertText("右 $PATH ");
+  await input.blur();
+  await page.evaluate(() =>
+    (window as unknown as { setUploadState(s: string): void }).setUploadState("ready"),
+  );
+  await input.focus();
+  await expect(input.locator("[data-mention-kind=skill]")).toHaveCount(1);
+  await expect
+    .poll(() => calls.filter((i) => i.kind === "draft").at(-1))
+    .toMatchObject({ prompt: "$review 左[shot.png](#att-attachment)右 $PATH 尾" });
+  await page.reload();
+  await expect(input.locator("[data-chip]")).toHaveText(["Code Review", "shot.png"]);
+  await input.focus();
+  await input.press("Enter");
+  await expect
+    .poll(() => calls.find((i) => i.kind === "prompt"))
+    .toMatchObject({ prompt: "$review 左[shot.png](#att-attachment)右 $PATH 尾" });
+  await expect(page.locator(".userBubble")).toContainText(/Code Review 左shot.png右 \$PATH 尾/);
+});
 
 test("附件上传失败和重试期间禁止发送，就绪后等待手动发送", async ({ page }) => {
   const calls = await openAttachmentComposer(page);
@@ -690,7 +750,11 @@ test("附件上传失败和重试期间禁止发送，就绪后等待手动发�
   await expect(send).toBeEnabled();
   expect(prompts()).toHaveLength(0);
   await send.click();
-  await expect.poll(prompts).toMatchObject([{ prompt: "手动发送", attachmentIds: ["attachment"] }]);
+  await expect
+    .poll(prompts)
+    .toMatchObject([
+      { prompt: "手动发送 [说明.md](#att-attachment)", attachmentIds: ["attachment"] },
+    ]);
 });
 
 test("加号调用原生选取，取消不改输入，支持移除和单独发送附件", async ({ page }) => {
@@ -725,7 +789,7 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
     .toMatchObject({
       kind: "prompt",
       sessionId: "s",
-      prompt: "附带说明",
+      prompt: "附带说明 [说明.md](#att-attachment)",
       attachmentIds: ["attachment"],
     });
   await expect(inlineChip).toHaveCount(0);
@@ -742,10 +806,89 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
     .toMatchObject({
       kind: "prompt",
       sessionId: "s",
-      prompt: "",
+      prompt: "[说明.md](#att-attachment)",
       attachmentIds: ["attachment"],
     });
   await expect(inlineChip).toHaveCount(0);
+});
+
+async function openCopyFixture(page: Page, kind: "assistant" | "user", text: string) {
+  await page.addInitScript(
+    (row) => {
+      Object.assign(window, {
+        kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+        koto: {
+          copy: async (text: string, html?: string) => {
+            if (Reflect.get(window, "denyCopy")) throw Error("denied");
+            Object.assign(window, { pasted: { text, html } });
+          },
+          listen: () => () => {},
+          local: async () => ({
+            revision: 1,
+            targetKey: "local",
+            connected: true,
+            projectId: "p",
+            projects: [{ id: "p", name: "工作区", path: "/example" }],
+            sessionId: "s",
+            session: { title: "测试", cwd: "/example" },
+            rows: [{ id: "u", ...row }],
+            detail: "ready",
+            pending: false,
+            harnesses: [],
+          }),
+        },
+      });
+    },
+    { kind, text },
+  );
+  await page.goto(`${server.url}/app?desktop=koto`);
+}
+
+test("表格同时复制制表符文本和安全 HTML，菜单失败时提示", async ({ page }) => {
+  await openCopyFixture(page, "assistant", "| 名字 | 值 |\n| --- | --- |\n| A&B | 42 |");
+  const table = page.getByRole("table");
+  await table.hover();
+  await page.getByRole("button", { name: "复制表格" }).click();
+  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toEqual({
+    text: "名字\t值\nA&B\t42",
+    html: "<table><thead><tr><th>名字</th><th>值</th></tr></thead><tbody><tr><td>A&amp;B</td><td>42</td></tr></tbody></table>",
+  });
+  await page.evaluate(() => Object.assign(window, { denyCopy: true }));
+  await table.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "复制 Markdown 原文" }).click();
+  await expect(page.getByText("复制失败，请重试。")).toBeVisible();
+});
+
+test("复制等待写入确认，拒绝后显示错误并允许重试", async ({ page }) => {
+  const raw = "**测试**\n\n```js\nconst x = 42;\n```";
+  await openCopyFixture(page, "assistant", raw);
+  await page.evaluate(() => {
+    window.koto.copy = (text) =>
+      new Promise<void>((resolve, reject) => {
+        Object.assign(window, {
+          rejectCopy: reject,
+          acceptCopy: () => {
+            Object.assign(window, { pasted: text });
+            resolve();
+          },
+        });
+      });
+  });
+  const copy = page.getByRole("button", { name: "复制本轮回复" });
+  await copy.click();
+  await expect(copy).toBeVisible();
+  await page.evaluate(() => Reflect.get(window, "rejectCopy")());
+  await expect(page.getByText("复制失败，请重试。")).toBeVisible();
+  await copy.click();
+  await page.evaluate(() => Reflect.get(window, "acceptCopy")());
+  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe(raw);
+  await expect(copy).toBeVisible();
+  await page.locator("pre").first().hover();
+  await page.getByRole("button", { name: "复制代码" }).click();
+  await page.evaluate(() => Reflect.get(window, "acceptCopy")());
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe("const x = 42;");
 });
 
 test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏出", async ({ page }) => {

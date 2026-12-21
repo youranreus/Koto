@@ -87,6 +87,7 @@ export type ProjectSettingsRequest =
   | import("@koto/client-core").ProjectRequest
   | { targetKey: string; kind: "copyLink" | "unpair" | "enrollLocal" };
 export interface DesktopBridge extends Partial<SystemBridge> {
+  copy?(text: string, html?: string): Promise<void>;
   terminal?: import("./terminal-access.ts").TerminalBridge;
   onTerminal?(
     listener: (frame: import("./terminal-access.ts").TerminalFrame) => void | Promise<void>,

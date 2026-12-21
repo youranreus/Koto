@@ -50,6 +50,7 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        copy: record.recordCopy,
         listen: () => () => {},
         local: async () => view,
         system: async (intent: SystemIntent) => {
@@ -58,7 +59,6 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
         },
       },
     });
-    Object.defineProperty(navigator, "clipboard", { value: { writeText: record.recordCopy } });
     document.addEventListener("copy", (e) => {
       e.preventDefault();
       void record.recordCopy(window.getSelection()?.toString() ?? "");
@@ -77,12 +77,12 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
   await page.mouse.up();
   await page.keyboard.press("ControlOrMeta+c");
   await expect.poll(() => copies[0]).toBe("你好");
-  const link = page.locator(".inlineLink").first();
+  const link = page.getByRole("button", { name: "《我的叔叔于勒》读后感" });
   await expect(link).toHaveCSS("cursor", "pointer");
   await expect(link).toHaveCSS("opacity", "1");
   const metrics = await link.evaluate((el) => {
     const p = el.closest("p");
-    if (!p?.firstChild || !el.firstChild?.firstChild) throw Error("缺少正文");
+    if (!p?.firstChild || !el.firstChild) throw Error("缺少正文");
     const textBounds = (node: Node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -92,7 +92,7 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
     color.style.color = "var(--koto-accent-text)";
     p.append(color);
     const result = {
-      delta: textBounds(el.firstChild.firstChild).y - textBounds(p.firstChild).y,
+      delta: textBounds(el.firstChild).y - textBounds(p.firstChild).y,
       accent: getComputedStyle(color).color,
       actual: getComputedStyle(el).color,
     };
@@ -105,10 +105,10 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
   await expect
     .poll(() => actions)
     .toEqual([{ kind: "web", url: "https://example.org/story", targetKey: "active" }]);
-  await page.locator(".inlineLink").last().click();
+  await page.getByRole("button", { name: "文章", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("已复制路径");
   expect(copies.at(-1)).toBe("/tmp/文章.md");
-  const file = page.locator(".fileLinkInline");
+  const file = page.getByRole("button", { name: "src/chart.ts:18" });
   await expect(file).toHaveCSS("cursor", "pointer");
   await file.click();
   await expect.poll(() => copies.at(-1)).toBe("src/chart.ts:18");

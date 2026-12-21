@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, View } from "../access.ts";
 import { terminalGesture } from "../terminal-access.ts";
 import {
+  CopyTerminalSelection,
   type TerminalCommands,
   TerminalRunActionsPopover,
   useTerminalRuntime,
@@ -148,6 +149,7 @@ export function LiveWorkbenchTerminal({
         <div className="wbToolbarSpacer" />
 
         <div className="wbToolbarGroup">
+          <CopyTerminalSelection id={item.id} />
           <Button
             variant="ghost"
             size="sm"

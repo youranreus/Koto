@@ -204,6 +204,8 @@ export interface HarnessExternalSessionInfo {
 }
 
 export interface HarnessPromptAttachment {
+  /** UTF-16 position in the original prompt. Unpositioned files follow the text. */
+  readonly offset?: number;
   readonly attachmentId: string;
   readonly filename: string;
   readonly mimeType: string;
