@@ -553,7 +553,9 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
     .poll(() => calls.at(-1))
     .toMatchObject({ kind: "prompt", sessionId: "s", prompt: "前[b.ts](src/b.ts) $ask-matt 后" });
   await expect(page.getByText("引导", { exact: true })).toBeVisible();
-  await expect(page.locator(".userBubble [data-mention-kind=file]")).toHaveText("b.ts");
+  await expect(
+    page.locator(".userBubble").getByRole("button", { name: "b.ts", exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".userBubble [data-mention-kind=skill]")).toHaveText("Ask Matt");
   await page.evaluate(() => {
     window.dispatchEvent(new Event("turn-finished"));
@@ -765,7 +767,7 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
   });
   await page.goto(`${server.url}/app?desktop=koto`);
   const bubble = page.locator(".userBubble");
-  const file = bubble.locator("[data-mention-kind=file]");
+  const file = bubble.getByRole("button", { name: "《羊脂球》读后感.md" });
   const copy = bubble.getByRole("button", { name: "复制用户消息" });
   await file.hover();
   await expect(copy).toBeVisible();
@@ -4015,6 +4017,12 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
   // 6. Transcript file link opens src/app.ts in workbench; HTML code block opens isolated sandbox tab
   await page.getByRole("button", { name: /src\/app\.ts:12/ }).click();
   await expect(page.locator("[data-wb-file-path='src/app.ts']")).toBeVisible();
+
+  await expect(page.getByText("export const line12 = 12;", { exact: true })).toBeVisible();
+  await page.locator("[data-wb-file-menu='true']").click();
+  await page.getByRole("menuitem", { name: "转到行…" }).click();
+  await expect(page.getByLabel("指定行号")).toHaveValue("12");
+  await page.getByLabel("指定行号").press("Escape");
 
   await page.getByRole("button", { name: "预览 HTML" }).click();
   const sandboxFrame = page.locator("iframe[sandbox='allow-scripts']");

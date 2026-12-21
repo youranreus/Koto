@@ -171,7 +171,8 @@ function sourceMarks(
           node.properties["data-md-start"] = position.start.offset;
           node.properties["data-md-end"] = position.end.offset;
         }
-        if (decorate && node.tagName === "a") {
+        if (node.tagName === "a") {
+          if (!decorate) continue;
           const label = node.children.length === 1 ? node.children[0] : undefined;
           const attachment =
             label?.type === "text" &&
@@ -201,13 +202,20 @@ function sourceMarks(
         }
         const children: ElementNode["children"] = [];
         let cursor = 0;
-        for (const { start, end } of skillMentions(node.value, skills)) {
+        const marks = skillMentions(node.value, skills).map((mark) => ({ ...mark, href: "" }));
+        for (const match of node.value.matchAll(
+          /(?<!\S)[\w./-]+:L?\d+(?:-L?\d+)?(?=$|[\s,，。])/g,
+        )) {
+          const href = documentPath(match[0]);
+          if (href) marks.push({ start: match.index, end: match.index + href.length, href });
+        }
+        for (const { start, end, href } of marks.sort((a, b) => a.start - b.start)) {
           if (start > cursor)
             children.push({ type: "text", value: node.value.slice(cursor, start) });
           children.push({
             type: "element",
-            tagName: "span",
-            properties: { className: [styles.mention ?? ""], "data-skill": true },
+            tagName: href ? "a" : "span",
+            properties: href ? { href } : { className: [styles.mention ?? ""], "data-skill": true },
             children: [{ type: "text", value: node.value.slice(start, end) }],
           });
           cursor = end;
@@ -243,8 +251,18 @@ function sourceMarks(
 // File destinations are inert buttons. The workspace checks the decoded path
 // against the active checkout before requesting anything from its owner.
 function documentPath(href: string) {
+  if (/^file:\/\/(?!\/)/i.test(href)) return;
   const relative = href.replace(/^(?:file:(?:\/\/)?\/?|\/(?!\/)|koto-session-file:\/(?!\/))/, "");
-  return workspacePath(relative.replace(/(\.\w+):L?\d+(?:-L?\d+)?$/, "$1")) ? href : undefined;
+  const path = relative.replace(/:L?\d+(?:-L?\d+)?$/, "");
+  // A bare name followed by a colon is also a URI scheme. Only accept
+  // conventional extensionless filenames in this ambiguous form.
+  if (
+    path !== relative &&
+    /^[a-z][a-z\d+-]*$/i.test(path) &&
+    !/^(README|LICENSE|Makefile|Dockerfile|CHANGELOG|CONTRIBUTING|NOTICE)$/i.test(path)
+  )
+    return;
+  return workspacePath(path) ? href.replace(/^file:(?!\/)/, "") : undefined;
 }
 // Keep earlier text nodes mounted while appending. Bound the animated tail,
 // but defer coalescing selected nodes until the selection is released.
@@ -346,7 +364,7 @@ const components: Components = {
     if (
       typeof children === "string" &&
       onLink &&
-      /^[\w./-]+\.\w+(?::\d+(?:-\d+)?)?$/.test(children) &&
+      /^[\w./-]+(?:\.\w+|:L?\d+(?:-L?\d+)?)$/.test(children) &&
       documentPath(children)
     )
       return (

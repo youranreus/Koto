@@ -5,8 +5,9 @@ import { expect, test } from "@playwright/test";
 import { build } from "esbuild";
 import fixture from "../src/design/reading-fixture.json" with { type: "json" };
 
-for (const mobile of [false, true])
-  test(mobile ? "离线 iOS 阅读页" : "桌面阅读页", async ({ page }, info) => {
+for (const mobile of [false, true]) {
+  const reading = test.extend({ hasTouch: mobile });
+  reading(mobile ? "离线 iOS 阅读页" : "桌面阅读页", async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -38,6 +39,7 @@ for (const mobile of [false, true])
           contents: `
  import {createRoot} from "react-dom/client";
  import {useState} from "react";
+ import {RichMarkdown} from "./rich-content.tsx";
  import {CodingTurnView} from "./message-views.tsx";
  import "./style.css";
  const root=createRoot(document.querySelector("main"));
@@ -50,8 +52,9 @@ for (const mobile of [false, true])
  {id:"cmd",kind:"command",label:"pnpm test",command:"pnpm test",startMs:3,status:"done"},
  {id:"text",kind:"markdown",text,startMs:4,streaming:running}]}}
  sessionId="sample" agentFontSize={15} foldOverrides={folds} onToggleFold={(key,next)=>set({...folds,[key]:next})}
- callbacks={{sessionKind:"coding",onCopyRecord:r=>emit("copy",r.text),onOpenFile:f=>emit("file",f.path+":"+f.line)}} isLatestTurn/>;
+ callbacks={{sessionKind:"coding",onCopyRecord:r=>emit("copy",r.text),onOpenFile:f=>emit("file",f.href)}} isLatestTurn/>;
  }
+ window.preview=text=>root.render(<RichMarkdown preview text={text} callbacks={{onCopyRecord:r=>emit("copy",r.text)}}/>);
  window.update=props=>root.render(<Mac {...props}/>);
  `,
         },
@@ -105,6 +108,63 @@ for (const mobile of [false, true])
       );
       await expect(page.getByText(fixture.intro)).toBeVisible();
     }
+    await display(
+      [
+        "[说明](README:8) README:8-12 `README:8`",
+        "[危险](javascript:8) [数据](data:8) [外部](tel:8) [越界](../README:8) [远程](file://host/path)",
+        "~~~text",
+        "README:8",
+        "~~~",
+      ].join("\n"),
+      false,
+    );
+    for (const name of ["说明", "README:8-12", "README:8"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      await expect(button).toBeVisible();
+      await button.click();
+    }
+    expect(
+      await page.evaluate(() =>
+        Reflect.get(window, "events").filter(
+          (event: { action: string }) => event.action === "file",
+        ),
+      ),
+    ).toEqual(["README:8", "README:8-12", "README:8"].map((value) => ({ action: "file", value })));
+    await expect(page.getByRole("button", { name: /危险|数据|外部|越界|远程/ })).toHaveCount(0);
+    await expect(page.locator("pre")).toHaveText("README:8");
+    await expect(page.locator("pre button")).toHaveCount(0);
+    const longLine = `const text = '${"0123456789".repeat(16)}END';`;
+    await page.evaluate((text) => {
+      const preview = Reflect.get(window, "preview");
+      if (preview) return preview(text);
+      Reflect.get(window, "renderRows")(
+        [{ top: 0, row: { id: "preview", mode: "preview", text } }],
+        "light",
+        1,
+      );
+    }, `~~~javascript\n${longLine}\n~~~`);
+    const pre = page.locator("pre");
+    await expect(pre).toHaveText(longLine);
+    if (!mobile) await pre.hover();
+    const copy = page.getByRole("button", { name: "复制代码" });
+    await expect(copy).toHaveCSS("opacity", "1");
+    const bounds = await pre.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return { right: range.getBoundingClientRect().right, scroll: el.scrollLeft };
+    });
+    expect(bounds.scroll).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath("preview-end.png") });
+    for (const control of [page.getByText("javascript", { exact: true }), copy]) {
+      const left = await control.evaluate((el) => el.getBoundingClientRect().left);
+      expect(bounds.right).toBeLessThanOrEqual(left);
+    }
+    await copy.click();
+    expect(await page.evaluate(() => Reflect.get(window, "events"))).toContainEqual({
+      action: "copy",
+      value: longLine,
+    });
     const code = "@src/app.ts [skill:test] $test";
     await display(
       "正文",
@@ -148,7 +208,7 @@ for (const mobile of [false, true])
     expect(await page.evaluate(() => Reflect.get(window, "events"))).toEqual(
       expect.arrayContaining([
         { action: "copy", value: "const order = [1, 2, 3];" },
-        { action: "file", value: mobile ? "src/app.ts#L12" : "src/app.ts:12" },
+        { action: "file", value: "src/app.ts#L12" },
       ]),
     );
     await page.locator("[data-activity-group] > button").click();
@@ -160,6 +220,7 @@ for (const mobile of [false, true])
     await expect(page.locator('img[alt*="graph"]')).toBeVisible();
     expect(errors).toEqual([]);
   });
+}
 
 test("离线阅读保留工具展开状态，窄屏大字时表格与代码独立滚动", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });

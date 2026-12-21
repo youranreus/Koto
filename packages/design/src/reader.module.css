@@ -238,12 +238,19 @@
   background: var(--koto-fill-inline-code);
   border-radius: var(--koto-radius-xs);
 }
-.block pre {
-  padding: var(--koto-ade-code-block-padding-block) var(--koto-ade-code-block-padding-inline);
+.block:has(> pre) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(32%) auto;
+  column-gap: var(--koto-spacing-xxs);
+  align-items: start;
   border: var(--koto-hairline-width) solid var(--koto-border-secondary);
   border-radius: var(--koto-radius-base);
   background: var(--koto-bg-pane);
   color: var(--koto-text-primary);
+}
+.block > pre {
+  grid-area: 1 / 1;
+  padding: var(--koto-ade-code-block-padding-block) var(--koto-ade-code-block-padding-inline);
   overflow: auto;
 }
 .block pre,
@@ -259,6 +266,11 @@
   height: var(--koto-ade-code-block-copy-size);
   min-width: var(--koto-ade-code-block-copy-size);
   opacity: 0;
+}
+.block > pre + .copy {
+  grid-area: 1 / 3;
+  position: static;
+  margin: var(--koto-spacing-xxs);
 }
 .block:hover > .copy,
 .block > .copy:focus-visible {
@@ -315,6 +327,15 @@ button.mention {
   pointer-events: none;
   font: 0.85em var(--koto-font-mono);
   user-select: none;
+}
+.block:has(> pre) > .language {
+  grid-area: 1 / 2;
+  position: static;
+  margin-top: var(--koto-spacing-xs);
+  overflow-wrap: anywhere;
+}
+.block:has(> pre) > .commandAction {
+  grid-column: 1 / -1;
 }
 @media (hover: none) {
   .block > .copy {
