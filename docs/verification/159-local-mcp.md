@@ -1,6 +1,6 @@
 # #159 本地 MCP 验证
 
-2026-12-21 在集成提交 `f4e8171` 上运行 Vitest 5.1.2，主组 23 个文件 153 项、补充组 2 个文件 5 项，共 158 项全部通过。评审修复后的复测待补充。本轮未向真实模型发送提示，未验证界面或安装包。
+2026-12-21 在集成提交 `f4e8171` 上运行 Vitest 5.1.2，主组 23 个文件 153 项、补充组 2 个文件 5 项，共 158 项全部通过。本轮未向真实模型发送提示，未验证界面或安装包。
 
 ## 自动化覆盖
 
@@ -31,3 +31,9 @@ pnpm exec vitest run apps/machine/src/harness-catalog.integration.test.ts tests/
 - Claude 为每次加载分配独立的 `koto_<随机后缀>` 服务名，工具名不变。启动参数遭拒后，首次提示尝试通过 SDK 动态注册一次。Codex 与 ACP 在发现同名配置时保留用户服务，跳过内置服务及其时间线摘要。
 - 通用 ACP 和 Antigravity 默认使用固定列表代理。仅当初始化返回 `agentCapabilities._meta.koto.mcpListChanged: true` 才启用动态发现。仅信任当前会话中由适配端按实际服务填写的 `toolCall._meta.koto.mcp`（`server`、`tool`）。服务在线且工具属于内置只读目录时才代选 `allow_once`。未提供这些扩展的客户端沿用原有审批流程。这两项扩展仅经模拟客户端验证。
 - 本地回环连接中断后，stdio 桥最多重试三次，仅恢复协议初始化和工具列表，未完成的调用报错。动态发现需重新搜索。首次发现前中断、桥进程退出、重试耗尽或客户端拒绝注册时，保留现有聊天，等待客户端自行重连或会话重新加载。Codex、ACP 和 Antigravity 无法在已加载会话中安全替换注册配置。
+
+## 修复后复测
+
+2026-12-21 在 `066d5fd` 上合并运行上述两组 Vitest 用例，25 个文件、162 项全部通过。`pnpm --filter @koto/machine typecheck`、相对 `26fbb73` 变更的 19 个 TypeScript 和 MJS 文件的 Biome 检查以及 `git diff --check 26fbb73` 均通过。
+
+另用真实 Claude Agent SDK 0.3.340 在禁网隔离环境复测独立别名。用户配置的 `koto`、`other` 与注入的 `koto_<随机后缀>` 三个服务均已连接，均能发现工具。此次只验证连接与工具发现，未向模型发送提示。
