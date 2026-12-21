@@ -109,14 +109,18 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
     this.commandWaiters.get(caps)?.();
   }
 
-  protected override sessionExtras(caps: HarnessCapabilities) {
-    if (!this.settingsFile || !existsSync(this.settingsFile)) return super.sessionExtras(caps);
-    const settings = asRecord(JSON.parse(readFileSync(this.settingsFile, "utf8")));
+  protected override sessionExtras(caps: HarnessCapabilities, stable?: string) {
+    const settings =
+      this.settingsFile && existsSync(this.settingsFile)
+        ? asRecord(JSON.parse(readFileSync(this.settingsFile, "utf8")))
+        : asRecord({});
     if (!settings) throw new Error("Antigravity 配置格式不正确");
-    const append = settings.systemPrompt;
-    if (append !== undefined && typeof append !== "string") throw new Error("系统指令必须是文本");
-    if (append && !caps.systemPromptAppend)
+    const userPrompt = settings.systemPrompt;
+    if (userPrompt !== undefined && typeof userPrompt !== "string")
+      throw new Error("系统指令必须是文本");
+    if (userPrompt && !caps.systemPromptAppend)
       throw new Error("当前版本的 Antigravity 不支持追加系统指令，请升级后重试");
+    const append = [userPrompt, stable].filter(Boolean).join("\n\n");
     const servers = settings.mcpServers ?? [];
     if (!Array.isArray(servers)) throw new Error("MCP 服务列表格式不正确");
     const mcpServers = servers.map((value) => {

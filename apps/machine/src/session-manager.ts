@@ -81,6 +81,7 @@ import {
   HarnessUnresumableContextError,
 } from "./harness/adapter.ts";
 import type { HarnessCatalogManager } from "./harness/catalog-manager.ts";
+import { buildRuntimeContext, reportRuntimeContext } from "./harness/runtime-context.ts";
 import {
   DEFAULT_STREAM_THROTTLE_INTERVAL_MS,
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
@@ -93,6 +94,7 @@ import { generateAutoWorktreeBranch, type WorktreeManager } from "./worktree-man
 export const DEFAULT_SESSION_IDLE_UNLOAD_MS = 20 * 60 * 1000; // 20 minutes per ADR-0004
 
 export interface SessionManagerOptions {
+  readonly getMachineName?: () => string | undefined;
   readonly store: MachineStore;
   readonly worktrees?: WorktreeManager;
   readonly attachments?: AttachmentManager;
@@ -268,6 +270,7 @@ export class SessionManager {
   private readonly attachments: AttachmentManager | undefined;
   private readonly adapters: ReadonlyMap<HarnessId, HarnessAdapter>;
   private readonly harnessCatalog: HarnessCatalogManager | undefined;
+  private readonly getMachineName: SessionManagerOptions["getMachineName"];
   private readonly defaultHarnessId: HarnessId;
   private readonly getMaxRuntimeMode: () => RuntimeMode;
   private readonly getMindMaxRuntimeMode: () => RuntimeMode;
@@ -291,6 +294,7 @@ export class SessionManager {
   private disposed = false;
 
   constructor(options: SessionManagerOptions) {
+    this.getMachineName = options.getMachineName;
     this.store = options.store;
     this.worktrees = options.worktrees;
     this.attachments = options.attachments;
@@ -914,6 +918,7 @@ export class SessionManager {
     // Eagerly initialize the underlying harness session (session/new)
     try {
       const handle = await adapter.createSession({
+        ...(await this.runtimeContext(session)),
         sessionId: session.sessionId,
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
@@ -1264,6 +1269,7 @@ export class SessionManager {
 
     try {
       const handle = await adapter.createSession({
+        ...(await this.runtimeContext(session)),
         sessionId: session.sessionId,
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
@@ -1512,6 +1518,7 @@ export class SessionManager {
 
     try {
       const handle = await adapter.createSession({
+        ...(await this.runtimeContext(session)),
         sessionId: session.sessionId,
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
@@ -3049,7 +3056,25 @@ export class SessionManager {
     this.onSessionEvent(draft.sessionId, ev);
   }
 
-  private async ensureHarnessLoaded(session: CodingSession): Promise<CodingSession> {
+  private async runtimeContext(session: CodingSession) {
+    try {
+      return {
+        runtimeContext: await buildRuntimeContext(
+          session,
+          this.getMachineName?.(),
+          this.store.getProject(session.projectId)?.name,
+        ),
+      };
+    } catch {
+      reportRuntimeContext("machine", [], "collection-failed");
+      return {};
+    }
+  }
+
+  private async ensureHarnessLoaded(
+    session: CodingSession,
+    strategy: Pick<CodingSession, "model" | "thinkingLevel" | "runtimeMode" | "interactionMode">,
+  ): Promise<CodingSession> {
     const adapter = this.getAdapterOrThrow(session.harnessId);
     if (adapter.isSessionLoaded(session.sessionId) && session.harnessSessionId !== undefined) {
       return session;
@@ -3064,6 +3089,7 @@ export class SessionManager {
     if (session.harnessSessionId !== undefined && !firstCodexTurn) {
       try {
         handle = await adapter.resumeSession({
+          ...(await this.runtimeContext({ ...session, ...strategy })),
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
           cwd: session.cwd,
@@ -3104,6 +3130,7 @@ export class SessionManager {
         );
       }
       handle = await adapter.createSession({
+        ...(await this.runtimeContext({ ...session, ...strategy })),
         sessionId: session.sessionId,
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
@@ -3208,7 +3235,13 @@ export class SessionManager {
         }
       }
 
-      session = await this.ensureHarnessLoaded(session);
+      const strategy = {
+        runtimeMode: effectiveRuntimeMode,
+        interactionMode: "default",
+        ...(turn.model !== undefined ? { model: turn.model } : {}),
+        ...(turn.thinkingLevel !== undefined ? { thinkingLevel: turn.thinkingLevel } : {}),
+      } as const;
+      session = await this.ensureHarnessLoaded(session, strategy);
       if (this.activeDrafts.get(session.sessionId) !== draft) {
         draft.resolveDispatchReady();
         return;
@@ -3239,8 +3272,14 @@ export class SessionManager {
 
       const turnModel = turn.model ?? session.model;
       const turnThinkingLevel = turn.thinkingLevel ?? session.thinkingLevel;
+      const runtimeContext = await this.runtimeContext({ ...session, ...strategy });
+      if (this.activeDrafts.get(session.sessionId) !== draft) {
+        draft.resolveDispatchReady();
+        return;
+      }
       const promptPromise = adapter.prompt(
         {
+          ...runtimeContext,
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
           prompt: harnessPrompt(turn.prompt, harnessAttachments),

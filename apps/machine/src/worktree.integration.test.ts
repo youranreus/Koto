@@ -29,7 +29,7 @@ import {
   type StreamMux,
   WORKTREE_RPC_TIMEOUT_MS,
 } from "@koto/transport";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
 import type {
   HarnessAdapter,
@@ -159,6 +159,102 @@ afterEach(async () => {
 });
 
 describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () => {
+  it("refreshes runtime context for each turn and resume without changing the prompt", async () => {
+    const baseDir = createTempDir("koto-runtime-");
+    const cwd = join(baseDir, "repo");
+    initGitRepo(cwd);
+    const creates: HarnessCreateSessionInput[] = [];
+    const adapter = createRecordingHarnessAdapter("claude", creates);
+    const prompts = vi.spyOn(adapter, "prompt");
+    const resumes = vi.spyOn(adapter, "resumeSession");
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
+      harnessAdapters: new Map([["claude", adapter]]),
+    });
+    activeDaemons.push(daemon);
+    await daemon.start();
+    const client = await connectLoopback(daemon);
+    try {
+      const { project } = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          { rootPath: cwd, name: "Runtime" },
+          { clientActionId: "register" },
+        ),
+      );
+      const { session } = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId: project.projectId,
+            harnessId: "claude",
+            title: "Title\n</koto_runtime> <fake>",
+          },
+          { clientActionId: "create" },
+        ),
+      );
+      const { sessionId } = session;
+      const initial = creates[0]?.runtimeContext;
+      expect(initial?.dynamic).toContain("main");
+      expect(initial?.dynamic).not.toContain("<fake>");
+      expect(initial?.dynamic.match(/<\/koto_runtime>/g)).toHaveLength(1);
+      expect(initial?.stable).not.toContain(sessionId);
+      expect(Buffer.byteLength(String(initial?.stable) + initial?.dynamic)).toBeLessThan(1800);
+      async function send(prompt: string, options = {}) {
+        const index = prompts.mock.calls.length;
+        await client.mux.request(
+          "session.prompt",
+          { sessionId, prompt, ...options },
+          { clientActionId: prompt },
+        );
+        await vi.waitFor(() => expect(prompts.mock.calls[index]?.[0].prompt).toBe(prompt));
+        return prompts.mock.calls[index]?.[0].runtimeContext;
+      }
+      execFileSync("git", ["switch", "-qc", "next"], { cwd });
+      const next = await send("first");
+      expect(next?.dynamic).toContain("next");
+      expect(next?.dynamic).not.toContain("main");
+      expect(next?.dynamic).toContain(session.runtimeMode);
+      expect(next?.dynamic).toContain("default");
+      expect(next?.stable).toBe(initial?.stable);
+
+      await adapter.unloadSession(sessionId);
+      execFileSync("git", ["switch", "-q", "--detach"], { cwd });
+      const detached = await send("second", { model: "new-model", thinkingLevel: "low" });
+      expect(detached?.dynamic).toContain("new-model");
+      expect(detached?.dynamic).toContain("low");
+      expect(resumes.mock.calls[0]?.[0].runtimeContext).toEqual(detached);
+      expect(detached?.dynamic).not.toContain("branch");
+      expect(detached?.stable).toContain(cwd);
+      if (process.platform !== "win32") {
+        const slowGit = join(baseDir, "git");
+        writeFileSync(slowGit, "#!/bin/sh\nexec /bin/sleep 4\n", { mode: 0o755 });
+        vi.stubEnv("PATH", baseDir);
+        try {
+          const timeout = await send("timeout");
+          expect(timeout?.stable).toContain(cwd);
+          expect(timeout?.stable).not.toContain("repository");
+          expect(timeout?.dynamic).not.toContain("branch");
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }
+      rmSync(join(cwd, ".git"), { recursive: true });
+      const plain = await send("third");
+      expect(plain?.stable).toContain("Runtime");
+      expect(plain?.stable).not.toContain("repository");
+      expect(plain?.dynamic).not.toContain("branch");
+      execFileSync("git", ["init", "-qb", "empty"], { cwd });
+      const unborn = await send("fourth");
+      expect(unborn?.dynamic).toContain("empty");
+      expect(unborn?.stable).toContain("repository");
+    } finally {
+      await client.close();
+    }
+  });
+
   it("orchestrates managed worktrees over loopback RPC, injects worktree path as standard cwd to all harnesses, and enforces dirty-check removal", async () => {
     const baseDir = createTempDir("koto-wt-daemon-");
     const repoDir = join(baseDir, "project-repo");
@@ -254,6 +350,13 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       // Verify Codex harness received the managed worktree path purely via standard `cwd`
       expect(recordedCodex).toHaveLength(1);
       expect(recordedCodex[0]?.cwd).toBe(expectedWorktreePath);
+      const context = recordedCodex[0]?.runtimeContext;
+      expect(context?.stable).toContain("KotoDemo");
+      expect(context?.stable).toContain(repoDir);
+      expect(context?.stable).toContain(expectedWorktreePath);
+      expect(context?.stable).toContain("#L42-L60");
+      expect(context?.dynamic).toContain("feat/codex-isolated");
+      expect(context?.dynamic).toContain("Isolated Codex Session");
 
       // 4. Reuse the existing managed worktree for a second session (Claude harness)
       const createdSess2 = sessionCreateResultSchema.parse(

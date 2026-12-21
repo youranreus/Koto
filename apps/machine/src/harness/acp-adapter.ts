@@ -44,6 +44,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
+import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
   EMBEDDED_ATTACHMENT_BUDGET,
@@ -128,6 +129,8 @@ export function translateAcpSkillPrompt(
 }
 
 interface ActiveAcpProcess {
+  readonly runtimeMetadata: boolean;
+  runtime: { stable?: string; dynamic?: string };
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;
@@ -1026,7 +1029,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
-      const extras = this.sessionExtras(proc.capabilities);
+      const extras = this.prepareSessionExtras(proc, input.runtimeContext?.stable);
       const result = (await proc.client.request(
         "session/new",
         {
@@ -1092,7 +1095,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     resolveMethod: (proc: ActiveAcpProcess) => "session/resume" | "session/load",
   ): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
-      const extras = this.sessionExtras(proc.capabilities);
+      const extras = this.prepareSessionExtras(proc, input.runtimeContext?.stable);
       const result = (await proc.client.request(
         resolveMethod(proc),
         {
@@ -1187,7 +1190,19 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
   }
 
-  protected sessionExtras(_caps: HarnessCapabilities): {
+  private prepareSessionExtras(proc: ActiveAcpProcess, stable?: string) {
+    if (!stable || !proc.capabilities.systemPromptAppend)
+      return this.sessionExtras(proc.capabilities);
+    const extras = this.sessionExtras(proc.capabilities, stable);
+    proc.runtime.stable = stable;
+    reportRuntimeContext("antigravity.system", [stable]);
+    return extras;
+  }
+
+  protected sessionExtras(
+    _caps: HarnessCapabilities,
+    _stable?: string,
+  ): {
     mcpServers: unknown[];
     meta: Record<string, unknown>;
   } {
@@ -1295,6 +1310,25 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         promptBlocks.push({ type: "text", text: "" });
       }
 
+      const context = input.runtimeContext;
+      const runtime = proc.runtime;
+      const parts: string[] = [];
+      if (context && canAttachRuntime(input.prompt)) {
+        if (runtime.stable !== context.stable) parts.push(context.stable);
+        if (runtime.dynamic !== context.dynamic) parts.push(context.dynamic);
+      }
+      const metadata =
+        parts.length && proc.runtimeMetadata ? { runtimeContext: parts.join("\n\n") } : {};
+      if (parts.length && proc.runtimeMetadata) {
+        reportRuntimeContext("acp.meta", parts);
+      } else if (parts.length) {
+        promptBlocks.unshift({
+          type: "text",
+          text: parts.join("\n\n"),
+          _meta: { koto: { runtimeContext: true } },
+        });
+        reportRuntimeContext("acp.text", parts, "extension-unavailable");
+      }
       const rawResult = await proc.client.request(
         "session/prompt",
         {
@@ -1302,6 +1336,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           prompt: promptBlocks,
           _meta: {
             koto: {
+              ...metadata,
               interactionMode: input.interactionMode,
               runtimeMode: input.runtimeMode,
             },
@@ -1337,6 +1372,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         typeof rec?.stopReason === "string" && rec.stopReason.length > 0
           ? rec.stopReason
           : "end_turn";
+      if (stopReason !== "cancelled") {
+        if (/^\s*\/compact(?:\s|$)/.test(input.prompt)) proc.runtime = {};
+        else if (parts.length) Object.assign(runtime, context);
+      }
       return {
         stopReason,
         ...(rawResult !== undefined ? { rawResult: rawResult as JsonValue } : {}),
@@ -1597,6 +1636,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         cwd: params.cwd,
         client,
         capabilities,
+        runtimeMetadata:
+          asRecord(asRecord(asRecord(asRecord(initResult)?.agentCapabilities)?._meta)?.koto)
+            ?.runtimeContext === true,
+        runtime: {},
         hasConfigOptions: false,
         availableThinkingLevels: [],
         activeCallbacks: null,
@@ -1629,6 +1672,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
     this.readCommands(proc.capabilities, params);
     const updateKind = update.sessionUpdate;
+    if (updateKind === "context_compacted") {
+      // Replace the object so completion of an in-flight prompt cannot restore stale state.
+      proc.runtime = {};
+      return;
+    }
     if (updateKind === "config_option_update" || updateKind === "config_options_update") {
       const rawOptions = update.configOptions ?? update.config_options;
       if (Array.isArray(rawOptions)) {
