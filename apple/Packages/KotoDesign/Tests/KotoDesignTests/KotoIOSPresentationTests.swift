@@ -39,7 +39,7 @@ struct KotoIOSPresentationTests {
         )
     }
 
-    @Test func mindConversationPreservesToolsBetweenReplies() {
+    @Test func mindConversationHidesToolsAndPreservesReplies() {
         let transcript: [MindTranscriptEntry] = [
             .init(id: "user", timestamp: "", kind: .userMessage(text: "检查一下")),
             .init(id: "tool", timestamp: "", kind: .toolMessage(toolName: "terminal", text: "完成")),
@@ -52,17 +52,28 @@ struct KotoIOSPresentationTests {
             toolProgress: [.init(sessionId: "session", toolName: "terminal", status: "running")]
         )
         let conversation = KotoIOSMindConversation(transcript: transcript, draft: draft)
-        #expect(conversation.messages.map(\.id) == ["user", "tool", "reply"])
+        #expect(conversation.messages.map(\.id) == ["user", "reply"])
         #expect(conversation.messages.last?.kind == .assistantMessage(text: "terminal 已退出"))
         #expect(conversation.streamingReply == nil)
+        draft.timeline = [
+            .init(messageId: "tool", sessionId: "s", role: .tool, text: "terminal", createdAt: ""),
+            .init(messageId: "empty", sessionId: "s", role: .assistant, text: "  ", createdAt: "")
+        ]
+        let waiting = KotoIOSMindConversation(transcript: [], draft: draft)
+        #expect(waiting.messages.isEmpty)
+        #expect(waiting.streamingReply == nil)
+        #expect(waiting.showsTypingIndicator(isRunning: true))
+        #expect(!waiting.showsTypingIndicator(isRunning: false))
+        #expect(conversation.showsTypingIndicator(isRunning: true))
         draft.timeline = [
             .init(messageId: "A", sessionId: "s", role: .assistant, text: "适配器", createdAt: ""),
             .init(messageId: "B", sessionId: "s", role: .tool, text: "B", createdAt: ""),
             .init(messageId: "C", sessionId: "s", role: .assistant, text: "总结", createdAt: "")
         ]
         let live = KotoIOSMindConversation(transcript: [], draft: draft)
-        #expect(live.messages.map(\.id) == ["msg:A", "msg:B", "msg:C"])
+        #expect(live.messages.map(\.id) == ["msg:A", "msg:C"])
         #expect(live.streamingReply == nil)
+        #expect(!live.showsTypingIndicator(isRunning: true))
         draft.timeline = nil
         draft.text = "正在回复"
         #expect(KotoIOSMindConversation(transcript: [], draft: draft).streamingReply == "正在回复")

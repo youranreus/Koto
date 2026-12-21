@@ -41,9 +41,17 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
 public struct KotoIOSMindConversation: Sendable {
     public let messages: [MindTranscriptEntry]
     public let streamingReply: String?
+    private let hasLiveReply: Bool
+
+    public func showsTypingIndicator(isRunning: Bool) -> Bool {
+        isRunning && !hasLiveReply && streamingReply == nil
+    }
 
     public init(transcript: [MindTranscriptEntry], draft: MindActiveTurnDraft?) {
         let ids = Set(transcript.map(\.id))
+        hasLiveReply = draft?.timeline?.contains {
+            $0.role == .assistant && Self.hasText($0.text)
+        } ?? false
         let live = (draft?.timeline ?? []).map(MindTranscriptEntry.init(from:)).filter { !ids.contains($0.id) }
         messages = (transcript + live).compactMap { entry in
             switch entry.kind {
@@ -54,9 +62,7 @@ public struct KotoIOSMindConversation: Sendable {
                 var reply = entry
                 reply.kind = .assistantMessage(text: text)
                 return reply
-            case .toolMessage:
-                return entry
-            case .systemMessage:
+            case .toolMessage, .systemMessage:
                 return nil
             }
         }

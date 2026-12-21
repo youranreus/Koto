@@ -48,8 +48,8 @@ struct KotoIOSMindTabView: View {
                         KotoStreamingMarkdownView(markdown: reply, isStreaming: isRunning, hugging: true)
                             .equatable()
                             .modifier(MindAssistantBubble())
-                    } else if isRunning {
-                        KotoStreamingPulseIndicator().padding(.vertical, 4)
+                    } else if conversation.showsTypingIndicator(isRunning: isRunning) {
+                        MindTypingBubble()
                     }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
@@ -280,11 +280,7 @@ private struct MindMessageRow: View, Equatable {
             }
             .modifier(MindAssistantBubble())
 
-        case .toolMessage(let name, _, let text):
-            Text(text.isEmpty ? name : text)
-                .font(KotoDesignTokens.Typography.bodyCompact)
-                .foregroundStyle(.secondary)
-        case .systemMessage:
+        case .toolMessage, .systemMessage:
             EmptyView()
         }
     }
@@ -710,6 +706,28 @@ struct KotoIOSReferencePickerSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct MindTypingBubble: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        PhaseAnimator(reduceMotion ? [-1] : [0, 1, 2]) { phase in
+            HStack(spacing: 5) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(KotoDesignTokens.Colors.textSecondary)
+                        .frame(width: 6, height: 6)
+                        .opacity(phase == -1 || phase == index ? 1 : 0.35)
+                }
+            }
+        } animation: { _ in
+            .easeInOut(duration: 0.32)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在回复")
+        .modifier(MindAssistantBubble())
     }
 }
 
