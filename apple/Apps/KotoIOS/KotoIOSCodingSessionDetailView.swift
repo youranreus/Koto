@@ -276,6 +276,10 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                 }),
                 footer: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                    if case .userMessage(let entry) = segments.last,
+                       case .userMessage(_, _, _, .pending) = entry.kind {
+                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
                         KotoIOSRuntimeRequestCardView(
                             request: request,
@@ -305,7 +309,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 hasNativeFooter: { segment in
                     guard case .userMessage(let entry) = segment,
                           case .userMessage(_, let attachments, _, let delivery) = entry.kind else { return false }
-                    guard case .confirmed = delivery else { return true }
+                    if case .failed = delivery { return true }
                     return !attachments.isEmpty || (isMindOrigin && entry.id == firstUserEntryId)
                 },
                 webRow: { segment in
@@ -407,10 +411,6 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
 
                 switch deliveryState {
-                case .pending:
-                    Text("发送中…")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 case .failed(let error):
                     HStack(spacing: 8) {
                         Text(error.message)
@@ -425,7 +425,7 @@ struct KotoIOSCodingSessionDetailView: View {
                             .foregroundStyle(KotoDesignTokens.accentColor)
                         }
                     }
-                case .confirmed:
+                case .pending, .confirmed:
                     EmptyView()
                 }
             }

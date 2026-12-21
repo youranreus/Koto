@@ -677,6 +677,11 @@ async function openAttachmentComposer(page: Page, group: "local" | "remote" | nu
               },
             ];
           }
+          if (intent.kind === "prompt" && sessionStorage.getItem("pastedDraft")) {
+            await new Promise<void>((resolve) => Object.assign(window, { publishPrompt: resolve }));
+            publish({ ...view, pending: true, revision: ++view.revision });
+            await new Promise<void>((resolve) => Object.assign(window, { confirmPrompt: resolve }));
+          }
           return { ...view, revision: ++view.revision };
         },
       },
@@ -752,6 +757,14 @@ test("技能后在文字中间粘贴图片，上传和失焦后保留标签和�
     .poll(() => calls.find((i) => i.kind === "prompt"))
     .toMatchObject({ prompt: "$review 左[shot.png](#att-attachment)右 $PATH 尾" });
   await expect(page.locator(".userBubble")).toContainText(/Code Review 左shot.png右 \$PATH 尾/);
+  await expect(input).toHaveText("", { timeout: 1000 });
+  await page.evaluate(() => (window as unknown as { publishPrompt(): void }).publishPrompt());
+  await expect(page.locator(".userBubble")).toHaveCount(1);
+  await expect(input).toHaveText("");
+  await expect(page.locator("[data-pending-receipt]")).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { confirmPrompt(): void }).confirmPrompt());
+  await expect(input).toBeEditable();
+  await expect(input).toHaveText("");
 });
 
 test("附件上传失败和重试期间禁止发送，就绪后等待手动发送", async ({ page }) => {

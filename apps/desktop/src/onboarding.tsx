@@ -1068,7 +1068,7 @@ function Transcript({
           停止
         </Button>
       )}
-      {view.pending && (
+      {view.pending && (!busy || !view.connected || returnableId || manualReturnId) && (
         <>
           <p role="status">消息正在等待确认，请勿重复发送。</p>
           {manualReturnId ? (

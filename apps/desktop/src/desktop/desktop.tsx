@@ -1381,6 +1381,12 @@ function ConnectedWindow({
   };
 
   const [draft, update] = useState<Draft>(initialDraft);
+  const [submission, setSubmission] = useState<{
+    scope: string;
+    lastUserId: string | undefined;
+    row: View["rows"][number];
+  }>();
+  const submitting = submission?.scope === composerKey;
   const [selection, setSelection] = useState({
     selectionStart: draft.prompt.length,
     selectionEnd: draft.prompt.length,
@@ -1998,14 +2004,14 @@ function ConnectedWindow({
 
   // Hydrate composer prompt if saved draft arrives asynchronously from LocalClient (e.g. after editFailed or reload)
   useEffect(() => {
-    if (dirtyDraftRef.current || view.pending) return;
+    if (dirtyDraftRef.current || view.pending || submitting) return;
     if (view.composer?.projectId === projectId && view.composer?.sessionId === sessionId) {
       const savedPrompt = view.composer.prompt;
       update((prev) =>
         prev.prompt === "" && savedPrompt ? { ...prev, prompt: savedPrompt } : prev,
       );
     }
-  }, [view.composer, view.pending, projectId, sessionId]);
+  }, [view.composer, view.pending, projectId, sessionId, submitting]);
 
   const hasSkills =
     draft.prompt.includes("$") ||
@@ -2042,7 +2048,7 @@ function ConnectedWindow({
     };
   }, [complete, hasSkills, view.connected, view.targetKey, projectId, sessionId, activeHarnessId]);
 
-  const prompt = draft.prompt;
+  const prompt = submitting || view.pending ? "" : draft.prompt;
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
   const [stoppingTurnId, setStoppingTurnId] = useState<string | null>(null);
   const watchedTurnIdsRef = useRef(new Set<string>());
@@ -2098,7 +2104,7 @@ function ConnectedWindow({
     const added = files.filter((f) => !prevIds.has(f.id));
     const removed = Array.from(prevIds).filter((id) => !currentIds.has(id));
     syncedAttachmentsRef.current = { scope: composerKey, ids: currentIds };
-    if (!added.length && !removed.length && !paths.length) return;
+    if (submitting || view.pending || (!added.length && !removed.length && !paths.length)) return;
     const paste = pasteInsertion.current;
     pasteInsertion.current = null;
     const group = added.map((file) => ({
@@ -2140,7 +2146,7 @@ function ConnectedWindow({
       if (appended) requestAnimationFrame(focusComposerEnd);
       return { ...curr, prompt: nextPrompt };
     });
-  }, [composerKey, files, serverDraftPrompt]);
+  }, [composerKey, files, serverDraftPrompt, submitting, view.pending]);
 
   const messageReferences = view.composer?.references ?? [];
   const inlineReferenceSeqs = useMemo(() => extractInlineQuoteSeqs(prompt), [prompt]);
@@ -2225,10 +2231,19 @@ function ConnectedWindow({
     ? formatStartingHarnessLabel(tool?.name ?? displayNameForTool(activeHarnessId))
     : undefined;
 
+  // Bridge the gap until the persisted pending row (or its receipt) arrives.
+  const preview =
+    submitting &&
+    !view.pending &&
+    !view.failed &&
+    !view.turnActive &&
+    latestUserRowId === submission.lastUserId
+      ? submission.row
+      : undefined;
   const workspace: Workspace = {
     ...selection,
     draft: prompt,
-    attachments: files.map((file) => ({
+    attachments: (submitting || view.pending ? [] : files).map((file) => ({
       id: file.id,
       name: file.filename,
       kind: /\.(?:png|jpe?g|webp|gif)$/i.test(file.filename) ? "image" : "file",
@@ -2254,12 +2269,16 @@ function ConnectedWindow({
       })),
       references: [],
     })),
-    codingTurns: turns(view, skillLabels, {
-      files: bridge.files,
-      watchedTurnIds: watchedTurnIdsRef.current,
-      isStopping,
-      startingLabel,
-    }),
+    codingTurns: turns(
+      preview ? { ...view, pending: true, rows: [...view.rows, preview] } : view,
+      skillLabels,
+      {
+        files: bridge.files,
+        watchedTurnIds: watchedTurnIdsRef.current,
+        isStopping,
+        startingLabel,
+      },
+    ),
     assistantMessages: assistantTranscript.messages,
     assistantWaiting: assistantTranscript.waitingVariant,
     usage: {
@@ -2303,6 +2322,20 @@ function ConnectedWindow({
     if (pendingStrategyForQueue) {
       setNextStrategy(undefined);
     }
+    const cleared = { ...draft, prompt: "", pastedTexts: undefined };
+    update(cleared);
+    setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
+    setSubmission({
+      scope: composerKey,
+      lastUserId: latestUserRowId,
+      row: {
+        id: "pending",
+        kind: "user",
+        text: outboundPrompt,
+        timestamp: Date.now(),
+        attachments: uploadItems.map(({ id, filename }) => ({ id, filename })),
+      },
+    });
     const ok = sessionId
       ? await run(
           ...(pendingStrategyForQueue
@@ -2327,14 +2360,9 @@ function ConnectedWindow({
           },
           { kind: "send", ...first, ...selected },
         );
-    if (ok) {
-      update((curr) =>
-        curr.prompt === prompt || stripInternalComposerTokens(curr.prompt) === outboundPrompt
-          ? { ...curr, prompt: "", pastedTexts: undefined }
-          : curr,
-      );
-      setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
-    }
+    setSubmission(undefined);
+    // Restore only the untouched editor. The user may already be in another session.
+    if (!ok) update((curr) => (curr === cleared ? draft : curr));
   }
 
   async function send() {
@@ -3012,14 +3040,18 @@ function ConnectedWindow({
     />
   );
 
-  const assistantDraftText = assistantEdit?.text ?? view.assistant?.draft.text ?? "";
+  const [assistantSubmitting, setAssistantSubmitting] = useState(false);
+  const assistantDraftText =
+    assistantSubmitting || view.assistant?.pending
+      ? ""
+      : (assistantEdit?.text ?? view.assistant?.draft.text ?? "");
   const assistantRefs = view.assistant?.draft.references ?? [];
   const assistantAttachments = view.assistant?.draft.attachments ?? [];
   const assistantRunning = Boolean(
     view.assistant && (view.assistant.status === "running" || view.assistant.stream),
   );
   const assistantComposerDisabled = Boolean(
-    !view.assistant || !view.assistant.connected || view.assistant.busy,
+    assistantSubmitting || !view.assistant || !view.assistant.connected || view.assistant.busy,
   );
   const assistantSendable = Boolean(
     view.assistant &&
@@ -3081,6 +3113,7 @@ function ConnectedWindow({
   const handleAssistantSend = useCallback(() => {
     if (!assistantSendable || !view.assistant) return;
     setAssistantComposerProblem("");
+    setAssistantSubmitting(true);
     const textToSend = assistantDraftText;
     const attachmentIds = assistantAttachments.map((file) => file.id);
     const mergedRefs = Array.from(
@@ -3117,7 +3150,7 @@ function ConnectedWindow({
         setAssistantEdit(undefined);
         setAssistantExpanded(false);
       }
-    })();
+    })().finally(() => setAssistantSubmitting(false));
   }, [
     assistantSendable,
     view.assistant,

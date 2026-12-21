@@ -37,7 +37,7 @@ struct KotoIOSMindTabView: View {
         let page = historySession == session ? history : KotoIOSMessageHistory()
         let start = page.start(in: ids)
         let entries = Array(allEntries.dropFirst(start))
-        let isRunning = model.isActiveMindSessionRunning
+        let isRunning = model.isActiveMindSessionRunning || model.isMindSubmitting
         let unknownBanner = model.activeMindUnknownTurnPresentation
         let pendingProposals = model.activeMindSessionDispatchProposals.filter { $0.status == .pending }
 
@@ -68,7 +68,7 @@ struct KotoIOSMindTabView: View {
                 pagedHistory: true,
                 hasNativeFooter: { entry in
                     guard case .userMessage(let text, let references, _, _, let delivery) = entry.kind else { return false }
-                    guard case .confirmed = delivery else { return true }
+                    if case .failed = delivery { return true }
                     return !references.isEmpty || text.contains("koto-attachment:")
                 },
                 webRow: { entry in
@@ -323,15 +323,11 @@ private struct MindMessageActions: View {
                 }
 
                 switch deliveryState {
-                case .pending:
-                    Text("发送中…")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                 case .failed(let err):
                     Text("发送失败：\(err.message)")
                         .font(.system(size: 10.5))
                         .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                case .confirmed:
+                case .pending, .confirmed:
                     EmptyView()
                 }
             }

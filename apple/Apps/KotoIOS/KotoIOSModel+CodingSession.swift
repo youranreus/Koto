@@ -604,6 +604,7 @@ extension KotoIOSModel {
         let sendingRetry = newDraft.retryText(for: sessionId) != nil
         isCodingSubmitting = true
         codingInlineErrorMessage = nil
+        store.setComposerDraft("", for: sessionId)
         codingPendingAttachmentsBySessionId[sessionId] = []
 
         Task {
@@ -614,7 +615,7 @@ extension KotoIOSModel {
                     sessionId: sessionId,
                     prompt: draftPrompt(promptText, selected: attachments, refreshed: refreshed),
                     attachments: refreshed,
-                    clearDraft: store.composerDraft(for: sessionId) == rawText
+                    clearDraft: false
                 )
                 for file in attachments { draftIDs[file.attachmentId] = nil }
                 if sendingRetry { newDraft.clearRetry(for: sessionId) }
@@ -626,6 +627,9 @@ extension KotoIOSModel {
             } catch {
                 let current = codingPendingAttachmentsBySessionId[sessionId] ?? []
                 let existing = Set(current.map(\.attachmentId))
+                if store.composerDraft(for: sessionId).isEmpty {
+                    store.setComposerDraft(rawText, for: sessionId)
+                }
                 restoreTags(in: sessionId, attachments: attachments)
                 codingPendingAttachmentsBySessionId[sessionId] = attachments.filter { !existing.contains($0.attachmentId) } + current
                 codingInlineErrorMessage = error.localizedDescription

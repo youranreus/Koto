@@ -923,6 +923,9 @@ final class KotoIOSModel {
 
         mindInlineErrorMessage = nil
         isMindSubmitting = true
+        store.setComposerDraft("", for: draftKey)
+        mindStagedReferencesByKey[draftKey] = []
+        mindPendingAttachmentsByKey[draftKey] = []
         let attachmentIds = pendingAttachments.isEmpty ? nil : pendingAttachments.map(\.attachmentId)
         let referencesParam = stagedRefs.isEmpty ? nil : stagedRefs
         let linkedTaskId: String? = stagedRefs.compactMap { ref in
@@ -948,23 +951,19 @@ final class KotoIOSModel {
                     _ = try? await store.openMindSession(targetSessionId)
                 }
 
-                // Clear staged items only once Hub accepts the message or starts delivery
-                mindStagedReferencesByKey[draftKey] = []
-                mindPendingAttachmentsByKey[draftKey] = []
-
                 _ = try await store.sendMindMessage(
                     sessionId: targetSessionId,
                     text: draftPrompt(outboundText, selected: pendingAttachments, refreshed: pendingAttachments),
                     attachmentIds: attachmentIds,
                     linkedTaskId: linkedTaskId,
                     references: referencesParam,
-                    clearDraft: true
+                    clearDraft: false
                 )
                 for file in pendingAttachments { draftIDs[file.attachmentId] = nil }
-                if draftKey != "mind:\(targetSessionId)" {
-                    store.setComposerDraft("", for: draftKey)
-                }
             } catch {
+                if store.composerDraft(for: draftKey).isEmpty {
+                    store.setComposerDraft(draftText, for: draftKey)
+                }
                 // Restore staged refs/attachments on failure so user loses nothing
                 let otherRefs = mindStagedReferencesByKey[draftKey] ?? []
                 let otherFiles = mindPendingAttachmentsByKey[draftKey] ?? []

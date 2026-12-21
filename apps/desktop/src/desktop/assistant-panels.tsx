@@ -559,16 +559,10 @@ export function AssistantRecoveryBanners({
         </section>
       )}
 
-      {op && (
+      {op && !assistant.busy && (
         <section className="m7RecoveryCard" role="status" data-assistant-send-recovery="true">
           <div className="m7RecoveryBody">
-            <strong>
-              {assistant.busy
-                ? "正在发送…"
-                : isUnknownSend
-                  ? "发送结果未知，请先核对记录"
-                  : "发送失败"}
-            </strong>
+            <strong>{isUnknownSend ? "发送结果未知，请先核对记录" : "发送失败"}</strong>
             {op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}
             {(op.input.references.length > 0 || op.input.attachments.length > 0) && (
               <div className="m7RecoveryMeta">

@@ -186,6 +186,23 @@ describe("buildCollaborationSources & resolveCollaborationSource", () => {
 });
 
 describe("mapAssistantTranscript", () => {
+  it("shows the submitted message while waiting and leaves uncertain delivery to recovery", () => {
+    const pending = {
+      clientActionId: "op",
+      input: {
+        text: "看看截图",
+        references: [],
+        attachments: [{ id: "img", filename: "shot.png", sizeBytes: 10 }],
+      },
+    };
+    const sending = mapAssistantTranscript(makeAssistant({ busy: true, pending }));
+    expect(sending.waitingVariant).toBe("working");
+    expect(sending.messages).toMatchObject([
+      { role: "user", text: "看看截图", attachments: [{ name: "shot.png", kind: "image" }] },
+    ]);
+    expect(mapAssistantTranscript(makeAssistant({ pending })).messages).toEqual([]);
+  });
+
   it("maps grouped Mind messages, reasoning/tool steps, and active stream", () => {
     const assistant = makeAssistant({
       status: "running",

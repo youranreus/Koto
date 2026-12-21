@@ -364,7 +364,11 @@ struct NewCodingPage: View {
                     }
                     .padding(12)
                     .background(KotoDesignTokens.Colors.surfaceSubtle, in: RoundedRectangle(cornerRadius: 18))
-                    Text(model.creating ? "发送中…" : draft.rejection ?? "正在确认发送结果").font(.footnote).foregroundStyle(.secondary)
+                    if let rejection = draft.rejection {
+                        Text(rejection).font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding()

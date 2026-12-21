@@ -148,6 +148,9 @@ function Messages({
       });
     }
   }
+  if (data.busy && data.pending) {
+    rows.push({ id: data.pending.clientActionId, kind: "user", text: data.pending.input.text });
+  }
   if (data.stream) {
     if (data.stream.reasoning)
       rows.push({
@@ -190,16 +193,14 @@ function Retry({
 }) {
   const [confirmation, setConfirmation] = useState<string>();
   const op = data.failed ?? data.pending;
-  if (!op) return null;
+  if (!op || data.busy) return null;
   const id = op.clientActionId;
   const unknown = !!data.pending;
   const retry = { kind: "retry", id, confirmUnknown: unknown } as const;
   const discard = { kind: "discard", id, confirmUnknown: unknown } as const;
   return (
     <section role="status" className={styles.warning}>
-      <strong>
-        {data.busy ? "正在发送…" : unknown ? "发送结果未知，请先核对记录。" : "发送失败"}
-      </strong>
+      <strong>{unknown ? "发送结果未知，请先核对记录。" : "发送失败"}</strong>
       <p>{op.input.text}</p>
       {op.input.references.map((r) => reference(r.uri))}
       {op.input.attachments.map((a) => (
@@ -308,7 +309,7 @@ export function AssistantSurface({
         {board}
       </>
     );
-  const text = edit?.text ?? data.draft.text;
+  const text = data.pending ? "" : (edit?.text ?? data.draft.text);
   const { references, attachments } = data.draft;
   const running = data.status === "running" || !!data.stream;
   const disabled = !data.connected || data.busy;

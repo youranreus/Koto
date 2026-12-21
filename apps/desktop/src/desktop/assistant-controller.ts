@@ -221,6 +221,22 @@ export function mapAssistantTranscript(assistant: AssistantData): {
     }
   }
 
+  if (assistant.busy && assistant.pending && !assistant.stream) {
+    const { input, clientActionId } = assistant.pending;
+    messages.push({
+      id: clientActionId,
+      role: "user",
+      text: input.text,
+      timestampMs: Date.now(),
+      references: input.references.map((ref) => ref.uri),
+      attachments: input.attachments.map((file) => ({
+        id: file.id,
+        name: file.filename,
+        kind: isImageMimeOrName(undefined, file.filename) ? "image" : "file",
+      })),
+    });
+    return { messages, waitingVariant: "working" };
+  }
   const stream = assistant.stream;
   const hasStreamText = Boolean(stream?.text?.trim());
 
