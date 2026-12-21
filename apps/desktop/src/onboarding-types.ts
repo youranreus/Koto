@@ -130,6 +130,7 @@ export interface LocalView {
       }
     | undefined;
   workspaceOptionsStatus?: "loading" | "ready" | "error" | undefined;
+  connectingLocal?: boolean | undefined;
   connectingRemote?: boolean | undefined;
   strategy?:
     | {

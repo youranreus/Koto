@@ -590,7 +590,7 @@ export default function Desktop({
           </Button>
         </div>
       )}
-      {!view?.connected && !isConnectingRemote ? (
+      {view?.connectingLocal ? null : !view?.connected && !isConnectingRemote ? (
         <div className="warning">
           {view?.remote ? "尚未连接远程设备" : "尚未连接本机后台服务"}
           <Button
@@ -815,6 +815,7 @@ export interface ConnectedDesktop {
   busy: boolean;
   disabled: boolean;
   offline: boolean;
+  connectingLocal?: boolean | undefined;
   label: string;
   openLink: (href: string, options?: { assistant?: boolean }) => Promise<string>;
   canAdd: boolean;
@@ -3560,6 +3561,7 @@ function ConnectedWindow({
           // sessions or projects without being deadlocked.
           busy: busy || !view.connected,
           offline: !view.connected && !assistantSidebar.online,
+          connectingLocal: view.connectingLocal,
           label: computeDeviceFooterLabel(view, mode),
           canAdd: canAdd && !view.turnActive,
           disabled,

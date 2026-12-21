@@ -87,6 +87,7 @@ export function Navigation({
 }: {
   connected?: {
     label: string;
+    connectingLocal?: boolean | undefined;
     busy: boolean;
     requestPending: boolean;
     canAdd: boolean;
@@ -813,8 +814,19 @@ export function Navigation({
             data-sidebar-devices="true"
             onClick={() => settings(connected ? "服务连接" : "设备")}
           >
-            <Icon name={offline ? "wifi-off" : "laptop"} />
-            <span>{offline ? "设备未连接" : (connected?.label ?? "2 台设备已连接")}</span>
+            {connected?.connectingLocal ? (
+              <>
+                <span className="sessionWorkingSpinner" aria-hidden="true">
+                  <Icon name="circle-dashed" />
+                </span>
+                <span role="status">正在连接本机</span>
+              </>
+            ) : (
+              <>
+                <Icon name={offline ? "wifi-off" : "laptop"} />
+                <span>{offline ? "设备未连接" : (connected?.label ?? "2 台设备已连接")}</span>
+              </>
+            )}
           </button>
           <Button
             variant="ghost"

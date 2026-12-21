@@ -165,9 +165,11 @@ test("authenticate local before excluding it, retry independently and keep an of
   const app = new DesktopWorkspace(dir, p, io, vi.fn());
   onTestFinished(() => app.close());
   app.start();
+  expect(app.currentView().connectingLocal).toBe(true);
   await vi.advanceTimersByTimeAsync(1);
   expect(io.open).not.toHaveBeenCalled();
   const initial = await app.run({ kind: "read" });
+  expect(initial.connectingLocal).toBeUndefined();
   expect(initial.hubStatus).toBe("waiting");
   io.connect.mockResolvedValueOnce(local).mockImplementation(async () => machine("mac"));
   const ready = await app.run({ kind: "connect", targetKey: initial.targetKey ?? "" });
@@ -207,6 +209,7 @@ test("authenticate local before excluding it, retry independently and keep an of
   onTestFinished(() => offline.close());
   offline.start();
   const cached = await offline.run({ kind: "read" });
+  expect(cached.connectingLocal).toBeUndefined();
   expect(cached.machineId).toBe("other");
   expect(cached.connected).toBe(false);
   expect(cached.composer?.prompt).toBe("remote only");

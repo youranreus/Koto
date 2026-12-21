@@ -363,6 +363,9 @@ export class DesktopWorkspace {
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
       machineId,
+      ...(!this.remote && !view.connected && this.connecting && !this.failure
+        ? { connectingLocal: true }
+        : {}),
       ...(connectingRemote ? { connectingRemote: true } : {}),
       ...(workspaceOptionsStatus ? { workspaceOptionsStatus } : {}),
       takeoverAvailable: this.takeover && !this.remote,

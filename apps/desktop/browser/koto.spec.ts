@@ -1490,6 +1490,29 @@ async function openRunningTools(page: Page) {
   return calls;
 }
 
+test("本机启动时只在侧栏底部显示连接进度，失败时保留重试入口", async ({ page }) => {
+  await openRunningTools(page);
+  const footer = page.locator("[data-sidebar-devices]");
+  await expect(footer).toBeVisible();
+  const update = (connected: boolean, connectingLocal: boolean) =>
+    page.evaluate(
+      (detail) => {
+        window.dispatchEvent(new CustomEvent("m2-update", { detail }));
+      },
+      { connected, connectingLocal },
+    );
+  const warning = page.getByText(/尚未连接本机后台服务/);
+  await update(false, true);
+  await expect(footer.getByRole("status")).toHaveText("正在连接本机");
+  await expect(warning).toBeHidden();
+  await update(true, false);
+  await expect(footer.getByRole("status")).toHaveCount(0);
+  await expect(warning).toBeHidden();
+  await update(false, false);
+  await expect(warning).toBeVisible();
+  await expect(warning.getByRole("button", { name: "重新连接" })).toBeVisible();
+});
+
 async function openToolFoldingSetting(page: Page) {
   await page.getByLabel("设置", { exact: true }).click();
   await page.locator("#settings-外观").click();
