@@ -609,7 +609,8 @@ test("one assistant surface handles shell commands, native task links, streaming
       );
     }, suffix);
   const draft = page.getByLabel("发送给小满");
-  await draft.press("End");
+  await draft.click();
+  await draft.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
   await paste("");
   const inlineText = "更新的草稿" + "x".repeat(32 * 1024);
   await expect(draft).toHaveText(inlineText);

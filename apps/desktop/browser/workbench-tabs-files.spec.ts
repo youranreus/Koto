@@ -206,6 +206,7 @@ test("narrow workbench moves file modes into the menu and keeps preview behind t
   // At 960pt workbench width (wide viewport): side-by-side tree & inline toggle stay visible
   await page.setViewportSize({ width: 1680, height: 800 });
   const workbenchDivider = page.getByRole("separator", { name: "工作台" });
+  await expect(workbenchDivider).toHaveAttribute("aria-valuemax", "1052");
   // Resize workbench to 960 via keyboard / drag or check 479/340 by resizing divider
   const wbBox = await workbenchDivider.boundingBox();
   if (!wbBox) throw Error("Missing workbench divider");

@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
     if (url.pathname === "/")
       return route.fulfill({
         contentType: "text/html",
-        body: '<!doctype html><link rel="stylesheet" href="/app.css"><main></main><script src="/app.js"></script>',
+        body: '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><main></main><script src="/app.js"></script>',
         headers: {
           "Content-Security-Policy":
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:",
