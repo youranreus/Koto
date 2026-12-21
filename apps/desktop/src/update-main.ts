@@ -151,10 +151,10 @@ export async function manualUpdate(
         return release;
       },
       confirm(version, changes) {
-        changed = changes;
+        changed = changes || Boolean(host.child?.());
         const confirmed = prompt(
           `安装 Koto ${version} 并重新启动？`,
-          (changes
+          (changed
             ? "如已启用应用托管，会先安全停止本机后台服务。更新成功后会自动恢复。"
             : "本机后台服务会继续运行。") +
             `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`,
@@ -254,9 +254,9 @@ export function pendingServiceRestart(directory: string) {
   try {
     const marker = updateReceipt(directory).load();
     const action = marker && matchRestart(process.argv, app.getVersion(), marker);
-    return action === "restore" || action === "reconnect";
+    return Boolean(marker) && action !== "none";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -298,7 +298,7 @@ export async function finishUpdate(
         !(await connect()) ||
         !current() ||
         !canRestore() ||
-        host.status() !== "enabled" ||
+        (!host.child?.() && host.status() !== "enabled") ||
         !host.owned(target.pid)
       )
         throw Error();

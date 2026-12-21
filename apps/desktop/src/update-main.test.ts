@@ -231,3 +231,21 @@ test.each(["restore", "reconnect", "none", "failed"] as const)(
     }
   },
 );
+
+test("unverified exchange blocks embedded auto-start until recovery is acknowledged", async () => {
+  const { pendingServiceRestart } = await import("./update-main.ts");
+  const original = process.execPath;
+  try {
+    process.execPath = "/Applications/KotoMac.app/Contents/MacOS/KotoMac";
+    fake.load.mockReturnValue({
+      backup: ".koto-update-AbC123",
+      version: "1.0.1",
+      phase: "exchanging",
+    });
+    expect(pendingServiceRestart("/fake")).toBe(true);
+    fake.load.mockReturnValue(null);
+    expect(pendingServiceRestart("/fake")).toBe(false);
+  } finally {
+    process.execPath = original;
+  }
+});
