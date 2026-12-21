@@ -485,7 +485,7 @@ export function LocalServiceSection({
             ) : report ? (
               <small role={report.ok ? "status" : "alert"}>{report.message}</small>
             ) : (
-              <small>退出 Koto 后，已启动的本机后台服务仍会在后台继续运行</small>
+              <small>关闭窗口后服务继续运行。退出 Koto 时，应用托管的服务会停止</small>
             )}
           </span>
           <div className="dailySettingsActions">

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { connectHub, connectLoopback, enrollHub } from "@koto/client-core";
+import { connectHub, connectLoopback, enrollHub, preflightLocalStop } from "@koto/client-core";
 import {
   app,
   BrowserWindow,
@@ -36,13 +36,14 @@ import { pastedAttachment, validDroppedPaths } from "./attachment-input.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { localMachineEnrolled } from "./discovery.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
-import { checkService } from "./managed.ts";
+import { checkService, discover } from "./managed.ts";
 import { importLegacyPairing, migrateLegacyFlag } from "./migrate-legacy.ts";
-import { readNativeStatus, runRegistrationProbe } from "./native.ts";
+import { desktopChild, installQuitMonitor, readNativeStatus, showQuit } from "./native.ts";
 import { previewUrl } from "./preview-store.ts";
 import { DesktopProfile } from "./profile.ts";
+import { allowQuit, quitGesture, quitImpact, stopDesktopChild, uncertain } from "./quit.ts";
 import { checkSandbox } from "./sandbox-check.ts";
-import { serviceAction } from "./service-settings.ts";
+import { migrateLoginService, serviceAction, serviceHost } from "./service-settings.ts";
 import { parseSettings, settingsChannel } from "./settings-access.ts";
 import { systemChannel, systemEvent, systemIntent } from "./system-access.ts";
 import { macTools } from "./system-macos.ts";
@@ -120,6 +121,7 @@ function publish(view: View) {
 
 let updating: AbortController | undefined;
 let restarting = false;
+let quitting = false;
 let checkedRestart = false;
 let panels = 0;
 function panelState() {
@@ -266,8 +268,20 @@ function localWorkspace() {
       },
       async connect(mode, action, offer, isCurrent) {
         const owner = main;
-        if (!owner || owner.isDestroyed()) throw Error();
-        const discovery = await checkService(mode, action, owner, offer, isCurrent);
+        if (quitting || restarting || !owner || owner.isDestroyed()) throw Error();
+        const current = () => !quitting && !restarting && isCurrent();
+        const migrated =
+          mode === "embedded" &&
+          action !== "takeover" &&
+          (await migrateLoginService(serviceHost(owner, current)));
+        const discovery = await checkService(
+          mode,
+          migrated ? "connect" : action,
+          owner,
+          offer,
+          current,
+          migrated || (profile.current.mode === "embedded" && !profile.current.servicePaused),
+        );
         if (!isCurrent()) throw new StatusDenied();
         return connectLoopback(discovery);
       },
@@ -450,7 +464,7 @@ function start() {
         current,
         (action, active, prepareReset) => serviceAction(action, owner, active, prepareReset),
         async (action, valid, embedded) => {
-          if (updating) throw Error();
+          if (updating || quitting) throw Error();
           const controller = new AbortController();
           updating = controller;
           try {
@@ -561,7 +575,43 @@ function start() {
   app.on("activate", present);
   // Keep the Mac application and its connections available after closing the last window.
   app.on("window-all-closed", () => {});
+  let confirmed = false;
+  async function withChild<T>(
+    read: (connection: Awaited<ReturnType<typeof connectLoopback>>) => Promise<T>,
+  ) {
+    const child = desktopChild();
+    const target = await discover(userInfo().homedir);
+    if (!child || target?.managedBy !== "app" || target.pid !== child.pid) throw Error();
+    const probe = await connectLoopback(target);
+    try {
+      if (
+        child !== desktopChild() ||
+        probe.machineId !== target.machineId ||
+        probe.epochId !== target.epochId
+      )
+        throw Error();
+      return await read(probe);
+    } finally {
+      probe.close();
+    }
+  }
+  const key = quitGesture(
+    showQuit,
+    () => {
+      if (quitting) return;
+      confirmed = !updating;
+      app.quit();
+    },
+    async () =>
+      desktopChild()
+        ? withChild(async (connection) => quitImpact(await preflightLocalStop(connection))).catch(
+            () => uncertain,
+          )
+        : "",
+  );
+  if (!sandboxCheck) installQuitMonitor(key);
   app.on("before-quit", (event) => {
+    key("cancel");
     if (restarting) return;
     if (updating) {
       event.preventDefault();
@@ -578,22 +628,34 @@ function start() {
         updating.abort();
       return;
     }
-    const confirm: Electron.MessageBoxSyncOptions = {
-      message: "退出 Koto？",
-      detail: "退出后，已启动的本机后台服务会继续运行。",
-      buttons: ["取消", "退出"],
-      defaultId: 0,
-      cancelId: 0,
-    };
-    const choice = main
-      ? dialog.showMessageBoxSync(main, confirm)
-      : dialog.showMessageBoxSync(confirm);
-    if (choice !== 1) event.preventDefault();
+    const child = desktopChild();
+    if (!child) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    const ask = (detail: string) =>
+      child !== desktopChild() ||
+      dialog.showMessageBoxSync({
+        message: "退出 Koto？",
+        detail,
+        buttons: ["取消", "退出"],
+        defaultId: 0,
+        cancelId: 0,
+      }) === 1;
+    void (async () => {
+      if (
+        !confirmed &&
+        !(await withChild((connection) => allowQuit(connection, ask)).catch(() => ask(uncertain)))
+      ) {
+        quitting = false;
+        return;
+      }
+      if (child === desktopChild()) await stopDesktopChild(child);
+      app.quit();
+    })();
   });
   if (sandboxCheck) {
     setTimeout(() => app.exit(1), 20_000);
-  } else {
-    runRegistrationProbe();
   }
   present();
 }

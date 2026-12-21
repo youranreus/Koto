@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync } from "node:fs";
 import { createRequire } from "node:module";
 import { userInfo } from "node:os";
@@ -21,7 +21,11 @@ interface Native {
   register(): boolean;
 }
 
-function load(): Native & { unregister(): boolean } {
+function load(): Native & {
+  unregister(): boolean;
+  monitorQuit(key: (value: import("./quit.ts").QuitKey) => void): boolean;
+  showQuit(text: string): void;
+} {
   const path = join(process.resourcesPath, "koto-native.node");
   return createRequire(path)(path);
 }
@@ -44,7 +48,9 @@ export async function statusOf(loader: () => Native): Promise<NativeStatus> {
 }
 
 export function readNativeStatus() {
-  return statusOf(load);
+  return statusOf(load).then((status) =>
+    desktopChild() ? { ...status, service: "enabled" as const } : status,
+  );
 }
 
 export function registerService(
@@ -65,14 +71,6 @@ export function registrationEnvironmentMatches(
 ): boolean {
   const home = read("HOME");
   return (home === "" || home === `${homedir}\n`) && read("KOTO_HOME") === "";
-}
-
-// P1 only accepts an untouched default Machine home. Even a stale descriptor or
-// an empty directory blocks the probe. No attempt to repair, stop or adopt.
-function freshAccount(): boolean {
-  return (
-    !lstatSync(join(userInfo().homedir, ".koto"), { throwIfNoEntry: false }) && freeLoginDomain()
-  );
 }
 
 export function loginJobDisabled(): boolean {
@@ -125,29 +123,6 @@ function verifyInstallation(isPackaged: boolean) {
   return "verified";
 }
 
-export function runRegistrationProbe(): void {
-  if (!process.argv.includes("--koto-test-register")) return;
-  const result = probe(() => {
-    const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
-    const installation = verifyInstallation(app.isPackaged);
-    if (installation !== "verified") return installation;
-    return registerService(
-      load(),
-      freshAccount,
-      () =>
-        dialog.showMessageBoxSync({
-          type: "warning",
-          buttons: ["取消", "注册并启动"],
-          defaultId: 0,
-          cancelId: 0,
-          message: "在隔离测试账户中启动本机后台服务？",
-          detail: "服务将在登录时启动，退出 Koto 后仍会运行。请勿在日常使用的账户中继续。",
-        }) === 1,
-    );
-  }, "failed");
-  console.info("Koto registration probe", result);
-}
-
 export function verifiedInstallation(isPackaged: boolean) {
   return probe(() => verifyInstallation(isPackaged) === "verified", false);
 }
@@ -166,6 +141,11 @@ export function hasEmbeddedServicePlist(): boolean {
   );
 }
 
+let child: ChildProcess | undefined;
+export function desktopChild() {
+  return child;
+}
+
 export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {
   return probe(() => {
     if (!verifiedInstallation(isPackaged)) return "wrong-install";
@@ -173,7 +153,29 @@ export function enableEmbedded(isPackaged: boolean, safe: () => boolean) {
     const current = adapter.service();
     if ((current !== "notRegistered" && current !== "notFound") || !freeLoginDomain() || !safe())
       return "blocked";
-    return adapter.register() ? adapter.service() : "failed";
+    if (child) return "blocked";
+    const launcher = join(process.resourcesPath, "koto-machine/koto-machine-launcher");
+    const { homedir } = userInfo();
+    const launched = spawn(launcher, [], {
+      cwd: homedir,
+      stdio: "ignore",
+      env: {
+        HOME: homedir,
+        USER: userInfo().username,
+        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        LANG: process.env.LANG,
+        TMPDIR: process.env.TMPDIR,
+        KOTO_DESKTOP_PID: String(process.pid),
+        KOTO_MACHINE_DRAIN_TIMEOUT_MS: "1500",
+      },
+    });
+    child = launched;
+    const clear = () => {
+      if (child === launched) child = undefined;
+    };
+    launched.once("error", clear);
+    launched.once("exit", clear);
+    return launched.pid ? "enabled" : "failed";
   }, "failed");
 }
 
@@ -183,4 +185,12 @@ export function unregisterEmbedded() {
 
 export function installedBrowsers(): string[] {
   return probe(() => load().browsers(), []);
+}
+
+export function installQuitMonitor(key: (key: import("./quit.ts").QuitKey) => void) {
+  return probe(() => load().monitorQuit(key), false);
+}
+
+export function showQuit(title: string, detail?: string) {
+  load().showQuit(detail ? `${title}\n${detail}` : title);
 }

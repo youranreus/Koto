@@ -17,6 +17,7 @@ import { machineDrainBusy } from "@koto/protocol";
 import type { BrowserWindow } from "electron";
 import { readDiscovery } from "./discovery.ts";
 import {
+  desktopChild,
   enableEmbedded,
   freeLoginDomain,
   hasEmbeddedServicePlist,
@@ -33,6 +34,8 @@ type Action = "connect" | "enable" | "takeover";
 
 interface Host {
   home: string;
+  autostart?: boolean;
+  ownsChild?(pid: number): boolean;
   status(): NativeStatus["service"];
   hasPlist?(): boolean;
   confirm(takeover: boolean): boolean;
@@ -103,8 +106,7 @@ async function healthy(
 const awaitingApproval = "请在系统设置的登录项中批准 Koto 后台运行，再重新连接。";
 const notExited = "尚未确认本机后台服务已退出。请检查后台进程，确认后重试。";
 const wrongInstall = "请将完整、签名有效的 Koto 安装到应用程序文件夹。";
-const recovery =
-  "未能启用应用托管。请先检查登录项，确认 Koto 未启动后台服务后，按原方式启动外部 CLI。";
+const recovery = "未能启用应用托管。请检查本机后台服务状态后重试。";
 
 function checkRegistration(status: NativeStatus["service"], allowNotFound = false) {
   if (status === "requiresApproval") throw new ManagedError(awaitingApproval);
@@ -147,7 +149,7 @@ export function pendingExit(data: string, committingPid?: number, hasExited = ex
 }
 
 // An absent descriptor alone cannot prove shutdown. Verify both launch agents
-// and the read-only single-instance database before asking macOS to register.
+// and the read-only single-instance database before launching the child.
 export function checkStopped(home: string, oldPid?: number, hasExited = exited) {
   if (oldPid !== undefined && !hasExited(oldPid)) throw new ManagedError(notExited);
   const exists = (file: string) => lstatSync(file, { throwIfNoEntry: false });
@@ -265,6 +267,8 @@ export async function manageService(
   if (mode === "cli" && action !== "connect") throw new ManagedError("请切换到应用托管。");
   const target = await discover(host.home);
   if (target) {
+    if (target.managedBy === "app" && host.ownsChild && !host.ownsChild(target.pid))
+      throw new ManagedError("无法确认本机后台服务归属，请检查后台进程。");
     const external = mode === "embedded" && target.managedBy === "cli";
     if (action === "takeover" && !external) throw new ManagedError("本机后台服务已由 Koto 管理。");
     const instance = await healthy(
@@ -294,9 +298,11 @@ export async function manageService(
       repairRegistration(host, action);
     } else {
       checkRegistration(status, Boolean(host.hasPlist?.()));
-      if (action !== "enable") throw new ManagedError("本机后台服务尚未启动。");
+      if (action !== "enable" && !(action === "connect" && host.autostart))
+        throw new ManagedError("本机后台服务尚未启动。");
       checkStopped(host.home);
-      if (!host.current() || !host.confirm(false)) throw new ManagedError("已取消启用应用托管。");
+      if (!host.current() || (action === "enable" && !host.confirm(false)))
+        throw new ManagedError("已取消启用应用托管。");
     }
   }
   const safe = () => {
@@ -307,7 +313,6 @@ export async function manageService(
   checkRegistration(host.status(), Boolean(host.hasPlist?.()));
   if (!safe()) throw new ManagedError("运行方式已切换。");
   const status = host.register(safe);
-  if (status === "requiresApproval") throw new ManagedError(awaitingApproval);
   if (status === "wrong-install") throw new ManagedError(wrongInstall);
   if (status !== "enabled") throw new ManagedError(recovery);
   offer?.(false);
@@ -315,13 +320,20 @@ export async function manageService(
   for (let i = 0; i < 30 && host.current(); i++) {
     const next = await discover(host.home);
     if (next) {
-      if (next.managedBy !== "app" || (target && next.machineId !== target.machineId))
+      if (
+        next.managedBy !== "app" ||
+        (host.ownsChild && !host.ownsChild(next.pid)) ||
+        (target && next.machineId !== target.machineId)
+      )
         throw new ManagedError(recovery);
+      // Protect the gap between discovery removal and actual exit even if
+      // the desktop itself disappears before it can begin a normal drain.
+      if (host.ownsChild) pendingExit(join(host.home, ".koto/userdata"), next.pid);
       return healthy(host.home, next);
     }
     await delay(200);
   }
-  throw new ManagedError("已启用应用托管，尚未连接。请检查登录项并重新连接。");
+  throw new ManagedError("本机后台服务尚未就绪，请稍后重新连接。");
 }
 
 export async function checkService(
@@ -330,6 +342,7 @@ export async function checkService(
   parent: BrowserWindow,
   offer?: (available: boolean) => void,
   current = () => true,
+  autostart = false,
 ) {
   const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
   return manageService(
@@ -337,6 +350,8 @@ export async function checkService(
     action,
     {
       home: userInfo().homedir,
+      autostart,
+      ownsChild: (pid) => desktopChild()?.pid === pid,
       current: () => !parent.isDestroyed() && current(),
       status: serviceStatus,
       hasPlist: () => verifiedInstallation(app.isPackaged) && hasEmbeddedServicePlist(),
@@ -353,8 +368,8 @@ export async function checkService(
             buttons: ["取消", takeover ? "停止并接管" : "启用"],
             message: takeover ? "由 Koto 接管本机后台服务？" : "启用应用托管？",
             detail: takeover
-              ? "Koto 将安全停止外部 CLI，保留项目和会话，并在登录时启动后台服务。如有新任务、审批或终端，将推迟接管。"
-              : "登录时自动启动本机后台服务，退出 Koto 后仍会运行。现有项目和会话会保留。",
+              ? "Koto 将安全停止外部 CLI，保留项目和会话，并在打开 Koto 时启动后台服务。如有新任务、审批或终端，将推迟接管。"
+              : "打开 Koto 时启动本机后台服务，退出时停止。现有项目和会话会保留。",
           }) === 1
         );
       },

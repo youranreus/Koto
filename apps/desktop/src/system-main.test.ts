@@ -9,7 +9,7 @@ import { terminalConsumed } from "./terminal-access.ts";
 import { TerminalOutput } from "./terminal-output.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
-test("cold launch, menu actions, IME priority, window close, warm activation, cancelled and confirmed quit", async ({
+test("cold launch, menu actions, IME priority, window close, warm activation, idle menu and Dock quit", async ({
   onTestFinished,
 }) => {
   const root = mkdtempSync(join(tmpdir(), "koto-system-"));
@@ -153,7 +153,8 @@ test("cold launch, menu actions, IME priority, window close, warm activation, ca
   expect(items.get("refresh")?.enabled).toBe(false);
   const cancel = vi.fn();
   app.emit("before-quit", { preventDefault: cancel });
-  expect(cancel).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
   app.emit("activate");
   expect(windows).toHaveLength(2);
   const next = windows[1]?.webContents;
@@ -164,9 +165,10 @@ test("cold launch, menu actions, IME priority, window close, warm activation, ca
   next.ipc.emit(terminalConsumed, { sender: next, senderFrame: next.mainFrame }, "next");
   expect(consumed).toHaveBeenLastCalledWith("next");
   expect(closeWorkspace).not.toHaveBeenCalled();
-  confirm.mockReturnValueOnce(1);
+
   app.emit("before-quit", { preventDefault: cancel });
-  expect(cancel).toHaveBeenCalledOnce();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
   app.emit("will-quit");
   expect(closeWorkspace).toHaveBeenCalledOnce();
 });

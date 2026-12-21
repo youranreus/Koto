@@ -439,3 +439,45 @@ test("inspection distinguishes an external CLI from a missing login job", async 
     message: expect.stringContaining("外部 CLI"),
   });
 });
+
+test("a same-payload update defers for a busy desktop child and drains it once idle without touching login items", async () => {
+  const { prepareForUpdate } = await import("./service-settings.ts");
+  const { host, state, target, db } = running();
+  host.status.mockReturnValue("notRegistered");
+  const desktop = { ...host, child: () => target.pid };
+  state.activeTerminals = 1;
+  expect(await prepareForUpdate(desktop, false, true)).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("终端"),
+  });
+  state.activeTerminals = 0;
+  expect(await prepareForUpdate(desktop, false, true)).toMatchObject({ ok: true, login: false });
+  expect(host.unregister).not.toHaveBeenCalled();
+  expect(readFileSync(db, "utf8")).toBe("secret");
+});
+
+test("legacy migration leaves unknown and busy agents alone, then removes the verified login job and preserves data", async () => {
+  const { migrateLoginService } = await import("./service-settings.ts");
+  const { host, state, db, descriptor } = running();
+  host.owned.mockReturnValue(false);
+  await expect(migrateLoginService(host)).rejects.toThrow();
+  host.owned.mockReturnValue(true);
+  state.activeTurns = 1;
+  await expect(migrateLoginService(host)).rejects.toThrow("任务");
+  expect(existsSync(descriptor)).toBe(true);
+  expect(host.status()).toBe("enabled");
+  state.activeTurns = 0;
+  expect(await migrateLoginService(host)).toBe(true);
+  expect(host.status()).toBe("notRegistered");
+  expect(readFileSync(db, "utf8")).toBe("secret");
+});
+
+test("migration retires a verified loaded login job without a running PID", async () => {
+  const { migrateLoginService } = await import("./service-settings.ts");
+  const { host, descriptor, db } = running();
+  rmSync(descriptor);
+  host.free.mockImplementation(() => host.status() === "notRegistered");
+  expect(await migrateLoginService(host)).toBe(true);
+  expect(host.status()).toBe("notRegistered");
+  expect(readFileSync(db, "utf8")).toBe("secret");
+});
