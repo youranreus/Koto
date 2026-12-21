@@ -1,7 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import type { HarnessPermissionOption, HarnessPromptAttachment } from "./adapter.ts";
+import type {
+  HarnessPermissionOption,
+  HarnessPromptAttachment,
+  HarnessPromptInput,
+} from "./adapter.ts";
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -11,6 +16,38 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 
 // Leave headroom for base64, framing and the prompt. Excess inputs remain available by path.
 export const EMBEDDED_ATTACHMENT_BUDGET = 8 * 1024 * 1024;
+
+// Translate the whole prompt once (skills can add a shared postscript).
+// Use a separator absent from the input and remove it before dispatch.
+export function promptParts(input: HarnessPromptInput, translate = (text: string) => text) {
+  if (!input.attachments?.some((file) => file.offset !== undefined)) {
+    const prompt = translate(input.prompt);
+    return [...(prompt ? [prompt] : []), ...(input.attachments ?? [])];
+  }
+  const separator = `\uFFFC${randomUUID()}\uFFFC`;
+  const inline: HarnessPromptAttachment[] = [];
+  const trailing: HarnessPromptAttachment[] = [];
+  let cursor = 0;
+  let text = "";
+  for (const file of input.attachments ?? []) {
+    if (file.offset === undefined) {
+      trailing.push(file);
+      continue;
+    }
+    text += input.prompt.slice(cursor, file.offset) + separator;
+    cursor = file.offset;
+    inline.push(file);
+  }
+  const parts: (string | HarnessPromptAttachment)[] = [];
+  for (const [index, chunk] of translate(text + input.prompt.slice(cursor))
+    .split(separator)
+    .entries()) {
+    if (chunk) parts.push(chunk);
+    const file = inline[index];
+    if (file) parts.push(file);
+  }
+  return [...parts, ...trailing];
+}
 
 export function formatAttachmentFallbackNote(attachment: HarnessPromptAttachment): string {
   return `[Attachment: ${attachment.filename} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) at ${attachment.filePath}]`;
