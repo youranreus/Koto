@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { AttachmentVault } from "./attachments.ts";
 import {
@@ -22,6 +23,27 @@ import {
   sessionDirectorySchema,
 } from "./record.ts";
 import { terminalRecoverySchema } from "./terminals.ts";
+
+// Each machine has its own private directory. Only disposable transcripts
+// share this budget. Drafts, attachments and outstanding receipts are separate.
+async function pruneHistory(directory: string) {
+  const entries = [];
+  for (const name of await readdir(directory)) {
+    if (!/^timeline-[a-f0-9]{64}\.json$/.test(name)) continue;
+    const path = join(directory, name);
+    const stat = await lstat(path);
+    if (stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid?.())
+      entries.push({ path, stat });
+  }
+  entries.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+  let bytes = 0;
+  for (const [index, { path, stat }] of entries.entries()) {
+    bytes += stat.size;
+    if (index < 64 && bytes <= 128 * 1024 * 1024) continue;
+    // An atomic save may have replaced this file during the scan.
+    if (lstatSync(path, { throwIfNoEntry: false })?.ino === stat.ino) rmSync(path, { force: true });
+  }
+}
 
 /** Main supplies a dedicated subdirectory of the new desktop profile. */
 export class PrivateJsonFile<T> {
@@ -125,9 +147,18 @@ export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements Lo
       const id = createHash("sha256").update(sessionId).digest("hex");
       return new PrivateJsonFile(directory, `timeline-${id}.json`, parse);
     };
+    let scheduled = false;
     this.history = {
       load: (sessionId) => file(sessionId).load(),
-      save: (history: History) => file(history.session.sessionId).save(history),
+      save: (history: History) => {
+        file(history.session.sessionId).save(history);
+        if (scheduled) return;
+        scheduled = true;
+        setTimeout(() => {
+          scheduled = false;
+          void pruneHistory(directory).catch(() => {});
+        }, 500).unref();
+      },
     };
   }
 }
