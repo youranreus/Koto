@@ -117,6 +117,7 @@ it("negotiates restricted modes, filters slash commands, and only sends trusted 
     );
     const base = {
       sessionId: "extensions",
+      runtimeContext: { stable: "host", dynamic: "main" },
       cwd: settingsDirectory,
       runtimeMode: "approval-required",
       interactionMode: "default",
@@ -144,8 +145,8 @@ it("negotiates restricted modes, filters slash commands, and only sends trusted 
     const other = await generic.createSession(base);
     await generic.prompt({ ...input, harnessSessionId: other.harnessSessionId }, callbacks);
     expect(results.map((t) => JSON.parse(t))).toEqual([
-      { system: "Verification", servers: ["fixture"] },
-      { system: "Verification", servers: ["fixture"] },
+      { system: "Verification\n\nhost", servers: ["fixture"] },
+      { system: "Verification\n\nhost", servers: ["fixture"] },
       { servers: [] },
     ]);
   } finally {
