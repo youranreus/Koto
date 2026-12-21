@@ -1121,6 +1121,7 @@ export class MachineDaemon {
       this.harnessCatalog.loadCachedSync();
 
       this.sessions = new SessionManager({
+        getMachineName: () => this.config?.name,
         store: this.store,
         worktrees: this.worktrees,
         attachments: this.attachmentManager,
