@@ -1,0 +1,125 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { expect, it, onTestFinished } from "vitest";
+import { MachineStore } from "../store.ts";
+import { LocalMcpService } from "./service.ts";
+
+function setup(projectOnly?: () => boolean) {
+  const store = new MachineStore({ dbPath: ":memory:", machineId: "local" });
+  const { project } = store.registerProject({ rootPath: process.cwd(), name: "A" });
+  const { session } = store.createSession({
+    cwd: process.cwd(),
+    projectId: project.projectId,
+    harnessId: "codex",
+    title: "Test",
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    origin: "user",
+    capabilities: {
+      resumeSession: true,
+      loadSession: true,
+      listSessions: true,
+      cancelTurn: true,
+      steerTurn: false,
+      requestPermission: true,
+      thinkingStream: true,
+      planStream: true,
+      diffStream: true,
+      imageInput: true,
+      embeddedContext: true,
+      rewindCheckpoint: false,
+    },
+  });
+  const service = new LocalMcpService(store, undefined, projectOnly);
+  return {
+    store,
+    service,
+    session,
+    close() {
+      service.dispose();
+      store.close();
+    },
+  };
+}
+
+it("advertises native tools only while connected and retires credentials on unload", async () => {
+  const { session, service, close } = setup();
+  onTestFinished(close);
+  const options = await service.open(session);
+  if (!options) throw new Error("Unavailable");
+  expect(options.instructions()).toBeUndefined();
+  const client = new Client({ name: "test", version: "1" });
+  onTestFinished(() => client.close());
+  await client.connect(new StdioClientTransport(options));
+  const { tools } = await client.listTools();
+  expect(tools.map((t) => t.name).sort()).toEqual([
+    "koto_capabilities",
+    "koto_project_list",
+    "koto_project_read",
+    "koto_session_list",
+    "koto_session_read",
+    "koto_session_search",
+  ]);
+  expect(options.instructions()).toContain("PA");
+  expect(await client.callTool({ name: "koto_capabilities" })).toMatchObject({
+    structuredContent: { machineId: "local", scope: "machine" },
+  });
+  service.revoke(session.sessionId);
+  expect(options.instructions()).toBeUndefined();
+  await expect(client.listTools()).rejects.toThrow();
+  const resumed = await service.open(session);
+  if (!resumed) throw new Error("Unavailable");
+  const replay = new Client({ name: "replay", version: "1" });
+  onTestFinished(() => replay.close());
+  await expect(
+    replay.connect(new StdioClientTransport(options), { timeout: 1500 }),
+  ).rejects.toThrow();
+  await client.connect(new StdioClientTransport(resumed));
+  expect((await client.listTools()).tools).toHaveLength(6);
+  expect(options.instructions()).toBeUndefined();
+  expect(resumed.instructions()).toContain("PA");
+});
+
+it.each(["proxy", "dynamic"] as const)(
+  "discovers authorized tools via %s and checks scope at call time",
+  async (mode) => {
+    let delegated = false;
+    const { session, service, close, store } = setup(() => delegated);
+    onTestFinished(close);
+    const other = store.registerProject({ rootPath: "/other", name: "Other" }).project;
+    const options = await service.open(session, mode);
+    if (!options) throw new Error("Unavailable");
+    const client = new Client({ name: "test", version: "1" });
+    onTestFinished(() => client.close());
+    await client.connect(new StdioClientTransport(options));
+    const names = async () => (await client.listTools()).tools.map((t) => t.name).sort();
+    expect(await names()).toEqual([
+      "koto_capabilities",
+      ...(mode === "proxy" ? ["koto_tool_call"] : []),
+      "koto_tool_search",
+    ]);
+    const target = { name: "koto_project_read", arguments: { projectId: other.projectId } };
+    expect(await client.callTool(target)).toMatchObject({ isError: true });
+    let changed = 0;
+    client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+      changed++;
+    });
+    expect(
+      await client.callTool({ name: "koto_tool_search", arguments: { query: "project_read" } }),
+    ).toMatchObject({ structuredContent: { tools: [{ name: "koto_project_read" }] } });
+    if (mode === "dynamic") {
+      expect(await names()).toContain("koto_project_read");
+      expect(changed).toBe(1);
+    }
+    const request = mode === "dynamic" ? target : { name: "koto_tool_call", arguments: target };
+    expect(await client.callTool(request)).toMatchObject({ structuredContent: { name: "Other" } });
+    delegated = true;
+    expect(await client.callTool(request)).toMatchObject({ isError: true });
+    await client.close();
+    await expect.poll(() => options.instructions()).toBeUndefined();
+    await client.connect(new StdioClientTransport(options));
+    expect(await names()).not.toContain("koto_project_read");
+    expect(options.instructions()).toContain("koto_tool_search");
+  },
+);

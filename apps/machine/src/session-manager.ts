@@ -87,6 +87,7 @@ import {
   DEFAULT_STREAM_THROTTLE_MAX_BYTES,
   StreamChunkThrottler,
 } from "./harness/stream-throttler.ts";
+import { LocalMcpService } from "./mcp/service.ts";
 import { extractAutoSessionTitle, formatDefaultSessionTitle } from "./session-title.ts";
 import type { MachineStore } from "./store.ts";
 import { generateAutoWorktreeBranch, type WorktreeManager } from "./worktree-manager.ts";
@@ -291,11 +292,18 @@ export class SessionManager {
   private readonly inFlightClientActions = new Map<string, Promise<unknown>>();
   private readonly pendingRuntimeRequests = new Map<string, PendingRuntimeRequestWaiter>();
   private readonly sessionApprovedRules = new Set<string>();
+  // Queued turns are interrupted on daemon restart. Keep the same lifetime for their scope.
+  private readonly dispatchedTurns = new Set<string>();
+  private readonly mcp: LocalMcpService;
   private disposed = false;
 
   constructor(options: SessionManagerOptions) {
     this.getMachineName = options.getMachineName;
     this.store = options.store;
+    this.mcp = new LocalMcpService(this.store, this.getMachineName, (id) => {
+      const draft = this.activeDrafts.get(id);
+      return draft !== undefined && this.dispatchedTurns.has(draft.turnId);
+    });
     this.worktrees = options.worktrees;
     this.attachments = options.attachments;
     this.adapters = options.adapters;
@@ -942,6 +950,7 @@ export class SessionManager {
         this.onMachineEvent(updated.machineEvent);
       }
     } catch (err) {
+      this.mcp.revoke(session.sessionId);
       const failedUpdate = this.store.updateSession(
         session.sessionId,
         {
@@ -1293,6 +1302,7 @@ export class SessionManager {
         this.onMachineEvent(updated.machineEvent);
       }
     } catch (err) {
+      this.mcp.revoke(session.sessionId);
       const failedUpdate = this.store.updateSession(
         session.sessionId,
         {
@@ -1542,6 +1552,7 @@ export class SessionManager {
         this.onMachineEvent(updated.machineEvent);
       }
     } catch (err) {
+      this.mcp.revoke(session.sessionId);
       const failedUpdate = this.store.updateSession(
         session.sessionId,
         {
@@ -1748,6 +1759,7 @@ export class SessionManager {
         activeTurn.thinkingLevel === effectiveThinkingLevel &&
         latestSession?.harnessSessionId !== undefined
       ) {
+        if (params.mindDispatch) this.dispatchedTurns.add(activeTurn.turnId);
         await adapter.steerTurn(session.sessionId, latestSession.harnessSessionId, params.prompt);
         const steeredEv = this.store.appendSessionEvent(
           session.sessionId,
@@ -1821,6 +1833,7 @@ export class SessionManager {
       });
     }
 
+    if (params.mindDispatch) this.dispatchedTurns.add(outcome.turn.turnId);
     for (const ev of outcome.sessionEvents) {
       this.onSessionEvent(session.sessionId, ev);
     }
@@ -1913,6 +1926,7 @@ export class SessionManager {
         targetTurn.status === "queued"
       ) {
         const nowIso = new Date().toISOString();
+        this.dispatchedTurns.delete(targetTurn.turnId);
         this.store.updateTurn(targetTurn.turnId, {
           status: "cancelled",
           stopReason: "cancelled",
@@ -1964,6 +1978,7 @@ export class SessionManager {
       if (queuedTurns.length > 0) {
         const nowIso = new Date().toISOString();
         for (const qt of queuedTurns) {
+          this.dispatchedTurns.delete(qt.turnId);
           this.store.updateTurn(qt.turnId, {
             status: "cancelled",
             stopReason: cancelReason,
@@ -2375,6 +2390,7 @@ export class SessionManager {
       if (updated.machineEvent) this.onMachineEvent(updated.machineEvent);
       if (updated.unloaded) this.onSessionEvent(session.sessionId, updated.unloaded);
     }
+    this.mcp.revoke(session.sessionId);
     // Each adapter removes the captured instance before its first await. PTYs
     // similarly capture their handles now. Never look them up by id on completion.
     const releasing = Promise.allSettled([
@@ -2558,12 +2574,16 @@ export class SessionManager {
 
     const activeDraft = this.activeDrafts.get(session.sessionId);
     if (activeDraft !== undefined) {
+      this.dispatchedTurns.delete(activeDraft.turnId);
       activeDraft.cancelled = true;
       activeDraft.throttler.dispose();
       this.activeDrafts.delete(session.sessionId);
       activeDraft.resolveDispatchReady();
     }
 
+    this.mcp.revoke(session.sessionId);
+    for (const turn of this.store.listQueuedTurns(session.sessionId))
+      this.dispatchedTurns.delete(turn.turnId);
     const adapter = this.adapters.get(session.harnessId);
     if (adapter !== undefined) {
       if (activeDraft !== undefined && session.harnessSessionId !== undefined) {
@@ -2840,6 +2860,7 @@ export class SessionManager {
     if (session === undefined) {
       return false;
     }
+    this.mcp.revoke(sessionId);
     const adapter = this.adapters.get(session.harnessId);
     if (adapter === undefined || !adapter.isSessionLoaded(sessionId)) {
       if (session.harnessLoaded) {
@@ -2879,6 +2900,7 @@ export class SessionManager {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.mcp.dispose();
     for (const timer of this.idleTimers.values()) {
       clearTimeout(timer);
     }
@@ -3057,8 +3079,11 @@ export class SessionManager {
   }
 
   private async runtimeContext(session: CodingSession) {
+    const kotoMcp = await this.mcp.open(session);
+    const tools = kotoMcp ? { kotoMcp } : {};
     try {
       return {
+        ...tools,
         runtimeContext: await buildRuntimeContext(
           session,
           this.getMachineName?.(),
@@ -3067,7 +3092,7 @@ export class SessionManager {
       };
     } catch {
       reportRuntimeContext("machine", [], "collection-failed");
-      return {};
+      return tools;
     }
   }
 
@@ -3080,6 +3105,7 @@ export class SessionManager {
       return session;
     }
 
+    this.mcp.revoke(session.sessionId);
     const callbacks = this.wireAdapterCallbacks(session.sessionId);
     let handle: Awaited<ReturnType<HarnessAdapter["resumeSession"]>>;
     // Codex starts persisting its rollout with the first prompt. The current
@@ -3176,6 +3202,7 @@ export class SessionManager {
     if (this.activeDrafts.get(sessionId) !== draft) {
       return false;
     }
+    this.dispatchedTurns.delete(turnId);
     this.activeDrafts.delete(sessionId);
 
     // Persist authoritative normalized thinking and assistant message events
@@ -3425,6 +3452,8 @@ export class SessionManager {
     } catch (err) {
       draft.resolveDispatchReady();
       const isProcessCrash = err instanceof HarnessProcessCrashError;
+      if (isProcessCrash || !adapter.isSessionLoaded(session.sessionId))
+        this.mcp.revoke(session.sessionId);
       this.cancelPendingRuntimeRequests(
         session.sessionId,
         isProcessCrash ? "harness_crashed" : "turn_failed",
@@ -3482,6 +3511,7 @@ export class SessionManager {
   }
 
   private handleUnexpectedProcessExit(sessionId: string, err: Error): void {
+    this.mcp.revoke(sessionId);
     this.clearIdleTimer(sessionId);
     if (this.disposed) {
       return;

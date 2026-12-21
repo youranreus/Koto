@@ -150,7 +150,15 @@ export interface HarnessRuntimeContext {
   readonly dynamic: string;
 }
 
+export interface KotoMcp {
+  readonly command: string;
+  readonly args: string[];
+  readonly env: Record<string, string>;
+  readonly instructions: () => string | undefined;
+}
+
 export interface HarnessCreateSessionInput {
+  readonly kotoMcp?: KotoMcp;
   readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   readonly cwd: string;
@@ -164,6 +172,7 @@ export interface HarnessCreateSessionInput {
 }
 
 export interface HarnessResumeSessionInput {
+  readonly kotoMcp?: KotoMcp;
   readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   readonly harnessSessionId: string;
@@ -204,6 +213,7 @@ export interface HarnessPromptAttachment {
 }
 
 export interface HarnessPromptInput {
+  readonly kotoMcp?: KotoMcp;
   readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   readonly harnessSessionId: string;
