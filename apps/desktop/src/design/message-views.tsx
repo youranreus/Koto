@@ -298,161 +298,143 @@ export function UserMessageBubble({
     : "";
   const kotoSources = references?.filter((uri) => uri.startsWith("koto://")) ?? [];
   const nonKotoReferences = references?.filter((uri) => !uri.startsWith("koto://"));
-  const segments = (() => {
+  const decorate = (parts: string[]) => {
     let offset = 0;
-    const parsed = parseInlineMentions(text, nonKotoReferences);
-    // Leave ordinary Markdown intact, including links inside lists and math.
-    const rich =
-      !nonKotoReferences?.length &&
-      !attachments?.length &&
-      !parsed.some(
-        (seg) =>
-          seg.kind === "attachment" ||
-          seg.kind === "quote" ||
-          seg.kind === "koto" ||
-          (seg.kind === "skill" && skillLabels?.has(seg.name)),
-      ) &&
-      !/\[(?:file|skill):|(?:^|\s)@[\w./-]+\.\w+/.test(text);
-    return (rich ? [{ kind: "text" as const, text }] : parsed).map((seg) => {
-      const len = seg.kind === "text" ? seg.text.length : seg.label.length;
-      const key = `${offset}:${seg.kind}:${seg.kind === "text" ? seg.text.slice(0, 10) : seg.label}`;
-      offset += len;
-      return { seg, key };
-    });
-  })();
-
-  // Claim explicit IDs first. Path mentions only carry the file name, so
-  // consume one matching attachment per mention, preserving same-name files.
-  const remaining = new Map(attachments?.map((att) => [att.id, att]));
-  const inline = new Map<string, BubbleAttachment>();
-  for (const { seg, key } of segments) {
-    if (seg.kind !== "attachment") continue;
-    const att = remaining.get(seg.id);
-    if (att) {
-      inline.set(key, att);
-      remaining.delete(att.id);
+    const claimed = new Set<string>();
+    const groups = [
+      parseInlineMentions("", nonKotoReferences),
+      ...parts.map((value) =>
+        parseInlineMentions(value, undefined, skillLabels ?? new Map()).filter((seg) => {
+          if (seg.kind !== "attachment") return true;
+          if (claimed.has(seg.id)) return false;
+          claimed.add(seg.id);
+          return true;
+        }),
+      ),
+    ].map((group) => group.map((seg) => ({ seg, key: String(offset++) })));
+    const segments = groups.flat();
+    // Claim explicit IDs first. Path mentions only carry the file name, so
+    // consume one matching attachment per mention, preserving same-name files.
+    const remaining = new Map(attachments?.map((att) => [att.id, att]));
+    const inline = new Map<string, BubbleAttachment>();
+    for (const { seg, key } of segments) {
+      if (seg.kind !== "attachment") continue;
+      const att = remaining.get(seg.id);
+      if (att) {
+        inline.set(key, att);
+        remaining.delete(att.id);
+      }
     }
-  }
-  const byName = new Map<string, BubbleAttachment[]>();
-  for (const att of Array.from(remaining.values()).reverse()) {
-    const name = att.name.replace(/（已过期）$/, "");
-    const group = byName.get(name);
-    if (group) group.push(att);
-    else byName.set(name, [att]);
-  }
-  for (const { seg, key } of segments) {
-    if (!remaining.size) break;
-    if (seg.kind !== "file" || seg.path.endsWith("/")) continue;
-    const name = seg.path.split("/").at(-1);
-    if (!name || name !== seg.label.split("/").at(-1)) continue;
-    const att = byName.get(name)?.pop();
-    if (att) {
-      inline.set(key, att);
-      remaining.delete(att.id);
+    const byName = new Map<string, BubbleAttachment[]>();
+    for (const att of Array.from(remaining.values()).reverse()) {
+      const name = att.name.replace(/（已过期）$/, "");
+      const group = byName.get(name);
+      if (group) group.push(att);
+      else byName.set(name, [att]);
     }
-  }
-  const inlineKotoUris = new Set(
-    segments
-      .filter(
-        (
-          item,
-        ): item is {
-          seg: { kind: "koto"; refKind: KotoReferenceKind; uri: string; label: string };
-          key: string;
-        } => item.seg.kind === "koto",
-      )
-      .map((item) => item.seg.uri),
-  );
-  const separateKotoSources = kotoSources.filter((uri) => !inlineKotoUris.has(uri));
-  const separateAttachments = Array.from(remaining.values());
+    for (const { seg, key } of segments) {
+      if (!remaining.size) break;
+      if (seg.kind !== "file" || seg.path.endsWith("/")) continue;
+      const name = seg.path.split("/").at(-1);
+      if (!name || name !== seg.label.split("/").at(-1)) continue;
+      const att = byName.get(name)?.pop();
+      if (att) {
+        inline.set(key, att);
+        remaining.delete(att.id);
+      }
+    }
+    const inlineKotoUris = new Set(
+      segments
+        .filter(
+          (
+            item,
+          ): item is {
+            seg: { kind: "koto"; refKind: KotoReferenceKind; uri: string; label: string };
+            key: string;
+          } => item.seg.kind === "koto",
+        )
+        .map((item) => item.seg.uri),
+    );
+    const separateKotoSources = kotoSources.filter((uri) => !inlineKotoUris.has(uri));
+    const separateAttachments = Array.from(remaining.values());
 
-  return (
-    <div
-      className={`userMessageWrap${animateEnter ? " messageEnter" : ""}`}
-      style={extraTopMarginPx ? { marginTop: `${extraTopMarginPx}px` } : undefined}
-      data-user-message="true"
-    >
-      <div
-        className={`userBubble message ${cornerClasses} ${overflows ? "isLong" : ""}`}
-        data-collapsed={isCollapsed ? "true" : "false"}
-      >
-        <div
-          ref={bodyRef}
-          className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
-          style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
-        >
-          {segments.map(({ seg, key }) => {
-            const att = inline.get(key);
-            if (att?.image) return <AttachmentImage key={key} attachment={att} />;
-            if (seg.kind === "file") {
-              const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");
-              const displayLabel =
-                isDir && seg.label.length > 1 ? seg.label.replace(/\/+$/, "") : seg.label;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="inlineMentionTag"
-                  data-mention-kind={isDir ? "directory" : "file"}
-                  onClick={() => onOpenFile?.({ path: seg.path, line: seg.line, label: seg.label })}
-                >
-                  {isDir ? <Icon name="folder" size="sm" /> : <FileIcon path={seg.path} />}
-                  <span>{displayLabel}</span>
-                </button>
-              );
-            }
-            if (seg.kind === "attachment") {
-              const name = att?.name ?? seg.label;
-              return (
-                <span key={key} className="inlineMentionTag" data-mention-kind="file">
-                  <FileIcon path={name} />
-                  <span>{name}</span>
-                </span>
-              );
-            }
-            if (seg.kind === "skill") {
-              return (
-                <span key={key} className="inlineMentionTag" data-mention-kind="skill">
-                  <Icon name="zap" size="sm" />
-                  <span>{skillLabels?.get(seg.name) ?? skillDisplayName(seg.label)}</span>
-                </span>
-              );
-            }
-            if (seg.kind === "koto") {
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className="inlineMentionTag"
-                  data-mention-kind={seg.refKind}
-                  onClick={() => onOpenSource?.(seg.uri)}
-                >
-                  <Icon name={kotoRefIcon(seg.refKind)} size="sm" />
-                  <span>{seg.label || resolveSourceLabel?.(seg.uri) || "来源不可用"}</span>
-                </button>
-              );
-            }
-            if (seg.kind === "quote") {
-              return (
-                <span key={key} className="inlineMentionTag" data-mention-kind="quote">
-                  <Icon name="undo-2" size="xs" />
-                  <span>{seg.label}</span>
-                </span>
-              );
-            }
-            return (
-              <RichMarkdown
-                key={key}
-                text={seg.text}
-                callbacks={{
-                  sessionKind: "coding",
-                  onOpenFile,
-                  onOpenLink: onOpenLink ?? onOpenSource,
-                  onCopyRecord,
-                }}
-              />
-            );
-          })}
+    function render(group: typeof segments) {
+      return group.map(({ seg, key }) => {
+        const att = inline.get(key);
+        if (att?.image) return <AttachmentImage key={key} attachment={att} />;
+        if (seg.kind === "file") {
+          const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");
+          const displayLabel =
+            isDir && seg.label.length > 1 ? seg.label.replace(/\/+$/, "") : seg.label;
+          return (
+            <button
+              key={key}
+              type="button"
+              className="inlineMentionTag"
+              data-mention-kind={isDir ? "directory" : "file"}
+              onClick={() =>
+                onOpenFile?.({
+                  path: seg.path,
+                  line: seg.line,
+                  label: seg.label,
+                  ...(seg.line && seg.label.startsWith(seg.path + ":") ? { href: seg.label } : {}),
+                })
+              }
+            >
+              {isDir ? <Icon name="folder" size="sm" /> : <FileIcon path={seg.path} />}
+              <span>{displayLabel}</span>
+            </button>
+          );
+        }
+        if (seg.kind === "attachment") {
+          const name = att?.name ?? seg.label;
+          return (
+            <span key={key} className="inlineMentionTag" data-mention-kind="file">
+              <FileIcon path={name} />
+              <span>{name}</span>
+            </span>
+          );
+        }
+        if (seg.kind === "skill") {
+          return (
+            <span key={key} className="inlineMentionTag" data-mention-kind="skill">
+              <Icon name="zap" size="sm" />
+              <span>{skillLabels?.get(seg.name) ?? skillDisplayName(seg.label)}</span>
+            </span>
+          );
+        }
+        if (seg.kind === "koto") {
+          return (
+            <button
+              key={key}
+              type="button"
+              className="inlineMentionTag"
+              data-mention-kind={seg.refKind}
+              onClick={() =>
+                onOpenSource ? onOpenSource(seg.uri) : onOpenLink?.(seg.uri, seg.label)
+              }
+            >
+              <Icon name={kotoRefIcon(seg.refKind)} size="sm" />
+              <span>{seg.label || resolveSourceLabel?.(seg.uri) || "来源不可用"}</span>
+            </button>
+          );
+        }
+        if (seg.kind === "quote") {
+          return (
+            <span key={key} className="inlineMentionTag" data-mention-kind="quote">
+              <Icon name="undo-2" size="xs" />
+              <span>{seg.label}</span>
+            </span>
+          );
+        }
+        return seg.text;
+      });
+    }
+    return {
+      before: render(groups[0] ?? []),
+      parts: groups.slice(1).map(render),
+      after: (
+        <>
           {separateAttachments.map((att, idx) => (
             <Fragment key={att.id}>
               {idx > 0 || segments.length > 0 ? " " : null}
@@ -470,6 +452,36 @@ export function UserMessageBubble({
             uris={separateKotoSources}
             onOpenSource={onOpenSource}
             resolveSourceLabel={resolveSourceLabel}
+          />
+        </>
+      ),
+    };
+  };
+  return (
+    <div
+      className={`userMessageWrap${animateEnter ? " messageEnter" : ""}`}
+      style={extraTopMarginPx ? { marginTop: `${extraTopMarginPx}px` } : undefined}
+      data-user-message="true"
+    >
+      <div
+        className={`userBubble message ${cornerClasses} ${overflows ? "isLong" : ""}`}
+        data-collapsed={isCollapsed ? "true" : "false"}
+      >
+        <div
+          ref={bodyRef}
+          className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
+          style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
+        >
+          <RichMarkdown
+            text={text}
+            decorate={decorate}
+            attachmentNames={attachments?.map((a) => a.name.replace(/（已过期）$/, ""))}
+            callbacks={{
+              sessionKind: "coding",
+              onOpenFile,
+              onOpenLink: onOpenLink ?? onOpenSource,
+              onCopyRecord,
+            }}
           />
         </div>
         {overflows && (

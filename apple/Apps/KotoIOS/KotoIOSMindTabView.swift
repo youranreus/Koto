@@ -51,23 +51,24 @@ struct KotoIOSMindTabView: View {
                     }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
+                hasNativeFooter: { entry in
+                    guard case .userMessage(let text, let references, _, _, let delivery) = entry.kind else { return false }
+                    guard case .confirmed = delivery else { return true }
+                    return !references.isEmpty || text.contains("koto-attachment:")
+                },
                 webRow: { entry in
                     let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
                     switch entry.kind {
                     case .assistantMessage(let text, _, _):
-                        return ReaderRow(id: entry.id, mode: "assistant", text: text,
+                        return ReaderRow(id: entry.id, mode: .assistant, text: text,
                                          running: isRunning && entry.id == entries.last?.id, timestamp: date)
-                    case .userMessage(let text, let references, _, _, .confirmed)
-                        where references.isEmpty && !text.contains("koto-attachment:"):
-                        return ReaderRow(id: entry.id, mode: "assistant", text: text, user: true, timestamp: date)
+                    case .userMessage(let text, _, _, _, _):
+                        return ReaderRow(id: entry.id, mode: .assistant, text: text, user: true, timestamp: date)
                     default: return nil
                     }
                 },
-                row: { index, markdown in
-                    AnyView(MindMessageRow(
-                        model: model, markdown: markdown, entry: entries[index],
-                        previousTimestamp: index == 0 ? nil : entries[index - 1].timestamp
-                    ).equatable())
+                row: { index, _ in
+                    AnyView(MindMessageActions(model: model, entry: entries[index]))
                 }
             )
             .environment(\.openURL, OpenURLAction { url in
@@ -242,58 +243,15 @@ private extension KotoIOSModel {
     }
 }
 
-private struct MindMessageRow: View, Equatable {
+private struct MindMessageActions: View {
     @Environment(\.conversationBubbleWidth) private var bubbleWidth
-    @ScaledMetric(relativeTo: .body) private var referenceIconSize: CGFloat = 16
     let model: KotoIOSModel
-    let markdown: KotoBubbleMarkdownCache
-    @State private var preview: MindAttachment?
     let entry: MindTranscriptEntry
-    let previousTimestamp: String?
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.model === rhs.model && lhs.entry == rhs.entry && lhs.previousTimestamp == rhs.previousTimestamp
-    }
+    @State private var preview: MindAttachment?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp),
-               previousTimestamp.flatMap(KotoADETimestampFormatter.parseISO8601)
-                .map({ date.timeIntervalSince($0) >= 300 }) ?? true {
-                Text(date, format: .dateTime.month().day().hour().minute())
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                    .frame(maxWidth: .infinity)
-            }
-            transcriptRow(entry)
-        }
-    }
-
-    // MARK: - Transcript Rows (Solid Surface)
-
-    @ViewBuilder
-    private func transcriptRow(_ entry: MindTranscriptEntry) -> some View {
-        switch entry.kind {
-        case .userMessage(let text, let references, let resolvedReferences, _, let deliveryState):
-            userBubble(
-                text: text,
-                references: references,
-                resolvedReferences: resolvedReferences,
-                deliveryState: deliveryState
-            )
-
-        case .assistantMessage(let text, _, _):
-            VStack(alignment: .leading, spacing: 6) {
-                KotoStreamingMarkdownView(markdown: text, hugging: true, bubbleCache: markdown)
-                let inlineURIs = KotoMindReferenceParser.extractReferenceURIs(from: text)
-                if !inlineURIs.isEmpty {
-                    referenceChipsRow(uris: inlineURIs, labelsByURI: [:], resolvedByURI: [:])
-                }
-            }
-            .modifier(MindAssistantBubble())
-
-        case .toolMessage, .systemMessage:
-            EmptyView()
+        if case .userMessage(let text, let references, let resolved, _, let delivery) = entry.kind {
+            userBubble(text: text, references: references, resolvedReferences: resolved, deliveryState: delivery)
         }
     }
 
@@ -317,32 +275,30 @@ private struct MindMessageRow: View, Equatable {
         return HStack {
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
-                inlineMessage(parts, labels: labelsByURI, resolved: resolvedByURI)
-                    .tint(KotoDesignTokens.Colors.accentText)
-                    .environment(\.openURL, OpenURLAction { url in
-                        if url.scheme == "koto-attachment" {
-                            for case .attachment(let id, let label) in parts
-                                where url.absoluteString == "koto-attachment://file/\(id)" {
-                                preview = MindAttachment(id: id, label: label)
-                                return .handled
+                KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(parts.indices, id: \.self) { index in
+                        switch parts[index] {
+                        case .attachment(let id, let label):
+                            Button { preview = MindAttachment(id: id, label: label) } label: {
+                                KotoIconLabel(label, icon: .paperclip)
                             }
-                            return .discarded
-                        }
-                        guard url.scheme?.lowercased() == "koto" else { return .systemAction }
-                        guard let target = KotoMindReferenceParser.parse(uri: url.absoluteString) else { return .discarded }
-                        model.navigateToContextReference(target)
-                        return .handled
-                    })
-                    .textSelection(.enabled)
-                    .kotoUserBubble(accented: false)
-                    .sheet(item: $preview) { item in
-                        MindAttachmentPreview(item: item, store: model.store)
-                    }
-                    .contextMenu {
-                        Button { UIPasteboard.general.string = text } label: {
-                            KotoIconLabel("复制消息", icon: .copy)
+                        case .reference(let uri, let label):
+                            if !text.contains("](\(uri))") {
+                                let chip = model.resolveChip(uri: uri, explicitLabel: labelsByURI[uri] ?? label, resolved: resolvedByURI[uri])
+                                Button {
+                                    if let target = chip.target { model.navigateToContextReference(target) }
+                                } label: {
+                                    KotoIconLabel(chip.title, icon: chip.icon)
+                                }
+                            }
+                        case .text: EmptyView()
                         }
                     }
+                }
+                .buttonStyle(.plain)
+                .sheet(item: $preview) { item in
+                    MindAttachmentPreview(item: item, store: model.store)
+                }
 
                 switch deliveryState {
                 case .pending:
@@ -358,76 +314,6 @@ private struct MindMessageRow: View, Equatable {
                 }
             }
             .frame(width: bubbleWidth, alignment: .trailing)
-        }
-    }
-
-    private func inlineMessage(
-        _ parts: [KotoMindReferenceParser.InlineContent],
-        labels: [String: String],
-        resolved: [String: KotoMindResolvedReference]
-    ) -> Text {
-        parts.reduce(Text("")) { message, part in
-            switch part {
-            case .text(let content):
-                return Text("\(message)\(Text(content))")
-            case .attachment(let id, let label):
-                let image = KotoIconImage.swiftUIImage(.paperclip, size: referenceIconSize)
-                var title = AttributedString(label)
-                title.link = URL(string: "koto-attachment://file/\(id)")
-                let chip = Text("\(image) \(title)").fontWeight(.medium)
-                    .foregroundStyle(KotoDesignTokens.Colors.accentText)
-                return Text("\(message)\(chip)")
-            case .reference(let uri, let label):
-                let chip = model.resolveChip(uri: uri, explicitLabel: labels[uri] ?? label, resolved: resolved[uri])
-                let image = KotoIconImage.swiftUIImage(chip.icon, size: referenceIconSize)
-                let capHeight = UIFont.preferredFont(forTextStyle: .body).capHeight
-                let icon = Text(image).baselineOffset((capHeight - referenceIconSize) / 2)
-                var title = AttributedString(chip.title)
-                title.link = URL(string: uri)
-                let mention = Text("\(icon) \(title)").fontWeight(.medium)
-                    .foregroundStyle(KotoDesignTokens.Colors.accentText)
-                return Text("\(message)\(mention)")
-            }
-        }
-    }
-
-    private func referenceChipsRow(
-        uris: [String],
-        labelsByURI: [String: String],
-        resolvedByURI: [String: KotoMindResolvedReference]
-    ) -> some View {
-        KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(uris, id: \.self) { uri in
-                let chip = model.resolveChip(
-                    uri: uri,
-                    explicitLabel: labelsByURI[uri],
-                    resolved: resolvedByURI[uri]
-                )
-                Button {
-                    if let target = chip.target {
-                        model.navigateToContextReference(target)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        KotoIcon(chip.icon, size: 11)
-                        Text(chip.title)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(
-                        chip.isUnavailable
-                            ? KotoDesignTokens.Colors.textTertiary
-                            : KotoDesignTokens.accentColor
-                    )
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(KotoDesignTokens.accentColor.opacity(chip.isUnavailable ? 0.06 : 0.11))
-                    )
-                }
-                .buttonStyle(.plain)
-            }
         }
     }
 }

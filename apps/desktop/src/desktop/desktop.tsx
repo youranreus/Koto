@@ -3375,6 +3375,9 @@ function ConnectedWindow({
                   onChangeLayout={persistLayout}
                   onChangeTransient={updateCurrentTransient}
                   onOpenBlankFiles={openLiveBlankFiles}
+                  onOpenLink={(href) => {
+                    if (/^https?:\/\//i.test(href)) void openLink(href).then(onNotify);
+                  }}
                   onOpenFile={(loc, opts) => openLiveFile(loc, opts)}
                   onUpdateFileTab={(tab: FileTab, throttle) =>
                     applyTransition(

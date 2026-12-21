@@ -20,6 +20,7 @@ export interface CopyRecord {
 }
 
 export interface FileOpenPayload {
+  href?: string;
   path: string;
   line?: number | undefined;
   label: string;
@@ -239,7 +240,7 @@ export function CodeBlockView({
   const copySource = fullCode ?? code;
   const showCopy = chunkPosition !== "middle" && chunkPosition !== "end";
   const isHtml = lang === "html";
-  const hasHeader = Boolean(fileHeader || lang) || streaming;
+  const hasHeader = Boolean(fileHeader);
   const quoteLabel = fileHeader ? `${fileHeader}:${startLine}-${endLine}` : undefined;
 
   return (
@@ -254,6 +255,7 @@ export function CodeBlockView({
     >
       {/* Floating top-right elevated action pill (Grok Build 3.35.4: [preview?] [quote] [copy] [settings]) */}
       <div className="codeFloatingPill" role="toolbar" aria-label="代码块操作">
+        {!hasHeader && lang && <span className="codePillLanguage">{lang}</span>}
         {isHtml && !streaming && callbacks.onOpenHtml && (
           <button
             type="button"
@@ -372,7 +374,7 @@ export function CodeBlockView({
       )}
 
       <div className="codeScroll koto-scroll-area" data-code-scroll="true">
-        <pre className="codePre">
+        <pre className="codePre" title={lang || undefined}>
           {highlighted && !showLines && !collapsed ? (
             highlighted
           ) : (
@@ -524,17 +526,22 @@ export function RichImageView({
   mediaOnly?: boolean | undefined;
   callbacks: RichContentCallbacks;
 }) {
-  if (broken || callbacks.offline) {
+  const [failed, setFailed] = useState<string>();
+  if (
+    broken ||
+    failed === src ||
+    (callbacks.offline && !src.startsWith("data:") && src !== TIDE_COAST_IMAGE)
+  ) {
     return (
-      <div className="imageFallback" role="img" aria-label={`${alt}（离线无法加载）`}>
+      <span className="imageFallback" role="img" aria-label={alt}>
         <Icon name="image" size="lg" />
         <span>{alt}</span>
         <small>{callbacks.offline ? "当前离线，暂无法加载图片" : "图片加载失败"}</small>
-      </div>
+      </span>
     );
   }
   return (
-    <figure className={mediaOnly ? "richFigure mediaOnlyFigure" : "richFigure"}>
+    <span className={mediaOnly ? "richFigure mediaOnlyFigure" : "richFigure"}>
       <button
         type="button"
         className="imageTrigger"
@@ -542,13 +549,17 @@ export function RichImageView({
         aria-label={`放大图片：${alt}`}
         onClick={() => callbacks.onZoom?.({ kind: "image", title: alt, caption, src })}
       >
-        {src === TIDE_COAST_IMAGE ? <TideCoastGraphic title={alt} /> : <img src={src} alt={alt} />}
+        {src === TIDE_COAST_IMAGE ? (
+          <TideCoastGraphic title={alt} />
+        ) : (
+          <img src={src} alt={alt} onError={() => setFailed(src)} />
+        )}
         <span className="imageZoomHint">
           <Icon name="maximize" size="xs" />
         </span>
       </button>
-      {caption && <figcaption>{caption}</figcaption>}
-    </figure>
+      {caption && <span className="imageCaption">{caption}</span>}
+    </span>
   );
 }
 
@@ -557,7 +568,11 @@ export function RichMarkdown({
   callbacks,
   streaming,
   preview,
+  decorate,
+  attachmentNames,
 }: {
+  attachmentNames?: readonly string[] | undefined;
+  decorate?: React.ComponentProps<typeof Markdown>["decorate"];
   preview?: boolean;
   text: string;
   streaming?: boolean | undefined;
@@ -565,6 +580,11 @@ export function RichMarkdown({
 }) {
   return (
     <Markdown
+      decorate={decorate}
+      attachmentNames={attachmentNames}
+      renderImage={(src, alt) => (
+        <RichImageView src={src} alt={alt} broken={!src} callbacks={callbacks} />
+      )}
       text={text}
       streaming={preview ? undefined : Boolean(streaming)}
       {...(preview
@@ -602,10 +622,20 @@ export function RichMarkdown({
       }}
       onLink={(href) => {
         if (/^(https?:|koto:)/i.test(href)) return callbacks.onOpenLink?.(href, href);
-        const path = decodeURIComponent(href.replace(/^(?:file:(?:\/\/)?|koto-session-file:)/, ""));
-        const line = /(?:#L|:)(\d+)(?:-L?\d+)?$/.exec(path);
+        const line = /(?:#|:)L?(\d+)(?:-L?\d+)?$/.exec(href);
+        const raw = (line ? href.slice(0, line.index) : href).replace(
+          /^(?:file:\/\/|koto-session-file:\/)/,
+          "",
+        );
+        let path: string;
+        try {
+          path = decodeURIComponent(raw);
+        } catch {
+          return;
+        }
         callbacks.onOpenFile?.({
-          path: line ? path.slice(0, line.index) : path,
+          href,
+          path,
           line: line ? Number(line[1]) : undefined,
           label: href,
         });

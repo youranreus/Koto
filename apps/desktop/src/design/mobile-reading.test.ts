@@ -41,3 +41,100 @@ test("恢复历史时拒绝和取消的权限请求不能显示为已允许", ()
   expect(root.textContent).not.toContain("已允许");
   expect(root.textContent).toContain("已取消");
 });
+
+test("用户引用不打断表格、列表和代码原文", () => {
+  const root = document.createElement("div");
+  const code = "@src/app.ts [skill:test] $test";
+  root.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "u",
+        mode: "coding",
+        user: true,
+        skills: ["test"],
+        text: [
+          "- @src/app.ts",
+          "- [skill:test]",
+          "",
+          "|引用|",
+          "|---|",
+          "|@src/app.ts|",
+          "",
+          "```ts",
+          code,
+          "```",
+        ].join("\n"),
+      },
+    }),
+  );
+  expect(root.querySelector("pre")?.textContent).toBe(code);
+  expect(root.querySelectorAll("li")).toHaveLength(2);
+  expect(root.querySelector("td button")?.textContent).toContain("src/app.ts");
+});
+
+test("文件操作交由原生解析完整行范围，损坏的编码不能跳转", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const events: unknown[] = [];
+  Object.assign(window, {
+    webkit: { messageHandlers: { reader: { postMessage: (e: unknown) => events.push(e) } } },
+  });
+  const links = ["koto-session-file:/src/App.swift#L12-L15", "src/a%20b.ts#L2-L4", "README.md:2-3"];
+  flushSync(() =>
+    root.render(
+      createElement(MobileRow, {
+        row: {
+          id: "p",
+          mode: "preview",
+          text: [...links, "src/%FF"].map((h) => "[文件](" + h + ")").join(" "),
+        },
+      }),
+    ),
+  );
+  for (const button of el.querySelectorAll("button")) button.click();
+  root.unmount();
+  Reflect.deleteProperty(window, "webkit");
+  expect(events).toEqual(links.map((value) => ({ action: "file", value })));
+});
+
+test("图片仅加载嵌入的位图，其他来源保留说明且不发请求", () => {
+  const el = document.createElement("div");
+  const src =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBTkAAAAASUVORK5CYII=";
+  el.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "p",
+        mode: "preview",
+        text: `![内嵌](${src}) ![外部](https://example.com/img.png) ![本地](file:///tmp/test.png) ![矢量](data:image/svg+xml;base64,AAAA)`,
+      },
+    }),
+  );
+  expect([...el.querySelectorAll("img")].map((img) => img.src)).toEqual([src]);
+  expect(el.textContent).toMatch(/外部.*本地.*矢量/s);
+});
+
+test("桌面文件预览只在点击后将 HTTPS 自动链接交给打开回调", async () => {
+  const { MarkdownWindow } = await import("../markdown-window.tsx");
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const opened: string[] = [];
+  const url = "https://example.com/docs";
+  flushSync(() =>
+    root.render(
+      createElement(MarkdownWindow, {
+        top: 0,
+        text: `${url} [不安全](javascript:alert(1))`,
+        callbacks: { sessionKind: "coding", onOpenLink: (href) => opened.push(href) },
+      }),
+    ),
+  );
+  expect(opened).toEqual([]);
+  for (const button of el.querySelectorAll("button")) button.click();
+  root.unmount();
+  expect(opened).toEqual([url]);
+});

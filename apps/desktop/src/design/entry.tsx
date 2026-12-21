@@ -1775,11 +1775,13 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           }
           void connected.openLink(href, !current ? { assistant: true } : undefined).then(notify);
         },
-        onOpenFile: ({ path, line }) => {
+        onOpenFile: ({ path, line, href }) => {
           if (current && connected.workbench?.available) {
-            connected.workbench.openFile({ path, ...(line ? { line } : {}) });
+            connected.workbench.openFile(
+              href ? { path: href } : { path, ...(line ? { line } : {}) },
+            );
           } else {
-            void connected.openLink(line ? `${path}:${line}` : path).then(notify);
+            void connected.openLink(href ?? (line ? `${path}:${line}` : path)).then(notify);
           }
         },
         onOpenHtml: current

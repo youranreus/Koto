@@ -41,6 +41,7 @@ export interface LiveWorkbenchPanelProps {
   onChangeLayout: (next: WorkspaceLayout, throttle?: boolean) => void;
   onChangeTransient: (updater: (prev: LiveWorkbenchTransient) => LiveWorkbenchTransient) => void;
   onOpenBlankFiles: () => void;
+  onOpenLink: (href: string) => void;
   onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
   onUpdateFileTab: (tab: FileTab, throttle?: boolean) => void;
   onOpenDiff: () => void;
@@ -80,6 +81,7 @@ export function LiveWorkbenchPanel({
   onChangeLayout,
   onChangeTransient,
   onOpenBlankFiles,
+  onOpenLink,
   onOpenFile,
   onUpdateFileTab,
   onOpenDiff,
@@ -550,6 +552,7 @@ export function LiveWorkbenchPanel({
               const nextExpanded = expandDirectory(fileTree.expanded, dirPath);
               onChangeLayout(setFileTreeState(layout, { expanded: nextExpanded }), false);
             }}
+            onOpenLink={onOpenLink}
             onOpenFile={onOpenFile}
             onUpdateTab={onUpdateFileTab}
             onOpenHtmlPreview={onOpenHtmlPreview}

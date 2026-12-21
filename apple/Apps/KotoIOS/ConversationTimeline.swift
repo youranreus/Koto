@@ -51,6 +51,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var readTarget: VisibleReadTarget? = nil
     var cwd: String = ""
     var openReview: (() -> Void)? = nil
+    var hasNativeFooter: (Item) -> Bool = { _ in false }
     let webRow: (Item) -> ReaderRow?
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
 
@@ -82,6 +83,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var selecting = false
     private var webRows: [Row: ReaderRow] = [:]
     private var source: ConversationTimeline<Item>?
+    // A user message can have a WebKit body and native actions below it.
+    private var bodyHeights: [Row: CGFloat] = [:]
+    private var footerHeights: [Row: CGFloat] = [:]
     private var heights: [Row: CGFloat] = [:]
     private var mounted: [Row: UIView] = [:]
     private var pending: [Row: CGFloat] = [:]
@@ -153,6 +157,8 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
     private func unmount(_ key: Row) {
         webRows[key] = nil
+        bodyHeights[key] = nil
+        footerHeights[key] = nil
         mounted.removeValue(forKey: key)?.removeFromSuperview()
         pending[key] = nil
         if disclosureRow == key { disclosureRow = nil }
@@ -165,12 +171,15 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         case .header: content = source.header
         case .footer: content = source.footer
         case .message:
-            if let row = source.webRow(source.entries[index - 1]) {
+            let entry = source.entries[index - 1]
+            webRows[key] = source.webRow(entry)
+            if webRows[key] != nil && !source.hasNativeFooter(entry) {
                 mounted.removeValue(forKey: key)?.removeFromSuperview()
-                webRows[key] = row
+                footerHeights[key] = nil
+                measure(key)
                 return
             }
-            webRows[key] = nil
+            if webRows[key] == nil { bodyHeights[key] = nil }
             content = source.row(index - 1, markdown)
         }
         let openURL = source.openURL
@@ -186,10 +195,8 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
                     guard let self, self.columnWidth == width, self.mounted[key] != nil else { return }
-                    let measured = ceil(height)
-                    guard self.heights[key] != measured || self.pending[key] != nil else { return }
-                    self.pending[key] = measured
-                    self.setNeedsLayout()
+                    self.footerHeights[key] = ceil(height)
+                    self.measure(key)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
         }.margins(.all, 0)
@@ -207,15 +214,23 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         source = nil
     }
 
+    private func measure(_ key: Row) {
+        if webRows[key] != nil && bodyHeights[key] == nil { return }
+        let height = (bodyHeights[key] ?? 0) + (footerHeights[key] ?? 0)
+        guard height != (pending[key] ?? heights[key]) else { return }
+        pending[key] = height
+        setNeedsLayout()
+    }
+
     private func handle(_ action: String, _ value: Any) {
         guard let source else { return }
         switch action {
         case "height":
             guard let data = value as? [String: Any], let id = data["id"] as? String,
                   let height = data["height"] as? Double, height.isFinite, height > 0,
-                  webRows[.message(id)] != nil, heights[.message(id)] != height else { return }
-            pending[.message(id)] = height
-            setNeedsLayout()
+                  webRows[.message(id)] != nil else { return }
+            bodyHeights[.message(id)] = height
+            measure(.message(id))
         case "toggle":
             if let id = value as? String { disclosureRow = .message(id) }
         case "selection":
@@ -259,6 +274,8 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             columnWidth = width
             for key in mounted.keys { unmount(key) }
             webRows.removeAll()
+            bodyHeights.removeAll()
+            footerHeights.removeAll()
             heights.removeAll()
             needsRebuild = true
         }
@@ -332,7 +349,8 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 placements.append(.init(row: row, top: timeline.tops[i] - origin))
             }
             mounted[key]?.frame = CGRect(
-                x: (bounds.width - width) / 2, y: timeline.tops[i], width: width, height: max(1, heights[key] ?? 180)
+                x: (bounds.width - width) / 2, y: timeline.tops[i] + (bodyHeights[key] ?? 0),
+                width: width, height: max(1, footerHeights[key] ?? 1)
             )
         }
         reader.view.frame = CGRect(x: (bounds.width - width) / 2, y: origin, width: width,
@@ -344,14 +362,19 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
 
 struct ReaderRow: Encodable, Equatable {
+    enum Mode: String, Codable { case coding, assistant, preview }
+
     struct Item: Encodable, Equatable {
+        enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion }
+        enum Status: String, Codable { case skipped, aborted }
+
         let id: String
-        let kind: String
+        let kind: Kind
         var text: String?
         var tool: KotoToolCallSummary?
-        var status: String?
+        var status: Status?
 
-        init(id: String, kind: String, text: String? = nil, tool: KotoToolCallSummary? = nil) {
+        init(id: String, kind: Kind, text: String? = nil, tool: KotoToolCallSummary? = nil) {
             self.id = id
             self.kind = kind
             self.text = text
@@ -360,14 +383,14 @@ struct ReaderRow: Encodable, Equatable {
 
         init(_ step: KotoADEStepItem) {
             switch step {
-            case .thinking(let id, let text, _): self.init(id: id, kind: "thinking", text: text)
-            case .toolCall(let id, let summary): self.init(id: id, kind: "tool", tool: summary)
+            case .thinking(let id, let text, _): self.init(id: id, kind: .thinking, text: text)
+            case .toolCall(let id, let summary): self.init(id: id, kind: .tool, tool: summary)
             }
         }
     }
 
     let id: String
-    let mode: String
+    let mode: Mode
     var items: [Item] = []
     var text: String?
     var user = false
@@ -376,26 +399,26 @@ struct ReaderRow: Encodable, Equatable {
     var skills: [String] = []
 
     static func coding(_ turn: KotoADEAssistantTurn) -> Self {
-        var row = Self(id: turn.id, mode: "coding", running: turn.isRunning,
+        var row = Self(id: turn.id, mode: .coding, running: turn.isRunning,
                        timestamp: turn.completedAt.map { $0.timeIntervalSince1970 * 1000 })
         for work in turn.workGroup?.items ?? turn.unwrappedWorkItems {
             switch work {
             case .stepGroup(_, let steps, _): row.items += steps.map(Item.init)
             case .singleStep(let step): row.items.append(Item(step))
             case .standaloneTool(let id, let summary):
-                row.items.append(Item(id: id, kind: "tool", tool: summary))
+                row.items.append(Item(id: id, kind: .tool, tool: summary))
             case .requestHistory(let request):
-                var item = Item(id: work.id, kind: request.kind == .permission ? "approval" : "askQuestion",
+                var item = Item(id: work.id, kind: request.kind == .permission ? .approval : .askQuestion,
                                 text: [request.title, request.message].compactMap { $0 }.joined(separator: "\n"))
-                if request.status == .cancelled { item.status = "aborted" }
-                else if request.decision == .decline { item.status = "skipped" }
+                if request.status == .cancelled { item.status = .aborted }
+                else if request.decision == .decline { item.status = .skipped }
                 row.items.append(item)
             case .intermediateMarkdown(let id, let text):
-                row.items.append(Item(id: id, kind: "markdown", text: text))
+                row.items.append(Item(id: id, kind: .markdown, text: text))
             }
         }
         for (id, text) in zip(turn.markdownIDs, turn.markdownSegments) {
-            row.items.append(Item(id: id, kind: "markdown", text: text))
+            row.items.append(Item(id: id, kind: .markdown, text: text))
         }
         return row
     }
@@ -513,7 +536,7 @@ struct ReaderPreview: UIViewRepresentable {
                 openURL(url)
             }
         }
-        context.coordinator.update([.init(row: ReaderRow(id: "preview", mode: "preview", text: text), top: 0)],
+        context.coordinator.update([.init(row: ReaderRow(id: "preview", mode: .preview, text: text), top: 0)],
                                    dark: context.environment.colorScheme == .dark,
                                    scale: UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection).pointSize / 17)
     }

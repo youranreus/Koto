@@ -62,7 +62,7 @@ for (const mobile of [false, true])
       });
       await page.goto(pathToFileURL(path).href);
     }
-    async function display(text: string, running = true) {
+    async function display(text: string, running = true, user = fixture.user) {
       await page.evaluate(
         ({ user, intro, text, running }) => {
           const update = Reflect.get(window, "update");
@@ -74,7 +74,7 @@ for (const mobile of [false, true])
                 row: { id: "user", mode: "coding", user: true, text: user, timestamp: Date.now() },
               },
               {
-                top: 90,
+                top: user.includes("\n") ? 220 : 90,
                 row: {
                   id: "turn",
                   mode: "coding",
@@ -101,10 +101,26 @@ for (const mobile of [false, true])
             1,
           );
         },
-        { ...fixture, text, running },
+        { ...fixture, user, text, running },
       );
       await expect(page.getByText(fixture.intro)).toBeVisible();
     }
+    const code = "@src/app.ts [skill:test] $test";
+    await display(
+      "正文",
+      false,
+      ["- @src/app.ts", "- [skill:test]", "", "~~~ts", code, "~~~"].join("\n"),
+    );
+    await expect(page.locator("li")).toHaveCount(2);
+    await expect(page.locator("pre")).toHaveText(code);
+    await expect(page.locator(".codeBlockHeader")).toHaveCount(0);
+    await page.getByRole("button", { name: "复制代码" }).click();
+    expect(await page.evaluate(() => Reflect.get(window, "events"))).toContainEqual({
+      action: "copy",
+      value: code,
+    });
+    await display("~~~ts src/app.ts:12\nconst x = 1;\n~~~", false);
+    await expect(page.locator(".codeBlockHeader")).toContainText("src/app.ts");
     await display("选中正文");
     await page.getByText("选中正文").evaluate((el) => {
       const range = document.createRange();
@@ -132,7 +148,7 @@ for (const mobile of [false, true])
     expect(await page.evaluate(() => Reflect.get(window, "events"))).toEqual(
       expect.arrayContaining([
         { action: "copy", value: "const order = [1, 2, 3];" },
-        { action: "file", value: "src/app.ts:12" },
+        { action: "file", value: mobile ? "src/app.ts#L12" : "src/app.ts:12" },
       ]),
     );
     await page.locator("[data-activity-group] > button").click();

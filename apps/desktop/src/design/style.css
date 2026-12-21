@@ -3020,6 +3020,12 @@ body {
   background: var(--koto-bg-pane);
   max-width: 100%;
 }
+.codePillLanguage {
+  padding-inline: 4px;
+  font: 12px var(--koto-font-mono);
+  color: var(--koto-text-secondary);
+  user-select: none;
+}
 .codeFloatingPill {
   position: absolute;
   top: 6px;
@@ -3474,7 +3480,7 @@ body {
 .imageTrigger:focus-visible .imageZoomHint {
   opacity: 1;
 }
-.richFigure figcaption {
+.richFigure .imageCaption {
   font-size: 12px;
   color: var(--koto-text-secondary);
 }

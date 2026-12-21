@@ -1,3 +1,4 @@
+import type { ToolCallStatus } from "@koto/protocol";
 import { useState } from "react";
 import { resolveActivityStatus, toolActivity } from "../desktop/tool-activity.ts";
 import { extractToolData } from "../desktop/tool-data.ts";
@@ -18,7 +19,7 @@ type Item =
       tool: {
         title: string;
         kind?: string;
-        status: string;
+        status: ToolCallStatus;
         toolCallId?: string;
         rawInput?: unknown;
         rawOutput?: unknown;
@@ -76,7 +77,8 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   const callbacks: RichContentCallbacks = {
     sessionKind: row.mode === "assistant" ? "assistant" : "coding",
     onCopyRecord: (record) => post("copy", record.text),
-    onOpenFile: (file) => post("file", file.line ? `${file.path}:${file.line}` : file.path),
+    onOpenFile: (file) =>
+      post("file", file.href ?? (file.line ? `${file.path}:${file.line}` : file.path)),
     onOpenLink: (url) => post("link", url),
   };
   const text = row.text ?? "";

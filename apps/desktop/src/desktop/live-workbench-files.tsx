@@ -16,6 +16,7 @@ import {
   type FileLocation,
   type FileResult,
   type FileTarget,
+  fileLocation,
 } from "../file-access.ts";
 import {
   FileReaderPane,
@@ -43,6 +44,7 @@ export interface LiveWorkbenchFilesProps {
   onResizeTree: (width: number) => void;
   onToggleDir: (dirPath: string) => void;
   onExpandDir: (dirPath: string) => void;
+  onOpenLink: (href: string) => void;
   onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
   onUpdateTab: (tab: FileTab, throttle?: boolean) => void;
   onOpenHtmlPreview: (payload: { title: string; html: string }) => void;
@@ -254,6 +256,7 @@ export function LiveWorkbenchFiles({
   onResizeTree,
   onToggleDir,
   onExpandDir,
+  onOpenLink,
   onOpenFile,
   onUpdateTab,
   onOpenHtmlPreview,
@@ -1087,8 +1090,13 @@ export function LiveWorkbenchFiles({
               markdownCallbacks={{
                 sessionKind: "coding",
                 collapseLongCode: false,
-                onOpenFile: (payload) =>
-                  onOpenFile({ path: payload.path, line: payload.line ?? 1 }, { pin: false }),
+                onOpenLink,
+                onOpenFile: (payload) => {
+                  const location = payload.href
+                    ? fileLocation(payload.href, directory)
+                    : { path: payload.path, line: payload.line ?? 1 };
+                  if (location) onOpenFile(location, { pin: false });
+                },
                 onOpenHtml: (payload) => onOpenHtmlPreview(payload),
                 onQuoteReference: (refStr, snippet) => onQuoteToDraft(refStr, snippet),
               }}

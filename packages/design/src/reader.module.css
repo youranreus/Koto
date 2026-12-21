@@ -307,6 +307,12 @@ button.mention {
   white-space: nowrap;
 }
 .language {
+  position: absolute;
+  right: 30px;
+  top: 6px;
+  color: var(--koto-text-secondary);
+  background: var(--koto-bg-pane);
+  pointer-events: none;
   font: 0.85em var(--koto-font-mono);
   user-select: none;
 }
@@ -343,4 +349,26 @@ button.mention {
 }
 .markdown input[type="checkbox"] {
   margin-inline-start: -1.3em;
+  appearance: none;
+  opacity: 1;
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  border: 1px solid var(--koto-text-tertiary);
+  border-radius: 3px;
+  background: transparent;
+}
+.markdown input[type="checkbox"]:checked {
+  background: var(--koto-text-secondary);
+  border-color: transparent;
+}
+.markdown input[type="checkbox"]:checked::before {
+  content: "";
+  display: block;
+  width: 4px;
+  height: 8px;
+  margin: 0 auto;
+  border: solid var(--koto-bg-canvas);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
 }

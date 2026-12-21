@@ -34,3 +34,17 @@ body {
 .readerRow .thinkingBody {
   white-space: normal;
 }
+.readerRow .stepChevron {
+  opacity: 1;
+}
+.readerRow .codePillIconBtn {
+  width: 20px;
+  height: 20px;
+}
+.readerRow .codeBlock:not(:has(.codeBlockHeader)) .codePre {
+  padding-right: 110px;
+}
+.readerRow .codeBlock[data-wrap="false"]:not(:has(.codeBlockHeader)) .codePre {
+  width: max-content;
+  min-width: 100%;
+}

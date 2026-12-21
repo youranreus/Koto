@@ -302,13 +302,18 @@ struct KotoIOSCodingSessionDetailView: View {
                 readTarget: readTarget,
                 cwd: session?.cwd ?? "",
                 openReview: { model.toggleCodingDiffView() },
+                hasNativeFooter: { segment in
+                    guard case .userMessage(let entry) = segment,
+                          case .userMessage(_, let attachments, _, let delivery) = entry.kind else { return false }
+                    guard case .confirmed = delivery else { return true }
+                    return !attachments.isEmpty || (isMindOrigin && entry.id == firstUserEntryId)
+                },
                 webRow: { segment in
                     switch segment {
                     case .assistantTurn(let turn): return .coding(turn)
                     case .userMessage(let entry):
-                        guard case .userMessage(let text, let attachments, _, .confirmed) = entry.kind,
-                              attachments.isEmpty, !(isMindOrigin && entry.id == firstUserEntryId) else { return nil }
-                        return ReaderRow(id: entry.id, mode: "coding", text: text, user: true,
+                        guard case .userMessage(let text, _, _, _) = entry.kind else { return nil }
+                        return ReaderRow(id: entry.id, mode: .coding, text: text, user: true,
                             timestamp: KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 },
                             skills: skillNames.sorted())
                     default: return nil
@@ -342,10 +347,9 @@ struct KotoIOSCodingSessionDetailView: View {
     ) -> some View {
         switch segment {
         case .userMessage(let entry):
-            if case .userMessage(let text, let attachments, _, let deliveryState) = entry.kind {
+            if case .userMessage(_, let attachments, _, let deliveryState) = entry.kind {
                 userMessageBubble(
                     entryId: entry.id,
-                    text: text,
                     attachments: attachments,
                     deliveryState: deliveryState,
                     annotateAsMindDispatched: annotateAsMindDispatched,
@@ -370,7 +374,6 @@ struct KotoIOSCodingSessionDetailView: View {
 
     private func userMessageBubble(
         entryId: String,
-        text: String,
         attachments: [KotoAttachmentMetadata],
         deliveryState: TranscriptDeliveryState,
         annotateAsMindDispatched: Bool,
@@ -399,8 +402,9 @@ struct KotoIOSCodingSessionDetailView: View {
                     .disabled(sourceMindSessionId == nil)
                 }
 
-                CodingSentMessage(text: text, skills: skillNames, attachments: attachments, model: model)
-                    .kotoUserBubble(accented: false)
+                if !attachments.isEmpty {
+                    CodingAttachments(attachments: attachments, model: model)
+                }
 
                 switch deliveryState {
                 case .pending:
@@ -1045,9 +1049,7 @@ struct LocalImagePreview: View {
     }
 }
 
-private struct CodingSentMessage: View {
-    let text: String
-    let skills: Set<String>
+private struct CodingAttachments: View {
     let attachments: [KotoAttachmentMetadata]
     let model: KotoIOSModel
     @State private var selected: Preview?
@@ -1059,9 +1061,16 @@ private struct CodingSentMessage: View {
     }
 
     var body: some View {
-        KotoSentPrompt(text: text, skills: skills, attachments: attachments) { index in
-            guard let session = model.activeCodingSessionId else { return }
-            selected = Preview(attachment: attachments[index], target: model.store.attachmentTarget(forSessionId: session))
+        KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(attachments, id: \.attachmentId) { attachment in
+                Button {
+                    guard let session = model.activeCodingSessionId else { return }
+                    selected = Preview(attachment: attachment, target: model.store.attachmentTarget(forSessionId: session))
+                } label: {
+                    KotoIconLabel(attachment.filename, icon: .paperclip)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .sheet(item: $selected) { item in

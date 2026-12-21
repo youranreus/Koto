@@ -139,6 +139,7 @@ function sentAttachmentId(href: string): string | undefined {
 export function parseInlineMentions(
   text: string,
   leadingReferences?: readonly string[] | undefined,
+  knownSkills?: ReadonlyMap<string, string>,
 ): InlineMentionSegment[] {
   const segments: InlineMentionSegment[] = [];
   const seenAttachments = new Set<string>();
@@ -236,7 +237,8 @@ export function parseInlineMentions(
       });
     } else if (raw.startsWith("$")) {
       const name = raw.slice(1);
-      segments.push({ kind: "skill", name, label: name });
+      if (knownSkills && !knownSkills.has(name)) segments.push({ kind: "text", text: raw });
+      else segments.push({ kind: "skill", name, label: name });
     }
     lastIndex = idx + raw.length;
   }

@@ -19,7 +19,16 @@ import styles from "./reader.module.css";
 import { Icon } from "./widgets.tsx";
 
 export type ReadingActions = {
+  attachmentNames?: readonly string[] | undefined;
+  decorate?:
+    | ((parts: string[]) => {
+        before: React.ReactNode;
+        parts: React.ReactNode[];
+        after: React.ReactNode;
+      })
+    | undefined;
   streaming?: boolean | undefined;
+  renderImage?: (src: string, alt: string) => React.ReactNode;
   renderCode?: (
     code: string,
     lang: string,
@@ -132,7 +141,26 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
   );
 });
 type ElementNode = NonNullable<ExtraProps["node"]>;
-function sourceMarks(skills: readonly string[]) {
+// Only parsed text and internal links are decorated. Collect them in source order
+// so one attachment cannot be claimed twice, even across different paragraphs.
+type DecoratedNode = ElementNode & { decoration?: React.ReactNode };
+function sourceMarks(
+  skills: readonly string[],
+  decorate: ReadingActions["decorate"],
+  source: string,
+  attachmentNames: readonly string[],
+) {
+  const targets: { node: DecoratedNode; value: string }[] = [];
+  function slot(content: React.ReactNode): ElementNode {
+    const node: DecoratedNode = {
+      type: "element",
+      tagName: "span",
+      properties: {},
+      children: [],
+      decoration: content,
+    };
+    return node;
+  }
   // Track Markdown offsets, not DOM offsets. A fully selected formatted span
   // includes its delimiters while partial selections stay within the text.
   function visit(parent: Pick<ElementNode, "children">) {
@@ -143,8 +171,34 @@ function sourceMarks(skills: readonly string[]) {
           node.properties["data-md-start"] = position.start.offset;
           node.properties["data-md-end"] = position.end.offset;
         }
+        if (decorate && node.tagName === "a") {
+          const label = node.children.length === 1 ? node.children[0] : undefined;
+          const attachment =
+            label?.type === "text" &&
+            attachmentNames.includes(label.value) &&
+            workspacePath(String(node.properties.href)) &&
+            !/[#:]/.test(String(node.properties.href));
+          if (
+            position &&
+            (attachment ||
+              /^(?:koto(?:-attachment)?:|#(?:att|paste|msg)-)/.test(String(node.properties.href)))
+          ) {
+            targets.push({ node, value: source.slice(position.start.offset, position.end.offset) });
+          }
+          continue;
+        }
         if (node.tagName !== "pre" && node.tagName !== "code") visit(node);
       } else if (node.type === "text" && position && node.value) {
+        if (decorate && /[@$[]/.test(node.value)) {
+          const replacement = slot(null);
+          replacement.properties = {
+            "data-md-start": position.start.offset,
+            "data-md-end": position.end.offset,
+          };
+          parent.children[index] = replacement;
+          targets.push({ node: replacement, value: node.value });
+          continue;
+        }
         const children: ElementNode["children"] = [];
         let cursor = 0;
         for (const { start, end } of skillMentions(node.value, skills)) {
@@ -172,13 +226,25 @@ function sourceMarks(skills: readonly string[]) {
       }
     }
   }
-  return visit;
+  return (root: Pick<ElementNode, "children">) => {
+    visit(root);
+    if (!decorate) return;
+    const result = decorate(targets.map((t) => t.value));
+    targets.forEach(({ node }, i) => {
+      node.tagName = "span";
+      delete node.properties.href;
+      node.decoration = result.parts[i];
+      node.children = [];
+    });
+    root.children.unshift(slot(result.before));
+    root.children.push(slot(result.after));
+  };
 }
 // File destinations are inert buttons. The workspace checks the decoded path
 // against the active checkout before requesting anything from its owner.
 function documentPath(href: string) {
   const relative = href.replace(/^(?:file:(?:\/\/)?\/?|\/(?!\/)|koto-session-file:\/(?!\/))/, "");
-  return workspacePath(relative.replace(/:\d+$/, "")) ? href : undefined;
+  return workspacePath(relative.replace(/(\.\w+):L?\d+(?:-L?\d+)?$/, "$1")) ? href : undefined;
 }
 // Keep earlier text nodes mounted while appending. Bound the animated tail,
 // but defer coalescing selected nodes until the selection is released.
@@ -207,6 +273,7 @@ function StreamingText({ text, active }: { text: string; active: boolean }) {
 const components: Components = {
   span: function Mark({ children, node, ...props }) {
     const { streaming } = useContext(Actions);
+    if (node && "decoration" in node) return <>{(node as DecoratedNode).decoration}</>;
     return (
       <span {...props}>
         {typeof children === "string" && streaming !== undefined ? (
@@ -289,7 +356,11 @@ const components: Components = {
       );
     return <code className={className}>{children}</code>;
   },
-  img: ({ alt }) => <>{alt}</>,
+  img: function Image({ src, alt }) {
+    const { renderImage } = useContext(Actions);
+    const title = alt || "图片";
+    return renderImage ? renderImage(typeof src === "string" ? src : "", title) : <>{title}</>;
+  },
   pre: function CodeBlock({ node, children }) {
     const { onCopy, renderCode, renderDiff, renderCommandAction } = useContext(Actions);
     const source = useContext(Source).slice(
@@ -342,7 +413,7 @@ const components: Components = {
         ) : renderDiff && (lang === "diff" || lang === "patch") ? (
           renderDiff(text)
         ) : (
-          <pre>
+          <pre title={lang || undefined}>
             <Code text={text} lang={lang} />
           </pre>
         )}
@@ -356,7 +427,11 @@ const plugins = [remarkGfm, remarkMath];
 const ParsedMarkdown = memo(function ParsedMarkdown({
   text,
   skillNames,
+  decorate,
+  attachmentNames,
 }: {
+  attachmentNames?: ReadingActions["attachmentNames"];
+  decorate?: ReadingActions["decorate"];
   text: string;
   skillNames?: readonly string[] | undefined;
 }) {
@@ -365,9 +440,16 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
       skipHtml
       components={components}
       remarkPlugins={plugins}
-      rehypePlugins={[[sourceMarks, skillNames ?? []]]}
-      urlTransform={(href) =>
-        /^(https?:\/\/|koto:\/\/)/i.test(href) ? href : (documentPath(href) ?? "")
+      rehypePlugins={[[sourceMarks, skillNames ?? [], decorate, text, attachmentNames ?? []]]}
+      urlTransform={(href, key) =>
+        key === "src"
+          ? href === "tide-coast" ||
+            /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/]+=*$/i.test(href)
+            ? href
+            : ""
+          : /^(https?:\/\/|koto:\/\/)/i.test(href)
+            ? href
+            : (documentPath(href) ?? "")
       }
     >
       {text}
@@ -379,7 +461,7 @@ export const Markdown = memo(function Markdown({
   ...actions
 }: { text: string } & ReadingActions) {
   // Preserve whitespace at stream boundaries before the Markdown parser trims it.
-  if (/^ {1,3}[\p{Letter}\p{Number} ]+$/u.test(text))
+  if (!actions.decorate && /^ {1,3}[\p{Letter}\p{Number} ]+$/u.test(text))
     return (
       <div className={styles.markdown}>
         <p>{text}</p>
@@ -389,7 +471,12 @@ export const Markdown = memo(function Markdown({
     <Source.Provider value={text}>
       <Actions.Provider value={actions}>
         <div className={styles.markdown}>
-          <ParsedMarkdown text={text} skillNames={actions.skillNames} />
+          <ParsedMarkdown
+            attachmentNames={actions.attachmentNames}
+            decorate={actions.decorate}
+            text={text}
+            skillNames={actions.skillNames}
+          />
         </div>
       </Actions.Provider>
     </Source.Provider>
