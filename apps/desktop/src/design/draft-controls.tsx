@@ -22,6 +22,7 @@ export function DraftControls({
   extra,
   disabled,
   choose,
+  reconnect,
   add,
   tool,
 }: {
@@ -31,7 +32,8 @@ export function DraftControls({
   branch?: ReactNode;
   extra?: ReactNode;
   disabled?: boolean;
-  choose: (machine: SessionLocation, root: Root) => void;
+  reconnect?: (() => void) | undefined;
+  choose: (machine: SessionLocation, root?: Root) => void;
   add?: (() => void) | undefined;
   tool?: {
     value: Tool;
@@ -71,17 +73,23 @@ export function DraftControls({
           {location.projects.map((root) => projectItem(location, root))}
           <DropdownMenu.Separator />
           <DropdownMenu.Label className="draftSection">工作区</DropdownMenu.Label>
-          {locations.map((machine) => (
-            <DropdownMenu.Sub key={machine.machineId}>
-              <DropdownMenu.SubTrigger disabled={!machine.online || !machine.projects.length}>
-                <Icon name="laptop" size="sm" />
-                <span className="draftLabel">{machine.machine}</span>
-              </DropdownMenu.SubTrigger>
-              <DropdownMenu.SubContent className="draftProjectMenu">
-                {machine.projects.map((root) => projectItem(machine, root))}
-              </DropdownMenu.SubContent>
-            </DropdownMenu.Sub>
-          ))}
+          {locations.map((machine) =>
+            machine.needsConnection ? (
+              <DropdownMenu.Item key={machine.machineId} onSelect={() => choose(machine)}>
+                {machine.machine} · 连接并加载项目
+              </DropdownMenu.Item>
+            ) : (
+              <DropdownMenu.Sub key={machine.machineId}>
+                <DropdownMenu.SubTrigger disabled={!machine.online || !machine.projects.length}>
+                  <Icon name="laptop" size="sm" />
+                  <span className="draftLabel">{machine.machine}</span>
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.SubContent className="draftProjectMenu">
+                  {machine.projects.map((root) => projectItem(machine, root))}
+                </DropdownMenu.SubContent>
+              </DropdownMenu.Sub>
+            ),
+          )}
           {add && (
             <DropdownMenu.Sub>
               <DropdownMenu.SubTrigger>
@@ -111,20 +119,26 @@ export function DraftControls({
           {locations.map((m) => (
             <DropdownMenu.Item
               key={m.machineId}
-              disabled={!m.online || !m.projects.length}
+              disabled={!m.online || (!m.needsConnection && !m.projects.length)}
               onSelect={() => {
                 if (m.machineId === location.machineId) return;
+                if (m.needsConnection) return choose(m);
                 const root = m.projects.find((p) => p.path === project?.path) ?? m.projects[0];
                 if (root) choose(m, root);
               }}
             >
               <span className="draftLabel">
                 {m.machine}
-                {!m.online ? " · 离线" : !m.projects.length ? " · 暂无项目" : ""}
+                {!m.online
+                  ? ` · ${m.unavailable ?? "离线"}`
+                  : !m.needsConnection && !m.projects.length
+                    ? " · 暂无项目"
+                    : ""}
               </span>
               {m.machineId === location.machineId && <Icon name="check" size="xs" />}
             </DropdownMenu.Item>
           ))}
+          {reconnect && <DropdownMenu.Item onSelect={reconnect}>重连 Hub</DropdownMenu.Item>}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
       {tool && (

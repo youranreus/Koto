@@ -899,6 +899,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           location={location}
           projectId={fresh.project.root}
           choose={(machine, root) =>
+            root &&
             reviseDraft({ device: machine.machine, name: root.name, root: root.path }, fresh.tool)
           }
         />

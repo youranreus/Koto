@@ -7,6 +7,8 @@ export type SessionLocation = {
   machineId: string;
   machine: string;
   online: boolean;
+  needsConnection?: boolean;
+  unavailable?: string;
   projects: { id: string; name: string; path: string }[];
 };
 
@@ -16,7 +18,16 @@ export function sessionDirectory(
 ) {
   const locations: SessionLocation[] = [];
   const items: SessionItem[] = [];
-  for (const { machineId, local, name, connected: online } of devices) {
+  for (const { machineId, local, name, connected, presence } of devices) {
+    const online = local || !presence ? connected : presence === "online";
+    const unavailable =
+      presence === "disconnected"
+        ? "Hub 未连接"
+        : presence === "unknown"
+          ? "状态未知"
+          : presence === "degraded" || presence === "draining"
+            ? "暂不可用"
+            : "离线";
     const machine = local ? "本机" : name;
     const { projects, sessions } = read(machineId);
     const roots = new Map(
@@ -26,6 +37,8 @@ export function sessionDirectory(
       machineId,
       machine,
       online,
+      ...(online && !connected ? { needsConnection: true } : {}),
+      ...(!online ? { unavailable } : {}),
       projects: [...roots.values()].map(({ projectId: id, name, rootPath: path }) => ({
         id,
         name,
@@ -38,7 +51,7 @@ export function sessionDirectory(
       items.push({
         machineId,
         machine,
-        online,
+        online: connected,
         projectId: project.projectId,
         project: project.name,
         projectPath: project.rootPath,

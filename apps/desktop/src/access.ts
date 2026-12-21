@@ -31,11 +31,18 @@ export const localChannel = "desktop:local";
 export const updatesChannel = "desktop:local-changed";
 export type Mode = "embedded" | "cli" | "remote";
 export type HubStatus = "unpaired" | "reconnect" | "offline" | "connected" | "waiting";
-export type Device = { machineId: string; name: string; local: boolean; connected: boolean };
+export type Device = {
+  presence?: import("@koto/protocol").MachineState["status"] | "disconnected" | "unknown";
+  machineId: string;
+  name: string;
+  local: boolean;
+  connected: boolean;
+};
 export type Intent = { targetKey?: string } & (
   | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
   | { kind: "markRead"; sessionId: string; seq: number }
+  | { kind: "startMachineSession"; machineId: string }
   | { kind: "switch"; machineId: string }
   | { kind: "loadSessions" | "finishSetup" }
   | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
@@ -168,6 +175,7 @@ export function parseIntent(request: unknown): Intent {
         "refreshWorkspace",
         "mode",
         "markRead",
+        "startMachineSession",
         "switch",
         "loadSessions",
         "finishSetup",
@@ -270,6 +278,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
       if (keys.length === 3 && nonempty(sessionId) && validSeq(request.seq))
         return { kind, sessionId, seq: request.seq };
       break;
+    case "startMachineSession":
     case "switch":
       if (keys.length === 2 && nonempty(request.machineId))
         return { kind, machineId: request.machineId };

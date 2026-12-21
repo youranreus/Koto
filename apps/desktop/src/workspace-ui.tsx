@@ -44,7 +44,12 @@ export function Workspace({ bridge }: { bridge: DesktopBridge }) {
   const busy = !targetKey || operation?.targetKey === targetKey;
   async function run(intent: Intent) {
     if (!targetKey) return;
-    if (intent.kind === "startSession" || intent.kind === "switch" || intent.kind === "select")
+    if (
+      intent.kind === "startMachineSession" ||
+      intent.kind === "startSession" ||
+      intent.kind === "switch" ||
+      intent.kind === "select"
+    )
       commands.coding();
     if (intent.kind !== "loadSessions" && intent.kind !== "draft" && intent.kind !== "strategy")
       setOperation({ targetKey, intent });

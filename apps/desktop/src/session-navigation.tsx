@@ -215,13 +215,24 @@ export function SessionNavigation({
           <Dialog.Content>
             <Dialog.Title>新建会话</Dialog.Title>
             <Dialog.Description>选择设备和项目</Dialog.Description>
+            {view.hubStatus === "offline" && (
+              <Button disabled={busy} onClick={() => void run({ kind: "reconnectHub" })}>
+                重连 Hub
+              </Button>
+            )}
             {(view.directory?.locations ?? []).map((location) => (
               <section key={location.machineId}>
                 <h3>
                   {location.machine}
-                  {!location.online && " · 离线"}
+                  {!location.online && ` · ${location.unavailable ?? "离线"}`}
                 </h3>
-                {!location.projects.length && <p>该设备上还没有项目</p>}
+                {location.needsConnection ? (
+                  <Button disabled={busy} onClick={() => void run({ kind: "loadSessions" })}>
+                    加载项目
+                  </Button>
+                ) : (
+                  location.online && !location.projects.length && <p>该设备上还没有项目</p>
+                )}
                 {location.projects.map((project) => (
                   <Button
                     key={project.id}

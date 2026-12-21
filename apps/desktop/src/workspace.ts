@@ -1031,9 +1031,15 @@ export class DesktopWorkspace {
         return this.view();
       case "pair":
         return this.pair();
-      case "reconnectHub":
+      case "reconnectHub": {
         await this.link();
-        return this.view();
+        const view = this.view();
+        if (!view.error && view.hubStatus === "offline")
+          return { ...view, error: "无法连接 Hub，请检查网络后重试。" };
+        if (!view.error && view.hubStatus === "reconnect")
+          return { ...view, error: "配对信息已失效，请在设置中重新配对。" };
+        return view;
+      }
       case "loadSessions": {
         const dual = this.dual;
         await Promise.allSettled(
@@ -1046,6 +1052,28 @@ export class DesktopWorkspace {
           }),
         );
         return this.view();
+      }
+      case "startMachineSession": {
+        const { machineId } = action;
+        const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
+        if (!device || device.local) throw new StatusDenied();
+        const client = await this.dual.open(machineId).catch(() => undefined);
+        if (this.closed || targetKey !== this.key) throw new StatusDenied();
+        if (!client?.connected) return { ...this.view(), error: "无法连接设备，请稍后重试。" };
+        const projects = client
+          .sessionDirectory()
+          .projects.filter((p) => p.machineId === machineId);
+        const current = this.active.view();
+        const path = current.projects.find((p) => p.id === current.projectId)?.path;
+        const project = projects.find((p) => p.rootPath === path) ?? projects[0];
+        if (!project) return { ...this.view(), error: "该设备上还没有项目。" };
+        return this.run({
+          kind: "startSession",
+          targetKey,
+          machineId,
+          projectId: project.projectId,
+          projectPath: project.rootPath,
+        });
       }
       case "startSession":
       case "openProject": {

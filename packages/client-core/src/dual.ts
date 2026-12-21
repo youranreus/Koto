@@ -27,6 +27,7 @@ export class DualClient {
   private generation = 0;
   private closed = false;
   private readonly names = new Map<string, string>();
+  private readonly presence = new Map<string, MachineState["status"]>();
   private readonly online = new Map<string, MachineState>();
   private readonly clients = new Map<string, LocalClient>();
   private readonly opening = new Map<string, Promise<LocalClient>>();
@@ -66,6 +67,9 @@ export class DualClient {
       machineId,
       name,
       local: false,
+      presence: this.hub
+        ? (this.presence.get(machineId) ?? ("unknown" as const))
+        : ("disconnected" as const),
       connected: this.clients.get(machineId)?.connected ?? false,
     }));
     if (this.localId)
@@ -73,6 +77,7 @@ export class DualClient {
         machineId: this.localId,
         name: this.localId,
         local: true,
+        presence: this.options.local.connected ? "online" : "offline",
         connected: this.options.local.connected,
       });
     return {
@@ -149,10 +154,12 @@ export class DualClient {
       return;
     }
     const previous = new Map(this.online);
+    this.presence.clear();
     this.online.clear();
     for (const machine of directory.machines) {
       if (machine.machineId === this.localId) continue;
       this.names.set(machine.machineId, machine.name);
+      this.presence.set(machine.machineId, machine.status);
       if (machine.status === "online") {
         // Preserve the identity of this uninterrupted presence. Even an identical
         // handshake after an offline transition must invalidate pending opens.
@@ -233,6 +240,7 @@ export class DualClient {
     this.hub = undefined;
     this.assistantName = undefined;
     this.opening.clear();
+    this.presence.clear();
     this.online.clear();
     for (const client of this.clients.values()) client.disconnect();
     previous?.close();

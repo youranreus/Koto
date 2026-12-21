@@ -1380,3 +1380,44 @@ test("sidebar push tracks external settle and reopen without any clicks", async 
   await call("session.settle", { sessionId: id });
   await vi.waitFor(() => expect(settled(id)).toBe(true));
 });
+
+test("Hub presence enables a cold remote draft and survives Hub reconnect", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const io = services();
+  io.connect.mockImplementation(async () => machine("mac"));
+  const service = hub();
+  let update!: Parameters<HubClient["onDirectory"]>[0];
+  service.onDirectory = (fn) => {
+    update = fn;
+    return () => {};
+  };
+  io.open.mockResolvedValueOnce(service).mockImplementation(async () => hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  const remote = () => app.currentView().directory?.locations.find((m) => m.machineId === "other");
+  await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
+  expect(remote()).toMatchObject({ online: true, needsConnection: true, projects: [] });
+  const targetKey = app.currentView().targetKey ?? "";
+  const data = service.directory();
+  update({ ...data, machines: data.machines.map((m) => ({ ...m, status: "offline" as const })) });
+  expect(remote()).toMatchObject({ online: false, unavailable: "离线" });
+  update(data);
+  expect(remote()?.online).toBe(true);
+  service.close();
+  expect(remote()).toMatchObject({ online: false, unavailable: "Hub 未连接" });
+  io.open.mockRejectedValueOnce(Error("network"));
+  expect((await app.run({ kind: "reconnectHub", targetKey })).error).toContain("无法连接 Hub");
+  await app.run({ kind: "reconnectHub", targetKey });
+  expect(remote()?.online).toBe(true);
+  const intent = { kind: "startMachineSession", machineId: "other", targetKey };
+  const result = await app.run(parseIntent(intent));
+  expect(result.error).toBeUndefined();
+  expect(result).toMatchObject({ machineId: "other", projectId: "p", connected: true });
+  expect(remote()?.needsConnection).toBeFalsy();
+});

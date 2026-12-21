@@ -307,7 +307,11 @@ export default function Desktop({
       lock.current = true;
       if (
         actions.some(
-          ({ kind }) => kind === "openProject" || kind === "newSession" || kind === "startSession",
+          ({ kind }) =>
+            kind === "openProject" ||
+            kind === "newSession" ||
+            kind === "startMachineSession" ||
+            kind === "startSession",
         )
       )
         navigation.current = { target: actions.at(-1) };
@@ -3832,18 +3836,25 @@ function ConnectedWindow({
                 disabled={blocked || files.length > 0}
                 branch={!sessionId ? branchControl : null}
                 add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
+                reconnect={
+                  view.hubStatus === "offline"
+                    ? () => void run({ kind: "reconnectHub" })
+                    : undefined
+                }
                 choose={(machine, root) => {
-                  if (machine.machineId === location.machineId && root.id === projectId) return;
+                  if (machine.machineId === location.machineId && root?.id === projectId) return;
                   dirtyDraftRef.current = null;
                   void run(
-                    machine.machineId
-                      ? {
-                          kind: "startSession",
-                          machineId: machine.machineId,
-                          projectId: root.id,
-                          projectPath: root.path,
-                        }
-                      : { kind: "newSession", projectId: root.id },
+                    !root
+                      ? { kind: "startMachineSession", machineId: machine.machineId }
+                      : machine.machineId
+                        ? {
+                            kind: "startSession",
+                            machineId: machine.machineId,
+                            projectId: root.id,
+                            projectPath: root.path,
+                          }
+                        : { kind: "newSession", projectId: root.id },
                   ).then((ok) => {
                     if (ok && machine.machineId !== location.machineId) {
                       update((prev) => ({
