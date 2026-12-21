@@ -555,6 +555,127 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     });
   });
 
+  describe("runtime context", () => {
+    const options = {
+      sessionId: "runtime",
+      cwd: process.cwd(),
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      runtimeContext: { stable: "host", dynamic: "branch" },
+    } as const;
+    const callbacks = {
+      onTextDelta() {},
+      onThinkingDelta() {},
+      onToolCall() {},
+      onToolCallUpdate() {},
+    };
+
+    async function codex(...args: string[]) {
+      const adapter = new CodexHarnessAdapter({
+        command: process.execPath,
+        args: [FAKE_CODEX_SERVER, ...args],
+      });
+      cleanups.push(async () => {
+        await adapter.dispose();
+      });
+      const { harnessSessionId } = await adapter.createSession(options);
+      return async (prompt = "ECHO_RUNTIME", dynamic = "branch") => {
+        let output = "";
+        await adapter.prompt(
+          { ...options, harnessSessionId, prompt, runtimeContext: { stable: "host", dynamic } },
+          {
+            ...callbacks,
+            onTextDelta(delta) {
+              output += delta;
+            },
+          },
+        );
+        return JSON.parse(output);
+      };
+    }
+
+    it("defers legacy text blocks for commands and refreshes after compaction", async () => {
+      const send = await codex("--legacy");
+      expect((await send("/ECHO_RUNTIME")).input).toHaveLength(1);
+      const first = await send();
+      expect(first.additionalContext).toBeUndefined();
+      expect(first.input.map((block: { text: string }) => block.text)).toEqual([
+        "ECHO_RUNTIME",
+        "host",
+        "branch",
+      ]);
+      expect((await send("ECHO_RUNTIME COMPACT")).input).toHaveLength(1);
+      expect((await send()).input).toHaveLength(3);
+      expect((await send("ECHO_RUNTIME", "new")).input).toHaveLength(2);
+    });
+
+    it("falls back only on explicit invalid additionalContext and propagates uncertain failures", async () => {
+      const send = await codex();
+      await expect(send("FAIL_TURN_START")).rejects.toThrow("Simulated turn/start failure");
+      expect((await send("ECHO_RUNTIME REJECT_CONTEXT")).input).toHaveLength(3);
+      expect((await send()).input).toHaveLength(1);
+    });
+
+    it("appends to the Claude preset once per process and refreshes only dynamic input", async () => {
+      const sdk = createFakeClaudeSdk();
+      const adapter = new ClaudeHarnessAdapter({ queryFn: sdk.queryFn });
+      cleanups.push(async () => {
+        await adapter.dispose();
+      });
+      adapter.configureRuntime({ cliArgs: ["--append-system-prompt", "personal", "--verbose"] });
+      const { harnessSessionId } = await adapter.createSession(options);
+      const send = (prompt: string, dynamic = "branch") =>
+        adapter.prompt(
+          {
+            ...options,
+            harnessSessionId,
+            prompt,
+            runtimeContext: { stable: "host", dynamic },
+          },
+          callbacks,
+        );
+      await send("/help");
+      await send("start");
+      await send("COMPACT");
+      await send("again");
+      await send("changed", "next");
+      await adapter.resumeSession({ ...options, harnessSessionId });
+      await send("restored", "next");
+      expect(sdk.capturedOptions).toHaveLength(2);
+      for (const config of sdk.capturedOptions) {
+        expect(config.systemPrompt).toEqual({
+          type: "preset",
+          preset: "claude_code",
+          append: "personal\n\nhost",
+        });
+        expect(config.extraArgs).toEqual({ verbose: null });
+      }
+      expect(sdk.receivedPrompts).toEqual([
+        "/help",
+        "start\nbranch",
+        "COMPACT",
+        "again\nbranch",
+        "changed\nnext",
+        "restored\nnext",
+      ]);
+    });
+
+    it("keeps Codex user input separate and replaces the complete context map on change", async () => {
+      const send = await codex();
+      const first = await send();
+      expect(first.input).toEqual([{ type: "text", text: "ECHO_RUNTIME", text_elements: [] }]);
+      expect(first.additionalContext).toEqual({
+        "koto.host": { kind: "application", value: "host" },
+        "koto.session": { kind: "application", value: "branch" },
+      });
+      expect((await send()).additionalContext).toBeUndefined();
+      expect((await send("ECHO_RUNTIME", "next")).additionalContext).toMatchObject({
+        "koto.host": { value: "host" },
+        "koto.session": { value: "next" },
+      });
+    });
+  });
+
   describe("CodexHarnessAdapter native rich events & approval policies", () => {
     it("streams turn/plan/updated, turn/diff/updated, and token/quota telemetry as normalized session events", async () => {
       const { mux, projectId, subscribeSession } = await bootTestEnv();

@@ -220,6 +220,15 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
       options?.abortController?.signal.addEventListener("abort", onOuterAbort, { once: true });
 
       try {
+        if (promptText === "COMPACT") {
+          emit({
+            type: "system",
+            subtype: "compact_boundary",
+            session_id: sessionId,
+            uuid: randomUUID(),
+            compact_metadata: { trigger: "auto", pre_tokens: 999 },
+          });
+        }
         if (promptText.includes("ECHO_MODEL_STATE")) {
           emitSingleTextTurn(
             "msg-model-state",
@@ -540,7 +549,10 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
             }
             const promptText = extractPromptText(userMsg);
             receivedPrompts.push(promptText);
-            await runTurn(promptText);
+            // Simulate a reply to the first user block, while recording all SDK input above.
+            const content = userMsg.message.content;
+            const first = Array.isArray(content) ? content[0] : undefined;
+            await runTurn(first?.type === "text" ? first.text : promptText);
           }
         }
       } catch (err) {
