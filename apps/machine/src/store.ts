@@ -1661,6 +1661,31 @@ export class MachineStore {
     return rows.map((row) => this.rowToCodingSession(row));
   }
 
+  // Stable creation order keeps new activity from shifting subsequent pages.
+  *localSessionHeaders(projectId?: string, resumeId?: string) {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT session_id AS sessionId, project_id AS projectId, title, status, updated_at AS updatedAt
+         FROM coding_sessions
+         WHERE machine_id = ? AND (? IS NULL OR project_id = ?)
+         AND (? IS NULL OR rowid <= (SELECT rowid FROM coding_sessions WHERE session_id = ?))
+         ORDER BY rowid DESC`,
+      )
+      .iterate(
+        this.machineId,
+        projectId ?? null,
+        projectId ?? null,
+        resumeId ?? null,
+        resumeId ?? null,
+      );
+    for (const row of rows)
+      yield row as Pick<
+        CodingSession,
+        "sessionId" | "projectId" | "title" | "status" | "updatedAt"
+      >;
+  }
+
   getSession(sessionId: string): CodingSession | undefined {
     this.assertOpen();
     const row = this.db
@@ -2621,6 +2646,40 @@ export class MachineStore {
       return undefined;
     }
     return row.min_seq;
+  }
+
+  // Read the persisted transcript incrementally, without hydrating attachment metadata.
+  *transcript(sessionId: string, includeTools: boolean, afterSeq = 0) {
+    this.assertOpen();
+    const events = ["session.user_message", "session.assistant_message"];
+    if (includeTools) events.push("session.tool_call", "session.tool_call.updated");
+    const rows = this.db
+      .prepare(
+        `SELECT seq, event, payload_json, timestamp FROM session_events
+        WHERE session_id = ? AND epoch_id = ? AND seq > ?
+        AND event IN (${events.map(() => "?").join(",")})
+        ORDER BY seq ASC`,
+      )
+      .iterate(sessionId, this.epochId, afterSeq, ...events);
+    // An automatic handoff turn stores the generated brief as a user message.
+    const handoff = this.db
+      .prepare(
+        `SELECT json_extract(payload_json, '$.brief.renderedPrompt') AS prompt
+         FROM session_events WHERE session_id = ? AND epoch_id = ?
+         AND event = 'session.handoff.received' LIMIT 1`,
+      )
+      .get(sessionId, this.epochId);
+    for (const row of rows) {
+      const payload = JSON.parse(row.payload_json as string) as JsonObject;
+      if (row.event === "session.user_message" && handoff && payload.text === handoff.prompt)
+        continue;
+      yield {
+        seq: row.seq as number,
+        event: row.event as string,
+        timestamp: row.timestamp as string,
+        payload,
+      };
+    }
   }
 
   getSessionEventsAfter(sessionId: string, afterSeq: number, limit?: number): EventFrame[] {
