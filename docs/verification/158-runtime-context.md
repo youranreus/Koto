@@ -1,6 +1,6 @@
 # #158 会话运行时上下文验证
 
-2026-12-21 在集成提交 `75a52fa` 上验证。自动化用例通过。真实模型是否采用上下文、各端点击文件链接后的定位与高亮仍待人工验收。
+2026-12-21 在集成提交 `75a52fa` 上验证。自动化用例通过。用户已确认 #158 验收通过。桌面端 Codex 实际会话截图显示，模型能识别 Koto、Harness、模型、系统架构、时区、当前分支及执行权限。该截图未覆盖其他 Harness 的真实回复或跨端链接点击。
 
 ## 本机协议与模拟覆盖
 
@@ -27,7 +27,7 @@ pnpm exec vitest run apps/desktop/src/file-access.test.ts \
 
 Apple 端在 macOS 上以 `swift test --skip-build` 复用本机已有测试产物，未重新编译，也未运行 iOS 模拟器。KotoDesign 的 `SessionPathMarkdownTests` 通过 5 项，覆盖相对链接、行范围、代码块及外部链接。KotoCore 的 `SessionFilesTests` 中 `locationAcceptsWorkspaceLinksAndLineRanges` 和 `workspaceLinksCannotEscapeThroughEncodedParents` 均通过，覆盖范围解析和编码路径越界。
 
-## 待人工验收
+## 补充手工验证清单
 
 - [ ] 在已配置的各接入方式中新建会话，让模型说明当前目录、分支，并引用项目内已有文件的单行和连续多行。与本地实际值核对。
 - [ ] 在桌面端、Mac 和 iOS 打开同一回复，分别点击两个链接，记录打开的文件、定位行与高亮范围。
