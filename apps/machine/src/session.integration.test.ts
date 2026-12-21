@@ -1178,6 +1178,45 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     await client.conn.close();
   });
 
+  it("reports confirmed ACP settings when the requested thinking level is unsupported", async () => {
+    const { discovery, projectDir } = await startFakeAcpDaemon();
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+    try {
+      const { project } = (await client.mux.request("project.register", {
+        rootPath: projectDir,
+      })) as { project: { projectId: string } };
+      const {
+        session: { sessionId },
+      } = (await client.mux.request(
+        "session.create",
+        { projectId: project.projectId },
+        { clientActionId: "create" },
+      )) as SessionCreateResult;
+      let response = "";
+      client.mux.onEvent((ev) => {
+        if (ev.channel === sessionChannel(sessionId) && ev.event === "session.assistant_message")
+          response = String(ev.payload.text);
+      });
+      await subscribeSession(client.mux, {
+        id: "sub-runtime",
+        channel: sessionChannel(sessionId),
+        epochId: discovery.epochId,
+        afterSeq: 0,
+      });
+      await client.mux.request(
+        "session.prompt",
+        { sessionId, prompt: "ECHO_RUNTIME", model: "claude-opus-5-5", thinkingLevel: "xhigh" },
+        { clientActionId: "prompt" },
+      );
+      await waitFor(() => response.length > 0);
+      const runtime = JSON.parse(response).prompt[0].text;
+      expect(runtime).toContain('"model":"claude-opus-5-5"');
+      expect(runtime).toContain('"reasoning":"high"');
+    } finally {
+      await client.conn.close();
+    }
+  });
+
   it("rejects session.create, session.prompt, and session.cancel without clientActionId, forwards _meta.koto, and fails closed on permission fallback", async () => {
     const baseDir = makeTempDir("koto-meta-perm-daemon-");
     const projectDir = makeTempDir("koto-meta-perm-proj-");

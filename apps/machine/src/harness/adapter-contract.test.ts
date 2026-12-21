@@ -638,6 +638,8 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       await send("start");
       await send("COMPACT");
       await send("again");
+      await expect(send("FAIL_TURN", "other")).rejects.toThrow("Simulated");
+      await send("retry");
       await send("changed", "next");
       await adapter.resumeSession({ ...options, harnessSessionId });
       await send("restored", "next");
@@ -655,6 +657,8 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         "start\nbranch",
         "COMPACT",
         "again\nbranch",
+        "FAIL_TURN\nother",
+        "retry\nbranch",
         "changed\nnext",
         "restored\nnext",
       ]);
@@ -669,6 +673,8 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         "koto.session": { kind: "application", value: "branch" },
       });
       expect((await send()).additionalContext).toBeUndefined();
+      await expect(send("FAIL_TURN", "next")).rejects.toThrow("Simulated");
+      expect((await send()).additionalContext).toEqual(first.additionalContext);
       expect((await send("ECHO_RUNTIME", "next")).additionalContext).toMatchObject({
         "koto.host": { value: "host" },
         "koto.session": { value: "next" },

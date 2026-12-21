@@ -212,6 +212,25 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         await vi.waitFor(() => expect(prompts.mock.calls[index]?.[0].prompt).toBe(prompt));
         return prompts.mock.calls[index]?.[0].runtimeContext;
       }
+      for (const suffix of ["one", "two"]) {
+        const title = "a".repeat(96) + suffix;
+        await client.mux.request(
+          "session.rename",
+          { sessionId, title },
+          { clientActionId: `rename-${suffix}` },
+        );
+        const dynamic = (await send(suffix, { model: "auto", thinkingLevel: "default" }))?.dynamic;
+        expect(dynamic).toContain(title);
+        expect(dynamic).not.toMatch(/"model"|"reasoning"/);
+      }
+      await client.mux.request(
+        "session.rename",
+        { sessionId, title: "长<".repeat(400) },
+        { clientActionId: "rename-long" },
+      );
+      const long = await send("long");
+      expect(long?.dynamic).toContain("长");
+      expect(Buffer.byteLength(String(long?.stable) + long?.dynamic)).toBeLessThanOrEqual(1800);
       execFileSync("git", ["switch", "-qc", "next"], { cwd });
       const next = await send("first");
       expect(next?.dynamic).toContain("next");

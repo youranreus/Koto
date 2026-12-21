@@ -1415,7 +1415,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       dynamic !== session.sentDynamic &&
       canAttachRuntime(input.prompt) &&
       canAttachRuntime(effectivePrompt);
-    if (attach) reportRuntimeContext("claude.text", [dynamic]);
+    if (attach) {
+      delete session.sentDynamic;
+      reportRuntimeContext("claude.text", [dynamic]);
+    }
     const messageContent =
       imageBlocks.length > 0 || attach
         ? [

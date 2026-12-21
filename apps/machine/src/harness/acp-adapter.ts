@@ -44,7 +44,12 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
-import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
+import {
+  canAttachRuntime,
+  prepareRuntimeParts,
+  renderDynamic,
+  reportRuntimeContext,
+} from "./runtime-context.ts";
 import {
   asRecord,
   EMBEDDED_ATTACHMENT_BUDGET,
@@ -1310,13 +1315,21 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         promptBlocks.push({ type: "text", text: "" });
       }
 
-      const context = input.runtimeContext;
+      const supplied = input.runtimeContext;
+      const context = supplied?.fields
+        ? {
+            stable: supplied.stable,
+            dynamic: renderDynamic(
+              supplied.stable,
+              supplied.fields,
+              proc.currentModel,
+              proc.currentThinkingLevel,
+            ),
+          }
+        : supplied;
       const runtime = proc.runtime;
-      const parts: string[] = [];
-      if (context && canAttachRuntime(input.prompt)) {
-        if (runtime.stable !== context.stable) parts.push(context.stable);
-        if (runtime.dynamic !== context.dynamic) parts.push(context.dynamic);
-      }
+      const parts =
+        context && canAttachRuntime(input.prompt) ? prepareRuntimeParts(runtime, context) : [];
       const metadata =
         parts.length && proc.runtimeMetadata ? { runtimeContext: parts.join("\n\n") } : {};
       if (parts.length && proc.runtimeMetadata) {

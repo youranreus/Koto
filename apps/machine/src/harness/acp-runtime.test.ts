@@ -51,6 +51,8 @@ it("defers context across special inputs and failed turns, then sends only chang
   ]);
   expect((await send(text)).prompt).toEqual([{ type: "text", text }]);
   expect((await send(text, "topic")).prompt[0].text).toBe("topic");
+  await expect(send("FAIL_TURN", "other")).rejects.toThrow("Simulated");
+  expect((await send(text, "topic")).prompt[0].text).toBe("topic");
   await send("ECHO_RUNTIME_COMPACT", "other");
   expect((await send(text, "other")).prompt[0].text).toBe("host\n\nother");
 });
