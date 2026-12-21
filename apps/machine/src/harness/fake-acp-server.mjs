@@ -143,7 +143,9 @@ function sleep(ms, signal) {
 
 async function handlePrompt(id, params) {
   const sessionId = params?.sessionId;
-  const promptBlocks = Array.isArray(params?.prompt) ? params.prompt : [];
+  const promptBlocks = Array.isArray(params?.prompt)
+    ? params.prompt.filter((b) => !b?._meta?.koto?.runtimeContext)
+    : [];
   const promptText = promptBlocks
     .map((b) => (typeof b?.text === "string" ? b.text : ""))
     .join("\n");
@@ -152,6 +154,27 @@ async function handlePrompt(id, params) {
   activePrompts.set(sessionId, { cancel: () => controller.abort() });
 
   try {
+    if (
+      promptText.startsWith("ECHO_RUNTIME") ||
+      (process.env.FAKE_ECHO_RUNTIME && promptText !== "FAIL_TURN")
+    ) {
+      if (promptText === "ECHO_RUNTIME_COMPACT") {
+        sendUpdate(sessionId, { sessionUpdate: "context_compacted" });
+      }
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: JSON.stringify({
+            prompt: params.prompt,
+            runtime: params._meta?.koto?.runtimeContext,
+            extras: sessions.get(sessionId)?.extras,
+          }),
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (promptText === "ECHO_EXTRAS") {
       sendUpdate(sessionId, {
         sessionUpdate: "agent_message_chunk",
@@ -528,6 +551,7 @@ rl.on("line", (line) => {
           protocolVersion: 1,
           agentCapabilities: {
             _meta: {
+              koto: { runtimeContext: process.env.FAKE_KOTO_RUNTIME === "1" },
               antigravity: { systemPrompt: { append: process.env.FAKE_NO_SYSTEM !== "1" } },
             },
             loadSession: true,
