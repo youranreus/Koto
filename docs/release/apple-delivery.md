@@ -4,7 +4,7 @@ Xcode 工作区只交付 SwiftUI iOS 客户端。macOS 的同名应用包 `KotoM
 
 ## 1. 工程前提
 
-- 使用 `apple/Koto.xcworkspace` 的 `KotoIOS` scheme，最低部署目标为 iOS 26.0，当前版本为 1.0.0。
+- 使用 `apple/Koto.xcworkspace` 的 `KotoIOS` scheme，最低部署目标为 iOS 26.0，当前版本为 1.0.2。
 - SwiftPM 测试、模拟器构建和归档均可在 `PATH="/usr/bin:/bin:/usr/sbin:/sbin"` 下独立运行。保留仓库中的协议、令牌及离线 Diff 生成产物。
 - 签名证书、私钥和 App Store Connect 凭据仅通过本机钥匙串或发布环境注入，禁止提交。
 

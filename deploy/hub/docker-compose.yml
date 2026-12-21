@@ -16,7 +16,7 @@
 
 services:
   koto-hub:
-    image: ${KOTO_HUB_IMAGE:-ghcr.io/youranreus/koto-hub:latest}
+    image: ${KOTO_HUB_IMAGE:-youranreus/koto-hub:latest}
     build:
       context: ../..
       dockerfile: deploy/hub/Dockerfile
