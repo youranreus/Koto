@@ -1130,7 +1130,11 @@ function ActivityGroupView({
   // this group remains the active tail of an in-progress turn, avoiding collapse/expand flapping
   // during brief inter-tool pauses.
   const showLoadingPreview =
-    !isSingleThinking && (isRunning || isActiveTail) && !isOpen && !manuallyCollapsed;
+    !(callbacks.collapseToolCalls && row.channel !== "thinking") &&
+    !isSingleThinking &&
+    (isRunning || isActiveTail) &&
+    !isOpen &&
+    !manuallyCollapsed;
   const scrollTrigger = row.items.reduce(
     (acc, it) => acc + 1 + (it.output?.length ?? 0) + (it.detail?.length ?? 0),
     trailingPlanningLabel ? 1 : 0,
