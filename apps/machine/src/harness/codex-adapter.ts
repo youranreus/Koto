@@ -20,7 +20,7 @@ import {
   type ToolCallSummary,
   toolCallSummarySchema,
 } from "@koto/protocol";
-import { AcpJsonRpcClient, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
+import { AcpJsonRpcClient, AcpJsonRpcError, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
 import {
   type HarnessAdapter,
   type HarnessCreateSessionInput,
@@ -37,6 +37,7 @@ import {
   type HarnessPromptResult,
   type HarnessResumeSessionInput,
   type HarnessRuntimeConfigOverride,
+  type HarnessRuntimeContext,
   type HarnessSessionHandle,
   type HarnessSessionModelConfigState,
   HarnessUnresumableContextError,
@@ -75,6 +76,7 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
+import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
   buildStandardApprovalOptions,
@@ -99,6 +101,7 @@ export interface CodexHarnessAdapterOptions {
 }
 
 interface PendingTurnCompletion {
+  compacted?: boolean;
   turnId: string | null;
   settled: boolean;
   readonly resolve: (turn: CodexTurn) => void;
@@ -124,6 +127,8 @@ const MAX_STREAMED_TOOL_OUTPUT_CHARS = 65_536;
 const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
 
 interface ActiveCodexProcess {
+  supportsAdditionalContext: boolean;
+  sentContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;
@@ -1067,19 +1072,67 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
         proc.thinkingLevel = input.thinkingLevel;
       }
-      const startResponse = await proc.client.request<CodexTurnStartResponse>(
-        "turn/start",
-        {
-          threadId: input.harnessSessionId,
-          input: turnInput,
-          cwd: proc.cwd,
-          approvalPolicy: policy.approvalPolicy,
-          sandboxPolicy: policy.sandboxPolicy,
-          ...(proc.model !== undefined ? { model: proc.model } : {}),
-          ...(proc.thinkingLevel !== undefined ? { effort: proc.thinkingLevel } : {}),
-        },
-        this.initTimeoutMs,
-      );
+      const context = input.runtimeContext;
+      const changed =
+        context &&
+        (context.stable !== proc.sentContext?.stable ||
+          context.dynamic !== proc.sentContext?.dynamic);
+      // Codex replaces the entire map when provided.
+      const additionalContext =
+        changed && proc.supportsAdditionalContext
+          ? {
+              "koto.host": { kind: "application", value: context.stable },
+              "koto.session": { kind: "application", value: context.dynamic },
+            }
+          : undefined;
+      if (context && additionalContext)
+        reportRuntimeContext("codex.additionalContext", [context.stable, context.dynamic]);
+      const start = (native: boolean) =>
+        proc.client.request<CodexTurnStartResponse>(
+          "turn/start",
+          {
+            threadId: input.harnessSessionId,
+            input: turnInput,
+            ...(native ? { additionalContext } : {}),
+            cwd: proc.cwd,
+            approvalPolicy: policy.approvalPolicy,
+            sandboxPolicy: policy.sandboxPolicy,
+            ...(proc.model !== undefined ? { model: proc.model } : {}),
+            ...(proc.thinkingLevel !== undefined ? { effort: proc.thinkingLevel } : {}),
+          },
+          this.initTimeoutMs,
+        );
+
+      const startWithText = () => {
+        if (changed && canAttachRuntime(input.prompt)) {
+          const parts = [];
+          if (context.stable !== proc.sentContext?.stable) parts.push(context.stable);
+          if (context.dynamic !== proc.sentContext?.dynamic) parts.push(context.dynamic);
+          for (const text of parts) turnInput.push({ type: "text", text, text_elements: [] });
+          reportRuntimeContext("codex.text", parts, "unsupported");
+          attached = true;
+        }
+        return start(false);
+      };
+      let attached = !!additionalContext;
+      let startResponse: CodexTurnStartResponse;
+      try {
+        startResponse = await (additionalContext ? start(true) : startWithText());
+      } catch (error) {
+        // Invalid params rejects the request before dispatch. Never retry a timeout or started turn.
+        if (
+          !additionalContext ||
+          !(error instanceof AcpJsonRpcError) ||
+          error.code !== -32602 ||
+          !error.message.includes("additionalContext") ||
+          pendingTurn.settled ||
+          pendingTurn.turnId
+        )
+          throw error;
+        proc.supportsAdditionalContext = false;
+        attached = false;
+        startResponse = await startWithText();
+      }
 
       const startedTurnId = startResponse?.turn?.id ?? null;
       if (startedTurnId !== null) {
@@ -1108,6 +1161,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         throw new Error(message);
       }
 
+      if (context && attached && !pendingTurn.compacted && completedTurn.status === "completed")
+        proc.sentContext = context;
       const stopReason = completedTurn.status === "interrupted" ? "cancelled" : "end_turn";
 
       return {
@@ -1321,10 +1376,19 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     });
 
     try {
-      await client.request("initialize", this.buildInitializePayload(), this.initTimeoutMs);
+      const init = await client.request<CodexInitializeResponse>(
+        "initialize",
+        this.buildInitializePayload(),
+        this.initTimeoutMs,
+      );
+      // Experimental turn/start field verified against codex-cli 0.179.0.
+      // Earlier servers may silently ignore unknown parameters.
+      const version = extractCodexVersionFromUserAgent(init?.userAgent);
+      const minor = version?.match(/^0\.(\d+)\.\d+$/)?.[1];
       client.notify("initialized");
       const capabilities = createDefaultCodexCapabilities();
       const proc: ActiveCodexProcess = {
+        supportsAdditionalContext: Number(minor) >= 179,
         sessionId: input.sessionId,
         harnessSessionId: "",
         cwd: input.cwd,
@@ -1428,6 +1492,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       return;
     }
 
+    if (
+      method === "thread/compacted" ||
+      (method === "item/completed" && asRecord(rec.item)?.type === "contextCompaction")
+    ) {
+      delete proc.sentContext;
+      if (proc.pendingTurn) proc.pendingTurn.compacted = true;
+      return;
+    }
     switch (method) {
       case "turn/started": {
         const started = rec as unknown as CodexTurnStartedNotification;

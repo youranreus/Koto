@@ -113,6 +113,21 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       turn: { id: turnId, status: "inProgress", error: null },
     });
 
+    if (promptText.includes("ECHO_RUNTIME")) {
+      if (promptText.includes("COMPACT")) notify("thread/compacted", { threadId, turnId });
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "msg",
+        delta: JSON.stringify(turnState.params),
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
     if (promptText.includes("ECHO_MODEL_STATE")) {
       const threadMeta = threads.get(threadId);
       notify("item/agentMessage/delta", {
@@ -683,7 +698,9 @@ rl.on("line", (line) => {
         jsonrpc: "2.0",
         id,
         result: {
-          userAgent: "fake-codex-app-server/0.175.0",
+          userAgent: process.argv.includes("--legacy")
+            ? "legacy/0.100.0"
+            : "fake-codex-app-server/0.179.0",
           codexHome: "/tmp/.codex",
           platformFamily: "unix",
           platformOs: process.platform,
@@ -843,6 +860,15 @@ rl.on("line", (line) => {
       const turnId = `codex-turn-${nextTurnNum++}`;
       const promptText = extractPromptText(params?.input);
 
+      if (promptText.includes("REJECT_CONTEXT") && params.additionalContext) {
+        send({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "unknown field additionalContext" },
+        });
+        break;
+      }
+
       if (promptText.includes("FAIL_TURN_START")) {
         setTimeout(() => {
           send({
@@ -860,6 +886,7 @@ rl.on("line", (line) => {
       const startTurn = () => {
         const controller = new AbortController();
         const turnState = {
+          params,
           turnId,
           cancel: () => controller.abort(),
           steeredInputs: [],

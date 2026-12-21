@@ -55,6 +55,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
+import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
   buildStandardApprovalOptions,
@@ -218,6 +219,7 @@ interface StreamToolBlockState {
 }
 
 interface ActiveClaudeTurn {
+  compacted?: boolean;
   readonly callbacks: HarnessPromptCallbacks;
   readonly emittedToolCalls: Set<string>;
   readonly activeToolBlocks: Map<number, StreamToolBlockState>;
@@ -233,6 +235,8 @@ interface ActiveClaudeTurn {
 }
 
 interface ActiveClaudeSession {
+  readonly stableContext?: string;
+  sentDynamic?: string;
   readonly sessionId: string;
   harnessSessionId: string;
   readonly expectedResumedSessionId?: string;
@@ -1405,11 +1409,19 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       .filter((s) => s.length > 0)
       .join("\n\n");
 
+    const dynamic = input.runtimeContext?.dynamic;
+    const attach =
+      dynamic &&
+      dynamic !== session.sentDynamic &&
+      canAttachRuntime(input.prompt) &&
+      canAttachRuntime(effectivePrompt);
+    if (attach) reportRuntimeContext("claude.text", [dynamic]);
     const messageContent =
-      imageBlocks.length > 0
+      imageBlocks.length > 0 || attach
         ? [
             ...(combinedPrompt.length > 0 ? [{ type: "text", text: combinedPrompt }] : []),
             ...imageBlocks,
+            ...(attach ? [{ type: "text", text: dynamic }] : []),
           ]
         : combinedPrompt;
 
@@ -1425,7 +1437,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
     try {
       session.inputQueue.push(userMessage);
-      return await turnPromise;
+      const result = await turnPromise;
+      if (attach && !turn.compacted && result.stopReason !== "cancelled")
+        session.sentDynamic = dynamic;
+      return result;
     } finally {
       if (promptTimer !== null) {
         clearTimeout(promptTimer);
@@ -1488,6 +1503,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       {
         sessionId: session.sessionId,
         cwd: session.cwd,
+        ...(session.stableContext ? { stableContext: session.stableContext } : {}),
         runtimeMode,
         interactionMode,
         ...(session.model !== undefined ? { model: session.model } : {}),
@@ -1511,6 +1527,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
   private async openSession(
     input: {
+      readonly runtimeContext?: HarnessCreateSessionInput["runtimeContext"];
+      readonly stableContext?: string;
       readonly sessionId: string;
       readonly cwd: string;
       readonly runtimeMode: RuntimeMode;
@@ -1760,7 +1778,16 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           ? resolveExecutablePath("claude", spawnEnv)
           : undefined;
     const extraArgs = parseClaudeExtraArgs(this.cliArgs);
+    const stableContext = input.runtimeContext?.stable ?? input.stableContext;
+    const append = [extraArgs?.["append-system-prompt"], stableContext]
+      .filter(Boolean)
+      .join("\n\n");
+    if (stableContext) {
+      delete extraArgs?.["append-system-prompt"];
+      reportRuntimeContext("claude.systemPrompt", [stableContext]);
+    }
     const sdkOptions: ClaudeSdkOptions = {
+      ...(stableContext ? { systemPrompt: { type: "preset", preset: "claude_code", append } } : {}),
       cwd: input.cwd,
       env: spawnEnv,
       includePartialMessages: true,
@@ -1786,6 +1813,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     });
 
     const session: ActiveClaudeSession = {
+      ...(stableContext ? { stableContext } : {}),
       sessionId: input.sessionId,
       harnessSessionId,
       ...(isResume ? { expectedResumedSessionId: harnessSessionId } : {}),
@@ -1888,6 +1916,11 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
   private handleSdkMessage(session: ActiveClaudeSession, msg: SDKMessage): void {
     const rawMsg = asRecord(msg);
     if (msg.type === "system") {
+      if (msg.subtype === "compact_boundary") {
+        delete session.sentDynamic;
+        if (session.activeTurn) session.activeTurn.compacted = true;
+        return;
+      }
       if (msg.subtype === "init") {
         if (typeof msg.session_id === "string" && msg.session_id.length > 0) {
           if (
