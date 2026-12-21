@@ -1,3 +1,4 @@
+#import <QuartzCore/QuartzCore.h>
 #import <AppKit/AppKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include <fcntl.h>
@@ -95,8 +96,117 @@ static napi_value disk(napi_env env, napi_callback_info info) {
     }
 }
 
+// App-local only. Keep handling quit after the last BrowserWindow closes.
+// Dispatch through Node's event loop, never enter V8 directly from AppKit.
+static id monitor, resignObserver;
+static NSPanel *hud;
+static napi_threadsafe_function keys;
+
+static void dispatchKey(napi_env env, napi_value callback, void *context, void *data) {
+    if (!env || !callback) return;
+    napi_value event = string(env, data), receiver;
+    napi_get_undefined(env, &receiver);
+    napi_call_function(env, receiver, callback, 1, &event, NULL);
+}
+
+static void removeMonitor(void *data) {
+    if (monitor) [NSEvent removeMonitor:monitor];
+    if (resignObserver) [NSNotificationCenter.defaultCenter removeObserver:resignObserver];
+    monitor = resignObserver = nil;
+    napi_release_threadsafe_function(keys, napi_tsfn_abort);
+}
+
+static napi_value monitorQuit(napi_env env, napi_callback_info info) {
+    size_t count = 1;
+    napi_value callback, result;
+    napi_get_cb_info(env, info, &count, &callback, NULL, NULL);
+    if (!count || monitor || napi_create_threadsafe_function(env, callback, NULL,
+        string(env, "KotoQuit"), 0, 1, NULL, NULL, NULL, dispatchKey, &keys) != napi_ok) return NULL;
+    napi_unref_threadsafe_function(env, keys);
+    napi_add_env_cleanup_hook(env, removeMonitor, NULL);
+    __block NSInteger pressed = -1;
+    resignObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification
+        object:nil queue:nil usingBlock:^(NSNotification *notification) {
+            pressed = -1;
+            napi_call_threadsafe_function(keys, "cancel", napi_tsfn_nonblocking);
+        }];
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *event) {
+        NSEventModifierFlags flags = event.modifierFlags &
+            (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+        if (event.type == NSEventTypeFlagsChanged) {
+            if (pressed >= 0 && flags != NSEventModifierFlagCommand)
+                napi_call_threadsafe_function(keys, "releaseCommand", napi_tsfn_nonblocking);
+        } else if (event.type == NSEventTypeKeyUp && pressed == event.keyCode) {
+            pressed = -1;
+            napi_call_threadsafe_function(keys, "up", napi_tsfn_nonblocking);
+            return nil;
+        } else if (event.type == NSEventTypeKeyDown) {
+            if (event.keyCode == 53 && hud.visible) {
+                napi_call_threadsafe_function(keys, "cancel", napi_tsfn_nonblocking);
+                return nil;
+            }
+            if (flags == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers.lowercaseString isEqual:@"q"]) {
+                if (!event.isARepeat) {
+                    pressed = event.keyCode;
+                    napi_call_threadsafe_function(keys, "down", napi_tsfn_nonblocking);
+                }
+                return nil;
+            }
+        }
+        return event;
+    }];
+    napi_get_boolean(env, monitor != nil, &result);
+    return result;
+}
+
+static napi_value showQuit(napi_env env, napi_callback_info info) {
+    size_t count = 1;
+    napi_value text, result;
+    char buffer[1024];
+    napi_get_cb_info(env, info, &count, &text, NULL, NULL);
+    if (!count || napi_get_value_string_utf8(env, text, buffer, sizeof(buffer), NULL) != napi_ok) return NULL;
+    napi_get_undefined(env, &result);
+    if (!*buffer) {
+        [hud orderOut:nil];
+        return result;
+    }
+    if (!hud) {
+        hud = [[NSPanel alloc] initWithContentRect:NSZeroRect
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        hud.opaque = NO;
+        hud.backgroundColor = NSColor.clearColor;
+        hud.level = NSFloatingWindowLevel;
+        hud.ignoresMouseEvents = YES;
+        hud.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    }
+    NSTextField *label = [NSTextField labelWithString:[NSString stringWithUTF8String:buffer]];
+    label.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+    label.textColor = NSColor.whiteColor;
+    label.alignment = NSTextAlignmentCenter;
+    label.maximumNumberOfLines = 2;
+    label.lineBreakMode = NSLineBreakByWordWrapping;
+    NSSize textSize = [label.stringValue sizeWithAttributes:@{ NSFontAttributeName:label.font }];
+    [label setFrameSize:NSMakeSize(ceil(textSize.width)+8, ceil(textSize.height)+6)];
+    NSSize size = NSMakeSize(label.frame.size.width + 48, label.frame.size.height + 32);
+    NSRect area = (NSApp.keyWindow.screen ?: NSScreen.mainScreen).visibleFrame;
+    [hud setFrame:NSMakeRect(NSMidX(area)-size.width/2, NSMidY(area)-size.height/2, size.width, size.height) display:NO];
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
+    view.wantsLayer = YES;
+    view.layer.cornerRadius = 14;
+    view.layer.backgroundColor = [NSColor colorWithWhite:0.08 alpha:0.87].CGColor;
+    [label setFrameOrigin:NSMakePoint(24,16)];
+    [view addSubview:label];
+    hud.contentView = view;
+    [hud orderFrontRegardless];
+    return result;
+}
+
 NAPI_MODULE_INIT() {
     const napi_property_descriptor methods[] = {
+        {.utf8name = "monitorQuit", .method = monitorQuit},
+        {.utf8name = "showQuit", .method = showQuit},
         {.utf8name = "service", .method = service},
         {.utf8name = "register", .method = registerAgent},
         {.utf8name = "unregister", .method = unregisterAgent},

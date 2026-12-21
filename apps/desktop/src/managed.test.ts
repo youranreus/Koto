@@ -28,13 +28,13 @@ function host(status: NativeStatus["service"] = "notRegistered") {
     confirm: vi.fn(() => true),
     current: () => true,
     free: () => true,
-    register: vi.fn(() => "requiresApproval" as const),
+    register: vi.fn(() => "failed" as const),
   };
 }
 
 test("manual enable never duplicates a registered or pending service", async () => {
   const io = host();
-  await expect(manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  await expect(manageService("embedded", "enable", io)).rejects.toThrow("未能启用");
   expect(io.register).toHaveBeenCalledTimes(1);
   for (const value of ["requiresApproval", "enabled", "unknown", "notFound"] as const) {
     const started = host(value);
@@ -80,7 +80,7 @@ test("an external CLI login item or a held kernel lock prevents starting a secon
     lock.close();
   }
   expect(io.register).not.toHaveBeenCalled();
-  await expect(manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  await expect(manageService("embedded", "enable", io)).rejects.toThrow("未能启用");
   expect(io.register).toHaveBeenCalledTimes(1);
   io.register.mockClear();
   rmSync(path);
@@ -222,7 +222,7 @@ test.for([false, true])(
         unregister,
         hasPlist: () => true,
       }),
-    ).rejects.toThrow("批准");
+    ).rejects.toThrow("未能启用");
     expect(unregister).toHaveBeenCalledTimes(stale ? 1 : 0);
     if (stale) expect(kill).toHaveBeenCalledBefore(unregister);
     expect(io.confirm).toHaveBeenCalledWith(true);
@@ -259,10 +259,10 @@ test("a lost takeover acknowledgement blocks enable after restart until the CLI 
   onTestFinished(() => {
     kill.mockRestore();
   });
-  await expect(restarted.manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  await expect(restarted.manageService("embedded", "enable", io)).rejects.toThrow("未能启用");
   expect(io.register).toHaveBeenCalledOnce();
   kill.mockRestore();
-  await expect(restarted.manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  await expect(restarted.manageService("embedded", "enable", io)).rejects.toThrow("未能启用");
 });
 
 test("an unrelated PID file cannot be overwritten or treated as permission to stop the CLI", async () => {
@@ -284,7 +284,7 @@ test("an unrelated PID file cannot be overwritten or treated as permission to st
 
 test("allows first-time registration when SMAppService reports notFound on a fresh Mac with verified plist", async () => {
   const io = { ...host("notFound"), hasPlist: () => true };
-  await expect(manageService("embedded", "enable", io)).rejects.toThrow("批准");
+  await expect(manageService("embedded", "enable", io)).rejects.toThrow("未能启用");
   expect(io.confirm).toHaveBeenCalledOnce();
   expect(io.register).toHaveBeenCalledOnce();
 });
@@ -298,7 +298,7 @@ test.each(["connect", "enable"] as const)(
       return true;
     });
     const repair = { ...io, unregister, disabled: () => false, hasPlist: () => true };
-    await expect(manageService("embedded", action, repair)).rejects.toThrow("批准");
+    await expect(manageService("embedded", action, repair)).rejects.toThrow("未能启用");
     expect(unregister).toHaveBeenCalledOnce();
     expect(io.register).toHaveBeenCalledOnce();
     expect(io.confirm).not.toHaveBeenCalled();
@@ -318,4 +318,27 @@ test("disabled login job needs explicit consent and an empty login domain", asyn
   await expect(manageService("embedded", "enable", repair)).rejects.toThrow();
   expect(io.confirm).toHaveBeenCalledOnce();
   expect(unregister).not.toHaveBeenCalled();
+});
+
+test("an enabled profile starts the bundled child on reopen without a login item", async () => {
+  const { io, descriptor } = external();
+  const info = JSON.parse(readFileSync(descriptor, "utf8"));
+  rmSync(descriptor);
+  const start = vi.fn(() => {
+    writeFileSync(descriptor, JSON.stringify({ ...info, managedBy: "app" }), { mode: 0o600 });
+    return "enabled" as const;
+  });
+  const service = await manageService("embedded", "connect", {
+    ...io,
+    autostart: true,
+    register: start,
+    ownsChild: (pid) => pid === process.pid,
+  });
+  expect(service.managedBy).toBe("app");
+  rmSync(descriptor);
+  await expect(
+    manageService("embedded", "connect", { ...io, autostart: true, register: start }),
+  ).rejects.toThrow("退出");
+  expect(start).toHaveBeenCalledOnce();
+  expect(io.confirm).not.toHaveBeenCalled();
 });

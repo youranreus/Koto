@@ -293,15 +293,34 @@ export async function runMachineCli(
         },
       });
 
-      const discovery = await daemon.start();
+      const desktop = managedBy === "app" ? Number(env.KOTO_DESKTOP_PID) : 0;
+      if (desktop && desktop !== process.ppid) return 1;
+      // Also cover a blocked startup before the signal handlers are ready.
+      const starting = desktop
+        ? setInterval(() => {
+            if (process.ppid !== desktop) process.exit(1);
+          }, 250).unref()
+        : undefined;
+      const discovery = await daemon.start().finally(() => clearInterval(starting));
       io.stdout.write(`${JSON.stringify({ event: "ready", discovery })}\n`);
 
       return await new Promise<number>((resolveExit) => {
+        // execv preserves the launcher PID. Reparenting also covers a desktop
+        // crash or SIGKILL, where no quit callback or IPC can run.
+        const watch = desktop
+          ? setInterval(() => {
+              if (process.ppid === desktop) return;
+              clearInterval(watch);
+              setTimeout(() => process.exit(1), 10000).unref();
+              handleSignal("SIGTERM");
+            }, 250).unref()
+          : undefined;
         let exiting = false;
         const finish = (code: number): void => {
           if (exiting) {
             return;
           }
+          clearInterval(watch);
           exiting = true;
           process.off("SIGTERM", onTerm);
           process.off("SIGINT", onInt);
@@ -317,6 +336,7 @@ export async function runMachineCli(
           if (exiting) {
             return;
           }
+          clearInterval(watch);
           exiting = true;
           process.off("SIGTERM", onTerm);
           process.off("SIGINT", onInt);

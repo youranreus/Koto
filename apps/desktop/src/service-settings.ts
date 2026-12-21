@@ -26,8 +26,9 @@ import {
 import { type DaemonDiscoveryInfo, machineDrainBusy } from "@koto/protocol";
 import type { BrowserWindow } from "electron";
 import signature from "../native/signature.json" with { type: "json" };
-import { checkStopped, discover, pendingExit } from "./managed.ts";
+import { checkStopped, discover, ManagedError, pendingExit } from "./managed.ts";
 import {
+  desktopChild,
   freeLoginDomain,
   hasEmbeddedServicePlist,
   type NativeStatus,
@@ -58,6 +59,7 @@ interface Host {
   current(): boolean;
   installation(): Installation | Promise<Installation>;
   status(): Registration;
+  child?(): number | undefined;
   hasPlist?(): boolean;
   confirm(action: ServiceAction | "force"): boolean;
   owned(pid?: number): boolean;
@@ -138,6 +140,14 @@ export async function manageSettings(
     if (action === "disable" || action === "reset") return await stop(host, action, signal);
     if (action === "cancelDrain") return cancelled;
     if (action === "inspect") {
+      if (host.child?.())
+        return {
+          ...report,
+          registration: "enabled",
+          login: false,
+          ok: true,
+          message: "本机后台服务随 Koto 启动和退出。",
+        };
       if (registration === "notFound" && host.hasPlist?.()) {
         return {
           ...report,
@@ -169,7 +179,7 @@ export async function manageSettings(
         };
       }
       const messages = {
-        enabled: "应用托管已启用，登录时自动启动。",
+        enabled: "旧版本的本机后台服务仍在运行。",
         requiresApproval: "请在系统设置的登录项中批准 Koto 后台运行。",
         notRegistered: "应用托管未启用。",
         notFound: "未找到本机后台服务，请重新安装 Koto。",
@@ -240,6 +250,32 @@ export function unregisteredForUpdate(host: Pick<Host, "status" | "hasPlist">) {
   return status === "notRegistered" || (status === "notFound" && host.hasPlist?.() === true);
 }
 
+// A successful drain exits with code zero, so the old KeepAlive job stays
+// stopped until its identity is verified again and registration is removed.
+export async function migrateLoginService(host: Host) {
+  if (host.child?.() || host.status() !== "enabled") return false;
+  const target = await discover(host.home);
+  if (!target) {
+    if (host.free()) return false; // Missing jobs use the disabled-login guard in manageService.
+    if ((await host.installation()) !== "verified" || !host.current())
+      throw new ManagedError(failed.message);
+    checkStopped(host.home, undefined, host.exited);
+    if (
+      host.status() !== "enabled" ||
+      !host.owned() ||
+      !host.unregister() ||
+      !unregisteredForUpdate(host) ||
+      !host.free()
+    )
+      throw new ManagedError(failed.message);
+    return true;
+  }
+  if (target.managedBy === "cli") return false;
+  const result = await prepareForUpdate(host, true, true);
+  if (!result.ok) throw new ManagedError(result.message.replace("稍后更新", "稍后重新连接"));
+  return true;
+}
+
 export async function prepareForUpdate(
   host: Host,
   changed: boolean,
@@ -248,8 +284,9 @@ export async function prepareForUpdate(
   checkpoint?: (phase: StopPhase) => void,
 ): Promise<ServiceReport> {
   const ready = { ok: true, message: "" };
-  if (!changed) return ready;
-  if (unregisteredForUpdate(host)) {
+  const child = host.child?.();
+  if (!changed && !child) return ready;
+  if (!child && unregisteredForUpdate(host)) {
     try {
       checkStopped(host.home, undefined, host.exited);
       return host.free() ? ready : failed;
@@ -257,7 +294,7 @@ export async function prepareForUpdate(
       return failed;
     }
   }
-  if (host.status() !== "enabled" || !embedded) return deferred;
+  if ((!child && host.status() !== "enabled") || !embedded) return deferred;
   let stopping = false;
   const result = await stop(host, "update", signal, (phase) => {
     checkpoint?.(phase);
@@ -278,6 +315,8 @@ async function stop(
     const current = () => host.current() && !signal?.aborted;
     const target = await discover(host.home);
     const status = host.status();
+    const child = host.child?.();
+    if (child && (target?.pid !== child || !unregisteredForUpdate(host))) return failed;
     if (status === "requiresApproval")
       return { ok: false, message: "请在系统设置的登录项中批准 Koto 后台运行。" };
     if (target?.managedBy === "cli")
@@ -285,7 +324,7 @@ async function stop(
     if (!current()) return cancelled;
     if (target) {
       if (
-        status !== "enabled" ||
+        (!child && status !== "enabled") ||
         target.managedBy !== "app" ||
         target.executablePath !== join(host.payload, "koto-machine-launcher") ||
         !host.owned(target.pid)
@@ -313,7 +352,8 @@ async function stop(
             now.pid === target.pid &&
             now.managedBy === "app" &&
             now.executablePath === target.executablePath &&
-            host.status() === "enabled" &&
+            host.status() === status &&
+            host.child?.() === child &&
             host.owned(target.pid)
           );
         };
@@ -359,12 +399,12 @@ async function stop(
       if (!host.unregister()) return failed;
       checkpoint?.("unregistered");
     }
-    if (host.status() !== "notRegistered" || !host.free() || !current()) return failed;
+    if (!unregisteredForUpdate(host) || !host.free() || !current()) return failed;
     checkStopped(host.home, undefined, host.exited);
     if (action === "reset") return resetData(host, current);
     return {
       ok: true,
-      message: "已关闭应用托管和登录启动，原有数据已保留。",
+      message: "已关闭应用托管，原有数据已保留。",
       registration: "notRegistered",
       login: false,
     };
@@ -438,7 +478,7 @@ function resetData(host: Host, current: () => boolean): ServiceReport {
       ok: true,
       login: false,
       registration: "notRegistered",
-      message: `已重置并关闭登录启动。原数据保存在 ~/.koto/${basename(backup)}，如需恢复，请保持服务关闭并将文件移回 ~/.koto/userdata。`,
+      message: `已重置并关闭应用托管。原数据保存在 ~/.koto/${basename(backup)}，如需恢复，请保持服务关闭并将文件移回 ~/.koto/userdata。`,
     };
   } catch {
     for (const name of moved.reverse()) {
@@ -499,10 +539,10 @@ function owned(pid?: number) {
 const confirmations = {
   installLink: ["安装命令链接", "在 ~/.local/bin 中添加 koto-machine，供终端使用。"],
   removeLink: ["移除命令链接", "只移除 Koto 自己的命令链接，保留服务和数据。"],
-  disable: ["关闭应用托管", "停止本机后台服务并关闭登录启动，项目和会话数据会保留。"],
+  disable: ["关闭应用托管", "停止本机后台服务，项目和会话数据会保留。"],
   reset: [
     "重置本机数据",
-    "停止后台服务并关闭登录启动。设备身份、配对、项目列表和会话将移到 ~/.koto 下的私有恢复目录，重新启用后需重新配对。项目源文件会保留。",
+    "停止本机后台服务。设备身份、配对、项目列表和会话将移到 ~/.koto 下的私有恢复目录，重新启用后需重新配对。项目源文件会保留。",
   ],
   force: ["强制停止", "正在进行的任务和终端将被中断，未保存的内容可能丢失。"],
 } as const;
@@ -555,6 +595,7 @@ export function serviceHost(
     payload,
     current: () => !parent.isDestroyed() && current(),
     status: serviceStatus,
+    child: () => desktopChild()?.pid,
     hasPlist: hasEmbeddedServicePlist,
     installation() {
       if (
@@ -584,7 +625,8 @@ export function serviceHost(
       });
     },
     prepareReset,
-    owned,
+    owned: (pid) =>
+      desktopChild() ? pid !== undefined && desktopChild()?.pid === pid : owned(pid),
     free: freeLoginDomain,
     unregister: unregisterEmbedded,
     exited(pid) {

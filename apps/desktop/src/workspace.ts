@@ -1244,11 +1244,6 @@ export class DesktopWorkspace {
             return { ...this.view(), error: "设备离线，请重新连接。" };
           // Validate the complete route against this device before persisting either selection.
           if (sessionId) {
-            if (client.connected)
-              await client.requestSessions().catch(() => {
-                throw Error("session_not_synced");
-              });
-            if (this.closed || this.key !== targetKey) throw new StatusDenied();
             if (
               !client
                 .sessionDirectory()
@@ -1261,8 +1256,18 @@ export class DesktopWorkspace {
                 )
             )
               throw Error("session_not_synced");
-            await client.selectSession(sessionId);
-            if (this.closed || this.key !== targetKey) throw new StatusDenied();
+            client.activateSession(sessionId);
+            const switched = this.machine !== (device.local ? undefined : machineId);
+            if (switched) this.select(machineId);
+            if (client.connected) {
+              void client.refreshSession().catch(() => {});
+              void client.requestSessions().catch(() => {});
+              if (switched || !this.active.view().harnesses.length)
+                void this.active.loadCatalog().catch(() => {});
+            } else if (!device.local && device.presence === "online") {
+              void this.openRemote(machineId).catch(() => this.retry());
+            }
+            return this.view();
           } else client.selectProject(projectId);
           if (this.machine !== (device.local ? undefined : machineId)) {
             this.select(machineId);
