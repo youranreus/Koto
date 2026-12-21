@@ -178,6 +178,19 @@ test("a matching launchd label alone does not establish ownership", () => {
   expect(matchesAgent(info.replace("/Applications/", "/tmp/"), 420)).toBe(false);
 });
 
+test("recognizes only the Koto ServiceManagement job with its bundle-relative launcher", () => {
+  const job = `path = (submitted by smd.335)
+managed_by = com.apple.xpc.ServiceManagement
+parent bundle identifier = dev.koto.mac
+program identifier = Contents/Resources/koto-machine/koto-machine-launcher (mode: 2)`;
+  expect(matchesAgent(job)).toBe(true);
+  expect(matchesAgent(job + "\npid = 420")).toBe(false);
+  expect(matchesAgent(job + "\npid = 420", 420)).toBe(true);
+  expect(matchesAgent(job.replace("dev.koto.mac", "other"))).toBe(false);
+  expect(matchesAgent(job.replace("launcher", "other"))).toBe(false);
+  expect(matchesAgent(job + "\nprogram = /tmp/other")).toBe(false);
+});
+
 test("inspection reveals approval, wrong installation and missing or redirected payload without starting anything", async () => {
   const { host, target } = fixture();
   host.status.mockReturnValue("requiresApproval");

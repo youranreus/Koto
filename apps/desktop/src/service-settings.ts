@@ -527,6 +527,21 @@ export function matchesAgent(output: string, pid?: number) {
       ? entries.length === 0
       : entries.length === 1 && entries[0] === `${key} = ${value}`;
   };
+  // SMAppService can report a bundle-relative program instead of absolute paths.
+  const submitted = lines.find((line) => /^path = \(submitted by smd\.\d+\)$/.test(line));
+  if (submitted) {
+    return (
+      matches("path", submitted.slice("path = ".length)) &&
+      matches("managed_by", "com.apple.xpc.ServiceManagement") &&
+      matches("parent bundle identifier", "dev.koto.mac") &&
+      matches(
+        "program identifier",
+        "Contents/Resources/koto-machine/koto-machine-launcher (mode: 2)",
+      ) &&
+      matches("program") &&
+      matches("pid", pid?.toString())
+    );
+  }
   return (
     matches("path", join(contents, "Library/LaunchAgents/dev.koto.machine.plist")) &&
     matches("program", join(payload, "koto-machine-launcher")) &&
