@@ -37,7 +37,6 @@ import {
   type HarnessPromptResult,
   type HarnessResumeSessionInput,
   type HarnessRuntimeConfigOverride,
-  type HarnessRuntimeContext,
   type HarnessSessionHandle,
   type HarnessSessionModelConfigState,
   HarnessUnresumableContextError,
@@ -76,7 +75,7 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
-import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
+import { canAttachRuntime, prepareRuntimeParts, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
   buildStandardApprovalOptions,
@@ -128,7 +127,7 @@ const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
 
 interface ActiveCodexProcess {
   supportsAdditionalContext: boolean;
-  sentContext?: HarnessRuntimeContext;
+  sentContext?: { stable?: string; dynamic?: string };
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;
@@ -1073,13 +1072,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         proc.thinkingLevel = input.thinkingLevel;
       }
       const context = input.runtimeContext;
-      const changed =
-        context &&
-        (context.stable !== proc.sentContext?.stable ||
-          context.dynamic !== proc.sentContext?.dynamic);
+      proc.sentContext ??= {};
+      const parts =
+        context && (proc.supportsAdditionalContext || canAttachRuntime(input.prompt))
+          ? prepareRuntimeParts(proc.sentContext, context)
+          : [];
       // Codex replaces the entire map when provided.
       const additionalContext =
-        changed && proc.supportsAdditionalContext
+        context && parts.length && proc.supportsAdditionalContext
           ? {
               "koto.host": { kind: "application", value: context.stable },
               "koto.session": { kind: "application", value: context.dynamic },
@@ -1104,10 +1104,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         );
 
       const startWithText = () => {
-        if (changed && canAttachRuntime(input.prompt)) {
-          const parts = [];
-          if (context.stable !== proc.sentContext?.stable) parts.push(context.stable);
-          if (context.dynamic !== proc.sentContext?.dynamic) parts.push(context.dynamic);
+        if (parts.length && canAttachRuntime(input.prompt)) {
           for (const text of parts) turnInput.push({ type: "text", text, text_elements: [] });
           reportRuntimeContext("codex.text", parts, "unsupported");
           attached = true;
@@ -1162,7 +1159,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
 
       if (context && attached && !pendingTurn.compacted && completedTurn.status === "completed")
-        proc.sentContext = context;
+        proc.sentContext = { stable: context.stable, dynamic: context.dynamic };
       const stopReason = completedTurn.status === "interrupted" ? "cancelled" : "end_turn";
 
       return {

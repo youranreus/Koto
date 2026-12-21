@@ -139,6 +139,13 @@ export interface HarnessRuntimeConfigOverride {
 }
 
 export interface HarnessRuntimeContext {
+  /** Allows ACP to render the turn again after negotiating model settings. */
+  readonly fields?: {
+    readonly interaction: string;
+    readonly permissions: string;
+    readonly branch: string | undefined;
+    readonly title: string;
+  };
   readonly stable: string;
   readonly dynamic: string;
 }
