@@ -222,15 +222,17 @@ function paste(text: string) {
   });
   return event.defaultPrevented;
 }
-it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-scoped text attachments", () => {
+it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-scoped text attachments", async () => {
   render({ ...connected, projectId: project.id });
   const inlineText = "x".repeat(32 * 1024);
-  paste(inlineText);
+  await act(async () => {
+    paste(inlineText);
+  });
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
-  const beforeLargePaste = document.querySelector("[data-lexical-editor]")?.textContent ?? "";
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe(inlineText);
   const text = "文".repeat(10923);
   expect(paste(text)).toBe(true);
-  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe(beforeLargePaste);
+  expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe(inlineText);
   expect(document.body.textContent).toContain("粘贴的文本-1.txt");
   render({ projectId: second.id });
   expect(document.body.textContent).not.toContain("粘贴的文本-1.txt");
@@ -244,7 +246,7 @@ it("keeps a 32 KiB paste inline but sends larger pastes as removable, project-sc
   expect(props.onSend).toHaveBeenCalledWith({
     harnessId: "codex",
     model: "small",
-    prompt: "",
+    prompt: inlineText,
     projectId: "one",
     pastedTexts: [text],
   });

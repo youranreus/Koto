@@ -1504,13 +1504,15 @@ it("restores pinned worktree files and review across a desktop restart without k
   const first = launch();
   await vi.waitFor(() => expect(first.currentView().connected).toBe(true));
   const sessionId = left.sessionId;
-  const selected = await first.run({
+  await first.run({
     kind: "openProject",
     targetKey: first.currentView().targetKey ?? "",
     machineId,
     projectId,
     sessionId,
   });
+  await vi.waitFor(() => expect(first.currentView().workbench).toBeDefined());
+  const selected = first.currentView();
   if (!selected.workbench || !selected.targetKey) throw Error("missing workbench");
   const { scope } = selected.workbench;
   const target = { scope, sessionId, targetKey: selected.targetKey };
@@ -1645,14 +1647,15 @@ it("restores pinned worktree files and review across a desktop restart without k
   expect(await next.files({ ...restored, ...read, revision })).toMatchObject({ kind: "error" });
   rmSync(join(left.cwd, path));
   expect(await next.files({ ...restored, ...read })).toMatchObject({ kind: "error" });
-  const other = await next.run({
+  await next.run({
     kind: "openProject",
     targetKey,
     machineId,
     projectId,
     sessionId: right.sessionId,
   });
-  expect(other.workbench?.layout.pinned).toEqual([]);
+  await vi.waitFor(() => expect(next.currentView().workbench?.layout.pinned).toEqual([]));
+  const other = next.currentView();
   await expect(next.files({ ...restored, ...read })).rejects.toThrow();
   await expect(next.run({ kind: "layout", scope, targetKey, layout })).rejects.toThrow();
   expect(

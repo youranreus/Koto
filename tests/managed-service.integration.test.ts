@@ -80,7 +80,9 @@ test("after manual CLI exit a registration failure preserves identity and explic
   await external.shutdown({ drainTimeoutMs: 1000 });
   await expect(manageService("embedded", "takeover", host)).rejects.toThrow("尚未启动");
   expect(host.register).not.toHaveBeenCalled();
-  await expect(manageService("embedded", "enable", host)).rejects.toThrow("按原方式启动外部 CLI");
+  await expect(manageService("embedded", "enable", host)).rejects.toThrow(
+    "未能启用应用托管。请检查本机后台服务状态后重试。",
+  );
   expect(host.confirm).toHaveBeenCalledWith(false);
   expect(host.register).toHaveBeenCalledTimes(1);
   let start: ReturnType<MachineDaemon["start"]> | undefined;
