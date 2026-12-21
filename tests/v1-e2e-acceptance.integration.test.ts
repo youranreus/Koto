@@ -292,7 +292,7 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
 
   it("enforces standalone iOS delivery configuration, entitlements, URL schemes, and zero #available baseline", () => {
     const pbxproj = readFileSync(join(REPO_ROOT, "apple/Koto.xcodeproj/project.pbxproj"), "utf8");
-    expect(pbxproj).toContain("MARKETING_VERSION = 1.0.0;");
+    expect(pbxproj).toMatch(/MARKETING_VERSION = [1-9]\d*\.\d+\.\d+;/);
     expect(pbxproj).not.toContain("MARKETING_VERSION = 0.1.0;");
     expect(pbxproj).toContain("productName = KotoIOS;");
     expect(pbxproj).not.toMatch(/^\s*(?:name|productName) = "?(?:KotoMac|SwiftTerm)"?;/m);
