@@ -2059,7 +2059,7 @@ function ConnectedWindow({
   const pastedTexts = draft.pastedTexts ?? [];
   const pasteInsertion = useRef<{
     scope: string;
-    insert: (label: string, token: string) => boolean;
+    insert: (files: readonly { label: string; token: string }[]) => boolean;
   } | null>(null);
   const syncedAttachmentsRef = useRef<{ scope: string; ids: Set<string> }>({
     scope: composerKey,
@@ -2078,41 +2078,18 @@ function ConnectedWindow({
       ? view.composer.prompt
       : "";
 
-  // Project newly inserted local file/folder path tokens from main/local into the composer
-  // without clobbering any unsent local typing.
+  // A Finder paste can publish both path tokens and attachment refs in one view.
+  // Consume the whole group before either fallback appends it to the draft.
   useEffect(() => {
-    if (lastServerPromptRef.current.scope !== composerKey) {
-      lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
-      return;
-    }
-    const prevServerPrompt = lastServerPromptRef.current.prompt;
+    const previous = lastServerPromptRef.current;
     lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
-    if (serverDraftPrompt === prevServerPrompt) return;
-    const prevTokens = new Set(extractPathLinkTokens(prevServerPrompt));
-    const newlyAddedTokens = extractPathLinkTokens(serverDraftPrompt).filter(
-      (tok) => !prevTokens.has(tok),
-    );
-    if (newlyAddedTokens.length === 0) return;
-    update((curr) => {
-      let nextPrompt = curr.prompt;
-      let changed = false;
-      for (const tok of newlyAddedTokens) {
-        if (!nextPrompt.includes(tok)) {
-          const sepStr = nextPrompt.length > 0 && !/\s$/.test(nextPrompt) ? " " : "";
-          nextPrompt = `${nextPrompt}${sepStr}${tok} `;
-          changed = true;
-        }
-      }
-      if (!changed) return curr;
-      requestAnimationFrame(focusComposerEnd);
-      return { ...curr, prompt: nextPrompt };
-    });
-  }, [composerKey, serverDraftPrompt]);
-
-  // Project unpersisted clipboard screenshots / remote attachments into inline composer chips.
-  // Local image files that already received a real path token in serverDraftPrompt are not duplicated.
-  useEffect(() => {
+    const prevTokens = new Set(extractPathLinkTokens(previous.prompt));
+    const paths =
+      previous.scope === composerKey && previous.prompt !== serverDraftPrompt
+        ? extractPathLinkTokens(serverDraftPrompt).filter((token) => !prevTokens.has(token))
+        : [];
     if (syncedAttachmentsRef.current.scope !== composerKey) {
+      pasteInsertion.current = null;
       syncedAttachmentsRef.current = { scope: composerKey, ids: new Set() };
     }
     const prevIds = syncedAttachmentsRef.current.ids;
@@ -2120,27 +2097,32 @@ function ConnectedWindow({
     const added = files.filter((f) => !prevIds.has(f.id));
     const removed = Array.from(prevIds).filter((id) => !currentIds.has(id));
     syncedAttachmentsRef.current = { scope: composerKey, ids: currentIds };
-    if (added.length === 0 && removed.length === 0) return;
+    if (!added.length && !removed.length && !paths.length) return;
     const paste = pasteInsertion.current;
     pasteInsertion.current = null;
-    const file = added[0];
-    if (
-      paste?.scope === composerKey &&
-      added.length === 1 &&
-      file &&
-      !file.inlineToken &&
-      !removed.length &&
-      paste.insert(file.filename, formatInlineAttachmentToken(file.id, file.filename))
-    )
-      return;
-
+    const group = added.map((file) => ({
+      label: file.filename,
+      token: file.inlineToken ?? formatInlineAttachmentToken(file.id, file.filename),
+    }));
+    const inserted =
+      paste?.scope === composerKey && group.length > 0 && !removed.length && paste.insert(group);
+    const remainingPaths = paths.filter(
+      (token) => !inserted || !group.some((file) => file.token === token),
+    );
+    if (inserted && !remainingPaths.length) return;
     update((curr) => {
       let nextPrompt = curr.prompt;
+      let appended = false;
+      for (const token of remainingPaths) {
+        if (nextPrompt.includes(token)) continue;
+        const separator = nextPrompt && !/\s$/.test(nextPrompt) ? " " : "";
+        nextPrompt += `${separator}${token} `;
+        appended = true;
+      }
       for (const id of removed) {
         nextPrompt = stripInlineAttachmentToken(nextPrompt, id);
       }
-      let appended = false;
-      for (const att of added) {
+      for (const att of inserted ? [] : added) {
         const alreadyRepresented =
           nextPrompt.includes(`(#att-${att.id})`) ||
           (att.inlineToken
@@ -2360,7 +2342,7 @@ function ConnectedWindow({
 
   const handleComposerPaste = (
     event: ClipboardEvent<HTMLDivElement>,
-    insert: (label: string, token: string) => boolean,
+    insert: (files: readonly { label: string; token: string }[]) => boolean,
   ) => {
     const data = event.clipboardData;
     if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {

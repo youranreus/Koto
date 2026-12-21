@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import type { HarnessSkillEntry } from "@koto/protocol";
 import type {
   HarnessPermissionOption,
   HarnessPromptAttachment,
@@ -16,6 +17,23 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 
 // Leave headroom for base64, framing and the prompt. Excess inputs remain available by path.
 export const EMBEDDED_ATTACHMENT_BUDGET = 8 * 1024 * 1024;
+
+export async function skillTranslator(
+  prompt: string,
+  cwd: string,
+  listSkills: ((cwd: string) => Promise<readonly HarnessSkillEntry[]>) | undefined,
+  translate: (text: string, skills: readonly HarnessSkillEntry[]) => string,
+) {
+  const unchanged = (text: string) => text;
+  if (!listSkills || !prompt.includes("$")) return unchanged;
+  try {
+    const skills = await listSkills(cwd);
+    return (text: string) => translate(text, skills);
+  } catch {
+    // Discovery is optional. Preserve the user's original text on failure.
+    return unchanged;
+  }
+}
 
 // Translate the whole prompt once (skills can add a shared postscript).
 // Use a separator absent from the input and remove it before dispatch.

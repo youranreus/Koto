@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
-import { quitGesture } from "./quit.ts";
+import { type QuitImpact, quitGesture } from "./quit.ts";
+
+const task = { activeTurns: 1, pendingApprovals: 0, activeTerminals: 0, inFlight: 0 };
 
 test("⌘Q ignores repeats, allows Escape, expires after two seconds and confirms by hold or a second press", async () => {
   vi.useFakeTimers();
@@ -9,8 +11,8 @@ test("⌘Q ignores repeats, allows Escape, expires after two seconds and confirm
     const key = quitGesture(
       show,
       quit,
-      async () => "将中断 1 个任务",
-      async () => "",
+      async () => task,
+      async () => null,
     );
     key("down");
     await vi.advanceTimersByTimeAsync(999);
@@ -50,7 +52,7 @@ test("menu quit lists only interrupted work and a cancelled quit leaves the chil
     inFlight: 0,
     draining: false,
   };
-  expect(quitImpact(state)).toBe("将中断 2 个任务、1 项待审批操作");
+  expect(quitImpact(state)).toMatchObject({ activeTurns: 2, pendingApprovals: 1 });
   const ask = vi.fn(() => false);
   const requestDrain = vi.fn(async ({ action }: { action: string }) =>
     action === "preflight"
@@ -104,18 +106,18 @@ test("confirmed quit waits for the owned child to finish cleanup", async () => {
 test("a fast double press cannot confirm work first shown after the second press", async () => {
   const show = vi.fn();
   const quit = vi.fn();
-  const pending = Promise.withResolvers<string>();
+  const pending = Promise.withResolvers<QuitImpact>();
   const key = quitGesture(
     show,
     quit,
     () => pending.promise,
-    async () => "",
+    async () => null,
   );
   key("down");
   key("up");
   key("down");
   expect(quit).not.toHaveBeenCalled();
-  pending.resolve("将中断 1 个任务");
+  pending.resolve(task);
   await vi.waitFor(() =>
     expect(show).toHaveBeenLastCalledWith("按住或再次按 ⌘Q 退出", "将中断 1 个任务"),
   );
@@ -148,7 +150,7 @@ test("work arriving after an idle HUD must be shown before the drain can commit"
   const key = quitGesture(
     show,
     quit,
-    async () => "",
+    async () => null,
     (warned, signal) =>
       verifyQuit(
         {
@@ -186,16 +188,16 @@ test.each(["cancel", "timeout"] as const)("a late validation cannot quit after %
   try {
     const show = vi.fn();
     const quit = vi.fn();
-    const pending = Promise.withResolvers<string>();
-    const verify = vi.fn((_warning: string, _signal: AbortSignal) => pending.promise);
-    const key = quitGesture(show, quit, async () => "", verify);
+    const pending = Promise.withResolvers<QuitImpact>();
+    const verify = vi.fn((_warning: QuitImpact, _signal: AbortSignal) => pending.promise);
+    const key = quitGesture(show, quit, async () => null, verify);
     key("down");
     await vi.advanceTimersByTimeAsync(1000);
     expect(verify).toHaveBeenCalledOnce();
     if (end === "cancel") key("cancel");
     else await vi.advanceTimersByTimeAsync(1000);
     expect(verify.mock.calls[0]?.[1].aborted).toBe(true);
-    pending.resolve("");
+    pending.resolve(null);
     await vi.advanceTimersByTimeAsync(1);
     expect(quit).not.toHaveBeenCalled();
     expect(show).toHaveBeenLastCalledWith("");
@@ -209,12 +211,12 @@ test("a stalled preflight visibly warns before a hold can confirm", async () => 
   try {
     const show = vi.fn();
     const quit = vi.fn();
-    const pending = Promise.withResolvers<string>();
+    const pending = Promise.withResolvers<QuitImpact>();
     const key = quitGesture(
       show,
       quit,
       () => pending.promise,
-      async (warning) => (warning ? "" : "missing"),
+      async (warning) => (warning === "unknown" ? null : task),
     );
     key("down");
     await vi.advanceTimersByTimeAsync(500);
@@ -249,7 +251,7 @@ test("Escape releases the admission lock even when the final check stalls", asyn
       onClose: vi.fn(),
       close,
     },
-    "",
+    null,
     controller.signal,
   );
   await vi.waitFor(() => expect(requestDrain).toHaveBeenCalledWith({ action: "preflight" }));

@@ -577,10 +577,10 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   expect(calls.filter((intent) => intent.kind === "prompt")).toHaveLength(1);
 });
 
-async function openAttachmentComposer(page: Page) {
+async function openAttachmentComposer(page: Page, group: "local" | "remote" | null = null) {
   const calls: Intent[] = [];
   await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
-  await page.addInitScript(() => {
+  await page.addInitScript((group) => {
     let cancelled = false;
     let publish: (v: View) => void;
     const view: View = {
@@ -637,8 +637,13 @@ async function openAttachmentComposer(page: Page) {
             view.composer = {
               projectId: "p",
               sessionId: "s",
-              prompt: "",
-              attachments: [{ id: "attachment", filename: "shot.png", sizeBytes: 12 }],
+              prompt: group === "local" ? "[shot.png](/tmp/shot.png) [two.png](/tmp/two.png) " : "",
+              attachments: (group ? ["shot.png", "two.png"] : ["shot.png"]).map((filename, i) => ({
+                id: i ? "second" : "attachment",
+                filename,
+                sizeBytes: 12,
+                ...(group === "local" ? { inlineToken: `[${filename}](/tmp/${filename})` } : {}),
+              })),
             };
             view.attachmentUploads = { attachment: "uploading" };
           } else if (intent.kind === "attachFile") {
@@ -676,10 +681,41 @@ async function openAttachmentComposer(page: Page) {
         },
       },
     });
-  });
+  }, group);
   await page.goto(`${server.url}/app?desktop=koto`);
   return calls;
 }
+
+for (const group of ["local", "remote"] as const)
+  test(`成组粘贴 ${group} 图片保留技能和光标`, async ({ page }) => {
+    const calls = await openAttachmentComposer(page, group);
+    const input = page.getByRole("textbox", { name: "消息" });
+    await input.click();
+    await page.keyboard.insertText("$rev");
+    await page.getByRole("option", { name: /Code Review/ }).click();
+    await page.keyboard.insertText("左替换尾");
+    await input.press("ArrowLeft");
+    await input.press("Shift+ArrowLeft");
+    await input.press("Shift+ArrowLeft");
+    await input.evaluate((node) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+      data.items.add(new File(["png"], "two.png", { type: "image/png" }));
+      node.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(input.locator('[data-chip="shot.png"]')).toBeVisible();
+    await expect(input.locator('[data-chip="Code Review"]')).toBeVisible();
+    await page.keyboard.insertText("右 $PATH ");
+    const tokens =
+      group === "local"
+        ? "[shot.png](/tmp/shot.png)[two.png](/tmp/two.png)"
+        : "[shot.png](#att-attachment)[two.png](#att-second)";
+    await expect
+      .poll(() => calls.filter((i) => i.kind === "draft").at(-1))
+      .toMatchObject({ prompt: `$review 左${tokens}右 $PATH 尾` });
+  });
 
 test("技能后在文字中间粘贴图片，上传和失焦后保留标签和插入点", async ({ page }) => {
   const calls = await openAttachmentComposer(page);

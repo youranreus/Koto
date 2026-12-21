@@ -1,6 +1,6 @@
 # macOS Client 迁至 Electron 与 React
 
-> [ADR 0025](0025-managed-machine-lifetime.md) 已调整应用托管的启动、退出与更新策略，待实施。
+> [ADR 0025](0025-managed-machine-lifetime.md) 已调整应用托管的启动、退出与更新策略。2026-12-22 已在本地分支实现，待真机验收。
 
 > 更新：[ADR 0019](0019-local-checks-and-desktop-release.md) 取代本文的远端 CI 要求。
 

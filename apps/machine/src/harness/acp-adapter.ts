@@ -61,6 +61,7 @@ import {
   mergeRuntimeEnv,
   promptParts,
   resolveExecutablePath,
+  skillTranslator,
 } from "./shared.ts";
 import { buildUnifiedDiffFromTexts } from "./unified-diff.ts";
 
@@ -1267,15 +1268,12 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
     try {
-      let translate = (text: string) => text;
-      if (this.listSkillsFn !== undefined && input.prompt.includes("$")) {
-        try {
-          const skills = await this.listSkillsFn(proc.cwd);
-          translate = (text) => translateAcpSkillPrompt(text, skills);
-        } catch {
-          // Best-effort skill resolution: fall back to original prompt on discovery error.
-        }
-      }
+      const translate = await skillTranslator(
+        input.prompt,
+        proc.cwd,
+        this.listSkillsFn,
+        translateAcpSkillPrompt,
+      );
       const promptBlocks: Array<Record<string, unknown>> = [];
       let embedBytes = EMBEDDED_ATTACHMENT_BUDGET;
       for (const attachment of promptParts(input, translate)) {

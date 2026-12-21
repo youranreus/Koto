@@ -1,6 +1,6 @@
 # 自建 Hub 单容器部署、用户态 Machine 守护进程与多机升级备份运维架构
 
-> [ADR 0025](0025-managed-machine-lifetime.md) 已调整应用托管的启动、退出与更新策略，待实施。
+> [ADR 0025](0025-managed-machine-lifetime.md) 已调整应用托管的启动、退出与更新策略。2026-12-22 已在本地分支实现，待真机验收。
 
 > 桌面端依 [ADR 0016](0016-electron-macos-client.md) 由 Electron 接管。`KotoMac.app` 为 Electron 应用包。内嵌托管和升级遵循下节，独立 CLI、Hub 部署与备份规则保留。
 

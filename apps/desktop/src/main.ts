@@ -620,14 +620,14 @@ function start() {
     async () =>
       desktopChild()
         ? withChild(async (connection) => quitImpact(await preflightLocalStop(connection))).catch(
-            () => uncertain,
+            () => "unknown" as const,
           )
-        : "",
+        : null,
     async (warned, signal) => {
       verifiedChild = desktopChild();
-      if (updating || !verifiedChild) return "";
+      if (updating || !verifiedChild) return null;
       return withChild((connection) => verifyQuit(connection, warned, signal)).catch(
-        () => uncertain,
+        () => "unknown" as const,
       );
     },
   );

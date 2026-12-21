@@ -1608,3 +1608,123 @@ test("optimistic machine switching caches catalog and branches and ignores stale
   expect(remoteCached.workspaceOptions?.branches).toEqual(["main"]);
   expect(remoteCached.workspaceOptionsStatus).toBe("ready");
 });
+
+async function navigationFixture(after: Parameters<typeof profile>[0]) {
+  const { dir, open } = profile(after);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  const connections = new Map<string, LocalConnection>();
+  service.openMachine = async (machineId) => {
+    const conn = machine(machineId);
+    const request = conn.request;
+    const timestamp = auth.enrolledAt;
+    conn.request = async (method, params, id) =>
+      method === "session.list"
+        ? {
+            epochId: "e",
+            machineSeq: 1,
+            sessions: [
+              {
+                sessionId: machineId,
+                projectId: "p",
+                machineId,
+                harnessId: "codex",
+                title: "code",
+                cwd: "/repo",
+                status: "running",
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                origin: "user",
+                capabilities: {
+                  resumeSession: true,
+                  loadSession: true,
+                  listSessions: true,
+                  cancelTurn: true,
+                  steerTurn: false,
+                  requestPermission: true,
+                  thinkingStream: false,
+                  planStream: false,
+                  diffStream: false,
+                  imageInput: false,
+                  embeddedContext: false,
+                  rewindCheckpoint: false,
+                },
+                sessionSeq: 2,
+                activeTurnId: "t",
+                queuedTurnCount: 0,
+                pendingRuntimeRequestCount: 0,
+                harnessLoaded: true,
+                createdAt: timestamp,
+                updatedAt: timestamp,
+                lastActivityAt: timestamp,
+              },
+            ],
+          }
+        : request(method, params, id);
+    connections.set(machineId, conn);
+    return conn;
+  };
+  io.open.mockResolvedValue(service);
+  const publish = vi.fn();
+  const app = new DesktopWorkspace(dir, p, io, publish);
+  after(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  await app.run({ kind: "loadSessions", targetKey: app.currentView().targetKey ?? "" });
+  const navigate = (machineId: string, targetKey = app.currentView().targetKey) =>
+    app.run(
+      parseIntent({
+        kind: "openProject",
+        machineId,
+        projectId: "p",
+        sessionId: machineId,
+        targetKey,
+      }),
+    );
+  return { app, navigate, service, connections, publish };
+}
+
+test("rapid session clicks from one rendered target select the last route without authorizing stale writes", async ({
+  onTestFinished,
+}) => {
+  const { app, navigate } = await navigationFixture(onTestFinished);
+  const targetKey = app.currentView().targetKey ?? "";
+  const first = navigate("other", targetKey);
+  const last = navigate("mac", targetKey);
+  expect(await first).toMatchObject({ sessionId: "other" });
+  expect(await last).toMatchObject({ sessionId: "mac" });
+  await expect(app.run({ kind: "newSession", projectId: "p", targetKey })).rejects.toThrow();
+});
+
+test.for(["success", "failure"])(
+  "pending creation cannot replace a chosen session on the same machine after %s",
+  async (outcome, { onTestFinished }) => {
+    const { app, navigate, service, connections, publish } =
+      await navigationFixture(onTestFinished);
+    connections.get("other")?.close();
+    const open = service.openMachine.bind(service);
+    const gate = Promise.withResolvers<void>();
+    service.openMachine = async (id) => {
+      await gate.promise;
+      return open(id);
+    };
+    const origin = app.currentView().targetKey;
+    const starting = await app.run({
+      kind: "startMachineSession",
+      machineId: "other",
+      targetKey: app.currentView().targetKey ?? "",
+    });
+    expect(starting.connectingRemote).toBe(true);
+    expect(
+      await navigate("other", outcome === "success" ? origin : starting.targetKey),
+    ).toMatchObject({ sessionId: "other" });
+    publish.mockClear();
+    if (outcome === "success") gate.resolve();
+    else gate.reject(Error("offline"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(app.currentView().sessionId).toBe("other");
+    expect(publish.mock.calls.flatMap(([view]) => (view.error ? [view.error] : []))).toEqual([]);
+  },
+);

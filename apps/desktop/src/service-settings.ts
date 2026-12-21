@@ -271,8 +271,8 @@ export async function migrateLoginService(host: Host) {
     return true;
   }
   if (target.managedBy === "cli") return false;
-  const result = await prepareForUpdate(host, true, true);
-  if (!result.ok) throw new ManagedError(result.message.replace("稍后更新", "稍后重新连接"));
+  const result = await stopForReplacement(host, "migrate");
+  if (!result.ok) throw new ManagedError(result.message);
   return true;
 }
 
@@ -295,23 +295,36 @@ export async function prepareForUpdate(
     }
   }
   if ((!child && host.status() !== "enabled") || !embedded) return deferred;
+  return stopForReplacement(host, "update", signal, checkpoint);
+}
+
+async function stopForReplacement(
+  host: Host,
+  action: "update" | "migrate",
+  signal?: AbortSignal,
+  checkpoint?: (phase: StopPhase) => void,
+) {
   let stopping = false;
-  const result = await stop(host, "update", signal, (phase) => {
+  const result = await stop(host, action, signal, (phase) => {
     checkpoint?.(phase);
     stopping = true;
   });
   if (stopping && !result.ok)
-    return { ok: false, message: `更新中断，本机后台服务可能已停止。${serviceRecovery}` };
+    return {
+      ok: false,
+      message: `${action === "update" ? "更新" : "迁移"}中断，本机后台服务可能已停止。${serviceRecovery}`,
+    };
   return result;
 }
 
 async function stop(
   host: Host,
-  action: "disable" | "reset" | "update",
+  action: "disable" | "reset" | "update" | "migrate",
   signal?: AbortSignal,
   checkpoint?: (phase: StopPhase) => void,
 ): Promise<ServiceReport> {
   try {
+    const replacement = action === "update" || action === "migrate";
     const current = () => host.current() && !signal?.aborted;
     const target = await discover(host.home);
     const status = host.status();
@@ -336,10 +349,15 @@ async function stop(
           return failed;
         const state = await preflightLocalStop(connection);
         if (!state || state.draining) return deferred;
-        if (!current() || (action !== "update" && !host.confirm(action)) || !current())
-          return cancelled;
-        if (action === "update" && machineDrainBusy(state))
-          return { ok: false, message: "仍有任务、审批或终端在使用，请稍后更新。" };
+        if (!current() || (!replacement && !host.confirm(action)) || !current()) return cancelled;
+        if (replacement && machineDrainBusy(state))
+          return {
+            ok: false,
+            message:
+              action === "update"
+                ? "仍有任务、审批或终端在使用，请稍后更新。"
+                : "仍有任务、审批或终端在使用，请稍后重新连接。",
+          };
         const choice = machineDrainBusy(state) ? host.busy() : "defer";
         if (choice === "force" && !host.confirm("force")) return cancelled;
         if (choice === "defer" && machineDrainBusy(state))
@@ -389,7 +407,7 @@ async function stop(
     }
     if (!current()) return cancelled;
     checkStopped(host.home, undefined, host.exited);
-    if (!target && (action === "update" || !host.confirm(action) || !current())) return cancelled;
+    if (!target && (replacement || !host.confirm(action) || !current())) return cancelled;
     if ((await host.installation()) !== "verified" || !current() || host.status() !== status)
       return failed;
     checkStopped(host.home, undefined, host.exited);

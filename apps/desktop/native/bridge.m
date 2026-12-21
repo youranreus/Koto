@@ -182,21 +182,21 @@ static napi_value showQuit(napi_env env, napi_callback_info info) {
         hud.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     }
     NSTextField *label = [NSTextField labelWithString:[NSString stringWithUTF8String:buffer]];
-    label.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
-    label.textColor = NSColor.whiteColor;
+    label.font = [NSFont monospacedDigitSystemFontOfSize:HUD_FONT_SIZE weight:NSFontWeightMedium];
+    label.textColor = HUD_TEXT;
     label.alignment = NSTextAlignmentCenter;
     label.maximumNumberOfLines = 2;
     label.lineBreakMode = NSLineBreakByWordWrapping;
     NSSize textSize = [label.stringValue sizeWithAttributes:@{ NSFontAttributeName:label.font }];
-    [label setFrameSize:NSMakeSize(ceil(textSize.width)+8, ceil(textSize.height)+6)];
-    NSSize size = NSMakeSize(label.frame.size.width + 48, label.frame.size.height + 32);
+    [label setFrameSize:NSMakeSize(ceil(textSize.width)+HUD_LABEL_X, ceil(textSize.height)+HUD_LABEL_Y)];
+    NSSize size = NSMakeSize(label.frame.size.width + 2 * HUD_INSET_X, label.frame.size.height + 2 * HUD_INSET_Y);
     NSRect area = (NSApp.keyWindow.screen ?: NSScreen.mainScreen).visibleFrame;
     [hud setFrame:NSMakeRect(NSMidX(area)-size.width/2, NSMidY(area)-size.height/2, size.width, size.height) display:NO];
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
     view.wantsLayer = YES;
-    view.layer.cornerRadius = 14;
-    view.layer.backgroundColor = [NSColor colorWithWhite:0.08 alpha:0.87].CGColor;
-    [label setFrameOrigin:NSMakePoint(24,16)];
+    view.layer.cornerRadius = HUD_RADIUS;
+    view.layer.backgroundColor = HUD_BACKGROUND.CGColor;
+    [label setFrameOrigin:NSMakePoint(HUD_INSET_X, HUD_INSET_Y)];
     [view addSubview:label];
     hud.contentView = view;
     [hud orderFrontRegardless];

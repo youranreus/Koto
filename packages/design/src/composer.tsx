@@ -63,7 +63,7 @@ type Props = {
   onSubmit: () => void;
   onPaste?: (
     event: ClipboardEvent<HTMLDivElement>,
-    insertFile: (label: string, token: string) => boolean,
+    insertFiles: (files: readonly { label: string; token: string }[]) => boolean,
   ) => void;
   complete?: Complete | undefined;
   completeEmptyMessages?: { file?: string | undefined; skill?: string | undefined } | undefined;
@@ -386,22 +386,33 @@ function Editor({
             $createRangeSelectionFromDom(window.getSelection(), editor) ?? $getSelection();
           return $isRangeSelection(selection) ? selection.clone() : null;
         });
-        onPaste?.(event, (label, token) => {
-          if (!range || previousContext.current !== context || !editor.getRootElement())
+        const original = editor.read(() => $getRoot().getTextContent());
+        onPaste?.(event, (files) => {
+          if (
+            !range ||
+            previousContext.current !== context ||
+            !editor.getRootElement() ||
+            files.some(({ token }) => original.includes(token))
+          )
             return false;
           let inserted = false;
           const focused = document.activeElement === editor.getRootElement();
           editor.update(
             () => {
               if (
+                $getRoot().getTextContent() !== original ||
                 !$getNodeByKey(range.anchor.key)?.isAttached() ||
                 !$getNodeByKey(range.focus.key)?.isAttached()
               )
                 return;
+              const chips = files.map(
+                ({ label, token }) => new MentionNode({ kind: "file", label, token }),
+              );
+              const last = chips.at(-1);
+              if (!last) return;
               $setSelection(range);
-              const chip = new MentionNode({ kind: "file", label, token });
-              range.insertNodes([chip]);
-              chip.selectNext(0, 0);
+              range.insertNodes(chips);
+              last.selectNext(0, 0);
               inserted = true;
             },
             { discrete: true, tag: focused ? HISTORY_PUSH_TAG : SKIP_DOM_SELECTION_TAG },

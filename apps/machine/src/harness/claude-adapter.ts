@@ -69,6 +69,7 @@ import {
   mergeRuntimeEnv,
   promptParts,
   resolveExecutablePath,
+  skillTranslator,
 } from "./shared.ts";
 import { buildUnifiedDiffFromTexts, formatStructuredPatchHunks } from "./unified-diff.ts";
 
@@ -1398,16 +1399,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       promptTimer.unref();
     }
 
-    let translate = (text: string) => text;
-    if (this.listSkillsFn !== undefined && input.prompt.includes("$")) {
-      try {
-        const skills = await this.listSkillsFn(session.cwd);
-        translate = (text) => translateClaudeSkillPrompt(text, skills);
-      } catch {
-        // Best-effort skill translation; fall back to raw prompt on discovery failure
-      }
-    }
-
+    const translate = await skillTranslator(
+      input.prompt,
+      session.cwd,
+      this.listSkillsFn,
+      translateClaudeSkillPrompt,
+    );
     const blocks: Array<Record<string, unknown>> = [];
     let embedBytes = EMBEDDED_ATTACHMENT_BUDGET;
     for (const attachment of promptParts(input, translate)) {

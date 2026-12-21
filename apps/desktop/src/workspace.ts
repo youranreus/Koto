@@ -76,6 +76,7 @@ export class DesktopWorkspace {
   private assistant: AssistantDesktop | undefined;
   private localEnrolled = false;
   private revision = 0;
+  private sessionNavigationOrigin: string | undefined;
   private key = randomUUID();
   private local!: LocalClient;
   private dual!: DualClient;
@@ -259,6 +260,7 @@ export class DesktopWorkspace {
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
     this.assistant?.invalidate();
+    this.sessionNavigationOrigin = undefined;
     this.key = randomUUID();
     const key = this.key;
     this.machine = id;
@@ -556,10 +558,13 @@ export class DesktopWorkspace {
     connectError: string,
     emptyError: string,
   ) {
+    const start = this.connectingTarget;
+    const current = () =>
+      !this.closed && this.key === key && this.active === active && this.connectingTarget === start;
     void (async () => {
       try {
         const opened = await this.dual.open(machineId);
-        if (this.closed || this.key !== key || this.active !== active) return;
+        if (!current()) return;
         const projects = opened
           .sessionDirectory()
           .projects.filter((p) => p.machineId === machineId);
@@ -582,18 +587,18 @@ export class DesktopWorkspace {
         void active.loadCatalog().catch(() => {});
         void active.loadWorkspaceOptions(targetProjectId).catch(() => {});
       } catch {
-        if (this.connectingTarget?.key === key) this.connectingTarget = undefined;
-        if (this.pendingStartProject?.key === key) this.pendingStartProject = undefined;
-        if (!this.closed && this.key === key && this.active === active) {
-          this.publish({ ...this.view(), error: connectError });
-        }
+        if (!current()) return;
+        this.connectingTarget = undefined;
+        this.pendingStartProject = undefined;
+        this.publish({ ...this.view(), error: connectError });
       }
     })();
   }
-  private select(id: string) {
+  private select(id: string, navigationOrigin?: string) {
     const device = this.dual.snapshot().machines.find((m) => m.machineId === id);
     if (!device) throw new StatusDenied();
     this.bind(device.local ? undefined : id);
+    this.sessionNavigationOrigin = navigationOrigin;
     this.profile.save({ ...this.profile.current, selected: this.machine });
     this.publish(this.view());
   }
@@ -1032,7 +1037,14 @@ export class DesktopWorkspace {
       throw new StatusDenied();
     if (intent.kind === "read") return this.view();
     const { targetKey, ...action } = intent;
-    if (targetKey !== this.key) throw new StatusDenied();
+    // Several clicks can leave the same rendered view before a new binding reaches it.
+    // Only explicit, directory-validated session routes may continue that sequence.
+    const continuing =
+      action.kind === "openProject" &&
+      action.sessionId &&
+      targetKey &&
+      targetKey === this.sessionNavigationOrigin;
+    if (targetKey !== this.key && !continuing) throw new StatusDenied();
     if (action.kind === "markRead") {
       const view = this.active.view();
       if (
@@ -1160,7 +1172,7 @@ export class DesktopWorkspace {
         if (device.presence !== "online") {
           return { ...this.view(), error: "设备离线，请重新连接。" };
         }
-        if (this.machine !== machineId) this.select(machineId);
+        if (this.machine !== machineId) this.select(machineId, targetKey);
         const key = this.key;
         const active = this.active;
         this.connectingTarget = { machineId, key };
@@ -1193,7 +1205,7 @@ export class DesktopWorkspace {
             if (!client.connected || client.snapshot().machineId !== machineId)
               return { ...this.view(), error: "设备离线，请重新连接。" };
             client.startSession(projectId);
-            if (switchedMachine) this.select(machineId);
+            if (switchedMachine) this.select(machineId, targetKey);
             const active = this.active;
             if (switchedMachine || !active.view().harnesses.length) {
               void active.loadCatalog().catch(() => {});
@@ -1209,11 +1221,11 @@ export class DesktopWorkspace {
           } catch {
             // Connection handshake may be in flight; project will be activated once open resolves.
           }
-          if (switchedMachine) this.select(machineId);
+          if (switchedMachine) this.select(machineId, targetKey);
           const key = this.key;
           const active = this.active;
           const alreadyConnecting = this.connectingTarget?.key === key;
-          this.connectingTarget = { machineId, key };
+          if (!alreadyConnecting) this.connectingTarget = { machineId, key };
           this.pendingStartProject = { key, projectId };
           if (!alreadyConnecting) {
             this.openRemoteForStart(
@@ -1239,7 +1251,7 @@ export class DesktopWorkspace {
         try {
           const client = this.dual.select(machineId);
           if (!device.local && !client.connected && !sessionId) await this.dual.open(machineId);
-          if (this.closed || this.key !== targetKey) throw new StatusDenied();
+          if (this.closed || (this.key !== targetKey && !continuing)) throw new StatusDenied();
           if ((!client.connected && !sessionId) || client.snapshot().machineId !== machineId)
             return { ...this.view(), error: "设备离线，请重新连接。" };
           // Validate the complete route against this device before persisting either selection.
@@ -1258,7 +1270,10 @@ export class DesktopWorkspace {
               throw Error("session_not_synced");
             client.activateSession(sessionId);
             const switched = this.machine !== (device.local ? undefined : machineId);
-            if (switched) this.select(machineId);
+            if (switched) this.select(machineId, targetKey);
+            else this.sessionNavigationOrigin = targetKey;
+            this.connectingTarget = undefined;
+            this.pendingStartProject = undefined;
             if (client.connected) {
               void client.refreshSession().catch(() => {});
               void client.requestSessions().catch(() => {});

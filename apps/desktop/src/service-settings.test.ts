@@ -481,3 +481,10 @@ test("migration retires a verified loaded login job without a running PID", asyn
   expect(host.status()).toBe("notRegistered");
   expect(readFileSync(db, "utf8")).toBe("secret");
 });
+
+test("an interrupted login migration explains recovery without reporting an app update", async () => {
+  const { migrateLoginService } = await import("./service-settings.ts");
+  const { host } = running();
+  host.unregister.mockReturnValue(false);
+  await expect(migrateLoginService(host)).rejects.toThrow(/迁移中断.*启用服务/);
+});
