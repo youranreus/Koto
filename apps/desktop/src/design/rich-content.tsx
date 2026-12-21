@@ -38,6 +38,7 @@ export type ZoomPayload =
 export interface RichContentCallbacks {
   sessionKind: "assistant" | "coding";
   collapseLongCode?: boolean | undefined;
+  collapseToolCalls?: boolean | undefined;
   offline?: boolean | undefined;
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;

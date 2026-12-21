@@ -412,6 +412,9 @@ function readStoredDesktopPrefs(): Partial<typeof initial> {
     if (parsed.sendShortcut === "Enter 发送" || parsed.sendShortcut === "⌘/Ctrl+Enter 发送") {
       out.sendShortcut = parsed.sendShortcut;
     }
+    if (typeof parsed.collapseToolCalls === "boolean") {
+      out.collapseToolCalls = parsed.collapseToolCalls;
+    }
     if (typeof parsed.collapseLongCode === "boolean") {
       out.collapseLongCode = parsed.collapseLongCode;
     }
@@ -727,6 +730,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               wide: merged.wide,
               sendShortcut: merged.sendShortcut,
               collapseLongCode: merged.collapseLongCode,
+              collapseToolCalls: merged.collapseToolCalls,
               shared: merged.shared,
               local: merged.local,
             }),
@@ -1786,6 +1790,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     ? {
         sessionKind: current ? "coding" : "assistant",
         collapseLongCode: prefs.collapseLongCode,
+        collapseToolCalls: prefs.collapseToolCalls,
         onZoom: setZoomPayload,
         onOpenLink: (href) => {
           if (href.startsWith("koto://") && connected.onOpenSource) {
@@ -1823,6 +1828,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     : {
         sessionKind: current ? "coding" : "assistant",
         collapseLongCode: prefs.collapseLongCode,
+        collapseToolCalls: prefs.collapseToolCalls,
         offline,
         onOpenFile: openFileRequest,
         onOpenHtml: openHtmlRequest,

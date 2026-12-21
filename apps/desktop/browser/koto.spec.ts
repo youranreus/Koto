@@ -1195,7 +1195,7 @@ test("生成中可切换会话和新建，后台回复继续写入原会话", as
   await expect(stop).toHaveCount(0);
 });
 
-test("M2 真实工具流、实时预览、审批与自由回答、停止中止与继续追问", async ({ page }) => {
+async function openRunningTools(page: Page) {
   const calls: Intent[] = [];
   await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
   await page.addInitScript(() => {
@@ -1263,8 +1263,32 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        readStatus: async () => ({ service: "enabled", disk: "granted", browserCount: 0 }),
         listen(fn: typeof publish) {
           publish = fn;
+          window.addEventListener("finish-command", (event) => {
+            const failed = (event as CustomEvent).detail === "failed";
+            publish({
+              ...view,
+              revision: ++view.revision,
+              turnActive: false,
+              rows: view.rows.map((row) =>
+                row.id === "t1:tool:c1"
+                  ? {
+                      ...row,
+                      toolStatus: failed ? "failed" : "completed",
+                      status: failed ? "failed" : "success",
+                      text: failed ? "失败 · pnpm test" : "已完成 · pnpm test",
+                      toolData: {
+                        command: "pnpm test",
+                        output: failed ? "FAIL demo.test.ts" : "PASS demo.test.ts",
+                        exitCode: failed ? 1 : 0,
+                      },
+                    }
+                  : row,
+              ),
+            });
+          });
           window.addEventListener("m2-update", (e) => {
             const patch = (e as CustomEvent).detail as Partial<View>;
             view = { ...view, ...patch, revision: ++view.revision };
@@ -1284,6 +1308,66 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
 
   await page.goto(`${server.url}/app?desktop=koto`);
 
+  return calls;
+}
+
+async function openToolFoldingSetting(page: Page) {
+  await page.getByLabel("设置", { exact: true }).click();
+  await page.locator("#settings-外观").click();
+  return page.getByRole("switch", { name: "默认折叠工具调用" });
+}
+
+test("工具折叠默认关闭，重新打开工作台后保留选择", async ({ page }) => {
+  await openRunningTools(page);
+  const setting = await openToolFoldingSetting(page);
+  await expect(setting).not.toBeChecked();
+  await setting.click();
+  await page.reload();
+  await expect(await openToolFoldingSetting(page)).toBeChecked();
+});
+
+async function enableToolFolding(page: Page) {
+  await (await openToolFoldingSetting(page)).click();
+  await page.getByRole("dialog", { name: "设置" }).getByRole("button", { name: "关闭" }).click();
+}
+
+test("工具折叠隐藏运行预览，仍可手动展开和收起", async ({ page }) => {
+  await openRunningTools(page);
+  await enableToolFolding(page);
+  const summary = page.getByRole("button", { name: "正在探索" });
+  const command = page.getByRole("button", { name: /正在运行.*pnpm test/ });
+  await expect(summary).toBeVisible();
+  await expect(command).toBeHidden();
+  await summary.click();
+  await command.click();
+  await expect(page.getByText("Running 2 tests...")).toBeVisible();
+  await summary.click();
+  await expect(command).toBeHidden();
+});
+
+for (const result of ["completed", "failed"] as const) {
+  test(`工具折叠在命令${result === "completed" ? "成功时收起" : "失败时展开并允许收起"}`, async ({
+    page,
+  }) => {
+    await openRunningTools(page);
+    await enableToolFolding(page);
+    await page.evaluate((detail) => {
+      window.dispatchEvent(new CustomEvent("finish-command", { detail }));
+    }, result);
+    const summary = page.getByRole("button", { name: /已探索/ });
+    await expect(summary).toBeVisible();
+    if (result === "failed") {
+      await expect(page.getByText("FAIL demo.test.ts")).toBeVisible();
+      await summary.click();
+      await expect(page.getByText("FAIL demo.test.ts")).toBeHidden();
+    }
+    await expect(summary).toHaveAttribute("aria-expanded", "false");
+  });
+}
+
+test("M2 真实工具流、实时预览、审批与自由回答、停止中止与继续追问", async ({ page }) => {
+  const calls = await openRunningTools(page);
+
   // 1. Live preview (zL 144px) shows active steps while ActivityGroup is running, and clicking tail/preview pins open
   const peek = page.locator("[data-step-peek='true']");
   await expect(peek).toBeVisible();
@@ -1296,6 +1380,11 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await peek.getByRole("button", { name: /正在运行.*pnpm test/ }).click();
   await expect(page.locator("[data-activity-group='true']")).toHaveAttribute("data-open", "true");
   await expect(page.locator(".stepShellOutput")).toContainText("Running 2 tests...");
+
+  await enableToolFolding(page);
+  await expect(page.getByText("Running 2 tests...")).toBeVisible();
+  await page.getByRole("button", { name: "正在探索" }).click();
+  await expect(page.getByText("Running 2 tests...")).toBeHidden();
 
   // 2. Pending permission approval card with capability-backed scopes & file diff preview
   await page.evaluate(() => {

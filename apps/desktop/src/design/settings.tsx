@@ -192,6 +192,13 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     keywords: "外观 工具 工具消息字号 步骤字号",
   },
   {
+    id: "appearance-collapse-tools",
+    tab: "外观",
+    group: "会话样式",
+    label: "默认折叠工具调用",
+    keywords: "外观 会话样式 工具调用 折叠 实时预览",
+  },
+  {
     id: "appearance-preview",
     tab: "外观",
     group: "实时预览",
@@ -484,6 +491,7 @@ export const initial = {
   shortcut: "Mod+N",
   sendShortcut: "Enter 发送" as "Enter 发送" | "⌘/Ctrl+Enter 发送",
   collapseLongCode: true,
+  collapseToolCalls: false,
   address: "https://hub.example",
   wide: false,
   permissions: { device: "需审批", project: "需审批", assistant: "需审批" },
@@ -615,6 +623,20 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
         />
         {size("terminal", "终端字号", "appearance-terminal-size")}
         {size("agent", "工具消息字号", "appearance-agent-size")}
+      </div>
+      <h4>会话样式</h4>
+      <div className="formGroup">
+        <label htmlFor="collapse-tools" data-setting-id="appearance-collapse-tools">
+          <span>
+            默认折叠工具调用
+            <small>运行时只显示摘要，失败时自动展开详情</small>
+          </span>
+          <Switch
+            id="collapse-tools"
+            checked={prefs.collapseToolCalls}
+            onCheckedChange={(collapseToolCalls) => patch({ collapseToolCalls })}
+          />
+        </label>
       </div>
       <h4>实时预览</h4>
       <div
