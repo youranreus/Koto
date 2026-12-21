@@ -158,6 +158,23 @@ async function handlePrompt(id, params) {
       promptText.startsWith("ECHO_RUNTIME") ||
       (process.env.FAKE_ECHO_RUNTIME && promptText !== "FAIL_TURN")
     ) {
+      if (promptText.includes("KOTO_CALL")) {
+        sendUpdate(sessionId, {
+          sessionUpdate: "tool_call",
+          toolCallId: "local",
+          title: "mcp__koto__koto_tool_call",
+          rawInput: {
+            name: "koto_session_read",
+            arguments: { sessionId: "target-b", cursor: "private-token" },
+          },
+        });
+        sendUpdate(sessionId, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "local",
+          status: promptText.includes("ERROR") ? "failed" : "completed",
+          content: [{ type: "content", content: { type: "text", text: "private-transcript" } }],
+        });
+      }
       if (promptText === "ECHO_RUNTIME_COMPACT") {
         sendUpdate(sessionId, { sessionUpdate: "context_compacted" });
       }
@@ -565,6 +582,10 @@ rl.on("line", (line) => {
     }
 
     case "session/new": {
+      if (process.argv.includes("--reject-mcp") && params.mcpServers.length) {
+        send({ jsonrpc: "2.0", id, error: { code: -32602, message: "unsupported mcpServers" } });
+        break;
+      }
       if (process.env.FAKE_ACP_AUTH_REQUIRED === "1") {
         send({
           jsonrpc: "2.0",

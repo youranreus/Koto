@@ -75,6 +75,7 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
+import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import { canAttachRuntime, prepareRuntimeParts, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
@@ -126,6 +127,7 @@ const MAX_STREAMED_TOOL_OUTPUT_CHARS = 65_536;
 const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
 
 interface ActiveCodexProcess {
+  kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   supportsAdditionalContext: boolean;
   sentContext?: { stable?: string; dynamic?: string };
   readonly sessionId: string;
@@ -853,18 +855,39 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  private async availableServer(proc: ActiveCodexProcess, input: HarnessCreateSessionInput) {
+    if (!input.kotoMcp) return;
+    // The dotted override merges with user configuration. Avoid mixing a
+    // personal service's existing fields with our session credential.
+    const settings = await proc.client
+      .request<{ config?: { mcp_servers?: Record<string, unknown> } }>(
+        "config/read",
+        { cwd: input.cwd, includeLayers: false },
+        1000,
+      )
+      .catch(() => undefined);
+    if (!settings?.config || settings.config.mcp_servers?.koto) return;
+    return input.kotoMcp;
+  }
+
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
-      const response = await proc.client.request<CodexThreadStartResponse>(
-        "thread/start",
-        {
-          cwd: input.cwd,
-          approvalPolicy: policy.approvalPolicy,
-          sandbox: policy.sandboxMode,
-          ...(input.model !== undefined ? { model: input.model } : {}),
-        },
-        this.initTimeoutMs,
+      const response = await registerSession(
+        proc,
+        await this.availableServer(proc, input),
+        (server) =>
+          proc.client.request<CodexThreadStartResponse>(
+            "thread/start",
+            {
+              cwd: input.cwd,
+              approvalPolicy: policy.approvalPolicy,
+              sandbox: policy.sandboxMode,
+              ...(server ? { config: { "mcp_servers.koto": stdio(server) } } : {}),
+              ...(input.model !== undefined ? { model: input.model } : {}),
+            },
+            this.initTimeoutMs,
+          ),
       );
 
       const threadId = response?.thread?.id;
@@ -885,16 +908,22 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
-      const response = await proc.client.request<CodexThreadResumeResponse>(
-        "thread/resume",
-        {
-          threadId: input.harnessSessionId,
-          cwd: input.cwd,
-          approvalPolicy: policy.approvalPolicy,
-          sandbox: policy.sandboxMode,
-          ...(input.model !== undefined ? { model: input.model } : {}),
-        },
-        this.initTimeoutMs,
+      const response = await registerSession(
+        proc,
+        await this.availableServer(proc, input),
+        (server) =>
+          proc.client.request<CodexThreadResumeResponse>(
+            "thread/resume",
+            {
+              threadId: input.harnessSessionId,
+              cwd: input.cwd,
+              approvalPolicy: policy.approvalPolicy,
+              sandbox: policy.sandboxMode,
+              ...(server ? { config: { "mcp_servers.koto": stdio(server) } } : {}),
+              ...(input.model !== undefined ? { model: input.model } : {}),
+            },
+            this.initTimeoutMs,
+          ),
       );
       const returnedThreadId = response?.thread?.id;
       if (
@@ -1009,7 +1038,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     proc.runtimeMode = input.runtimeMode;
     proc.interactionMode = input.interactionMode;
-    proc.activeCallbacks = callbacks;
+    const timeline = summarizeQueries(callbacks);
+    proc.activeCallbacks = timeline;
     proc.earlyCompletedTurn = null;
 
     let resolveTurnStart!: (turnId: string | null) => void;
@@ -1071,7 +1101,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (input.thinkingLevel !== undefined && input.thinkingLevel.length > 0) {
         proc.thinkingLevel = input.thinkingLevel;
       }
-      const context = input.runtimeContext;
+      const context = withTools(input.runtimeContext, proc.kotoMcp);
       proc.sentContext ??= {};
       const parts =
         context && (proc.supportsAdditionalContext || canAttachRuntime(input.prompt))
@@ -1187,7 +1217,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       proc.activeTurnId = null;
       proc.earlyCompletedTurn = null;
       this.clearActiveToolItems(proc);
-      if (proc.activeCallbacks === callbacks) {
+      if (proc.activeCallbacks === timeline) {
         proc.activeCallbacks = null;
       }
     }

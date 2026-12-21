@@ -367,6 +367,40 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
           return;
         }
 
+        if (promptText.includes("KOTO_CALL")) {
+          emit({
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: {
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "local",
+                  name: "mcp__koto__koto_session_read",
+                  input: { sessionId: "target-b", cursor: "private-token" },
+                },
+              ],
+            },
+          } as unknown as SDKMessage);
+          emit({
+            type: "user",
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "local",
+                  content: "private-transcript",
+                  is_error: promptText.includes("ERROR"),
+                },
+              ],
+            },
+          } as unknown as SDKMessage);
+          emit(makeResultSuccess("done"));
+          return;
+        }
         if (promptText.includes("SLOW_STREAM")) {
           emit(makeStreamEvent({ type: "message_start", message: { id: "msg-slow" } }));
           emit(

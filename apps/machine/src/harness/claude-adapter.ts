@@ -55,6 +55,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
+import { isLocalRead, stdio, summarizeQueries, waitForDiscovery, withTools } from "./koto-mcp.ts";
 import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
@@ -235,6 +236,7 @@ interface ActiveClaudeTurn {
 }
 
 interface ActiveClaudeSession {
+  kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly stableContext?: string;
   sentDynamic?: string;
   readonly sessionId: string;
@@ -1340,7 +1342,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     let turn!: ActiveClaudeTurn;
     const turnPromise = new Promise<HarnessPromptResult>((resolve, reject) => {
       turn = {
-        callbacks,
+        callbacks: summarizeQueries(callbacks),
         emittedToolCalls: new Set(),
         activeToolBlocks: new Map(),
         toolNames: new Map(),
@@ -1409,7 +1411,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       .filter((s) => s.length > 0)
       .join("\n\n");
 
-    const dynamic = input.runtimeContext?.dynamic;
+    const dynamic = withTools(input.runtimeContext, session.kotoMcp)?.dynamic;
     const attach =
       dynamic &&
       dynamic !== session.sentDynamic &&
@@ -1506,6 +1508,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       {
         sessionId: session.sessionId,
         cwd: session.cwd,
+        ...(session.kotoMcp ? { kotoMcp: session.kotoMcp } : {}),
         ...(session.stableContext ? { stableContext: session.stableContext } : {}),
         runtimeMode,
         interactionMode,
@@ -1530,6 +1533,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
   private async openSession(
     input: {
+      readonly kotoMcp?: HarnessCreateSessionInput["kotoMcp"];
       readonly runtimeContext?: HarnessCreateSessionInput["runtimeContext"];
       readonly stableContext?: string;
       readonly sessionId: string;
@@ -1563,6 +1567,14 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
     const canUseTool: CanUseTool = async (toolName, toolInput, toolOptions) => {
       const current = sessionRef;
+      if (
+        current?.kotoMcp?.instructions() &&
+        toolOptions.mcpServer?.source === "dynamic" &&
+        toolOptions.mcpServer.name === "koto" &&
+        isLocalRead(toolName)
+      ) {
+        return { behavior: "allow", updatedInput: toolInput };
+      }
       const handler =
         current?.activeTurn?.callbacks.onPermissionRequest ?? current?.sessionPermissionHandler;
       if (current === null || handler === undefined) {
@@ -1790,6 +1802,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       reportRuntimeContext("claude.systemPrompt", [stableContext]);
     }
     const sdkOptions: ClaudeSdkOptions = {
+      ...(input.kotoMcp
+        ? ({
+            mcpServers: { koto: stdio(input.kotoMcp) },
+            mcpServersDelivery: "initialize",
+          } as const)
+        : {}),
       ...(stableContext ? { systemPrompt: { type: "preset", preset: "claude_code", append } } : {}),
       cwd: input.cwd,
       env: spawnEnv,
@@ -1810,12 +1828,25 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       ...(isResume ? { resume: harnessSessionId } : { sessionId: harnessSessionId }),
     };
 
-    const sdkQuery = this.queryFn({
-      prompt: inputQueue,
-      options: sdkOptions,
-    });
+    let sdkQuery: ClaudeSdkQuery;
+    try {
+      sdkQuery = this.queryFn({ prompt: inputQueue, options: sdkOptions });
+    } catch (error) {
+      // Only retry synchronous SDK option validation, before any user message.
+      if (
+        !input.kotoMcp ||
+        !(error instanceof TypeError) ||
+        !/invalid|unsupported/i.test(error.message) ||
+        !/mcpServers/i.test(error.message)
+      )
+        throw error;
+      delete sdkOptions.mcpServers;
+      delete sdkOptions.mcpServersDelivery;
+      sdkQuery = this.queryFn({ prompt: inputQueue, options: sdkOptions });
+    }
 
     const session: ActiveClaudeSession = {
+      ...(sdkOptions.mcpServers && input.kotoMcp ? { kotoMcp: input.kotoMcp } : {}),
       ...(stableContext ? { stableContext } : {}),
       sessionId: input.sessionId,
       harnessSessionId,
@@ -1831,7 +1862,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       inputQueue,
       sdkQuery,
       abortController,
-      getStderrTail: () => stderrTail,
+      getStderrTail: () =>
+        input.kotoMcp?.env.KOTO_MCP_TOKEN
+          ? stderrTail.replaceAll(input.kotoMcp.env.KOTO_MCP_TOKEN, "[redacted]")
+          : stderrTail,
       alive: true,
       unloaded: false,
       activeTurn: null,
@@ -1844,6 +1878,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     this.sessions.set(input.sessionId, session);
 
     void this.consumeSessionStream(session);
+    await waitForDiscovery(session.kotoMcp);
 
     return {
       harnessId: this.harnessId,

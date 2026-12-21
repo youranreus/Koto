@@ -117,6 +117,12 @@ it("negotiates restricted modes, filters slash commands, and only sends trusted 
     );
     const base = {
       sessionId: "extensions",
+      kotoMcp: {
+        command: "node",
+        args: Array.of("bridge"),
+        env: {},
+        instructions: () => "Local tools",
+      },
       runtimeContext: { stable: "host", dynamic: "main" },
       cwd: settingsDirectory,
       runtimeMode: "approval-required",
@@ -145,9 +151,9 @@ it("negotiates restricted modes, filters slash commands, and only sends trusted 
     const other = await generic.createSession(base);
     await generic.prompt({ ...input, harnessSessionId: other.harnessSessionId }, callbacks);
     expect(results.map((t) => JSON.parse(t))).toEqual([
-      { system: "Verification\n\nhost", servers: ["fixture"] },
-      { system: "Verification\n\nhost", servers: ["fixture"] },
-      { servers: [] },
+      { system: "Verification\n\nhost", servers: ["fixture", "koto"] },
+      { system: "Verification\n\nhost", servers: ["fixture", "koto"] },
+      { servers: ["koto"] },
     ]);
   } finally {
     await Promise.all([agy.dispose(), legacy.dispose(), generic.dispose()]);
