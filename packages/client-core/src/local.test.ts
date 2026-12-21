@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKotoError, KotoTransportError } from "@koto/transport";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { FileLocalStorage, LocalClient, type LocalConnection, type LocalRecord } from "./index.ts";
 
 const timestamp = "2026-12-15T00:00:00.000Z";
@@ -2531,4 +2531,126 @@ test("tracks queuedTurns lifecycle, supports edit/cancel queued turns, directory
   expect(handedOff.session.sessionId).toBe("s-handoff");
   expect(client.snapshot().session?.sessionId).toBe("s-handoff");
   expect(client.snapshot().session?.handoffFromSessionId).toBe(session.sessionId);
+});
+
+test("offline navigation keeps the last readable text when the directory has advanced", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-offline-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = new FileLocalStorage(dir);
+  storage.history.save({ epochId: "epoch", session, events: [accepted] });
+  storage.directoryCache.save({
+    machineId: "local",
+    epochId: "epoch",
+    projects: [project],
+    sessions: [{ ...session, sessionSeq: 3 }],
+  });
+  const client = new LocalClient({ storage: new FileLocalStorage(dir) });
+  await client.selectSession("s");
+  expect(client.snapshot()).toMatchObject({
+    connected: false,
+    detail: "idle",
+    events: [{ payload: { text: "go" } }],
+    session: { sessionSeq: 3 },
+  });
+});
+
+test("background history eviction keeps newer sessions readable across restarts", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-quota-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = new FileLocalStorage(dir);
+  for (let i = 0; i <= 64; i++)
+    storage.history.save({
+      epochId: "epoch",
+      session: { ...session, sessionId: String(i) },
+      events: [],
+    });
+  await expect.poll(() => storage.history.load("0"), { timeout: 1500 }).toBeUndefined();
+  expect(new FileLocalStorage(dir).history.load("64")?.session.title).toBe("code");
+});
+
+test("a recent session shows observed text four minutes later while resubscribing", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const client = new LocalClient({ storage: memory() });
+  const gate = Promise.withResolvers<void>();
+  let returning = false;
+  await client.connect(
+    connection({
+      request: async (method) =>
+        method === "project.list" ? directory : { ...directory, sessions: [session] },
+      subscribe: async (_, __, receive) => {
+        if (returning) await gate.promise;
+        receive({ ...snapshot, recentEvents: [accepted] });
+        return () => {};
+      },
+    }),
+  );
+  await client.requestSessions();
+  await client.selectSession("s");
+  client.startSession("p");
+  vi.advanceTimersByTime(240_000);
+  returning = true;
+  const visible: unknown[] = [];
+  client.subscribe((state) => visible.push(state.events[0]?.payload.text));
+  const opening = client.selectSession("s");
+  expect(visible[0]).toBe("go");
+  expect(client.snapshot()).toMatchObject({
+    detail: "loading",
+    events: [{ payload: { text: "go" } }],
+  });
+  gate.resolve();
+  await opening;
+  expect(client.snapshot().detail).toBe("ready");
+});
+
+test("a reconnect waiting for the directory does not lock cached navigation or send a draft", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  const sessions = [session, { ...session, sessionId: "b" }];
+  const gate = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  const link = connection({
+    request: async (method) => {
+      if (method === "project.list") return directory;
+      if (method === "session.list") return { ...directory, sessions };
+      writes.push(method);
+      throw Error(method);
+    },
+    subscribe: async (id, _, receive) => {
+      const selected = sessions.find((s) => s.sessionId === id);
+      if (!selected) throw Error("unknown session");
+      receive({ ...snapshot, session: selected });
+      return () => {};
+    },
+  });
+  await client.connect(link);
+  await client.requestSessions();
+  await client.selectSession("s");
+  client.disconnect();
+  const reconnecting = client.connect({
+    ...link,
+    request: async (method, params, id) => {
+      await gate.promise;
+      return link.request(method, params, id);
+    },
+  });
+  await client.selectSession("b");
+  client.saveDraft({ projectId: "p", sessionId: "b", prompt: "wait" });
+  expect(client.snapshot()).toMatchObject({ connected: false, session: { sessionId: "b" } });
+  gate.resolve();
+  await reconnecting;
+  expect(client.snapshot()).toMatchObject({
+    detail: "ready",
+    session: { sessionId: "b" },
+    composer: { prompt: "wait" },
+  });
+  expect(writes).toEqual([]);
 });

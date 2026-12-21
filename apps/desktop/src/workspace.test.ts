@@ -1355,7 +1355,8 @@ test("sidebar push tracks external settle and reopen without any clicks", async 
     projectId: project.projectId,
     sessionId: id,
   });
-  expect(opened.detail).toBe("ready");
+  expect(opened).toMatchObject({ sessionId: id, detail: "loading" });
+  await vi.waitFor(() => expect(app.currentView().detail).toBe("ready"));
   for (const sessionId of [id, await create()]) {
     await vi.waitFor(() => expect(settled(sessionId)).toBe(false));
     await call("session.settle", { sessionId });

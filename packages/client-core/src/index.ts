@@ -179,7 +179,7 @@ export class LocalClient {
   private feed: SessionFeed | undefined;
   private readonly recent = new Map<
     string,
-    { feed: SessionFeed; generation: number; close: () => void }
+    { feed: SessionFeed; history: History | undefined; generation: number; close: () => void }
   >();
   private retainRecent() {
     const feed = this.feed,
@@ -192,9 +192,9 @@ export class LocalClient {
       this.recent.delete(id);
       stop();
     };
-    const timer = setTimeout(close, 30_000);
+    const timer = setTimeout(close, 5 * 60_000);
     timer.unref?.();
-    this.recent.set(id, { feed, generation: this.generation, close });
+    this.recent.set(id, { feed, history: this.savedHistory, generation: this.generation, close });
     this.unsubscribe = undefined;
     if (this.recent.size > 2) this.recent.values().next().value?.close();
   }
@@ -266,7 +266,8 @@ export class LocalClient {
           history.session.machineId === target.machineId &&
           history.session.projectId === target.projectId &&
           history.session.cwd === target.cwd &&
-          history.session.sessionSeq >= target.sessionSeq
+          history.session.harnessId === target.harnessId &&
+          history.session.worktreeId === target.worktreeId
         )
           this.savedHistory = history;
       } catch {
@@ -351,7 +352,7 @@ export class LocalClient {
       // Cleanup cannot undo a committed write or invalidate a confirmed receipt.
     }
   }
-  private save(record: LocalRecord) {
+  private persist(record: LocalRecord) {
     const checked = restoreNextFailure(
       localRecordSchema.parse({
         ...record,
@@ -362,6 +363,9 @@ export class LocalClient {
     this.commit(checked);
     this.checkedPending = record.pending === this.checkedPending ? checked.pending : undefined;
     this.record = checked;
+  }
+  private save(record: LocalRecord) {
+    this.persist(record);
     this.publish();
   }
   get connected() {
@@ -393,7 +397,11 @@ export class LocalClient {
   }
   snapshot() {
     const events = this.feed?.events ?? this.savedHistory?.events ?? [];
-    const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
+    const cached = this.savedHistory?.session;
+    const target = this.record?.session;
+    const session =
+      this.feed?.session ??
+      (cached && (!target || cached.sessionSeq > target.sessionSeq) ? cached : target);
     const snapshot = structuredClone({
       sessionEpoch: this.connection?.epochId ?? this.record?.epochId,
       machineId:
@@ -689,20 +697,17 @@ export class LocalClient {
     this.activateProject(project, epochId, null);
   }
   async selectSession(sessionId: string) {
+    this.activateSession(sessionId);
+    if (this.connected) await this.refreshSession();
+  }
+  activateSession(sessionId: string) {
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     const project = this.projects.find((p) => p.projectId === session?.projectId);
-    const epochId =
-      this.connection?.epochId ?? this.directoryIdentity?.epochId ?? this.record?.epochId;
-    if (
-      !session ||
-      !project ||
-      !epochId ||
-      this.registering ||
-      (this.connection && !this.connected)
-    )
-      throw Error("wrong_session");
+    // During a handshake only the cached directory establishes the identity.
+    // connect() validates the current selection before subscribing.
+    const epochId = this.directoryIdentity?.epochId ?? this.record?.epochId;
+    if (!session || !project || !epochId || this.registering) throw Error("wrong_session");
     this.activateProject(project, epochId, session);
-    if (this.connected) await this.refreshSession();
   }
   async attachmentImage(sessionId: string, id: string, thumbnail: boolean) {
     const [connection, , assertCurrent] = this.workspaceTarget(sessionId);
@@ -1087,7 +1092,7 @@ export class LocalClient {
     const stored = selected < 0 ? undefined : inactive.splice(selected, 1)[0];
     this.retainRecent();
     this.clearFeed();
-    this.save({
+    this.persist({
       version: 1,
       epochId:
         stored && (stored.pending || stored.session || stored.failed?.sessionId)
@@ -1101,7 +1106,6 @@ export class LocalClient {
       inactive,
       otherFailures: previous?.otherFailures,
     });
-    this.restoreHistory();
     const recent = target && this.recent.get(target.sessionId);
     if (recent && target) {
       recent.close();
@@ -1112,11 +1116,15 @@ export class LocalClient {
         this.connection?.epochId === epochId &&
         prior.machineId === target.machineId &&
         prior.projectId === target.projectId &&
+        prior.harnessId === target.harnessId &&
+        prior.worktreeId === target.worktreeId &&
         prior.cwd === target.cwd
       ) {
         this.feed = recent.feed;
+        this.savedHistory = recent.history;
       }
     }
+    if (!this.feed) this.restoreHistory();
     this.publish();
     if (
       !target &&

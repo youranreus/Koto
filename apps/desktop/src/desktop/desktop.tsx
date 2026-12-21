@@ -239,7 +239,8 @@ export default function Desktop({
     progress.completedSeq === completed &&
     progress.readSeq < progress.completedSeq &&
     progress.machineId === view?.machineId &&
-    progress.epochId === view?.sessionEpoch &&
+    view?.connected &&
+    progress.epochId === view.sessionEpoch &&
     view?.detail === "ready";
   useEffect(() => {
     if (!readable || !readingKey || !readingId || !completed) return;
@@ -277,32 +278,50 @@ export default function Desktop({
   const [mode, setMode] = useState(control ? "正在连接" : live ? "本机" : "模拟");
   const [devRuntime, setDevRuntime] = useState<DevRuntimeMeta | undefined>(undefined);
   const lock = useRef(false);
-  // Selecting a session publishes an empty feed before its detail arrives.
-  // Suppress transient empty feeds but allow the selected session's verified
-  // cache to render while its network refresh is still pending.
-  const navigation = useRef<{ latest?: View; target: Intent | undefined } | null>(null);
+  // Project creation can emit intermediate selections. Existing sessions
+  // publish their own cached or loading view and never take the action lock.
+  const navigation = useRef<{ latest?: View } | null>(null);
+  const opening = useRef<Extract<Intent, { kind: "openProject" }> | null>(null);
   const receive = useCallback((next: View) => {
+    const route = opening.current;
+    if (route && !next.sessionId && next.detail === "idle") return;
     const pending = navigation.current;
     if (pending) {
       if (pending.latest && pending.latest.revision > next.revision) return;
       pending.latest = next;
-      const target = pending.target;
-      if (
-        target?.kind !== "openProject" ||
-        !target.sessionId ||
-        target.machineId !== next.machineId ||
-        target.projectId !== next.projectId ||
-        target.sessionId !== next.sessionId ||
-        next.detail !== "loading" ||
-        !next.rows.length
-      )
-        return;
+      return;
     }
     setView((last) => (last && last.revision > next.revision ? last : next));
   }, []);
   const targetKey = view?.targetKey;
   const executeIntents = useCallback(
     async (actions: readonly Intent[]): Promise<{ ok: boolean; last?: View | undefined }> => {
+      const route = actions[0];
+      if (actions.length === 1 && route?.kind === "loadSessions") {
+        const next = await bridge
+          .local({ ...route, ...(targetKey ? { targetKey } : {}) })
+          .catch(() => undefined);
+        if (next) receive(next);
+        return { ok: !!next && !next.error, last: next };
+      }
+      if (actions.length === 1 && route?.kind === "openProject" && route.sessionId) {
+        opening.current = route;
+        setError("");
+        try {
+          const next = await bridge.local({ ...route, ...(targetKey ? { targetKey } : {}) });
+          if (opening.current !== route) return { ok: false };
+          opening.current = null;
+          receive(next);
+          if (next.error) pushToast({ message: next.error, tone: "danger" });
+          return { ok: !next.error, last: next };
+        } catch {
+          if (opening.current === route)
+            pushToast({ message: "无法打开会话，请稍后重试。", tone: "danger" });
+          return { ok: false };
+        } finally {
+          if (opening.current === route) opening.current = null;
+        }
+      }
       if (lock.current) return { ok: false };
       lock.current = true;
       if (
@@ -313,8 +332,10 @@ export default function Desktop({
             kind === "startMachineSession" ||
             kind === "startSession",
         )
-      )
-        navigation.current = { target: actions.at(-1) };
+      ) {
+        opening.current = null;
+        navigation.current = {};
+      }
       setBusy(true);
       setError("");
       let last: View | undefined;
@@ -694,15 +715,13 @@ export default function Desktop({
         canAdd={live}
         disabled={
           (!project && !isConnectingRemote) ||
-          (!view.connected && !isConnectingRemote) ||
+          (!view.sessionId && !view.connected && !isConnectingRemote) ||
           busy ||
           !!view.pending ||
           noReadyHarness ||
           activeSessionUnavailable ||
           !!view.failed?.id ||
-          !!view.strategy?.settled ||
-          view.detail === "failed" ||
-          view.detail === "loading"
+          !!view.strategy?.settled
         }
       />
       <ToastStack
@@ -717,6 +736,7 @@ export default function Desktop({
 }
 
 export interface ConnectedDesktop {
+  readingScope: string;
   targetKey?: string | undefined;
   activeSurface?: "coding" | "assistant" | "kanban" | undefined;
   assistantName?: string | undefined;
@@ -2256,6 +2276,7 @@ function ConnectedWindow({
       (Boolean(sessionId) && messageReferences.length > 0);
     if (
       uploadsBlocked ||
+      (sessionId && view.detail !== "ready") ||
       disabled ||
       !view.connected ||
       !projectId ||
@@ -2791,9 +2812,11 @@ function ConnectedWindow({
   ) : null;
 
   const loading =
-    view.detail === "failed" ? (
+    sessionId && !view.connected && !view.rows.length ? (
+      <p>设备已离线，本机还没有这段会话的记录。</p>
+    ) : view.detail === "failed" && !view.rows.length ? (
       <div className="empty">
-        会话已创建，暂时无法加载详情。
+        暂时无法加载会话。
         <Button disabled={busy} onClick={() => run({ kind: "refresh" })}>
           重新加载
         </Button>
@@ -2802,18 +2825,28 @@ function ConnectedWindow({
       <p>正在加载会话…</p>
     ) : null;
 
-  const historyNotice = view.historyTruncated ? (
-    <div className="historyLoadMore">
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={busy || !view.connected}
-        onClick={() => void run({ kind: "refresh" })}
-      >
-        加载更早的记录
-      </Button>
-    </div>
-  ) : null;
+  const historyNotice =
+    view.connected && view.detail === "failed" ? (
+      <div className="historyLoadMore">
+        会话更新失败，正在显示本机记录。
+        <Button disabled={busy} onClick={() => run({ kind: "refresh" })}>
+          重新加载
+        </Button>
+      </div>
+    ) : view.connected && view.detail === "loading" ? (
+      <div className="historyLoadMore">正在更新会话…</div>
+    ) : view.historyTruncated ? (
+      <div className="historyLoadMore">
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy || !view.connected}
+          onClick={() => void run({ kind: "refresh" })}
+        >
+          加载更早的记录
+        </Button>
+      </div>
+    ) : null;
 
   const requests = (
     <>
@@ -3508,6 +3541,7 @@ function ConnectedWindow({
           openLink,
           onToast: pushToast,
           revision: view.revision,
+          readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
           requestPending: busy,
           sessionId,
           // Navigation must remain usable while a send receipt is pending so users can inspect other
@@ -3730,7 +3764,13 @@ function ConnectedWindow({
               if (!sessionId) return;
               void run({ kind: "removeReference", projectId, sessionId, seq });
             },
-            canSendOverride: uploadsBlocked || isCatalogPending ? false : undefined,
+            canSendOverride:
+              uploadsBlocked ||
+              isCatalogPending ||
+              !view.connected ||
+              (sessionId && view.detail !== "ready")
+                ? false
+                : undefined,
             disableAttachments: isConnectingDraft || !view.connected,
             sendButtonLabel: isConnectingDraft
               ? "连接设备中…"
