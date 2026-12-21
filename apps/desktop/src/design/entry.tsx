@@ -412,9 +412,6 @@ function readStoredDesktopPrefs(): Partial<typeof initial> {
     if (parsed.sendShortcut === "Enter 发送" || parsed.sendShortcut === "⌘/Ctrl+Enter 发送") {
       out.sendShortcut = parsed.sendShortcut;
     }
-    if (typeof parsed.showPublicProseAlways === "boolean") {
-      out.showPublicProseAlways = parsed.showPublicProseAlways;
-    }
     if (typeof parsed.collapseLongCode === "boolean") {
       out.collapseLongCode = parsed.collapseLongCode;
     }
@@ -707,7 +704,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               motion: merged.motion,
               wide: merged.wide,
               sendShortcut: merged.sendShortcut,
-              showPublicProseAlways: merged.showPublicProseAlways,
               collapseLongCode: merged.collapseLongCode,
               shared: merged.shared,
               local: merged.local,
@@ -2218,7 +2214,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                               key={turn.id}
                               sessionId={active}
                               turn={turn}
-                              showPublicProseAlways={prefs.showPublicProseAlways}
                               foldOverrides={foldOverrides}
                               onToggleFold={(key, next, sourceIds) =>
                                 setFoldOverrides((prev) => {

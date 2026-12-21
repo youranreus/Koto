@@ -84,6 +84,19 @@ export function toolActivity(
     ...(data?.error ? { errorMessage: data.error } : {}),
   };
 
+  if (
+    kind === "browser" ||
+    (kind === "mcp" && /^(browser_|playwright)/i.test(data?.tool ?? rawTitle))
+  )
+    return { ...common, kind: "browser", label: title, detail: output ?? title };
+  if (kind === "plan" || kind === "askQuestion" || kind === "ask_question")
+    return {
+      ...common,
+      kind: kind === "plan" ? "task" : "askQuestion",
+      label: title,
+      detail: output ?? title,
+      standalone: true,
+    };
   // 1. Codex / shell commandExecution
   if (kind === "execute") {
     const rawCmd = data?.command ?? title;

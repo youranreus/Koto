@@ -1,3 +1,6 @@
+import WebKit
+import KotoDiffWeb
+import KotoProtocol
 import KotoCore
 import KotoDesign
 import SwiftUI
@@ -46,7 +49,9 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let footer: AnyView
     var rowContext: AnyHashable? = nil
     var readTarget: VisibleReadTarget? = nil
-    let markdownTexts: (Item) -> [String]
+    var cwd: String = ""
+    var openReview: (() -> Void)? = nil
+    let webRow: (Item) -> ReaderRow?
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
 
     static func dismantleUIView(_ view: ConversationScrollView<Item>, coordinator: ()) {
@@ -73,8 +78,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var timeline = KotoIOSMessageLayout()
     private var rows: [Row] { timeline.rows }
     private let markdown = KotoBubbleMarkdownCache()
-    private var prefetch: Task<Void, Never>?
-    private var prefetchedEdge: Row?
+    private let reader = ReaderPage()
+    private var selecting = false
+    private var webRows: [Row: ReaderRow] = [:]
     private var source: ConversationTimeline<Item>?
     private var heights: [Row: CGFloat] = [:]
     private var mounted: [Row: UIView] = [:]
@@ -91,6 +97,10 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var jumpToEnd = false
 
     func update(_ next: ConversationTimeline<Item>, size: DynamicTypeSize) {
+        if reader.view.superview == nil {
+            insertSubview(reader.view, at: 0)
+            reader.event = { [weak self] action, value in self?.handle(action, value) }
+        }
         contentInsetAdjustmentBehavior = .never
         let insets = UIEdgeInsets(top: next.insets.top, left: 0, bottom: next.insets.bottom, right: 0)
         if contentInset != insets {
@@ -111,7 +121,6 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         }
         let contextChanged = previous?.rowContext != next.rowContext
         if contextChanged || previous?.entries != next.entries {
-            prefetchedEdge = nil
             let oldEntries = previous?.entries ?? []
             let indices = Dictionary(
                 oldEntries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }
@@ -125,13 +134,14 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                     (i == 0 ? nil : next.entries[i - 1].id) != (j == 0 ? nil : oldEntries[j - 1].id)
                 guard changed else { continue }
                 // Updating the existing host preserves disclosure and text selection state.
-                if mounted[key] != nil {
+                if mounted[key] != nil || webRows[key] != nil {
                     configure(key, at: i + 1)
                 } else {
                     heights[key] = nil
                 }
             }
             for key in mounted.keys where !valid.contains(key) { unmount(key) }
+            webRows = webRows.filter { valid.contains($0.key) }
             heights = heights.filter { valid.contains($0.key) }
             needsRebuild = true
         }
@@ -142,6 +152,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     }
 
     private func unmount(_ key: Row) {
+        webRows[key] = nil
         mounted.removeValue(forKey: key)?.removeFromSuperview()
         pending[key] = nil
         if disclosureRow == key { disclosureRow = nil }
@@ -153,7 +164,14 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         switch key {
         case .header: content = source.header
         case .footer: content = source.footer
-        case .message: content = source.row(index - 1, markdown)
+        case .message:
+            if let row = source.webRow(source.entries[index - 1]) {
+                mounted.removeValue(forKey: key)?.removeFromSuperview()
+                webRows[key] = row
+                return
+            }
+            webRows[key] = nil
+            content = source.row(index - 1, markdown)
         }
         let openURL = source.openURL
         let width = columnWidth
@@ -185,25 +203,33 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     }
 
     func detach() {
-        prefetch?.cancel()
+        reader.detach()
         source = nil
     }
 
-    private func prepareMarkdown(beyond edge: Int, step: Int) {
-        guard let source, prefetchedEdge != rows[edge] else { return }
-        prefetchedEdge = rows[edge]
-        prefetch?.cancel()
-        let texts = (1...8).flatMap { distance -> [String] in
-            let index = edge - 1 + step * distance
-            guard source.entries.indices.contains(index) else { return [] }
-            return source.markdownTexts(source.entries[index])
-        }
-        guard !texts.isEmpty else { return }
-        prefetch = Task.detached(priority: .utility) { [markdown] in
-            for text in texts {
-                if Task.isCancelled { return }
-                _ = try? markdown.attributedString(for: text)
-            }
+    private func handle(_ action: String, _ value: Any) {
+        guard let source else { return }
+        switch action {
+        case "height":
+            guard let data = value as? [String: Any], let id = data["id"] as? String,
+                  let height = data["height"] as? Double, height.isFinite, height > 0,
+                  webRows[.message(id)] != nil, heights[.message(id)] != height else { return }
+            pending[.message(id)] = height
+            setNeedsLayout()
+        case "toggle":
+            if let id = value as? String { disclosureRow = .message(id) }
+        case "selection":
+            selecting = value as? Bool == true
+            setNeedsLayout()
+        case "review": source.openReview?()
+        case "file":
+            if !source.cwd.isEmpty, let path = value as? String, let url = URL(string: path),
+               let location = KotoSessionFileLocation(url: url, cwd: source.cwd),
+               let target = location.previewURL { source.openURL(target) }
+        case "link":
+            if let string = value as? String, let url = URL(string: string),
+               ["https", "http", "koto"].contains(url.scheme?.lowercased() ?? "") { source.openURL(url) }
+        default: break
         }
     }
 
@@ -232,6 +258,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         if columnWidth != width {
             columnWidth = width
             for key in mounted.keys { unmount(key) }
+            webRows.removeAll()
             heights.removeAll()
             needsRebuild = true
         }
@@ -259,7 +286,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             following = true
             jumpToEnd = false
         }
-        if following && !isDragging && !isDecelerating {
+        if following && !selecting && !isDragging && !isDecelerating {
             if abs(contentOffset.y - end) > 0.1 { contentOffset.y = end }
         } else if correction != 0 {
             bounds.origin.y = min(end, max(-inset.top, contentOffset.y + correction))
@@ -277,12 +304,13 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         updateVisibleRows(top: contentOffset.y + inset.top, viewport: viewport)
         // A loaded page is not necessarily visible. Report only after layout
         // has reached the bottom and use the exact completion from that page.
-        let displayed = end - contentOffset.y <= 1 && !isDragging && !isDecelerating ? source.readTarget : nil
+        let measured = webRows.keys.allSatisfy { heights[$0] != nil }
+        let displayed = measured && end - contentOffset.y <= 1 && !isDragging && !isDecelerating ? source.readTarget : nil
         if source.controls.displayedReply != displayed {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let source = self.source, self.window != nil else { return }
                 let bottom = max(-self.adjustedContentInset.top, self.contentSize.height - self.bounds.height + self.adjustedContentInset.bottom)
-                source.controls.displayedReply = bottom - self.contentOffset.y <= 1 && !self.isDragging && !self.isDecelerating
+                source.controls.displayedReply = self.webRows.keys.allSatisfy { self.heights[$0] != nil } && bottom - self.contentOffset.y <= 1 && !self.isDragging && !self.isDecelerating
                     ? source.readTarget : nil
             }
         }
@@ -292,15 +320,203 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         let width = columnWidth
         let first = timeline.index(at: top - max(1.5 * viewport, -buffer))
         let last = timeline.index(at: top + viewport + max(viewport, buffer))
-        prepareMarkdown(beyond: buffer <= 0 ? first : last, step: buffer <= 0 ? -1 : 1)
+        let origin = timeline.tops[first]
+        var placements: [ReaderPage.Placement] = []
         let visible = Set(rows[first...last])
         for key in mounted.keys where !visible.contains(key) { unmount(key) }
+        for key in webRows.keys where !visible.contains(key) { unmount(key) }
         for i in first...last {
             let key = rows[i]
-            if mounted[key] == nil { configure(key, at: i) }
+            if mounted[key] == nil && webRows[key] == nil { configure(key, at: i) }
+            if let row = webRows[key] {
+                placements.append(.init(row: row, top: timeline.tops[i] - origin))
+            }
             mounted[key]?.frame = CGRect(
                 x: (bounds.width - width) / 2, y: timeline.tops[i], width: width, height: max(1, heights[key] ?? 180)
             )
         }
+        reader.view.frame = CGRect(x: (bounds.width - width) / 2, y: origin, width: width,
+            height: max(viewport, timeline.tops[last] - origin + (heights[rows[last]] ?? 180)))
+        reader.update(placements, dark: traitCollection.userInterfaceStyle == .dark,
+                      scale: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17)
     }
+}
+
+
+struct ReaderRow: Encodable, Equatable {
+    struct Item: Encodable, Equatable {
+        let id: String
+        let kind: String
+        var text: String?
+        var tool: KotoToolCallSummary?
+        var status: String?
+
+        init(id: String, kind: String, text: String? = nil, tool: KotoToolCallSummary? = nil) {
+            self.id = id
+            self.kind = kind
+            self.text = text
+            self.tool = tool
+        }
+
+        init(_ step: KotoADEStepItem) {
+            switch step {
+            case .thinking(let id, let text, _): self.init(id: id, kind: "thinking", text: text)
+            case .toolCall(let id, let summary): self.init(id: id, kind: "tool", tool: summary)
+            }
+        }
+    }
+
+    let id: String
+    let mode: String
+    var items: [Item] = []
+    var text: String?
+    var user = false
+    var running = false
+    var timestamp: Double?
+    var skills: [String] = []
+
+    static func coding(_ turn: KotoADEAssistantTurn) -> Self {
+        var row = Self(id: turn.id, mode: "coding", running: turn.isRunning,
+                       timestamp: turn.completedAt.map { $0.timeIntervalSince1970 * 1000 })
+        for work in turn.workGroup?.items ?? turn.unwrappedWorkItems {
+            switch work {
+            case .stepGroup(_, let steps, _): row.items += steps.map(Item.init)
+            case .singleStep(let step): row.items.append(Item(step))
+            case .standaloneTool(let id, let summary):
+                row.items.append(Item(id: id, kind: "tool", tool: summary))
+            case .requestHistory(let request):
+                var item = Item(id: work.id, kind: request.kind == .permission ? "approval" : "askQuestion",
+                                text: [request.title, request.message].compactMap { $0 }.joined(separator: "\n"))
+                if request.status == .cancelled { item.status = "aborted" }
+                else if request.decision == .decline { item.status = "skipped" }
+                row.items.append(item)
+            case .intermediateMarkdown(let id, let text):
+                row.items.append(Item(id: id, kind: "markdown", text: text))
+            }
+        }
+        for (id, text) in zip(turn.markdownIDs, turn.markdownSegments) {
+            row.items.append(Item(id: id, kind: "markdown", text: text))
+        }
+        return row
+    }
+}
+
+// One offline page per conversation. UIKit owns the reading position and native
+// cards. Only rows in the existing layout window cross the WebKit boundary.
+final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    struct Placement: Encodable, Equatable {
+        let row: ReaderRow
+        let top: CGFloat
+    }
+
+    let view: WKWebView
+    private var loaded = false
+    private var placements: [Placement] = []
+    private var displayed: [String: ReaderRow] = [:]
+    private var theme = ""
+    private var scale: CGFloat = 1
+    var event: ((String, Any) -> Void)?
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        view = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        view.navigationDelegate = self
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
+        view.scrollView.isScrollEnabled = false
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        config.userContentController.add(self, name: "reader")
+        load()
+    }
+
+    func detach() {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
+        event = nil
+    }
+
+    private func load() {
+        guard let dir = KotoReaderBundle.directoryURL else { return }
+        loaded = false
+        displayed.removeAll()
+        view.loadFileURL(dir.appendingPathComponent("reader.html"), allowingReadAccessTo: dir)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { load() }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loaded = true
+        render()
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        action.request.url?.isFileURL == true && action.request.url?.lastPathComponent == "reader.html" ? .allow : .cancel
+    }
+
+    func update(_ next: [Placement], dark: Bool, scale: CGFloat) {
+        let appearance = dark ? "dark" : "light"
+        guard next != placements || appearance != theme || scale != self.scale else { return }
+        placements = next
+        theme = appearance
+        self.scale = scale
+        render()
+    }
+
+    private func render() {
+        // Repositioning and streaming must not resend earlier message bodies.
+        struct Patch: Encodable {
+            let id: String
+            let top: CGFloat
+            let row: ReaderRow?
+        }
+        guard loaded else { return }
+        let patches = placements.map { placement in
+            let row = placement.row
+            return Patch(id: row.id, top: placement.top, row: displayed[row.id] == row ? nil : row)
+        }
+        guard let bytes = try? JSONEncoder().encode(patches),
+              let rows = try? JSONSerialization.jsonObject(with: bytes) else { return }
+        displayed = Dictionary(placements.map { ($0.row.id, $0.row) }, uniquingKeysWith: { _, last in last })
+        view.callAsyncJavaScript("window.renderRows(rows, theme, scale)",
+                                 arguments: ["rows": rows, "theme": theme, "scale": scale],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let data = message.body as? [String: Any],
+              let action = data["action"] as? String, let value = data["value"] else { return }
+        if action == "copy", let text = value as? String { UIPasteboard.general.string = text }
+        else { event?(action, value) }
+    }
+}
+
+struct ReaderPreview: UIViewRepresentable {
+    @Environment(\.openURL) private var openURL
+    let text: String
+    let cwd: String
+    let navigate: (KotoSessionFileLocation) -> Void
+
+    func makeCoordinator() -> ReaderPage { ReaderPage() }
+    func makeUIView(context: Context) -> WKWebView {
+        let view = context.coordinator.view
+        view.scrollView.isScrollEnabled = true
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.event = { action, value in
+            guard let string = value as? String, let url = URL(string: string) else { return }
+            if action == "file", let location = KotoSessionFileLocation(url: url, cwd: cwd) {
+                navigate(location)
+            } else if action == "link", ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                openURL(url)
+            }
+        }
+        context.coordinator.update([.init(row: ReaderRow(id: "preview", mode: "preview", text: text), top: 0)],
+                                   dark: context.environment.colorScheme == .dark,
+                                   scale: UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection).pointSize / 17)
+    }
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: ReaderPage) { coordinator.detach() }
 }

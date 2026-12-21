@@ -27,6 +27,7 @@ let package = Package(
             ],
             resources: [
                 .copy("Resources"),
+                .copy("Reader"),
             ]
         ),
         .testTarget(

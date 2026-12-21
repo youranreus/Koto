@@ -1,0 +1,36 @@
+html,
+body {
+  background: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+.readerRow {
+  position: absolute;
+  inset-inline: 0;
+  overflow-wrap: anywhere;
+  --koto-msg-font-size: 15px;
+  --koto-coding-line-height: 1.55;
+}
+.readerRow .timeSeparator {
+  display: none;
+}
+.readerRow .assistantHoverMeta,
+.readerRow .turnFooter,
+.readerRow .userHoverMeta {
+  opacity: 1;
+}
+.readerRow .assistantBubble,
+.readerRow .userBubble {
+  max-width: 94%;
+}
+.readerRow button {
+  max-width: 100%;
+  white-space: normal;
+}
+.readerRow pre:not(.codePre) {
+  max-width: 100%;
+  overflow: auto;
+}
+.readerRow .userBubbleBody,
+.readerRow .thinkingBody {
+  white-space: normal;
+}

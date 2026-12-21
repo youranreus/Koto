@@ -2929,74 +2929,6 @@ body {
 }
 
 /* ---------- Rich Markdown, Code Blocks, Wide Tables, Math, Charts, Links ---------- */
-.richMarkdown {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 100%;
-}
-.richMarkdown p {
-  margin: 0;
-}
-.richMarkdown h1 {
-  margin: 4px 0 0;
-  font-size: var(--koto-heading1-font-size);
-  line-height: var(--koto-heading1-line-height);
-  font-weight: 600;
-}
-.richMarkdown h2 {
-  margin: 4px 0 0;
-  font-size: var(--koto-heading2-font-size);
-  line-height: var(--koto-heading2-line-height);
-  font-weight: 600;
-}
-.richMarkdown h3 {
-  margin: 2px 0 0;
-  font-size: var(--koto-heading3-font-size);
-  line-height: var(--koto-heading3-line-height);
-  font-weight: 600;
-}
-.richMarkdown h4 {
-  margin: 0;
-  font-size: var(--koto-heading4-font-size);
-  line-height: var(--koto-heading4-line-height);
-  font-weight: 600;
-  color: var(--koto-text-primary);
-}
-.richMarkdown h5 {
-  margin: 0;
-  font-size: var(--koto-heading5-font-size);
-  line-height: var(--koto-heading5-line-height);
-  font-weight: 600;
-}
-.richMarkdown ul,
-.richMarkdown ol {
-  margin: 0;
-  padding-inline-start: 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.richMarkdown li::marker {
-  color: var(--koto-text-tertiary);
-}
-.richMarkdown blockquote {
-  margin: 0;
-  padding: 2px 0 2px 12px;
-  position: relative;
-  color: var(--koto-text-secondary);
-}
-.richMarkdown blockquote::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  border-radius: var(--koto-radius-full);
-  background: var(--koto-border-primary);
-}
-
 .inlineCode {
   display: inline;
   font-family: var(--koto-font-mono);
@@ -4880,4 +4812,24 @@ body {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.codePre > code:not(.codeLines) {
+  font: var(--koto-code-font-size) / var(--koto-code-line-height) var(--koto-font-mono);
+  white-space: pre;
+}
+.codeBlock[data-wrap="true"] .codePre > code:not(.codeLines) {
+  white-space: pre-wrap;
+}
+@media (hover: none) {
+  .codeFloatingPill {
+    opacity: 1;
+  }
+  .codeBlockHeader {
+    min-height: 44px;
+  }
+}
+.tableCard .tableScroll table {
+  display: table;
+  min-width: 100%;
 }

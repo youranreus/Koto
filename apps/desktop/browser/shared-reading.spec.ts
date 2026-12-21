@@ -1,0 +1,230 @@
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { build } from "esbuild";
+import fixture from "../src/design/reading-fixture.json" with { type: "json" };
+
+for (const mobile of [false, true])
+  test(mobile ? "离线 iOS 阅读页" : "桌面阅读页", async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.context().setOffline(true);
+    await page.addInitScript(() => {
+      Object.assign(window, {
+        events: [],
+        webkit: {
+          messageHandlers: {
+            reader: { postMessage: (event: unknown) => Reflect.get(window, "events").push(event) },
+          },
+        },
+      });
+    });
+    if (mobile)
+      await page.goto(
+        pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+      );
+    else {
+      const path = info.outputPath("mac.html");
+      await writeFile(
+        path,
+        '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="mac.css"><main style="padding:16px"></main><script src="mac.js"></script>',
+      );
+      await build({
+        stdin: {
+          resolveDir: resolve("src/design"),
+          loader: "tsx",
+          contents: `
+ import {createRoot} from "react-dom/client";
+ import {useState} from "react";
+ import {CodingTurnView} from "./message-views.tsx";
+ import "./style.css";
+ const root=createRoot(document.querySelector("main"));
+ const emit=(action,value)=>window.events.push({action,value});
+ function Mac({user,intro,text,running}){
+ const [folds,set]=useState({});
+ return <CodingTurnView turn={{id:"turn",userText:user,userTimestampMs:Date.now(),isGenerating:running,items:[
+ {id:"intro",kind:"markdown",text:intro,startMs:1},
+ {id:"read",kind:"read",label:"src/app.ts",path:"src/app.ts",startMs:2,status:"done"},
+ {id:"cmd",kind:"command",label:"pnpm test",command:"pnpm test",startMs:3,status:"done"},
+ {id:"text",kind:"markdown",text,startMs:4,streaming:running}]}}
+ sessionId="sample" agentFontSize={15} foldOverrides={folds} onToggleFold={(key,next)=>set({...folds,[key]:next})}
+ callbacks={{sessionKind:"coding",onCopyRecord:r=>emit("copy",r.text),onOpenFile:f=>emit("file",f.path+":"+f.line)}} isLatestTurn/>;
+ }
+ window.update=props=>root.render(<Mac {...props}/>);
+ `,
+        },
+        jsx: "automatic",
+        bundle: true,
+        minify: true,
+        outfile: info.outputPath("mac.js"),
+      });
+      await page.goto(pathToFileURL(path).href);
+    }
+    async function display(text: string, running = true) {
+      await page.evaluate(
+        ({ user, intro, text, running }) => {
+          const update = Reflect.get(window, "update");
+          if (update) return update({ user, intro, text, running });
+          Reflect.get(window, "renderRows")(
+            [
+              {
+                top: 16,
+                row: { id: "user", mode: "coding", user: true, text: user, timestamp: Date.now() },
+              },
+              {
+                top: 90,
+                row: {
+                  id: "turn",
+                  mode: "coding",
+                  running,
+                  timestamp: Date.now(),
+                  items: [
+                    { id: "intro", kind: "markdown", text: intro },
+                    {
+                      id: "read",
+                      kind: "tool",
+                      tool: { title: "src/app.ts", kind: "read", status: "completed" },
+                    },
+                    {
+                      id: "cmd",
+                      kind: "tool",
+                      tool: { title: "pnpm test", kind: "execute", status: "completed" },
+                    },
+                    { id: "text", kind: "markdown", text },
+                  ],
+                },
+              },
+            ],
+            "light",
+            1,
+          );
+        },
+        { ...fixture, text, running },
+      );
+      await expect(page.getByText(fixture.intro)).toBeVisible();
+    }
+    await display("选中正文");
+    await page.getByText("选中正文").evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    });
+    await display("选中正文，继续生成");
+    await expect(page.locator("main")).toContainText("选中正文，继续生成");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("选中正文");
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    await display("[文件](https://example.com");
+    await expect(page.getByRole("button", { name: "example.com", exact: false })).toHaveCount(0);
+    await display(fixture.text.slice(0, 45));
+    await expect(page.getByRole("heading")).toHaveText("适配器验证");
+    await page.screenshot({ path: info.outputPath("stream.png") });
+    await display(fixture.text, false);
+    await expect(page.locator("hr")).toHaveCount(1);
+    await expect(page.locator("table")).toHaveCount(1);
+    await expect(page.locator("pre code span").first()).toBeAttached();
+    await expect(page.locator("math")).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath("settled.png") });
+    await page.getByRole("button", { name: "复制代码" }).click();
+    await page.getByRole("button", { name: "文件", exact: true }).click();
+    expect(await page.evaluate(() => Reflect.get(window, "events"))).toEqual(
+      expect.arrayContaining([
+        { action: "copy", value: "const order = [1, 2, 3];" },
+        { action: "file", value: "src/app.ts:12" },
+      ]),
+    );
+    await page.locator("[data-activity-group] > button").click();
+    await expect(page.locator("[data-step-kind]")).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("expanded.png") });
+    await display("~~~mermaid\ngraph TD\n A-->B");
+    await expect(page.locator("pre")).toContainText("A-->B");
+    await display("~~~mermaid\ngraph TD\n A-->B\n~~~", false);
+    await expect(page.locator('img[alt*="graph"]')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+test("离线阅读保留工具展开状态，窄屏大字时表格与代码独立滚动", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.context().setOffline(true);
+  await page.goto(
+    pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+  );
+  const row = {
+    id: "a",
+    mode: "coding",
+    items: [
+      {
+        id: "read",
+        kind: "tool",
+        tool: { kind: "read", title: "src/app.ts", status: "completed" },
+      },
+      {
+        id: "cmd",
+        kind: "tool",
+        tool: { kind: "execute", title: "pnpm test", status: "completed" },
+      },
+      {
+        id: "text",
+        kind: "markdown",
+        text: "|第一列很长很长|第二列很长很长|第三列很长很长|\n|---|---|---|\n|一|二|三|\n\n~~~ts\nconst value = 'abcdefghijklmnopqrstuvwxyz';\n~~~",
+      },
+    ],
+  };
+  async function display(visible: boolean) {
+    await page.evaluate(
+      ({ row, visible }) =>
+        Reflect.get(window, "renderRows")(visible ? [{ row, top: 0 }] : [], "dark", 1.4),
+      { row, visible },
+    );
+  }
+  await display(true);
+  await page.locator("[data-activity-group] > button").click();
+  await expect(page.locator("[data-step-kind]")).toHaveCount(2);
+  await display(false);
+  await expect(page.locator("table")).toHaveCount(0);
+  await display(true);
+  await expect(page.locator("[data-step-kind]")).toHaveCount(2);
+  for (const selector of ["[data-table-scroll]", "[data-code-scroll]"])
+    expect(await page.locator(selector).evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+      true,
+    );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("离线重开后助理双方、思考与文件预览遵守同一排版和操作边界", async ({ page }) => {
+  await page.context().setOffline(true);
+  const url = pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href;
+  await page.goto(url);
+  for (const mode of ["user", "assistant", "thinking", "preview"]) {
+    const text = fixture.text + "\n\n<script>window.untrusted=1</script>";
+    await page.evaluate(
+      ({ text, mode }) => {
+        const row =
+          mode === "thinking"
+            ? { id: mode, mode: "coding", items: [{ id: "t", kind: "thinking", text }] }
+            : {
+                id: mode,
+                mode: mode === "preview" ? mode : "assistant",
+                user: mode === "user",
+                text,
+              };
+        Reflect.get(window, "renderRows")([{ row, top: 0 }], "dark", 1);
+      },
+      { text, mode },
+    );
+    if (mode === "thinking") await page.locator("[data-thinking-step] button").first().click();
+    await expect(page.locator("h2")).toHaveText("适配器验证");
+    await expect(page.locator("hr")).toHaveCount(1);
+    await expect(page.locator("table")).toHaveCount(1);
+    await expect(page.locator("math")).toHaveCount(1);
+    expect(await page.evaluate(() => Reflect.get(window, "untrusted"))).toBeUndefined();
+    if (mode === "preview") {
+      await expect(
+        page.locator("[data-coding-turn], [data-transcript-kind], [data-thinking-step]"),
+      ).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "代码块设置" })).toHaveCount(0);
+    }
+  }
+});

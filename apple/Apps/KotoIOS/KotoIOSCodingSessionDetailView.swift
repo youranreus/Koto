@@ -146,19 +146,26 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
                 if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil || pane?.failure == .offline,
                    pane?.pendingLocation == nil, tab.targetLines == location.lines, !tab.snapshot.content.isEmpty {
-                    ScrollView([.horizontal, .vertical]) {
-                        LazyVStack(alignment: .leading, spacing: 5) {
-                            ForEach(tab.lines.enumerated(), id: \.offset) { index, line in
-                                let number = tab.snapshot.startLine + index
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(String(number)).foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                    Text(verbatim: line).textSelection(.enabled)
-                                }
-                                .background(location.lines?.contains(number) == true
-                                    ? KotoDesignTokens.accentColor.opacity(0.14) : Color.clear)
-                            }
+                    if location.lines == nil && ["md", "markdown", "mdown"].contains((location.path as NSString).pathExtension.lowercased()) {
+                        ReaderPreview(text: tab.snapshot.content, cwd: model.activeCodingSession?.cwd ?? "") { target in
+                            guard model.activeCodingSessionId == reference.sessionID else { return }
+                            fileReference = FileReference(sessionID: reference.sessionID, location: target)
                         }
-                        .font(KotoDesignTokens.Typography.codeBlock.monospacedDigit())
+                    } else {
+                        ScrollView([.horizontal, .vertical]) {
+                            LazyVStack(alignment: .leading, spacing: 5) {
+                                ForEach(tab.lines.enumerated(), id: \.offset) { index, line in
+                                    let number = tab.snapshot.startLine + index
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(String(number)).foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                        Text(verbatim: line).textSelection(.enabled)
+                                    }
+                                    .background(location.lines?.contains(number) == true
+                                        ? KotoDesignTokens.accentColor.opacity(0.14) : Color.clear)
+                                }
+                            }
+                            .font(KotoDesignTokens.Typography.codeBlock.monospacedDigit())
+                        }
                     }
                 } else if pane?.pendingLocation != nil || pane == nil {
                     ProgressView()
@@ -293,9 +300,19 @@ struct KotoIOSCodingSessionDetailView: View {
                 }),
                 rowContext: skillNames,
                 readTarget: readTarget,
-                markdownTexts: { segment in
-                    if case .assistantTurn(let turn) = segment, !turn.isRunning { return turn.markdownSegments }
-                    return []
+                cwd: session?.cwd ?? "",
+                openReview: { model.toggleCodingDiffView() },
+                webRow: { segment in
+                    switch segment {
+                    case .assistantTurn(let turn): return .coding(turn)
+                    case .userMessage(let entry):
+                        guard case .userMessage(let text, let attachments, _, .confirmed) = entry.kind,
+                              attachments.isEmpty, !(isMindOrigin && entry.id == firstUserEntryId) else { return nil }
+                        return ReaderRow(id: entry.id, mode: "coding", text: text, user: true,
+                            timestamp: KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 },
+                            skills: skillNames.sorted())
+                    default: return nil
+                    }
                 },
                 row: { index, cache in
                     let segment = segments[index]

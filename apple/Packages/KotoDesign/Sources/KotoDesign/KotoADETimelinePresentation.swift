@@ -527,6 +527,7 @@ public struct KotoADEAssistantTurn: Sendable, Equatable, Identifiable {
     public let turnId: String?
     public let workGroup: KotoADEWorkGroup?
     public let unwrappedWorkItems: [KotoADEWorkItem]
+    public let markdownIDs: [String]
     public let markdownSegments: [String]
     public let completedAt: Date?
     public let workDurationMs: Double?
@@ -699,6 +700,7 @@ public enum KotoADETimelineBuilder: Sendable {
                     turnId: turn.turnId,
                     workGroup: turn.workGroup,
                     unwrappedWorkItems: turn.unwrappedWorkItems,
+                    markdownIDs: turn.markdownIDs,
                     markdownSegments: turn.markdownSegments,
                     completedAt: turn.completedAt,
                     workDurationMs: turn.workDurationMs,
@@ -759,11 +761,13 @@ public enum KotoADETimelineBuilder: Sendable {
             }
         }
 
+        var markdownIDs = finalAssistantEntries.map(\.id)
         var markdownSegments = finalAssistantEntries.compactMap { entry -> String? in
             if case .assistantMessage(let text) = entry.kind { return text }
             return nil
         }
         if let activeStream, !activeStream.markdown.isEmpty {
+            markdownIDs.append("stream-answer-\(activeStream.turnId)")
             markdownSegments.append(activeStream.markdown)
         }
 
@@ -819,6 +823,7 @@ public enum KotoADETimelineBuilder: Sendable {
             turnId: buffer.turnId,
             workGroup: workGroup,
             unwrappedWorkItems: shouldWrapInWorkGroup ? [] : workItems,
+            markdownIDs: markdownIDs,
             markdownSegments: markdownSegments,
             completedAt: completedAt,
             workDurationMs: workDurationMs,

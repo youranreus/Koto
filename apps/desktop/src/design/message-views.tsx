@@ -245,6 +245,7 @@ export function UserMessageBubble({
   onCopyRecord,
   onOpenFile,
   onOpenSource,
+  onOpenLink,
   resolveSourceLabel,
   onQuote,
 }: {
@@ -261,6 +262,7 @@ export function UserMessageBubble({
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenSource?: ((uri: string) => void) | undefined;
   resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
+  onOpenLink?: RichContentCallbacks["onOpenLink"];
   onQuote?: (() => void) | undefined;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -298,7 +300,20 @@ export function UserMessageBubble({
   const nonKotoReferences = references?.filter((uri) => !uri.startsWith("koto://"));
   const segments = (() => {
     let offset = 0;
-    return parseInlineMentions(text, nonKotoReferences).map((seg) => {
+    const parsed = parseInlineMentions(text, nonKotoReferences);
+    // Leave ordinary Markdown intact, including links inside lists and math.
+    const rich =
+      !nonKotoReferences?.length &&
+      !attachments?.length &&
+      !parsed.some(
+        (seg) =>
+          seg.kind === "attachment" ||
+          seg.kind === "quote" ||
+          seg.kind === "koto" ||
+          (seg.kind === "skill" && skillLabels?.has(seg.name)),
+      ) &&
+      !/\[(?:file|skill):|(?:^|\s)@[\w./-]+\.\w+/.test(text);
+    return (rich ? [{ kind: "text" as const, text }] : parsed).map((seg) => {
       const len = seg.kind === "text" ? seg.text.length : seg.label.length;
       const key = `${offset}:${seg.kind}:${seg.kind === "text" ? seg.text.slice(0, 10) : seg.label}`;
       offset += len;
@@ -425,7 +440,18 @@ export function UserMessageBubble({
                 </span>
               );
             }
-            return <Fragment key={key}>{seg.text}</Fragment>;
+            return (
+              <RichMarkdown
+                key={key}
+                text={seg.text}
+                callbacks={{
+                  sessionKind: "coding",
+                  onOpenFile,
+                  onOpenLink: onOpenLink ?? onOpenSource,
+                  onCopyRecord,
+                }}
+              />
+            );
           })}
           {separateAttachments.map((att, idx) => (
             <Fragment key={att.id}>
@@ -536,6 +562,7 @@ export function AssistantTranscriptView({
                 extraTopMarginPx={meta?.extraTopMarginPx ?? 0}
                 onCopyRecord={callbacks.onCopyRecord}
                 onOpenFile={callbacks.onOpenFile}
+                onOpenLink={callbacks.onOpenLink}
                 onOpenSource={onOpenSource}
                 resolveSourceLabel={resolveSourceLabel}
               />
@@ -592,7 +619,7 @@ export function AssistantTranscriptView({
                   />
                 </div>
               ) : (
-                <div className={`assistantBubble message assistant ${cornerClasses}`}>
+                <div className={`assistantBubble richMarkdown message assistant ${cornerClasses}`}>
                   {msg.text.trim() && (
                     <RichMarkdown text={msg.text} streaming={msg.streaming} callbacks={callbacks} />
                   )}
@@ -683,6 +710,7 @@ function DotGridLoader() {
 }
 
 function ThinkingStepView({
+  callbacks,
   item,
   stepFoldKey,
   foldOverrides,
@@ -691,6 +719,7 @@ function ThinkingStepView({
 }: {
   item: ActivityTurnItem;
   stepFoldKey: string;
+  callbacks: RichContentCallbacks;
   foldOverrides: Record<string, boolean>;
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
@@ -701,7 +730,7 @@ function ThinkingStepView({
   const headerOnly = parsed.title.length > 0 && !parsed.hasBodyContent;
   const useHeader = headerOnly || (Boolean(item.parseHeaders) && parsed.title.length > 0);
   const expandable = isRunning ? hasRawText : !headerOnly && hasRawText;
-  const bodyText = isRunning ? (item.detail ?? "") : parsed.body;
+  const bodyText = isRunning || !useHeader ? (item.detail ?? "") : parsed.body;
 
   // Grok Build CL: separate open states for streaming (default OPEN) vs completed (default CLOSED -> auto-collapse!)
   const streamingFoldKey = `${stepFoldKey}:streaming`;
@@ -750,7 +779,7 @@ function ThinkingStepView({
       </button>
       {open && bodyText && (
         <div className="thinkingBody" data-thinking-body="true">
-          {bodyText}
+          <RichMarkdown text={bodyText} callbacks={callbacks} />
         </div>
       )}
     </div>
@@ -927,6 +956,7 @@ function ActivityStepRow({
   if (item.kind === "thinking") {
     return (
       <ThinkingStepView
+        callbacks={callbacks}
         item={item}
         stepFoldKey={stepFoldKey}
         foldOverrides={foldOverrides}
@@ -1116,6 +1146,7 @@ function ActivityGroupView({
   if (isSingleThinking && row.items[0]) {
     return (
       <ThinkingStepView
+        callbacks={callbacks}
         item={row.items[0]}
         stepFoldKey={`${sessionId}::${turnId}::step:${row.items[0].id}`}
         foldOverrides={foldOverrides}
@@ -1249,7 +1280,7 @@ function renderGroupedRow(
     return (
       <div
         key={row.id}
-        className={`codingProseBlock message${animateEnter ? " messageEnter" : ""}`}
+        className={`codingProseBlock richMarkdown message${animateEnter ? " messageEnter" : ""}`}
       >
         <RichMarkdown text={row.item.text} streaming={row.item.streaming} callbacks={callbacks} />
       </div>
@@ -1290,7 +1321,6 @@ function renderGroupedRow(
 export function CodingTurnView({
   sessionId,
   turn,
-  showPublicProseAlways,
   foldOverrides,
   onToggleFold,
   agentFontSize,
@@ -1303,7 +1333,6 @@ export function CodingTurnView({
 }: {
   sessionId: string;
   turn: CodingTurn;
-  showPublicProseAlways: boolean;
   foldOverrides: Record<string, boolean>;
   onToggleFold: (key: string, next: boolean, sourceIds?: readonly string[]) => void;
   agentFontSize: number;
@@ -1318,7 +1347,6 @@ export function CodingTurnView({
 
   const rows = buildTurnRows(turn.items, {
     isGenerating: turn.isGenerating,
-    showPublicProseAlways,
   });
 
   // Compute which top-level ActivityGroups are currently expanded (for Grok Build Pit & IY rules)
@@ -1388,72 +1416,26 @@ export function CodingTurnView({
       data-rail-item={turn.id}
       data-generating={turn.isGenerating ? "true" : "false"}
     >
-      <UserMessageBubble
-        skillLabels={turn.skillLabels}
-        steered={turn.steered}
-        text={turn.userText}
-        timestampMs={turn.userTimestampMs}
-        attachments={turn.userAttachments}
-        references={turn.userReferences}
-        animateEnter={animateEnter}
-        onCopyRecord={callbacks.onCopyRecord}
-        onOpenFile={callbacks.onOpenFile}
-        onQuote={
-          onQuoteMessage && userSeq !== undefined ? () => onQuoteMessage(userSeq) : undefined
-        }
-      />
+      {turn.userText || turn.userAttachments?.length || turn.userReferences?.length ? (
+        <UserMessageBubble
+          skillLabels={turn.skillLabels}
+          steered={turn.steered}
+          text={turn.userText}
+          timestampMs={turn.userTimestampMs}
+          attachments={turn.userAttachments}
+          references={turn.userReferences}
+          animateEnter={animateEnter}
+          onCopyRecord={callbacks.onCopyRecord}
+          onOpenFile={callbacks.onOpenFile}
+          onOpenLink={callbacks.onOpenLink}
+          onQuote={
+            onQuoteMessage && userSeq !== undefined ? () => onQuoteMessage(userSeq) : undefined
+          }
+        />
+      ) : null}
 
       <div className="codingReplyLane">
         {rows.map((row) => {
-          if (row.type === "workGroup") {
-            const wgKey = `${sessionId}::${turn.id}::${row.id}`;
-            const sourceOverrides = row.sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
-            // Grok Build #w unfoldLatestTurn: latest live-watched turn stays open on completion;
-            // historical/reloaded turns default closed (unless hasError).
-            const wgOpen = resolveFoldOpen({
-              overrides: sourceOverrides,
-              groupOverride: foldOverrides[wgKey],
-              defaultOpen: Boolean(row.hasError || turn.unfoldOnComplete),
-            });
-            const label = formatWorkDuration(row.durationMs);
-            return (
-              <div
-                key={row.id}
-                className="workGroup"
-                data-work-group="true"
-                data-has-error={row.hasError ? "true" : "false"}
-                data-open={wgOpen ? "true" : "false"}
-                style={{ fontSize: `${agentFontSize}px` }}
-              >
-                <button
-                  type="button"
-                  className="workGroupHeader"
-                  aria-expanded={wgOpen}
-                  onClick={() => onToggleFold(wgKey, !wgOpen, row.sourceIds)}
-                >
-                  <span className="workGroupTitle">{`已工作${label ? ` 用时 ${label}` : ""}`}</span>
-                  <span className={`stepChevron ${wgOpen ? "open" : ""}`} aria-hidden="true">
-                    <Icon name="chevron-right" size="xs" />
-                  </span>
-                </button>
-                {wgOpen && (
-                  <div className="workGroupBody">
-                    {row.children.map((child) =>
-                      renderGroupedRow(
-                        child,
-                        sessionId,
-                        turn.id,
-                        foldOverrides,
-                        onToggleFold,
-                        agentFontSize,
-                        callbacks,
-                      ),
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          }
           return renderGroupedRow(
             row,
             sessionId,

@@ -30,3 +30,9 @@ public enum KotoDiffWebBundle: Sendable {
         return try JSONDecoder().decode(KotoDiffWebManifest.self, from: data)
     }
 }
+
+public enum KotoReaderBundle {
+    public static var directoryURL: URL? {
+        Bundle.module.url(forResource: "Reader", withExtension: nil)
+    }
+}

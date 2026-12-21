@@ -5,10 +5,10 @@
 .block {
   position: relative;
 }
-.block code span {
+.markdown code span[style*="--light"] {
   color: var(--light);
 }
-[data-theme="dark"] .block code span {
+[data-theme="dark"] .markdown code span[style*="--light"] {
   color: var(--dark);
 }
 .transcript {
@@ -297,4 +297,50 @@
 }
 button.mention {
   cursor: pointer;
+}
+.markdown hr {
+  border: 0;
+  border-top: 1px solid currentColor;
+  opacity: 0.3;
+}
+.markdown :is(th, td) {
+  white-space: nowrap;
+}
+.language {
+  font: 0.85em var(--koto-font-mono);
+  user-select: none;
+}
+@media (hover: none) {
+  .block > .copy {
+    opacity: 1;
+  }
+}
+.formula,
+.markdown > pre {
+  overflow: auto;
+}
+.block img {
+  display: block;
+  max-width: 100%;
+  background: white;
+}
+.markdown {
+  white-space: normal;
+  max-width: 100%;
+}
+.markdown :where(:not(pre)) > code {
+  display: inline;
+}
+.markdown .mention {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--koto-spacing-xxs);
+  vertical-align: baseline;
+  max-width: 100%;
+}
+.markdown li:has(> input[type="checkbox"]) {
+  list-style: none;
+}
+.markdown input[type="checkbox"] {
+  margin-inline-start: -1.3em;
 }

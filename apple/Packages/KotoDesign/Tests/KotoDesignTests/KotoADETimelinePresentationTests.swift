@@ -140,6 +140,7 @@ struct KotoADETimelinePresentationTests {
             } else {
                 Issue.record("Expected task tool call to break StepGroup as standaloneTool")
             }
+            #expect(turn1.markdownIDs == ["a1", "a2"])
             #expect(turn1.copyableMarkdown == "First paragraph.\n\nSecond paragraph.")
         } else {
             Issue.record("Expected segment[1] to be assistantTurn")

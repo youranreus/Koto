@@ -1,0 +1,139 @@
+import { useState } from "react";
+import { resolveActivityStatus, toolActivity } from "../desktop/tool-activity.ts";
+import { extractToolData } from "../desktop/tool-data.ts";
+import type { TurnItem } from "./conversation-engine.ts";
+import { AssistantTranscriptView, CodingTurnView, UserMessageBubble } from "./message-views.tsx";
+import { type RichContentCallbacks, RichMarkdown } from "./rich-content.tsx";
+
+type Item =
+  | {
+      id: string;
+      kind: "markdown" | "thinking" | "approval" | "askQuestion";
+      status?: "skipped" | "aborted";
+      text: string;
+    }
+  | {
+      id: string;
+      kind: "tool";
+      tool: {
+        title: string;
+        kind?: string;
+        status: string;
+        toolCallId?: string;
+        rawInput?: unknown;
+        rawOutput?: unknown;
+      };
+    };
+export type ReaderRow = {
+  id: string;
+  mode: "coding" | "assistant" | "preview";
+  items?: Item[];
+  text?: string;
+  user?: boolean;
+  running?: boolean;
+  timestamp?: number;
+  skills?: string[];
+};
+
+export function post(action: string, value: unknown) {
+  (
+    window as Window & {
+      webkit?: { messageHandlers: { reader?: { postMessage: (message: unknown) => void } } };
+    }
+  ).webkit?.messageHandlers.reader?.postMessage({ action, value });
+}
+function activity(item: Item, running: boolean): TurnItem {
+  const base = { id: item.id, startMs: 0 };
+  if (item.kind === "markdown")
+    return { ...base, kind: item.kind, text: item.text, streaming: running };
+  if (item.kind !== "tool")
+    return {
+      ...base,
+      kind: item.kind,
+      detail: item.text,
+      label: item.text,
+      status: item.status ?? (item.kind === "thinking" && running ? "running" : "done"),
+    };
+  const t = item.tool;
+  const data = extractToolData(t.rawInput, t.rawOutput);
+  const row = {
+    id: item.id,
+    kind: "step" as const,
+    text: t.title,
+    toolTitle: t.title,
+    toolKind: t.kind ?? "",
+    toolStatus: t.status,
+    toolCallId: t.toolCallId ?? item.id,
+    ...(data ? { toolData: data } : {}),
+  };
+  return { ...base, ...toolActivity(row), status: resolveActivityStatus(row, false) };
+}
+// There is one JS realm per session. Keep disclosure choices when UIKit
+// unmounts offscreen rows, without storing any message content.
+const disclosures = new Map<string, Record<string, boolean>>();
+export function MobileRow({ row }: { row: ReaderRow }) {
+  const [folds, setFolds] = useState<Record<string, boolean>>(() => disclosures.get(row.id) ?? {});
+  const callbacks: RichContentCallbacks = {
+    sessionKind: row.mode === "assistant" ? "assistant" : "coding",
+    onCopyRecord: (record) => post("copy", record.text),
+    onOpenFile: (file) => post("file", file.line ? `${file.path}:${file.line}` : file.path),
+    onOpenLink: (url) => post("link", url),
+  };
+  const text = row.text ?? "";
+  const timestampMs = row.timestamp ?? Date.now();
+  if (row.mode === "preview") return <RichMarkdown preview text={text} callbacks={callbacks} />;
+  if (row.mode === "assistant")
+    return (
+      <AssistantTranscriptView
+        messages={[
+          {
+            id: row.id,
+            role: row.user ? "user" : "assistant",
+            text,
+            timestampMs,
+            streaming: row.running,
+          },
+        ]}
+        waitingVariant="none"
+        callbacks={callbacks}
+        onOpenSource={(url) => post("link", url)}
+      />
+    );
+  if (row.user)
+    return (
+      <UserMessageBubble
+        text={text}
+        timestampMs={timestampMs}
+        skillLabels={new Map(row.skills?.map((name) => [name, name]))}
+        onCopyRecord={callbacks.onCopyRecord}
+        onOpenFile={callbacks.onOpenFile}
+        onOpenSource={(url) => post("link", url)}
+      />
+    );
+  const items = row.items ?? [];
+  return (
+    <CodingTurnView
+      sessionId="local"
+      turn={{
+        id: row.id,
+        userText: "",
+        userTimestampMs: timestampMs,
+        items: items.map((item, index) =>
+          activity(item, !!row.running && index === items.length - 1),
+        ),
+        isGenerating: !!row.running,
+      }}
+      foldOverrides={folds}
+      onToggleFold={(key, next) => {
+        post("toggle", row.id);
+        const updated = { ...disclosures.get(row.id), [key]: next };
+        disclosures.set(row.id, updated);
+        setFolds(updated);
+      }}
+      agentFontSize={15}
+      callbacks={callbacks}
+      onOpenReview={() => post("review", row.id)}
+      isLatestTurn
+    />
+  );
+}

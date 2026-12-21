@@ -33,6 +33,7 @@
     "design-tokens:codegen": "pnpm --filter @koto/design-tokens run codegen",
     "icons:sync": "node packages/design-tokens/scripts/sync-kubai-icons.mjs",
     "diff-web:build": "pnpm --filter @koto/diff-web run build",
+    "reader:build": "pnpm --filter @koto/desktop exec node scripts/build-reader.ts",
     "file-icons:codegen": "node packages/design-tokens/scripts/file-icons.mjs"
   },
   "devDependencies": {

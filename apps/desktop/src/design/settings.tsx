@@ -214,13 +214,6 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     keywords: "对话 发送快捷键 Enter Command Ctrl 快捷键 输入",
   },
   {
-    id: "chat-public-prose",
-    tab: "对话",
-    group: "阅读与输入",
-    label: "公开中间说明始终可见",
-    keywords: "对话 公开中间说明 中间说明 过程说明 折叠",
-  },
-  {
     id: "chat-collapse-code",
     tab: "对话",
     group: "阅读与输入",
@@ -490,7 +483,6 @@ export const initial = {
   name: "",
   shortcut: "Mod+N",
   sendShortcut: "Enter 发送" as "Enter 发送" | "⌘/Ctrl+Enter 发送",
-  showPublicProseAlways: false,
   collapseLongCode: true,
   address: "https://hub.example",
   wide: false,
@@ -1197,17 +1189,6 @@ export function Settings({
                         value={prefs.sendShortcut}
                         change={(sendShortcut) => patch({ sendShortcut })}
                       />
-                      <label htmlFor="public-prose-always" data-setting-id="chat-public-prose">
-                        <span>
-                          公开中间说明始终可见
-                          <small>完成后仍保留执行过程中的公开说明文字</small>
-                        </span>
-                        <Switch
-                          id="public-prose-always"
-                          checked={prefs.showPublicProseAlways}
-                          onCheckedChange={(checked) => patch({ showPublicProseAlways: checked })}
-                        />
-                      </label>
                       <label htmlFor="collapse-long-code" data-setting-id="chat-collapse-code">
                         <span>
                           默认折叠长代码块

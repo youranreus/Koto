@@ -158,13 +158,15 @@ describe("conversation-engine: inner activity grouping (Appendix B)", () => {
       groupActivities([read("r1"), edit("e1", "a.ts", 2, 0), ask("q1"), read("r2"), cmd("c1")]).map(
         (r) => `${r.type}:${r.count}`,
       ),
-    ).toEqual(["activityGroup:2", "activity:1", "activityGroup:2"]);
+    ).toEqual(["activity:1", "activity:1", "activity:1", "activityGroup:2"]);
   });
 
   test("respects detailed density (shell & fileChange standalone) and 200-item split", () => {
     const seq = [read("r1"), edit("e1", "a.ts", 1, 0), cmd("c1")];
     expect(groupActivities(seq, "compact-all-grouped").map((r) => `${r.type}:${r.count}`)).toEqual([
-      "activityGroup:3",
+      "activity:1",
+      "activity:1",
+      "activity:1",
     ]);
     expect(groupActivities(seq, "detailed").map((r) => `${r.type}:${r.count}`)).toEqual([
       "activity:1",
@@ -219,7 +221,7 @@ describe("conversation-engine: outer WorkGroup folding, persistence, approvals &
       "markdown",
     ]);
     expect(buildTurnRows(rrm, { isGenerating: false }).map((r) => r.type)).toEqual([
-      "workGroup",
+      "activityGroup",
       "markdown",
     ]);
 
@@ -231,14 +233,11 @@ describe("conversation-engine: outer WorkGroup folding, persistence, approvals &
       "markdown",
     ]);
     expect(buildTurnRows(rmrm, { isGenerating: false }).map((r) => r.type)).toEqual([
-      "workGroup",
+      "activity",
+      "markdown",
+      "activity",
       "markdown",
     ]);
-
-    // Q46: showPublicProseAlways keeps public intermediate prose visible outside WorkGroup
-    expect(
-      buildTurnRows(rmrm, { isGenerating: false, showPublicProseAlways: true }).map((r) => r.type),
-    ).toEqual(["activity", "markdown", "activity", "markdown"]);
 
     // Single activity before final markdown stays unwrapped (R M -> R M)
     const rm = [read("r1"), prose("m1", "完成")];
@@ -247,24 +246,21 @@ describe("conversation-engine: outer WorkGroup folding, persistence, approvals &
       "markdown",
     ]);
 
-    // Trailing pure thinking trimmed on completion (R M T -> R M; T T -> empty)
     expect(
       buildTurnRows([read("r1"), prose("m1", "结论"), think("t1")], { isGenerating: false }).map(
         (r) => r.type,
       ),
-    ).toEqual(["activity", "markdown"]);
-    expect(buildTurnRows([think("t1"), think("t2")], { isGenerating: false })).toEqual([]);
-
-    // Failed step inside completed workGroup surfaces hasError + errorSummary
-    const failedRows = buildTurnRows(
-      [read("r1"), cmd("c-err", "pnpm test src/cache.test.ts", "error"), prose("m1", "已定位")],
-      { isGenerating: false },
-    );
-    expect(failedRows[0]).toMatchObject({
-      type: "workGroup",
-      hasError: true,
-      errorSummary: "pnpm test src/cache.test.ts",
+    ).toEqual(["activity", "markdown", "activityGroup"]);
+    const service = (id: string, mcpServer: string) => ({
+      ...read(id),
+      kind: "mcp" as const,
+      mcpServer,
     });
+    expect(
+      groupActivities([service("1", "a"), service("2", "a"), service("3", "b")]).map(
+        (r) => r.count,
+      ),
+    ).toEqual([2, 1]);
   });
 
   test("manual expand/collapse override wins over defaultOpen (R5 semantics)", () => {

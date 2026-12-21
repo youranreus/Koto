@@ -113,17 +113,7 @@ export type GroupedRow =
       activeTail?: boolean | undefined;
     };
 
-export type RenderedTurnRow =
-  | GroupedRow
-  | {
-      type: "workGroup";
-      id: string;
-      children: GroupedRow[];
-      durationMs: number;
-      sourceIds: string[];
-      hasError?: boolean | undefined;
-      errorSummary?: string | undefined;
-    };
+export type RenderedTurnRow = GroupedRow;
 
 const MAX_NON_BROWSER_GROUP = 200;
 
@@ -132,7 +122,7 @@ function isStandaloneBreaker(item: ActivityTurnItem): boolean {
     Boolean(item.standalone) ||
     item.kind === "askQuestion" ||
     item.kind === "task" ||
-    (item.kind === "approval" && item.status === "pending")
+    item.kind === "approval"
   );
 }
 
@@ -270,6 +260,8 @@ export function groupActivities(
     if (normalBuf.length >= MAX_NON_BROWSER_GROUP) {
       flushNonBrowserBuffer(normalBuf, out);
     }
+    const previous = normalBuf.at(-1);
+    if (previous && bucket(previous) !== bucket(item)) flushNonBrowserBuffer(normalBuf, out);
     normalBuf.push(item);
   }
 
@@ -278,34 +270,27 @@ export function groupActivities(
   return out;
 }
 
-function collectSourceIds(rows: readonly GroupedRow[]): string[] {
-  const ids: string[] = [];
-  for (const row of rows) {
-    if (row.type === "markdown") ids.push(row.item.id);
-    else if (row.type === "activity") ids.push(row.item.id);
-    else for (const item of row.items) ids.push(item.id);
+function bucket(item: ActivityTurnItem) {
+  switch (item.kind) {
+    case "edit":
+    case "delete":
+      return "files";
+    case "mcp":
+      return item.mcpServer ? `mcp:${item.mcpServer}` : `unknown:${item.id}`;
+    case "read":
+    case "ls":
+    case "command":
+    case "search":
+    case "thinking":
+      return "explore";
+    default:
+      return item.kind;
   }
-  return ids;
-}
-
-function hasPendingApproval(row: GroupedRow): boolean {
-  if (row.type === "activity") return row.item.kind === "approval" && row.item.status === "pending";
-  if (row.type === "activityGroup")
-    return row.items.some((item) => item.kind === "approval" && item.status === "pending");
-  return false;
-}
-
-function isSettledUnparsedThinkingGroup(row: GroupedRow): boolean {
-  if (row.type !== "activityGroup") return false;
-  return row.items.every(
-    (item) => item.kind === "thinking" && item.status !== "running" && !item.parseHeaders,
-  );
 }
 
 export interface BuildTurnRowsOptions {
   isGenerating: boolean;
   density?: ConversationDensity | undefined;
-  showPublicProseAlways?: boolean | undefined;
 }
 
 export function buildTurnRows(
@@ -335,124 +320,7 @@ export function buildTurnRows(
     return grouped;
   }
 
-  // Completed turn: trim trailing settled pure-thinking groups (Appendix B)
-  const settled = [...grouped];
-  while (settled.length > 0) {
-    const tail = settled[settled.length - 1];
-    if (tail && isSettledUnparsedThinkingGroup(tail)) {
-      settled.pop();
-    } else {
-      break;
-    }
-  }
-  if (settled.length === 0) return [];
-
-  // Find last markdown index
-  let lastMarkdownIdx = -1;
-  for (let i = settled.length - 1; i >= 0; i--) {
-    if (settled[i]?.type === "markdown") {
-      lastMarkdownIdx = i;
-      break;
-    }
-  }
-
-  if (lastMarkdownIdx <= 0) return settled;
-
-  // Find nearest work row before lastMarkdownIdx
-  let lastWorkBeforeIdx = -1;
-  for (let i = lastMarkdownIdx - 1; i >= 0; i--) {
-    if (settled[i]?.type !== "markdown") {
-      lastWorkBeforeIdx = i;
-      break;
-    }
-  }
-
-  if (lastWorkBeforeIdx < 0) return settled;
-
-  const prefix = settled.slice(0, lastWorkBeforeIdx + 1);
-  const rest = settled.slice(lastWorkBeforeIdx + 1);
-
-  // Never fold pending approvals or standalone breakers into WorkGroup
-  if (
-    prefix.some(
-      (row) =>
-        hasPendingApproval(row) || (row.type === "activity" && isStandaloneBreaker(row.item)),
-    )
-  ) {
-    return settled;
-  }
-
-  // Q46: When user prefers public intermediate prose always visible, keep markdown rows outside WorkGroups
-  if (options.showPublicProseAlways) {
-    const out: RenderedTurnRow[] = [];
-    let workSegment: GroupedRow[] = [];
-    const flushWorkSegment = () => {
-      if (workSegment.length === 0) return;
-      const shouldWrap =
-        workSegment.length > 1 ||
-        (workSegment.length === 1 &&
-          workSegment[0]?.type === "activityGroup" &&
-          workSegment[0].items.length > 1);
-      if (shouldWrap) {
-        const segmentItems = flattenGrouped(workSegment);
-        out.push({
-          type: "workGroup",
-          id: `wg:${workSegment[0]?.id ?? "seg"}`,
-          children: [...workSegment],
-          durationMs: computeWorkDurationMs(segmentItems),
-          sourceIds: collectSourceIds(workSegment),
-        });
-      } else {
-        out.push(...workSegment);
-      }
-      workSegment = [];
-    };
-
-    for (const row of prefix) {
-      if (row.type === "markdown") {
-        flushWorkSegment();
-        out.push(row);
-      } else {
-        workSegment.push(row);
-      }
-    }
-    flushWorkSegment();
-    return [...out, ...rest];
-  }
-
-  // Unwrap single-child WorkGroup unless that single child is a multi-source activityGroup (Appendix B dZe)
-  if (prefix.length === 1) {
-    const only = prefix[0];
-    if (only?.type !== "activityGroup" || only.items.length < 2) {
-      return settled;
-    }
-  }
-
-  const prefixItems = flattenGrouped(prefix);
-  const failedStep = prefixItems.find(
-    (item): item is ActivityTurnItem => item.kind !== "markdown" && item.status === "error",
-  );
-  const workGroup: RenderedTurnRow = {
-    type: "workGroup",
-    id: `wg:${prefix[0]?.id ?? "turn"}`,
-    children: prefix,
-    durationMs: computeWorkDurationMs(items),
-    sourceIds: collectSourceIds(prefix),
-    hasError: Boolean(failedStep),
-    errorSummary: failedStep?.label,
-  };
-
-  return [workGroup, ...rest];
-}
-
-function flattenGrouped(rows: readonly GroupedRow[]): TurnItem[] {
-  const result: TurnItem[] = [];
-  for (const row of rows) {
-    if (row.type === "markdown") result.push(row.item);
-    else if (row.type === "activity") result.push(row.item);
-    else result.push(...row.items);
-  }
-  return result;
+  return grouped;
 }
 
 export function resolveFoldOpen(params: {
@@ -1413,7 +1281,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
 
   for (let i = input.rows.length - 1; i >= 0; i--) {
     const row = input.rows[i];
-    if (!row || row.type === "markdown" || row.type === "workGroup") continue;
+    if (!row || row.type === "markdown") continue;
     if (row.type === "activity") {
       if (row.item.status === "running" || row.item.status === "pending") {
         if (row.item.kind === "thinking") {

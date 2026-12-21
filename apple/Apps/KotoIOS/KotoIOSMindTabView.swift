@@ -27,7 +27,9 @@ struct KotoIOSMindTabView: View {
         let conversation = KotoIOSMindConversation(
             transcript: detail?.transcript ?? [], draft: detail?.activeDraft
         )
-        let entries = conversation.messages
+        let entries = conversation.messages + (conversation.streamingReply.map {
+            [MindTranscriptEntry(id: "live-reply", timestamp: "", kind: .assistantMessage(text: $0))]
+        } ?? [])
         let isRunning = model.isActiveMindSessionRunning
         let unknownBanner = model.activeMindUnknownTurnPresentation
         let pendingProposals = model.activeMindSessionDispatchProposals.filter { $0.status == .pending }
@@ -44,18 +46,22 @@ struct KotoIOSMindTabView: View {
                     if let error = model.mindInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
                 }),
                 footer: AnyView(VStack(alignment: .leading, spacing: 14) {
-                    if let reply = conversation.streamingReply {
-                        KotoStreamingMarkdownView(markdown: reply, isStreaming: isRunning, hugging: true)
-                            .equatable()
-                            .modifier(MindAssistantBubble())
-                    } else if conversation.showsTypingIndicator(isRunning: isRunning) {
+                    if conversation.showsTypingIndicator(isRunning: isRunning) {
                         MindTypingBubble()
                     }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
-                markdownTexts: { entry in
-                    if case .assistantMessage(let text, _, _) = entry.kind { return [text] }
-                    return []
+                webRow: { entry in
+                    let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
+                    switch entry.kind {
+                    case .assistantMessage(let text, _, _):
+                        return ReaderRow(id: entry.id, mode: "assistant", text: text,
+                                         running: isRunning && entry.id == entries.last?.id, timestamp: date)
+                    case .userMessage(let text, let references, _, _, .confirmed)
+                        where references.isEmpty && !text.contains("koto-attachment:"):
+                        return ReaderRow(id: entry.id, mode: "assistant", text: text, user: true, timestamp: date)
+                    default: return nil
+                    }
                 },
                 row: { index, markdown in
                     AnyView(MindMessageRow(
@@ -64,6 +70,12 @@ struct KotoIOSMindTabView: View {
                     ).equatable())
                 }
             )
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "koto" else { return .systemAction }
+                guard let target = KotoMindReferenceParser.parse(uri: url.absoluteString) else { return .discarded }
+                model.navigateToContextReference(target)
+                return .handled
+            })
             .id(model.activeMindSessionId)
             .ignoresSafeArea(.container, edges: .vertical)
         }

@@ -10,19 +10,30 @@ import {
 } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { FileIcon } from "./file-icon.tsx";
 import { highlight } from "./highlight.ts";
 import { skillMentions, workspacePath } from "./mentions.ts";
+import { Diagram, Formula } from "./notation.tsx";
 import styles from "./reader.module.css";
 import { Icon } from "./widgets.tsx";
 
 export type ReadingActions = {
+  streaming?: boolean | undefined;
+  renderCode?: (
+    code: string,
+    lang: string,
+    source: string,
+    highlighted: import("react").ReactNode,
+  ) => import("react").ReactNode;
+  renderTable?: (rows: string[][], table: import("react").ReactNode) => import("react").ReactNode;
   renderDiff?: (patch: string) => import("react").ReactNode;
   renderCommandAction?: (command: string) => import("react").ReactNode;
   skillNames?: readonly string[] | undefined;
   onLink?: (href: string) => void;
   onCopy?: (text: string) => Promise<void>;
 };
+const Source = createContext("");
 const Actions = createContext<ReadingActions>({});
 export function CopyButton({
   text,
@@ -166,12 +177,53 @@ function sourceMarks(skills: readonly string[]) {
 // File destinations are inert buttons. The workspace checks the decoded path
 // against the active checkout before requesting anything from its owner.
 function documentPath(href: string) {
-  const relative = href.replace(/^(?:file:\/\/)?\/(?!\/)|^koto-session-file:\/(?!\/)/, "");
+  const relative = href.replace(/^(?:file:(?:\/\/)?\/?|\/(?!\/)|koto-session-file:\/(?!\/))/, "");
   return workspacePath(relative.replace(/:\d+$/, "")) ? href : undefined;
 }
+// Keep earlier text nodes mounted while appending. Bound the animated tail,
+// but defer coalescing selected nodes until the selection is released.
+function StreamingText({ text, active }: { text: string; active: boolean }) {
+  const node = useRef<HTMLSpanElement>(null);
+  const [run, setRun] = useState(() => ({ text, starts: [0] }));
+  if (text !== run.text) {
+    const selected = node.current && document.getSelection()?.containsNode(node.current, true);
+    const starts =
+      text.startsWith(run.text) && run.text
+        ? [...(selected ? run.starts : run.starts.slice(-15)), run.text.length]
+        : [0];
+    setRun({ text, starts });
+  }
+  return (
+    <span ref={node}>
+      {text.slice(0, run.starts[0])}
+      {run.starts.map((start, i) => (
+        <span key={start} className={active ? "streamDelta" : undefined}>
+          {text.slice(start, run.starts[i + 1])}
+        </span>
+      ))}
+    </span>
+  );
+}
 const components: Components = {
+  span: function Mark({ children, node, ...props }) {
+    const { streaming } = useContext(Actions);
+    return (
+      <span {...props}>
+        {typeof children === "string" && streaming !== undefined ? (
+          <StreamingText text={children} active={streaming} />
+        ) : (
+          children
+        )}
+      </span>
+    );
+  },
   a: function RoutedLink({ href, children, node, ...props }) {
     const { onLink } = useContext(Actions);
+    const source = useContext(Source);
+    const start = node?.position?.start.offset;
+    // GFM also recognizes a bare URL inside an unfinished link destination.
+    if (start !== undefined && source.slice(Math.max(0, start - 2), start) === "](")
+      return <>{children}</>;
     const path = href && documentPath(href);
     const glyph =
       path &&
@@ -199,9 +251,51 @@ const components: Components = {
       </span>
     );
   },
+  table: function Table({ node, children, ...props }) {
+    const { renderTable } = useContext(Actions);
+    const table = <table {...props}>{children}</table>;
+    if (!node || !renderTable) return table;
+    const rows: string[][] = [];
+    function content(el: ElementNode): string {
+      return el.children
+        .map((child) =>
+          child.type === "text" ? child.value : child.type === "element" ? content(child) : "",
+        )
+        .join("");
+    }
+    for (const section of node.children)
+      if (section.type === "element")
+        for (const row of section.children)
+          if (row.type === "element" && row.tagName === "tr")
+            rows.push(
+              row.children.flatMap((cell) => (cell.type === "element" ? [content(cell)] : [])),
+            );
+    return renderTable(rows, table);
+  },
+  code: function InlineCode({ children, className }) {
+    const { onLink } = useContext(Actions);
+    if (className?.includes("math-inline") && typeof children === "string")
+      return <Formula text={children} />;
+    if (
+      typeof children === "string" &&
+      onLink &&
+      /^[\w./-]+\.\w+(?::\d+(?:-\d+)?)?$/.test(children) &&
+      documentPath(children)
+    )
+      return (
+        <button type="button" className={styles.mention} onClick={() => onLink(children)}>
+          {children}
+        </button>
+      );
+    return <code className={className}>{children}</code>;
+  },
   img: ({ alt }) => <>{alt}</>,
   pre: function CodeBlock({ node, children }) {
-    const { onCopy, renderDiff, renderCommandAction } = useContext(Actions);
+    const { onCopy, renderCode, renderDiff, renderCommandAction } = useContext(Actions);
+    const source = useContext(Source).slice(
+      node?.position?.start.offset,
+      node?.position?.end.offset,
+    );
     const block = node?.children[0];
     if (block?.type !== "element" || block.tagName !== "code") return <pre>{children}</pre>;
     const text = block.children
@@ -210,6 +304,28 @@ const components: Components = {
       .replace(/\n$/, "");
     const lang =
       /language-([\w+-]+)/.exec(String(block.properties.className))?.[1]?.toLowerCase() ?? "";
+    if (String(block.properties.className).includes("math-display")) {
+      const fence = /^\s*(\$\$+)/.exec(source)?.[1];
+      return fence &&
+        source.includes("\n") &&
+        source.trimEnd().split("\n").at(-1)?.trim() === fence ? (
+        <div className={styles.formula}>
+          <Formula text={text} display />
+        </div>
+      ) : (
+        <pre>{source}</pre>
+      );
+    }
+    const marker = /^\s*(`{3,}|~{3,})/.exec(source)?.[1];
+    const diagram =
+      lang === "mermaid" &&
+      marker &&
+      source.includes("\n") &&
+      new RegExp(`^ *${marker[0]}{${marker.length},} *$`).test(
+        source.trimEnd().split("\n").at(-1) ?? "",
+      );
+    if (renderCode && lang !== "mermaid")
+      return renderCode(text, lang, source, <Code text={text} lang={lang} />);
     const shell =
       renderCommandAction &&
       text.trim() &&
@@ -220,7 +336,10 @@ const components: Components = {
         data-md-start={node?.position?.start.offset}
         data-md-end={node?.position?.end.offset}
       >
-        {renderDiff && (lang === "diff" || lang === "patch") ? (
+        {lang && <span className={styles.language}>{lang}</span>}
+        {diagram ? (
+          <Diagram text={text} />
+        ) : renderDiff && (lang === "diff" || lang === "patch") ? (
           renderDiff(text)
         ) : (
           <pre>
@@ -233,7 +352,28 @@ const components: Components = {
     );
   },
 };
-const plugins = [remarkGfm];
+const plugins = [remarkGfm, remarkMath];
+const ParsedMarkdown = memo(function ParsedMarkdown({
+  text,
+  skillNames,
+}: {
+  text: string;
+  skillNames?: readonly string[] | undefined;
+}) {
+  return (
+    <ReactMarkdown
+      skipHtml
+      components={components}
+      remarkPlugins={plugins}
+      rehypePlugins={[[sourceMarks, skillNames ?? []]]}
+      urlTransform={(href) =>
+        /^(https?:\/\/|koto:\/\/)/i.test(href) ? href : (documentPath(href) ?? "")
+      }
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
 export const Markdown = memo(function Markdown({
   text,
   ...actions
@@ -246,20 +386,12 @@ export const Markdown = memo(function Markdown({
       </div>
     );
   return (
-    <Actions.Provider value={actions}>
-      <div className={styles.markdown}>
-        <ReactMarkdown
-          skipHtml
-          components={components}
-          remarkPlugins={plugins}
-          rehypePlugins={[[sourceMarks, actions.skillNames ?? []]]}
-          urlTransform={(href) =>
-            /^(https?:\/\/|koto:\/\/)/i.test(href) ? href : (documentPath(href) ?? "")
-          }
-        >
-          {text}
-        </ReactMarkdown>
-      </div>
-    </Actions.Provider>
+    <Source.Provider value={text}>
+      <Actions.Provider value={actions}>
+        <div className={styles.markdown}>
+          <ParsedMarkdown text={text} skillNames={actions.skillNames} />
+        </div>
+      </Actions.Provider>
+    </Source.Provider>
   );
 });

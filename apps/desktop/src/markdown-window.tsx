@@ -74,7 +74,7 @@ const Section = memo(function Section({
   }, []);
   return (
     <div data-section={offset} ref={box} style={{ height, display: "flow-root" }}>
-      {height === undefined && <RichMarkdown text={text} callbacks={callbacks} />}
+      {height === undefined && <RichMarkdown preview text={text} callbacks={callbacks} />}
     </div>
   );
 });
@@ -122,7 +122,7 @@ export function MarkdownWindow({
     return (
       <div className="wbMarkdownPreview" data-markdown-sections="">
         <span hidden ref={origin} />
-        <RichMarkdown text={text} callbacks={callbacks} />
+        <RichMarkdown preview text={text} callbacks={callbacks} />
       </div>
     );
   if (failed) return <p role="alert">无法预览此文档，请查看源码。</p>;
