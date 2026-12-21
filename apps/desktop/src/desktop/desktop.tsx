@@ -383,12 +383,19 @@ export default function Desktop({
           ...(targetKey ? { targetKey } : {}),
         })
         .then((next) => {
-          if (!next.workspaceOptions) return;
+          if (!next.workspaceOptions && next.workspaceOptionsStatus !== "error") return;
           setView((last) => {
             if (!last) return next;
             if (next.revision > last.revision) return next;
-            if (next.workspaceOptions?.projectId !== last.projectId) return last;
-            return { ...last, workspaceOptions: next.workspaceOptions };
+            const responseProjectId = next.workspaceOptions?.projectId ?? targetProjectId;
+            if (responseProjectId !== last.projectId) return last;
+            return {
+              ...last,
+              ...(next.workspaceOptions ? { workspaceOptions: next.workspaceOptions } : {}),
+              ...(next.workspaceOptionsStatus
+                ? { workspaceOptionsStatus: next.workspaceOptionsStatus }
+                : {}),
+            };
           });
         })
         .catch(() => {});
@@ -470,7 +477,9 @@ export default function Desktop({
     return off;
   }, [bridge, control, pushToast, receive]);
 
-  const needsExample = Boolean(control && view?.connected && !view.projects.length);
+  const needsExample = Boolean(
+    control && !view?.remote && view?.connected && !view.projects.length,
+  );
   useEffect(() => {
     if (needsExample && targetKey) void run({ kind: "pick" });
   }, [run, needsExample, targetKey]);
@@ -542,6 +551,7 @@ export default function Desktop({
       (activeSessionTool.unavailable || !activeSessionTool.models.length),
   );
   const path = view?.session?.cwd ?? project?.path;
+  const isConnectingRemote = Boolean(view?.remote && !view.connected && view.connectingRemote);
   const blocked = busy || !!view?.pending || !!view?.turnActive;
 
   const notice = (
@@ -557,7 +567,7 @@ export default function Desktop({
           </Button>
         </div>
       )}
-      {!view?.connected ? (
+      {!view?.connected && !isConnectingRemote ? (
         <div className="warning">
           {view?.remote ? "尚未连接远程设备" : "尚未连接本机后台服务"}
           <Button
@@ -683,8 +693,8 @@ export default function Desktop({
         }
         canAdd={live}
         disabled={
-          !project ||
-          !view.connected ||
+          (!project && !isConnectingRemote) ||
+          (!view.connected && !isConnectingRemote) ||
           busy ||
           !!view.pending ||
           noReadyHarness ||
@@ -1546,15 +1556,26 @@ function ConnectedWindow({
   const options = view.workspaceOptions;
   const fetchedOptionsProjectRef = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const key = projectId ? `${location.machineId}:${projectId}` : undefined;
     if (!projectId || !view.connected) return;
     if (options && options.projectId === projectId) {
-      fetchedOptionsProjectRef.current = projectId;
+      fetchedOptionsProjectRef.current = key;
       return;
     }
-    if (fetchedOptionsProjectRef.current === projectId) return;
-    fetchedOptionsProjectRef.current = projectId;
+    if (view.workspaceOptionsStatus === "loading" || view.workspaceOptionsStatus === "error") {
+      return;
+    }
+    if (fetchedOptionsProjectRef.current === key) return;
+    fetchedOptionsProjectRef.current = key;
     refreshWorkspaceOptionsQuiet(projectId);
-  }, [projectId, view.connected, options, refreshWorkspaceOptionsQuiet]);
+  }, [
+    location.machineId,
+    projectId,
+    view.connected,
+    view.workspaceOptionsStatus,
+    options,
+    refreshWorkspaceOptionsQuiet,
+  ]);
 
   // Dynamically refresh git branch/worktree state when a turn completes, when a shell/command
   // tool finishes mid-turn (e.g. `git checkout -b`), or when returning focus to the app window.
@@ -1834,6 +1855,27 @@ function ConnectedWindow({
       ? [...(options.localBranches ?? []), ...(options.branches ?? [])]
       : [];
 
+  const isConnectingDraft = Boolean(
+    !sessionId && view.remote && !view.connected && view.connectingRemote,
+  );
+  const isCatalogPending = Boolean(
+    !sessionId && (isConnectingDraft || (view.connected && view.harnesses.length === 0)),
+  );
+  const isBranchLoading = Boolean(
+    !sessionId &&
+      options?.projectId !== projectId &&
+      (isConnectingDraft ||
+        view.workspaceOptionsStatus === "loading" ||
+        (Boolean(projectId) && view.connected && view.workspaceOptionsStatus !== "error")),
+  );
+  const isBranchError = Boolean(
+    !sessionId &&
+      Boolean(projectId) &&
+      options?.projectId !== projectId &&
+      !isConnectingDraft &&
+      view.workspaceOptionsStatus === "error",
+  );
+
   const branchControl =
     options?.git && options.projectId === projectId && branch ? (
       <BranchSwitcher
@@ -1880,6 +1922,31 @@ function ConnectedWindow({
             : undefined
         }
       />
+    ) : isBranchLoading ? (
+      <span
+        className="envTag branchPicker isLoading"
+        role="status"
+        aria-live="polite"
+        data-branch-loading="true"
+        aria-label="加载分支中"
+      >
+        <span className="harnessProbeSpin" aria-hidden="true">
+          <Icon name="rotate-cw" size="xs" />
+        </span>
+        <span>加载分支中…</span>
+      </span>
+    ) : isBranchError ? (
+      <button
+        type="button"
+        className="envTag branchPicker isError"
+        data-branch-error="true"
+        disabled={blocked}
+        aria-label="分支加载失败，点击重试"
+        onClick={() => refreshWorkspaceOptionsQuiet(projectId)}
+      >
+        <Icon name="circle-alert" size="xs" />
+        <span>分支加载失败 · 重试</span>
+      </button>
     ) : null;
 
   const [skillLabels, setSkillLabels] = useState(new Map<string, string>());
@@ -2187,7 +2254,16 @@ function ConnectedWindow({
       files.length > 0 ||
       pastedTexts.length > 0 ||
       (Boolean(sessionId) && messageReferences.length > 0);
-    if (uploadsBlocked || disabled || !model || !tool || tool.unavailable || !hasDraftPayload)
+    if (
+      uploadsBlocked ||
+      disabled ||
+      !view.connected ||
+      !projectId ||
+      !model ||
+      !tool ||
+      tool.unavailable ||
+      !hasDraftPayload
+    )
       return;
     if (draftTimerRef.current !== undefined) {
       clearTimeout(draftTimerRef.current);
@@ -3654,7 +3730,13 @@ function ConnectedWindow({
               if (!sessionId) return;
               void run({ kind: "removeReference", projectId, sessionId, seq });
             },
-            canSendOverride: uploadsBlocked ? false : undefined,
+            canSendOverride: uploadsBlocked || isCatalogPending ? false : undefined,
+            disableAttachments: isConnectingDraft || !view.connected,
+            sendButtonLabel: isConnectingDraft
+              ? "连接设备中…"
+              : isCatalogPending
+                ? "加载智能体中…"
+                : undefined,
             removeAttachment: (attachmentId) => {
               void run({ kind: "removeAttachment", ...target, attachmentId });
             },
@@ -3719,9 +3801,9 @@ function ConnectedWindow({
                 <CascadingModelPicker
                   sessionKind="coding"
                   tool={activeToolName}
-                  model={model?.id ?? "暂无模型"}
+                  model={model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型")}
                   effort={effort}
-                  disabled={disabled}
+                  disabled={disabled || isCatalogPending || !modelCatalog.length}
                   deferred={!!nextStrategy}
                   catalog={modelCatalog}
                   levels={levels.map((l) => ({
@@ -3825,7 +3907,7 @@ function ConnectedWindow({
           },
           draftControls:
             !sessionId &&
-            projects.length > 0 &&
+            (projects.length > 0 || Boolean(view.remote) || Boolean(view.connectingRemote)) &&
             !view.failed &&
             !view.rows.length &&
             !view.requests?.length ? (
@@ -3834,6 +3916,7 @@ function ConnectedWindow({
                 location={location}
                 projectId={projectId}
                 disabled={blocked || files.length > 0}
+                connecting={isConnectingDraft}
                 branch={!sessionId ? branchControl : null}
                 add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
                 reconnect={

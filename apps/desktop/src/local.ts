@@ -830,10 +830,21 @@ function composerTarget(state: LocalSnapshot, intent: ComposerAction) {
   return target;
 }
 
+type WorkspaceOptionsData = NonNullable<LocalView["workspaceOptions"]>;
+
+export interface LocalDesktopCache {
+  catalog?: Catalog | undefined;
+  workspaceOptions: Map<string, WorkspaceOptionsData>;
+}
+
 export class LocalDesktop {
   private generation = 0;
   private revision = 0;
-  private workspaceOptions: LocalView["workspaceOptions"];
+  private readonly cache: LocalDesktopCache;
+  private readonly workspaceOptionsMap: Map<string, WorkspaceOptionsData>;
+  private readonly workspaceOptionsLoading = new Set<string>();
+  private readonly workspaceOptionsErrors = new Set<string>();
+  private readonly workspaceOptionsInflight = new Map<string, Promise<void>>();
   private handoffPreview: LocalView["handoffPreview"];
   private catalog: Catalog = [];
   private busy: Intent | undefined;
@@ -842,10 +853,18 @@ export class LocalDesktop {
   private readonly client: LocalClient;
   private readonly services: Services;
   private readonly publish: (view: View) => void;
-  constructor(client: LocalClient, services: Services, publish: (view: View) => void) {
+  constructor(
+    client: LocalClient,
+    services: Services,
+    publish: (view: View) => void,
+    cache?: LocalDesktopCache,
+  ) {
     this.client = client;
     this.services = services;
     this.publish = publish;
+    this.cache = cache ?? { workspaceOptions: new Map() };
+    this.catalog = this.cache.catalog ?? [];
+    this.workspaceOptionsMap = this.cache.workspaceOptions;
     let lastSeq: number | undefined;
     let target = targetStamp(client.snapshot());
     this.unsubscribe = client.subscribe((snapshot) => {
@@ -874,40 +893,70 @@ export class LocalDesktop {
     this.unsubscribe();
     clearTimeout(this.timer);
   }
+  private optionsKey(projectId: string, path: string) {
+    return `${projectId}\0${path}`;
+  }
   async loadWorkspaceOptions(projectId: string) {
     const state = this.client.snapshot();
     if (!state.connected || state.project?.projectId !== projectId) return;
-    if (
-      this.workspaceOptions &&
-      (this.workspaceOptions.projectId !== projectId ||
-        this.workspaceOptions.path !== state.project.rootPath)
-    ) {
-      this.workspaceOptions = undefined;
-    }
-    const { branches, worktrees } = await this.client.requestWorkspaceOptions(projectId);
-    await this.client.requestMachineConfig().catch(() => {});
-    const latest = this.client.snapshot();
-    if (
-      !latest.connected ||
-      latest.project?.projectId !== projectId ||
-      latest.project.rootPath !== state.project.rootPath
-    ) {
-      return;
-    }
-    this.workspaceOptions = {
-      projectId,
-      path: latest.project.rootPath,
-      git: branches.isGitRepository,
-      currentBranch: branches.currentBranch,
-      localBranches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
-      branches: branches.branches.map(({ name }) => name),
-      worktrees: worktrees.map(({ worktreeId, branch, path }) => ({
-        id: worktreeId,
-        branch,
-        path,
-      })),
-    };
-    this.publish(this.view());
+    const projectPath = state.project.rootPath;
+    const key = this.optionsKey(projectId, projectPath);
+    const existing = this.workspaceOptionsInflight.get(key);
+    if (existing) return existing;
+    const task = (async () => {
+      this.workspaceOptionsLoading.add(key);
+      this.workspaceOptionsErrors.delete(key);
+      if (!this.workspaceOptionsMap.has(key)) {
+        this.publish(this.view());
+      }
+      try {
+        const [{ branches, worktrees }] = await Promise.all([
+          this.client.requestWorkspaceOptions(projectId),
+          this.client.requestMachineConfig().catch(() => undefined),
+        ]);
+        const latest = this.client.snapshot();
+        if (!latest.connected) return;
+        const nextOptions: WorkspaceOptionsData = {
+          projectId,
+          path: projectPath,
+          git: branches.isGitRepository,
+          currentBranch: branches.currentBranch,
+          localBranches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
+          branches: branches.branches.map(({ name }) => name),
+          worktrees: worktrees.map(({ worktreeId, branch, path }) => ({
+            id: worktreeId,
+            branch,
+            path,
+          })),
+        };
+        this.workspaceOptionsMap.set(key, nextOptions);
+        this.workspaceOptionsLoading.delete(key);
+        this.workspaceOptionsErrors.delete(key);
+        if (latest.project?.projectId === projectId && latest.project.rootPath === projectPath) {
+          this.publish(this.view());
+        }
+      } catch (error) {
+        this.workspaceOptionsLoading.delete(key);
+        if (!this.workspaceOptionsMap.has(key)) {
+          this.workspaceOptionsErrors.add(key);
+        }
+        const latest = this.client.snapshot();
+        if (
+          latest.connected &&
+          latest.project?.projectId === projectId &&
+          latest.project.rootPath === projectPath
+        ) {
+          this.publish(this.view());
+        }
+        throw error;
+      }
+    })().finally(() => {
+      if (this.workspaceOptionsInflight.get(key) === task) {
+        this.workspaceOptionsInflight.delete(key);
+      }
+    });
+    this.workspaceOptionsInflight.set(key, task);
+    return task;
   }
   get terminals(): LocalClient["terminals"] {
     return this.client.terminals;
@@ -928,6 +977,7 @@ export class LocalDesktop {
   }
   async loadCatalog(refresh = false) {
     this.catalog = await this.client.requestCatalog(refresh);
+    this.cache.catalog = this.catalog;
     this.publish(this.view());
   }
   view(state = this.client.snapshot()): View {
@@ -935,6 +985,22 @@ export class LocalDesktop {
     const handoffBrief = state.session
       ? latestHandoffBrief(state.events, state.session.sessionId)
       : undefined;
+    const activeOptionsKey =
+      state.connected && state.project
+        ? this.optionsKey(state.project.projectId, state.project.rootPath)
+        : undefined;
+    const activeOptions = activeOptionsKey
+      ? this.workspaceOptionsMap.get(activeOptionsKey)
+      : undefined;
+    const workspaceOptionsStatus: LocalView["workspaceOptionsStatus"] = !activeOptionsKey
+      ? undefined
+      : activeOptions
+        ? "ready"
+        : this.workspaceOptionsLoading.has(activeOptionsKey)
+          ? "loading"
+          : this.workspaceOptionsErrors.has(activeOptionsKey)
+            ? "error"
+            : undefined;
     return {
       revision: ++this.revision,
       machineId: state.machineId,
@@ -945,13 +1011,8 @@ export class LocalDesktop {
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
       )?.projectId,
       harnesses,
-      workspaceOptions:
-        state.connected &&
-        this.workspaceOptions &&
-        this.workspaceOptions.projectId === state.project?.projectId &&
-        this.workspaceOptions.path === state.project.rootPath
-          ? this.workspaceOptions
-          : undefined,
+      workspaceOptions: activeOptions,
+      ...(workspaceOptionsStatus ? { workspaceOptionsStatus } : {}),
       handoffPreview:
         state.connected &&
         this.handoffPreview &&
@@ -1198,7 +1259,7 @@ export class LocalDesktop {
         }
         case "newSession":
           this.client.startSession(intent.projectId);
-          await this.loadWorkspaceOptions(intent.projectId).catch(() => {});
+          void this.loadWorkspaceOptions(intent.projectId).catch(() => {});
           break;
         case "checkoutBranch":
           if (this.client.snapshot().session?.projectId !== intent.projectId)

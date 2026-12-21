@@ -700,7 +700,9 @@ test("new session settings persist empty drafts and replace a previously selecte
   const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
   const initial = await desktop.run({ kind: "newSession", projectId: "p" });
   expect(initial.projectId).toBe("p");
-  expect(initial.workspaceOptions?.branches).toEqual(["main"]);
+  expect(initial.workspaceOptionsStatus).toBe("loading");
+  await vi.waitFor(() => expect(desktop.view().workspaceOptions?.branches).toEqual(["main"]));
+  expect(desktop.view().workspaceOptionsStatus).toBe("ready");
   const pending = {
     projectId: "p",
     prompt: "",
@@ -728,6 +730,72 @@ test("new session settings persist empty drafts and replace a previously selecte
       })
     ).error,
   ).toBeTruthy();
+  desktop.close();
+});
+
+test("workspaceOptions tracks error status and recovers on retry", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const now = "2026-12-15T00:00:00.000Z";
+  const common = { epochId: "e", machineSeq: 1 };
+  let failBranches = true;
+  const connection: LocalConnection = {
+    machineId: "m",
+    epochId: "e",
+    connected: true,
+    close() {},
+    onClose() {
+      return () => {};
+    },
+    subscribe: async () => () => {},
+    request: async (method) => {
+      if (method === "machine.config.get") {
+        return {
+          ...common,
+          config: {
+            machineId: "m",
+            maxRuntimeMode: "full-access",
+            mindMaxRuntimeMode: "auto",
+            allowRemoteTerminal: true,
+          },
+        };
+      }
+      if (method === "session.list") return { ...common, sessions: [] };
+      if (method === "project.list") {
+        return {
+          ...common,
+          projects: [
+            {
+              projectId: "p",
+              machineId: "m",
+              rootPath: "/project",
+              name: "name",
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+        };
+      }
+      if (method === "project.branches.list") {
+        if (failBranches) throw Error("git failed");
+        return {
+          projectId: "p",
+          isGitRepository: true,
+          branches: [{ name: "main", isCurrent: true, isRemote: false }],
+        };
+      }
+      if (method === "worktree.list") return { ...common, worktrees: [] };
+      throw Error("unexpected");
+    },
+  };
+  await client.connect(connection);
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, () => {});
+  await desktop.run({ kind: "newSession", projectId: "p" });
+  await vi.waitFor(() => expect(desktop.view().workspaceOptionsStatus).toBe("error"));
+  expect(desktop.view().workspaceOptions).toBeUndefined();
+  failBranches = false;
+  const retried = await desktop.run({ kind: "workspaceOptions", projectId: "p" });
+  expect(retried.workspaceOptionsStatus).toBe("ready");
+  expect(retried.workspaceOptions?.branches).toEqual(["main"]);
   desktop.close();
 });
 

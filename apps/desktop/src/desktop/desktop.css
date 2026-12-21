@@ -44,6 +44,19 @@
 .branchPicker:hover {
   color: var(--koto-accent-text);
 }
+.branchPicker.isLoading {
+  cursor: default;
+  color: var(--koto-text-tertiary);
+}
+.branchPicker.isLoading:hover {
+  color: var(--koto-text-tertiary);
+}
+.branchPicker.isError {
+  color: var(--koto-status-danger-text);
+}
+.branchPicker.isError:hover {
+  color: var(--koto-status-danger-text);
+}
 
 /* A short IPC lock must not dim the entire session list. */
 .desktop[data-connected] nav .session:disabled,

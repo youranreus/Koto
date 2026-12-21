@@ -85,6 +85,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
             view = {
               ...view,
               machineId: machine.machineId,
+              remote: machine.machineId !== "local",
               projects: machine.projects,
               projectId: intent.projectId,
               targetKey: machine.machineId,
@@ -152,13 +153,19 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.locator(".composerPlusBtn")).toBeEnabled();
   await expect(page.locator(".composerExpandedStack")).toBeVisible();
   await input.fill("保留草稿");
-  await page.getByLabel("选择机器").click();
+  const controlLabels = await page
+    .locator(".draftControls > *")
+    .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? ""));
+  expect(controlLabels.slice(0, 3)).toEqual(["选择设备", "选择项目", "切换分支，当前为main"]);
+  await page.getByLabel("选择设备").click();
   await page.getByRole("menuitem", { name: "工作室" }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/studio/example");
+  await expect(page.locator("[data-branch-loading='true']")).toContainText("加载分支中…");
   await page.getByLabel("选择项目").click();
   await expect(page.getByRole("menu")).not.toContainText("/studio/");
-  await page.getByRole("menuitem", { name: "工作室" }).hover();
-  await page.getByRole("menu").last().getByRole("menuitem", { name: /笔记/ }).click();
+  await expect(page.getByRole("menu")).not.toContainText("工作区");
+  await expect(page.getByRole("menuitem", { name: "添加项目文件夹" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: /笔记/ }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/studio/notes");
   await expect(input).toHaveText("保留草稿");
   expect(calls.filter((i) => i.kind === "startSession").at(-1)).toMatchObject({
@@ -166,15 +173,13 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
     projectId: "r",
     projectPath: "/studio/notes",
   });
-  await page.getByLabel("选择机器").click();
+  await page.getByLabel("选择设备").click();
   await page.getByRole("menuitem", { name: "本机" }).click();
   await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/test/example");
   expect(calls.some((i) => i.kind === "send")).toBe(false);
   await expect(page.locator(".composer").getByText("完全访问")).toHaveCount(0);
   await page.getByLabel("选择项目").click();
-  await page.getByRole("menuitem", { name: "使用现有项目…" }).hover();
-  await expect(page.getByRole("menuitem", { name: "添加现有文件夹" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem", { name: "添加项目文件夹" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator("[data-branch-picker='true']").click();
   const branchMenu = page.locator("[data-branch-menu='true']");
@@ -5974,4 +5979,171 @@ test("手机多图正文先显示，缩略图逆序到达不移动阅读位置�
   await tags.last().click();
   await expect(page.getByRole("dialog").getByAltText("b.png")).toBeVisible();
   await expect.poll(() => originals).toEqual(["b"]);
+});
+
+test("跨设备切换先选中设备与项目并允许输入，分支展示加载、重试与非 Git 收起态", async ({
+  page,
+}) => {
+  const calls: Intent[] = [];
+  await page.exposeFunction("recordRemoteSwitchIntent", (intent: Intent) => calls.push(intent));
+  await page.addInitScript(() => {
+    let listener: (v: View) => void;
+    let view: View = {
+      revision: 1,
+      connected: true,
+      targetKey: "local",
+      machineId: "local",
+      directory: {
+        items: [],
+        locations: [
+          {
+            machineId: "local",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p", name: "Koto", path: "/test/koto" }],
+          },
+          {
+            machineId: "remote",
+            machine: "virtues.local",
+            online: true,
+            needsConnection: true,
+            projects: [],
+          },
+        ],
+      },
+      projects: [{ id: "p", name: "Koto", path: "/test/koto" }],
+      projectId: "p",
+      composerTarget: { projectId: "p" },
+      workspaceOptions: {
+        git: true,
+        projectId: "p",
+        path: "/test/koto",
+        currentBranch: "main",
+        localBranches: ["main"],
+        branches: ["main"],
+        worktrees: [],
+      },
+      workspaceOptionsStatus: "ready",
+      rows: [],
+      detail: "idle",
+      pending: false,
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          models: [{ id: "m", name: "测试模型" }],
+        },
+      ],
+    };
+    let branchAttempt = 0;
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        async readStatus() {
+          return { service: "enabled", disk: "granted", browserCount: 0 };
+        },
+        listen(fn: typeof listener) {
+          listener = fn;
+          return () => {};
+        },
+        async local(intent: Intent) {
+          await (
+            window as Window &
+              typeof globalThis & { recordRemoteSwitchIntent: (i: Intent) => Promise<void> }
+          ).recordRemoteSwitchIntent(intent);
+          if (intent.kind === "startMachineSession") {
+            view = {
+              ...view,
+              revision: view.revision + 1,
+              machineId: "remote",
+              remote: true,
+              connected: false,
+              connectingRemote: true,
+              targetKey: "remote",
+              projects: [],
+              projectId: undefined,
+              harnesses: [],
+              workspaceOptions: undefined,
+              workspaceOptionsStatus: "loading",
+            };
+            setTimeout(() => {
+              view = {
+                ...view,
+                revision: view.revision + 1,
+                connected: true,
+                connectingRemote: false,
+                directory: {
+                  items: [],
+                  locations: [
+                    {
+                      machineId: "local",
+                      machine: "本机",
+                      online: true,
+                      projects: [{ id: "p", name: "Koto", path: "/test/koto" }],
+                    },
+                    {
+                      machineId: "remote",
+                      machine: "virtues.local",
+                      online: true,
+                      projects: [{ id: "rp", name: "Koto", path: "/home/virtues/Koto" }],
+                    },
+                  ],
+                },
+                projects: [{ id: "rp", name: "Koto", path: "/home/virtues/Koto" }],
+                projectId: "rp",
+                composerTarget: { projectId: "rp" },
+                harnesses: [
+                  { id: "codex", name: "Codex", models: [{ id: "m", name: "测试模型" }] },
+                ],
+                workspaceOptionsStatus: "error",
+              };
+              listener(view);
+            }, 80);
+          }
+          if (intent.kind === "workspaceOptions") {
+            branchAttempt += 1;
+            if (branchAttempt === 1) {
+              view = {
+                ...view,
+                revision: view.revision + 1,
+                workspaceOptions: {
+                  git: false,
+                  projectId: "rp",
+                  path: "/home/virtues/Koto",
+                  branches: [],
+                  worktrees: [],
+                },
+                workspaceOptionsStatus: "ready",
+              };
+            }
+          }
+          return view;
+        },
+      },
+    });
+  });
+
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await page.getByLabel("选择设备").click();
+  await page.getByRole("menuitem", { name: "virtues.local" }).click();
+
+  await expect(page.getByLabel("选择设备")).toContainText("virtues.local");
+  await expect(page.getByLabel("选择项目")).toContainText("加载项目中…");
+  await expect(page.locator("[data-branch-loading='true']")).toContainText("加载分支中…");
+  await expect(page.locator(".warning")).toHaveCount(0);
+
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("连接期间先打字");
+  await expect(input).toHaveText("连接期间先打字");
+  await expect(page.locator("[data-send-button]")).toBeDisabled();
+
+  await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/home/virtues/Koto");
+  await expect(page.locator("[data-branch-error='true']")).toContainText("分支加载失败 · 重试");
+  await expect(page.locator("[data-send-button]")).toBeEnabled();
+
+  await page.locator("[data-branch-error='true']").click();
+  await expect(page.locator("[data-branch-error='true']")).toHaveCount(0);
+  await expect(page.locator("[data-branch-loading='true']")).toHaveCount(0);
+  await expect(page.locator("[data-branch-picker='true']")).toHaveCount(0);
+  expect(calls.some((c) => c.kind === "workspaceOptions")).toBe(true);
 });

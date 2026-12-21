@@ -18,7 +18,7 @@ import type { AttachmentServices } from "./attachment-input.ts";
 import type { DiffRequest } from "./diff-access.ts";
 import type { FileRequest, FileResult } from "./file-access.ts";
 import { LayoutStore } from "./layout-store.ts";
-import { LocalDesktop } from "./local.ts";
+import { LocalDesktop, type LocalDesktopCache } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
 import type { DesktopProfile } from "./profile.ts";
 import { ReadProgress } from "./read-progress.ts";
@@ -99,6 +99,9 @@ export class DesktopWorkspace {
   });
   private lastTopology = "";
   private failure: string | undefined;
+  private readonly machineCaches = new Map<string, LocalDesktopCache>();
+  private connectingTarget: { machineId: string; key: string } | undefined;
+  private pendingStartProject: { key: string; projectId: string } | undefined;
 
   constructor(
     root: string,
@@ -126,6 +129,9 @@ export class DesktopWorkspace {
     this.failure = undefined;
     this.connecting = undefined;
     this.linking = undefined;
+    this.connectingTarget = undefined;
+    this.pendingStartProject = undefined;
+    this.machineCaches.clear();
     this.localDelay = this.hubDelay = 1000;
     this.lastTopology = "";
     const { pairing, machines, mode, localId, selected } = this.profile.current;
@@ -233,12 +239,23 @@ export class DesktopWorkspace {
     this.active?.close();
     this.dual?.disconnect();
   }
+  private cacheFor(id?: string): LocalDesktopCache {
+    const key = id ?? "__local__";
+    let entry = this.machineCaches.get(key);
+    if (!entry) {
+      entry = { workspaceOptions: new Map() };
+      this.machineCaches.set(key, entry);
+    }
+    return entry;
+  }
   private bind(id?: string) {
     this.review.close();
     this.stopReading();
     this.stopTerminal?.();
     this.terminalScopes.clear();
     this.terminalTarget = undefined;
+    this.connectingTarget = undefined;
+    this.pendingStartProject = undefined;
     const client = id ? this.dual.select(id) : this.local;
     this.active?.close();
     this.assistant?.invalidate();
@@ -282,6 +299,7 @@ export class DesktopWorkspace {
       (view) => {
         if (key === this.key && !this.closed) this.publish(this.wrap(view));
       },
+      this.cacheFor(id),
     );
   }
   private hubStatus(): HubStatus {
@@ -313,6 +331,16 @@ export class DesktopWorkspace {
       (sid) => this.active.terminals.list(sid),
     );
     const { machines, assistantName } = this.dual.snapshot();
+    const machineId = this.machine ?? view.machineId;
+    const connectingRemote = Boolean(
+      this.connectingTarget &&
+        this.connectingTarget.key === this.key &&
+        this.connectingTarget.machineId === machineId &&
+        !view.connected,
+    );
+    const workspaceOptionsStatus =
+      view.workspaceOptionsStatus ??
+      (connectingRemote && !view.workspaceOptions ? "loading" : undefined);
     return {
       ...view,
       workbench,
@@ -332,7 +360,9 @@ export class DesktopWorkspace {
       readProgress: this.readProgress.snapshot(),
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
-      machineId: this.machine ?? view.machineId,
+      machineId,
+      ...(connectingRemote ? { connectingRemote: true } : {}),
+      ...(workspaceOptionsStatus ? { workspaceOptionsStatus } : {}),
       takeoverAvailable: this.takeover && !this.remote,
       error: view.error ?? this.failure,
     };
@@ -514,6 +544,51 @@ export class DesktopWorkspace {
     const client = await this.dual.open(id);
     await client.requestSessions().catch(() => {});
     if (this.key === key && !this.closed) await this.active.loadCatalog();
+  }
+  private openRemoteForStart(
+    machineId: string,
+    key: string,
+    active: LocalDesktop,
+    resolveProjectId: (
+      projects: readonly { projectId: string; rootPath: string; name: string }[],
+      preferredId?: string,
+    ) => string | undefined,
+    connectError: string,
+    emptyError: string,
+  ) {
+    void (async () => {
+      try {
+        const opened = await this.dual.open(machineId);
+        if (this.closed || this.key !== key || this.active !== active) return;
+        const projects = opened
+          .sessionDirectory()
+          .projects.filter((p) => p.machineId === machineId);
+        const preferredId =
+          this.pendingStartProject?.key === key ? this.pendingStartProject.projectId : undefined;
+        const targetProjectId = resolveProjectId(projects, preferredId);
+        if (this.pendingStartProject?.key === key) this.pendingStartProject = undefined;
+        if (this.connectingTarget?.key === key) this.connectingTarget = undefined;
+        if (!targetProjectId) {
+          this.publish({ ...this.view(), error: emptyError });
+          return;
+        }
+        try {
+          opened.startSession(targetProjectId);
+        } catch {
+          this.publish({ ...this.view(), error: emptyError });
+          return;
+        }
+        this.publish(this.view());
+        void active.loadCatalog().catch(() => {});
+        void active.loadWorkspaceOptions(targetProjectId).catch(() => {});
+      } catch {
+        if (this.connectingTarget?.key === key) this.connectingTarget = undefined;
+        if (this.pendingStartProject?.key === key) this.pendingStartProject = undefined;
+        if (!this.closed && this.key === key && this.active === active) {
+          this.publish({ ...this.view(), error: connectError });
+        }
+      }
+    })();
   }
   private select(id: string) {
     const device = this.dual.snapshot().machines.find((m) => m.machineId === id);
@@ -1057,28 +1132,108 @@ export class DesktopWorkspace {
         const { machineId } = action;
         const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
         if (!device || device.local) throw new StatusDenied();
-        const client = await this.dual.open(machineId).catch(() => undefined);
-        if (this.closed || targetKey !== this.key) throw new StatusDenied();
-        if (!client?.connected) return { ...this.view(), error: "无法连接设备，请稍后重试。" };
-        const projects = client
-          .sessionDirectory()
-          .projects.filter((p) => p.machineId === machineId);
         const current = this.active.view();
-        const path = current.projects.find((p) => p.id === current.projectId)?.path;
-        const project = projects.find((p) => p.rootPath === path) ?? projects[0];
-        if (!project) return { ...this.view(), error: "该设备上还没有项目。" };
-        return this.run({
-          kind: "startSession",
-          targetKey,
+        const currentProject = current.projects.find((p) => p.id === current.projectId);
+        const pickProject = (
+          projects: readonly { projectId: string; rootPath: string; name: string }[],
+          preferredId?: string,
+        ) =>
+          (preferredId ? projects.find((p) => p.projectId === preferredId) : undefined) ??
+          (currentProject ? projects.find((p) => p.rootPath === currentProject.path) : undefined) ??
+          (currentProject ? projects.find((p) => p.name === currentProject.name) : undefined) ??
+          projects[0];
+        const client = this.dual.select(machineId);
+        if (client.connected) {
+          const projects = client
+            .sessionDirectory()
+            .projects.filter((p) => p.machineId === machineId);
+          const project = pickProject(projects);
+          if (!project) return { ...this.view(), error: "该设备上还没有项目。" };
+          return this.run({
+            kind: "startSession",
+            targetKey,
+            machineId,
+            projectId: project.projectId,
+            projectPath: project.rootPath,
+          });
+        }
+        if (device.presence !== "online") {
+          return { ...this.view(), error: "设备离线，请重新连接。" };
+        }
+        if (this.machine !== machineId) this.select(machineId);
+        const key = this.key;
+        const active = this.active;
+        this.connectingTarget = { machineId, key };
+        this.pendingStartProject = undefined;
+        this.openRemoteForStart(
           machineId,
-          projectId: project.projectId,
-          projectPath: project.rootPath,
-        });
+          key,
+          active,
+          (projects, preferredId) => pickProject(projects, preferredId)?.projectId,
+          "无法连接设备，请稍后重试。",
+          "该设备上还没有项目。",
+        );
+        return this.view();
       }
-      case "startSession":
+      case "startSession": {
+        const { machineId, projectId, projectPath } = action;
+        const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
+        if (!device) return { ...this.view(), error: "设备尚未同步，请刷新后重试。" };
+        try {
+          const client = this.dual.select(machineId);
+          if (
+            !client
+              .sessionDirectory()
+              .projects.some((p) => p.projectId === projectId && p.rootPath === projectPath)
+          ) {
+            return { ...this.view(), error: "项目尚未同步，请刷新后重试。" };
+          }
+          const switchedMachine = this.machine !== (device.local ? undefined : machineId);
+          if (device.local || client.connected) {
+            if (!client.connected || client.snapshot().machineId !== machineId)
+              return { ...this.view(), error: "设备离线，请重新连接。" };
+            client.startSession(projectId);
+            if (switchedMachine) this.select(machineId);
+            const active = this.active;
+            if (switchedMachine || !active.view().harnesses.length) {
+              void active.loadCatalog().catch(() => {});
+            }
+            void active.loadWorkspaceOptions(projectId).catch(() => {});
+            return this.view();
+          }
+          if (device.presence !== "online") {
+            return { ...this.view(), error: "设备离线，请重新连接。" };
+          }
+          try {
+            client.startSession(projectId);
+          } catch {
+            // Connection handshake may be in flight; project will be activated once open resolves.
+          }
+          if (switchedMachine) this.select(machineId);
+          const key = this.key;
+          const active = this.active;
+          const alreadyConnecting = this.connectingTarget?.key === key;
+          this.connectingTarget = { machineId, key };
+          this.pendingStartProject = { key, projectId };
+          if (!alreadyConnecting) {
+            this.openRemoteForStart(
+              machineId,
+              key,
+              active,
+              (_, preferredId) => preferredId ?? projectId,
+              "设备离线，请重新连接。",
+              "项目尚未同步，请刷新后重试。",
+            );
+          }
+          return this.view();
+        } catch (error) {
+          if (error instanceof StatusDenied) throw error;
+          return { ...this.view(), error: "无法打开链接，请稍后重试。" };
+        }
+      }
       case "openProject": {
         const { machineId, projectId } = action;
-        const sessionId = action.kind === "openProject" ? action.sessionId : undefined;
+        const sessionId = action.sessionId;
         const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
         if (!device) return { ...this.view(), error: "设备尚未同步，请刷新后重试。" };
         try {
@@ -1088,17 +1243,7 @@ export class DesktopWorkspace {
           if ((!client.connected && !sessionId) || client.snapshot().machineId !== machineId)
             return { ...this.view(), error: "设备离线，请重新连接。" };
           // Validate the complete route against this device before persisting either selection.
-          if (action.kind === "startSession") {
-            if (
-              !client
-                .sessionDirectory()
-                .projects.some(
-                  (p) => p.projectId === projectId && p.rootPath === action.projectPath,
-                )
-            )
-              throw Error("cannot_select");
-            client.startSession(projectId);
-          } else if (sessionId) {
+          if (sessionId) {
             if (client.connected)
               await client.requestSessions().catch(() => {
                 throw Error("session_not_synced");
@@ -1123,8 +1268,6 @@ export class DesktopWorkspace {
             this.select(machineId);
             await this.active.loadCatalog().catch(() => {});
           }
-          if (action.kind === "startSession")
-            await this.active.loadWorkspaceOptions(projectId).catch(() => {});
           return this.view();
         } catch (error) {
           if (error instanceof StatusDenied) throw error;

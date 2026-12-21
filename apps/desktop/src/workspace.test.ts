@@ -1418,6 +1418,192 @@ test("Hub presence enables a cold remote draft and survives Hub reconnect", asyn
   const intent = { kind: "startMachineSession", machineId: "other", targetKey };
   const result = await app.run(parseIntent(intent));
   expect(result.error).toBeUndefined();
-  expect(result).toMatchObject({ machineId: "other", projectId: "p", connected: true });
+  expect(result).toMatchObject({
+    machineId: "other",
+    connectingRemote: true,
+    workspaceOptionsStatus: "loading",
+  });
+  await vi.waitFor(() =>
+    expect(app.currentView()).toMatchObject({
+      machineId: "other",
+      projectId: "p",
+      connected: true,
+    }),
+  );
   expect(remote()?.needsConnection).toBeFalsy();
+});
+
+test("optimistic machine switching caches catalog and branches and ignores stale remote opens", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.pair(auth);
+  const io = services();
+  const common = { epochId: "e", machineSeq: 1 };
+  const date = auth.enrolledAt;
+  const fullMachine = (machineId: string): LocalConnection => {
+    const conn = machine(machineId);
+    const orig = conn.request;
+    conn.request = async (method, params, id) => {
+      if (method === "session.list") return { ...common, sessions: [] };
+      if (method === "machine.config.get") {
+        return {
+          ...common,
+          config: {
+            machineId,
+            maxRuntimeMode: "full-access",
+            mindMaxRuntimeMode: "auto",
+            allowRemoteTerminal: true,
+          },
+        };
+      }
+      if (method === "project.branches.list") {
+        return {
+          projectId: "p",
+          isGitRepository: true,
+          branches: [{ name: "main", isCurrent: true, isRemote: false }],
+        };
+      }
+      if (method === "worktree.list") return { ...common, worktrees: [] };
+      if (method === "harness.catalog.get" || method === "harness.catalog.refresh") {
+        return {
+          ...common,
+          catalog: {
+            updatedAt: date,
+            harnesses: [
+              {
+                harnessId: "codex",
+                displayName: "Codex",
+                enabled: true,
+                status: "ready",
+                capabilities: {
+                  resumeSession: true,
+                  loadSession: true,
+                  listSessions: true,
+                  cancelTurn: true,
+                  steerTurn: true,
+                  requestPermission: true,
+                  thinkingStream: false,
+                  planStream: true,
+                  diffStream: true,
+                  imageInput: false,
+                  embeddedContext: false,
+                  rewindCheckpoint: false,
+                },
+                models: [{ id: "m", name: "M", isDefault: true, supportedThinkingLevels: [] }],
+              },
+            ],
+          },
+        };
+      }
+      return orig(method, params, id);
+    };
+    return conn;
+  };
+  io.connect.mockImplementation(async () => fullMachine("mac"));
+
+  let releaseOpen!: () => void;
+  const openGate = new Promise<void>((resolve) => {
+    releaseOpen = resolve;
+  });
+  let remoteCatalogCalls = 0;
+  let remoteBranchCalls = 0;
+  const remoteMachine = fullMachine("other");
+  const baseRequest = remoteMachine.request;
+  remoteMachine.request = async (method, params) => {
+    if (method === "harness.catalog.get") remoteCatalogCalls++;
+    if (method === "project.branches.list") remoteBranchCalls++;
+    return baseRequest(method, params);
+  };
+  const service = hub();
+  service.openMachine = vi.fn(async () => {
+    await openGate;
+    return remoteMachine;
+  });
+  io.open.mockResolvedValue(service);
+
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
+  await vi.waitFor(() => expect(app.currentView().projects.length).toBeGreaterThan(0));
+  await app.run({
+    kind: "newSession",
+    projectId: "p",
+    targetKey: app.currentView().targetKey ?? "",
+  });
+  await vi.waitFor(() => expect(app.currentView().projectId).toBe("p"));
+
+  // Switch to uncached remote machine: returns immediately while openMachine is pending.
+  const firstSwitch = await app.run(
+    parseIntent({
+      kind: "startMachineSession",
+      machineId: "other",
+      targetKey: app.currentView().targetKey ?? "",
+    }),
+  );
+  expect(firstSwitch).toMatchObject({
+    machineId: "other",
+    connectingRemote: true,
+    workspaceOptionsStatus: "loading",
+  });
+
+  // Switch back to local BEFORE remote open finishes: stale remote open must be ignored.
+  const backLocal = await app.run(
+    parseIntent({
+      kind: "startSession",
+      machineId: "mac",
+      projectId: "p",
+      projectPath: "/repo",
+      targetKey: firstSwitch.targetKey ?? "",
+    }),
+  );
+  expect(backLocal.machineId).toBe("mac");
+  expect(backLocal.connectingRemote).toBeUndefined();
+  releaseOpen();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(app.currentView().machineId).toBe("mac");
+
+  // Switch to remote again (now open resolves immediately) and wait for catalog + branches.
+  await app.run(
+    parseIntent({
+      kind: "startMachineSession",
+      machineId: "other",
+      targetKey: app.currentView().targetKey ?? "",
+    }),
+  );
+  await vi.waitFor(() => {
+    const view = app.currentView();
+    expect(view.machineId).toBe("other");
+    expect(view.connected).toBe(true);
+    expect(view.harnesses.length).toBeGreaterThan(0);
+    expect(view.workspaceOptions?.branches).toEqual(["main"]);
+  });
+  expect(remoteCatalogCalls).toBe(1);
+  expect(remoteBranchCalls).toBe(1);
+
+  // Switch local then back to remote: cached catalog and branches appear immediately.
+  const localAgain = await app.run(
+    parseIntent({
+      kind: "startSession",
+      machineId: "mac",
+      projectId: "p",
+      projectPath: "/repo",
+      targetKey: app.currentView().targetKey ?? "",
+    }),
+  );
+  const remoteCached = await app.run(
+    parseIntent({
+      kind: "startSession",
+      machineId: "other",
+      projectId: "p",
+      projectPath: "/repo",
+      targetKey: localAgain.targetKey ?? "",
+    }),
+  );
+  expect(remoteCached.harnesses.length).toBeGreaterThan(0);
+  expect(remoteCached.workspaceOptions?.branches).toEqual(["main"]);
+  expect(remoteCached.workspaceOptionsStatus).toBe("ready");
 });

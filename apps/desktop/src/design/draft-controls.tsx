@@ -21,6 +21,7 @@ export function DraftControls({
   branch,
   extra,
   disabled,
+  connecting,
   choose,
   reconnect,
   add,
@@ -32,6 +33,7 @@ export function DraftControls({
   branch?: ReactNode;
   extra?: ReactNode;
   disabled?: boolean;
+  connecting?: boolean | undefined;
   reconnect?: (() => void) | undefined;
   choose: (machine: SessionLocation, root?: Root) => void;
   add?: (() => void) | undefined;
@@ -53,63 +55,12 @@ export function DraftControls({
       </DropdownMenu.Item>
     );
   }
+  const projectLabel = project?.name ?? (connecting ? "加载项目中…" : "选择项目");
   return (
     <div className="draftControls">
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <button
-            className="envTag"
-            type="button"
-            disabled={disabled}
-            aria-label="选择项目"
-            title={project?.path}
-          >
-            <span className="draftLabel">{project?.name ?? "选择项目"}</span>
-            <Icon name="chevron-down" size="xs" />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="start" side="bottom" className="draftProjectMenu">
-          <DropdownMenu.Label className="draftSection">项目</DropdownMenu.Label>
-          {location.projects.map((root) => projectItem(location, root))}
-          <DropdownMenu.Separator />
-          <DropdownMenu.Label className="draftSection">工作区</DropdownMenu.Label>
-          {locations.map((machine) =>
-            machine.needsConnection ? (
-              <DropdownMenu.Item key={machine.machineId} onSelect={() => choose(machine)}>
-                {machine.machine} · 连接并加载项目
-              </DropdownMenu.Item>
-            ) : (
-              <DropdownMenu.Sub key={machine.machineId}>
-                <DropdownMenu.SubTrigger disabled={!machine.online || !machine.projects.length}>
-                  <Icon name="laptop" size="sm" />
-                  <span className="draftLabel">{machine.machine}</span>
-                </DropdownMenu.SubTrigger>
-                <DropdownMenu.SubContent className="draftProjectMenu">
-                  {machine.projects.map((root) => projectItem(machine, root))}
-                </DropdownMenu.SubContent>
-              </DropdownMenu.Sub>
-            ),
-          )}
-          {add && (
-            <DropdownMenu.Sub>
-              <DropdownMenu.SubTrigger>
-                <Icon name="folder-open" size="sm" />
-                使用现有项目…
-              </DropdownMenu.SubTrigger>
-              <DropdownMenu.SubContent className="draftProjectMenu">
-                <DropdownMenu.Item onSelect={add}>
-                  <Icon name="folder-plus" size="sm" />
-                  添加现有文件夹
-                </DropdownMenu.Item>
-              </DropdownMenu.SubContent>
-            </DropdownMenu.Sub>
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Root>
-      {branch}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button className="envTag" type="button" disabled={disabled} aria-label="选择机器">
+          <button className="envTag" type="button" disabled={disabled} aria-label="选择设备">
             <Icon name="laptop" size="sm" />
             <span className="draftLabel">{location.machine}</span>
             <Icon name="chevron-down" size="xs" />
@@ -123,7 +74,10 @@ export function DraftControls({
               onSelect={() => {
                 if (m.machineId === location.machineId) return;
                 if (m.needsConnection) return choose(m);
-                const root = m.projects.find((p) => p.path === project?.path) ?? m.projects[0];
+                const root =
+                  m.projects.find((p) => p.path === project?.path) ??
+                  (project?.name ? m.projects.find((p) => p.name === project.name) : undefined) ??
+                  m.projects[0];
                 if (root) choose(m, root);
               }}
             >
@@ -141,6 +95,38 @@ export function DraftControls({
           {reconnect && <DropdownMenu.Item onSelect={reconnect}>重连 Hub</DropdownMenu.Item>}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button
+            className="envTag"
+            type="button"
+            disabled={disabled || connecting || (!location.projects.length && !add)}
+            aria-label="选择项目"
+            title={project?.path}
+          >
+            <span className="draftLabel">{projectLabel}</span>
+            <Icon name="chevron-down" size="xs" />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start" side="bottom" className="draftProjectMenu">
+          <DropdownMenu.Label className="draftSection">项目</DropdownMenu.Label>
+          {location.projects.length ? (
+            location.projects.map((root) => projectItem(location, root))
+          ) : (
+            <DropdownMenu.Item disabled>暂无项目</DropdownMenu.Item>
+          )}
+          {add && (
+            <>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item onSelect={add}>
+                <Icon name="folder-plus" size="sm" />
+                添加项目文件夹
+              </DropdownMenu.Item>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+      {branch}
       {tool && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>

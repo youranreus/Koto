@@ -132,6 +132,7 @@ export interface ComposerPanelProps {
         isWorktree?: boolean | undefined;
         canStop: boolean;
         disableQueue?: boolean | undefined;
+        disableAttachments?: boolean | undefined;
         canSendOverride?: boolean | undefined;
         sendButtonLabel?: string | undefined;
         stopButtonLabel?: string | undefined;
@@ -834,7 +835,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
   ) : connected ? (
     <button
       type="button"
-      disabled={disabled || attachmentLimitReached}
+      disabled={disabled || connected.disableAttachments || attachmentLimitReached}
       className="composerPlusBtn"
       data-attach-button=""
       aria-label="添加附件"

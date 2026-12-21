@@ -129,6 +129,8 @@ export interface LocalView {
         worktrees: { id: string; branch: string; path: string }[];
       }
     | undefined;
+  workspaceOptionsStatus?: "loading" | "ready" | "error" | undefined;
+  connectingRemote?: boolean | undefined;
   strategy?:
     | {
         harnessId: string;
