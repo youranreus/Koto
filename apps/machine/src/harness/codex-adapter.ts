@@ -1038,7 +1038,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     proc.runtimeMode = input.runtimeMode;
     proc.interactionMode = input.interactionMode;
-    const timeline = summarizeQueries(callbacks);
+    const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
     proc.earlyCompletedTurn = null;
 

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { ToolCallSummary } from "@koto/protocol";
+import { isLocalTool } from "../mcp/catalog.ts";
 import { type AcpJsonRpcClient, AcpJsonRpcError } from "./acp-jsonrpc.ts";
 import type {
   HarnessPromptCallbacks,
@@ -45,21 +46,16 @@ export async function registerSession<T>(
 }
 
 type TimelineCall = HarnessToolCallUpdate | ToolCallSummary;
-const toolPattern =
-  /^(?:mcp__koto__|koto[/:. ]+)?(koto_(?:capabilities|tool_search|tool_call|project_list|project_read|session_list|session_search|session_read))$/;
-
-function queryDetails(call: TimelineCall) {
+function queryDetails(call: TimelineCall, server: string) {
   if (call.kind && !["mcp", "other", "read", "search"].includes(call.kind)) return;
   const input = asRecord(call.rawInput);
-  if (input?.server && input.server !== "koto") return;
-  const tool = toolPattern.exec(
-    typeof input?.tool === "string" ? input.tool : (call.title ?? ""),
-  )?.[1];
-  if (!tool) return;
+  if (input?.server && input.server !== server) return;
+  const title = typeof input?.tool === "string" ? input.tool : (call.title ?? "");
+  const tool = title.replace(new RegExp(`^(?:mcp__${server}__|${server}[/:. ]+)`), "");
+  if (!isLocalTool(tool) || (server !== "koto" && title === tool && !input?.server)) return;
   let args = input?.tool ? asRecord(input.arguments) : input;
   const proxy = tool === "koto_tool_call";
-  const name =
-    proxy && typeof args?.name === "string" ? (toolPattern.exec(args.name)?.[1] ?? tool) : tool;
+  const name = proxy && isLocalTool(args?.name) ? args.name : tool;
   if (proxy) args = asRecord(args?.arguments);
   const target: Record<string, string> = {};
   for (const key of ["projectId", "sessionId", "query", "level"]) {
@@ -85,11 +81,17 @@ function resultSummary(call: TimelineCall) {
 
 // Only keep the query target between events. ACP and Claude can deliver results
 // without repeating the original tool name, or emit progress before completion.
-export function summarizeQueries(callbacks: HarnessPromptCallbacks): HarnessPromptCallbacks {
+export function summarizeQueries(
+  callbacks: HarnessPromptCallbacks,
+  server: string | undefined,
+): HarnessPromptCallbacks {
+  if (!server) return callbacks;
+  const boundServer = server;
   const calls = new Map<string, NonNullable<ReturnType<typeof queryDetails>>>();
   function summarize(call: TimelineCall) {
     const previous = calls.get(call.toolCallId);
-    const query = (call.rawInput || !previous ? queryDetails(call) : undefined) ?? previous;
+    const query =
+      (call.rawInput || !previous ? queryDetails(call, boundServer) : undefined) ?? previous;
     if (!query) return;
     calls.set(call.toolCallId, query);
     const output = asRecord(call.rawOutput);
@@ -113,10 +115,6 @@ export function summarizeQueries(callbacks: HarnessPromptCallbacks): HarnessProm
       callbacks.onToolCallUpdate(summarize(call) ?? call);
     },
   };
-}
-
-export function isLocalRead(name: string) {
-  return name.startsWith("mcp__koto__") && toolPattern.test(name);
 }
 
 // Native clients can complete session startup before sending tools/list.

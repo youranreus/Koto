@@ -36,6 +36,7 @@ import {
   type ToolCallSummary,
   toolCallSummarySchema,
 } from "@koto/protocol";
+import { isLocalTool } from "../mcp/catalog.ts";
 import {
   type HarnessAdapter,
   type HarnessCreateSessionInput,
@@ -55,7 +56,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
-import { isLocalRead, stdio, summarizeQueries, waitForDiscovery, withTools } from "./koto-mcp.ts";
+import { stdio, summarizeQueries, waitForDiscovery, withTools } from "./koto-mcp.ts";
 import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
@@ -236,6 +237,8 @@ interface ActiveClaudeTurn {
 }
 
 interface ActiveClaudeSession {
+  mcpAlias: string;
+  retriedMcp?: boolean;
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly stableContext?: string;
   sentDynamic?: string;
@@ -1339,10 +1342,28 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       await this.applySessionModelAndThinking(session, input.model, input.thinkingLevel);
     }
 
+    // This adapter owns only one SDK dynamic entry. Retry a missing startup
+    // registration once without restarting the CLI or touching file settings.
+    const mcp = input.kotoMcp;
+    if (mcp && !session.kotoMcp && !session.retriedMcp) {
+      session.retriedMcp = true;
+      const current = session;
+      const register = async () => {
+        const result = await current.sdkQuery.setMcpServers({ [current.mcpAlias]: stdio(mcp) });
+        if (result.added.includes(current.mcpAlias) && !result.errors[current.mcpAlias]) {
+          current.kotoMcp = mcp;
+          await waitForDiscovery(mcp);
+        }
+      };
+      await Promise.race([
+        register().catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 300).unref()),
+      ]);
+    }
     let turn!: ActiveClaudeTurn;
     const turnPromise = new Promise<HarnessPromptResult>((resolve, reject) => {
       turn = {
-        callbacks: summarizeQueries(callbacks),
+        callbacks: summarizeQueries(callbacks, session.kotoMcp ? session.mcpAlias : undefined),
         emittedToolCalls: new Set(),
         activeToolBlocks: new Map(),
         toolNames: new Map(),
@@ -1563,6 +1584,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       }
     };
 
+    // SDK dynamic entries shadow same-name user and managed servers.
+    const mcpAlias = `koto_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     let sessionRef: ActiveClaudeSession | null = null;
 
     const canUseTool: CanUseTool = async (toolName, toolInput, toolOptions) => {
@@ -1570,8 +1593,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       if (
         current?.kotoMcp?.instructions() &&
         toolOptions.mcpServer?.source === "dynamic" &&
-        toolOptions.mcpServer.name === "koto" &&
-        isLocalRead(toolName)
+        toolOptions.mcpServer.name === mcpAlias &&
+        toolName.startsWith(`mcp__${mcpAlias}__`) &&
+        isLocalTool(toolName.slice(mcpAlias.length + 7))
       ) {
         return { behavior: "allow", updatedInput: toolInput };
       }
@@ -1804,7 +1828,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     const sdkOptions: ClaudeSdkOptions = {
       ...(input.kotoMcp
         ? ({
-            mcpServers: { koto: stdio(input.kotoMcp) },
+            mcpServers: { [mcpAlias]: stdio(input.kotoMcp) },
             mcpServersDelivery: "initialize",
           } as const)
         : {}),
@@ -1846,6 +1870,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     }
 
     const session: ActiveClaudeSession = {
+      mcpAlias,
       ...(sdkOptions.mcpServers && input.kotoMcp ? { kotoMcp: input.kotoMcp } : {}),
       ...(stableContext ? { stableContext } : {}),
       sessionId: input.sessionId,

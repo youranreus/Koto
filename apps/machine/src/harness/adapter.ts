@@ -151,6 +151,7 @@ export interface HarnessRuntimeContext {
 }
 
 export interface KotoMcp {
+  readonly enableDynamicDiscovery?: () => void;
   readonly command: string;
   readonly args: string[];
   readonly env: Record<string, string>;

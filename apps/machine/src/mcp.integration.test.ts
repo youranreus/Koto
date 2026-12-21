@@ -38,6 +38,8 @@ it("limits the live MCP connection to the project during a Mind turn and retires
   }
 
   const results: Awaited<ReturnType<typeof query>>[] = [];
+  const modes: string[] = [];
+  let mindLimit: "full-access" | "approval-required" = "full-access";
   const adapter: HarnessAdapter = {
     harnessId: "codex",
     getDefaultCapabilities: () => capabilities,
@@ -47,7 +49,8 @@ it("limits the live MCP connection to the project during a Mind turn and retires
     async resumeSession(input) {
       return this.createSession(input);
     },
-    async prompt({ sessionId, kotoMcp }, callbacks) {
+    async prompt({ sessionId, kotoMcp, runtimeMode }, callbacks) {
+      modes.push(runtimeMode);
       if (kotoMcp && results.length === 0) await client.connect(new StdioClientTransport(kotoMcp));
       if (client.transport) results.push(await query(sessionId));
       callbacks.onTextDelta("ok");
@@ -63,7 +66,7 @@ it("limits the live MCP connection to the project during a Mind turn and retires
     store,
     adapters: new Map([["codex", adapter]]),
     getMaxRuntimeMode: () => "full-access",
-    getMindMaxRuntimeMode: () => "full-access",
+    getMindMaxRuntimeMode: () => mindLimit,
     trackActiveTurn: (_, promise) => (turn = promise),
     onMachineEvent() {},
     onSessionEvent() {},
@@ -83,6 +86,15 @@ it("limits the live MCP connection to the project during a Mind turn and retires
     title: "Retry",
   });
   await manager.promptSession({ sessionId, prompt: "First question" });
+  const delegated = await manager.promptSession({
+    deliveryMode: "queue",
+    sessionId,
+    prompt: "Delegated",
+    runtimeMode: "full-access",
+    mindDispatch: { actor: "mind", mode: "approved_proposal", sourceMindSessionId: "private" },
+  });
+  expect(delegated.queued).toBe(true);
+  mindLimit = "approval-required";
   await turn;
   expect(results[0]).toMatchObject({
     tools: expect.arrayContaining(["koto_session_search", "koto_session_read"]),
@@ -90,13 +102,9 @@ it("limits the live MCP connection to the project during a Mind turn and retires
     other: { structuredContent: { items: [{ text: "Use backoff" }] } },
   });
 
-  await manager.promptSession({
-    sessionId,
-    prompt: "Delegated",
-    runtimeMode: "full-access",
-    mindDispatch: { actor: "mind", mode: "approved_proposal", sourceMindSessionId: "private" },
-  });
+  await expect.poll(() => modes[1]).toBe("approval-required");
   await turn;
+  expect(await read(other.sessionId)).toMatchObject({ isError: true });
   expect(results[1]).toMatchObject({
     matches: { items: [] },
     other: { isError: true },

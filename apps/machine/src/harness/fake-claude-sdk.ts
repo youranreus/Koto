@@ -377,7 +377,7 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
                 {
                   type: "tool_use",
                   id: "local",
-                  name: "mcp__koto__koto_session_read",
+                  name: `mcp__${Object.keys(options?.mcpServers ?? {})[0]}__koto_session_read`,
                   input: { sessionId: "target-b", cursor: "private-token" },
                 },
               ],

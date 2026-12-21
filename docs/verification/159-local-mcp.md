@@ -25,3 +25,9 @@ pnpm exec vitest run apps/machine/src/harness-catalog.integration.test.ts tests/
 | Codex CLI 0.179.0 | 使用临时 `HOME`、`CODEX_HOME` 和内存数据库，运行真实 `CodexHarnessAdapter` 与 `LocalMcpService`。到 `createSession` 返回时，本地服务已收到 `tools/list`，个人服务也被发现。 |
 | Claude Agent SDK 0.3.340，内置 Claude Code 2.1.340 | 禁网隔离运行，使用 `mcpServersDelivery: "initialize"` 时，测试服务与个人服务均被发现。另测发现同名 `koto` 会冲突，因此需为内置服务使用独立别名。 |
 | Antigravity 1.6.1 | 仅允许本机回环通信。`agy acp` 的 `initialize` 成功，`session/new` 在注册前返回 `-32000`，要求认证。未验证真实客户端注册或调用业务工具。 |
+
+## 评审修复后的适配边界
+
+- Claude 为每次加载分配独立的 `koto_<随机后缀>` 服务名，工具名不变。启动参数遭拒后，首次提示尝试通过 SDK 动态注册一次。Codex 与 ACP 在发现同名配置时保留用户服务，跳过内置服务及其时间线摘要。
+- 通用 ACP 和 Antigravity 默认使用固定列表代理。仅当初始化返回 `agentCapabilities._meta.koto.mcpListChanged: true` 才启用动态发现。仅信任当前会话中由适配端按实际服务填写的 `toolCall._meta.koto.mcp`（`server`、`tool`）。服务在线且工具属于内置只读目录时才代选 `allow_once`。未提供这些扩展的客户端沿用原有审批流程。这两项扩展仅经模拟客户端验证。
+- 本地回环连接中断后，stdio 桥最多重试三次，仅恢复协议初始化和工具列表，未完成的调用报错。动态发现需重新搜索。首次发现前中断、桥进程退出、重试耗尽或客户端拒绝注册时，保留现有聊天，等待客户端自行重连或会话重新加载。Codex、ACP 和 Antigravity 无法在已加载会话中安全替换注册配置。

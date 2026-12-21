@@ -293,6 +293,8 @@ export class SessionManager {
   private readonly pendingRuntimeRequests = new Map<string, PendingRuntimeRequestWaiter>();
   private readonly sessionApprovedRules = new Set<string>();
   // Queued turns are interrupted on daemon restart. Keep the same lifetime for their scope.
+  // A retained MCP client stays restricted between a delegated turn and the next user turn.
+  private readonly delegatedSessions = new Set<string>();
   private readonly dispatchedTurns = new Set<string>();
   private readonly mcp: LocalMcpService;
   private disposed = false;
@@ -300,10 +302,9 @@ export class SessionManager {
   constructor(options: SessionManagerOptions) {
     this.getMachineName = options.getMachineName;
     this.store = options.store;
-    this.mcp = new LocalMcpService(this.store, this.getMachineName, (id) => {
-      const draft = this.activeDrafts.get(id);
-      return draft !== undefined && this.dispatchedTurns.has(draft.turnId);
-    });
+    this.mcp = new LocalMcpService(this.store, this.getMachineName, (id) =>
+      this.delegatedSessions.has(id),
+    );
     this.worktrees = options.worktrees;
     this.attachments = options.attachments;
     this.adapters = options.adapters;
@@ -1759,7 +1760,7 @@ export class SessionManager {
         activeTurn.thinkingLevel === effectiveThinkingLevel &&
         latestSession?.harnessSessionId !== undefined
       ) {
-        if (params.mindDispatch) this.dispatchedTurns.add(activeTurn.turnId);
+        if (params.mindDispatch) this.delegatedSessions.add(session.sessionId);
         await adapter.steerTurn(session.sessionId, latestSession.harnessSessionId, params.prompt);
         const steeredEv = this.store.appendSessionEvent(
           session.sessionId,
@@ -2581,6 +2582,7 @@ export class SessionManager {
       activeDraft.resolveDispatchReady();
     }
 
+    this.delegatedSessions.delete(session.sessionId);
     this.mcp.revoke(session.sessionId);
     for (const turn of this.store.listQueuedTurns(session.sessionId))
       this.dispatchedTurns.delete(turn.turnId);
@@ -2909,6 +2911,7 @@ export class SessionManager {
       draft.throttler.dispose();
     }
     this.activeDrafts.clear();
+    this.delegatedSessions.clear();
     for (const waiter of this.pendingRuntimeRequests.values()) {
       waiter.resolve({ outcome: "cancelled" });
     }
@@ -2969,6 +2972,8 @@ export class SessionManager {
       }),
     };
 
+    if (this.dispatchedTurns.has(turn.turnId)) this.delegatedSessions.add(session.sessionId);
+    else this.delegatedSessions.delete(session.sessionId);
     this.activeDrafts.set(session.sessionId, draft);
 
     const executionPromise = this.executeTurn(session, turn, draft);
@@ -3239,7 +3244,7 @@ export class SessionManager {
     try {
       // Re-check effective ceiling right before dispatch in case machine/project policy was tightened while queued
       const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(
-        session.origin,
+        this.dispatchedTurns.has(turn.turnId) ? "mind" : session.origin,
         session.projectId,
       );
       const effectiveRuntimeMode = minRuntimeMode(turn.runtimeMode, effectiveCeiling);

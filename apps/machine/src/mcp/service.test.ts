@@ -1,3 +1,4 @@
+import { connect, createServer, type Socket } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -75,6 +76,7 @@ it("advertises native tools only while connected and retires credentials on unlo
   await expect(
     replay.connect(new StdioClientTransport(options), { timeout: 1500 }),
   ).rejects.toThrow();
+  await client.close();
   await client.connect(new StdioClientTransport(resumed));
   expect((await client.listTools()).tools).toHaveLength(6);
   expect(options.instructions()).toBeUndefined();
@@ -123,3 +125,54 @@ it.each(["proxy", "dynamic"] as const)(
     expect(options.instructions()).toContain("koto_tool_search");
   },
 );
+
+it("recovers a dropped local link without restarting stdio or replaying tool calls", async () => {
+  const { session, service, close } = setup();
+  onTestFinished(close);
+  const options = await service.open(session, "proxy");
+  if (!options) throw new Error("Unavailable");
+  options.enableDynamicDiscovery?.();
+  const links = new Set<Socket>();
+  let trace = "";
+  const relay = createServer((socket) => {
+    links.add(socket);
+    const local = connect(Number(options.env.KOTO_MCP_PORT), "127.0.0.1");
+    socket.on("data", (data) => {
+      trace += data.toString();
+    });
+    socket.on("close", () => {
+      links.delete(socket);
+      local.destroy();
+    });
+    socket.pipe(local).pipe(socket);
+  });
+  await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    relay.close();
+    for (const link of links) link.destroy();
+  });
+  const address = relay.address();
+  if (!address || typeof address === "string") throw new Error();
+  const client = new Client({ name: "test", version: "1" });
+  onTestFinished(() => client.close());
+  await client.connect(
+    new StdioClientTransport({
+      ...options,
+      env: { ...options.env, KOTO_MCP_PORT: String(address.port) },
+    }),
+  );
+  let changes = 0;
+  client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+    changes++;
+  });
+  expect((await client.listTools()).tools).toHaveLength(2);
+  await client.callTool({ name: "koto_capabilities" });
+  for (const link of links) link.destroy();
+  await expect.poll(() => trace.match(/"tools\/list"/g)?.length).toBe(2);
+  await expect.poll(() => changes).toBe(1);
+  expect(trace.match(/"tools\/call"/g)).toHaveLength(1);
+  expect(options.instructions()).toContain("PA");
+  expect(await client.callTool({ name: "koto_capabilities" })).toMatchObject({
+    structuredContent: { scope: "machine" },
+  });
+});

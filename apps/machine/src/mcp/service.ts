@@ -6,9 +6,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { KotoMcp } from "../harness/adapter.ts";
 import type { MachineStore } from "../store.ts";
+import { capabilities, catalog, type Mode, proxy, search } from "./catalog.ts";
 import { canReadAllProjects, queryTools, runQuery } from "./queries.ts";
 
-type Mode = "native" | "dynamic" | "proxy";
 interface Binding {
   sessionId: string;
   mode: Mode;
@@ -19,47 +19,70 @@ interface Binding {
 
 // Use the same Node executable as Machine, including the desktop payload.
 // The first line is private to the bridge and never comes from MCP input.
-const bridge = `
-const socket = require('node:net').connect(Number(process.env.KOTO_MCP_PORT), '127.0.0.1');
-socket.on('error', () => process.exit(1));
-socket.on('close', () => process.exit());
-socket.write(process.env.KOTO_MCP_TOKEN + '\\n');
-process.stdin.pipe(socket).pipe(process.stdout);
-`;
-
-const capabilities = {
-  name: "koto_capabilities",
-  description: "Show this machine and the scope of read-only project and coding session queries.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-};
-
-const search = {
-  name: "koto_tool_search",
-  description:
-    "Find read-only local project and coding session tools by keyword. Use an empty query to list all.",
-  inputSchema: {
-    type: "object",
-    properties: { query: { type: "string", maxLength: 128 } },
-    required: ["query"],
-    additionalProperties: false,
-  },
-};
-const proxy = {
-  name: "koto_tool_call",
-  description: "Run a local tool by the name and arguments found via koto_tool_search.",
-  inputSchema: {
-    type: "object",
-    properties: { name: { type: "string" }, arguments: { type: "object" } },
-    required: ["name"],
-    additionalProperties: false,
-  },
-};
-
-function catalog(mode: Mode, visible: Set<string>) {
-  if (mode === "native") return [capabilities, ...queryTools];
-  if (mode === "proxy") return [capabilities, search, proxy];
-  return [capabilities, search, ...queryTools.filter((t) => visible.has(t.name))];
+// Keep stdio alive across transient loopback failures. Only initialization
+// and discovery may be replayed. A lost request always fails explicitly.
+const bridge = String.raw`
+const { connect } = require("node:net");
+const { createInterface } = require("node:readline");
+const pending = new Set();
+let dynamic = false;
+let socket, initialize, list, restoring = false, attempts = 0;
+function fail(id) {
+  process.stdout.write(JSON.stringify({jsonrpc:"2.0", id, error:{code:-32000,message:"Disconnected"}}) + "\n");
 }
+function open() {
+  const link = socket = connect(Number(process.env.KOTO_MCP_PORT), "127.0.0.1");
+  link.on("error", () => link.destroy());
+  link.on("close", () => {
+    for (const id of pending) fail(id);
+    pending.clear();
+    if (!initialize || !list || ++attempts > 3) process.exit();
+    restoring = true;
+    setTimeout(open, attempts * 100);
+  });
+  link.write(process.env.KOTO_MCP_TOKEN + "\n");
+  if (restoring) {
+    link.setTimeout(1000, () => link.destroy());
+    link.write(initialize + "\n");
+  }
+  const output = createInterface({ input: link });
+  output.on("error", () => link.destroy());
+  output.on("line", line => {
+    if (link.destroyed) return;
+    const msg = JSON.parse(line);
+    if (restoring) {
+      if (msg.error) return link.destroy();
+      if (msg.result?.protocolVersion) {
+        dynamic = msg.result.capabilities?.tools?.listChanged === true;
+        link.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n' + list + "\n");
+      } else if (msg.result?.tools) {
+        restoring = false;
+        attempts = 0;
+        link.setTimeout(0);
+        if (dynamic) process.stdout.write('{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n');
+      }
+      return;
+    }
+    pending.delete(msg.id);
+    process.stdout.write(line + "\n");
+  });
+}
+open();
+const input = createInterface({input: process.stdin});
+input.on("close", () => process.exit());
+input.on("line", line => {
+  if (line.length > 1048576) process.exit(1);
+  const msg = JSON.parse(line);
+  if (restoring || socket.destroyed) {
+    if (msg.id != null) fail(msg.id);
+    return;
+  }
+  if (msg.method === "initialize") initialize = line;
+  if (msg.method === "tools/list") list = line;
+  if (msg.id != null && msg.method) pending.add(msg.id);
+  socket.write(line + "\n");
+});
+`;
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -118,16 +141,19 @@ export class LocalMcpService {
     if (existing) return existing.config;
     const token = randomBytes(32).toString("hex");
     const ready = new Set<Socket>();
-    const config = {
+    const config: KotoMcp = {
+      enableDynamicDiscovery: () => {
+        if (binding.mode === "proxy" && !binding.sockets.size) binding.mode = "dynamic";
+      },
       command: process.execPath,
       args: ["-e", bridge],
       env: { KOTO_MCP_PORT: String(port), KOTO_MCP_TOKEN: token },
       instructions: () =>
         ready.size
-          ? `For permitted local projects and coding sessions, ${mode === "native" ? "use native tool search for koto tools" : mode === "dynamic" ? "use koto_tool_search to reveal tools" : "use koto_tool_search then koto_tool_call"}. Ask PA about other machines. Ordinary coding needs no Koto tools.`
+          ? `For permitted local projects and coding sessions, ${binding.mode === "native" ? "use native tool search for koto tools" : binding.mode === "dynamic" ? "use koto_tool_search to reveal tools" : "use koto_tool_search then koto_tool_call"}. Ask PA about other machines. Ordinary coding needs no Koto tools.`
           : undefined,
     };
-    const binding = { sessionId, mode, ready, sockets: new Set<Socket>(), config };
+    const binding: Binding = { sessionId, mode, ready, sockets: new Set<Socket>(), config };
     this.bindings.set(sessionId, binding);
     this.credentials.set(token, binding);
     return config;

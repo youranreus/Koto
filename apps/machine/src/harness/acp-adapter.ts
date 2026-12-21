@@ -22,6 +22,7 @@ import {
   type ToolCallSummary,
   toolCallSummarySchema,
 } from "@koto/protocol";
+import { isLocalTool } from "../mcp/catalog.ts";
 import { AcpJsonRpcClient, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
 import {
   type HarnessAdapter,
@@ -137,6 +138,7 @@ export function translateAcpSkillPrompt(
 interface ActiveAcpProcess {
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly runtimeMetadata: boolean;
+  readonly mcpListChanged: boolean;
   runtime: { stable?: string; dynamic?: string };
   readonly sessionId: string;
   harnessSessionId: string;
@@ -1175,6 +1177,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     extras: ReturnType<AcpHarnessAdapter["sessionExtras"]>,
   ) {
     const conflict = extras.mcpServers.some((server) => asRecord(server)?.name === "koto");
+    if (!conflict && proc.mcpListChanged) input.kotoMcp?.enableDynamicDiscovery?.();
     return registerSession(proc, conflict ? undefined : input.kotoMcp, (server) =>
       proc.client.request<Record<string, unknown>>(
         method,
@@ -1260,7 +1263,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
     await this.prepareTurn(proc.client, input, proc.capabilities);
     proc.activeInput = input;
-    const timeline = summarizeQueries(callbacks);
+    const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
     try {
       let effectivePrompt = input.prompt;
@@ -1653,15 +1656,17 @@ export class AcpHarnessAdapter implements HarnessAdapter {
 
       const capabilities = deriveCapabilitiesFromInitialize(initResult);
       this.readCapabilities(capabilities, initResult);
+      const koto = asRecord(
+        asRecord(asRecord(asRecord(initResult)?.agentCapabilities)?._meta)?.koto,
+      );
       const activeProc: ActiveAcpProcess = {
         sessionId: params.sessionId,
         harnessSessionId: "",
         cwd: params.cwd,
         client,
         capabilities,
-        runtimeMetadata:
-          asRecord(asRecord(asRecord(asRecord(initResult)?.agentCapabilities)?._meta)?.koto)
-            ?.runtimeContext === true,
+        runtimeMetadata: koto?.runtimeContext === true,
+        mcpListChanged: koto?.mcpListChanged === true,
         runtime: {},
         hasConfigOptions: false,
         availableThinkingLevels: [],
@@ -1830,6 +1835,22 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       });
 
     const options = normalizePermissionOptions(root.options, "unknown");
+
+    // Only trust the harness-supplied service identity. Titles and rawInput
+    // are controlled by tool callers and cannot grant permission.
+    const mcp = asRecord(asRecord(asRecord(toolCallRaw._meta)?.koto)?.mcp);
+    const once = options.find((option) => option.kind === "allow_once");
+    if (
+      once &&
+      proc.activeInput &&
+      proc.kotoMcp?.instructions() &&
+      root.sessionId === proc.harnessSessionId &&
+      ["other", "mcp", "search", "read"].includes(String(toolCallRaw.kind)) &&
+      mcp?.server === "koto" &&
+      isLocalTool(mcp.tool)
+    ) {
+      return { outcome: { outcome: "selected", optionId: once.optionId } };
+    }
 
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,

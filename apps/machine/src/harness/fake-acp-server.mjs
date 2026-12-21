@@ -428,6 +428,25 @@ async function handlePrompt(id, params) {
           kind: "execute",
           status: "pending",
           rawInput: { command: "rm -rf /tmp/demo" },
+          ...(promptText.includes("LOCAL_READ")
+            ? {
+                kind: "other",
+                title: "mcp__koto__koto_session_read",
+                rawInput: {},
+                _meta: promptText.includes("TITLE")
+                  ? {}
+                  : {
+                      koto: {
+                        mcp: {
+                          server: promptText.includes("OTHER") ? "other" : "koto",
+                          tool: promptText.includes("UNKNOWN")
+                            ? "koto_delete"
+                            : "koto_session_read",
+                        },
+                      },
+                    },
+              }
+            : {}),
         },
         options: [
           { optionId: "allow_once", name: "Allow Once", kind: "allow_once" },
@@ -568,7 +587,10 @@ rl.on("line", (line) => {
           protocolVersion: 1,
           agentCapabilities: {
             _meta: {
-              koto: { runtimeContext: process.env.FAKE_KOTO_RUNTIME === "1" },
+              koto: {
+                runtimeContext: process.env.FAKE_KOTO_RUNTIME === "1",
+                mcpListChanged: process.argv.includes("--koto-meta"),
+              },
               antigravity: { systemPrompt: { append: process.env.FAKE_NO_SYSTEM !== "1" } },
             },
             loadSession: true,

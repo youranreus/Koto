@@ -21,9 +21,16 @@ async function connect(target: (typeof targets)[number], flag?: string) {
       : target === "claude"
         ? new ClaudeHarnessAdapter({
             queryFn: (params) => {
-              if (flag === "--reject-mcp" && params.options?.mcpServers)
+              if ((flag === "--recover" || flag === "--reject-mcp") && params.options?.mcpServers)
                 throw new TypeError("Invalid mcpServers");
-              return sdk.queryFn(params);
+              const query = sdk.queryFn(params);
+              if (flag === "--recover") {
+                query.setMcpServers = async (servers) => {
+                  if (params.options) params.options.mcpServers = servers;
+                  return { added: Object.keys(servers), removed: [], errors: {} };
+                };
+              }
+              return query;
             },
           })
         : target === "agy"
@@ -31,6 +38,7 @@ async function connect(target: (typeof targets)[number], flag?: string) {
           : new AcpHarnessAdapter({ ...options, harnessId: "acp" });
   onTestFinished(() => adapter.dispose());
   let online = true;
+  let dynamic = false;
   const input = {
     sessionId: "mcp",
     cwd: process.cwd(),
@@ -41,7 +49,10 @@ async function connect(target: (typeof targets)[number], flag?: string) {
       command: "node",
       args: Array.of("bridge"),
       env: { KOTO_MCP_TOKEN: "private-token" },
-      instructions: () => (online ? "Local tools" : undefined),
+      enableDynamicDiscovery: () => {
+        dynamic = true;
+      },
+      instructions: () => (online ? (dynamic ? "Dynamic tools" : "Local tools") : undefined),
     },
   } as const;
   const { harnessSessionId } = await adapter.createSession(input);
@@ -69,7 +80,9 @@ async function connect(target: (typeof targets)[number], flag?: string) {
               servers: Object.keys(sdk.capturedOptions.at(-1)?.mcpServers ?? {}),
               prompt: sdk.receivedPrompts.at(-1),
             }
-          : JSON.parse(text || "{}");
+          : prompt.includes("PERMISSION")
+            ? { text }
+            : JSON.parse(text || "{}");
       return {
         servers: wire.servers ?? wire.extras?.servers,
         context: JSON.stringify(wire),
@@ -84,13 +97,17 @@ it.each(targets)(
     const client = await connect(target);
     for (const connected of [true, false, true]) {
       const { servers, context } = await client.send(connected);
-      expect(servers).toEqual(["koto"]);
+      expect(servers).toEqual([
+        target === "claude" ? expect.stringMatching(/^koto_[a-f0-9]+$/) : "koto",
+      ]);
       expect(context).toContain("branch");
       expect(context.includes("Local tools")).toBe(connected);
       expect(context).not.toContain("private-token");
     }
     await client.resume();
-    expect((await client.send()).servers).toEqual(["koto"]);
+    expect((await client.send()).servers).toEqual([
+      target === "claude" ? expect.stringMatching(/^koto_[a-f0-9]+$/) : "koto",
+    ]);
   },
 );
 it.each(targets)(
@@ -127,4 +144,34 @@ it("leaves a user-provided Codex server named koto intact", async () => {
   const { servers, context } = await client.send();
   expect(servers).toEqual([]);
   expect(context).not.toContain("Local tools");
+  expect(JSON.stringify((await client.send(true, "ECHO_RUNTIME KOTO_CALL")).events)).toContain(
+    "private-transcript",
+  );
+});
+
+it("opts into dynamic discovery only when ACP declares support for tool list changes", async () => {
+  const client = await connect("acp", "--koto-meta");
+  expect((await client.send()).context).toContain("Dynamic tools");
+});
+it("approves only bound, structured ACP reads once, never a matching title", async () => {
+  const client = await connect("acp");
+  expect((await client.send(true, "PERMISSION LOCAL_READ")).context).toContain(
+    "selected:allow_once",
+  );
+  for (const fake of ["TITLE", "OTHER", "UNKNOWN"]) {
+    expect((await client.send(true, `PERMISSION LOCAL_READ ${fake}`)).context).toContain(
+      "selected:reject_once",
+    );
+  }
+  expect((await client.send(false, "PERMISSION LOCAL_READ")).context).toContain(
+    "selected:reject_once",
+  );
+});
+
+it("Claude restores rejected startup registration in place via the live SDK", async () => {
+  const client = await connect("claude", "--recover");
+  const { context, servers } = await client.send();
+  expect(servers).toHaveLength(1);
+  expect(context).toContain("Local tools");
+  expect((await client.send()).servers).toEqual(servers);
 });
