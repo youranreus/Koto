@@ -1186,9 +1186,7 @@ function hasRealPathTokenForFile(prompt: string, filename: string): boolean {
 }
 
 function stripInternalComposerTokens(prompt: string): string {
-  return prompt
-    .replaceAll(/\[(?:\\.|[^\]\\\r\n])+\]\((?:#att-[^)\r\n]+|#paste-\d+)\) ?/gu, "")
-    .trim();
+  return prompt.replaceAll(/\[(?:\\.|[^\]\\\r\n])+\]\(#paste-\d+\) ?/gu, "").trim();
 }
 
 function focusComposerEnd() {
@@ -1983,6 +1981,7 @@ function ConnectedWindow({
   }, [view.composer, view.pending, projectId, sessionId]);
 
   const hasSkills =
+    draft.prompt.includes("$") ||
     !!view.composer?.prompt?.includes("$") ||
     !!view.failed?.prompt?.includes("$") ||
     view.rows.some((row) => row.kind === "user" && row.text.includes("$"));
@@ -2032,6 +2031,10 @@ function ConnectedWindow({
 
   const files = useMemo(() => view.composer?.attachments ?? [], [view.composer?.attachments]);
   const pastedTexts = draft.pastedTexts ?? [];
+  const pasteInsertion = useRef<{
+    scope: string;
+    insert: (label: string, token: string) => boolean;
+  } | null>(null);
   const syncedAttachmentsRef = useRef<{ scope: string; ids: Set<string> }>({
     scope: composerKey,
     ids: new Set(),
@@ -2092,6 +2095,18 @@ function ConnectedWindow({
     const removed = Array.from(prevIds).filter((id) => !currentIds.has(id));
     syncedAttachmentsRef.current = { scope: composerKey, ids: currentIds };
     if (added.length === 0 && removed.length === 0) return;
+    const paste = pasteInsertion.current;
+    pasteInsertion.current = null;
+    const file = added[0];
+    if (
+      paste?.scope === composerKey &&
+      added.length === 1 &&
+      file &&
+      !file.inlineToken &&
+      !removed.length &&
+      paste.insert(file.filename, formatInlineAttachmentToken(file.id, file.filename))
+    )
+      return;
 
     update((curr) => {
       let nextPrompt = curr.prompt;
@@ -2316,12 +2331,21 @@ function ConnectedWindow({
     await sendWithMode();
   }
 
-  const handleComposerPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+  const handleComposerPaste = (
+    event: ClipboardEvent<HTMLDivElement>,
+    insert: (label: string, token: string) => boolean,
+  ) => {
     const data = event.clipboardData;
     if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
       event.preventDefault();
       if (!busy) {
-        void run({ kind: "pasteAttachment", ...target });
+        pasteInsertion.current = { scope: composerKey, insert };
+        void runWithView({ kind: "pasteAttachment", ...target }).then((next) => {
+          const added = next?.composer?.attachments?.some(
+            (item) => !files.some((file) => file.id === item.id),
+          );
+          if (!added && pasteInsertion.current?.insert === insert) pasteInsertion.current = null;
+        });
       }
       return;
     }

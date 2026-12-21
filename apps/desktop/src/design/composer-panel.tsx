@@ -1,7 +1,6 @@
 import {
   Button,
   type Complete,
-  type Completion,
   ComposerEditor,
   DropdownMenu,
   FileIcon,
@@ -10,7 +9,7 @@ import {
 } from "@koto/design";
 import { motion } from "motion/react";
 import {
-  type ClipboardEventHandler,
+  type ComponentProps,
   Fragment,
   type ReactNode,
   type RefObject,
@@ -111,7 +110,7 @@ export interface ComposerPanelProps {
         chips?: ReactNode;
         problem?: string | undefined;
         pasteAttachment?: (() => void) | undefined;
-        onPaste?: ClipboardEventHandler<HTMLDivElement> | undefined;
+        onPaste?: ComponentProps<typeof ComposerEditor>["onPaste"];
         onDragEnterFiles?: (() => void) | undefined;
         pastedTexts?: readonly string[] | undefined;
         removePastedText?: ((index: number) => void) | undefined;

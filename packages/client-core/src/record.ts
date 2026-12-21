@@ -1,4 +1,5 @@
 import {
+  attachmentMetadataSchema,
   codingSessionSchema,
   type EventFrame,
   eventFrameSchema,
@@ -65,10 +66,23 @@ const pendingCreateSchema = z
     ({ input, references }) => !!references?.length || localCreateSchema.safeParse(input).success,
   );
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
-export function wirePrompt({ input, references }: Pick<PendingCreate, "input" | "references">) {
-  if (!references?.length) return input.prompt;
+export function wirePrompt({
+  input,
+  references,
+  attachments,
+}: Pick<PendingCreate, "input" | "references" | "attachments">) {
+  // Receipts are indexed by the submitted draft, independent of upload timing.
+  const ids = new Map(attachments?.map((file, index) => [file.id, input.attachmentIds?.[index]]));
+  const prompt = input.prompt.replace(
+    /\[((?:\\.|[^\]\\\r\n])+)\]\(#att-([^)\r\n]+)\)/gu,
+    (_, label: string, localId: string) => {
+      const id = ids.get(localId);
+      return id ? `[${label}](koto-attachment://file/${id})` : label;
+    },
+  );
+  if (!references?.length) return prompt;
   const quotes = references.map((r) => r.text.replace(/^/gm, "> "));
-  if (input.prompt) quotes.push(input.prompt);
+  if (prompt) quotes.push(prompt);
   return quotes.join("\n\n");
 }
 const projectStateSchema = z
@@ -207,7 +221,12 @@ export function transcriptEvent(frame: EventFrame): EventFrame {
   )
     payload.errorMessage = errorMessage;
   if (frame.event === "session.user_message" && Array.isArray(attachments) && attachments.length)
-    payload.attachments = [{}];
+    payload.attachments = attachments.map((raw) => {
+      const parsed = attachmentMetadataSchema.safeParse(raw);
+      if (!parsed.success) return {};
+      const { textPreview: _preview, ...metadata } = parsed.data;
+      return metadata;
+    });
   if (request && typeof request === "object" && !Array.isArray(request)) {
     const summary: EventFrame["payload"] = {};
     for (const key of ["kind", "status", "decision"]) {

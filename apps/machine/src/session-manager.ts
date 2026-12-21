@@ -159,15 +159,52 @@ export function minRuntimeMode(...modes: Array<RuntimeMode | undefined>): Runtim
   return lowest;
 }
 
-// Preserve inline links in history, but deliver the verified filename to the
-// harness, which receives the associated file separately.
-function harnessPrompt(text: string, files?: HarnessPromptAttachment[]): string {
-  if (!files?.length || !text.includes("koto-attachment://file/")) return text;
-  const names = new Map(files.map((file) => [file.attachmentId, file.filename]));
-  return text.replace(
-    /\[(?:\\.|[^[\]\\\r\n])+\]\(koto-attachment:\/\/file\/([\w-]+)\)/g,
-    (link, id: string) => names.get(id) ?? link,
+// Only bind links to files resolved for this turn. Keep offsets in the clean
+// text so adapters never have to interpret untrusted attachment URLs.
+function harnessPrompt(text: string, files: HarnessPromptAttachment[] = []) {
+  if (!files.length && !text.includes("koto-attachment:")) return { prompt: text };
+  const remaining = new Map(files.map((file) => [file.attachmentId, file]));
+  const attachments: HarnessPromptAttachment[] = [];
+  let prompt = "";
+  let cursor = 0;
+  const links = [...text.matchAll(/\[((?:\\.|[^[\]\\\r\n])+)\]\(([^)\r\n]+)\)/gu)];
+  const prefix = "koto-attachment://file/";
+  // Explicit receipt IDs take precedence over older workspace path chips.
+  const reserved = new Set(
+    links.flatMap(([, , href]) => (href?.startsWith(prefix) ? [href.slice(prefix.length)] : [])),
   );
+  for (const match of links) {
+    const [, label = "", href = ""] = match;
+    prompt += text.slice(cursor, match.index);
+    cursor = match.index + match[0].length;
+    if (href.startsWith("koto-attachment:")) {
+      const id = href.startsWith(prefix) ? href.slice(prefix.length) : "";
+      const file = remaining.get(id);
+      if (file) {
+        attachments.push({ ...file, offset: prompt.length });
+        remaining.delete(id);
+      } else if (!attachments.some((item) => item.attachmentId === id)) {
+        prompt += label;
+      }
+      continue;
+    }
+    prompt += match[0];
+    if (/^[\w+.-]+:|^#/.test(href) || href.split("/").at(-1) !== label) continue;
+    const file = files.find(
+      (item) =>
+        item.kind === "image" &&
+        item.filename === label &&
+        remaining.has(item.attachmentId) &&
+        !reserved.has(item.attachmentId),
+    );
+    if (file) {
+      attachments.push({ ...file, offset: prompt.length });
+      remaining.delete(file.attachmentId);
+    }
+  }
+  prompt += text.slice(cursor);
+  attachments.push(...remaining.values());
+  return { prompt, ...(attachments.length ? { attachments } : {}) };
 }
 
 function buildPermissionRuleSignature(req: HarnessPermissionRequest): string {
@@ -3354,8 +3391,7 @@ export class SessionManager {
           ...runtimeContext,
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
-          prompt: harnessPrompt(turn.prompt, harnessAttachments),
-          ...(harnessAttachments !== undefined ? { attachments: harnessAttachments } : {}),
+          ...harnessPrompt(turn.prompt, harnessAttachments),
           runtimeMode: effectiveRuntimeMode,
           interactionMode: "default",
           ...(turnModel !== undefined ? { model: turnModel } : {}),

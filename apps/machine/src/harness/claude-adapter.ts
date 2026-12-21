@@ -67,6 +67,7 @@ import {
   isAuthErrorMessage,
   isDisabledThinkingLevel,
   mergeRuntimeEnv,
+  promptParts,
   resolveExecutablePath,
 } from "./shared.ts";
 import { buildUnifiedDiffFromTexts, formatStructuredPatchHunks } from "./unified-diff.ts";
@@ -1397,20 +1398,23 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       promptTimer.unref();
     }
 
-    let effectivePrompt = input.prompt;
-    if (this.listSkillsFn !== undefined && effectivePrompt.includes("$")) {
+    let translate = (text: string) => text;
+    if (this.listSkillsFn !== undefined && input.prompt.includes("$")) {
       try {
         const skills = await this.listSkillsFn(session.cwd);
-        effectivePrompt = translateClaudeSkillPrompt(effectivePrompt, skills);
+        translate = (text) => translateClaudeSkillPrompt(text, skills);
       } catch {
         // Best-effort skill translation; fall back to raw prompt on discovery failure
       }
     }
 
-    const imageBlocks: Array<Record<string, unknown>> = [];
-    const fallbackNotes: string[] = [];
+    const blocks: Array<Record<string, unknown>> = [];
     let embedBytes = EMBEDDED_ATTACHMENT_BUDGET;
-    for (const attachment of input.attachments ?? []) {
+    for (const attachment of promptParts(input, translate)) {
+      if (typeof attachment === "string") {
+        blocks.push({ type: "text", text: attachment });
+        continue;
+      }
       if (
         attachment.kind === "image" &&
         session.capabilities.imageInput &&
@@ -1419,7 +1423,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         embedBytes -= attachment.sizeBytes;
         try {
           const data = readFileSync(attachment.filePath).toString("base64");
-          imageBlocks.push({
+          blocks.push({
             type: "image",
             source: {
               type: "base64",
@@ -1432,31 +1436,22 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           // Fall back to text note if image file cannot be read
         }
       }
-      fallbackNotes.push(formatAttachmentFallbackNote(attachment));
+      blocks.push({ type: "text", text: formatAttachmentFallbackNote(attachment) });
     }
-
-    const combinedPrompt = [effectivePrompt, ...fallbackNotes]
-      .filter((s) => s.length > 0)
-      .join("\n\n");
 
     const dynamic = withTools(input.runtimeContext, session.kotoMcp)?.dynamic;
     const attach =
       dynamic &&
       dynamic !== session.sentDynamic &&
       canAttachRuntime(input.prompt) &&
-      canAttachRuntime(effectivePrompt);
+      canAttachRuntime(String(blocks[0]?.text ?? input.prompt));
     if (attach) {
       delete session.sentDynamic;
       reportRuntimeContext("claude.text", [dynamic]);
     }
+    if (attach) blocks.push({ type: "text", text: dynamic });
     const messageContent =
-      imageBlocks.length > 0 || attach
-        ? [
-            ...(combinedPrompt.length > 0 ? [{ type: "text", text: combinedPrompt }] : []),
-            ...imageBlocks,
-            ...(attach ? [{ type: "text", text: dynamic }] : []),
-          ]
-        : combinedPrompt;
+      blocks.length === 1 && blocks[0]?.type === "text" ? blocks[0].text : blocks;
 
     const userMessage: SDKUserMessage = {
       type: "user",

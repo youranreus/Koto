@@ -171,6 +171,20 @@ function sourceMarks(
           node.properties["data-md-start"] = position.start.offset;
           node.properties["data-md-end"] = position.end.offset;
         }
+        // Two dollar-prefixed mentions can be parsed as one formula, hiding
+        // the attachment between them. Recover only that span from the source.
+        if (
+          decorate &&
+          position &&
+          node.tagName === "code" &&
+          String(node.properties.className).includes("math-inline")
+        ) {
+          const raw = source.slice(position.start.offset, position.end.offset);
+          if (/\]\((?:#att-|koto-attachment:)/.test(raw)) {
+            targets.push({ node, value: raw });
+            continue;
+          }
+        }
         if (node.tagName === "a") {
           if (!decorate) continue;
           const label = node.children.length === 1 ? node.children[0] : undefined;
