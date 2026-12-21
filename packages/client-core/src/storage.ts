@@ -106,11 +106,9 @@ export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements Lo
         drafts,
         epochId: "retired",
         failed: record.failed?.sessionId ? undefined : record.failed,
-        inactive: record.inactive?.map(({ project, failed }) => ({
-          project,
-          epochId: "retired",
-          failed: failed?.sessionId ? undefined : failed,
-        })),
+        inactive: record.inactive?.flatMap(({ project, failed }) =>
+          failed && !failed.sessionId ? [{ project, epochId: "retired", failed }] : [],
+        ),
         otherFailures: record.otherFailures?.filter(({ failed }) => !failed.sessionId),
       };
     });

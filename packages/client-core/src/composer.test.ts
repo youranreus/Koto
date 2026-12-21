@@ -276,11 +276,18 @@ test("an explicit resend after receipt review preserves a newer draft and both s
   expect(files()).toHaveLength(2);
 });
 
-test("retiring history keeps unsent failures and their files without replaying them", () => {
+test("retiring history keeps unsent failures and their files without replaying them", async () => {
   const { dir, storage, client, files } = fixture();
   client.attachBytes(target, paste);
-  const attachments = client.snapshot().composer?.attachments;
-  const failed = { clientActionId: "a", input: { prompt: "x" }, attachments, createdAt: timestamp };
+  client.attachBytes(target, { ...paste, bytes: Buffer.from("second") });
+  const [a, b] = client.snapshot().composer?.attachments ?? [];
+  if (!a || !b) throw Error("missing attachments");
+  const failed = {
+    clientActionId: "a",
+    input: { prompt: "x" },
+    attachments: [a],
+    createdAt: timestamp,
+  };
   const other = { ...project, projectId: "other", rootPath: "/other" };
   writeFileSync(
     join(dir, "local.json"),
@@ -290,19 +297,45 @@ test("retiring history keeps unsent failures and their files without replaying t
       directory: [project, other],
       epochId: "old",
       failed,
-      inactive: [{ project: other, epochId: "old", failed }],
+      inactive: [
+        {
+          project: other,
+          epochId: "old",
+          failed: { ...failed, clientActionId: "other", attachments: [] },
+        },
+        { project: other, epochId: "old", failed: { ...failed, sessionId: "retired" } },
+      ],
       otherFailures: ["b", "c"].map((id) => ({
         projectId: "p",
         rootPath: "/repo",
-        failed: { ...failed, clientActionId: id, sessionId: id === "c" ? "retired" : undefined },
+        failed: {
+          ...failed,
+          attachments: id === "b" ? [b] : [],
+          clientActionId: id,
+          sessionId: id === "c" ? "retired" : undefined,
+        },
       })),
     }),
   );
   const restored = new LocalClient({ storage });
   expect(restored.snapshot().failed?.clientActionId).toBe("a");
   expect(restored.snapshot().pending).toBeUndefined();
-  expect(storage.load()?.otherFailures?.map((f) => f.failed.clientActionId)).toEqual(["b"]);
   restored.selectProject("other");
-  expect(restored.snapshot().failed?.input.prompt).toBe("x");
-  expect(files()).toEqual([attachments?.[0]?.id]);
+  expect(restored.snapshot().failed?.clientActionId).toBe("other");
+  restored.selectProject("p");
+  expect(restored.snapshot().failed).toMatchObject({ clientActionId: "a", attachments: [a] });
+  expect(files()).toEqual([a.id, b.id].sort());
+
+  const restarted = new LocalClient({ storage });
+  const link = channel();
+  const requests = vi.spyOn(link, "request");
+  await restarted.connect(link);
+  expect(restarted.snapshot().failed).toMatchObject({ clientActionId: "a", attachments: [a] });
+  restarted.discardFailed("a");
+  expect(restarted.snapshot().failed).toMatchObject({ clientActionId: "b", attachments: [b] });
+  expect(files()).toEqual([b.id]);
+  restarted.editFailed("b");
+  expect(restarted.snapshot().composer?.attachments).toEqual([b]);
+  expect(restarted.snapshot().failed).toBeUndefined();
+  expect(requests.mock.calls.some(([method]) => method === "session.create")).toBe(false);
 });

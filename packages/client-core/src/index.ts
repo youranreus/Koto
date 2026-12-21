@@ -159,6 +159,18 @@ export interface LocalClientOptions {
   now?: () => number;
   newId?: () => string;
 }
+function restoreNextFailure(record: LocalRecord) {
+  if (record.session || record.pending || record.failed || !record.otherFailures) return record;
+  const index = record.otherFailures.findIndex(
+    ({ projectId, rootPath, failed }) =>
+      !failed.sessionId &&
+      projectId === record.project.projectId &&
+      rootPath === record.project.rootPath,
+  );
+  if (index >= 0) record.failed = record.otherFailures.splice(index, 1)[0]?.failed;
+  return record;
+}
+
 export class LocalClient {
   private readonly storage: LocalStorage;
   private readonly now: () => number;
@@ -227,7 +239,8 @@ export class LocalClient {
     this.now = options.now ?? Date.now;
     this.newId = options.newId ?? randomUUID;
     const record = this.storage.load();
-    this.record = record === undefined ? undefined : localRecordSchema.parse(record);
+    this.record =
+      record === undefined ? undefined : restoreNextFailure(localRecordSchema.parse(record));
     this.sessions = this.record?.sessions ?? [];
     this.projects = this.record?.directory ?? (this.record ? [this.record.project] : []);
     if (!this.record) {
@@ -339,11 +352,13 @@ export class LocalClient {
     }
   }
   private save(record: LocalRecord) {
-    const checked = localRecordSchema.parse({
-      ...record,
-      directory: this.projects,
-      sessions: this.sessions,
-    });
+    const checked = restoreNextFailure(
+      localRecordSchema.parse({
+        ...record,
+        directory: this.projects,
+        sessions: this.sessions,
+      }),
+    );
     this.commit(checked);
     this.checkedPending = record.pending === this.checkedPending ? checked.pending : undefined;
     this.record = checked;
@@ -1070,10 +1085,6 @@ export class LocalClient {
               target.sessionId)),
     );
     const stored = selected < 0 ? undefined : inactive.splice(selected, 1)[0];
-    const legacy = !target ? previous?.otherFailures?.find(matches)?.failed : undefined;
-    const otherFailures = target
-      ? previous?.otherFailures
-      : previous?.otherFailures?.filter((item) => !matches(item));
     this.retainRecent();
     this.clearFeed();
     this.save({
@@ -1085,10 +1096,10 @@ export class LocalClient {
       project,
       session: stored?.pending || stored?.failed ? stored.session : (target ?? stored?.session),
       pending: stored?.pending,
-      failed: stored?.failed ?? legacy,
+      failed: stored?.failed,
       drafts: previous?.drafts,
       inactive,
-      otherFailures,
+      otherFailures: previous?.otherFailures,
     });
     this.restoreHistory();
     const recent = target && this.recent.get(target.sessionId);
