@@ -37,7 +37,7 @@ test("private local state survives reopen, rejects damage and links without over
   store.save(record);
   expect(statSync(path).mode & 0o777).toBe(0o700);
   expect(statSync(file).mode & 0o777).toBe(0o600);
-  expect(new FileLocalStorage(path).load()).toEqual(record);
+  expect(new FileLocalStorage(path).load()).toEqual({ ...record, timelineVersion: 2 });
   chmodSync(file, 0o644);
   expect(() => store.load()).toThrow();
   chmodSync(file, 0o600);
