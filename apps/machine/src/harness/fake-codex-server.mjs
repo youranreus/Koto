@@ -114,12 +114,34 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
     });
 
     if (promptText.includes("ECHO_RUNTIME")) {
+      if (promptText.includes("KOTO_CALL")) {
+        const item = {
+          id: "local",
+          type: "mcpToolCall",
+          server: "koto",
+          tool: "koto_session_read",
+          arguments: { sessionId: "target-b", cursor: "private-token" },
+        };
+        notify("item/started", { threadId, turnId, item });
+        notify("item/completed", {
+          threadId,
+          turnId,
+          item: {
+            ...item,
+            status: "completed",
+            result: {
+              isError: promptText.includes("ERROR"),
+              content: [{ type: "text", text: "private-transcript" }],
+            },
+          },
+        });
+      }
       if (promptText.includes("COMPACT")) notify("thread/compacted", { threadId, turnId });
       notify("item/agentMessage/delta", {
         threadId,
         turnId,
         itemId: "msg",
-        delta: JSON.stringify(turnState.params),
+        delta: JSON.stringify({ ...turnState.params, servers: threads.get(threadId)?.servers }),
       });
       notify("turn/completed", {
         threadId,
@@ -778,12 +800,24 @@ rl.on("line", (line) => {
       break;
     }
 
+    case "config/read": {
+      const mcp_servers = process.argv.includes("--user-koto")
+        ? { koto: { command: "personal" } }
+        : {};
+      send({ jsonrpc: "2.0", id, result: { config: { mcp_servers } } });
+      break;
+    }
     case "thread/start": {
+      if (process.argv.includes("--reject-mcp") && params.config) {
+        send({ jsonrpc: "2.0", id, error: { code: -32602, message: "unsupported mcp_servers" } });
+        break;
+      }
       const threadId = `fake-codex-thread-${nextThreadNum++}`;
       const requestedModel =
         typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {
         id: threadId,
+        servers: params.config?.["mcp_servers.koto"]?.command ? ["koto"] : [],
         cwd: params?.cwd ?? process.cwd(),
         name: null,
         preview: "",
@@ -818,6 +852,7 @@ rl.on("line", (line) => {
         typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {
         id: threadId,
+        servers: params.config?.["mcp_servers.koto"]?.command ? ["koto"] : [],
         cwd: params?.cwd ?? process.cwd(),
         name: null,
         preview: "",

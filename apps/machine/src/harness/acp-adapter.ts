@@ -44,6 +44,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
+import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import {
   canAttachRuntime,
   prepareRuntimeParts,
@@ -134,6 +135,7 @@ export function translateAcpSkillPrompt(
 }
 
 interface ActiveAcpProcess {
+  kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly runtimeMetadata: boolean;
   runtime: { stable?: string; dynamic?: string };
   readonly sessionId: string;
@@ -1035,21 +1037,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const extras = this.prepareSessionExtras(proc, input.runtimeContext?.stable);
-      const result = (await proc.client.request(
-        "session/new",
-        {
-          cwd: input.cwd,
-          mcpServers: extras.mcpServers,
-          _meta: {
-            ...extras.meta,
-            koto: {
-              interactionMode: input.interactionMode,
-              runtimeMode: input.runtimeMode,
-            },
-          },
-        },
-        this.initTimeoutMs,
-      )) as Record<string, unknown>;
+      const result = await this.startSession(proc, input, "session/new", extras);
 
       const harnessSessionId =
         typeof result?.sessionId === "string" && result.sessionId.length > 0
@@ -1101,22 +1089,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   ): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
       const extras = this.prepareSessionExtras(proc, input.runtimeContext?.stable);
-      const result = (await proc.client.request(
-        resolveMethod(proc),
-        {
-          sessionId: input.harnessSessionId,
-          cwd: input.cwd,
-          mcpServers: extras.mcpServers,
-          _meta: {
-            ...extras.meta,
-            koto: {
-              interactionMode: input.interactionMode,
-              runtimeMode: input.runtimeMode,
-            },
-          },
-        },
-        this.initTimeoutMs,
-      )) as Record<string, unknown> | undefined;
+      const result = await this.startSession(proc, input, resolveMethod(proc), extras);
       if (typeof result?.sessionId === "string" && result.sessionId !== input.harnessSessionId) {
         throw new HarnessUnresumableContextError(
           this.harnessId,
@@ -1195,6 +1168,39 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  private startSession(
+    proc: ActiveAcpProcess,
+    input: HarnessCreateSessionInput | HarnessResumeSessionInput,
+    method: string,
+    extras: ReturnType<AcpHarnessAdapter["sessionExtras"]>,
+  ) {
+    const conflict = extras.mcpServers.some((server) => asRecord(server)?.name === "koto");
+    return registerSession(proc, conflict ? undefined : input.kotoMcp, (server) =>
+      proc.client.request<Record<string, unknown>>(
+        method,
+        {
+          ...("harnessSessionId" in input ? { sessionId: input.harnessSessionId } : {}),
+          cwd: input.cwd,
+          mcpServers: server
+            ? [
+                ...extras.mcpServers,
+                {
+                  name: "koto",
+                  ...stdio(server),
+                  env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
+                },
+              ]
+            : extras.mcpServers,
+          _meta: {
+            ...extras.meta,
+            koto: { interactionMode: input.interactionMode, runtimeMode: input.runtimeMode },
+          },
+        },
+        this.initTimeoutMs,
+      ),
+    );
+  }
+
   private prepareSessionExtras(proc: ActiveAcpProcess, stable?: string) {
     if (!stable || !proc.capabilities.systemPromptAppend)
       return this.sessionExtras(proc.capabilities);
@@ -1254,7 +1260,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
     await this.prepareTurn(proc.client, input, proc.capabilities);
     proc.activeInput = input;
-    proc.activeCallbacks = callbacks;
+    const timeline = summarizeQueries(callbacks);
+    proc.activeCallbacks = timeline;
     try {
       let effectivePrompt = input.prompt;
       if (this.listSkillsFn !== undefined && effectivePrompt.includes("$")) {
@@ -1316,17 +1323,20 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       }
 
       const supplied = input.runtimeContext;
-      const context = supplied?.fields
-        ? {
-            stable: supplied.stable,
-            dynamic: renderDynamic(
-              supplied.stable,
-              supplied.fields,
-              proc.currentModel,
-              proc.currentThinkingLevel,
-            ),
-          }
-        : supplied;
+      const context = withTools(
+        supplied?.fields
+          ? {
+              stable: supplied.stable,
+              dynamic: renderDynamic(
+                supplied.stable,
+                supplied.fields,
+                proc.currentModel,
+                proc.currentThinkingLevel,
+              ),
+            }
+          : supplied,
+        proc.kotoMcp,
+      );
       const runtime = proc.runtime;
       const parts =
         context && canAttachRuntime(input.prompt) ? prepareRuntimeParts(runtime, context) : [];
@@ -1394,7 +1404,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         ...(rawResult !== undefined ? { rawResult: rawResult as JsonValue } : {}),
       };
     } finally {
-      if (proc.activeCallbacks === callbacks) {
+      if (proc.activeCallbacks === timeline) {
         delete proc.activeInput;
         proc.activeCallbacks = null;
       }

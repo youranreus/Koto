@@ -62,6 +62,16 @@ export class AcpJsonRpcClient {
   private nextId = 1;
   private stdoutBuffer = "";
   private stderrTail = "";
+  private secret: string | undefined;
+
+  redact(secret: string | undefined) {
+    this.secret = secret;
+  }
+
+  private sanitized(text: string) {
+    return this.secret ? text.replaceAll(this.secret, "[redacted]") : text;
+  }
+
   private closing = false;
   private exited = false;
 
@@ -84,7 +94,7 @@ export class AcpJsonRpcClient {
 
     this.child.stderr.setEncoding("utf8");
     this.child.stderr.on("data", (chunk: string) => {
-      this.stderrTail = (this.stderrTail + chunk).slice(-MAX_STDERR_TAIL_CHARS);
+      this.stderrTail = this.sanitized(this.stderrTail + chunk).slice(-MAX_STDERR_TAIL_CHARS);
     });
 
     this.child.on("error", (err) => {
@@ -275,7 +285,7 @@ export class AcpJsonRpcClient {
   private handleLine(line: string): void {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(line);
+      parsed = JSON.parse(this.sanitized(line));
     } catch {
       // Ignore non-JSON diagnostic lines written to stdout by external CLIs
       return;
