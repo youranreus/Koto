@@ -138,7 +138,13 @@ export interface HarnessRuntimeConfigOverride {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+export interface HarnessRuntimeContext {
+  readonly stable: string;
+  readonly dynamic: string;
+}
+
 export interface HarnessCreateSessionInput {
+  readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   readonly cwd: string;
   readonly runtimeMode: RuntimeMode;
@@ -151,6 +157,7 @@ export interface HarnessCreateSessionInput {
 }
 
 export interface HarnessResumeSessionInput {
+  readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   readonly harnessSessionId: string;
   readonly cwd: string;
@@ -190,6 +197,7 @@ export interface HarnessPromptAttachment {
 }
 
 export interface HarnessPromptInput {
+  readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
   readonly harnessSessionId: string;
   readonly prompt: string;
