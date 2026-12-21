@@ -667,10 +667,54 @@ it("reopens a private attachment, sends it alone and recovers a lost quote-only 
     expect(client.snapshot().pending?.input.prompt).toBe("");
     client.disconnect();
     client = reopen();
-    await client.connect(await connectLoopback(discovery));
+    const connection = await connectLoopback(discovery);
+    const upload = connection.uploadAttachment;
+    if (!upload) throw Error("missing attachment transport");
+    const releaseFirst = Promise.withResolvers<void>();
+    await client.connect({
+      ...connection,
+      async uploadAttachment(input) {
+        if (input.filename === "first.png") await releaseFirst.promise;
+        return upload(input);
+      },
+    });
     expect(client.snapshot().pending).toBeUndefined();
     expect(client.snapshot().composer?.prompt).toBe("next");
     await expect.poll(() => prompts).toEqual(["", "> line A\n> line B"]);
+    for (const filename of ["first.png", "second.png"]) {
+      client.attachBytes(target, {
+        filename,
+        mimeType: "image/png",
+        source: "paste_image",
+        bytes: png,
+      });
+    }
+    await expect
+      .poll(() => Object.values(client.snapshot().attachmentUploads ?? {}))
+      .toEqual(["uploading", "ready"]);
+    releaseFirst.resolve();
+    await expect
+      .poll(() => Object.values(client.snapshot().attachmentUploads ?? {}))
+      .toEqual(["ready", "ready"]);
+    const [first, second] = client.snapshot().composer?.attachments ?? [];
+    if (!first || !second) throw Error("missing staged images");
+    await client.promptSession({
+      sessionId,
+      prompt: `[second.png](#att-${second.id})中间 $review [first.png](#att-${first.id})结尾`,
+    });
+    await expect.poll(() => prompts.at(-1)).toBe("中间 $review 结尾");
+    client.disconnect();
+    client = reopen();
+    const sent = client
+      .snapshot()
+      .events.filter((e) => e.event === "session.user_message")
+      .at(-1)?.payload;
+    if (!sent) throw Error("missing sent message");
+    expect(sent.attachments).toMatchObject([{ filename: "first.png" }, { filename: "second.png" }]);
+    const ids = (sent.attachments as { attachmentId: string }[]).map((file) => file.attachmentId);
+    expect(sent.text).toBe(
+      `[second.png](koto-attachment://file/${ids[1]})中间 $review [first.png](koto-attachment://file/${ids[0]})结尾`,
+    );
   } finally {
     client.disconnect();
   }

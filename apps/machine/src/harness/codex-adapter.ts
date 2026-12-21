@@ -84,6 +84,7 @@ import {
   formatThinkingLevelLabel,
   isAuthErrorMessage,
   mergeRuntimeEnv,
+  promptParts,
   resolveExecutablePath,
 } from "./shared.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
@@ -1079,10 +1080,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     try {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
       const turnInput: Array<Record<string, unknown>> = [];
-      if (input.prompt.length > 0) {
-        turnInput.push({ type: "text", text: input.prompt, text_elements: [] });
-      }
-      for (const attachment of input.attachments ?? []) {
+      for (const attachment of promptParts(input)) {
+        if (typeof attachment === "string") {
+          turnInput.push({ type: "text", text: attachment, text_elements: [] });
+          continue;
+        }
         if (attachment.kind === "image" && proc.capabilities.imageInput) {
           turnInput.push({ type: "localImage", path: attachment.filePath });
         } else {
