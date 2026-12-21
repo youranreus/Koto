@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
     @State private var scrollControls = ConversationScrollControls()
+    @State private var history = KotoIOSMessageHistory()
+    @State private var historySession: String?
     @State private var scrollToBottomToken = 0
 
     var body: some View {
@@ -27,9 +29,14 @@ struct KotoIOSMindTabView: View {
         let conversation = KotoIOSMindConversation(
             transcript: detail?.transcript ?? [], draft: detail?.activeDraft
         )
-        let entries = conversation.messages + (conversation.streamingReply.map {
+        let allEntries = conversation.messages + (conversation.streamingReply.map {
             [MindTranscriptEntry(id: "live-reply", timestamp: "", kind: .assistantMessage(text: $0))]
         } ?? [])
+        let ids = allEntries.map(\.id)
+        let session = model.activeMindSessionId
+        let page = historySession == session ? history : KotoIOSMessageHistory()
+        let start = page.start(in: ids)
+        let entries = Array(allEntries.dropFirst(start))
         let isRunning = model.isActiveMindSessionRunning
         let unknownBanner = model.activeMindUnknownTurnPresentation
         let pendingProposals = model.activeMindSessionDispatchProposals.filter { $0.status == .pending }
@@ -41,6 +48,13 @@ struct KotoIOSMindTabView: View {
                 horizontalInset: 19, spacing: 14, entries: entries, bottomToken: scrollToBottomToken,
                 controls: scrollControls,
                 header: AnyView(VStack(alignment: .leading, spacing: 14) {
+                    if start > 0 {
+                        Button("加载更早的消息") {
+                            history.update(ids, earlier: true)
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
                     if !model.activeMindPinnedFocus.isEmpty { pinnedFocusStrip }
                     if let unknownBanner { unknownTurnRecoveryCard(unknownBanner) }
                     if let error = model.mindInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
@@ -51,6 +65,7 @@ struct KotoIOSMindTabView: View {
                     }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
+                pagedHistory: true,
                 hasNativeFooter: { entry in
                     guard case .userMessage(let text, let references, _, _, let delivery) = entry.kind else { return false }
                     guard case .confirmed = delivery else { return true }
@@ -77,7 +92,14 @@ struct KotoIOSMindTabView: View {
                 model.navigateToContextReference(target)
                 return .handled
             })
-            .id(model.activeMindSessionId)
+            .id(session)
+            .onChange(of: ids, initial: true) { _, ids in
+                if historySession != session {
+                    history = KotoIOSMessageHistory()
+                    historySession = session
+                }
+                history.update(ids)
+            }
             .ignoresSafeArea(.container, edges: .vertical)
         }
         .overlay {

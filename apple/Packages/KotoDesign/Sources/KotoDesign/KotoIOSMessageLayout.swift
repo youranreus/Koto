@@ -1,5 +1,23 @@
 import CoreGraphics
 
+/// Keep the first displayed message stable as live messages arrive.
+public struct KotoIOSMessageHistory {
+    public private(set) var firstID: String?
+    private static let pageSize = 20
+
+    public init() {}
+
+    public func start(in ids: [String]) -> Int {
+        if let firstID, let index = ids.firstIndex(of: firstID) { return index }
+        return max(0, ids.count - Self.pageSize)
+    }
+
+    public mutating func update(_ ids: [String], earlier: Bool = false) {
+        let index = max(0, start(in: ids) - (earlier ? Self.pageSize : 0))
+        firstID = ids.isEmpty ? nil : ids[index]
+    }
+}
+
 /// Geometry of a conversation, including the optional banners and live tail.
 /// Only views near the viewport need to exist. Positions use content coordinates.
 public struct KotoIOSMessageLayout {
@@ -25,11 +43,12 @@ public struct KotoIOSMessageLayout {
     /// Preserve the row crossing the reading line, including the part already
     /// scrolled offscreen. Simultaneous changes below that row do not contribute.
     public mutating func update(
-        messageIDs: [String]?, heights: [Row: CGFloat], readingLine: CGFloat, spacing: CGFloat = 14
+        messageIDs: [String]?, heights: [Row: CGFloat], readingLine: CGFloat, spacing: CGFloat = 14, anchorID: String? = nil
     ) -> CGFloat {
         // During a pull past the top the reading line can be above the first
         // message. A header is not a stable anchor for a prepend below it.
-        let first = rows.count > 2 ? max(1, index(at: readingLine)) : 0
+        let first = anchorID.flatMap { rows.firstIndex(of: .message($0)) }
+            ?? (rows.count > 2 ? max(1, index(at: readingLine)) : 0)
         let anchor = rows.isEmpty ? nil : rows[first]
         let oldTop = tops.isEmpty ? 0 : tops[first]
         if let messageIDs {

@@ -4,6 +4,35 @@ import Testing
 
 @Suite("Assistant reading position")
 struct KotoIOSMessageLayoutTests {
+    @Test func historyOnlyExpandsOnRequestAndRetainsNewMessages() {
+        var history = KotoIOSMessageHistory()
+        var ids = (0..<45).map(String.init)
+        history.update(ids)
+        #expect(history.start(in: ids) == 25)
+        ids.append("live")
+        history.update(ids)
+        #expect(history.start(in: ids) == 25)
+        history.update(ids, earlier: true)
+        #expect(history.start(in: ids) == 5)
+        history.update(ids, earlier: true)
+        #expect(history.start(in: ids) == 0)
+        history.update([])
+        #expect(history.start(in: ids) == 26)
+    }
+
+    @Test func historyPrependPreservesFirstReplyThroughMultipleMeasurements() {
+        var layout = KotoIOSMessageLayout()
+        var sizes: [KotoIOSMessageLayout.Row: CGFloat] = [.header: 44, .message("current"): 380]
+        _ = layout.update(messageIDs: ["current"], heights: sizes, readingLine: 0)
+        let y = layout.tops[1]
+        var line = layout.update(messageIDs: ["a", "b", "current"], heights: sizes, readingLine: 0, anchorID: "current")
+        for (row, height) in [(KotoIOSMessageLayout.Row.message("b"), 1118), (.message("a"), 48), (.header, 0)] {
+            sizes[row] = CGFloat(height)
+            line += layout.update(messageIDs: nil, heights: sizes, readingLine: line, anchorID: "current")
+            #expect(layout.tops[3] - line == y)
+        }
+    }
+
     @Test func prependWhileStreaming() {
         var layout = KotoIOSMessageLayout()
         let history: KotoIOSMessageLayout.Row = .message("history")

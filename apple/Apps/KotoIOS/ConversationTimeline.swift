@@ -51,6 +51,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var readTarget: VisibleReadTarget? = nil
     var cwd: String = ""
     var openReview: (() -> Void)? = nil
+    var pagedHistory = false
     var hasNativeFooter: (Item) -> Bool = { _ in false }
     let webRow: (Item) -> ReaderRow?
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
@@ -99,6 +100,46 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var buffer: CGFloat = 0
     private var needsRebuild = true
     private var jumpToEnd = false
+    private var pageAnchor: String?
+    private var pageCover: UIView?
+    private var revealTask: Task<Void, Never>?
+
+    private var lastReaderStyle: UIUserInterfaceStyle?
+    private var paintGeneration = 0
+    private var awaitingPaint = false
+
+    private func beginPage(anchor: String?) {
+        finishPage()
+        if let anchor {
+            stopScrollingAndZooming()
+            following = false
+            pageAnchor = anchor
+            // Keep the current viewport visible while the new page is measured.
+            if let cover = snapshotView(afterScreenUpdates: false) {
+                cover.frame = bounds
+                addSubview(cover)
+                pageCover = cover
+            }
+        }
+        reader.view.alpha = 0
+        // Never leave the transcript hidden if the web process is interrupted.
+        revealTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { self?.finishPage() }
+        }
+    }
+
+    private func finishPage() {
+        paintGeneration += 1
+        awaitingPaint = false
+        pageAnchor = nil
+        reader.view.alpha = 1
+        pageCover?.removeFromSuperview()
+        pageCover = nil
+        revealTask?.cancel()
+        revealTask = nil
+        setNeedsLayout()
+    }
 
     func update(_ next: ConversationTimeline<Item>, size: DynamicTypeSize) {
         if reader.view.superview == nil {
@@ -126,6 +167,14 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         let contextChanged = previous?.rowContext != next.rowContext
         if contextChanged || previous?.entries != next.entries {
             let oldEntries = previous?.entries ?? []
+            if next.pagedHistory && !next.entries.isEmpty {
+                if oldEntries.isEmpty {
+                    beginPage(anchor: nil)
+                } else if let anchor = oldEntries.first?.id, next.entries.first?.id != anchor,
+                          next.entries.contains(where: { $0.id == anchor }) {
+                    beginPage(anchor: anchor)
+                }
+            }
             let indices = Dictionary(
                 oldEntries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }
             )
@@ -210,6 +259,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     }
 
     func detach() {
+        finishPage()
         reader.detach()
         source = nil
     }
@@ -258,7 +308,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         // prevents our own compensation from looking like a change of direction.
         // Scroll-to-top and accessibility scrolling can occur without a drag.
         let endBeforeLayout = max(-inset.top, contentSize.height - bounds.height + inset.bottom)
-        if endBeforeLayout <= -inset.top {
+        if pageAnchor != nil {
+            following = false
+        } else if endBeforeLayout <= -inset.top {
             following = true
         } else if !rows.isEmpty && (isDragging || isDecelerating || abs(previousEnd - endBeforeLayout) < 0.5) {
             if movement < -0.5 && contentOffset.y < previousEnd - 1 { following = false }
@@ -280,7 +332,10 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             needsRebuild = true
         }
         var correction: CGFloat = 0
-        if needsRebuild || !pending.isEmpty {
+        let changed = needsRebuild || !pending.isEmpty
+        if changed {
+            paintGeneration += 1
+            awaitingPaint = false
             // Keep the disclosure header
             // stationary even when the old transcript fit entirely on screen.
             if let key = disclosureRow, pending[key] != nil {
@@ -292,7 +347,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             let oldOffset = contentOffset.y
             correction = timeline.update(
                 messageIDs: needsRebuild ? source.entries.map(\.id) : nil,
-                heights: heights, readingLine: oldOffset + inset.top, spacing: source.spacing
+                heights: heights, readingLine: oldOffset + inset.top, spacing: source.spacing, anchorID: pageAnchor
             )
             needsRebuild = false
             contentSize = CGSize(width: bounds.width, height: timeline.height)
@@ -318,16 +373,37 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 self.source?.controls.showsBottomButton = show
             }
         }
-        updateVisibleRows(top: contentOffset.y + inset.top, viewport: viewport)
+        // A loaded history page stays mounted. Scrolling alone must not start
+        // another WebKit layout or a fresh round of estimated heights.
+        if !source.pagedHistory || changed || reader.view.bounds.height < viewport ||
+            lastReaderStyle != traitCollection.userInterfaceStyle {
+            lastReaderStyle = traitCollection.userInterfaceStyle
+            updateVisibleRows(top: contentOffset.y + inset.top, viewport: viewport)
+        }
         // A loaded page is not necessarily visible. Report only after layout
         // has reached the bottom and use the exact completion from that page.
         let measured = webRows.keys.allSatisfy { heights[$0] != nil }
-        let displayed = measured && end - contentOffset.y <= 1 && !isDragging && !isDecelerating ? source.readTarget : nil
+        if revealTask != nil {
+            pageCover?.frame = bounds
+            if let pageCover { bringSubviewToFront(pageCover) }
+            if measured && pending.isEmpty && !awaitingPaint {
+                awaitingPaint = true
+                let generation = paintGeneration
+                reader.view.callAsyncJavaScript(
+                    "await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+                    arguments: [:], in: nil, in: .page
+                ) { [weak self] _ in
+                    guard let self, self.paintGeneration == generation, self.pending.isEmpty else { return }
+                    self.finishPage()
+                }
+            }
+        }
+        let displayed = revealTask == nil && measured && end - contentOffset.y <= 1 && !isDragging && !isDecelerating ? source.readTarget : nil
         if source.controls.displayedReply != displayed {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let source = self.source, self.window != nil else { return }
                 let bottom = max(-self.adjustedContentInset.top, self.contentSize.height - self.bounds.height + self.adjustedContentInset.bottom)
-                source.controls.displayedReply = self.webRows.keys.allSatisfy { self.heights[$0] != nil } && bottom - self.contentOffset.y <= 1 && !self.isDragging && !self.isDecelerating
+                source.controls.displayedReply = self.revealTask == nil && self.webRows.keys.allSatisfy { self.heights[$0] != nil } && bottom - self.contentOffset.y <= 1 && !self.isDragging && !self.isDecelerating
                     ? source.readTarget : nil
             }
         }
@@ -335,8 +411,8 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
     private func updateVisibleRows(top: CGFloat, viewport: CGFloat) {
         let width = columnWidth
-        let first = timeline.index(at: top - max(1.5 * viewport, -buffer))
-        let last = timeline.index(at: top + viewport + max(viewport, buffer))
+        let first = source?.pagedHistory == true ? 0 : timeline.index(at: top - max(1.5 * viewport, -buffer))
+        let last = source?.pagedHistory == true ? rows.count - 1 : timeline.index(at: top + viewport + max(viewport, buffer))
         let origin = timeline.tops[first]
         var placements: [ReaderPage.Placement] = []
         let visible = Set(rows[first...last])
