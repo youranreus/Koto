@@ -10,6 +10,7 @@ import {
 } from "@koto/design";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge } from "./access.ts";
+import { copyPathWithNotice } from "./clipboard.ts";
 import type {
   FileAction,
   FileDocument,
@@ -209,9 +210,7 @@ function FileRow({
         </ContextMenu.Item>
         <ContextMenu.Item
           onSelect={() => {
-            void navigator.clipboard?.writeText(path).catch(() => {
-              props.report("无法复制路径。");
-            });
+            copyPathWithNotice(path, props.report);
           }}
         >
           <Icon name="copy" size="sm" />
@@ -674,9 +673,7 @@ export function FilePanel(props: FilePanelProps) {
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 onSelect={() => {
-                  void navigator.clipboard?.writeText(location.path).catch(() => {
-                    props.report("无法复制路径。");
-                  });
+                  copyPathWithNotice(location.path, props.report);
                 }}
               >
                 <Icon name="copy" size="sm" />

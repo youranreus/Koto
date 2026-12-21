@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import type { DesktopBridge, View } from "./access.ts";
+import { copyText } from "./clipboard.ts";
 import { type FileLocation, fileLocation } from "./file-access.ts";
 import styles from "./terminal.module.css";
 import {
@@ -22,6 +23,7 @@ import {
   validAction,
 } from "./terminal-access.ts";
 import { emulator } from "./terminal-emulator.ts";
+import { useCopyFeedback } from "./use-copy-feedback.ts";
 
 export const TERMINAL_DEFAULT_HEIGHT = 260;
 export const TERMINAL_MIN_HEIGHT = 180;
@@ -110,6 +112,7 @@ type TerminalRuntimeValue = {
   renameTerminal: (id: string, name: string) => void;
   openRename: (id: string) => void;
   clearTerminal: (id: string) => void;
+  selectedOutput: (id: string) => string;
   fixSelectedOutput: (id: string) => void;
   fixHint: string | null;
   moveDock: (dock: "bottom" | "right", id?: string) => void;
@@ -132,6 +135,29 @@ type TerminalRuntimeValue = {
 };
 
 const TerminalRuntimeContext = createContext<TerminalRuntimeValue | null>(null);
+
+export function CopyTerminalSelection({ id }: { id: string }) {
+  const runtime = useTerminalRuntime();
+  const [copied, confirmCopy] = useCopyFeedback();
+  if (!runtime) return null;
+  const label = copied === id ? "已复制" : "复制选中输出";
+  return (
+    <Button
+      size="sm"
+      shape="square"
+      variant="quiet"
+      aria-label={label}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => {
+        const text = runtime.selectedOutput(id);
+        if (text) void confirmCopy(id, () => copyText(text));
+      }}
+    >
+      <Icon name={copied === id ? "check" : "copy"} size="sm" />
+    </Button>
+  );
+}
 
 export function useTerminalRuntime() {
   return useContext(TerminalRuntimeContext);
@@ -325,30 +351,39 @@ export function TerminalProvider({
     screensRef.current.get(screenKey(current.target, id))?.term.clear();
   }, []);
 
-  const fixSelectedOutput = useCallback(
+  const selectedOutput = useCallback(
     (id: string) => {
       const current = apiRef.current;
-      if (!current) return;
+      if (!current) return "";
       const record = screensRef.current.get(screenKey(current.target, id));
-      let selected = record?.term.getSelection().trim() ?? "";
+      let selected = record?.term.getSelection() ?? "";
       if (!selected && record) {
         const domSel = window.getSelection();
         if (domSel?.anchorNode && record.host.contains(domSel.anchorNode)) {
-          selected = domSel.toString().trim();
+          selected = domSel.toString();
         }
       }
       if (!selected) {
         showFixHint("请先选中终端输出");
         commands.report("请先选中终端输出");
-        return;
+        return "";
       }
       setFixHint(null);
+      return selected;
+    },
+    [commands, showFixHint],
+  );
+
+  const fixSelectedOutput = useCallback(
+    (id: string) => {
+      const selected = selectedOutput(id).trim();
+      if (!selected) return;
       unmaximizeWorkbench();
       const snippet = `请根据以下终端输出定位并修复问题。\n\n\`\`\`\n${selected}\n\`\`\``;
       appendReference(snippet);
       commands.report("已将选中输出和修复请求加入草稿");
     },
-    [appendReference, commands, showFixHint, unmaximizeWorkbench],
+    [appendReference, commands, selectedOutput, unmaximizeWorkbench],
   );
 
   const moveDock = useCallback(
@@ -471,6 +506,7 @@ export function TerminalProvider({
       renameTerminal,
       openRename,
       clearTerminal,
+      selectedOutput,
       fixSelectedOutput,
       fixHint,
       moveDock,
@@ -492,6 +528,7 @@ export function TerminalProvider({
       renameTerminal,
       openRename,
       clearTerminal,
+      selectedOutput,
       fixSelectedOutput,
       fixHint,
       moveDock,
@@ -870,6 +907,7 @@ export function TerminalPane({
           </button>
         )}
         {runActions}
+        <CopyTerminalSelection id={item.id} />
         <Button
           size="sm"
           variant="quiet"

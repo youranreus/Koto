@@ -11,6 +11,7 @@ import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
 import type { AssistantAction, CollaborationIntent } from "./assistant-actions.ts";
+import { copyText } from "./clipboard.ts";
 import { pasteSize, pasteThreshold } from "./paste.ts";
 import { TaskBoard } from "./task-board.tsx";
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
@@ -166,7 +167,13 @@ function Messages({
   }
   return rows.length ? (
     <article aria-label={`${name}会话消息`} className={styles.transcript}>
-      <Transcript key={data.sessionId} mode="assistant" rows={rows} onLink={onLink} />
+      <Transcript
+        onCopy={(text) => copyText(text)}
+        key={data.sessionId}
+        mode="assistant"
+        rows={rows}
+        onLink={onLink}
+      />
     </article>
   ) : null;
 }

@@ -341,6 +341,37 @@ test("suggested command and Run Action stage into editable confirmation bar with
   ).toBe(1);
 });
 
+test("复制终端选区保留空格，不向终端发送输入", async ({ page }) => {
+  await mountTerminalWorkspace(page, makeTerminalView());
+  await page.evaluate(() => {
+    window.koto.copy = async (text) => {
+      Object.assign(window, { pasted: text });
+    };
+  });
+  await pushTerminalOutput(page, "  npm run test\r\n");
+  const screen = page.locator('[data-terminal-host="term-1"] .xterm-screen');
+  await expect(screen).toContainText("npm run test");
+  await screen.click({ clickCount: 3, position: { x: 40, y: 8 } });
+  const selection = await screen.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    element.dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+    );
+    return clipboardData.getData("text/plain");
+  });
+  expect(selection).toMatch(/^ {2}npm run test\n?$/);
+  await page.getByRole("button", { name: "复制选中输出" }).click();
+  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe(selection);
+  expect(
+    await page.evaluate(() =>
+      Reflect.get(window, "__terminalCalls").some(
+        (call: { kind: string }) => call.kind === "input",
+      ),
+    ),
+  ).toBe(false);
+});
+
 test("requesting a fix without a selection leaves the draft unchanged", async ({ page }) => {
   await mountTerminalWorkspace(page, makeTerminalView());
   // Clicking fix with empty selection shows friendly notice and does not touch draft

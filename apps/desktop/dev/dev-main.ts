@@ -29,6 +29,8 @@ import {
   type View,
 } from "../src/access.ts";
 import { pastedAttachment, validDroppedPaths } from "../src/attachment-input.ts";
+import { copyChannel } from "../src/clipboard.ts";
+import { writeCopy } from "../src/clipboard-main.ts";
 import { diffChannel, parseDiffRequest } from "../src/diff-access.ts";
 import { localMachineEnrolled } from "../src/discovery.ts";
 import { fileChannel, parseFileRequest } from "../src/file-access.ts";
@@ -125,6 +127,7 @@ let lastView: View | undefined;
 
 const terminalOutput = new TerminalOutput();
 const ipcChannels = [
+  copyChannel,
   localChannel,
   dropChannel,
   statusChannel,
@@ -654,6 +657,11 @@ function registerIpc() {
     };
   });
 
+  ipcMain.handle(copyChannel, async (event, ...args: unknown[]) => {
+    assertTrusted(event);
+    if (!canAcceptAction()) throw new StatusDenied("拒绝访问");
+    await writeCopy(args);
+  });
   ipcMain.handle(systemChannel, async (event, ...args: unknown[]) =>
     recordIpcCall(systemChannel, async () => {
       assertTrusted(event);

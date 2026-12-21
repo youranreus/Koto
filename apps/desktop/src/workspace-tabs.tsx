@@ -9,6 +9,7 @@ import {
 } from "@koto/design";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge, View } from "./access.ts";
+import { copyPathWithNotice } from "./clipboard.ts";
 import { DiffPanel } from "./diff-panel.tsx";
 import type { FileLocation } from "./file-access.ts";
 import { FilePanel, newBrowser } from "./file-panel.tsx";
@@ -352,9 +353,7 @@ export function WorkspaceTabs({
   function copyPath(id: string) {
     const path = getTabPath(id);
     if (!path) return;
-    void navigator.clipboard?.writeText(path).catch(() => {
-      commands.report("无法复制路径。");
-    });
+    copyPathWithNotice(path, commands.report);
   }
   function move(from: number, to: number) {
     if (from < 0 || to < 0 || to >= pinned.length) return;

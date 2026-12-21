@@ -1,3 +1,5 @@
+import { copyText } from "../src/clipboard.ts";
+import { useCopyFeedback } from "../src/use-copy-feedback.ts";
 import "../src/renderer-csp.ts";
 import "../src/app.css";
 import { Button, ChoiceGroup, DesignProvider, Icon, Select, type ThemeMode } from "@koto/design";
@@ -216,7 +218,8 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
     streaming: mockRuntime.initialScenario === "streaming",
     replaying: false,
   });
-  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const [copied, confirmCopy] = useCopyFeedback();
   const [collapsed, setCollapsed] = useState(
     () => new URLSearchParams(window.location.search).get("toolbar") === "collapsed",
   );
@@ -249,12 +252,6 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
     syncLocationQuery(state.scenarioId, theme);
   }, [state.scenarioId, theme]);
 
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
   const activeMeta =
     MOCK_SCENARIOS.find((item) => item.id === state.scenarioId) ?? MOCK_SCENARIOS[0];
 
@@ -273,10 +270,7 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
 
   const handleCopyLink = () => {
     const url = window.location.href;
-    void navigator.clipboard?.writeText(url).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    );
+    void confirmCopy("url", () => copyText(url)).then((ok) => setCopyError(!ok));
   };
 
   return (
@@ -371,7 +365,7 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
 
               <Button size="sm" variant="quiet" aria-label="复制场景链接" onClick={handleCopyLink}>
                 <Icon name={copied ? "check" : "link"} size="xs" />
-                {copied ? "已复制链接" : "复制链接"}
+                {copied ? "已复制链接" : copyError ? "复制失败，请重试" : "复制链接"}
               </Button>
 
               {!mockRuntime.isElectron && (

@@ -1782,7 +1782,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               href ? { path: href } : { path, ...(line ? { line } : {}) },
             );
           } else {
-            void connected.openLink(href ?? (line ? `${path}:${line}` : path)).then(notify);
+            void connected.openLink(line ? `${path}:${line}` : path).then(notify);
           }
         },
         onOpenHtml: current

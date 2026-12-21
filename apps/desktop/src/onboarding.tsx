@@ -9,6 +9,7 @@ import {
   TextArea,
 } from "@koto/design";
 import { useEffect, useImperativeHandle, useState } from "react";
+import { copyText } from "./clipboard.ts";
 import { InlineDiff } from "./diff-review.tsx";
 import { codeQuote } from "./file-panel.tsx";
 import styles from "./onboarding.module.css";
@@ -979,6 +980,7 @@ function Transcript({
       )}
       <article aria-label="会话消息" className={styles.transcript}>
         <ReadingLane
+          onCopy={(text) => copyText(text)}
           key={JSON.stringify([view.targetKey, projectId, sessionId])}
           mode="coding"
           renderDiff={(patch) => <InlineDiff patch={patch} onQuote={quote} />}

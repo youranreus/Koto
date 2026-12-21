@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import mascotWatermarkImg from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/onboarding-mascot.png";
 import appIcon from "../../assets/app-icon/icon-256.png";
 import type { DesktopBridge, Intent, Snapshot, View } from "../access.ts";
+import { copyFailure, copyText } from "../clipboard.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
 import type { ServiceReport } from "../service-settings.ts";
 import { settingsGesture } from "../settings-access.ts";
@@ -274,7 +275,12 @@ export function OnboardingModal({
     setPairInvalid(false);
     setPairing(true);
     try {
-      await navigator.clipboard?.writeText(trimmed).catch(() => {});
+      try {
+        await copyText(trimmed);
+      } catch {
+        onToast({ message: copyFailure, tone: "danger" });
+        return;
+      }
       const ok = await onIntent({ kind: "pair" });
       if (ok) setPairLink("");
     } finally {

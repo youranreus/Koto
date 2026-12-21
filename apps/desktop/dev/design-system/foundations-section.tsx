@@ -1,6 +1,8 @@
 import { ICON_NAMES, Icon, type IconName, SearchInput, SegmentedControl } from "@koto/design";
 import { useEffect, useMemo, useRef, useState } from "react";
 import rawTokens from "../../../../packages/design-tokens/tokens.json" with { type: "json" };
+import { copyFailure, copyText } from "../../src/clipboard.ts";
+import { useCopyFeedback } from "../../src/use-copy-feedback.ts";
 import styles from "./design-system.module.css";
 
 interface ColorAuditRow {
@@ -210,11 +212,11 @@ export function FoundationsSection({
     return ICON_NAMES.filter((name) => name.toLowerCase().includes(q));
   }, [iconQuery]);
 
+  const [copied, confirmCopy] = useCopyFeedback();
   const copyIconName = (name: IconName) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(name).catch(() => {});
-    }
-    onNotify(`已复制图标名称：${name}`);
+    void confirmCopy(name, () => copyText(name)).then((ok) =>
+      onNotify(ok ? `已复制图标名称：${name}` : copyFailure),
+    );
   };
 
   return (
@@ -518,7 +520,7 @@ export function FoundationsSection({
               onClick={() => copyIconName(name)}
               title={`点击复制 ${name}`}
             >
-              <Icon name={name} size={iconSize} />
+              <Icon name={copied === name ? "check" : name} size={iconSize} />
               <span className={styles.iconName}>{name}</span>
             </button>
           ))}

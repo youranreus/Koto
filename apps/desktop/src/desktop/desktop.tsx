@@ -1,4 +1,6 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
+import { copyFailure } from "../clipboard.ts";
+import { CopyNotice } from "../use-copy-feedback.ts";
 import "../design/style.css";
 import "./desktop.css";
 import {
@@ -662,7 +664,11 @@ export default function Desktop({
     );
   }
   return (
-    <>
+    <CopyNotice.Provider
+      value={(message) =>
+        pushToast({ message, ...(message === copyFailure && { tone: "danger" }) })
+      }
+    >
       <ConnectedWindow
         {...{
           view,
@@ -712,7 +718,7 @@ export default function Desktop({
         onPause={toastQueue.pause}
         onResume={toastQueue.resume}
       />
-    </>
+    </CopyNotice.Provider>
   );
 }
 

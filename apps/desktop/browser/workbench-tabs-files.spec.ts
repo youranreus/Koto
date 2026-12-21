@@ -31,14 +31,6 @@ async function mountWorkbench(
       const drafts: string[] = [];
       const sent: string[] = [];
       const copied: string[] = [];
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => {
-            copied.push(text);
-          },
-        },
-      });
       Object.assign(window, {
         reads,
         cancels,
@@ -46,6 +38,10 @@ async function mountWorkbench(
         sent,
         copied,
         koto: {
+          copy: async (text: string) => {
+            if (copied.length) throw Error("denied");
+            copied.push(text);
+          },
           listen: () => () => {},
           system: async () => ({}),
           onSystem: () => () => {},
@@ -152,6 +148,11 @@ test("pinning, copying and batch closing tabs preserve the terminal", async ({ p
   await alphaTab.click({ button: "right" });
   await page.getByRole("menuitem", { name: "复制路径" }).click();
   expect(await page.evaluate(() => Reflect.get(window, "copied"))).toEqual(["alpha.ts"]);
+
+  await expect(page.getByText("已复制路径")).toBeVisible();
+  await alphaTab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "复制路径" }).click();
+  await expect(page.getByText("无法复制路径。")).toBeVisible();
 
   // Middle-click beta.ts closes it and selects right neighbor (gamma.ts)
   await betaTab.click();

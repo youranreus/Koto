@@ -748,6 +748,85 @@ test("加号调用原生选取，取消不改输入，支持移除和单独发�
   await expect(inlineChip).toHaveCount(0);
 });
 
+async function openCopyFixture(page: Page, kind: "assistant" | "user", text: string) {
+  await page.addInitScript(
+    (row) => {
+      Object.assign(window, {
+        kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+        koto: {
+          copy: async (text: string, html?: string) => {
+            if (Reflect.get(window, "denyCopy")) throw Error("denied");
+            Object.assign(window, { pasted: { text, html } });
+          },
+          listen: () => () => {},
+          local: async () => ({
+            revision: 1,
+            targetKey: "local",
+            connected: true,
+            projectId: "p",
+            projects: [{ id: "p", name: "工作区", path: "/example" }],
+            sessionId: "s",
+            session: { title: "测试", cwd: "/example" },
+            rows: [{ id: "u", ...row }],
+            detail: "ready",
+            pending: false,
+            harnesses: [],
+          }),
+        },
+      });
+    },
+    { kind, text },
+  );
+  await page.goto(`${server.url}/app?desktop=koto`);
+}
+
+test("表格同时复制制表符文本和安全 HTML，菜单失败时提示", async ({ page }) => {
+  await openCopyFixture(page, "assistant", "| 名字 | 值 |\n| --- | --- |\n| A&B | 42 |");
+  const table = page.getByRole("table");
+  await table.hover();
+  await page.getByRole("button", { name: "复制表格" }).click();
+  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toEqual({
+    text: "名字\t值\nA&B\t42",
+    html: "<table><thead><tr><th>名字</th><th>值</th></tr></thead><tbody><tr><td>A&amp;B</td><td>42</td></tr></tbody></table>",
+  });
+  await page.evaluate(() => Object.assign(window, { denyCopy: true }));
+  await table.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "复制 Markdown 原文" }).click();
+  await expect(page.getByText("复制失败，请重试。")).toBeVisible();
+});
+
+test("复制等待写入确认，拒绝后显示错误并允许重试", async ({ page }) => {
+  const raw = "**测试**\n\n```js\nconst x = 42;\n```";
+  await openCopyFixture(page, "assistant", raw);
+  await page.evaluate(() => {
+    window.koto.copy = (text) =>
+      new Promise<void>((resolve, reject) => {
+        Object.assign(window, {
+          rejectCopy: reject,
+          acceptCopy: () => {
+            Object.assign(window, { pasted: text });
+            resolve();
+          },
+        });
+      });
+  });
+  const copy = page.getByRole("button", { name: "复制本轮回复" });
+  await copy.click();
+  await expect(copy).toBeVisible();
+  await page.evaluate(() => Reflect.get(window, "rejectCopy")());
+  await expect(page.getByText("复制失败，请重试。")).toBeVisible();
+  await copy.click();
+  await page.evaluate(() => Reflect.get(window, "acceptCopy")());
+  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe(raw);
+  await expect(copy).toBeVisible();
+  await page.locator("pre").first().hover();
+  await page.getByRole("button", { name: "复制代码" }).click();
+  await page.evaluate(() => Reflect.get(window, "acceptCopy")());
+  expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe("const x = 42;");
+});
+
 test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏出", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, {
