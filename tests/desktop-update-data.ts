@@ -76,7 +76,7 @@ export function seedUpdateData(root: string) {
         assert.deepEqual(reopened.listProjects(), [project]);
         assert.deepEqual(reopened.listSessions(), [session]);
         assert.deepEqual(reopened.listQueuedTurns(sessionId), [turn]);
-        assert.deepEqual(desktop().load(), local);
+        assert.deepEqual(desktop().load(), { ...local, timelineVersion: 2 });
       } finally {
         reopened.close();
       }
