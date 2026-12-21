@@ -40,11 +40,11 @@ extension KotoStore {
             return mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
         }
 
+        try await hubRouter.subscribeMindSession(sessionId: sessionId)
         let result = try await hubRouter.getMindSession(
             KotoMindSessionGetParams(sessionId: sessionId, limit: limit)
         )
         applyMindSessionDetail(result)
-        try await hubRouter.subscribeMindSession(sessionId: sessionId)
         if var detail = mindSessionDetailsById[sessionId] {
             detail.isSubscribed = true
             mindSessionDetailsById[sessionId] = detail
@@ -569,13 +569,23 @@ extension KotoStore {
             }
         }
 
+        var active = mindSessionDetailsById[sessionId]?.activeDraft
+        if let rows = result.activeMessages {
+            if rows.isEmpty {
+                if session.status != .running { active = nil }
+            } else {
+                var draft = MindActiveTurnDraft(sessionId: sessionId)
+                draft.restore(rows)
+                active = draft
+            }
+        }
         let detail = MindSessionDetailState(
             sessionId: sessionId,
             messages: result.messages,
             transcript: transcript,
             pinnedFocus: result.pinnedFocus ?? session.pinnedFocus ?? [],
             unknownTurn: result.unknownTurn ?? session.unknownTurn,
-            activeDraft: mindSessionDetailsById[sessionId]?.activeDraft,
+            activeDraft: active,
             isSubscribed: activeSubscribedMindSessionIds.contains(sessionId),
             isStale: false,
             lastSyncedAt: session.updatedAt
@@ -673,7 +683,8 @@ extension KotoStore {
                 if let active = detail.activeDraft?.turnId, let ended = payload.turnId, active != ended { return }
                 detail.activeDraft = nil
 
-                if let message = payload.message {
+                let rows = payload.timeline ?? payload.message.map { [$0] } ?? []
+                for message in rows {
                     if let index = detail.messages.firstIndex(where: { $0.messageId == message.messageId }) {
                         detail.messages[index] = message
                     } else {
@@ -685,7 +696,8 @@ extension KotoStore {
                     } else {
                         detail.transcript.append(entry)
                     }
-                } else if !payload.text.isEmpty || !(payload.reasoning ?? "").isEmpty {
+                }
+                if rows.isEmpty && (!payload.text.isEmpty || !(payload.reasoning ?? "").isEmpty) {
                     let entryId = payload.turnId.map { "turn:\($0)" } ?? "hubseq:\(frame.seq)"
                     let entry = MindTranscriptEntry(
                         id: entryId,
@@ -821,6 +833,7 @@ extension KotoStore {
                 ?? mindSessionDetailsById[sessionId]
                 ?? MindSessionDetailState(sessionId: sessionId)
             var draft = detail.activeDraft ?? MindActiveTurnDraft(sessionId: sessionId, turnId: payload.turnId)
+            if let rows = payload.timeline { draft.restore(rows) }
             if let toolCallId = payload.toolCallId,
                let idx = draft.toolProgress.firstIndex(where: { $0.toolCallId == toolCallId }) {
                 draft.toolProgress[idx] = payload

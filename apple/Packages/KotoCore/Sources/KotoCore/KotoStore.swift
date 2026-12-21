@@ -2733,6 +2733,23 @@ public final class KotoStore {
                 return
             }
             detail.latestPlan = payload
+            let steps = payload.steps.map { step -> String in
+                let label: String
+                switch step.status {
+                case .pending: label = "待处理"
+                case .inProgress: label = "进行中"
+                case .completed: label = "已完成"
+                case .unknown: label = "状态未知"
+                }
+                return "\(label) · \(step.step)"
+            }
+            let body = (["计划", payload.explanation ?? ""] + steps).filter { !$0.isEmpty }.joined(separator: "\n")
+            var entry = TranscriptEntry(id: "\(payload.turnId):plan:\(payload.itemId ?? "plan")",
+                seq: frame.seq, turnId: payload.turnId, timestamp: frame.timestamp,
+                kind: .assistantMessage(text: body))
+            entry.afterSeq = payload.afterSeq ?? frame.seq
+            upsertTranscriptEntry(entry, into: &detail)
+            detail.transcript.sort(by: SessionDetailState.precedes)
 
         case .sessionDiffUpdated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionDiffUpdatedPayload.self, from: frame.payload) else {

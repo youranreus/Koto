@@ -55,7 +55,7 @@ async function start() {
 }
 
 it("keeps A, B, C in first appearance order on both routes during and after a turn", async () => {
-  const { f, cb, rows } = await start();
+  const { f, cb, rows, clients } = await start();
   cb.onTextDelta("适配", { itemId: "A" });
   cb.onToolCall({ toolCallId: "B", title: "B", status: "in_progress" });
   cb.onTextDelta("器", { itemId: "A" });
@@ -63,6 +63,21 @@ it("keeps A, B, C in first appearance order on both routes during and after a tu
   cb.onTextDelta("总结", { itemId: "C" });
   const expected = ["适配器", "B", "总结"];
   await expect.poll(rows).toEqual([expected, expected]);
+  for (const client of clients) {
+    const snapshot = client.snapshot();
+    if (!snapshot.draft) throw Error("missing draft");
+    const position = snapshot.events.find((e) => e.payload.toolCall)?.seq;
+    if (!position) throw Error("missing tool position");
+    const draft = {
+      ...snapshot.draft,
+      toolCalls: [{ toolCallId: "B", title: "B", status: "in_progress" as const, position }],
+    };
+    expect(
+      transcript({ ...snapshot, draft, events: snapshot.events.filter((e) => !e.payload.toolCall) })
+        .filter((r) => r.kind === "assistant" || r.id.includes(":tool:"))
+        .map((r) => (r.kind === "assistant" ? r.text : r.id.split(":").at(-1))),
+    ).toEqual(expected);
+  }
   f.done.resolve();
   await expect
     .poll(() =>
@@ -111,6 +126,26 @@ for (const adapter of [
       expect(
         JSON.stringify(await conn.request("session.snapshot", { sessionId: f.streamId })),
       ).not.toContain("secret");
+    }
+    if (adapter instanceof ClaudeHarnessAdapter) {
+      await f.b.local.request(
+        "session.prompt",
+        { sessionId: f.streamId, prompt: "LATE_CHILD" },
+        crypto.randomUUID(),
+      );
+      for (const conn of [f.b.local, f.remote]) {
+        const read = async () =>
+          JSON.stringify(await conn.request("session.snapshot", { sessionId: f.streamId }));
+        await expect.poll(read).toContain("继续");
+        expect(await read()).not.toContain("secret");
+      }
+      expect(f.b.machine.getStore().readChildTimeline(f.streamId, "nested")).toContainEqual(
+        expect.objectContaining({
+          parentId: "child",
+          turnId: f.b.machine.getStore().readChildTimeline(f.streamId, "child")[0]?.turnId,
+          event: expect.objectContaining({ summary: "secret late" }),
+        }),
+      );
     }
     if (adapter.harnessId === "codex") {
       expect(f.b.machine.getStore().readChildTimeline(f.streamId, "grandchild")).toMatchObject([
@@ -233,7 +268,15 @@ it("keeps concurrent calls, thinking and one actionable child permission in plac
   const expected = ["中😀文", "B", "D"];
   await expect.poll(rows).toEqual([expected, expected]);
   await expect
-    .poll(() => clients.map((c) => c.snapshot().order.map((x) => x.text ?? x.id.split(":").at(-1))))
+    .poll(() =>
+      clients.map((c) =>
+        transcript(c.snapshot())
+          .filter(
+            (r) => r.kind === "assistant" || r.id.includes(":tool:") || r.title === "思考过程",
+          )
+          .map((r) => (r.kind === "assistant" ? r.text : r.id.split(":").at(-1))),
+      ),
+    )
     .toEqual([
       ["中😀文", "B", "D", "A"],
       ["中😀文", "B", "D", "A"],
@@ -354,6 +397,13 @@ it("keeps a plan at its first position when content changes after another messag
     await expect
       .poll(() => client.snapshot().events.filter((e) => e.event === "session.plan.updated").length)
       .toBe(2);
+    await expect
+      .poll(() =>
+        transcript(client.snapshot())
+          .filter((r) => r.kind === "assistant" || r.title === "计划")
+          .map((r) => r.text),
+      )
+      .toEqual(["updated", "reply"]);
     const [first, second] = client
       .snapshot()
       .events.filter((e) => e.event === "session.plan.updated");

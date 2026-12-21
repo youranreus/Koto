@@ -326,3 +326,32 @@ it.each([
     expect(mind.snapshot().messages[0]?.references).toEqual(["koto://kanban/item"]);
   },
 );
+
+it("reopens ordered Mind rows and preserves an interrupted partial reply", async () => {
+  const { create, open } = await setup();
+  const mind = create();
+  await mind.connect(await open());
+  mind.saveDraft("[ORDERED_MIND]");
+  await mind.send();
+  const rows = (c: MindClient) => c.snapshot().groups.flatMap((g) => g.messages.map((m) => m.text));
+  await vi.waitFor(() => expect(rows(mind)).toEqual(["[ORDERED_MIND]", "适配", "B"]));
+  await vi.waitFor(() => expect(rows(mind)).toEqual(["[ORDERED_MIND]", "适配器", "B", "总结"]), {
+    timeout: 3000,
+  });
+  await vi.waitFor(() => expect(mind.snapshot().session?.status).toBe("idle"));
+  mind.saveDraft("[SLOW_TURN] partial");
+  await mind.send();
+  await vi.waitFor(() => expect(mind.snapshot().stream?.text).toBe("部分"));
+  await mind.interrupt();
+  mind.disconnect();
+  const reopened = create();
+  await reopened.connect(await open());
+  expect(rows(reopened)).toEqual([
+    "[ORDERED_MIND]",
+    "适配器",
+    "B",
+    "总结",
+    "[SLOW_TURN] partial",
+    "部分",
+  ]);
+});

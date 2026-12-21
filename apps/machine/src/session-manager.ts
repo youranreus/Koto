@@ -3362,16 +3362,12 @@ export class SessionManager {
           ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
         },
         {
-          onChildEvent: (threadId, parentId, event) => {
-            if (this.activeDrafts.get(session.sessionId) === draft)
-              this.store.appendChildEvent(
-                session.sessionId,
-                turn.turnId,
-                threadId,
-                parentId,
-                event,
-              );
-          },
+          // Background tasks may keep reporting after their launching turn ends.
+          onChildEvent: this.store.appendChildEvent.bind(
+            this.store,
+            session.sessionId,
+            turn.turnId,
+          ),
           onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
           onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
           onToolCall: (toolCall) => {

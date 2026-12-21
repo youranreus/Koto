@@ -99,7 +99,20 @@ export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements Lo
       // Preserve project selection and unsent composer drafts, never replay a
       // pending action or a cursor pointing into the retired session generation.
       const { version, project, directory, drafts } = record;
-      return { version, project, directory, drafts, epochId: "retired" };
+      return {
+        version,
+        project,
+        directory,
+        drafts,
+        epochId: "retired",
+        failed: record.failed?.sessionId ? undefined : record.failed,
+        inactive: record.inactive?.map(({ project, failed }) => ({
+          project,
+          epochId: "retired",
+          failed: failed?.sessionId ? undefined : failed,
+        })),
+        otherFailures: record.otherFailures?.filter(({ failed }) => !failed.sessionId),
+      };
     });
     this.terminals = new PrivateJsonFile(directory, "terminals.json", (value) =>
       terminalRecoverySchema.parse(value),

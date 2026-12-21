@@ -745,7 +745,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             let stream = KotoActiveStreamPresentation(
                 turnId: draft.turnId,
                 thinking: draft.messages == nil ? draft.thinking : "",
-                toolCalls: liveOnlyToolCalls,
+                toolCalls: draft.messages == nil ? liveOnlyToolCalls : [],
                 markdown: draft.messages == nil ? draft.text : "",
                 isRunning: isTurnRunning
             )

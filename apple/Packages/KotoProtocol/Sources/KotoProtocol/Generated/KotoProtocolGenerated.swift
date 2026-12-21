@@ -7283,6 +7283,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindMessageDeltaPayload: Codable, Sendable, Equatable {
+    public let timeline: [KotoMindMessage]?
     public let sessionId: String
     public let turnId: String?
     public let delta: String
@@ -7290,12 +7291,14 @@ public struct KotoMindMessageDeltaPayload: Codable, Sendable, Equatable {
     public let offset: Int?
 
     public init(
+        timeline: [KotoMindMessage]? = nil,
         sessionId: String,
         turnId: String? = nil,
         delta: String,
         segment: Int? = nil,
         offset: Int? = nil
     ) {
+        self.timeline = timeline
         self.sessionId = sessionId
         self.turnId = turnId
         self.delta = delta
@@ -7579,17 +7582,20 @@ public struct KotoMindSessionGetParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSessionGetResult: Codable, Sendable, Equatable {
+    public let activeMessages: [KotoMindMessage]?
     public let session: KotoMindSession
     public let messages: [KotoMindMessage]
     public let unknownTurn: KotoMindUnknownTurn?
     public let pinnedFocus: [KotoMindPinnedFocusItem]?
 
     public init(
+        activeMessages: [KotoMindMessage]? = nil,
         session: KotoMindSession,
         messages: [KotoMindMessage],
         unknownTurn: KotoMindUnknownTurn? = nil,
         pinnedFocus: [KotoMindPinnedFocusItem]? = nil
     ) {
+        self.activeMessages = activeMessages
         self.session = session
         self.messages = messages
         self.unknownTurn = unknownTurn
@@ -8082,6 +8088,7 @@ public struct KotoMindTaskLink: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindToolProgressPayload: Codable, Sendable, Equatable {
+    public let timeline: [KotoMindMessage]?
     public let sessionId: String
     public let turnId: String?
     public let toolCallId: String?
@@ -8090,6 +8097,7 @@ public struct KotoMindToolProgressPayload: Codable, Sendable, Equatable {
     public let summary: String?
 
     public init(
+        timeline: [KotoMindMessage]? = nil,
         sessionId: String,
         turnId: String? = nil,
         toolCallId: String? = nil,
@@ -8097,6 +8105,7 @@ public struct KotoMindToolProgressPayload: Codable, Sendable, Equatable {
         status: String,
         summary: String? = nil
     ) {
+        self.timeline = timeline
         self.sessionId = sessionId
         self.turnId = turnId
         self.toolCallId = toolCallId
@@ -8107,6 +8116,7 @@ public struct KotoMindToolProgressPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindTurnCompletedPayload: Codable, Sendable, Equatable {
+    public let timeline: [KotoMindMessage]?
     public let sessionId: String
     public let turnId: String?
     public let status: KotoMindTurnStatus
@@ -8116,6 +8126,7 @@ public struct KotoMindTurnCompletedPayload: Codable, Sendable, Equatable {
     public let message: KotoMindMessage?
 
     public init(
+        timeline: [KotoMindMessage]? = nil,
         sessionId: String,
         turnId: String? = nil,
         status: KotoMindTurnStatus,
@@ -8124,6 +8135,7 @@ public struct KotoMindTurnCompletedPayload: Codable, Sendable, Equatable {
         error: String? = nil,
         message: KotoMindMessage? = nil
     ) {
+        self.timeline = timeline
         self.sessionId = sessionId
         self.turnId = turnId
         self.status = status

@@ -280,7 +280,11 @@ private struct MindMessageRow: View, Equatable {
             }
             .modifier(MindAssistantBubble())
 
-        case .toolMessage, .systemMessage:
+        case .toolMessage(let name, _, let text):
+            Text(text.isEmpty ? name : text)
+                .font(KotoDesignTokens.Typography.bodyCompact)
+                .foregroundStyle(.secondary)
+        case .systemMessage:
             EmptyView()
         }
     }

@@ -99,7 +99,9 @@ export {
   type TurnTarget,
 } from "./runtime.ts";
 
-import { SessionFeed } from "./session.ts";
+export { orderedSessionFrames } from "./session.ts";
+
+import { draftOrder, SessionFeed } from "./session.ts";
 import { SessionStrategies } from "./strategy.ts";
 import type { LocalConnection } from "./types.ts";
 
@@ -377,7 +379,7 @@ export class LocalClient {
   snapshot() {
     const events = this.feed?.events ?? this.savedHistory?.events ?? [];
     const session = this.feed?.session ?? this.savedHistory?.session ?? this.record?.session;
-    return structuredClone({
+    const snapshot = structuredClone({
       sessionEpoch: this.connection?.epochId ?? this.record?.epochId,
       machineId:
         this.connection?.machineId ??
@@ -416,6 +418,16 @@ export class LocalClient {
       draft: this.feed?.draft,
       detail: this.detail,
     });
+    // Desktop consumes the full projection directly. Only materialize the
+    // compact active ordering when a reader explicitly asks for it.
+    return {
+      ...snapshot,
+      get order() {
+        return snapshot.draft?.messages
+          ? draftOrder(snapshot.events, snapshot.draft)
+          : snapshot.order;
+      },
+    };
   }
   private async projectDirectory(connection: LocalConnection) {
     const result = projectListResultSchema.parse(await connection.request("project.list", {}));

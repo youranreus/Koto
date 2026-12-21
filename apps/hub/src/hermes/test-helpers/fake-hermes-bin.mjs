@@ -1109,6 +1109,13 @@ function runGatewayServer() {
             s.pending = [...(s.pending || []), startedAdmission];
             saveState();
             broadcastInteractiveEvent("message.start", liveId, { turn_id: turnId });
+            if (text.includes("[SLOW_TURN] partial"))
+              broadcastInteractiveEvent("message.delta", liveId, {
+                turn_id: turnId,
+                segment: 0,
+                offset: 0,
+                text: "部分",
+              });
             const timer = setTimeout(() => {
               runningTurns.delete(storedId);
               s.pending = (s.pending || []).filter((p) => p.admission_id !== admissionId);
@@ -1232,6 +1239,45 @@ function runGatewayServer() {
                 text: fullText,
               });
             })();
+            return;
+          }
+
+          if (text.includes("[ORDERED_MIND]")) {
+            setTimeout(() => {
+              const send = (type, payload) => broadcastInteractiveEvent(type, liveId, payload);
+              send("message.start", { turn_id: turnId });
+              send("message.delta", { turn_id: turnId, segment: 0, offset: 0, text: "适配" });
+              send("tool.start", { tool_id: "B", name: "B" });
+              send("subagent.start", { subagent_id: "sub", parent_id: "root", goal: "secret" });
+              send("subagent.complete", {
+                subagent_id: "nested",
+                parent_id: "sub",
+                summary: "secret",
+              });
+              setTimeout(() => {
+                send("message.delta", { turn_id: turnId, segment: 0, offset: 2, text: "器" });
+                send("message.interim", {
+                  turn_id: turnId,
+                  segment: 0,
+                  text: "适配器",
+                  already_streamed: true,
+                });
+                send("tool.complete", { tool_id: "B", name: "B", summary: "B" });
+                send("message.delta", { turn_id: turnId, segment: 1, offset: 0, text: "总结" });
+                s.messages.push(
+                  { role: "assistant", row_id: 27, content: "总结" },
+                  { role: "assistant", subagent_id: "sub", content: "secret" },
+                  { role: "assistant", parent_thread_id: "sub", content: "secret" },
+                );
+                s.running = false;
+                saveState();
+                send("message.complete", {
+                  status: "complete",
+                  text: "总结",
+                  persisted_turn: { row_ids: [27], complete: true, final_assistant_row_id: 27 },
+                });
+              }, 650);
+            }, 20);
             return;
           }
 

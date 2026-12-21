@@ -286,6 +286,51 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(isPidAlive(newPid)).toBe(false);
   });
 
+  it("restores ordered Mind segments and tools on join, completion and limited history", async () => {
+    const { hub, httpUrl, wsUrl } = await startHubWithHermes();
+    const { mux } = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mind");
+    const { session } = (await mux.request(
+      "mind.session.create",
+      {},
+    )) as unknown as MindSessionCreateResult;
+    const sessionId = session.sessionId;
+    const events: EventFrame[] = [];
+    const live: EphemeralFrame[] = [];
+    mux.onEvent((e) => events.push(e));
+    mux.onEphemeral((e) => live.push(e));
+    await mux.subscribe({
+      id: "hub",
+      channel: EVENTS_CHANNEL,
+      epochId: hub.getEpochId(),
+      afterSeq: 0,
+    });
+    await mux.subscribe({ id: "live", channel: sessionChannel(sessionId) });
+    await mux.request("mind.session.send", { sessionId, text: "[ORDERED_MIND]" });
+    await waitFor(() => live.some((e) => e.event === "mind.tool.progress"), 3000, "tool start");
+    const read = async (limit: number) =>
+      (await mux.request("mind.session.get", {
+        sessionId,
+        limit,
+      })) as unknown as MindSessionGetResult;
+    expect((await read(10)).activeMessages?.map((m) => m.text)).toEqual(["适配", "B"]);
+    await waitFor(() => events.some((e) => e.event === "mind.turn.completed"), 3000, "completed");
+    expect(live.findLast((e) => e.event === "mind.message.delta")?.payload.timeline).toMatchObject([
+      { text: "适配器" },
+      { text: "B" },
+      { text: "总结" },
+    ]);
+    expect(events.find((e) => e.event === "mind.turn.completed")?.payload.timeline).toMatchObject([
+      { text: "适配器" },
+      { text: "B" },
+      { text: "总结" },
+    ]);
+    expect((await read(2)).messages.map((m) => m.text)).toEqual(["B", "总结"]);
+    expect(JSON.stringify([events, live, await read(10)])).not.toContain("secret");
+    expect(hub.getStore().readMindChildTimeline(sessionId, "nested")).toMatchObject([
+      { parentId: "sub", payload: { summary: "secret" } },
+    ]);
+  });
+
   it("streams Mind Session turns (coalesced deltas + flush ordering), enforces OpenRPC session.resume/session.close lifecycle, passes attachmentIds, and recovers unknown turns from both prompt.receipt and CanonicalSnapshot.pending", async () => {
     const { hub, httpUrl, wsUrl, hermesHome } = await startHubWithHermes();
     const client = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac-client");

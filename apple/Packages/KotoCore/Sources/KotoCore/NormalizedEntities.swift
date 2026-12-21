@@ -275,7 +275,19 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
 public struct MindActiveTurnDraft: Codable, Sendable, Equatable {
     public var messages: [KotoTimelineMessage]?
 
+    public var timeline: [KotoMindMessage]?
+
+    mutating func restore(_ rows: [KotoMindMessage]) {
+        timeline = rows
+        turnId = rows.first?.turnId ?? turnId
+        text = rows.filter { $0.role == .assistant }.map(\.text).joined()
+    }
+
     mutating func append(_ payload: KotoMindMessageDeltaPayload) {
+        if let rows = payload.timeline {
+            restore(rows)
+            return
+        }
         var items = messages ?? []
         let id = String(payload.segment ?? 0)
         let index = items.firstIndex { $0.itemId == id }
@@ -561,9 +573,18 @@ extension SessionDetailState {
     public var orderedTranscript: [TranscriptEntry] {
         guard let draft = activeDraft, let messages = draft.messages else { return transcript }
         var items = transcript
+        let ids = Set(items.map(\.id))
+        for tool in draft.toolCalls {
+            let id = "tool:\(draft.turnId):\(tool.toolCallId)"
+            guard !ids.contains(id) else { continue }
+            var entry = TranscriptEntry(id: id, seq: nil, turnId: draft.turnId,
+                timestamp: draft.updatedAt ?? "", kind: .toolCall(tool))
+            entry.afterSeq = tool.position
+            items.append(entry)
+        }
         for message in messages {
             let id = "\(draft.turnId):\(message.kind):\(message.itemId)"
-            guard !items.contains(where: { $0.id == id }) else { continue }
+            guard !ids.contains(id) else { continue }
             var entry = TranscriptEntry(id: id, seq: nil, turnId: draft.turnId,
                 timestamp: draft.updatedAt ?? "", kind: message.kind == "text"
                     ? .assistantMessage(text: message.text) : .thinking(text: message.text))

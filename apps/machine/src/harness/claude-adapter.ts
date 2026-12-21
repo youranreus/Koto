@@ -230,7 +230,6 @@ interface ActiveClaudeTurn {
   messageId: string;
   streamText: string;
   streamThinking: string;
-  children: Map<string, string>;
   finalizedMessages: Set<string>;
   emittedAnyText: boolean;
   cancelRequested: boolean;
@@ -240,6 +239,8 @@ interface ActiveClaudeTurn {
 }
 
 interface ActiveClaudeSession {
+  readonly children: Map<string, { parent: string; sink: HarnessPromptCallbacks["onChildEvent"] }>;
+  childSink?: HarnessPromptCallbacks["onChildEvent"];
   mcpAlias: string;
   retriedMcp?: boolean;
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
@@ -1374,7 +1375,6 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         messageId: randomUUID(),
         streamText: "",
         streamThinking: "",
-        children: new Map(),
         finalizedMessages: new Set(),
         emittedAnyText: false,
         cancelRequested: false,
@@ -1383,6 +1383,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         reject,
       };
     });
+    session.childSink = callbacks.onChildEvent;
     session.activeTurn = turn;
 
     let promptTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1900,6 +1901,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       alive: true,
       unloaded: false,
       activeTurn: null,
+      children: new Map(),
       ...(input.onPermissionRequest !== undefined
         ? { sessionPermissionHandler: input.onPermissionRequest }
         : {}),
@@ -1982,11 +1984,25 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     session.onProcessExit?.(crashErr);
   }
 
+  private recordChild(
+    session: ActiveClaudeSession,
+    id: string,
+    event: unknown,
+    parent = session.harnessSessionId,
+  ) {
+    let child = session.children.get(id);
+    if (!child) {
+      child = { parent, sink: session.children.get(parent)?.sink ?? session.childSink };
+      session.children.set(id, child);
+    }
+    child.sink?.(id, child.parent, event);
+  }
+
   private handleSdkMessage(session: ActiveClaudeSession, msg: SDKMessage): void {
     const rawMsg = asRecord(msg);
-    const active = session.activeTurn;
     const parent = rawMsg?.parent_tool_use_id;
-    if (active && typeof parent === "string") {
+    if (typeof parent === "string") {
+      this.recordChild(session, parent, msg);
       const content = asRecord(rawMsg?.message)?.content;
       const blocks = Array.isArray(content) ? content : [asRecord(rawMsg?.event)?.content_block];
       for (const value of blocks) {
@@ -1996,25 +2012,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           typeof block.id === "string" &&
           (block.name === "Agent" || block.name === "Task")
         )
-          active.children.set(block.id, parent);
+          this.recordChild(session, block.id, block, parent);
       }
-      active.callbacks.onChildEvent?.(
-        parent,
-        active.children.get(parent) ?? session.harnessSessionId,
-        msg,
-      );
       return;
     }
-    if (
-      active &&
-      typeof rawMsg?.tool_use_id === "string" &&
-      active.children.has(rawMsg.tool_use_id)
-    ) {
-      active.callbacks.onChildEvent?.(
-        rawMsg.tool_use_id,
-        active.children.get(rawMsg.tool_use_id) ?? session.harnessSessionId,
-        msg,
-      );
+    if (typeof rawMsg?.tool_use_id === "string" && session.children.has(rawMsg.tool_use_id)) {
+      this.recordChild(session, rawMsg.tool_use_id, msg);
       return;
     }
     if (msg.type === "system") {
@@ -2059,31 +2062,16 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         }
         return;
       }
+      // A resumed SDK session can report background tasks whose launch predates
+      // this process. Never turn their summaries into main tool output.
       if (
-        session.activeTurn !== null &&
-        !session.activeTurn.settled &&
-        (msg.subtype === "task_started" ||
-          msg.subtype === "task_progress" ||
-          msg.subtype === "task_updated" ||
-          msg.subtype === "task_notification")
+        msg.subtype === "task_started" ||
+        msg.subtype === "task_progress" ||
+        msg.subtype === "task_updated" ||
+        msg.subtype === "task_notification"
       ) {
-        const toolUseId =
-          typeof rawMsg?.tool_use_id === "string" && rawMsg.tool_use_id.length > 0
-            ? rawMsg.tool_use_id
-            : undefined;
-        const progressText =
-          typeof rawMsg?.description === "string" && rawMsg.description.length > 0
-            ? rawMsg.description
-            : typeof rawMsg?.summary === "string" && rawMsg.summary.length > 0
-              ? rawMsg.summary
-              : undefined;
-        if (toolUseId !== undefined && progressText !== undefined) {
-          session.activeTurn.callbacks.onToolCallUpdate({
-            toolCallId: toolUseId,
-            status: msg.subtype === "task_notification" ? "completed" : "in_progress",
-            rawOutput: { progress: progressText },
-          });
-        }
+        const id = rawMsg?.tool_use_id ?? rawMsg?.task_id;
+        if (typeof id === "string") this.recordChild(session, id, msg);
       }
       return;
     }
@@ -2138,8 +2126,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
             typeof block.id === "string" && block.id.length > 0 ? block.id : `claude-tool-${index}`;
           const name = typeof block.name === "string" ? block.name : "Tool";
           if (name === "Agent" || name === "Task") {
-            turn.children.set(toolCallId, session.harnessSessionId);
-            turn.callbacks.onChildEvent?.(toolCallId, session.harnessSessionId, block);
+            this.recordChild(session, toolCallId, block);
             return;
           }
           if (index >= 0) {
@@ -2253,8 +2240,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
               : `claude-tool-${randomUUID()}`;
           const name = typeof block.name === "string" ? block.name : "Tool";
           if (name === "Agent" || name === "Task") {
-            turn.children.set(toolCallId, session.harnessSessionId);
-            turn.callbacks.onChildEvent?.(toolCallId, session.harnessSessionId, block);
+            this.recordChild(session, toolCallId, block);
             continue;
           }
           const inputRec = asRecord(block.input);
@@ -2315,8 +2301,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         if (toolCallId === null) {
           continue;
         }
-        if (turn.children.has(toolCallId)) {
-          turn.callbacks.onChildEvent?.(toolCallId, session.harnessSessionId, block);
+        if (session.children.has(toolCallId)) {
+          this.recordChild(session, toolCallId, block);
           continue;
         }
         const wasDeclined = turn.declinedToolIds.has(toolCallId);

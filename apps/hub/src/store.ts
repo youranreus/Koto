@@ -66,6 +66,7 @@ import {
   type MachineStatus,
   MIND_MAX_PINS_PER_SESSION,
   type MindContextReferenceKind,
+  type MindMessage,
   type MindPinnedFocusItem,
   type MindTaskLink,
   machineStateSchema,
@@ -88,7 +89,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 13;
+export const HUB_DB_SCHEMA_VERSION = 14;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -1109,6 +1110,14 @@ export class HubStore {
             DELETE FROM hub_meta WHERE key='epoch_id';
           `);
         }
+        if (currentVersion < 14)
+          this.db.exec(`
+          CREATE TABLE IF NOT EXISTS mind_timelines(session_id TEXT, turn_id TEXT, active INTEGER, rows_json TEXT, row_ids TEXT,
+            PRIMARY KEY(session_id, turn_id));
+          CREATE TABLE IF NOT EXISTS mind_child_events(id INTEGER PRIMARY KEY, session_id TEXT, thread_id TEXT,
+            parent_id TEXT, event TEXT, payload TEXT);
+          CREATE INDEX IF NOT EXISTS mind_child_thread ON mind_child_events(session_id,thread_id,id);
+        `);
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -3861,6 +3870,60 @@ export class HubStore {
       expiresAtMs: row.expires_at_ms,
       lastAccessedAtMs: row.last_accessed_at_ms,
     };
+  }
+
+  saveMindTimeline(
+    sessionId: string,
+    turnId: string,
+    active: boolean,
+    rows: MindMessage[],
+    rowIds: number[] = [],
+  ) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO mind_timelines VALUES(?,?,?,?,?)")
+      .run(sessionId, turnId, Number(active), JSON.stringify(rows), JSON.stringify(rowIds));
+  }
+  mindTimelines(sessionId: string) {
+    return this.db
+      .prepare(
+        "SELECT turn_id,active,rows_json,row_ids FROM mind_timelines WHERE session_id=? ORDER BY rowid",
+      )
+      .all(sessionId)
+      .map((row) => ({
+        turnId: String(row.turn_id),
+        active: Boolean(row.active),
+        rowIds: JSON.parse(String(row.row_ids)) as number[],
+        messages: JSON.parse(String(row.rows_json)) as MindMessage[],
+      }));
+  }
+  appendMindChildEvent(
+    sessionId: string,
+    threadId: string,
+    parentId: string,
+    event: string,
+    payload: unknown,
+  ) {
+    this.db
+      .prepare(
+        "INSERT INTO mind_child_events(session_id,thread_id,parent_id,event,payload) VALUES(?,?,?,?,?)",
+      )
+      .run(sessionId, threadId, parentId, event, JSON.stringify(payload));
+  }
+  readMindChildTimeline(sessionId: string, threadId: string) {
+    return this.db
+      .prepare(
+        "SELECT parent_id,event,payload FROM mind_child_events WHERE session_id=? AND thread_id=? ORDER BY id",
+      )
+      .all(sessionId, threadId)
+      .map((row) => ({
+        parentId: row.parent_id,
+        event: row.event,
+        payload: JSON.parse(String(row.payload)),
+      }));
+  }
+  clearMindTimelines(sessionId: string) {
+    this.db.prepare("DELETE FROM mind_child_events WHERE session_id=?").run(sessionId);
+    this.db.prepare("DELETE FROM mind_timelines WHERE session_id=?").run(sessionId);
   }
 
   upsertMindTaskLink(input: {

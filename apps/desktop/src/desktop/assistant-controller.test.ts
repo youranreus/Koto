@@ -251,7 +251,8 @@ describe("mapAssistantTranscript", () => {
 
     const mapped = mapAssistantTranscript(assistant);
     expect(mapped.waitingVariant).toBe("none");
-    expect(mapped.messages).toHaveLength(3);
+    expect(mapped.messages).toHaveLength(4);
+    expect(mapped.messages[1]?.text).toBe("读取远程项目列表");
     expect(mapped.messages[0]).toMatchObject({
       role: "user",
       text: "帮我检查 API 仓库",
@@ -262,19 +263,19 @@ describe("mapAssistantTranscript", () => {
       name: "log.txt",
       kind: "file",
     });
-    expect(mapped.messages[1]).toMatchObject({
+    expect(mapped.messages[2]).toMatchObject({
       role: "assistant",
       text: "已发起派发请求，请在下方确认。",
       references: ["koto://kanban/t-1"],
     });
-    expect("steps" in (mapped.messages[1] ?? {})).toBe(false);
-    expect(mapped.messages[2]).toMatchObject({
+    expect("steps" in (mapped.messages[2] ?? {})).toBe(false);
+    expect(mapped.messages[3]).toMatchObject({
       id: "stream:turn-2",
       role: "assistant",
       text: "正在同步最新结果…",
       streaming: true,
     });
-    expect("steps" in (mapped.messages[2] ?? {})).toBe(false);
+    expect("steps" in (mapped.messages[3] ?? {})).toBe(false);
 
     // Reasoning-only stream never produces a visible thinking bubble
     const reasoningOnly = mapAssistantTranscript(

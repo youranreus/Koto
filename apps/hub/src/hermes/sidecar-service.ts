@@ -114,6 +114,7 @@ import { HermesConfigStore } from "./config-store.ts";
 import { type MindCoalescedDelta, MindDeltaCoalescer } from "./delta-coalescer.ts";
 import type { HermesGatewayNotification } from "./gateway-client.ts";
 import type { HermesRawKanbanEvent } from "./kanban-bridge.ts";
+import { MindTimeline } from "./mind-timeline.ts";
 import { type HermesInternalLoopbackConfig, HermesSidecarSupervisor } from "./supervisor.ts";
 
 export interface HermesSidecarServiceOptions {
@@ -219,7 +220,11 @@ function resolveFirstNonEmptyString(...values: readonly unknown[]): string | und
 }
 
 function isChildMessage(raw: Record<string, unknown>) {
-  return typeof raw.parent_tool_use_id === "string" || typeof raw.parent_thread_id === "string";
+  return (
+    typeof raw.subagent_id === "string" ||
+    typeof raw.parent_tool_use_id === "string" ||
+    typeof raw.parent_thread_id === "string"
+  );
 }
 
 export function normalizeMindHistoryMessage(
@@ -229,7 +234,7 @@ export function normalizeMindHistoryMessage(
   fallbackIso: string,
 ): MindMessage {
   const messageId = String(
-    raw.id ?? raw.message_id ?? raw._row_id ?? `${sessionId}-msg-${index + 1}`,
+    raw.id ?? raw.message_id ?? raw.row_id ?? raw._row_id ?? `${sessionId}-msg-${index + 1}`,
   );
   const role = normalizeMindRole(raw.role);
   const rawText =
@@ -300,6 +305,17 @@ export class HermesSidecarService {
   private readonly storedToLiveSessionId = new Map<string, string>();
   private readonly liveToStoredSessionId = new Map<string, string>();
   private readonly sessionMeta = new Map<string, LiveSessionMeta>();
+  private readonly drafts = new Map<string, MindTimeline>();
+  private timeline(sessionId: string, turnId?: string) {
+    const draft = this.drafts.get(sessionId);
+    if (draft && (!turnId || draft.turnId === turnId)) return draft;
+    const next = new MindTimeline(
+      sessionId,
+      turnId ?? this.activeTurnIdBySessionId.get(sessionId) ?? randomUUID(),
+    );
+    this.drafts.set(sessionId, next);
+    return next;
+  }
   private readonly activeTurnIdBySessionId = new Map<string, string>();
   private readonly inFlightResumes = new Map<string, Promise<string>>();
   private readonly deltaCoalescer: MindDeltaCoalescer;
@@ -684,14 +700,45 @@ export class HermesSidecarService {
     });
 
     const rawMessages = Array.isArray(rawHistory.messages) ? rawHistory.messages : [];
-    const sliced =
-      params.limit !== undefined && rawMessages.length > params.limit
-        ? rawMessages.slice(rawMessages.length - params.limit)
-        : rawMessages;
-    const messages = sliced
+    this.deltaCoalescer.flushSession(params.sessionId);
+    const timelines = this.store.mindTimelines(params.sessionId);
+    const completed = new Map(
+      timelines.filter((t) => !t.active).map((t) => [t.turnId, t.messages]),
+    );
+    const turnByRow = new Map(
+      timelines.flatMap((t) => t.rowIds.map((id) => [id, t.turnId] as const)),
+    );
+    const inserted = new Set<string>();
+    const history = rawMessages
       .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null)
       .filter((m) => !isChildMessage(m))
-      .map((m, idx) => this.normalizeMessage(params.sessionId, m, idx, nowIso));
+      .map((m, idx) => {
+        const rowId = m.row_id ?? m._row_id;
+        const turnId = typeof rowId === "number" ? turnByRow.get(rowId) : undefined;
+        return this.normalizeMessage(
+          params.sessionId,
+          turnId ? { ...m, turn_id: turnId } : m,
+          idx,
+          nowIso,
+        );
+      });
+    const replies = new Set(
+      history.filter((m) => m.role === "assistant" || m.role === "tool").map((m) => m.turnId),
+    );
+    const messages = history
+      .flatMap((m) => {
+        if (!m.turnId || !completed.has(m.turnId) || m.role === "system") return [m];
+        if (m.role === "user") {
+          // An interrupted turn can have only a user row in Hermes history.
+          if (replies.has(m.turnId) || inserted.has(m.turnId)) return [m];
+          inserted.add(m.turnId);
+          return [m, ...(completed.get(m.turnId) ?? [])];
+        }
+        if (inserted.has(m.turnId)) return [];
+        inserted.add(m.turnId);
+        return completed.get(m.turnId) ?? [];
+      })
+      .slice(-(params.limit ?? Infinity));
 
     // Also inspect any pending/unknown metadata returned by session.history
     this.extractUnknownTurnFromRaw(params.sessionId, rawHistory, nowIso, true);
@@ -702,6 +749,12 @@ export class HermesSidecarService {
       session = list.sessions.find((s) => s.sessionId === params.sessionId);
     }
 
+    const active = timelines.findLast((t) => t.active);
+    if (active && session?.status === "running" && !this.drafts.has(params.sessionId))
+      this.drafts.set(
+        params.sessionId,
+        new MindTimeline(params.sessionId, active.turnId, active.messages),
+      );
     const unknownTurn = this.unknownTurns.get(params.sessionId);
     const resolvedSession = this.buildMindSession({
       sessionId: params.sessionId,
@@ -724,6 +777,7 @@ export class HermesSidecarService {
     return mindSessionGetResultSchema.parse({
       session: resolvedSession,
       messages,
+      activeMessages: this.drafts.get(params.sessionId)?.rows ?? [],
       ...(unknownTurn !== undefined ? { unknownTurn } : {}),
       pinnedFocus: resolvedSession.pinnedFocus ?? [],
     });
@@ -996,6 +1050,8 @@ export class HermesSidecarService {
     }
 
     this.clearLiveSession(params.sessionId);
+    this.drafts.delete(params.sessionId);
+    this.store.clearMindTimelines(params.sessionId);
     this.sessionCache.delete(params.sessionId);
     this.unknownTurns.delete(params.sessionId);
     this.store.deleteLinksForMindSession(params.sessionId);
@@ -1591,7 +1647,11 @@ export class HermesSidecarService {
   private emitCoalescedDelta(batch: MindCoalescedDelta): void {
     try {
       if (batch.type === "mind.message.delta") {
+        const draft = this.timeline(batch.sessionId, batch.turnId);
+        draft.delta(new Date(this.now()).toISOString(), batch.delta, batch.segment, batch.offset);
+        this.store.saveMindTimeline(batch.sessionId, draft.turnId, true, draft.rows);
         const parsed = mindMessageDeltaPayloadSchema.safeParse({
+          timeline: draft.rows,
           sessionId: batch.sessionId,
           ...(batch.turnId !== undefined ? { turnId: batch.turnId } : {}),
           delta: batch.delta,
@@ -1668,8 +1728,23 @@ export class HermesSidecarService {
         return;
       }
 
-      if (isChildMessage(payload)) return;
       const sessionId = this.resolveStoredSessionId(rawSessionId, payload);
+      if (isChildMessage(payload) || type.startsWith("subagent.")) {
+        const id =
+          payload.subagent_id ??
+          payload.thread_id ??
+          payload.child_session_id ??
+          payload.parent_tool_use_id;
+        if (typeof id === "string")
+          this.store.appendMindChildEvent(
+            sessionId,
+            id,
+            String(payload.parent_id ?? payload.parent_thread_id ?? sessionId),
+            type,
+            payload,
+          );
+        return;
+      }
       const nowIso = new Date(this.now()).toISOString();
 
       if (notification.executionGeneration !== undefined || notification.revision !== undefined) {
@@ -1694,6 +1769,7 @@ export class HermesSidecarService {
         if (turnId !== undefined) {
           this.activeTurnIdBySessionId.set(sessionId, turnId);
         }
+        this.timeline(sessionId, turnId);
         this.updateCachedSessionStatus(sessionId, "running", nowIso);
         this.onHubEvent("mind.turn.started", {
           sessionId,
@@ -1703,6 +1779,26 @@ export class HermesSidecarService {
         return;
       }
 
+      if (type === "message.interim" && typeof payload.text === "string") {
+        this.deltaCoalescer.flushSession(sessionId);
+        const draft = this.timeline(
+          sessionId,
+          typeof payload.turn_id === "string" ? payload.turn_id : undefined,
+        );
+        draft.interim(
+          nowIso,
+          payload.text,
+          typeof payload.segment === "number" ? payload.segment : undefined,
+        );
+        this.store.saveMindTimeline(sessionId, draft.turnId, true, draft.rows);
+        this.onMindEphemeral(sessionId, "mind.message.delta", {
+          sessionId,
+          turnId: draft.turnId,
+          delta: "",
+          timeline: draft.rows,
+        } as unknown as JsonObject);
+        return;
+      }
       if (type === "message.delta") {
         if (typeof payload.text !== "string" || payload.text.length === 0) {
           return;
@@ -1766,11 +1862,13 @@ export class HermesSidecarService {
         this.deltaCoalescer.flushSession(sessionId);
         const toolName = String(payload.tool_name ?? payload.name ?? payload.tool ?? "tool");
         const toolCallId =
-          typeof payload.tool_call_id === "string" && payload.tool_call_id.length > 0
-            ? payload.tool_call_id
-            : typeof payload.id === "string" && payload.id.length > 0
-              ? payload.id
-              : undefined;
+          typeof payload.tool_id === "string"
+            ? payload.tool_id
+            : typeof payload.tool_call_id === "string" && payload.tool_call_id.length > 0
+              ? payload.tool_call_id
+              : typeof payload.id === "string" && payload.id.length > 0
+                ? payload.id
+                : undefined;
         const summary =
           typeof payload.summary === "string"
             ? payload.summary
@@ -1786,7 +1884,13 @@ export class HermesSidecarService {
                 ? "generating"
                 : "running";
 
+        const draft = this.timeline(sessionId);
+        if (toolCallId) {
+          draft.tool(nowIso, toolCallId, toolName, summary || toolName, type === "tool.complete");
+          this.store.saveMindTimeline(sessionId, draft.turnId, true, draft.rows);
+        }
         const parsedProgress = mindToolProgressPayloadSchema.safeParse({
+          timeline: draft.rows,
           sessionId,
           ...(typeof payload.turn_id === "string" && payload.turn_id.length > 0
             ? { turnId: payload.turn_id }
@@ -1817,19 +1921,21 @@ export class HermesSidecarService {
         return;
       }
 
-      if (type === "message.complete") {
+      if (type === "message.complete" || (type === "error" && this.drafts.has(sessionId))) {
         const active = this.activeTurnIdBySessionId.get(sessionId);
         if (active && typeof payload.turn_id === "string" && payload.turn_id !== active) return;
         // Flush any buffered deltas strictly BEFORE emitting mind.turn.completed.
         this.deltaCoalescer.flushSession(sessionId);
 
-        const text = typeof payload.text === "string" ? payload.text : "";
+        const text =
+          type === "message.complete" && typeof payload.text === "string" ? payload.text : "";
         const reasoning = typeof payload.reasoning === "string" ? payload.reasoning : undefined;
-        const status = normalizeMindTurnStatus(payload.status ?? "complete");
+        const status =
+          type === "error" ? "error" : normalizeMindTurnStatus(payload.status ?? "complete");
         const turnId =
           typeof payload.turn_id === "string" && payload.turn_id.length > 0
             ? payload.turn_id
-            : undefined;
+            : (this.drafts.get(sessionId)?.turnId ?? active);
         const error = typeof payload.error === "string" ? payload.error : undefined;
 
         const parsedMessage = mindMessageSchema.safeParse({
@@ -1850,7 +1956,21 @@ export class HermesSidecarService {
           return;
         }
 
+        const draft = this.timeline(sessionId, turnId);
+        const timeline = draft.finish(parsedMessage.data);
+        const persisted = payload.persisted_turn;
+        const rowIds =
+          persisted &&
+          typeof persisted === "object" &&
+          !Array.isArray(persisted) &&
+          "row_ids" in persisted &&
+          Array.isArray(persisted.row_ids)
+            ? persisted.row_ids.filter((id): id is number => typeof id === "number")
+            : [];
+        this.store.saveMindTimeline(sessionId, draft.turnId, false, timeline, rowIds);
+        this.drafts.delete(sessionId);
         const parsedCompleted = mindTurnCompletedPayloadSchema.safeParse({
+          timeline,
           sessionId,
           ...(turnId !== undefined ? { turnId } : {}),
           status,

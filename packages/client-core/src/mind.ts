@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type MindContextReferenceInput,
+  type MindMessage,
   type MindSession,
   type MindSessionReceiptResult,
   type MindSessionSendResult,
@@ -16,6 +17,7 @@ import {
   mindSessionPinRemoveResultSchema,
   mindSessionReceiptResultSchema,
   mindSessionSendResultSchema,
+  mindToolProgressPayloadSchema,
   parseMindContextReferenceUri,
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
@@ -41,6 +43,7 @@ export class MindClient {
     this.store.update(patch);
     this.publish();
   }
+  private activeMessages: MindMessage[] = [];
   private stream: { turnId?: string | undefined; text: string; reasoning: string } | undefined;
   private hub: HubServices | undefined;
   private listeners = new Set<() => void>();
@@ -66,7 +69,11 @@ export class MindClient {
   snapshot() {
     const { sources, ...state } = this.store.state;
     const byTurn = new Map(sources.map(({ turnId, uris }) => [turnId, uris]));
-    const messages = this.messages.map((m) =>
+    const reply =
+      this.activeMessages.length === 1 && this.activeMessages[0]?.role === "assistant"
+        ? this.activeMessages[0]
+        : undefined;
+    const messages = [...this.messages, ...(reply ? [] : this.activeMessages)].map((m) =>
       mindBubble(m, m.role === "user" && m.turnId ? (byTurn.get(m.turnId) ?? []) : []),
     );
     return structuredClone({
@@ -77,7 +84,11 @@ export class MindClient {
       checked: this.checked,
       pinnedFocus: this.session?.pinnedFocus ?? [],
       groups: groupMindMessages(messages),
-      stream: this.stream,
+      stream: reply
+        ? { turnId: reply.turnId, text: reply.text, reasoning: this.stream?.reasoning ?? "" }
+        : this.activeMessages.length
+          ? undefined
+          : this.stream,
     });
   }
   private current(hub = this.hub) {
@@ -93,6 +104,7 @@ export class MindClient {
     this.finding = undefined;
     for (const off of this.off.splice(0)) off();
     this.stream = undefined;
+    this.activeMessages = [];
     this.publish();
   }
   async connect(hub: HubServices) {
@@ -151,6 +163,16 @@ export class MindClient {
     const off = await hub.subscribeMind(id, (frame) => {
       if (this.hub !== hub || frame.payload.sessionId !== id) return;
       const text = frame.event === "mind.message.delta";
+      if (text || frame.event === "mind.tool.progress") {
+        const payload = (
+          text ? mindMessageDeltaPayloadSchema : mindToolProgressPayloadSchema
+        ).safeParse(frame.payload);
+        if (payload.success && payload.data.timeline) {
+          this.activeMessages = payload.data.timeline;
+          this.publish();
+          return;
+        }
+      }
       if (!text && frame.event !== "mind.reasoning.delta") return;
       const parsed = (
         text ? mindMessageDeltaPayloadSchema : mindReasoningDeltaPayloadSchema
@@ -203,6 +225,7 @@ export class MindClient {
     return refresh;
   }
   private async readHistory(hub: HubServices, sessionId: string) {
+    const before = this.activeMessages;
     const result = mindSessionGetResultSchema.parse(
       await hub.request("mind.session.get", { sessionId, limit: 500 }),
     );
@@ -213,6 +236,8 @@ export class MindClient {
       result.messages.some((m) => m.sessionId !== sessionId)
     )
       throw Error("wrong_session");
+    if (before === this.activeMessages || result.session.status !== "running")
+      this.activeMessages = result.activeMessages ?? [];
     this.store.update({
       session: { ...result.session, pinnedFocus: result.pinnedFocus ?? result.session.pinnedFocus },
       messages: Array.from(new Map(result.messages.map((m) => [m.messageId, m])).values()),

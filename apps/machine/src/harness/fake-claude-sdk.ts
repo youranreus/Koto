@@ -255,7 +255,29 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
           return;
         }
 
+        if (promptText.includes("LATE_CHILD")) {
+          emit({
+            type: "system",
+            subtype: "task_notification",
+            tool_use_id: "nested",
+            summary: "secret late",
+            session_id: sessionId,
+            uuid: randomUUID(),
+          } as unknown as SDKMessage);
+          emitSingleTextTurn("D", "继续");
+          return;
+        }
         if (promptText.includes("TIMELINE_NATIVE")) {
+          emit({
+            type: "assistant",
+            parent_tool_use_id: "child",
+            message: {
+              id: "parent",
+              content: [{ type: "tool_use", id: "nested", name: "Agent", input: {} }],
+            },
+            session_id: sessionId,
+            uuid: randomUUID(),
+          } as unknown as SDKMessage);
           emit(makeStreamEvent({ type: "message_start", message: { id: "A" } }));
           emit(
             makeStreamEvent({

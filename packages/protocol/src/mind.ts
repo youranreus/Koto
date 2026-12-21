@@ -212,6 +212,7 @@ export const mindSessionGetParamsSchema = z.object({
 export type MindSessionGetParams = z.infer<typeof mindSessionGetParamsSchema>;
 
 export const mindSessionGetResultSchema = z.object({
+  activeMessages: z.array(mindMessageSchema).optional(),
   session: mindSessionSchema,
   messages: z.array(mindMessageSchema),
   unknownTurn: mindUnknownTurnSchema.optional(),
@@ -376,6 +377,7 @@ export const mindPromptResolveUnknownResultSchema = z.object({
 export type MindPromptResolveUnknownResult = z.infer<typeof mindPromptResolveUnknownResultSchema>;
 
 export const mindMessageDeltaPayloadSchema = z.object({
+  timeline: z.array(mindMessageSchema).optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),
   delta: z.string(),
@@ -392,6 +394,7 @@ export const mindReasoningDeltaPayloadSchema = z.object({
 export type MindReasoningDeltaPayload = z.infer<typeof mindReasoningDeltaPayloadSchema>;
 
 export const mindToolProgressPayloadSchema = z.object({
+  timeline: z.array(mindMessageSchema).optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),
   toolCallId: nonEmptyString.optional(),
@@ -412,6 +415,7 @@ export const mindSessionDeletedPayloadSchema = z.object({
 export type MindSessionDeletedPayload = z.infer<typeof mindSessionDeletedPayloadSchema>;
 
 export const mindTurnCompletedPayloadSchema = z.object({
+  timeline: z.array(mindMessageSchema).optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),
   status: mindTurnStatusSchema,

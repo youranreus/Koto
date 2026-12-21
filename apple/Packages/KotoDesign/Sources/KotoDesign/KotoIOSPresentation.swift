@@ -43,7 +43,9 @@ public struct KotoIOSMindConversation: Sendable {
     public let streamingReply: String?
 
     public init(transcript: [MindTranscriptEntry], draft: MindActiveTurnDraft?) {
-        messages = transcript.compactMap { entry in
+        let ids = Set(transcript.map(\.id))
+        let live = (draft?.timeline ?? []).map(MindTranscriptEntry.init(from:)).filter { !ids.contains($0.id) }
+        messages = (transcript + live).compactMap { entry in
             switch entry.kind {
             case .userMessage:
                 return entry
@@ -52,11 +54,13 @@ public struct KotoIOSMindConversation: Sendable {
                 var reply = entry
                 reply.kind = .assistantMessage(text: text)
                 return reply
-            case .toolMessage, .systemMessage:
+            case .toolMessage:
+                return entry
+            case .systemMessage:
                 return nil
             }
         }
-        streamingReply = draft.flatMap { Self.hasText($0.text) ? $0.text : nil }
+        streamingReply = draft?.timeline == nil ? draft.flatMap { Self.hasText($0.text) ? $0.text : nil } : nil
     }
 
     private static func hasText(_ text: String) -> Bool {

@@ -275,3 +275,34 @@ test("an explicit resend after receipt review preserves a newer draft and both s
   expect(restored.snapshot().composer).toEqual(next);
   expect(files()).toHaveLength(2);
 });
+
+test("retiring history keeps unsent failures and their files without replaying them", () => {
+  const { dir, storage, client, files } = fixture();
+  client.attachBytes(target, paste);
+  const attachments = client.snapshot().composer?.attachments;
+  const failed = { clientActionId: "a", input: { prompt: "x" }, attachments, createdAt: timestamp };
+  const other = { ...project, projectId: "other", rootPath: "/other" };
+  writeFileSync(
+    join(dir, "local.json"),
+    JSON.stringify({
+      version: 1,
+      project,
+      directory: [project, other],
+      epochId: "old",
+      failed,
+      inactive: [{ project: other, epochId: "old", failed }],
+      otherFailures: ["b", "c"].map((id) => ({
+        projectId: "p",
+        rootPath: "/repo",
+        failed: { ...failed, clientActionId: id, sessionId: id === "c" ? "retired" : undefined },
+      })),
+    }),
+  );
+  const restored = new LocalClient({ storage });
+  expect(restored.snapshot().failed?.clientActionId).toBe("a");
+  expect(restored.snapshot().pending).toBeUndefined();
+  expect(storage.load()?.otherFailures?.map((f) => f.failed.clientActionId)).toEqual(["b"]);
+  restored.selectProject("other");
+  expect(restored.snapshot().failed?.input.prompt).toBe("x");
+  expect(files()).toEqual([attachments?.[0]?.id]);
+});

@@ -55,12 +55,15 @@ extension SessionRecoveryTests {
             event(1, "session.tool_call", #"{"sessionId":"s","turnId":"t","toolCall":{"toolCallId":"B","title":"B","status":"in_progress"}}"#),
             event(2, "session.tool_call.updated", #"{"sessionId":"s","turnId":"t","toolCall":{"toolCallId":"B","title":"B","status":"completed"}}"#),
             event(3, "session.assistant_message", #"{"sessionId":"s","turnId":"t","itemId":"A","afterSeq":0,"firstChunk":1,"text":"适配器"}"#),
-            event(4, "session.assistant_message", #"{"sessionId":"s","turnId":"t","itemId":"C","afterSeq":1,"firstChunk":4,"text":"总结"}"#)
+            event(4, "session.plan.updated", #"{"turnId":"t","sessionId":"s","itemId":"p","afterSeq":4,"steps":[],"explanation":"初稿","updatedAt":"2026-01-01T00:00:00Z"}"#),
+            event(5, "session.assistant_message", #"{"sessionId":"s","turnId":"t","itemId":"C","afterSeq":4,"firstChunk":4,"text":"总结"}"#),
+            event(6, "session.plan.updated", #"{"turnId":"t","sessionId":"s","itemId":"p","afterSeq":4,"steps":[],"explanation":"修订","updatedAt":"2026-01-01T00:00:01Z"}"#)
         ]
-        store.applySessionSnapshot(.init(epochId: "machine", sessionSeq: 4, session: session, queuedTurns: [],
+        store.applySessionSnapshot(.init(epochId: "machine", sessionSeq: 6, session: session, queuedTurns: [],
             pendingRuntimeRequests: [], recentEvents: events, generatedAt: session.createdAt))
-        let entries = try #require(store.sessionDetailsById["s"]?.transcript)
-        #expect(entries.count == 3)
+        let entries = try #require(store.sessionDetailsById["s"]?.orderedTranscript)
+        #expect(entries.count == 4)
+        #expect(entries.dropFirst(2).first?.kind == .assistantMessage(text: "计划\n修订"))
         #expect(entries.first?.kind == .assistantMessage(text: "适配器"))
         #expect(entries.last?.kind == .assistantMessage(text: "总结"))
     }
@@ -96,6 +99,18 @@ extension SessionRecoveryTests {
         let tool = KotoMindToolProgressPayload(sessionId: "s", turnId: "t", toolCallId: "B", toolName: "B", status: "started")
         store.applyEphemeralBatch(try [delta("适配", 0, 0), .init(channel: "mind:s", event: "mind.tool.progress",
             payload: KotoJSONCodec.encodeToObject(tool)), delta("总结", 1, 0), delta("器", 0, 2), delta("器", 0, 2)])
+        #expect(store.mindSessionDetailsById["s"]?.activeDraft?.text == "适配器总结")
+    }
+    @Test func mindGapUsesAuthoritativeRows() throws {
+        let store = KotoStore()
+        let rows = [
+            KotoMindMessage(messageId: "A", sessionId: "s", role: .assistant, text: "适配器", turnId: "t", createdAt: ""),
+            KotoMindMessage(messageId: "B", sessionId: "s", role: .tool, text: "B", turnId: "t", createdAt: ""),
+            KotoMindMessage(messageId: "C", sessionId: "s", role: .assistant, text: "总结", turnId: "t", createdAt: "")
+        ]
+        let payload = KotoMindMessageDeltaPayload(timeline: rows, sessionId: "s", turnId: "t", delta: "结", segment: 1, offset: 1)
+        store.applyEphemeralBatch([.init(channel: "mind:s", event: "mind.message.delta",
+            payload: try KotoJSONCodec.encodeToObject(payload))])
         #expect(store.mindSessionDetailsById["s"]?.activeDraft?.text == "适配器总结")
     }
 }

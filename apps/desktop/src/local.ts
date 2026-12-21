@@ -6,12 +6,14 @@ import {
   type LocalConnection,
   type LocalDraft,
   type LocalSnapshot,
+  orderedSessionFrames,
   permissionDecisions,
   type RuntimeRequest,
   runtimeQuestions,
 } from "@koto/client-core";
 import {
   sessionHandoffReceivedPayloadSchema,
+  sessionPlanUpdatedPayloadSchema,
   sessionTelemetryUpdatedPayloadSchema,
 } from "@koto/protocol";
 import type { Intent, View } from "./access.ts";
@@ -345,14 +347,13 @@ const toolStatuses = new Map([
   ["in_progress", "执行中"],
 ]);
 
-export function transcript({
-  events,
-  draft,
-  pending,
-  order = [],
-}: Pick<LocalSnapshot, "events" | "draft" | "pending"> & {
-  order?: LocalSnapshot["order"];
-}): LocalView["rows"] {
+export function transcript(
+  state: Pick<LocalSnapshot, "events" | "draft" | "pending"> & {
+    order?: LocalSnapshot["order"];
+  },
+): LocalView["rows"] {
+  const { events, draft, pending } = state;
+  const order = draft?.messages ? [] : (state.order ?? []);
   const rows = new Map<string, LocalView["rows"][number]>();
   const turnState = new Map<unknown, "success" | "failed">();
   const turnEndKind = new Map<unknown, "completed" | "cancelled" | "interrupted" | "failed">();
@@ -362,6 +363,7 @@ export function transcript({
   const queuedTurnIds = new Set<unknown>();
   const startedTurnIds = new Set<unknown>();
   const updatedQueuedPrompts = new Map<unknown, string>();
+
   for (const frame of events) {
     const { event, payload } = frame;
     const ts = Date.parse(frame.timestamp);
@@ -484,37 +486,7 @@ export function transcript({
       ...(!label && typeof status === "string" ? { rawStatus: status } : {}),
     });
   }
-  // Project the active messages into the same presentation order as history.
-  // Keep the transport log and its cursor untouched.
-  const ordered: Pick<(typeof events)[number], "seq" | "event" | "timestamp" | "payload">[] = [
-    ...events,
-  ];
-  for (const message of draft?.messages ?? []) {
-    const event = message.kind === "text" ? "session.assistant_message" : "session.thinking";
-    if (
-      !draft ||
-      events.some(
-        (e) =>
-          e.event === event &&
-          e.payload.turnId === draft.turnId &&
-          e.payload.itemId === message.itemId,
-      )
-    )
-      continue;
-    ordered.push({
-      timestamp: draft.updatedAt,
-      event,
-      seq: 0,
-      payload: { turnId: draft.turnId, ...message },
-    });
-  }
-  const anchor = (e: (typeof ordered)[number]) => Number(e.payload.afterSeq ?? e.seq);
-  ordered.sort(
-    (a, b) =>
-      anchor(a) - anchor(b) ||
-      Number(a.payload.firstChunk ?? 0) - Number(b.payload.firstChunk ?? 0),
-  );
-  for (const frame of ordered) {
+  for (const frame of orderedSessionFrames(events, draft)) {
     timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
     switch (frame.event) {
@@ -634,6 +606,22 @@ export function transcript({
         );
         break;
       }
+      case "session.plan.updated": {
+        const plan = sessionPlanUpdatedPayloadSchema.parse(frame.payload);
+        const labels = { pending: "待处理", in_progress: "进行中", completed: "已完成" };
+        const body = [plan.explanation, ...plan.steps.map((s) => `${labels[s.status]} · ${s.step}`)]
+          .filter(Boolean)
+          .join("\n");
+        add(
+          `${turnId}:plan:${plan.itemId ?? "plan"}`,
+          "step",
+          body || "计划",
+          undefined,
+          undefined,
+          "计划",
+        );
+        break;
+      }
       case "session.thinking": {
         const started = turnStart.get(turnId);
         const validTs = Number.isFinite(timestamp) ? timestamp : undefined;
@@ -660,7 +648,7 @@ export function transcript({
       }
       case "session.tool_call":
       case "session.tool_call.updated":
-        step(turnId, toolCall);
+        step(turnId, frame.draftTool ?? toolCall);
         break;
       case "session.runtime_request.resolved": {
         const request = frame.payload.request;
@@ -815,12 +803,10 @@ export function transcript({
     }
   }
   timestamp = undefined;
-  if (draft) {
-    if (!draft.messages)
-      add(`${draft.turnId}:thinking`, "step", draft.thinking, undefined, "running", "思考过程");
+  if (draft && !draft.messages) {
+    add(`${draft.turnId}:thinking`, "step", draft.thinking, undefined, "running", "思考过程");
     for (const call of draft.toolCalls) step(draft.turnId, call);
-    if (!draft.messages)
-      for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
+    for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
   if (pending) {
     const pendingAttachments: { id: string; filename: string }[] = [

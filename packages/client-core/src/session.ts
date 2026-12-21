@@ -21,6 +21,85 @@ import {
 } from "@koto/protocol";
 import { CursorTracker, sessionChannel } from "@koto/transport";
 
+function toolId(payload: EventFrame["payload"]) {
+  const tool = payload.toolCall;
+  if (
+    tool &&
+    typeof tool === "object" &&
+    !Array.isArray(tool) &&
+    typeof tool.toolCallId === "string"
+  )
+    return tool.toolCallId;
+  return undefined;
+}
+
+export function orderedSessionFrames(events: EventFrame[], draft?: TurnDraftSnapshotPayload) {
+  const committed = new Set<string>();
+  const tools = new Set<string>();
+  if (draft?.messages)
+    for (const { event, payload } of events) {
+      if (payload.turnId !== draft.turnId) continue;
+      if (payload.itemId) committed.add(`${event}:${payload.itemId}`);
+      const id = toolId(payload);
+      if (id) tools.add(id);
+    }
+  // Project the active messages into the same presentation order as history.
+  // Keep the transport log and its cursor untouched.
+  const ordered: (Pick<(typeof events)[number], "seq" | "event" | "timestamp" | "payload"> & {
+    draftTool?: TurnDraftSnapshotPayload["toolCalls"][number];
+  })[] = [...events];
+  for (const message of draft?.messages ?? []) {
+    const event = message.kind === "text" ? "session.assistant_message" : "session.thinking";
+    if (!draft || committed.has(`${event}:${message.itemId}`)) continue;
+    ordered.push({
+      timestamp: draft.updatedAt,
+      event,
+      seq: 0,
+      payload: { turnId: draft.turnId, ...message },
+    });
+  }
+  if (draft?.messages) {
+    for (const toolCall of draft.toolCalls) {
+      if (tools.has(toolCall.toolCallId)) continue;
+      ordered.push({
+        timestamp: draft.updatedAt,
+        event: "session.tool_call",
+        seq: toolCall.position ?? Number.MAX_SAFE_INTEGER,
+        payload: { turnId: draft.turnId },
+        draftTool: toolCall,
+      });
+    }
+  }
+  const anchor = (e: (typeof ordered)[number]) => Number(e.payload.afterSeq ?? e.seq);
+  ordered.sort(
+    (a, b) =>
+      anchor(a) - anchor(b) ||
+      Number(a.payload.firstChunk ?? 0) - Number(b.payload.firstChunk ?? 0),
+  );
+  return ordered;
+}
+
+export function draftOrder(events: EventFrame[], draft: TurnDraftSnapshotPayload) {
+  const items = new Map<string, { id: string; text?: string }>();
+  for (const frame of orderedSessionFrames(events, draft)) {
+    const { turnId, itemId, text } = frame.payload;
+    if (turnId !== draft.turnId) continue;
+    const call = frame.draftTool?.toolCallId ?? toolId(frame.payload);
+    if (call) {
+      const id = `${turnId}:tool:${call}`;
+      items.set(id, { id });
+    } else if (
+      itemId &&
+      (frame.event === "session.assistant_message" || frame.event === "session.thinking")
+    ) {
+      const reply = frame.event === "session.assistant_message";
+      const id = `${turnId}:${reply ? "reply" : "thinking"}:${itemId}`;
+      items.set(id, reply && typeof text === "string" ? { id, text } : { id });
+    }
+  }
+  return [...items.values()];
+}
+
 export class SessionFeed {
   readonly runtime = new Map<string, RuntimeRequest>();
   readonly events: EventFrame[];
@@ -33,37 +112,8 @@ export class SessionFeed {
   private readonly positions = new Map<string, { id: string; text?: string }>();
   private lastReply: { id: string; text: string } | undefined;
   get order() {
-    const draft = this.draft;
-    if (draft?.messages) {
-      const entries: { id: string; text?: string; anchor: number; chunk: number }[] =
-        draft.messages.map((m) => ({
-          id: `${draft.turnId}:${m.kind === "text" ? "reply" : "thinking"}:${m.itemId}`,
-          ...(m.kind === "text" ? { text: m.text } : {}),
-          anchor: m.afterSeq,
-          chunk: m.firstChunk,
-        }));
-      const seen = new Set<string>();
-      const addTool = (tool: TurnDraftSnapshotPayload["toolCalls"][number], seq: number) => {
-        if (seen.has(tool.toolCallId)) return;
-        seen.add(tool.toolCallId);
-        entries.push({
-          id: `${draft.turnId}:tool:${tool.toolCallId}`,
-          anchor: tool.position ?? seq,
-          chunk: 0,
-        });
-      };
-      for (const frame of this.events) {
-        if (
-          frame.payload.turnId === draft.turnId &&
-          (frame.event === "session.tool_call" || frame.event === "session.tool_call.updated")
-        )
-          addTool(sessionToolCallPayloadSchema.parse(frame.payload).toolCall, frame.seq);
-      }
-      for (const tool of draft.toolCalls) addTool(tool, Infinity);
-      return entries
-        .sort((a, b) => a.anchor - b.anchor || a.chunk - b.chunk)
-        .map(({ id, text }) => (text === undefined ? { id } : { id, text }));
-    }
+    // Only unkeyed streams need legacy arrival slots.
+    if (this.draft?.messages) return [];
     return [...this.positions.values()];
   }
   private noteStep(id: string) {

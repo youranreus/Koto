@@ -178,21 +178,11 @@ export function mapAssistantTranscript(assistant: AssistantData): {
       continue;
     }
 
-    // Assistant group: never display internal thinking/reasoning or intermediate tool steps;
-    // render only the final assistant reply bubble.
     let lastTimestampMs = Date.now();
 
     for (const message of group.messages) {
       const ts = Date.parse(message.createdAt) || lastTimestampMs;
       lastTimestampMs = ts;
-
-      const isFinalReply =
-        message.messageId === group.finalReplyId ||
-        (!group.finalReplyId &&
-          message.role === "assistant" &&
-          message === group.messages[group.messages.length - 1]);
-
-      if (!isFinalReply) continue;
 
       const isFailed = message.status === "error" || message.status === "unknown_outcome";
       const isStopped = message.status === "interrupted";
@@ -211,6 +201,7 @@ export function mapAssistantTranscript(assistant: AssistantData): {
       messages.push({
         id: `msg:${message.messageId}`,
         role: "assistant",
+        ...(message.role === "tool" ? { systemNote: true } : {}),
         text: message.text,
         timestampMs: ts,
         streaming: message.status === "streaming",

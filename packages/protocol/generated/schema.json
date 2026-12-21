@@ -6199,6 +6199,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "timeline": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        },
         "turnId": {
           "minLength": 1,
           "type": "string"
@@ -6653,6 +6659,12 @@
       "$id": "#/$defs/MindSessionGetResult",
       "additionalProperties": false,
       "properties": {
+        "activeMessages": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        },
         "messages": {
           "items": {
             "$ref": "#/$defs/MindMessage"
@@ -7436,6 +7448,12 @@
         "summary": {
           "type": "string"
         },
+        "timeline": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        },
         "toolCallId": {
           "minLength": 1,
           "type": "string"
@@ -7478,6 +7496,12 @@
         },
         "text": {
           "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
         },
         "turnId": {
           "minLength": 1,
