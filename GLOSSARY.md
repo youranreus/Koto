@@ -37,6 +37,15 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
+**Subagent**（子 Agent）:
+由 **Coding Session** 内的主 Agent 直接或间接委派、独立执行部分工作的智能体。它在执行中产生的消息和工具调用属于它自身，主 Agent 采纳结果后撰写的回复属于主 Agent。
+
+**Session Timeline**（会话时间线）:
+用户在 **Session** 中看到的有序记录，包括消息、思考过程、工具调用和待处理交互。同一条消息可以分多次生成，一次工具调用也可以经历多个状态。
+
+**Timeline Item**（时间线条目）:
+**Session Timeline** 中具有独立身份和展示位置的一条记录。同一轮可以包含多条正文，正文续写和工具状态变化都属于各自原有的条目。
+
 **Settled**:
 用户主动将 **Coding Session** 标记完成后的可逆状态。会话移入侧栏的已完成分组，释放空闲 **Harness** 与终端资源。单轮回复结束、拒绝审批或停止生成都不会自动完成会话。用户可重新打开会话或发送新消息恢复活跃。
 _Avoid_: Archived, Closed, Done
