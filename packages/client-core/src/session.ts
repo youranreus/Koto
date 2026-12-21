@@ -1,4 +1,5 @@
 import {
+  applyMessageDelta,
   type CodingSession,
   type EphemeralFrame,
   type EventFrame,
@@ -32,6 +33,37 @@ export class SessionFeed {
   private readonly positions = new Map<string, { id: string; text?: string }>();
   private lastReply: { id: string; text: string } | undefined;
   get order() {
+    const draft = this.draft;
+    if (draft?.messages) {
+      const entries: { id: string; text?: string; anchor: number; chunk: number }[] =
+        draft.messages.map((m) => ({
+          id: `${draft.turnId}:${m.kind === "text" ? "reply" : "thinking"}:${m.itemId}`,
+          ...(m.kind === "text" ? { text: m.text } : {}),
+          anchor: m.afterSeq,
+          chunk: m.firstChunk,
+        }));
+      const seen = new Set<string>();
+      const addTool = (tool: TurnDraftSnapshotPayload["toolCalls"][number], seq: number) => {
+        if (seen.has(tool.toolCallId)) return;
+        seen.add(tool.toolCallId);
+        entries.push({
+          id: `${draft.turnId}:tool:${tool.toolCallId}`,
+          anchor: tool.position ?? seq,
+          chunk: 0,
+        });
+      };
+      for (const frame of this.events) {
+        if (
+          frame.payload.turnId === draft.turnId &&
+          (frame.event === "session.tool_call" || frame.event === "session.tool_call.updated")
+        )
+          addTool(sessionToolCallPayloadSchema.parse(frame.payload).toolCall, frame.seq);
+      }
+      for (const tool of draft.toolCalls) addTool(tool, Infinity);
+      return entries
+        .sort((a, b) => a.anchor - b.anchor || a.chunk - b.chunk)
+        .map(({ id, text }) => (text === undefined ? { id } : { id, text }));
+    }
     return [...this.positions.values()];
   }
   private noteStep(id: string) {
@@ -114,6 +146,7 @@ export class SessionFeed {
   }
 
   private noteDraft(draft: TurnDraftSnapshotPayload) {
+    if (draft.messages) return;
     if (draft.thinking) this.noteStep(`${draft.turnId}:thinking`);
     for (const call of draft.toolCalls) this.noteStep(`${draft.turnId}:tool:${call.toolCallId}`);
     this.appendText(draft.turnId, draft.text);
@@ -230,6 +263,7 @@ export class SessionFeed {
         break;
       }
       case "session.assistant_message":
+        if (frame.payload.itemId) break;
         this.clearDraft();
         this.finalized = true;
         break;
@@ -285,7 +319,7 @@ export class SessionFeed {
     }
     if (index <= (this.draft?.chunkIndex ?? -1)) return false;
     const updatedAt = frame.timestamp ?? this.session.updatedAt;
-    const draft = this.draft ?? {
+    const draft: TurnDraftSnapshotPayload = this.draft ?? {
       sessionId,
       turnId: activeTurnId,
       chunkIndex: 0,
@@ -303,8 +337,15 @@ export class SessionFeed {
         this.noteStep(`${activeTurnId}:tool:${toolCall.toolCallId}`);
       }
     } else if (frame.event === "turn.text_delta" || frame.event === "turn.thinking_delta") {
-      const { delta } = turnStreamDeltaPayloadSchema.parse(frame.payload);
-      if (frame.event === "turn.text_delta") {
+      const update = turnStreamDeltaPayloadSchema.parse(frame.payload);
+      const { delta } = update;
+      if (update.itemId) {
+        if (
+          index !== draft.chunkIndex + 1 ||
+          !applyMessageDelta(draft, frame.event === "turn.text_delta" ? "text" : "thinking", update)
+        )
+          throw new Error("session_resync_required");
+      } else if (frame.event === "turn.text_delta") {
         this.appendText(activeTurnId, delta);
         draft.text += delta;
       } else if (!this.thinkingFinal && delta) {

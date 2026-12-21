@@ -218,6 +218,10 @@ function resolveFirstNonEmptyString(...values: readonly unknown[]): string | und
   return undefined;
 }
 
+function isChildMessage(raw: Record<string, unknown>) {
+  return typeof raw.parent_tool_use_id === "string" || typeof raw.parent_thread_id === "string";
+}
+
 export function normalizeMindHistoryMessage(
   sessionId: string,
   raw: Record<string, unknown>,
@@ -558,6 +562,7 @@ export class HermesSidecarService {
     const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
     const messages = rawMessages
       .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null)
+      .filter((m) => !isChildMessage(m))
       .map((m, idx) => this.normalizeMessage(storedSessionId, m, idx, nowIso));
 
     const info =
@@ -685,6 +690,7 @@ export class HermesSidecarService {
         : rawMessages;
     const messages = sliced
       .filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null)
+      .filter((m) => !isChildMessage(m))
       .map((m, idx) => this.normalizeMessage(params.sessionId, m, idx, nowIso));
 
     // Also inspect any pending/unknown metadata returned by session.history
@@ -1662,6 +1668,7 @@ export class HermesSidecarService {
         return;
       }
 
+      if (isChildMessage(payload)) return;
       const sessionId = this.resolveStoredSessionId(rawSessionId, payload);
       const nowIso = new Date(this.now()).toISOString();
 
@@ -1811,6 +1818,8 @@ export class HermesSidecarService {
       }
 
       if (type === "message.complete") {
+        const active = this.activeTurnIdBySessionId.get(sessionId);
+        if (active && typeof payload.turn_id === "string" && payload.turn_id !== active) return;
         // Flush any buffered deltas strictly BEFORE emitting mind.turn.completed.
         this.deltaCoalescer.flushSession(sessionId);
 

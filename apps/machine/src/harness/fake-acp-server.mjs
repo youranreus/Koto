@@ -218,6 +218,30 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.includes("TIMELINE_NATIVE")) {
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "正文" },
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: "B",
+        title: "B",
+        status: "in_progress",
+      });
+      for (const [messageId, text] of [
+        [undefined, "😀"],
+        ["C", "总结"],
+      ]) {
+        sendUpdate(sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          messageId,
+          content: { type: "text", text },
+        });
+      }
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (promptText.includes("FAIL_TURN")) {
       send({
         jsonrpc: "2.0",

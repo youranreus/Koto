@@ -243,9 +243,14 @@ export interface HarnessTelemetryUpdate {
   readonly quota?: SessionQuotaTelemetry;
 }
 
+export interface MessageTarget {
+  itemId: string;
+  replace?: boolean;
+}
 export interface HarnessPromptCallbacks {
-  readonly onTextDelta: (delta: string) => void;
-  readonly onThinkingDelta: (delta: string) => void;
+  readonly onChildEvent?: (threadId: string, parentId: string, event: unknown) => void;
+  readonly onTextDelta: (delta: string, target?: MessageTarget) => void;
+  readonly onThinkingDelta: (delta: string, target?: MessageTarget) => void;
   readonly onToolCall: (toolCall: ToolCallSummary) => void;
   readonly onToolCallUpdate: (toolCallUpdate: HarnessToolCallUpdate) => void;
   readonly onPlanUpdate?: (update: HarnessPlanUpdate) => void;

@@ -1,4 +1,5 @@
 import {
+  applyMessageDelta,
   type EphemeralFrame,
   type EventFrame,
   type TurnDraftSnapshotPayload,
@@ -111,6 +112,13 @@ export class SessionWindow {
           (item) => item.toolCallId === delta.toolCall.toolCallId,
         );
         draft.toolCalls[index < 0 ? draft.toolCalls.length : index] = delta.toolCall;
+      } else if (delta.itemId) {
+        if (
+          !applyMessageDelta(draft, frame.event === "turn.text_delta" ? "text" : "thinking", delta)
+        ) {
+          this.incomplete = true;
+          return;
+        }
       } else if (frame.event === "turn.text_delta") draft.text += delta.delta;
       else draft.thinking += delta.delta;
       this.draft = draft;

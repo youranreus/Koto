@@ -744,9 +744,9 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             let liveOnlyToolCalls = draft.toolCalls.filter { !committedToolCallIds.contains($0.toolCallId) }
             let stream = KotoActiveStreamPresentation(
                 turnId: draft.turnId,
-                thinking: draft.thinking,
+                thinking: draft.messages == nil ? draft.thinking : "",
                 toolCalls: liveOnlyToolCalls,
-                markdown: draft.text,
+                markdown: draft.messages == nil ? draft.text : "",
                 isRunning: isTurnRunning
             )
             activeStream = stream.hasContent ? stream : nil
@@ -762,15 +762,16 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             activeStream = nil
         }
 
-        let groupedItems = Self.groupTimelineItems(from: detail.transcript)
+        let entries = detail.orderedTranscript
+        let groupedItems = Self.groupTimelineItems(from: entries)
         let adeSegments = KotoADETimelineBuilder.build(
-            entries: detail.transcript,
+            entries: entries,
             activeStream: activeStream,
             turns: [detail.activeTurn].compactMap { $0 }
         )
 
         return KotoTimelinePresentation(
-            entries: detail.transcript,
+            entries: entries,
             items: groupedItems,
             adeSegments: adeSegments,
             activeStream: activeStream,

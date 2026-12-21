@@ -42,3 +42,60 @@ struct SessionRecoveryTests {
         #expect(await waitUntilMain { store.activeSubscribedSessionIds == ["two"] })
     }
 }
+
+extension SessionRecoveryTests {
+    @Test func recoveredMessagesKeepTheirPositionBeforeAnUpdatedTool() throws {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        func event(_ seq: Int, _ name: String, _ json: String) throws -> KotoEventFrame {
+            .init(channel: "session:s", event: name, seq: seq, epochId: "machine",
+                  timestamp: session.updatedAt, payload: try JSONDecoder().decode([String: KotoJSONValue].self, from: Data(json.utf8)))
+        }
+        let events = try [
+            event(1, "session.tool_call", #"{"sessionId":"s","turnId":"t","toolCall":{"toolCallId":"B","title":"B","status":"in_progress"}}"#),
+            event(2, "session.tool_call.updated", #"{"sessionId":"s","turnId":"t","toolCall":{"toolCallId":"B","title":"B","status":"completed"}}"#),
+            event(3, "session.assistant_message", #"{"sessionId":"s","turnId":"t","itemId":"A","afterSeq":0,"firstChunk":1,"text":"适配器"}"#),
+            event(4, "session.assistant_message", #"{"sessionId":"s","turnId":"t","itemId":"C","afterSeq":1,"firstChunk":4,"text":"总结"}"#)
+        ]
+        store.applySessionSnapshot(.init(epochId: "machine", sessionSeq: 4, session: session, queuedTurns: [],
+            pendingRuntimeRequests: [], recentEvents: events, generatedAt: session.createdAt))
+        let entries = try #require(store.sessionDetailsById["s"]?.transcript)
+        #expect(entries.count == 3)
+        #expect(entries.first?.kind == .assistantMessage(text: "适配器"))
+        #expect(entries.last?.kind == .assistantMessage(text: "总结"))
+    }
+}
+
+extension SessionRecoveryTests {
+    @Test func repeatedUnicodeChunksAndRevisionsPreserveTheLiveMessage() throws {
+        let store = KotoStore()
+        func delta(_ text: String, _ index: Int, _ offset: Int, replace: Bool = false) throws -> KotoEphemeralFrame {
+            let payload = KotoTurnStreamDeltaPayload(sessionId: "s", turnId: "t", itemId: "A",
+                afterSeq: 0, firstChunk: 1, offsetUTF16: offset, replace: replace, delta: text, chunkIndex: index)
+            return .init(channel: "session:s", event: "turn.text_delta",
+                         payload: try KotoJSONCodec.encodeToObject(payload), chunkIndex: index)
+        }
+        store.applyEphemeralBatch(try [delta("中😀", 1, 0), delta("中😀", 1, 0), delta("文", 2, 3)])
+        #expect(store.sessionDetailsById["s"]?.orderedTranscript.map(\.kind) == [.assistantMessage(text: "中😀文")])
+        store.applyEphemeralBatch(try [delta("修订", 3, 4, replace: true), delta("错位", 4, 1)])
+        #expect(store.sessionDetailsById["s"]?.orderedTranscript.map(\.kind) == [.assistantMessage(text: "修订")])
+        let snapshot = KotoTurnDraftSnapshotPayload(messages: [
+            .init(itemId: "A", kind: "text", afterSeq: 0, firstChunk: 1, text: "已恢复")
+        ], sessionId: "s", turnId: "t", text: "已恢复", thinking: "", toolCalls: [], chunkIndex: 4, updatedAt: "2026-12-21T00:00:00Z")
+        store.applyEphemeralBatch([.init(channel: "session:s", event: "turn_draft_snapshot",
+            payload: try KotoJSONCodec.encodeToObject(snapshot), chunkIndex: 4)])
+        #expect(store.sessionDetailsById["s"]?.orderedTranscript.map(\.kind) == [.assistantMessage(text: "已恢复")])
+    }
+
+    @Test func mindSegmentsKeepTheirOwnOffsetsAcrossToolProgress() throws {
+        let store = KotoStore()
+        func delta(_ text: String, _ segment: Int, _ offset: Int) throws -> KotoEphemeralFrame {
+            let payload = KotoMindMessageDeltaPayload(sessionId: "s", turnId: "t", delta: text, segment: segment, offset: offset)
+            return .init(channel: "mind:s", event: "mind.message.delta", payload: try KotoJSONCodec.encodeToObject(payload))
+        }
+        let tool = KotoMindToolProgressPayload(sessionId: "s", turnId: "t", toolCallId: "B", toolName: "B", status: "started")
+        store.applyEphemeralBatch(try [delta("适配", 0, 0), .init(channel: "mind:s", event: "mind.tool.progress",
+            payload: KotoJSONCodec.encodeToObject(tool)), delta("总结", 1, 0), delta("器", 0, 2), delta("器", 0, 2)])
+        #expect(store.mindSessionDetailsById["s"]?.activeDraft?.text == "适配器总结")
+    }
+}

@@ -427,6 +427,7 @@ import {
   sessionTurnUpdateResultSchema,
   sessionUpdatedPayloadSchema,
   sessionUserMessagePayloadSchema,
+  timelineMessageSchema,
   toolCallStatusSchema,
   toolCallSummarySchema,
   turnDraftSnapshotPayloadSchema,
@@ -579,6 +580,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(toolCallSummarySchema, { id: "ToolCallSummary" });
   registry.add(runtimeRequestOptionSchema, { id: "RuntimeRequestOption" });
   registry.add(runtimeRequestSchema, { id: "RuntimeRequest" });
+  registry.add(timelineMessageSchema, { id: "TimelineMessage" });
   registry.add(turnDraftSnapshotPayloadSchema, { id: "TurnDraftSnapshotPayload" });
   registry.add(turnStreamDeltaPayloadSchema, { id: "TurnStreamDeltaPayload" });
   registry.add(turnToolCallDeltaPayloadSchema, { id: "TurnToolCallDeltaPayload" });

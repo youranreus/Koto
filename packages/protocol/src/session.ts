@@ -203,6 +203,7 @@ export const sessionTurnSchema = z.object({
 export type SessionTurn = z.infer<typeof sessionTurnSchema>;
 
 export const toolCallSummarySchema = z.object({
+  position: nonNegativeInt.optional(),
   toolCallId: nonEmptyString,
   title: nonEmptyString,
   kind: nonEmptyString.optional(),
@@ -241,7 +242,19 @@ export const runtimeRequestSchema = z.object({
 });
 export type RuntimeRequest = z.infer<typeof runtimeRequestSchema>;
 
+// Messages share an anchor with the preceding durable event. firstChunk
+// breaks ties without reordering the transport log or its pagination cursor.
+export const timelineMessageSchema = z.object({
+  itemId: nonEmptyString,
+  kind: z.string(),
+  afterSeq: nonNegativeInt,
+  firstChunk: nonNegativeInt,
+  text: z.string(),
+});
+export type TimelineMessage = z.infer<typeof timelineMessageSchema>;
+
 export const turnDraftSnapshotPayloadSchema = z.object({
+  messages: z.array(timelineMessageSchema).optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
   text: z.string(),
@@ -255,6 +268,11 @@ export type TurnDraftSnapshotPayload = z.infer<typeof turnDraftSnapshotPayloadSc
 export const turnStreamDeltaPayloadSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
+  itemId: nonEmptyString.optional(),
+  afterSeq: nonNegativeInt.optional(),
+  firstChunk: nonNegativeInt.optional(),
+  offsetUTF16: nonNegativeInt.optional(),
+  replace: z.boolean().optional(),
   delta: z.string(),
   chunkIndex: nonNegativeInt,
 });
@@ -317,6 +335,9 @@ export const sessionUserMessagePayloadSchema = z.object({
 export type SessionUserMessagePayload = z.infer<typeof sessionUserMessagePayloadSchema>;
 
 export const sessionAssistantMessagePayloadSchema = z.object({
+  itemId: nonEmptyString.optional(),
+  afterSeq: nonNegativeInt.optional(),
+  firstChunk: nonNegativeInt.optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
   text: z.string(),
@@ -324,6 +345,9 @@ export const sessionAssistantMessagePayloadSchema = z.object({
 export type SessionAssistantMessagePayload = z.infer<typeof sessionAssistantMessagePayloadSchema>;
 
 export const sessionThinkingPayloadSchema = z.object({
+  itemId: nonEmptyString.optional(),
+  afterSeq: nonNegativeInt.optional(),
+  firstChunk: nonNegativeInt.optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
   text: z.string(),
@@ -344,6 +368,8 @@ export const sessionPlanStepSchema = z.object({
 export type SessionPlanStep = z.infer<typeof sessionPlanStepSchema>;
 
 export const sessionPlanUpdatedPayloadSchema = z.object({
+  itemId: nonEmptyString.optional(),
+  afterSeq: nonNegativeInt.optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
   explanation: z.string().optional(),
@@ -846,3 +872,33 @@ export const sessionRenameResultSchema = z.object({
   sessionSeq: nonNegativeInt,
 });
 export type SessionRenameResult = z.infer<typeof sessionRenameResultSchema>;
+
+// JavaScript string length and Swift String.utf16.count count the same units.
+export function applyMessageDelta(
+  draft: TurnDraftSnapshotPayload,
+  kind: "text" | "thinking",
+  update: TurnStreamDeltaPayload,
+) {
+  const { itemId, afterSeq, firstChunk, offsetUTF16, replace, delta } = update;
+  if (itemId === undefined || afterSeq === undefined || firstChunk === undefined) return false;
+  draft.messages ??= [];
+  const messages = draft.messages;
+  let item = messages.find((m) => m.itemId === itemId && m.kind === kind);
+  if (!item) {
+    if (firstChunk !== update.chunkIndex || offsetUTF16 !== 0) return false;
+    item = { kind, itemId, afterSeq, firstChunk, text: "" };
+    messages.push(item);
+  }
+  if (
+    item.text.length !== offsetUTF16 ||
+    afterSeq !== item.afterSeq ||
+    firstChunk !== item.firstChunk
+  )
+    return false;
+  item.text = replace ? delta : item.text + delta;
+  draft[kind] = messages
+    .filter((m) => m.kind === kind)
+    .map((m) => m.text)
+    .join("");
+  return true;
+}

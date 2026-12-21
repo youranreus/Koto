@@ -776,6 +776,7 @@ export {
 } from "./pty.ts";
 export { buildProtocolJsonSchema } from "./schema.ts";
 export {
+  applyMessageDelta,
   CODING_SESSION_STATUSES,
   type CodingSession,
   type CodingSessionStatus,
@@ -952,6 +953,7 @@ export {
   sessionTurnUpdateResultSchema,
   sessionUpdatedPayloadSchema,
   sessionUserMessagePayloadSchema,
+  type TimelineMessage,
   TOOL_CALL_STATUSES,
   type ToolCallStatus,
   type ToolCallSummary,
@@ -960,6 +962,7 @@ export {
   type TurnStatus,
   type TurnStreamDeltaPayload,
   type TurnToolCallDeltaPayload,
+  timelineMessageSchema,
   toolCallStatusSchema,
   toolCallSummarySchema,
   turnDraftSnapshotPayloadSchema,

@@ -88,9 +88,10 @@ export class MindDeltaCoalescer {
     if (
       bucket !== undefined &&
       chunk.type === "mind.message.delta" &&
-      chunk.segment !== undefined &&
-      bucket.segment !== undefined &&
-      bucket.segment !== chunk.segment
+      (bucket.segment !== chunk.segment ||
+        (chunk.offset !== undefined &&
+          bucket.offset !== undefined &&
+          chunk.offset !== bucket.offset + bucket.buffer.length))
     ) {
       this.flushBucket(key);
       bucket = undefined;

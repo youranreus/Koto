@@ -144,6 +144,7 @@ interface ActiveCodexProcess {
   pendingTurn: PendingTurnCompletion | null;
   earlyCompletedTurn: CodexTurn | null;
   activeCallbacks: HarnessPromptCallbacks | null;
+  readonly threadParents: Map<string, string>;
   readonly activeToolItems: Map<string, ActiveToolItemState>;
   sessionPermissionHandler?: HarnessPermissionHandler;
   onProcessExit?: (error: Error) => void;
@@ -1428,6 +1429,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         pendingTurn: null,
         earlyCompletedTurn: null,
         activeCallbacks: null,
+        threadParents: new Map(),
         activeToolItems: new Map(),
         ...(input.onPermissionRequest !== undefined
           ? { sessionPermissionHandler: input.onPermissionRequest }
@@ -1519,6 +1521,43 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       return;
     }
 
+    const nativeItem = asRecord(rec.item);
+    const thread = typeof rec.threadId === "string" ? rec.threadId : proc.harnessSessionId;
+    if (nativeItem?.type === "collabAgentToolCall" && Array.isArray(nativeItem.receiverThreadIds)) {
+      for (const receiver of nativeItem.receiverThreadIds) {
+        if (
+          typeof receiver === "string" &&
+          receiver !== thread &&
+          !proc.threadParents.has(receiver)
+        )
+          proc.threadParents.set(receiver, thread);
+      }
+    }
+    if (thread !== proc.harnessSessionId || nativeItem?.type === "collabAgentToolCall") {
+      proc.activeCallbacks?.onChildEvent?.(
+        thread !== proc.harnessSessionId ? thread : String(nativeItem?.id),
+        typeof rec.parentThreadId === "string"
+          ? rec.parentThreadId
+          : (proc.threadParents.get(thread) ?? proc.harnessSessionId),
+        { method, params: rec },
+      );
+      return;
+    }
+    if (typeof rec.turnId === "string" && proc.activeTurnId && rec.turnId !== proc.activeTurnId)
+      return;
+    if (
+      nativeItem?.type === "agentMessage" &&
+      typeof nativeItem.id === "string" &&
+      (method === "item/started" || method === "item/completed")
+    ) {
+      if (typeof nativeItem.text === "string" || method === "item/started")
+        proc.activeCallbacks?.onTextDelta(
+          typeof nativeItem.text === "string" ? nativeItem.text : "",
+          { itemId: nativeItem.id, replace: true },
+        );
+      return;
+    }
+    const target = typeof rec.itemId === "string" ? { itemId: rec.itemId } : undefined;
     if (
       method === "thread/compacted" ||
       (method === "item/completed" && asRecord(rec.item)?.type === "contextCompaction")
@@ -1561,7 +1600,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       case "item/agentMessage/delta": {
         const delta = typeof rec.delta === "string" ? rec.delta : "";
         if (delta.length > 0) {
-          proc.activeCallbacks?.onTextDelta(delta);
+          proc.activeCallbacks?.onTextDelta(delta, target);
         }
         return;
       }
@@ -1570,7 +1609,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       case "item/reasoning/textDelta": {
         const delta = typeof rec.delta === "string" ? rec.delta : "";
         if (delta.length > 0) {
-          proc.activeCallbacks?.onThinkingDelta(delta);
+          proc.activeCallbacks?.onThinkingDelta(delta, target);
         }
         return;
       }

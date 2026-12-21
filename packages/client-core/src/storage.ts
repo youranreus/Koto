@@ -89,23 +89,33 @@ export class FileLocalStorage extends PrivateJsonFile<LocalRecord> implements Lo
   readonly attachments: AttachmentVault;
   readonly directoryCache: NonNullable<LocalStorage["directoryCache"]>;
   readonly history: NonNullable<LocalStorage["history"]>;
+  override save(record: LocalRecord) {
+    super.save({ ...record, timelineVersion: 2 });
+  }
   constructor(directory: string) {
-    super(directory, "local.json", (value) => localRecordSchema.parse(value));
+    super(directory, "local.json", (value) => {
+      const record = localRecordSchema.parse(value);
+      if (record.timelineVersion === 2) return record;
+      // Preserve project selection and unsent composer drafts, never replay a
+      // pending action or a cursor pointing into the retired session generation.
+      const { version, project, directory, drafts } = record;
+      return { version, project, directory, drafts, epochId: "retired" };
+    });
     this.terminals = new PrivateJsonFile(directory, "terminals.json", (value) =>
       terminalRecoverySchema.parse(value),
     );
-    this.directoryCache = new PrivateJsonFile(directory, "session-directory.json", (value) =>
+    this.directoryCache = new PrivateJsonFile(directory, "session-directory-v2.json", (value) =>
       sessionDirectorySchema.parse(value),
     );
     this.attachments = new AttachmentVault(directory);
     const parse = (value: unknown) => historySchema.parse(value);
-    const legacy = new PrivateJsonFile(directory, "history.json", parse);
+
     const file = (sessionId: string) => {
       const id = createHash("sha256").update(sessionId).digest("hex");
-      return new PrivateJsonFile(directory, `history-${id}.json`, parse);
+      return new PrivateJsonFile(directory, `timeline-${id}.json`, parse);
     };
     this.history = {
-      load: (sessionId) => file(sessionId).load() ?? legacy.load(),
+      load: (sessionId) => file(sessionId).load(),
       save: (history: History) => file(history.session.sessionId).save(history),
     };
   }

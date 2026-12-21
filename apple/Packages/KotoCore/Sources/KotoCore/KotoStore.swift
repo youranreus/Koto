@@ -2115,10 +2115,16 @@ public final class KotoStore {
             guard !older.events.isEmpty else { return }
             let ids = Set(current.transcript.map(\.id))
             let sequences = Set(current.transcript.compactMap(\.seq))
+            for previous in older.transcript {
+                if let index = current.transcript.firstIndex(where: { $0.id == previous.id }) {
+                    current.transcript[index].afterSeq = previous.afterSeq ?? previous.seq
+                }
+            }
             current.events.insert(contentsOf: older.events, at: 0)
             current.transcript.insert(contentsOf: older.transcript.filter {
                 !ids.contains($0.id) && !sequences.contains($0.seq ?? -1)
             }, at: 0)
+            current.transcript.sort(by: SessionDetailState.precedes)
             sessionDetailsById[sessionId] = current
             try? cache?.saveSessionDetail(current, machineId: snapshot.session.machineId)
             return
@@ -2337,7 +2343,7 @@ public final class KotoStore {
                         chunkIndex: payload.chunkIndex,
                         timestamp: frame.timestamp
                     ) { draft in
-                        draft.text += payload.delta
+                        draft.apply(payload, kind: "text")
                     }
                 }
 
@@ -2350,7 +2356,7 @@ public final class KotoStore {
                         chunkIndex: payload.chunkIndex,
                         timestamp: frame.timestamp
                     ) { draft in
-                        draft.thinking += payload.delta
+                        draft.apply(payload, kind: "thinking")
                     }
                 }
 
@@ -2657,6 +2663,15 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionAssistantMessagePayload.self, from: frame.payload) else {
                 return
             }
+            if let itemId = payload.itemId {
+                var entry = TranscriptEntry(id: "\(payload.turnId):text:\(itemId)", seq: frame.seq,
+                    turnId: payload.turnId, timestamp: frame.timestamp, kind: .assistantMessage(text: payload.text))
+                entry.afterSeq = payload.afterSeq
+                entry.firstChunk = payload.firstChunk
+                upsertTranscriptEntry(entry, into: &detail)
+                detail.transcript.sort(by: SessionDetailState.precedes)
+                return
+            }
             detail.transcript.append(
                 TranscriptEntry(
                     id: "seq:\(frame.seq)",
@@ -2677,6 +2692,15 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionThinkingPayload.self, from: frame.payload) else {
                 return
             }
+            if let itemId = payload.itemId {
+                var entry = TranscriptEntry(id: "\(payload.turnId):thinking:\(itemId)", seq: frame.seq,
+                    turnId: payload.turnId, timestamp: frame.timestamp, kind: .thinking(text: payload.text))
+                entry.afterSeq = payload.afterSeq
+                entry.firstChunk = payload.firstChunk
+                upsertTranscriptEntry(entry, into: &detail)
+                detail.transcript.sort(by: SessionDetailState.precedes)
+                return
+            }
             detail.transcript.append(
                 TranscriptEntry(
                     id: "seq:\(frame.seq)",
@@ -2694,13 +2718,14 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionToolCallPayload.self, from: frame.payload) else {
                 return
             }
-            let entry = TranscriptEntry(
-                id: "tool:\(payload.toolCall.toolCallId)",
+            var entry = TranscriptEntry(
+                id: "tool:\(payload.turnId):\(payload.toolCall.toolCallId)",
                 seq: frame.seq,
                 turnId: payload.turnId,
                 timestamp: frame.timestamp,
                 kind: .toolCall(payload.toolCall)
             )
+            entry.afterSeq = payload.toolCall.position
             upsertTranscriptEntry(entry, into: &detail)
 
         case .sessionPlanUpdated:
@@ -3297,7 +3322,9 @@ public final class KotoStore {
 
     private func upsertTranscriptEntry(_ entry: TranscriptEntry, into detail: inout SessionDetailState) {
         if let existingIndex = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
+            let previous = detail.transcript[existingIndex]
             detail.transcript[existingIndex] = entry
+            detail.transcript[existingIndex].afterSeq = previous.afterSeq ?? previous.seq
         } else {
             detail.transcript.append(entry)
         }

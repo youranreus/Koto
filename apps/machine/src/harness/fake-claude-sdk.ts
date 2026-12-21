@@ -255,6 +255,31 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
           return;
         }
 
+        if (promptText.includes("TIMELINE_NATIVE")) {
+          emit(makeStreamEvent({ type: "message_start", message: { id: "A" } }));
+          emit(
+            makeStreamEvent({
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "text_delta", text: "初稿" },
+            }),
+          );
+          for (const [parent, text] of [
+            ["child", "secret"],
+            [null, "正文😀"],
+            [null, "正文😀"],
+          ]) {
+            emit({
+              type: "assistant",
+              parent_tool_use_id: parent,
+              message: { id: "A", content: [{ type: "text", text }] },
+              uuid: randomUUID(),
+              session_id: sessionId,
+            } as unknown as SDKMessage);
+          }
+          emitSingleTextTurn("C", "总结");
+          return;
+        }
         if (promptText.includes("FAIL_TURN")) {
           emit(makeResultError(["Simulated Claude model failure"]));
           return;

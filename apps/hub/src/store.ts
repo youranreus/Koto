@@ -88,7 +88,7 @@ import {
   parseLogicalChannel,
 } from "@koto/transport";
 
-export const HUB_DB_SCHEMA_VERSION = 12;
+export const HUB_DB_SCHEMA_VERSION = 13;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -1093,6 +1093,20 @@ export class HubStore {
             CREATE INDEX IF NOT EXISTS idx_session_replies
               ON session_transcript_events(machine_id,session_id,epoch_id,turn_id)
               WHERE event='session.assistant_message';
+          `);
+        }
+        if (currentVersion < 13) {
+          this.db.exec(`
+            DELETE FROM context_fts WHERE session_id IS NOT NULL;
+            DELETE FROM machine_session_cursors;
+            DELETE FROM session_transcript_events;
+            DELETE FROM session_diff_summaries;
+            DELETE FROM indexed_runtime_requests;
+            DELETE FROM read_progress;
+            DELETE FROM coding_sessions;
+            DELETE FROM client_actions WHERE method LIKE 'session.%';
+            DELETE FROM hub_events WHERE event LIKE 'session.%';
+            DELETE FROM hub_meta WHERE key='epoch_id';
           `);
         }
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);

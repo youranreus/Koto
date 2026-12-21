@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { afterEach } from "vitest";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
-import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
+import type {
+  HarnessAdapter,
+  HarnessPromptCallbacks,
+} from "../apps/machine/src/harness/adapter.ts";
 import { createDefaultCodexCapabilities } from "../apps/machine/src/harness/codex-adapter.ts";
 import { buildStandardApprovalOptions } from "../apps/machine/src/harness/shared.ts";
 import {
@@ -85,11 +88,17 @@ async function attach(
   return { machineId, machine, project, local, discovery };
 }
 
-export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route) {
+export async function fixture(
+  hubAttachmentFetchFn?: typeof fetch,
+  route?: Route,
+  adapter?: HarnessAdapter,
+) {
   const { server, dir, enrollUri } = await setup();
   const credential = await enrollHub(enrollUri, "baseline", options);
   if (route) Object.assign(credential, await route(credential.hubUrl, "client"));
   const done = Promise.withResolvers<void>();
+  const failure = Promise.withResolvers<void>();
+  const callbacks = new Map<string, HarnessPromptCallbacks>();
   const plans = new Map<string, (index: number) => void>();
   const streaming = new Map<string, () => void>();
   const streams = new Map<string, (chunk: string) => void>();
@@ -97,7 +106,7 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route
     server,
     dir,
     "source",
-    {
+    adapter ?? {
       harnessId: "codex",
       getDefaultCapabilities: createDefaultCodexCapabilities,
       async createSession() {
@@ -121,12 +130,13 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route
           });
           return { stopReason: "end_turn" };
         }
+        callbacks.set(prompt, cb);
         plans.set(prompt, (index) => cb.onPlanUpdate?.({ explanation: String(index), steps: [] }));
         // Test teardown ends every turn. A user stop ends only the target.
         const stopped = Promise.withResolvers<void>();
         streaming.set(harnessSessionId, stopped.resolve);
         streams.set(prompt, (text) => cb.onTextDelta(text));
-        await Promise.race([done.promise, stopped.promise]);
+        await Promise.race([done.promise, stopped.promise, failure.promise]);
         streaming.delete(harnessSessionId);
         return { stopReason: "end_turn" };
       },
@@ -151,7 +161,7 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route
     return sessionCreateResultSchema.parse(
       await b.local.request(
         "session.create",
-        { projectId, title, harnessId: "codex" },
+        { projectId, title, harnessId: adapter?.harnessId ?? "codex" },
         crypto.randomUUID(),
       ),
     ).session.sessionId;
@@ -170,9 +180,11 @@ export async function fixture(hubAttachmentFetchFn?: typeof fetch, route?: Route
     streamId,
     streams,
     plans,
+    callbacks,
     create,
     dir,
     server,
     done,
+    failure,
   };
 }

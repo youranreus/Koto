@@ -227,8 +227,11 @@ interface ActiveClaudeTurn {
   readonly activeToolBlocks: Map<number, StreamToolBlockState>;
   readonly toolNames: Map<string, string>;
   readonly declinedToolIds: Set<string>;
-  streamedTextInCurrentMessage: boolean;
-  streamedThinkingInCurrentMessage: boolean;
+  messageId: string;
+  streamText: string;
+  streamThinking: string;
+  children: Map<string, string>;
+  finalizedMessages: Set<string>;
   emittedAnyText: boolean;
   cancelRequested: boolean;
   settled: boolean;
@@ -1368,8 +1371,11 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         activeToolBlocks: new Map(),
         toolNames: new Map(),
         declinedToolIds: new Set(),
-        streamedTextInCurrentMessage: false,
-        streamedThinkingInCurrentMessage: false,
+        messageId: randomUUID(),
+        streamText: "",
+        streamThinking: "",
+        children: new Map(),
+        finalizedMessages: new Set(),
         emittedAnyText: false,
         cancelRequested: false,
         settled: false,
@@ -1978,6 +1984,39 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
   private handleSdkMessage(session: ActiveClaudeSession, msg: SDKMessage): void {
     const rawMsg = asRecord(msg);
+    const active = session.activeTurn;
+    const parent = rawMsg?.parent_tool_use_id;
+    if (active && typeof parent === "string") {
+      const content = asRecord(rawMsg?.message)?.content;
+      const blocks = Array.isArray(content) ? content : [asRecord(rawMsg?.event)?.content_block];
+      for (const value of blocks) {
+        const block = asRecord(value);
+        if (
+          block?.type === "tool_use" &&
+          typeof block.id === "string" &&
+          (block.name === "Agent" || block.name === "Task")
+        )
+          active.children.set(block.id, parent);
+      }
+      active.callbacks.onChildEvent?.(
+        parent,
+        active.children.get(parent) ?? session.harnessSessionId,
+        msg,
+      );
+      return;
+    }
+    if (
+      active &&
+      typeof rawMsg?.tool_use_id === "string" &&
+      active.children.has(rawMsg.tool_use_id)
+    ) {
+      active.callbacks.onChildEvent?.(
+        rawMsg.tool_use_id,
+        active.children.get(rawMsg.tool_use_id) ?? session.harnessSessionId,
+        msg,
+      );
+      return;
+    }
     if (msg.type === "system") {
       if (msg.subtype === "compact_boundary") {
         delete session.sentDynamic;
@@ -2078,17 +2117,15 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     }
 
     if (msg.type === "stream_event") {
-      if (msg.parent_tool_use_id !== null) {
-        return;
-      }
       const ev = asRecord(msg.event);
       if (ev === null) {
         return;
       }
 
       if (ev.type === "message_start") {
-        turn.streamedTextInCurrentMessage = false;
-        turn.streamedThinkingInCurrentMessage = false;
+        const id = asRecord(ev.message)?.id;
+        turn.messageId = typeof id === "string" ? id : randomUUID();
+        turn.streamText = turn.streamThinking = "";
         turn.activeToolBlocks.clear();
         return;
       }
@@ -2100,6 +2137,11 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           const toolCallId =
             typeof block.id === "string" && block.id.length > 0 ? block.id : `claude-tool-${index}`;
           const name = typeof block.name === "string" ? block.name : "Tool";
+          if (name === "Agent" || name === "Task") {
+            turn.children.set(toolCallId, session.harnessSessionId);
+            turn.callbacks.onChildEvent?.(toolCallId, session.harnessSessionId, block);
+            return;
+          }
           if (index >= 0) {
             turn.activeToolBlocks.set(index, { toolCallId, name, inputJson: "" });
           }
@@ -2129,9 +2171,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           typeof delta.text === "string" &&
           delta.text.length > 0
         ) {
-          turn.streamedTextInCurrentMessage = true;
+          turn.streamText += delta.text;
           turn.emittedAnyText = true;
-          turn.callbacks.onTextDelta(delta.text);
+          turn.callbacks.onTextDelta(delta.text, { itemId: turn.messageId });
           return;
         }
         if (
@@ -2139,8 +2181,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           typeof delta.thinking === "string" &&
           delta.thinking.length > 0
         ) {
-          turn.streamedThinkingInCurrentMessage = true;
-          turn.callbacks.onThinkingDelta(delta.thinking);
+          turn.streamThinking += delta.thinking;
+          turn.callbacks.onThinkingDelta(delta.thinking, { itemId: turn.messageId });
           return;
         }
         if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
@@ -2181,46 +2223,40 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     }
 
     if (msg.type === "assistant") {
-      if (msg.parent_tool_use_id !== null) {
-        return;
-      }
       const messageObj = asRecord(msg.message);
       const content = messageObj?.content;
       if (!Array.isArray(content)) {
         return;
       }
 
-      const hadStreamedText = turn.streamedTextInCurrentMessage;
-      const hadStreamedThinking = turn.streamedThinkingInCurrentMessage;
-      let emittedTextInMessage = false;
-      let emittedThinkingInMessage = false;
-
+      const itemId = typeof messageObj?.id === "string" ? messageObj.id : turn.messageId;
+      const target = { itemId, replace: true };
+      const repeated = turn.finalizedMessages.has(itemId);
+      let text = "",
+        thinking = "";
       for (const rawBlock of content) {
         const block = asRecord(rawBlock);
-        if (block === null) {
-          continue;
-        }
-        if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
-          if (!hadStreamedText) {
-            emittedTextInMessage = true;
-            turn.emittedAnyText = true;
-            turn.callbacks.onTextDelta(block.text);
-          }
-        } else if (
-          block.type === "thinking" &&
-          typeof block.thinking === "string" &&
-          block.thinking.length > 0
-        ) {
-          if (!hadStreamedThinking) {
-            emittedThinkingInMessage = true;
-            turn.callbacks.onThinkingDelta(block.thinking);
-          }
+        if (!block) continue;
+        if (block.type === "text" && typeof block.text === "string") {
+          text += block.text;
+          turn.emittedAnyText = true;
+          if (!repeated && (itemId !== turn.messageId || !turn.streamText))
+            turn.callbacks.onTextDelta(block.text, { itemId });
+        } else if (block.type === "thinking" && typeof block.thinking === "string") {
+          thinking += block.thinking;
+          if (!repeated && (itemId !== turn.messageId || !turn.streamThinking))
+            turn.callbacks.onThinkingDelta(block.thinking, { itemId });
         } else if (block.type === "tool_use") {
           const toolCallId =
             typeof block.id === "string" && block.id.length > 0
               ? block.id
               : `claude-tool-${randomUUID()}`;
           const name = typeof block.name === "string" ? block.name : "Tool";
+          if (name === "Agent" || name === "Task") {
+            turn.children.set(toolCallId, session.harnessSessionId);
+            turn.callbacks.onChildEvent?.(toolCallId, session.harnessSessionId, block);
+            continue;
+          }
           const inputRec = asRecord(block.input);
           const rawInput = normalizeClaudeToolInput(name, block.input);
           const title = formatClaudeToolTitle(name, inputRec);
@@ -2249,12 +2285,15 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         }
       }
 
-      if (emittedTextInMessage) {
-        turn.streamedTextInCurrentMessage = true;
+      turn.finalizedMessages.add(itemId);
+      if (repeated || itemId === turn.messageId) {
+        if (text && (repeated || (turn.streamText && text !== turn.streamText)))
+          turn.callbacks.onTextDelta(text, target);
+        if (thinking && (repeated || (turn.streamThinking && thinking !== turn.streamThinking)))
+          turn.callbacks.onThinkingDelta(thinking, target);
       }
-      if (emittedThinkingInMessage) {
-        turn.streamedThinkingInCurrentMessage = true;
-      }
+      turn.messageId = randomUUID();
+      turn.streamText = turn.streamThinking = "";
       return;
     }
 
@@ -2274,6 +2313,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
             ? block.tool_use_id
             : null;
         if (toolCallId === null) {
+          continue;
+        }
+        if (turn.children.has(toolCallId)) {
+          turn.callbacks.onChildEvent?.(toolCallId, session.harnessSessionId, block);
           continue;
         }
         const wasDeclined = turn.declinedToolIds.has(toolCallId);

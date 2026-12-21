@@ -206,9 +206,18 @@ it("rebuilds a running draft after Hub restart and directory epoch rotation", {
 }, async () => {
   const f = await fixture();
   const credential = await enroll(f);
-  const { client } = await viewer(f, "restart", credential);
   const push = await start(f);
   push("before");
+  const cb = f.callbacks.get("recover");
+  if (!cb) throw Error("missing turn");
+  cb.onToolCall({ toolCallId: "B", title: "B", status: "in_progress" });
+  const { client } = await viewer(f, "restart", credential);
+  await expect
+    .poll(
+      () => client.snapshot().order.map((item) => item.text ?? item.id.split(":").at(-1)),
+      eventually,
+    )
+    .toEqual(["before", "B"]);
   await expect.poll(() => client.snapshot().draft?.text, eventually).toBe("before");
   await f.server.shutdown({ drainTimeoutMs: 1000 });
   const dataDir = join(f.dir, "hub");
@@ -229,6 +238,13 @@ it("rebuilds a running draft after Hub restart and directory epoch rotation", {
   await f.b.machine.waitForHubSynced(10000);
   const restored = await viewer(f, "restart", credential);
   expect(restored.hub.directory().epochId).toBe(epoch);
+  await expect
+    .poll(
+      () => restored.client.snapshot().order.map((item) => item.text ?? item.id.split(":").at(-1)),
+      eventually,
+    )
+    .toEqual(["before-offline", "B"]);
+  cb.onToolCallUpdate({ toolCallId: "B", status: "completed" });
   push("-live");
   await expect
     .poll(() => restored.client.snapshot().draft?.text, eventually)

@@ -1718,18 +1718,32 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       return;
     }
 
+    const parent = update.parentToolCallId ?? asRecord(update._meta)?.parentToolCallId;
+    if (
+      typeof parent === "string" ||
+      (typeof root?.sessionId === "string" && root.sessionId !== proc.harnessSessionId)
+    ) {
+      callbacks.onChildEvent?.(
+        typeof parent === "string" ? parent : String(root?.sessionId),
+        proc.harnessSessionId,
+        update,
+      );
+      return;
+    }
+    const id = update.messageId ?? asRecord(update._meta)?.messageId;
+    const target = typeof id === "string" ? { itemId: id } : undefined;
     switch (updateKind) {
       case "agent_message_chunk": {
         const text = extractTextFromContent(update.content);
         if (text.length > 0) {
-          callbacks.onTextDelta(text);
+          callbacks.onTextDelta(text, target);
         }
         break;
       }
       case "agent_thought_chunk": {
         const text = extractTextFromContent(update.content);
         if (text.length > 0) {
-          callbacks.onThinkingDelta(text);
+          callbacks.onThinkingDelta(text, target);
         }
         break;
       }

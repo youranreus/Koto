@@ -89,6 +89,7 @@ const projectStateSchema = z
 export const localRecordSchema = z
   .strictObject({
     version: z.literal(1),
+    timelineVersion: z.literal(2).optional(),
     epochId: z.string().min(1),
     project: projectSchema,
     session: codingSessionSchema.optional(),
@@ -186,6 +187,10 @@ export interface LocalStorage {
 export function transcriptEvent(frame: EventFrame): EventFrame {
   const { sessionId, turnId, text, attachments, request, toolCall, errorMessage } = frame.payload;
   const payload: EventFrame["payload"] = {};
+  for (const key of ["itemId", "afterSeq", "firstChunk"]) {
+    const value = frame.payload[key];
+    if (typeof value === "string" || typeof value === "number") payload[key] = value;
+  }
   if (typeof sessionId === "string") payload.sessionId = sessionId;
   if (typeof turnId === "string") payload.turnId = turnId;
   if (

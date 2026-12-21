@@ -171,6 +171,15 @@ public final class KotoCacheDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v6_ordered_timeline") { db in
+            try db.execute(sql: """
+                DELETE FROM cached_session_details;
+                DELETE FROM cached_sessions;
+                DELETE FROM cached_mind_session_details;
+                DELETE FROM sync_metadata;
+                DELETE FROM hub_sync_metadata;
+                """)
+        }
         try migrator.migrate(dbQueue)
     }
 

@@ -670,10 +670,13 @@ extension KotoStore {
             if let payload = try? KotoJSONCodec.decode(KotoMindTurnCompletedPayload.self, from: frame.payload) {
                 let sessionId = payload.sessionId
                 var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+                if let active = detail.activeDraft?.turnId, let ended = payload.turnId, active != ended { return }
                 detail.activeDraft = nil
 
                 if let message = payload.message {
-                    if !detail.messages.contains(where: { $0.messageId == message.messageId }) {
+                    if let index = detail.messages.firstIndex(where: { $0.messageId == message.messageId }) {
+                        detail.messages[index] = message
+                    } else {
                         detail.messages.append(message)
                     }
                     let entry = MindTranscriptEntry(from: message)
@@ -787,7 +790,7 @@ extension KotoStore {
                     draft.turnId = turnId
                 }
             }
-            draft.text += payload.delta
+            draft.append(payload)
             draft.updatedAt = frame.timestamp
             detail.activeDraft = draft
             modified[sessionId] = detail

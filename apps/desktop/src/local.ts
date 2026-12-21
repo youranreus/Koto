@@ -484,7 +484,37 @@ export function transcript({
       ...(!label && typeof status === "string" ? { rawStatus: status } : {}),
     });
   }
-  for (const frame of events) {
+  // Project the active messages into the same presentation order as history.
+  // Keep the transport log and its cursor untouched.
+  const ordered: Pick<(typeof events)[number], "seq" | "event" | "timestamp" | "payload">[] = [
+    ...events,
+  ];
+  for (const message of draft?.messages ?? []) {
+    const event = message.kind === "text" ? "session.assistant_message" : "session.thinking";
+    if (
+      !draft ||
+      events.some(
+        (e) =>
+          e.event === event &&
+          e.payload.turnId === draft.turnId &&
+          e.payload.itemId === message.itemId,
+      )
+    )
+      continue;
+    ordered.push({
+      timestamp: draft.updatedAt,
+      event,
+      seq: 0,
+      payload: { turnId: draft.turnId, ...message },
+    });
+  }
+  const anchor = (e: (typeof ordered)[number]) => Number(e.payload.afterSeq ?? e.seq);
+  ordered.sort(
+    (a, b) =>
+      anchor(a) - anchor(b) ||
+      Number(a.payload.firstChunk ?? 0) - Number(b.payload.firstChunk ?? 0),
+  );
+  for (const frame of ordered) {
     timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
     switch (frame.event) {
@@ -594,11 +624,11 @@ export function transcript({
             ? timestamp - started
             : undefined);
         add(
-          `${turnId}:reply`,
+          frame.payload.itemId ? `${turnId}:reply:${frame.payload.itemId}` : `${turnId}:reply`,
           "assistant",
           text,
           typeof text === "string" && text.trim() ? frame.seq : undefined,
-          undefined,
+          frame.seq === 0 ? "running" : undefined,
           undefined,
           computed,
         );
@@ -612,7 +642,9 @@ export function transcript({
             ? validTs - started
             : undefined;
         add(
-          `${turnId}:thinking`,
+          frame.payload.itemId
+            ? `${turnId}:thinking:${frame.payload.itemId}`
+            : `${turnId}:thinking`,
           "step",
           text,
           undefined,
@@ -784,9 +816,11 @@ export function transcript({
   }
   timestamp = undefined;
   if (draft) {
-    add(`${draft.turnId}:thinking`, "step", draft.thinking, undefined, "running", "思考过程");
+    if (!draft.messages)
+      add(`${draft.turnId}:thinking`, "step", draft.thinking, undefined, "running", "思考过程");
     for (const call of draft.toolCalls) step(draft.turnId, call);
-    for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
+    if (!draft.messages)
+      for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
   if (pending) {
     const pendingAttachments: { id: string; filename: string }[] = [
@@ -816,7 +850,7 @@ export function transcript({
   }
   // Only rearrange slots in the active draft. A formal reply follows the
   // durable event sequence, including after reopening the same session.
-  if (!draft) return [...rows.values()];
+  if (!draft || draft.messages) return [...rows.values()];
   const streamed = new Set(order.map(({ id }) => id).filter((id) => rows.has(id)));
   const ids = streamed.values();
   return [...rows.values()].map((row) => {

@@ -9862,6 +9862,20 @@
       "$id": "#/$defs/SessionAssistantMessagePayload",
       "additionalProperties": false,
       "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstChunk": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -11298,7 +11312,16 @@
       "$id": "#/$defs/SessionPlanUpdatedPayload",
       "additionalProperties": false,
       "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "explanation": {
+          "type": "string"
+        },
+        "itemId": {
+          "minLength": 1,
           "type": "string"
         },
         "sessionId": {
@@ -12028,6 +12051,20 @@
       "$id": "#/$defs/SessionThinkingPayload",
       "additionalProperties": false,
       "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstChunk": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "sessionId": {
           "minLength": 1,
           "type": "string"
@@ -12434,6 +12471,40 @@
       ],
       "type": "object"
     },
+    "TimelineMessage": {
+      "$id": "#/$defs/TimelineMessage",
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firstChunk": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "kind",
+        "afterSeq",
+        "firstChunk",
+        "text"
+      ],
+      "type": "object"
+    },
     "ToolCallStatus": {
       "$id": "#/$defs/ToolCallStatus",
       "enum": [
@@ -12452,6 +12523,11 @@
         "kind": {
           "minLength": 1,
           "type": "string"
+        },
+        "position": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
         },
         "rawInput": {
           "$ref": "#/$defs/JsonValue"
@@ -12486,6 +12562,12 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/TimelineMessage"
+          },
+          "type": "array"
         },
         "sessionId": {
           "minLength": 1,
@@ -12540,6 +12622,11 @@
       "$id": "#/$defs/TurnStreamDeltaPayload",
       "additionalProperties": false,
       "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "chunkIndex": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -12547,6 +12634,23 @@
         },
         "delta": {
           "type": "string"
+        },
+        "firstChunk": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "itemId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offsetUTF16": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replace": {
+          "type": "boolean"
         },
         "sessionId": {
           "minLength": 1,

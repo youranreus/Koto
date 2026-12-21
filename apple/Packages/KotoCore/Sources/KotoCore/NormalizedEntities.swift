@@ -31,6 +31,8 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
 
 public struct TranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     public let id: String
+    public var afterSeq: Int?
+    public var firstChunk: Int?
     public var seq: Int?
     public var turnId: String?
     public var timestamp: String
@@ -57,6 +59,30 @@ public struct ActiveTurnDraft: Codable, Sendable, Equatable {
     public var text: String
     public var thinking: String
     public var toolCalls: [KotoToolCallSummary]
+    public var messages: [KotoTimelineMessage]?
+
+    mutating func apply(_ update: KotoTurnStreamDeltaPayload, kind: String) {
+        guard let id = update.itemId else {
+            if kind == "text" { text += update.delta } else { thinking += update.delta }
+            return
+        }
+        var items = messages ?? []
+        let index = items.firstIndex { $0.itemId == id && $0.kind == kind }
+        let old = index.map { items[$0] }
+        guard hasChunkGap != true, let anchor = update.afterSeq, let first = update.firstChunk,
+              (old?.firstChunk ?? update.chunkIndex) == first, (old?.afterSeq ?? anchor) == anchor,
+              (old?.text.utf16.count ?? 0) == update.offsetUTF16 else {
+            hasChunkGap = true
+            return
+        }
+        let next = KotoTimelineMessage(itemId: id, kind: kind, afterSeq: anchor, firstChunk: first,
+            text: update.replace == true ? update.delta : (old?.text ?? "") + update.delta)
+        if let index { items[index] = next } else { items.append(next) }
+        messages = items
+        let full = items.filter { $0.kind == kind }.map(\.text).joined()
+        if kind == "text" { text = full } else { thinking = full }
+    }
+
     public var lastChunkIndex: Int
     // Older cached drafts have no gap marker. Only a known gap permits
     // replacement by a full snapshot with the same chunk index.
@@ -84,6 +110,7 @@ public struct ActiveTurnDraft: Codable, Sendable, Equatable {
     public init(from snapshot: KotoTurnDraftSnapshotPayload) {
         self.sessionId = snapshot.sessionId
         self.turnId = snapshot.turnId
+        self.messages = snapshot.messages
         self.text = snapshot.text
         self.thinking = snapshot.thinking
         self.toolCalls = snapshot.toolCalls
@@ -246,6 +273,22 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct MindActiveTurnDraft: Codable, Sendable, Equatable {
+    public var messages: [KotoTimelineMessage]?
+
+    mutating func append(_ payload: KotoMindMessageDeltaPayload) {
+        var items = messages ?? []
+        let id = String(payload.segment ?? 0)
+        let index = items.firstIndex { $0.itemId == id }
+        let old = index.map { items[$0] }
+        let previous = old?.text ?? ""
+        guard payload.offset == nil || payload.offset == previous.utf16.count else { return }
+        let item = KotoTimelineMessage(itemId: id, kind: "text", afterSeq: old?.afterSeq ?? toolProgress.count,
+            firstChunk: old?.firstChunk ?? items.count, text: previous + payload.delta)
+        if let index { items[index] = item } else { items.append(item) }
+        messages = items
+        text = items.map(\.text).joined()
+    }
+
     public let sessionId: String
     public var turnId: String?
     public var text: String
@@ -511,5 +554,28 @@ public struct HandoffTargetProjectRecommendation: Sendable, Equatable, Identifia
         if isSameRepoIdentity { return 1 }
         if isCrossMachine { return 2 }
         return 3
+    }
+}
+
+extension SessionDetailState {
+    public var orderedTranscript: [TranscriptEntry] {
+        guard let draft = activeDraft, let messages = draft.messages else { return transcript }
+        var items = transcript
+        for message in messages {
+            let id = "\(draft.turnId):\(message.kind):\(message.itemId)"
+            guard !items.contains(where: { $0.id == id }) else { continue }
+            var entry = TranscriptEntry(id: id, seq: nil, turnId: draft.turnId,
+                timestamp: draft.updatedAt ?? "", kind: message.kind == "text"
+                    ? .assistantMessage(text: message.text) : .thinking(text: message.text))
+            entry.afterSeq = message.afterSeq
+            entry.firstChunk = message.firstChunk
+            items.append(entry)
+        }
+        return items.sorted(by: Self.precedes)
+    }
+
+    static func precedes(_ a: TranscriptEntry, _ b: TranscriptEntry) -> Bool {
+        (a.afterSeq ?? a.seq ?? Int.max, a.firstChunk ?? 0) <
+        (b.afterSeq ?? b.seq ?? Int.max, b.firstChunk ?? 0)
     }
 }

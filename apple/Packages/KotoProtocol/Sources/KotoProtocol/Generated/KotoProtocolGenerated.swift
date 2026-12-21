@@ -9636,15 +9636,24 @@ public struct KotoRuntimeRequestOption: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionAssistantMessagePayload: Codable, Sendable, Equatable {
+    public let itemId: String?
+    public let afterSeq: Int?
+    public let firstChunk: Int?
     public let sessionId: String
     public let turnId: String
     public let text: String
 
     public init(
+        itemId: String? = nil,
+        afterSeq: Int? = nil,
+        firstChunk: Int? = nil,
         sessionId: String,
         turnId: String,
         text: String
     ) {
+        self.itemId = itemId
+        self.afterSeq = afterSeq
+        self.firstChunk = firstChunk
         self.sessionId = sessionId
         self.turnId = turnId
         self.text = text
@@ -10625,6 +10634,8 @@ public struct KotoSessionPlanStep: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionPlanUpdatedPayload: Codable, Sendable, Equatable {
+    public let itemId: String?
+    public let afterSeq: Int?
     public let sessionId: String
     public let turnId: String
     public let explanation: String?
@@ -10632,12 +10643,16 @@ public struct KotoSessionPlanUpdatedPayload: Codable, Sendable, Equatable {
     public let updatedAt: String
 
     public init(
+        itemId: String? = nil,
+        afterSeq: Int? = nil,
         sessionId: String,
         turnId: String,
         explanation: String? = nil,
         steps: [KotoSessionPlanStep],
         updatedAt: String
     ) {
+        self.itemId = itemId
+        self.afterSeq = afterSeq
         self.sessionId = sessionId
         self.turnId = turnId
         self.explanation = explanation
@@ -11124,15 +11139,24 @@ public struct KotoSessionTelemetryUpdatedPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionThinkingPayload: Codable, Sendable, Equatable {
+    public let itemId: String?
+    public let afterSeq: Int?
+    public let firstChunk: Int?
     public let sessionId: String
     public let turnId: String
     public let text: String
 
     public init(
+        itemId: String? = nil,
+        afterSeq: Int? = nil,
+        firstChunk: Int? = nil,
         sessionId: String,
         turnId: String,
         text: String
     ) {
+        self.itemId = itemId
+        self.afterSeq = afterSeq
+        self.firstChunk = firstChunk
         self.sessionId = sessionId
         self.turnId = turnId
         self.text = text
@@ -11397,7 +11421,30 @@ public struct KotoSubFrame: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoTimelineMessage: Codable, Sendable, Equatable {
+    public let itemId: String
+    public let kind: String
+    public let afterSeq: Int
+    public let firstChunk: Int
+    public let text: String
+
+    public init(
+        itemId: String,
+        kind: String,
+        afterSeq: Int,
+        firstChunk: Int,
+        text: String
+    ) {
+        self.itemId = itemId
+        self.kind = kind
+        self.afterSeq = afterSeq
+        self.firstChunk = firstChunk
+        self.text = text
+    }
+}
+
 public struct KotoToolCallSummary: Codable, Sendable, Equatable {
+    public let position: Int?
     public let toolCallId: String
     public let title: String
     public let kind: String?
@@ -11406,6 +11453,7 @@ public struct KotoToolCallSummary: Codable, Sendable, Equatable {
     public let rawOutput: KotoJSONValue?
 
     public init(
+        position: Int? = nil,
         toolCallId: String,
         title: String,
         kind: String? = nil,
@@ -11413,6 +11461,7 @@ public struct KotoToolCallSummary: Codable, Sendable, Equatable {
         rawInput: KotoJSONValue? = nil,
         rawOutput: KotoJSONValue? = nil
     ) {
+        self.position = position
         self.toolCallId = toolCallId
         self.title = title
         self.kind = kind
@@ -11423,6 +11472,7 @@ public struct KotoToolCallSummary: Codable, Sendable, Equatable {
 }
 
 public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
+    public let messages: [KotoTimelineMessage]?
     public let sessionId: String
     public let turnId: String
     public let text: String
@@ -11432,6 +11482,7 @@ public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
     public let updatedAt: String
 
     public init(
+        messages: [KotoTimelineMessage]? = nil,
         sessionId: String,
         turnId: String,
         text: String,
@@ -11440,6 +11491,7 @@ public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
         chunkIndex: Int,
         updatedAt: String
     ) {
+        self.messages = messages
         self.sessionId = sessionId
         self.turnId = turnId
         self.text = text
@@ -11453,17 +11505,32 @@ public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
 public struct KotoTurnStreamDeltaPayload: Codable, Sendable, Equatable {
     public let sessionId: String
     public let turnId: String
+    public let itemId: String?
+    public let afterSeq: Int?
+    public let firstChunk: Int?
+    public let offsetUTF16: Int?
+    public let replace: Bool?
     public let delta: String
     public let chunkIndex: Int
 
     public init(
         sessionId: String,
         turnId: String,
+        itemId: String? = nil,
+        afterSeq: Int? = nil,
+        firstChunk: Int? = nil,
+        offsetUTF16: Int? = nil,
+        replace: Bool? = nil,
         delta: String,
         chunkIndex: Int
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
+        self.itemId = itemId
+        self.afterSeq = afterSeq
+        self.firstChunk = firstChunk
+        self.offsetUTF16 = offsetUTF16
+        self.replace = replace
         self.delta = delta
         self.chunkIndex = chunkIndex
     }

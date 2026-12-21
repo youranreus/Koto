@@ -121,6 +121,10 @@ export interface SessionManagerOptions {
 }
 
 interface ActiveTurnDraft {
+  planPosition?: number;
+  messages: import("@koto/protocol").TimelineMessage[];
+  target: string;
+
   readonly sessionId: string;
   readonly turnId: string;
   text: string;
@@ -2810,6 +2814,7 @@ export class SessionManager {
     return turnDraftSnapshotPayloadSchema.parse({
       sessionId: draft.sessionId,
       turnId: draft.turnId,
+      messages: structuredClone(draft.messages),
       text: draft.text,
       thinking: draft.thinking,
       toolCalls: [...draft.toolCalls.values()],
@@ -2953,6 +2958,9 @@ export class SessionManager {
     });
 
     const draft: ActiveTurnDraft = {
+      messages: [],
+      target: "",
+
       sessionId: session.sessionId,
       turnId: turn.turnId,
       text: "",
@@ -2995,16 +3003,47 @@ export class SessionManager {
     this.onSessionEvent(sessionId, ev);
   }
 
+  private queueMessage(
+    draft: ActiveTurnDraft,
+    kind: "text" | "thinking",
+    delta: string,
+    target?: import("./harness/adapter.ts").MessageTarget,
+  ) {
+    if (this.activeDrafts.get(draft.sessionId) !== draft) return;
+    const id = target?.itemId || "default";
+    if (draft.target !== id || target?.replace) draft.throttler.flush();
+    draft.target = id;
+    if (target?.replace) {
+      this.handleThrottledChunk(draft, kind, delta, true);
+    } else draft.throttler.push(kind, delta);
+  }
+
   private handleThrottledChunk(
     draft: ActiveTurnDraft,
     kind: "text" | "thinking",
     mergedDelta: string,
+    replace = false,
   ): void {
-    if (kind === "text") {
-      draft.text += mergedDelta;
-    } else {
-      draft.thinking += mergedDelta;
+    const itemId = draft.target;
+    let item = draft.messages.find((m) => m.itemId === itemId && m.kind === kind);
+    if (!item) {
+      item = {
+        itemId,
+        kind,
+        afterSeq: this.store.getLatestSessionSeq(draft.sessionId),
+        firstChunk: draft.chunkIndex + 1,
+        text: "",
+      };
+      draft.messages.push(item);
     }
+    const offsetUTF16 = item.text.length;
+    if (replace && item.text === mergedDelta && offsetUTF16) return;
+    this.store.checkpointMessage(draft.sessionId, draft.turnId, item, mergedDelta, replace);
+    item.text = replace ? mergedDelta : item.text + mergedDelta;
+    draft[kind] = draft.messages
+      .filter((m) => m.kind === kind)
+      .map((m) => m.text)
+      .join("");
     draft.chunkIndex += 1;
     draft.updatedAt = new Date().toISOString();
 
@@ -3017,6 +3056,11 @@ export class SessionManager {
       payload: {
         sessionId: draft.sessionId,
         turnId: draft.turnId,
+        itemId,
+        afterSeq: item.afterSeq,
+        firstChunk: item.firstChunk,
+        offsetUTF16,
+        replace,
         delta: mergedDelta,
         chunkIndex: draft.chunkIndex,
       },
@@ -3034,6 +3078,7 @@ export class SessionManager {
 
     const existing = draft.toolCalls.get(toolCall.toolCallId);
     const merged = toolCallSummarySchema.parse({
+      position: existing?.position ?? this.store.getLatestSessionSeq(draft.sessionId) + 1,
       toolCallId: toolCall.toolCallId,
       title: toolCall.title ?? existing?.title ?? toolCall.toolCallId,
       ...(toolCall.kind !== undefined
@@ -3079,6 +3124,7 @@ export class SessionManager {
       sessionId: draft.sessionId,
       turnId: draft.turnId,
       toolCall: merged as unknown as JsonObject,
+      afterSeq: merged.position ?? 0,
     });
     this.onSessionEvent(draft.sessionId, ev);
   }
@@ -3199,7 +3245,12 @@ export class SessionManager {
     return updated.session;
   }
 
-  private finalizeDraft(sessionId: string, turnId: string, draft: ActiveTurnDraft): boolean {
+  private finalizeDraft(
+    sessionId: string,
+    turnId: string,
+    draft: ActiveTurnDraft,
+    status: "completed" | "cancelled" | "failed",
+  ): boolean {
     draft.throttler.flush();
     draft.throttler.dispose();
 
@@ -3207,26 +3258,15 @@ export class SessionManager {
     if (this.activeDrafts.get(sessionId) !== draft) {
       return false;
     }
+    for (const tool of draft.toolCalls.values()) {
+      if (tool.status === "pending" || tool.status === "in_progress")
+        this.handleToolCallEvent(draft, { toolCallId: tool.toolCallId, status }, true);
+    }
     this.dispatchedTurns.delete(turnId);
     this.activeDrafts.delete(sessionId);
 
-    // Persist authoritative normalized thinking and assistant message events
-    if (draft.thinking.length > 0) {
-      const thinkingEv = this.store.appendSessionEvent(sessionId, "session.thinking", {
-        sessionId,
-        turnId,
-        text: draft.thinking,
-      });
-      this.onSessionEvent(sessionId, thinkingEv);
-    }
-
-    if (draft.text.length > 0) {
-      const msgEv = this.store.appendSessionEvent(sessionId, "session.assistant_message", {
-        sessionId,
-        turnId,
-        text: draft.text,
-      });
-      this.onSessionEvent(sessionId, msgEv);
+    for (const ev of this.store.finishMessages(sessionId, turnId)) {
+      this.onSessionEvent(sessionId, ev);
     }
 
     return true;
@@ -3322,14 +3362,18 @@ export class SessionManager {
           ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
         },
         {
-          onTextDelta: (delta) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            draft.throttler.push("text", delta);
+          onChildEvent: (threadId, parentId, event) => {
+            if (this.activeDrafts.get(session.sessionId) === draft)
+              this.store.appendChildEvent(
+                session.sessionId,
+                turn.turnId,
+                threadId,
+                parentId,
+                event,
+              );
           },
-          onThinkingDelta: (delta) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            draft.throttler.push("thinking", delta);
-          },
+          onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
+          onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
           onToolCall: (toolCall) => {
             if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.handleToolCallEvent(draft, toolCall, false);
@@ -3340,11 +3384,15 @@ export class SessionManager {
           },
           onPlanUpdate: (update) => {
             if (this.activeDrafts.get(session.sessionId) !== draft) return;
+            draft.throttler.flush();
+            draft.planPosition ??= this.store.getLatestSessionSeq(session.sessionId) + 1;
             this.emitValidatedSessionEvent(
               session.sessionId,
               "session.plan.updated",
               sessionPlanUpdatedPayloadSchema,
               {
+                itemId: `${turn.turnId}:plan`,
+                afterSeq: draft.planPosition,
                 sessionId: session.sessionId,
                 turnId: turn.turnId,
                 ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
@@ -3386,6 +3434,7 @@ export class SessionManager {
             );
           },
           onPermissionRequest: (req) => {
+            draft.throttler.flush();
             if (this.activeDrafts.get(session.sessionId) !== draft) {
               return Promise.resolve({ outcome: "cancelled" });
             }
@@ -3400,13 +3449,12 @@ export class SessionManager {
 
       this.cancelPendingRuntimeRequests(session.sessionId, "turn_completed");
 
-      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft)) {
-        return;
-      }
-
-      const completedAt = new Date().toISOString();
       const wasCancelled = draft.cancelled || result.stopReason === "cancelled";
       const terminalTurnStatus = wasCancelled ? "cancelled" : "completed";
+      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft, terminalTurnStatus)) {
+        return;
+      }
+      const completedAt = new Date().toISOString();
 
       this.store.updateTurn(turn.turnId, {
         status: terminalTurnStatus,
@@ -3464,7 +3512,7 @@ export class SessionManager {
         isProcessCrash ? "harness_crashed" : "turn_failed",
       );
 
-      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft)) {
+      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft, "failed")) {
         return;
       }
 

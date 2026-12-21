@@ -297,10 +297,7 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
       title: "github/list_issues",
       rawInput: { server: "github", tool: "list_issues", arguments: { state: "open" } },
     });
-    expect(starts.find((s) => s.toolCallId === "t-agent")).toMatchObject({
-      kind: "task",
-      title: "检查测试覆盖",
-    });
+    expect(starts.find((s) => s.toolCallId === "t-agent")).toBeUndefined();
     const editStart = starts.find((s) => s.toolCallId === "t-edit");
     expect(editStart?.kind).toBe("edit");
     expect(editStart?.rawInput).toMatchObject({

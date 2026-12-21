@@ -58,7 +58,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 14;
+export const MACHINE_DB_SCHEMA_VERSION = 15;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -923,6 +923,29 @@ export class MachineStore {
           `);
         }
 
+        if (currentVersion < 15) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS child_events (
+              id INTEGER PRIMARY KEY,session_id TEXT NOT NULL REFERENCES coding_sessions(session_id) ON DELETE CASCADE,
+              turn_id TEXT NOT NULL,thread_id TEXT NOT NULL,parent_id TEXT NOT NULL,event_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS child_timeline ON child_events(session_id,thread_id,id);
+            CREATE TABLE IF NOT EXISTS streaming_messages (
+              session_id TEXT NOT NULL REFERENCES coding_sessions(session_id) ON DELETE CASCADE,
+              turn_id TEXT NOT NULL,kind TEXT NOT NULL,item_id TEXT NOT NULL,after_seq INTEGER NOT NULL,
+              first_chunk INTEGER NOT NULL,body TEXT NOT NULL,
+              PRIMARY KEY(turn_id,kind,item_id)
+            );
+            DELETE FROM deleted_session_creations;
+            DELETE FROM runtime_requests;
+            DELETE FROM session_events;
+            DELETE FROM session_turns;
+            DELETE FROM coding_sessions;
+            DELETE FROM client_actions WHERE method LIKE 'session.%';
+            DELETE FROM machine_events WHERE event LIKE 'session.%';
+            DELETE FROM machine_meta WHERE key='epoch_id';
+          `);
+        }
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -2601,6 +2624,83 @@ export class MachineStore {
     });
   }
 
+  appendChildEvent(
+    sessionId: string,
+    turnId: string,
+    threadId: string,
+    parentId: string,
+    event: unknown,
+  ) {
+    this.db
+      .prepare(
+        "INSERT INTO child_events(session_id,turn_id,thread_id,parent_id,event_json) VALUES (?,?,?,?,?)",
+      )
+      .run(sessionId, turnId, threadId, parentId, JSON.stringify(event));
+  }
+
+  readChildTimeline(sessionId: string, threadId: string) {
+    return this.db
+      .prepare(
+        "SELECT turn_id,parent_id,event_json FROM child_events WHERE session_id=? AND thread_id=? ORDER BY id",
+      )
+      .all(sessionId, threadId)
+      .map((row) => ({
+        turnId: row.turn_id,
+        parentId: row.parent_id,
+        event: JSON.parse(String(row.event_json)) as unknown,
+      }));
+  }
+
+  checkpointMessage(
+    sessionId: string,
+    turnId: string,
+    item: import("@koto/protocol").TimelineMessage,
+    delta: string,
+    replace: boolean,
+  ) {
+    this.db
+      .prepare(`INSERT INTO streaming_messages VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(turn_id,kind,item_id) DO UPDATE SET body=CASE WHEN ? THEN excluded.body ELSE body || excluded.body END`)
+      .run(
+        sessionId,
+        turnId,
+        item.kind,
+        item.itemId,
+        item.afterSeq,
+        item.firstChunk,
+        delta,
+        Number(replace),
+      );
+  }
+
+  private promoteMessages(sessionId: string, turnId: string, nowMs: number) {
+    const messages = this.db
+      .prepare("SELECT * FROM streaming_messages WHERE turn_id=? ORDER BY first_chunk")
+      .all(turnId);
+    const frames = messages.map((m) =>
+      this.insertSessionEventInTx(
+        sessionId,
+        m.kind === "text" ? "session.assistant_message" : "session.thinking",
+        {
+          sessionId,
+          turnId,
+          itemId: String(m.item_id),
+          kind: String(m.kind),
+          afterSeq: Number(m.after_seq),
+          firstChunk: Number(m.first_chunk),
+          text: String(m.body),
+        },
+        nowMs,
+      ),
+    );
+    this.db.prepare("DELETE FROM streaming_messages WHERE turn_id=?").run(turnId);
+    return frames;
+  }
+
+  finishMessages(sessionId: string, turnId: string) {
+    return this.withTransaction(() => this.promoteMessages(sessionId, turnId, Date.now()));
+  }
+
   appendSessionEvent(
     sessionId: string,
     eventName: SessionEventType,
@@ -3131,6 +3231,7 @@ export class MachineStore {
         .all() as unknown as SessionTurnRow[];
 
       for (const turn of runningTurns) {
+        this.promoteMessages(turn.session_id, turn.turn_id, nowMs);
         const errorMessage = "Machine daemon restarted while turn was in progress";
         this.db
           .prepare(

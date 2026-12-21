@@ -181,6 +181,37 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       return;
     }
 
+    if (promptText.includes("TIMELINE_NATIVE")) {
+      const delta = (threadId, itemId, delta) =>
+        notify("item/agentMessage/delta", { threadId, turnId, itemId, delta });
+      delta(threadId, "A", "初稿");
+      notify("item/started", {
+        threadId,
+        turnId,
+        item: {
+          id: "spawn",
+          type: "collabAgentToolCall",
+          receiverThreadIds: ["child"],
+          prompt: "secret",
+        },
+      });
+      delta("child", "A", "secret");
+      notify("item/completed", {
+        threadId: "child",
+        turnId,
+        item: { id: "nested", type: "collabAgentToolCall", receiverThreadIds: ["grandchild"] },
+      });
+      delta("grandchild", "A", "nested");
+      notify("turn/completed", { threadId: "child", turn: { id: turnId, status: "completed" } });
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: { type: "agentMessage", id: "A", text: "正文😀" },
+      });
+      delta(threadId, "C", "总结");
+      notify("turn/completed", { threadId, turn: { id: turnId, status: "completed" } });
+      return;
+    }
     if (promptText.includes("FAIL_TURN")) {
       notify("turn/completed", {
         threadId,

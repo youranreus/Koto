@@ -1,0 +1,367 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "vitest";
+import { transcript } from "../apps/desktop/src/local.ts";
+import { HubDaemon } from "../apps/hub/src/daemon.ts";
+import { MachineDaemon } from "../apps/machine/src/daemon.ts";
+import { AcpHarnessAdapter } from "../apps/machine/src/harness/acp-adapter.ts";
+import { AntigravityHarnessAdapter } from "../apps/machine/src/harness/antigravity-adapter.ts";
+import { ClaudeHarnessAdapter } from "../apps/machine/src/harness/claude-adapter.ts";
+import { CodexHarnessAdapter } from "../apps/machine/src/harness/codex-adapter.ts";
+import { createFakeClaudeSdk } from "../apps/machine/src/harness/fake-claude-sdk.ts";
+import { buildStandardApprovalOptions } from "../apps/machine/src/harness/shared.ts";
+import { MachineStore } from "../apps/machine/src/store.ts";
+import {
+  connectLoopback,
+  FileLocalStorage,
+  LocalClient,
+} from "../packages/client-core/src/index.ts";
+import {
+  type EventFrame,
+  hubSessionTranscriptResultSchema,
+  sessionCreateResultSchema,
+  sessionSnapshotSchema,
+} from "../packages/protocol/src/index.ts";
+import { cleanup, fixture } from "./session-sync-fixture.ts";
+
+async function start() {
+  const f = await fixture();
+  const clients = await Promise.all(
+    [f.b.local, f.remote].map(async (connection, i) => {
+      const client = new LocalClient({ storage: new FileLocalStorage(join(f.dir, `viewer${i}`)) });
+      cleanup.push(() => client.disconnect());
+      await client.connect(connection);
+      await client.requestSessions();
+      await client.selectSession(f.streamId);
+      return client;
+    }),
+  );
+  await f.b.local.request(
+    "session.prompt",
+    { sessionId: f.streamId, prompt: "timeline" },
+    crypto.randomUUID(),
+  );
+  await expect.poll(() => f.callbacks.has("timeline")).toBe(true);
+  const cb = f.callbacks.get("timeline");
+  if (!cb) throw Error("missing turn");
+  const rows = () =>
+    clients.map((c) =>
+      transcript(c.snapshot())
+        .filter((r) => r.kind === "assistant" || r.id.includes(":tool:"))
+        .map((r) => (r.kind === "assistant" ? r.text : r.id.split(":").at(-1))),
+    );
+  return { f, clients, cb, rows };
+}
+
+it("keeps A, B, C in first appearance order on both routes during and after a turn", async () => {
+  const { f, cb, rows } = await start();
+  cb.onTextDelta("适配", { itemId: "A" });
+  cb.onToolCall({ toolCallId: "B", title: "B", status: "in_progress" });
+  cb.onTextDelta("器", { itemId: "A" });
+  cb.onToolCallUpdate({ toolCallId: "B", status: "completed" });
+  cb.onTextDelta("总结", { itemId: "C" });
+  const expected = ["适配器", "B", "总结"];
+  await expect.poll(rows).toEqual([expected, expected]);
+  f.done.resolve();
+  await expect
+    .poll(() =>
+      f.b.local
+        .request("session.snapshot", { sessionId: f.streamId })
+        .then((r) => sessionSnapshotSchema.parse(r).session.status),
+    )
+    .toBe("idle");
+  await expect.poll(rows).toEqual([expected, expected]);
+});
+
+const command = (name: string) => ({
+  command: process.execPath,
+  args: [join(import.meta.dirname, `../apps/machine/src/harness/fake-${name}-server.mjs`)],
+});
+for (const adapter of [
+  new CodexHarnessAdapter(command("codex")),
+  new ClaudeHarnessAdapter({ queryFn: createFakeClaudeSdk().queryFn }),
+  new AcpHarnessAdapter({ ...command("acp"), harnessId: "acp" }),
+  new AntigravityHarnessAdapter(command("acp")),
+]) {
+  it(`${adapter.harnessId} preserves native messages and only finishes the parent on both paths`, async () => {
+    const f = await fixture(undefined, undefined, adapter);
+    await f.b.local.request(
+      "session.prompt",
+      { sessionId: f.streamId, prompt: "TIMELINE_NATIVE" },
+      crypto.randomUUID(),
+    );
+    for (const conn of [f.b.local, f.remote]) {
+      await expect
+        .poll(
+          async () => {
+            const snap = sessionSnapshotSchema.parse(
+              await conn.request("session.snapshot", { sessionId: f.streamId }),
+            );
+            return [
+              snap.session.status,
+              ...snap.recentEvents
+                .filter((e) => e.event === "session.assistant_message")
+                .map((e) => e.payload.text),
+            ];
+          },
+          { timeout: 3500 },
+        )
+        .toEqual(["idle", "正文😀", "总结"]);
+      expect(
+        JSON.stringify(await conn.request("session.snapshot", { sessionId: f.streamId })),
+      ).not.toContain("secret");
+    }
+    if (adapter.harnessId === "codex") {
+      expect(f.b.machine.getStore().readChildTimeline(f.streamId, "grandchild")).toMatchObject([
+        { parentId: "child", event: { params: { delta: "nested" } } },
+      ]);
+    }
+  });
+}
+
+it("retires only the old session generation in an isolated copy", async () => {
+  const f = await fixture();
+  const dbPath = f.b.machine.getStore().dbPath;
+  const marker = join(f.b.project, "keep");
+  writeFileSync(marker, "unchanged");
+  const epoch = f.b.machine.getStore().getEpochId();
+  const hubEpoch = f.server.getStore().getEpochId();
+  const project = f.b.machine.getStore().listProjects()[0];
+  await expect.poll(() => f.server.getStore().listSessions().sessions.length).toBe(2);
+  await f.b.machine.shutdown({ drainTimeoutMs: 1000 });
+  await f.server.shutdown({ drainTimeoutMs: 1000 });
+  const dataDir = join(f.dir, "hub");
+  const hubSample = new DatabaseSync(join(dataDir, "hub.db"));
+  hubSample.exec("PRAGMA user_version=12");
+  hubSample.close();
+  const sample = new DatabaseSync(dbPath);
+  sample.exec("PRAGMA user_version=14");
+  sample.close();
+  const hub = new HubDaemon({
+    dataDir,
+    host: "127.0.0.1",
+    port: Number(new URL(f.credential.hubUrl).port),
+  });
+  await hub.start();
+  cleanup.push(() => hub.shutdown({ drainTimeoutMs: 1000 }));
+  expect(hub.getStore().getEpochId()).not.toBe(hubEpoch);
+  expect(hub.getStore().listSessions().sessions).toEqual([]);
+  const baseDir = join(f.dir, "source");
+  const next = new MachineDaemon({
+    baseDir,
+    port: 0,
+    autoProbeHarnessesOnStart: false,
+    shell: "/bin/sh",
+    shellCapturer: async () => ({ HOME: baseDir }),
+    harnessAdapters: new Map([["codex", new CodexHarnessAdapter(command("codex"))]]),
+  });
+  const connection = await connectLoopback(await next.start());
+  cleanup.push(
+    () => next.shutdown({ drainTimeoutMs: 1000 }),
+    () => connection.close(),
+  );
+  await next.waitForHubSynced(5000);
+  expect(next.getStore().listSessions()).toEqual([]);
+  expect(next.getStore().getEpochId()).not.toBe(epoch);
+  expect(next.getStore().listProjects()[0]).toMatchObject(project ?? {});
+  const { session } = sessionCreateResultSchema.parse(
+    await connection.request(
+      "session.create",
+      { projectId: project?.projectId, harnessId: "codex", title: "new" },
+      crypto.randomUUID(),
+    ),
+  );
+  await expect
+    .poll(() =>
+      hub
+        .getStore()
+        .listSessions()
+        .sessions.map((s) => s.sessionId),
+    )
+    .toEqual([session.sessionId]);
+  expect(readFileSync(marker, "utf8")).toBe("unchanged");
+});
+
+it("retains nested child work separately across a Machine restart", async () => {
+  const { f, cb, clients } = await start();
+  cb.onChildEvent?.("one", "main", { text: "secret" });
+  cb.onChildEvent?.("two", "one", { text: "nested" });
+  cb.onTextDelta("总结");
+  f.done.resolve();
+  await expect
+    .poll(() => clients.map((c) => c.snapshot().session?.status))
+    .toEqual(["idle", "idle"]);
+  for (const c of clients) expect(JSON.stringify(c.snapshot().events)).not.toContain("secret");
+  const dbPath = f.b.machine.getStore().dbPath;
+  await f.b.machine.shutdown({ drainTimeoutMs: 1000 });
+  const next = new MachineStore({ dbPath, machineId: f.b.machineId });
+  cleanup.push(() => next.close());
+  expect(next.readChildTimeline(f.streamId, "two")).toMatchObject([
+    { parentId: "one", event: { text: "nested" } },
+  ]);
+});
+
+it("keeps concurrent calls, thinking and one actionable child permission in place through cancellation", async () => {
+  const { f, cb, clients, rows } = await start();
+  cb.onTextDelta("中😀", { itemId: "A" });
+  for (const id of ["B", "D"]) cb.onToolCall({ toolCallId: id, title: id, status: "in_progress" });
+  cb.onThinkingDelta("思考", { itemId: "A" });
+  cb.onChildEvent?.("child", "main", { type: "completed" });
+  for (const id of ["D", "B"]) cb.onToolCallUpdate({ toolCallId: id, status: "completed" });
+  cb.onTextDelta("文", { itemId: "A" });
+  const decision = cb.onPermissionRequest?.({
+    harnessSessionId: "child",
+    kind: "permission",
+    title: "Approval",
+    options: buildStandardApprovalOptions(),
+  });
+  await expect.poll(() => clients.map((c) => c.snapshot().runtimeRequests.length)).toEqual([1, 1]);
+  const request = clients[0]?.snapshot().runtimeRequests[0];
+  if (!request) throw Error("missing request");
+  const answers = await Promise.allSettled(
+    [f.remote, f.b.local].map((c) =>
+      c.request(
+        "session.runtime_request.respond",
+        { sessionId: f.streamId, requestId: request.requestId, decision: "decline" },
+        crypto.randomUUID(),
+      ),
+    ),
+  );
+  expect(answers.filter((a) => a.status === "fulfilled")).toHaveLength(1);
+  await decision;
+  const expected = ["中😀文", "B", "D"];
+  await expect.poll(rows).toEqual([expected, expected]);
+  await expect
+    .poll(() => clients.map((c) => c.snapshot().order.map((x) => x.text ?? x.id.split(":").at(-1))))
+    .toEqual([
+      ["中😀文", "B", "D", "A"],
+      ["中😀文", "B", "D", "A"],
+    ]);
+  await f.remote.request(
+    "session.cancel",
+    { sessionId: f.streamId, turnId: request.turnId },
+    crypto.randomUUID(),
+  );
+  await expect
+    .poll(() =>
+      clients.every((c) => c.snapshot().events.some((e) => e.event === "session.turn.cancelled")),
+    )
+    .toBe(true);
+  await Promise.all(clients.map((c) => c.refreshSession()));
+  expect(rows()).toEqual([expected, expected]);
+});
+
+it("restores first positions from single-event Hub pages and a restarted Machine", {
+  timeout: 20000,
+}, async () => {
+  const { f, cb, clients } = await start();
+  cb.onTextDelta("适配", { itemId: "A" });
+  cb.onToolCall({ toolCallId: "B", title: "B", status: "in_progress" });
+  cb.onTextDelta("器", { itemId: "A" });
+  cb.onToolCallUpdate({ toolCallId: "B", status: "completed" });
+  cb.onTextDelta("总结", { itemId: "C" });
+  f.done.resolve();
+  await expect
+    .poll(() =>
+      clients.every((c) => c.snapshot().events.some((e) => e.event === "session.turn.completed")),
+    )
+    .toBe(true);
+  const page = async (afterSeq: number) =>
+    hubSessionTranscriptResultSchema.parse(
+      await f.auth.services?.request("hub.session.transcript", {
+        sessionId: f.streamId,
+        afterSeq,
+        limit: 1,
+      }),
+    );
+  const count = clients[0]?.snapshot().events.length ?? 0;
+  await expect.poll(async () => (await page(0)).totalCount, { timeout: 5000 }).toBe(count);
+  const history: EventFrame[] = [];
+  for (let i = 0; i < count; i++) {
+    const entry = (await page(i)).entries[0];
+    if (!entry) throw Error("incomplete page");
+    expect(entry.sessionSeq).toBe(i + 1);
+    history.push({
+      ...entry,
+      type: "event",
+      channel: `session:${f.streamId}`,
+      seq: entry.sessionSeq,
+    });
+  }
+  const display = (events: EventFrame[]) =>
+    transcript({ events, draft: undefined, pending: undefined })
+      .filter((r) => r.kind === "assistant" || r.id.includes(":tool:"))
+      .map((r) => (r.kind === "assistant" ? r.text : "B"));
+  expect(display(history)).toEqual(["适配器", "B", "总结"]);
+  await f.b.machine.shutdown({ drainTimeoutMs: 1000 });
+  const baseDir = join(f.dir, "source");
+  const next = new MachineDaemon({
+    baseDir,
+    port: 0,
+    autoProbeHarnessesOnStart: false,
+    shell: "/bin/sh",
+    shellCapturer: async () => ({ HOME: baseDir }),
+  });
+  const connection = await connectLoopback(await next.start());
+  cleanup.push(
+    () => next.shutdown({ drainTimeoutMs: 1000 }),
+    () => connection.close(),
+  );
+  const snap = sessionSnapshotSchema.parse(
+    await connection.request("session.snapshot", { sessionId: f.streamId }),
+  );
+  expect(display(snap.recentEvents)).toEqual(["适配器", "B", "总结"]);
+});
+
+it("does not restore selected sessions or cursors from an old desktop profile", async () => {
+  const { f } = await start();
+  const path = join(f.dir, "viewer0", "local.json");
+  const old = JSON.parse(readFileSync(path, "utf8"));
+  delete old.timelineVersion;
+  writeFileSync(path, JSON.stringify(old));
+  const restored = new LocalClient({ storage: new FileLocalStorage(join(f.dir, "viewer0")) });
+  expect(restored.snapshot().project?.rootPath).toBe(f.b.project);
+  expect(restored.snapshot().session).toBeUndefined();
+});
+
+it("preserves a corrected partial reply and closes unfinished tools on failure", async () => {
+  const { f, cb, clients, rows } = await start();
+  cb.onTextDelta("中😀", { itemId: "A" });
+  cb.onToolCall({ toolCallId: "B", title: "B", status: "in_progress" });
+  cb.onTextDelta("修订😀", { itemId: "A", replace: true });
+  f.failure.reject(new Error("fixture failure"));
+  await expect
+    .poll(() => clients.map((c) => c.snapshot().session?.status))
+    .toEqual(["failed", "failed"]);
+  await Promise.all(clients.map((c) => c.refreshSession(true)));
+  expect(rows()).toEqual([
+    ["修订😀", "B"],
+    ["修订😀", "B"],
+  ]);
+  for (const c of clients)
+    expect(c.snapshot().events.findLast((e) => e.payload.toolCall)?.payload.toolCall).toMatchObject(
+      { status: "failed" },
+    );
+});
+
+it("keeps a plan at its first position when content changes after another message", async () => {
+  const { cb, clients } = await start();
+  cb.onPlanUpdate?.({ explanation: "first", steps: [] });
+  cb.onTextDelta("reply");
+  cb.onPlanUpdate?.({ explanation: "updated", steps: [] });
+  for (const client of clients) {
+    await expect
+      .poll(() => client.snapshot().events.filter((e) => e.event === "session.plan.updated").length)
+      .toBe(2);
+    const [first, second] = client
+      .snapshot()
+      .events.filter((e) => e.event === "session.plan.updated");
+    expect(first?.payload.itemId).toBeTruthy();
+    expect(second?.payload).toMatchObject({
+      itemId: first?.payload.itemId,
+      afterSeq: first?.seq,
+      explanation: "updated",
+    });
+  }
+});

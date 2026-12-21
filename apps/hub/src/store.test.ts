@@ -82,7 +82,7 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
 
     const store = new HubStore({ dbPath, appVersion: "0.9.0" });
     expect(store.getHubId()).toBe("hub-legacy-1");
-    expect(store.getEpochId()).toBe("epoch-legacy-1");
+    expect(store.getEpochId()).not.toBe("epoch-legacy-1");
     expect(store.getSchemaVersion()).toBe(HUB_DB_SCHEMA_VERSION);
     store.close();
 
