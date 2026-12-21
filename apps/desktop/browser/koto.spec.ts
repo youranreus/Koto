@@ -846,8 +846,8 @@ test("新建和首发时输入框高度平滑变化，图标和文字保持原�
 
 async function setUpSessionSwitch(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
-    const items = ["a", "b"].map((id) => ({
-      machineId: "local",
+    const items = (location.hash === "#slow" ? ["a", "b", "c"] : ["a", "b"]).map((id) => ({
+      machineId: location.hash === "#slow" && id === "b" ? "remote" : "local",
       projectId: "p",
       sessionId: id,
       title: id,
@@ -859,6 +859,7 @@ async function setUpSessionSwitch(page: import("@playwright/test").Page) {
       online: true,
       updatedAt: "2026-12-17T12:00:00Z",
     }));
+    let selectedC = false;
     let view: View = {
       revision: 1,
       connected: true,
@@ -880,7 +881,14 @@ async function setUpSessionSwitch(page: import("@playwright/test").Page) {
           ],
         },
       ],
-      rows: [{ kind: "user", id: "a", text: "原会话内容" }],
+      rows:
+        location.hash === "#reading"
+          ? Array.from({ length: 40 }, (_, i) => ({
+              kind: "user" as const,
+              id: String(i),
+              text: `记录 ${i}`,
+            }))
+          : [{ kind: "user", id: "a", text: "原会话内容" }],
     };
     let publish: (next: View) => void;
     Object.assign(window, {
@@ -891,6 +899,61 @@ async function setUpSessionSwitch(page: import("@playwright/test").Page) {
           return () => {};
         },
         async local(intent: Intent) {
+          if (location.hash === "#reading" && intent.kind === "openProject") {
+            return intent.sessionId === "a"
+              ? { ...view, revision: ++view.revision }
+              : {
+                  ...view,
+                  revision: ++view.revision,
+                  sessionId: "b",
+                  session: { title: "b", cwd: "/test" },
+                  rows: [{ kind: "user", id: "b", text: "目标会话内容" }],
+                };
+          }
+          if (location.hash === "#slow" && intent.kind === "loadSessions")
+            return new Promise<View>(() => {});
+          if (location.hash === "#slow" && intent.kind === "openProject") {
+            if (intent.sessionId === "a") return { ...view, revision: ++view.revision };
+            selectedC = intent.sessionId === "c";
+            if (selectedC)
+              return {
+                ...view,
+                revision: ++view.revision,
+                sessionId: "c",
+                session: { title: "c", cwd: "/test" },
+                rows: [{ kind: "user", id: "c", text: "最后选择的会话" }],
+              };
+            const pending: View = {
+              ...view,
+              revision: ++view.revision,
+              machineId: "remote",
+              remote: true,
+              targetKey: "remote",
+              sessionId: "b",
+              session: { title: "b", cwd: "/test" },
+              detail: "loading",
+              rows: [],
+            };
+            publish(pending);
+            Object.assign(window, {
+              disconnect: () =>
+                publish({
+                  ...pending,
+                  revision: ++view.revision,
+                  connected: false,
+                  detail: "idle",
+                }),
+            });
+            await new Promise<void>((resolve) => Object.assign(window, { finishOpen: resolve }));
+            return selectedC
+              ? {
+                  ...pending,
+                  revision: ++view.revision,
+                  detail: "ready",
+                  rows: [{ kind: "user", id: "b", text: "迟到的正文" }],
+                }
+              : { ...pending, error: "迟到的错误" };
+          }
           if (intent.kind === "openProject" || intent.kind === "newSession") {
             publish({
               ...view,
@@ -945,14 +1008,94 @@ async function setUpSessionSwitch(page: import("@playwright/test").Page) {
   });
 }
 
+test("快速切回恢复阅读位置，离开超过五分钟后从最新消息打开", async ({ page }) => {
+  await page.clock.install();
+  await setUpSessionSwitch(page);
+  await page.goto(`${server.url}/app?desktop=koto#reading`);
+  const scroll = page.locator(".scroll");
+  await expect(page.getByText("记录 39", { exact: true })).toBeVisible();
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(500);
+  await scroll.evaluate((el) => {
+    el.scrollTop = 165;
+  });
+  const switchBack = async (delay: number) => {
+    await page.locator('[data-session-id="b"] .session').click();
+    await expect(page.getByText("目标会话内容")).toBeVisible();
+    await page.clock.fastForward(delay);
+    await page.locator('[data-session-id="a"] .session').click();
+    await expect(page.getByText("记录 39", { exact: true })).toBeVisible();
+  };
+  await switchBack(60_000);
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(165);
+  await switchBack(310_000);
+  await expect
+    .poll(() => scroll.evaluate((el) => el.scrollTop), { timeout: 1500 })
+    .toBeGreaterThan(500);
+});
+
+test("搜索刷新未完成时仍能从 A 切到 B 再到 C，迟到的正文不会覆盖 C", async ({ page }) => {
+  await setUpSessionSwitch(page);
+  await page.goto(`${server.url}/app?desktop=koto#slow`);
+  await expect(page.getByText("原会话内容")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator('[data-session-id="b"] .session').click({ timeout: 1500 });
+  await expect(page.getByText("正在加载会话…")).toBeVisible();
+  await page.locator('[data-session-id="c"] .session').click();
+  await expect(page.getByText("最后选择的会话")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { finishOpen(): void }).finishOpen());
+  await expect(page.locator("strong[title=c]")).toBeVisible();
+  await expect(page.getByText("迟到的正文")).toHaveCount(0);
+});
+
+test("跨设备正文未返回时立即切换并编辑，掉线后可切回且忽略迟到失败", async ({ page }) => {
+  await setUpSessionSwitch(page);
+  await page.goto(`${server.url}/app?desktop=koto#slow`);
+  await expect(page.getByText("原会话内容")).toBeVisible();
+  const response = await page.evaluate(async () => {
+    const start = performance.now();
+    document.querySelector<HTMLButtonElement>('[data-session-id="b"] .session')?.click();
+    while (performance.now() - start < 500) {
+      await new Promise(requestAnimationFrame);
+      if (
+        document.querySelector('[data-session-id="b"] [aria-current=true]') &&
+        document.querySelector("strong[title=b]") &&
+        document.querySelector(".composer [role=textbox][contenteditable=true]")
+      )
+        return performance.now() - start;
+    }
+    return 500;
+  });
+  console.log("切换耗时 ms", response);
+  expect(response).toBeLessThanOrEqual(100);
+  await expect(page.getByText("正在加载会话…")).toBeVisible();
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.fill("本地草稿");
+  await page.evaluate(() => (window as unknown as { disconnect(): void }).disconnect());
+  await expect(page.getByText(/尚未连接远程设备/)).toBeVisible();
+  await expect(input).toBeEditable();
+  await page.locator('[data-session-id="a"] .session').click();
+  await expect(page.getByText("原会话内容")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { finishOpen(): void }).finishOpen());
+  await expect(input).toBeEmpty();
+  await expect(page.getByText("迟到的错误")).toHaveCount(0);
+});
+
 test("切换会话时先显示缓存，详情就绪后再替换", async ({ page }) => {
   await setUpSessionSwitch(page);
   await page.goto(`${server.url}/app?desktop=koto#cached`);
   await expect(page.getByText("原会话内容")).toBeVisible();
-  await page.locator("nav .session").last().click();
+  const start = await page.evaluate(() => {
+    const start = performance.now();
+    document.querySelector<HTMLButtonElement>('[data-session-id="b"] .session')?.click();
+    return start;
+  });
   await expect(page.getByText("缓存中的会话内容")).toBeVisible();
+  console.log("缓存正文可见耗时 ms", (await page.evaluate(() => performance.now())) - start);
   await page.evaluate(() => (window as unknown as { finishOpen: () => void }).finishOpen());
   await expect(page.getByText("目标会话内容")).toBeVisible();
+  console.log("刷新正文可见耗时 ms", (await page.evaluate(() => performance.now())) - start);
 });
 
 test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空态", async ({ page }) => {

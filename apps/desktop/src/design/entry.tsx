@@ -600,6 +600,28 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         ? "mind"
         : (connected.current?.id ?? "mind")
     : previewActive;
+  const scrollKey = connectedSurface === "coding" && connected ? connected.readingScope : active;
+  const expirations = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const timers = expirations.current;
+    clearTimeout(timers.get(scrollKey));
+    timers.delete(scrollKey);
+    return () => {
+      timers.set(
+        scrollKey,
+        window.setTimeout(() => {
+          delete scrollPositionsRef.current[scrollKey];
+          timers.delete(scrollKey);
+        }, 5 * 60_000),
+      );
+    };
+  }, [scrollKey]);
+  useEffect(
+    () => () => {
+      for (const timer of expirations.current.values()) clearTimeout(timer);
+    },
+    [],
+  );
   const current = connected
     ? connectedSurface === "coding"
       ? connected.current
@@ -818,7 +840,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   function select(id: string) {
     const scroller = scrollRef.current;
     if (scroller) {
-      scrollPositionsRef.current[active] = captureScrollSnapshot(scroller);
+      scrollPositionsRef.current[scrollKey] = captureScrollSnapshot(scroller);
     }
     if (connected) {
       const fromModal = Boolean(modal);
@@ -1374,7 +1396,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const saved = scrollPositionsRef.current[active];
+    const saved = scrollPositionsRef.current[scrollKey];
     const switchStartedAt = Date.now();
     if (!saved) {
       if (!live) return;
@@ -1394,7 +1416,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const applySaved = () => {
       if (lastUserScrollInputRef.current >= switchStartedAt) return;
       programmaticFollowUntilRef.current = Date.now() + 80;
-      el.scrollTop = saved.scrollTop;
+      el.scrollTop = saved.caughtUp ? el.scrollHeight : saved.scrollTop;
       const snap = captureScrollSnapshot(el);
       caughtUpRef.current = snap.caughtUp;
       setScrollState({ distanceFromBottom: snap.distanceFromBottom, caughtUp: snap.caughtUp });
@@ -1406,7 +1428,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       cancelAnimationFrame(raf);
       clearTimeout(afterTransition);
     };
-  }, [active, live]);
+  }, [scrollKey, live]);
 
   // Track newly appearing turns per session so newly sent / live turns animate upward smoothly,
   // while historical turns loaded on session switch appear immediately without rippling.
@@ -1890,7 +1912,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         el.scrollTo({ top: el.scrollHeight, behavior });
         caughtUpRef.current = true;
         setScrollState({ distanceFromBottom: 0, caughtUp: true });
-        scrollPositionsRef.current[active] = {
+        scrollPositionsRef.current[scrollKey] = {
           scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
           distanceFromBottom: 0,
           caughtUp: true,
@@ -1910,7 +1932,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         Math.max(topClearance, (el.clientHeight - targetRect.height) / 3);
       el.scrollTo({ top: Math.max(0, centeredTop), behavior });
     },
-    [active, reduceMotion],
+    [scrollKey, reduceMotion],
   );
 
   return (
@@ -2142,7 +2164,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                         programmaticFollowUntilRef.current = 0;
                         caughtUpRef.current = true;
                         setScrollState({ distanceFromBottom: 0, caughtUp: true });
-                        scrollPositionsRef.current[active] = snap;
+                        scrollPositionsRef.current[scrollKey] = snap;
                       }
                       return;
                     }
@@ -2151,7 +2173,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                       distanceFromBottom: snap.distanceFromBottom,
                       caughtUp: snap.caughtUp,
                     });
-                    scrollPositionsRef.current[active] = snap;
+                    scrollPositionsRef.current[scrollKey] = snap;
                   }}
                 >
                   <div ref={laneRef} className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
@@ -2302,7 +2324,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 el.scrollTo({ top: el.scrollHeight, behavior: useSmooth ? "smooth" : "auto" });
                 caughtUpRef.current = true;
                 setScrollState({ distanceFromBottom: 0, caughtUp: true });
-                scrollPositionsRef.current[active] = {
+                scrollPositionsRef.current[scrollKey] = {
                   scrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
                   distanceFromBottom: 0,
                   caughtUp: true,
@@ -2482,7 +2504,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               live={live}
               searchItems={connected?.searchItems}
               activeScope={connected?.activeScope}
-              busy={connected?.busy}
+              busy={connected?.requestPending}
               hasAssistant={Boolean(connected?.assistantSidebar?.paired)}
               onClose={close}
             />

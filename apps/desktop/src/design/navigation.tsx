@@ -483,13 +483,13 @@ export function Navigation({
         ) : (
           <button
             type="button"
-            aria-disabled={connected?.busy || undefined}
+            aria-disabled={connected?.requestPending || undefined}
             className="session"
             aria-current={active === s.id}
             onClick={(event) => {
               markSessionRead(s.id);
               if (event.detail > 0) event.currentTarget.blur();
-              if (!connected?.busy) select(s.id);
+              if (!connected?.requestPending) select(s.id);
             }}
           >
             {rowBody}
