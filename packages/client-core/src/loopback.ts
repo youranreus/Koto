@@ -73,6 +73,7 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
     }
     return {
       machineId,
+      machineName: machine.name,
       epochId,
       get connected() {
         return connected();

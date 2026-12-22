@@ -25,7 +25,7 @@ import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
 import type { SystemResult } from "../system-types.ts";
 import { useCopyFeedback } from "../use-copy-feedback.ts";
-import { DeviceTabs } from "./device-tabs.tsx";
+import { DeviceTabs, deviceLabel } from "./device-tabs.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
 export interface DailySettingsToast {
@@ -1218,6 +1218,60 @@ export function MachinePermissionsSection({
   );
 }
 
+function HubConnections({ view }: { view: View }) {
+  const paired = view.machines?.filter(
+    (m) => !m.local || view.localEnrolled || (m.hubPresence && m.hubPresence !== "unknown"),
+  );
+  if (!paired?.length || view.hubStatus === "unpaired") return null;
+  const presence = (item: Device) =>
+    view.hubStatus === "connected"
+      ? (item.hubPresence ?? (!item.local ? item.presence : undefined))
+      : undefined;
+  return (
+    <fieldset aria-label="Hub 连接图" className="hubConnections">
+      <strong>Hub</strong>
+      <div className="hubBranches">
+        <svg className="hubLinks" aria-hidden="true" width="100%" height="32">
+          {paired.map((item, index) => (
+            <line
+              key={item.machineId}
+              x1="50%"
+              y1="0"
+              x2={`${(100 * (index + 0.5)) / paired.length}%`}
+              y2="32"
+              stroke={
+                presence(item) === "online"
+                  ? "var(--koto-status-online)"
+                  : "var(--koto-text-quaternary)"
+              }
+            />
+          ))}
+        </svg>
+        {paired.map((item) => {
+          const status = presence(item);
+          const label =
+            status === "online"
+              ? "在线"
+              : status === "offline"
+                ? "离线"
+                : status === "degraded"
+                  ? "连接异常"
+                  : status === "draining"
+                    ? "正在断开"
+                    : "状态未知";
+          return (
+            <div key={item.machineId} className="hubBranch" data-online={status === "online"}>
+              <Icon name="laptop" size="sm" />
+              <span>{deviceLabel(item)}</span>
+              <small>{label}</small>
+            </div>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
 export function HubAndDevicesSettingsPanel({
   bridge,
   view,
@@ -1315,6 +1369,7 @@ export function HubAndDevicesSettingsPanel({
 
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
+        <HubConnections view={view} />
         <div className="row dailySettingsStack">
           <span className="dailySettingsRowText">
             <strong>{HUB_STATUS_LABELS[status]}</strong>
@@ -1515,7 +1570,7 @@ export function HubAndDevicesSettingsPanel({
               <div key={item.machineId} className="row dailySettingsRow">
                 <span className="dailySettingsRowText">
                   <strong>
-                    <Icon name="laptop" size="sm" /> {item.local ? "本机" : item.name}
+                    <Icon name="laptop" size="sm" /> {deviceLabel(item)}
                     {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
                   </strong>
                   <small>{item.connected ? "在线" : "未连接"}</small>

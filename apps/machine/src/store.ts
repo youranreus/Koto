@@ -58,7 +58,7 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 15;
+export const MACHINE_DB_SCHEMA_VERSION = 16;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -81,6 +81,7 @@ interface ProjectRow {
   authorization_level: string | null;
   mind_max_runtime_mode: string | null;
   allow_main_workspace_dispatch: number | null;
+  project_instructions: string | null;
   worktree_setup_command: string | null;
   quick_scripts_json: string | null;
   created_at: string;
@@ -397,6 +398,7 @@ export interface RegisterProjectInput {
   readonly authorizationLevel?: AuthorizationLevel;
   readonly mindMaxRuntimeMode?: RuntimeMode;
   readonly allowMainWorkspaceDispatch?: boolean;
+  readonly projectInstructions?: string;
   readonly worktreeSetupCommand?: string;
   readonly quickScripts?: readonly ProjectQuickScript[];
   readonly clientActionId?: string;
@@ -409,6 +411,7 @@ export interface UpdateProjectInput {
   readonly authorizationLevel?: AuthorizationLevel;
   readonly mindMaxRuntimeMode?: RuntimeMode;
   readonly allowMainWorkspaceDispatch?: boolean;
+  readonly projectInstructions?: string;
   readonly worktreeSetupCommand?: string;
   readonly quickScripts?: readonly ProjectQuickScript[];
   readonly clientActionId?: string;
@@ -946,6 +949,8 @@ export class MachineStore {
             DELETE FROM machine_meta WHERE key='epoch_id';
           `);
         }
+        if (currentVersion < 16)
+          this.db.exec("ALTER TABLE projects ADD COLUMN project_instructions TEXT");
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1206,7 +1211,7 @@ export class MachineStore {
     this.assertOpen();
     const rows = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, quick_scripts_json, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, project_instructions, quick_scripts_json, created_at, updated_at
          FROM projects
          ORDER BY created_at ASC, project_id ASC`,
       )
@@ -1218,7 +1223,7 @@ export class MachineStore {
     this.assertOpen();
     const row = this.db
       .prepare(
-        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, quick_scripts_json, created_at, updated_at
+        `SELECT project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, project_instructions, quick_scripts_json, created_at, updated_at
          FROM projects
          WHERE project_id = ?`,
       )
@@ -1305,6 +1310,9 @@ export class MachineStore {
       ...(input.allowMainWorkspaceDispatch !== undefined
         ? { allowMainWorkspaceDispatch: input.allowMainWorkspaceDispatch }
         : {}),
+      ...(input.projectInstructions !== undefined
+        ? { projectInstructions: input.projectInstructions }
+        : {}),
       ...(input.worktreeSetupCommand !== undefined && input.worktreeSetupCommand.trim().length > 0
         ? { worktreeSetupCommand: input.worktreeSetupCommand.trim() }
         : {}),
@@ -1317,8 +1325,8 @@ export class MachineStore {
       this.db
         .prepare(
           `INSERT INTO projects (
-            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, quick_scripts_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            project_id, machine_id, root_path, name, repo_identity, default_branch, max_runtime_mode, authorization_level, mind_max_runtime_mode, allow_main_workspace_dispatch, worktree_setup_command, project_instructions, quick_scripts_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           project.projectId,
@@ -1336,6 +1344,7 @@ export class MachineStore {
               : 0
             : null,
           project.worktreeSetupCommand ?? null,
+          project.projectInstructions ?? null,
           project.quickScripts !== undefined ? JSON.stringify(project.quickScripts) : null,
           project.createdAt,
           project.updatedAt,
@@ -1421,6 +1430,9 @@ export class MachineStore {
     } = existing;
     const updatedProject = projectSchema.parse({
       ...existingBase,
+      ...(input.projectInstructions !== undefined
+        ? { projectInstructions: input.projectInstructions }
+        : {}),
       ...(input.name !== undefined && input.name.trim().length > 0
         ? { name: input.name.trim() }
         : {}),
@@ -1443,7 +1455,7 @@ export class MachineStore {
       this.db
         .prepare(
           `UPDATE projects
-           SET name = ?, max_runtime_mode = ?, authorization_level = ?, mind_max_runtime_mode = ?, allow_main_workspace_dispatch = ?, worktree_setup_command = ?, quick_scripts_json = ?, updated_at = ?
+           SET name = ?, max_runtime_mode = ?, authorization_level = ?, mind_max_runtime_mode = ?, allow_main_workspace_dispatch = ?, worktree_setup_command = ?, project_instructions = ?, quick_scripts_json = ?, updated_at = ?
            WHERE project_id = ?`,
         )
         .run(
@@ -1457,6 +1469,7 @@ export class MachineStore {
               : 0
             : null,
           updatedProject.worktreeSetupCommand ?? null,
+          updatedProject.projectInstructions ?? null,
           updatedProject.quickScripts !== undefined
             ? JSON.stringify(updatedProject.quickScripts)
             : null,
@@ -3540,6 +3553,9 @@ export class MachineStore {
         : {}),
       ...(row.allow_main_workspace_dispatch !== null
         ? { allowMainWorkspaceDispatch: row.allow_main_workspace_dispatch === 1 }
+        : {}),
+      ...(row.project_instructions !== null
+        ? { projectInstructions: row.project_instructions }
         : {}),
       ...(row.worktree_setup_command !== null
         ? { worktreeSetupCommand: row.worktree_setup_command }

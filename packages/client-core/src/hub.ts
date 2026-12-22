@@ -5,6 +5,7 @@ import {
   hubDirectorySnapshotSchema,
   hubEnrollRequestSchema,
   hubEnrollResponseSchema,
+  hubMachinesListResultSchema,
   jsonObjectSchema,
   type MachineState,
   machineStateSchema,
@@ -42,6 +43,7 @@ export interface HubClient {
   readonly services?: HubServices;
   onAssistantName?(listener: (name: string | undefined) => void): void;
   directory(): HubDirectorySnapshot;
+  onLocalPresence?(id: string, listener: (machine: MachineState | undefined) => void): void;
   onDirectory(listener: (snapshot: HubDirectorySnapshot) => void): () => void;
   openMachine(machineId: string): Promise<LocalConnection>;
   onClose(listener: () => void): () => void;
@@ -304,6 +306,30 @@ export async function connectHub(
         });
         connection.onClose(off);
         void read();
+      },
+      // The directory subscription excludes loopback, including its events.
+      // Read only the machine list, keeping local projects out of remote routing.
+      onLocalPresence(id, listener) {
+        if (!excluded.has(id)) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        async function refreshPresence() {
+          let local: MachineState | undefined;
+          try {
+            const result = hubMachinesListResultSchema.parse(
+              await mux.request("hub.machines.list", {}),
+            );
+            if (result.epochId === snapshot.epochId)
+              local = result.machines.find((m) => m.machineId === id);
+          } catch {
+            /* A failed read leaves the link unknown. */
+          }
+          if (closed) return;
+          listener(local);
+          timer = setTimeout(refreshPresence, 15000);
+          timer.unref();
+        }
+        connection.onClose(() => clearTimeout(timer));
+        void refreshPresence();
       },
       directory: () => structuredClone(snapshot),
       onDirectory(listener) {

@@ -7975,6 +7975,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "projectInstructions": {
+          "type": "string"
+        },
         "quickScripts": {
           "items": {
             "$ref": "#/$defs/ProjectQuickScript"
@@ -8821,6 +8824,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "projectInstructions": {
+          "type": "string"
+        },
         "quickScripts": {
           "items": {
             "$ref": "#/$defs/ProjectQuickScript"
@@ -9257,6 +9263,9 @@
         },
         "projectId": {
           "minLength": 1,
+          "type": "string"
+        },
+        "projectInstructions": {
           "type": "string"
         },
         "quickScripts": {

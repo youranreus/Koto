@@ -21,10 +21,19 @@ async function connect(agy = false, env = {}) {
     : new AcpHarnessAdapter({ ...options, harnessId: "acp" });
   onTestFinished(() => adapter.dispose());
   const { harnessSessionId } = await adapter.createSession(base);
-  return async (prompt: string, dynamic = "main") => {
+  return async (prompt: string, dynamic = "main", projectInstructions?: string) => {
     let response = "";
     await adapter.prompt(
-      { ...base, harnessSessionId, prompt, runtimeContext: { ...base.runtimeContext, dynamic } },
+      {
+        ...base,
+        harnessSessionId,
+        prompt,
+        runtimeContext: {
+          ...base.runtimeContext,
+          dynamic,
+          ...(projectInstructions === undefined ? {} : { projectInstructions }),
+        },
+      },
       {
         onTextDelta: (t) => {
           response += t;
@@ -74,3 +83,16 @@ it("appends stable context without a settings file and falls back on older Antig
   expect(current.prompt[0].text).toBe("main");
   expect((await legacy("hello")).prompt[0].text).toBe("host\n\nmain");
 });
+
+it.each([false, true])(
+  "updates project instructions independently for Antigravity=%s",
+  async (agy) => {
+    const send = await connect(agy);
+    const instructions = "  A\nB  ";
+    expect((await send("hello", "main", instructions)).prompt[0].text).toContain(instructions);
+    expect((await send("hello", "other", instructions)).prompt[0].text).toBe("other");
+    expect((await send("hello", "other", "new")).prompt[0].text).toContain("new");
+    expect((await send("hello", "other", "")).prompt[0].text).toContain("cleared");
+    expect((await send("hello", "other", "")).prompt).toHaveLength(1);
+  },
+);

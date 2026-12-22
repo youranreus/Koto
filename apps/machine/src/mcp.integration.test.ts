@@ -39,6 +39,7 @@ it("limits the live MCP connection to the project during a Mind turn and retires
 
   const results: Awaited<ReturnType<typeof query>>[] = [];
   const modes: string[] = [];
+  const instructions: (string | undefined)[] = [];
   let mindLimit: "full-access" | "approval-required" = "full-access";
   const adapter: HarnessAdapter = {
     harnessId: "codex",
@@ -49,7 +50,8 @@ it("limits the live MCP connection to the project during a Mind turn and retires
     async resumeSession(input) {
       return this.createSession(input);
     },
-    async prompt({ sessionId, kotoMcp, runtimeMode }, callbacks) {
+    async prompt({ sessionId, kotoMcp, runtimeMode, runtimeContext }, callbacks) {
+      instructions.push(runtimeContext?.projectInstructions);
       modes.push(runtimeMode);
       if (kotoMcp && results.length === 0) await client.connect(new StdioClientTransport(kotoMcp));
       if (client.transport) results.push(await query(sessionId));
@@ -86,6 +88,7 @@ it("limits the live MCP connection to the project during a Mind turn and retires
     title: "Retry",
   });
   await manager.promptSession({ sessionId, prompt: "First question" });
+  store.updateProject({ projectId: a.projectId, projectInstructions: "backoff private policy" });
   const delegated = await manager.promptSession({
     deliveryMode: "queue",
     sessionId,
@@ -105,14 +108,18 @@ it("limits the live MCP connection to the project during a Mind turn and retires
   await expect.poll(() => modes[1]).toBe("approval-required");
   await turn;
   expect(await read(other.sessionId)).toMatchObject({ isError: true });
+  expect(instructions[1]).toBe("backoff private policy");
+  expect(JSON.stringify(results[1])).not.toContain("backoff private policy");
   expect(results[1]).toMatchObject({
     matches: { items: [] },
     other: { isError: true },
     own: { items: expect.arrayContaining([expect.objectContaining({ text: "First question" })]) },
   });
 
+  store.updateProject({ projectId: a.projectId, projectInstructions: "" });
   await manager.promptSession({ sessionId, prompt: "Continue" });
   await turn;
+  expect(instructions[2]).toBe("");
   expect(results[2]).toMatchObject({
     other: { structuredContent: { items: [{ text: "Use backoff" }] } },
     own: { items: expect.arrayContaining([expect.objectContaining({ text: "First question" })]) },

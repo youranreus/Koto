@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
+import { desktopVersion } from "../scripts/build-version.ts";
 import { DevDiagnosticsStore, type ElectronDiagnosticsReport } from "./dev-diagnostics.ts";
 import { ElectronStatusTracker } from "./electron-status.ts";
 import { buildScenarioUrl, isScenarioId } from "./mock-scenarios.ts";
@@ -299,6 +300,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
 
   const vite = await createServer({
     configFile: false,
+    define: desktopVersion(),
     root: devDir,
     appType: "mpa",
     clearScreen: false,

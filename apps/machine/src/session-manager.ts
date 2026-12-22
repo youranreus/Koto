@@ -3170,13 +3170,15 @@ export class SessionManager {
     const kotoMcp = await this.mcp.open(session);
     const tools = kotoMcp ? { kotoMcp } : {};
     try {
+      const project = this.store.getProject(session.projectId);
       return {
         ...tools,
-        runtimeContext: await buildRuntimeContext(
-          session,
-          this.getMachineName?.(),
-          this.store.getProject(session.projectId)?.name,
-        ),
+        runtimeContext: {
+          ...(await buildRuntimeContext(session, this.getMachineName?.(), project?.name)),
+          ...(project?.projectInstructions !== undefined
+            ? { projectInstructions: project.projectInstructions }
+            : {}),
+        },
       };
     } catch {
       reportRuntimeContext("machine", [], "collection-failed");

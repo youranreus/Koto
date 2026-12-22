@@ -76,7 +76,12 @@ import type {
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
 import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
-import { canAttachRuntime, prepareRuntimeParts, reportRuntimeContext } from "./runtime-context.ts";
+import {
+  canAttachRuntime,
+  prepareRuntimeParts,
+  projectInstructionBlock,
+  reportRuntimeContext,
+} from "./runtime-context.ts";
 import {
   asRecord,
   buildStandardApprovalOptions,
@@ -130,7 +135,7 @@ const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
 interface ActiveCodexProcess {
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   supportsAdditionalContext: boolean;
-  sentContext?: { stable?: string; dynamic?: string };
+  sentContext?: { stable?: string; dynamic?: string; projectInstructions?: string };
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;
@@ -1114,6 +1119,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       const additionalContext =
         context && parts.length && proc.supportsAdditionalContext
           ? {
+              ...(context.projectInstructions === undefined
+                ? {}
+                : {
+                    "koto.project": {
+                      kind: "application",
+                      value: projectInstructionBlock(context.projectInstructions),
+                    },
+                  }),
               "koto.host": { kind: "application", value: context.stable },
               "koto.session": { kind: "application", value: context.dynamic },
             }
@@ -1192,7 +1205,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
 
       if (context && attached && !pendingTurn.compacted && completedTurn.status === "completed")
-        proc.sentContext = { stable: context.stable, dynamic: context.dynamic };
+        proc.sentContext = { ...context };
       const stopReason = completedTurn.status === "interrupted" ? "cancelled" : "end_turn";
 
       return {

@@ -32,6 +32,7 @@ export const updatesChannel = "desktop:local-changed";
 export type Mode = "embedded" | "cli" | "remote";
 export type HubStatus = "unpaired" | "reconnect" | "offline" | "connected" | "waiting";
 export type Device = {
+  hubPresence?: import("@koto/protocol").MachineState["status"] | "unknown";
   presence?: import("@koto/protocol").MachineState["status"] | "disconnected" | "unknown";
   machineId: string;
   name: string;
