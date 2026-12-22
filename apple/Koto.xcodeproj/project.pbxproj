@@ -136,6 +136,7 @@
 				600000010000000000000002 /* Sources */,
 				300000010000000000000002 /* Frameworks */,
 				610000010000000000000002 /* Resources */,
+				620000010000000000000002 /* Build revision */,
 			);
 			buildRules = (
 			);
@@ -196,6 +197,21 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		620000010000000000000002 /* Build revision */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ();
+			name = "Build revision";
+			outputPaths = ("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/KotoRevision.txt",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "revision=$(git -C \"$SRCROOT\" rev-parse --short HEAD 2>/dev/null || true)\nprintf '%s' \"$revision\" > \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		600000010000000000000002 /* Sources */ = {

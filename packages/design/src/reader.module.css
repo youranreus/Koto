@@ -360,6 +360,12 @@ button.mention {
 .markdown :where(:not(pre)) > code {
   display: inline;
 }
+.markdown .mention:not([data-skill]) {
+  color: var(--koto-accent-text);
+  background: transparent;
+  padding: 0 3px;
+  margin: 0 1px;
+}
 .markdown .mention {
   display: inline-flex;
   align-items: baseline;

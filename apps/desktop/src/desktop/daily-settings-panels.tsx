@@ -8,7 +8,7 @@ import {
   RUNTIME_MODES,
   type RuntimeMode,
 } from "@koto/protocol";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   DesktopBridge,
   Device,
@@ -1219,54 +1219,76 @@ export function MachinePermissionsSection({
 }
 
 function HubConnections({ view }: { view: View }) {
+  const beamId = useId();
   const paired = view.machines?.filter(
     (m) => !m.local || view.localEnrolled || (m.hubPresence && m.hubPresence !== "unknown"),
   );
-  if (!paired?.length || view.hubStatus === "unpaired") return null;
-  const presence = (item: Device) =>
-    view.hubStatus === "connected"
-      ? (item.hubPresence ?? (!item.local ? item.presence : undefined))
-      : undefined;
+  if (!paired?.length || view.hubStatus !== "connected") return null;
+  const presence = (item: Device) => item.hubPresence ?? (!item.local ? item.presence : undefined);
   return (
     <fieldset aria-label="Hub 连接图" className="hubConnections">
-      <strong>Hub</strong>
-      <div className="hubBranches">
-        <svg className="hubLinks" aria-hidden="true" width="100%" height="32">
-          {paired.map((item, index) => (
-            <line
-              key={item.machineId}
-              x1="50%"
-              y1="0"
-              x2={`${(100 * (index + 0.5)) / paired.length}%`}
-              y2="32"
-              stroke={
-                presence(item) === "online"
-                  ? "var(--koto-status-online)"
-                  : "var(--koto-text-quaternary)"
-              }
-            />
-          ))}
+      <div className="hubTree" style={{ minWidth: paired.length * 112 }}>
+        <strong className="hubRoot">
+          <Icon name="server-rack" size="lg" />
+          Hub
+        </strong>
+        <svg
+          className="hubLinks"
+          aria-hidden="true"
+          viewBox="0 0 100 64"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <linearGradient id={beamId} x1="0" x2="0" y1="0" y2="64" gradientUnits="userSpaceOnUse">
+              <stop stopColor="var(--koto-accent-text)" stopOpacity="0" />
+              <stop offset="0.32" stopColor="var(--koto-accent-text)" />
+              <stop offset="0.9" stopColor="var(--koto-status-online)" />
+            </linearGradient>
+          </defs>
+          {paired.map((item, index) => {
+            const x = (100 * (index + 0.5)) / paired.length;
+            const d = `M50 0 C50 36 ${x} 28 ${x} 64`;
+            const online = presence(item) === "online";
+            return (
+              <g key={item.machineId} data-online={online}>
+                <path d={d} vectorEffect="non-scaling-stroke" />
+                {online && (
+                  <path
+                    className="hubBeam"
+                    stroke={`url(#${beamId})`}
+                    d={d}
+                    vectorEffect="non-scaling-stroke"
+                    pathLength="100"
+                  />
+                )}
+              </g>
+            );
+          })}
         </svg>
-        {paired.map((item) => {
-          const status = presence(item);
-          const label =
-            status === "online"
-              ? "在线"
-              : status === "offline"
-                ? "离线"
-                : status === "degraded"
-                  ? "连接异常"
-                  : status === "draining"
-                    ? "正在断开"
-                    : "状态未知";
-          return (
-            <div key={item.machineId} className="hubBranch" data-online={status === "online"}>
-              <Icon name="laptop" size="sm" />
-              <span>{deviceLabel(item)}</span>
-              <small>{label}</small>
-            </div>
-          );
-        })}
+        <div className="hubBranches">
+          {paired.map((item) => {
+            const status = presence(item);
+            const label =
+              status === "online"
+                ? "在线"
+                : status === "offline"
+                  ? "离线"
+                  : status === "degraded"
+                    ? "连接异常"
+                    : status === "draining"
+                      ? "正在断开"
+                      : "状态未知";
+            return (
+              <div key={item.machineId} className="hubBranch" data-online={status === "online"}>
+                <div className="hubNode">
+                  <Icon name="laptop" size="lg" />
+                </div>
+                <span>{deviceLabel(item)}</span>
+                <small>{label}</small>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </fieldset>
   );

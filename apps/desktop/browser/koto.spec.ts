@@ -4110,7 +4110,11 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
         async readStatus() {
           return { service: "enabled", disk: "granted", browserCount: 0 };
         },
-        listen: () => () => {},
+        listen: (publish: (next: View) => void) => {
+          const disconnect = () => publish({ ...view, revision: 2, hubStatus: "offline" });
+          window.addEventListener("disconnectHub", disconnect);
+          return () => window.removeEventListener("disconnectHub", disconnect);
+        },
         local: async () => view,
         settings: async (req: unknown) => {
           await (
@@ -4278,12 +4282,20 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   const graph = dialog.getByRole("group", { name: "Hub 连接图" });
   await expect(graph).toContainText("Studio（本机）状态未知");
   await expect(graph).toContainText("Laptop在线");
+  await expect(graph.locator(".hubBeam")).toHaveCount(1);
+  await graph.screenshot({ path: test.info().outputPath("hub.png") });
+  await page.evaluate(() => window.dispatchEvent(new Event("disconnectHub")));
+  await expect(graph).toHaveCount(0);
+  await expect(dialog.getByText("Hub 已断开", { exact: true })).toBeVisible();
   // 8. 关于 tab: shows Koto Desktop, runtime mode, instance, devices, and harnesses
   await dialog.locator("#settings-关于").click();
   const aboutPane = dialog.locator("[data-settings-about='true']");
   await expect(aboutPane).toContainText("Koto Desktop");
   const version = aboutPane.getByRole("button", { name: "复制版本信息" });
   await expect(version).toHaveText(/\d+\.\d+\.\d+ · [0-9a-f]{7,}/);
+  await version.hover();
+  await expect(version).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(version).toHaveCSS("padding-left", "0px");
   await version.click();
   await expect(page.locator("body")).toHaveAttribute("data-copied", await version.innerText());
   await expect(aboutPane).not.toContainText("后台服务已连接");

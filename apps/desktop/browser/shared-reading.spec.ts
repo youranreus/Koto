@@ -209,7 +209,20 @@ for (const mobile of [false, true]) {
     await expect(page.locator("math")).toHaveCount(1);
     await page.screenshot({ path: info.outputPath("settled.png") });
     await page.getByRole("button", { name: "复制代码" }).click();
-    await page.getByRole("button", { name: "文件", exact: true }).click();
+    const fileLink = page.getByRole("button", { name: "文件", exact: true });
+    await expect(fileLink).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(fileLink).toHaveCSS(
+      "color",
+      await fileLink.evaluate((el) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--koto-accent-text)";
+        el.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }),
+    );
+    await fileLink.click();
     expect(await page.evaluate(() => Reflect.get(window, "events"))).toEqual(
       expect.arrayContaining([
         { action: "copy", value: "const order = [1, 2, 3];" },

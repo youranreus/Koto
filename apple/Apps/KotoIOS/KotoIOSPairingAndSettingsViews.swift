@@ -153,8 +153,16 @@ struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @State private var assistantNameDraft: String = ""
     @State private var showPanic = false
+    @State private var copiedVersion = false
     @State private var copied = false
     @AppStorage("iosAppearance") private var appearance = IOSAppearance.system
+
+    private static let version: String = {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "开发版"
+        guard let url = Bundle.main.url(forResource: "KotoRevision", withExtension: "txt"),
+              let revision = try? String(contentsOf: url, encoding: .utf8), !revision.isEmpty else { return version }
+        return version + " · " + revision
+    }()
 
     private var hubSummary: KotoHubConnectionSummary {
         KotoHubConnectionPresentation.summary(for: model.store.hubConnectionState)
@@ -193,6 +201,27 @@ struct KotoIOSSettingsSheet: View {
                 Section {
                     Button(role: .destructive) { showPanic = true } label: {
                         setting(.octagonAlert, "紧急停止")
+                    }
+                } footer: {
+                    Button {
+                        UIPasteboard.general.string = Self.version
+                        copiedVersion = true
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Koto").font(.subheadline.weight(.medium))
+                            HStack(spacing: 6) {
+                                Text(Self.version)
+                                KotoIcon(copiedVersion ? .check : .copy, size: 14)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("复制版本信息")
+                    .task(id: copiedVersion) {
+                        guard copiedVersion else { return }
+                        try? await Task.sleep(for: .seconds(2))
+                        if !Task.isCancelled { copiedVersion = false }
                     }
                 }
             }
@@ -381,6 +410,10 @@ struct KotoIOSSettingsSheet: View {
         List {
             if let credential = model.store.hubCredential {
                 Section {
+                    if model.store.hubConnectionState.isConnected, !model.store.machines.isEmpty {
+                        HubConnectionDiagram(machines: model.machinePostureItems)
+                            .listRowSeparator(.hidden)
+                    }
                     HStack {
                         setting(.network, URL(string: credential.hubUrl)?.host ?? "Hub")
                         Spacer()
@@ -854,5 +887,72 @@ private struct KotoIOSCameraQRPreview: UIViewControllerRepresentable {
             }
             onScanned?(value)
         }
+    }
+}
+
+private struct HubConnectionDiagram: View {
+    let machines: [KotoMindMachinePostureItem]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let online = KotoDesignTokens.Colors.statusOnline
+    private let border = KotoDesignTokens.Colors.borderSecondary
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    KotoIcon(.serverRack, size: 18, color: KotoDesignTokens.accentColor)
+                    Text("Hub").font(.subheadline.bold())
+                }
+                .foregroundStyle(KotoDesignTokens.accentColor)
+                .padding(.horizontal, 14).frame(height: 40)
+                .background(KotoDesignTokens.Colors.surfaceElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(border))
+                beams.frame(height: 64)
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(machines, id: \.machineId) { machine in
+                        let active = machine.status == .online
+                        let tint = active ? online : KotoDesignTokens.Colors.textTertiary
+                        VStack(spacing: 5) {
+                            KotoIcon(.laptop, size: 20, color: tint)
+                                .frame(width: 40, height: 40)
+                                .background(KotoDesignTokens.Colors.surfaceElevated, in: Circle())
+                                .overlay(Circle().strokeBorder(active ? online : border))
+                                .shadow(color: tint.opacity(0.15), radius: 4)
+                            Text(machine.name).font(.caption).foregroundStyle(active ? Color.primary : tint)
+                            Text(machine.statusLabel).font(.caption2).foregroundStyle(tint)
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .containerRelativeFrame(.horizontal) { width, _ in max(width, CGFloat(machines.count) * 96) }
+            .padding(.vertical, 16)
+        }
+        .background(KotoDesignTokens.Colors.fillQuaternary)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var beams: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !machines.contains { $0.status == .online })) { timeline in
+            Canvas { context, size in
+                let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
+                let start = CGPoint(x: size.width / 2, y: 0)
+                for (index, machine) in machines.enumerated() {
+                    let end = CGPoint(x: size.width * (CGFloat(index) + 0.5) / CGFloat(machines.count), y: size.height)
+                    var path = Path()
+                    path.move(to: start)
+                    path.addCurve(to: end, control1: CGPoint(x: start.x, y: 36), control2: CGPoint(x: end.x, y: 28))
+                    let active = machine.status == .online
+                    context.stroke(path, with: .color(active ? online.opacity(0.38) : border), lineWidth: 1.5)
+                    guard active else { continue }
+                    let head = phase * 1.2
+                    let beam = reduceMotion ? path : path.trimmedPath(from: max(0, head - 0.2), to: min(1, head))
+                    context.stroke(beam, with: .linearGradient(Gradient(colors: [KotoDesignTokens.accentColor, online]),
+                        startPoint: start, endPoint: end), style: StrokeStyle(lineWidth: reduceMotion ? 1.5 : 3, lineCap: .round))
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

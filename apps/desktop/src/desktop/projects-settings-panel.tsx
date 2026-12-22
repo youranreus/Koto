@@ -657,9 +657,9 @@ export function AboutSettingsPanel({
           <span>
             Koto Desktop
             <small>
-              <Button
-                size="sm"
-                variant="ghost"
+              <button
+                type="button"
+                className="aboutVersion"
                 aria-label="复制版本信息"
                 onClick={() =>
                   void confirmCopy("version", () => copyText(version)).then((ok) => {
@@ -669,7 +669,7 @@ export function AboutSettingsPanel({
               >
                 {version}
                 <Icon name={copied === "version" ? "check" : "copy"} size="sm" />
-              </Button>
+              </button>
             </small>
           </span>
         </p>

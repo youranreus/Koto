@@ -3542,38 +3542,109 @@
   margin-left: auto;
 }
 
+.about .aboutVersion {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
 .hubConnections {
   border: 0;
-  margin: 0;
+  margin: 14px 16px 4px;
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-fill-quaternary);
   min-width: 0;
-  padding: 16px;
+  padding: 0;
   text-align: center;
   overflow-x: auto;
 }
-.hubBranches {
-  position: relative;
+.hubTree {
+  background: radial-gradient(ellipse at top, var(--koto-accent-link-hover), transparent 65%);
+  padding: 18px 0;
+}
+.hubRoot,
+.hubNode {
   display: flex;
-  min-width: min-content;
+  align-items: center;
   justify-content: center;
-  padding-top: 40px;
+  margin: auto;
+  border: 1px solid var(--koto-border-secondary);
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 2px 6px var(--koto-elevation-control-shadow);
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+}
+.hubRoot {
+  width: fit-content;
+  padding: 0 16px;
+  gap: 7px;
+  border-radius: 24px;
+  color: var(--koto-accent-text);
 }
 .hubLinks {
-  position: absolute;
-  top: 4px;
-  left: 0;
+  display: block;
+  width: 100%;
+  height: 64px;
+  fill: none;
+  stroke: var(--koto-border-secondary);
+  stroke-width: 1.5;
+}
+.hubLinks g[data-online="true"] {
+  stroke: var(--koto-status-online);
+  stroke-opacity: 0.38;
+}
+.hubBeam {
+  stroke-opacity: 1;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 16 110;
+  animation: hubFlow 3s linear infinite;
+}
+@keyframes hubFlow {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: -110;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hubBeam {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-width: 1.5;
+  }
+}
+.hubBranches {
+  display: flex;
 }
 .hubBranch {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
   flex: 1;
-  min-width: 88px;
+  min-width: 0;
   color: var(--koto-text-tertiary);
   overflow-wrap: anywhere;
 }
-.hubBranch[data-online="true"] {
-  color: var(--koto-status-online);
+.hubNode {
+  margin: 0 0 3px;
 }
-.hubBranch[data-online="true"] span {
+.hubBranch[data-online="true"] .hubNode {
+  color: var(--koto-status-online);
+  border-color: currentColor;
+  box-shadow: 0 0 0 4px var(--koto-status-online-tint);
+}
+.hubBranch[data-online="true"] {
   color: var(--koto-text-primary);
+}
+.hubBranch[data-online="true"] small {
+  color: var(--koto-status-online-text);
 }
