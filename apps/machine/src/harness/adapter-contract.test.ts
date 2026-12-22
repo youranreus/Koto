@@ -769,7 +769,11 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
 
       await waitFor(() => sessionEvents.find((e) => e.event === "session.turn.completed"));
 
-      const planEv = sessionEvents.find((e) => e.event === "session.plan.updated");
+      const plans = sessionEvents.filter((e) => e.event === "session.plan.updated");
+      expect(
+        plans.map((e) => sessionPlanUpdatedPayloadSchema.parse(e.payload).explanation),
+      ).toEqual(["early", "Executing Codex plan"]);
+      const planEv = plans.at(-1);
       expect(planEv).toBeDefined();
       const plan = sessionPlanUpdatedPayloadSchema.parse(planEv?.payload);
       expect(plan.explanation).toBe("Executing Codex plan");
@@ -803,7 +807,9 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       const quotaEvent = parsedTelemetry.find((t) => t.quota !== undefined);
       expect(quotaEvent?.quota?.limitId).toBe("codex-pro");
       expect(quotaEvent?.quota?.primary?.usedPercent).toBe(18.5);
-      expect(await mux.request("harness.usage.read", { harnessId: "codex" })).toMatchObject({
+      expect(
+        await mux.request("harness.usage.read", { harnessId: "codex", cacheOnly: true }),
+      ).toMatchObject({
         status: "ready",
         windows: expect.arrayContaining([expect.objectContaining({ usedPercent: 18.5 })]),
       });

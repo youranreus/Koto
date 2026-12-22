@@ -2055,6 +2055,7 @@ export class MachineDaemon {
           return (await this.harnessCatalog.readSubscriptionUsage(
             parsed.data.harnessId,
             parsed.data.force,
+            parsed.data.cacheOnly,
           )) as unknown as JsonObject;
         }
         case "harness.catalog.get": {

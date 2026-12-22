@@ -471,6 +471,7 @@ export async function readStatus(
 
 export const usageChannel = "desktop:subscription-usage";
 export interface UsageRequest {
+  cacheOnly?: boolean;
   targetKey: string;
   sessionId: string;
   force: boolean;
@@ -483,10 +484,18 @@ export function parseUsage(args: unknown[]): UsageRequest {
     !nonempty(input.targetKey) ||
     !nonempty(input.sessionId) ||
     typeof input.force !== "boolean" ||
-    Object.keys(input).length !== 3
+    ("cacheOnly" in input && typeof input.cacheOnly !== "boolean") ||
+    Object.keys(input).some(
+      (key) => !["cacheOnly", "targetKey", "sessionId", "force"].includes(key),
+    )
   )
     throw new StatusDenied("拒绝访问");
-  return { targetKey: input.targetKey, sessionId: input.sessionId, force: input.force };
+  return {
+    targetKey: input.targetKey,
+    sessionId: input.sessionId,
+    force: input.force,
+    cacheOnly: input.cacheOnly ?? false,
+  };
 }
 export const completionChannel = "desktop:completion";
 type CompletionRequest = import("@koto/client-core").LocalClient["complete"];

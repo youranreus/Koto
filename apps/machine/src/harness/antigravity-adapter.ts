@@ -36,11 +36,12 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
       for (const bucket of group.buckets ?? []) {
         const fraction = bucket.remaining_fraction;
         if (typeof fraction !== "number" || fraction < 0 || fraction > 1) continue;
+        const name = group.name?.replace(/ models$/i, "");
+        const thirdParty = bucket.id.startsWith("3p-") || /^Claude and GPT$/i.test(name);
         windows.push({
           id: bucket.id,
-          group:
-            group.name?.replace(/ models$/i, "") ||
-            (bucket.id.startsWith("3p-") ? "Claude and GPT" : "Gemini"),
+          group: thirdParty ? "Claude 和 GPT" : name || "Gemini",
+          modelFamilies: thirdParty ? ["claude", "gpt"] : ["gemini"],
           usedPercent: Math.round((1 - fraction) * 10000) / 100,
           ...(bucket.window === "weekly"
             ? { windowDurationMins: 10080 }

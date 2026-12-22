@@ -109,6 +109,7 @@ export interface CodexHarnessAdapterOptions {
 }
 
 interface PendingTurnCompletion {
+  earlyPlans?: Record<string, unknown>[];
   compacted?: boolean;
   turnId: string | null;
   settled: boolean;
@@ -1227,6 +1228,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (startedTurnId !== null) {
         proc.activeTurnId = startedTurnId;
         pendingTurn.turnId = startedTurnId;
+        this.flushEarlyPlans(proc, pendingTurn);
       }
 
       // If turn/completed arrived synchronously before turn/start resolved
@@ -1584,6 +1586,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     proc.activeToolItems.clear();
   }
 
+  private flushEarlyPlans(proc: ActiveCodexProcess, pending: PendingTurnCompletion) {
+    const plans = pending.earlyPlans;
+    delete pending.earlyPlans;
+    for (const plan of plans ?? []) {
+      if (plan.turnId === pending.turnId) this.handleNotification(proc, "turn/plan/updated", plan);
+    }
+  }
+
   private handleNotification(proc: ActiveCodexProcess, method: string, params: unknown): void {
     const rec = asRecord(params);
     if (rec === null) {
@@ -1642,6 +1652,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           proc.activeTurnId = started.turn.id;
           if (proc.pendingTurn !== null && proc.pendingTurn.turnId === null) {
             proc.pendingTurn.turnId = started.turn.id;
+            this.flushEarlyPlans(proc, proc.pendingTurn);
           }
           settlePendingTurnStart(proc.pendingTurnStart, started.turn.id);
         }
@@ -1792,6 +1803,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
 
       case "turn/plan/updated": {
+        if (!proc.activeTurnId) {
+          if (proc.pendingTurn && typeof rec.turnId === "string") {
+            proc.pendingTurn.earlyPlans ??= [];
+            proc.pendingTurn.earlyPlans.push(rec);
+          }
+          return;
+        }
         const planNotif = rec as unknown as CodexTurnPlanUpdatedNotification;
         const rawSteps = planNotif.plan;
         if (!Array.isArray(rawSteps)) return;

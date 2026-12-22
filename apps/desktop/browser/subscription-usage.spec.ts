@@ -16,7 +16,7 @@ test("远程会话切换账号忽略旧请求，只有手动重试失败才通�
  const [scope,set]=useState("a");
  const [open,toggle]=useState(false);
  const [errors,notify]=useState([]);
- const read=force=>scope==="a"?new Promise(resolve=>(window.pending??=[]).push(()=>resolve({status:"ready",windows:[{id:"1",usedPercent:88}]}))):Promise.resolve({status:"failed",windows:[]});
+ const read=(force,cacheOnly)=>cacheOnly && window.shared ? Promise.resolve(window.shared) : scope==="a"?new Promise(resolve=>(window.pending??=[]).push(()=>resolve({status:"ready",windows:[{id:"1",usedPercent:88}]}))):Promise.resolve({status:"failed",windows:[]});
  return <><button onClick={()=>set("b")}>切换账号</button><button onClick={()=>toggle(!open)}>信息</button>
  <SessionInfoPanel mode="inline" live session={{project:{device:"远端"}}} info={{remote:true,connected:true,usage:{scope,sessionId:"s",read,model:"m"}}} onNotify={text=>notify(old=>[...old,text])} open={open}/>
  {errors.map((text,i)=><div role="alert" key={i}>{text}</div>)}</>;
@@ -46,4 +46,8 @@ test("远程会话切换账号忽略旧请求，只有手动重试失败才通�
   await retry.click();
   await expect(page.getByRole("alert")).toHaveCount(1);
   await expect(page.getByText("已用 88%")).toHaveCount(0);
+  await page.evaluate(() =>
+    Reflect.set(window, "shared", { status: "ready", windows: [{ id: "1", usedPercent: 47 }] }),
+  );
+  await expect(page.getByText("已用 47%")).toBeVisible();
 });

@@ -15,7 +15,8 @@ it("prioritizes the selected model and keeps stale readings visibly dated", () =
           { id: "a", group: "Gemini", usedPercent: 30 },
           {
             id: "b",
-            group: "Claude and GPT",
+            group: "Claude 和 GPT",
+            modelFamilies: ["claude", "gpt"],
             windowDurationMins: 300,
             usedPercent: 95,
             resetsAt: "2026-12-24T00:00:00Z",
@@ -24,7 +25,7 @@ it("prioritizes the selected model and keeps stale readings visibly dated", () =
       },
     }),
   );
-  expect(html).toContain("Claude and GPT");
+  expect(html).toContain("Claude 和 GPT");
   expect(html).toContain("Gemini");
   expect(html.indexOf("Claude")).toBeLessThan(html.indexOf("Gemini"));
   expect(html).toContain("95%");

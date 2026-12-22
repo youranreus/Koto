@@ -966,6 +966,16 @@ rl.on("line", (line) => {
           effort: typeof params?.effort === "string" ? params.effort : null,
         };
         activeTurns.set(threadId, turnState);
+        if (promptText.includes("RICH_EVENTS")) {
+          for (const id of ["previous", turnId]) {
+            notify("turn/plan/updated", {
+              threadId,
+              turnId: id,
+              explanation: id === turnId ? "early" : "late",
+              plan: [],
+            });
+          }
+        }
 
         send({
           jsonrpc: "2.0",

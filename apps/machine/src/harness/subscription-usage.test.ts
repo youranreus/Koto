@@ -53,7 +53,7 @@ it("reads both Antigravity groups and converts remaining fractions", async () =>
       windowDurationMins: 10080,
       resetsAt: "2026-12-24T05:00:00.000Z",
     },
-    { group: "Claude and GPT", usedPercent: 0 },
+    { group: "Claude 和 GPT", modelFamilies: ["claude", "gpt"], usedPercent: 0 },
   ]);
 });
 
@@ -91,15 +91,15 @@ it("reads Codex account limits with epoch reset and hides a changed login", asyn
  require("readline").createInterface({input:process.stdin}).on("line",line=>{
  const {id,method}=JSON.parse(line);
  if(id==null)return;
- const result=method==="account/read"?{account:{type:"chatgpt",email:"current"}}:method==="account/rateLimits/read"?{rateLimits:{primary:{usedPercent:74,windowDurationMins:300,resetsAt:1735689600}}}:{};
+ const result=method==="account/read"?{account:{type:"chatgpt",email:"current"}}:method==="account/rateLimits/read"?{rateLimits:{limitId:"internal-abc",primary:{usedPercent:74,windowDurationMins:300,resetsAt:1735689600}}}:{};
  console.log(JSON.stringify({id,jsonrpc:"2.0",result}));
  });
  `,
     ],
   });
-  expect(await adapter.readSubscriptionUsage({ email: "current" })).toMatchObject([
-    { usedPercent: 74, resetsAt: "2025-01-01T00:00:00.000Z" },
-  ]);
+  const usage = await adapter.readSubscriptionUsage({ email: "current" });
+  expect(usage?.[0]?.group).toBeUndefined();
+  expect(usage).toMatchObject([{ usedPercent: 74, resetsAt: "2025-01-01T00:00:00.000Z" }]);
   expect(await adapter.readSubscriptionUsage({ email: "other" })).toBeNull();
 });
 
@@ -118,4 +118,23 @@ it("live updates survive slower reads and preserve unrelated windows", async () 
     { id: "seven_day", usedPercent: 11 },
     { id: "five_hour", usedPercent: 50 },
   ]);
+});
+
+it("fills missing periods from the pending read and expires independently of partial events", async () => {
+  let now = 1000;
+  const cache = new SubscriptionUsageCache(() => now);
+  const pending = cache.read("claude", "a", async () => [
+    { id: "five_hour", usedPercent: 10 },
+    { id: "seven_day", usedPercent: 22 },
+  ]);
+  const event = { limitId: "five_hour", primary: { usedPercent: 50 } };
+  cache.update("claude", "a", event);
+  expect((await pending).windows).toEqual([
+    { id: "five_hour", usedPercent: 50 },
+    { id: "seven_day", usedPercent: 22 },
+  ]);
+  now += 59000;
+  cache.update("claude", "a", event);
+  now += 2000;
+  expect((await cache.read("claude", "a", async () => null)).status).toBe("hidden");
 });

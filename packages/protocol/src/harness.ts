@@ -191,10 +191,12 @@ export const harnessSkillsListResultSchema = z.object({
 export type HarnessSkillsListResult = z.infer<typeof harnessSkillsListResultSchema>;
 
 export const subscriptionUsageParamsSchema = z.object({
+  cacheOnly: z.boolean().optional(),
   harnessId: harnessIdSchema,
   force: z.boolean().optional(),
 });
 export const subscriptionWindowSchema = z.object({
+  modelFamilies: z.array(nonEmptyString).optional(),
   id: nonEmptyString,
   group: nonEmptyString.optional(),
   windowDurationMins: nonNegativeInt.optional(),

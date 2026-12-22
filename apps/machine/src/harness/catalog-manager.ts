@@ -252,6 +252,7 @@ export class HarnessCatalogManager {
   async readSubscriptionUsage(
     id: HarnessId,
     force = false,
+    cacheOnly = false,
   ): Promise<import("@koto/protocol").SubscriptionUsage> {
     const adapter = this.adapters.get(id);
     const entry = this.getEntry(id);
@@ -265,6 +266,7 @@ export class HarnessCatalogManager {
       entry.account?.authType === "apiKey"
     )
       return hidden;
+    if (cacheOnly) return this.usage.peek(id, identity);
     const result = await this.usage.read(
       id,
       identity,

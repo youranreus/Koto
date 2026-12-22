@@ -5,7 +5,13 @@ import {
   subscriptionUsageSchema,
 } from "@koto/protocol";
 
-type Slot = { identity: string; value?: SubscriptionUsage; pending?: Promise<SubscriptionUsage> };
+type Slot = {
+  identity: string;
+  fullReadAt?: number;
+  events?: Map<string, SubscriptionWindow>;
+  value?: SubscriptionUsage;
+  pending?: Promise<SubscriptionUsage>;
+};
 const hidden: SubscriptionUsage = { status: "hidden", windows: [] };
 
 // One instance per Machine. Keep only the current login for each tool.
@@ -15,20 +21,25 @@ export class SubscriptionUsageCache {
   constructor(now = Date.now) {
     this.now = now;
   }
+  peek(id: HarnessId, identity: string) {
+    const slot = this.slots.get(id);
+    return slot?.identity === identity ? (slot.value ?? hidden) : hidden;
+  }
   clear(id: HarnessId) {
     this.slots.delete(id);
   }
   update(id: HarnessId, identity: string, quota: import("@koto/protocol").SessionQuotaTelemetry) {
     const changes = quotaWindows(id, quota);
     if (!changes.length) return;
-    const slot = this.slots.get(id);
-    const keep = slot?.identity === identity ? (slot.value?.windows ?? []) : [];
-    const windows = new Map(keep.map((w) => [w.id, w]));
-    for (const change of changes) windows.set(change.id, change);
-    this.slots.set(id, {
-      identity,
-      value: { status: "ready", updatedAt: this.now(), windows: [...windows.values()] },
-    });
+    const old = this.slots.get(id);
+    const slot: Slot = old?.identity === identity ? old : { identity };
+    const windows = new Map(slot.value?.windows.map((w) => [w.id, w]));
+    for (const change of changes) {
+      windows.set(change.id, change);
+      slot.events?.set(change.id, change);
+    }
+    slot.value = { status: "ready", updatedAt: this.now(), windows: [...windows.values()] };
+    this.slots.set(id, slot);
   }
   async read(
     id: HarnessId,
@@ -45,10 +56,13 @@ export class SubscriptionUsageCache {
     if (
       !force &&
       previous?.status === "ready" &&
-      now - (previous.updatedAt ?? 0) < 60000 &&
+      slot.fullReadAt !== undefined &&
+      now - slot.fullReadAt < 60000 &&
       !previous.windows.some((w) => w.resetsAt && Date.parse(w.resetsAt) <= now)
     )
       return previous;
+    const events = new Map<string, SubscriptionWindow>();
+    slot.events = events;
     slot.pending = load()
       .then((windows) => {
         if (!windows) return hidden;
@@ -57,16 +71,25 @@ export class SubscriptionUsageCache {
       })
       .catch(
         (): SubscriptionUsage => ({
-          ...previous,
+          ...slot.value,
           status: "failed",
-          windows: previous?.windows ?? [],
+          windows: slot.value?.windows ?? [],
         }),
       )
       .then((result) => {
         const current = this.slots.get(id);
-        if (current !== slot)
-          return current?.identity === identity ? (current.value ?? hidden) : hidden;
+        if (current !== slot) return hidden;
         delete slot.pending;
+        delete slot.events;
+        if (result.status === "ready") {
+          slot.fullReadAt = result.updatedAt ?? this.now();
+          if (events.size) {
+            const merged = new Map(previous?.windows.map((w) => [w.id, w]));
+            for (const row of result.windows) merged.set(row.id, row);
+            for (const row of events.values()) merged.set(row.id, row);
+            result.windows = [...merged.values()];
+          }
+        }
         slot.value = result;
         return result;
       });
@@ -85,7 +108,7 @@ export function quotaWindows(
   quota: import("@koto/protocol").SessionQuotaTelemetry,
 ): SubscriptionWindow[] {
   const key = quota.limitId ?? id;
-  const group = quota.limitName ?? (id === "codex" && key !== "codex" ? key : undefined);
+  const group = quota.limitName;
   return (["primary", "secondary"] as const).flatMap((period) => {
     const window = quota[period];
     return window

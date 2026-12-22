@@ -28,6 +28,7 @@ import {
   type LocalView,
   type RequestCard,
 } from "./onboarding-types.ts";
+import { completedStepCount, planStatusLabels } from "./session-plan-summary.ts";
 
 function isDirectoryPath(path: string): boolean {
   try {
@@ -491,11 +492,13 @@ export function transcript(
         const parsed = sessionPlanUpdatedPayloadSchema.safeParse(frame.payload);
         if (!parsed.success) break;
         const plan = parsed.data;
-        const labels = { pending: "待处理", in_progress: "进行中", completed: "已完成" };
-        const body = [plan.explanation, ...plan.steps.map((s) => `${labels[s.status]} · ${s.step}`)]
+        const body = [
+          plan.explanation,
+          ...plan.steps.map((s) => `${planStatusLabels[s.status]} · ${s.step}`),
+        ]
           .filter(Boolean)
           .join("\n");
-        const done = plan.steps.filter((step) => step.status === "completed").length;
+        const done = completedStepCount(plan.steps);
         const title = plan.steps.length
           ? `更新任务进度 · ${done}/${plan.steps.length}`
           : "清空任务进度";
@@ -980,7 +983,7 @@ export class LocalDesktop {
     return this.client.workspaceFiles(sessionId);
   }
   async subscriptionUsage(input: import("./access.ts").UsageRequest) {
-    return this.client.subscriptionUsage(input.sessionId, input.force);
+    return this.client.subscriptionUsage(input.sessionId, input.force, input.cacheOnly);
   }
   async complete(input: import("./access.ts").CompletionQuery) {
     const tool = this.catalog.find((h) => h.harnessId === input.harnessId && h.enabled);

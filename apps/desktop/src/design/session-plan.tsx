@@ -2,9 +2,8 @@ import { Icon } from "@koto/design";
 import type { SessionPlanStep } from "@koto/protocol";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { completedStepCount, planStatusLabels } from "../session-plan-summary.ts";
 import "./session-plan.css";
-
-const labels = { completed: "已完成", in_progress: "进行中", pending: "待处理" };
 
 function PlanCount({ value, reduce }: { value: number; reduce: boolean }) {
   return (
@@ -32,7 +31,7 @@ export function SessionPlan({
   running: boolean;
 }) {
   const reduce = Boolean(useReducedMotion());
-  const done = steps.filter((s) => s.status === "completed").length;
+  const done = completedStepCount(steps);
   const complete = steps.length > 0 && done === steps.length;
   const [expanded, setExpanded] = useState(!complete);
   const list = useRef<HTMLUListElement>(null);
@@ -136,7 +135,9 @@ export function SessionPlan({
                           <span
                             role="img"
                             aria-label={
-                              status === "in_progress" && !running ? "已暂停" : labels[status]
+                              status === "in_progress" && !running
+                                ? "已暂停"
+                                : planStatusLabels[status]
                             }
                             className="sessionPlanMark"
                             data-running={running}

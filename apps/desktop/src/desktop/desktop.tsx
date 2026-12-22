@@ -3758,8 +3758,13 @@ function ConnectedWindow({
                     model: model?.id ?? "",
                     revision: view.quotaRevision,
                     running: !!view.turnActive,
-                    read: (force) =>
-                      bridge.subscriptionUsage!({ targetKey: view.targetKey!, sessionId, force }),
+                    read: (force, cacheOnly = false) =>
+                      bridge.subscriptionUsage!({
+                        targetKey: view.targetKey!,
+                        sessionId,
+                        force,
+                        cacheOnly,
+                      }),
                   }
                 : undefined,
             readMetrics: bridge.system

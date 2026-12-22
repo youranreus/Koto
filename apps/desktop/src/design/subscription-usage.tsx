@@ -7,7 +7,7 @@ export interface UsageSource {
   model: string;
   revision: number | undefined;
   running: boolean;
-  read: (force: boolean) => Promise<SubscriptionUsage>;
+  read: (force: boolean, cacheOnly?: boolean) => Promise<SubscriptionUsage>;
 }
 
 export function useSubscriptionUsage(
@@ -19,13 +19,17 @@ export function useSubscriptionUsage(
   const current = useRef({ source, notify });
   current.current = { source, notify };
   const generation = useRef(0);
-  const refresh = useCallback(async (force = false) => {
+  const busy = useRef(false);
+  const refresh = useCallback(async (force = false, cacheOnly = false) => {
+    if (cacheOnly && busy.current) return;
     const { source, notify } = current.current;
     if (!source) return;
     const request = ++generation.current;
+    busy.current = true;
     const value = await source
-      .read(force)
+      .read(force, cacheOnly)
       .catch((): SubscriptionUsage => ({ status: "failed", windows: [] }));
+    if (request === generation.current) busy.current = false;
     if (request !== generation.current || current.current.source?.scope !== source.scope) return;
     if (force && value.status === "failed") notify("暂时无法读取订阅用量，请稍后重试。");
     setState((old) => ({
@@ -40,6 +44,13 @@ export function useSubscriptionUsage(
   const sessionId = source?.sessionId;
   const revision = source?.revision;
   const running = source?.running;
+
+  // Other sessions can update this account while the panel remains open.
+  useEffect(() => {
+    if (!open || !scope) return;
+    const timer = setInterval(() => void refresh(false, true), 2000);
+    return () => clearInterval(timer);
+  }, [open, scope, refresh]);
 
   const last = useRef<UsageSource | undefined>(undefined);
   useEffect(() => {
@@ -95,13 +106,12 @@ export function UsageSection({
   retry: () => void;
 }) {
   if (usage?.status === "hidden") return null;
-  const matches = (row: SubscriptionWindow) =>
-    row.group
-      ?.toLowerCase()
-      .split(/ and |[ /]+/)
-      .some((part) => part && model.toLowerCase().includes(part))
-      ? 1
-      : 0;
+  const selected = model.toLowerCase();
+  const matches = (row: SubscriptionWindow) => {
+    const families =
+      row.modelFamilies ?? row.id.toLowerCase().match(/opus|sonnet|haiku|spark|gemini|claude|gpt/g);
+    return families?.some((family) => selected.includes(family)) ? 1 : 0;
+  };
   const rows = [...(usage?.windows ?? [])].sort((a, b) => matches(b) - matches(a));
   return (
     <>

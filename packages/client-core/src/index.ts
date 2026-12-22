@@ -782,11 +782,12 @@ export class LocalClient {
       throw Error("wrong_project");
     return { branches, worktrees: list.worktrees.filter((w) => w.status === "active") };
   }
-  async subscriptionUsage(sessionId: string, force: boolean) {
+  async subscriptionUsage(sessionId: string, force: boolean, cacheOnly = false) {
     const connection = this.online();
     const session = this.snapshot().session;
     if (!session || session.sessionId !== sessionId) throw Error("wrong_session");
     const result = await connection.request("harness.usage.read", {
+      cacheOnly,
       harnessId: session.harnessId,
       force,
     });
