@@ -511,6 +511,17 @@ export function transcript(
         const parsed = sessionPlanUpdatedPayloadSchema.safeParse(frame.payload);
         if (!parsed.success) break;
         const plan = parsed.data;
+        if (!plan.steps.length && plan.explanation?.trim()) {
+          add(
+            `${turnId}:plan:${plan.itemId ?? "plan"}`,
+            "step",
+            plan.explanation,
+            undefined,
+            undefined,
+            "计划",
+          );
+          break;
+        }
         const body = [
           plan.explanation,
           ...plan.steps.map((s) => `${planStatusLabels[s.status]} · ${s.step}`),

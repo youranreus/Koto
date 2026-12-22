@@ -3448,13 +3448,20 @@ export class SessionManager {
         return;
       }
       const onUsage = this.harnessCatalog?.usageListener(session.harnessId);
+      let descriptionPosition: number | undefined;
       const onPlanUpdate = (update: HarnessPlanUpdate) => {
         if (this.activeDrafts.get(session.sessionId) !== draft) return;
         draft.throttler.flush();
         const revision = JSON.stringify([update.steps, update.explanation]);
         if (draft.lastPlan === revision) return;
         draft.lastPlan = revision;
-        const position = this.store.getLatestSessionSeq(session.sessionId) + 1;
+        // Text-only plan edits keep their anchor. Each checklist snapshot has its own history.
+        const next = this.store.getLatestSessionSeq(session.sessionId) + 1;
+        descriptionPosition =
+          !update.steps.length && update.explanation?.trim()
+            ? (descriptionPosition ?? next)
+            : undefined;
+        const position = descriptionPosition ?? next;
         this.emitValidatedSessionEvent(
           session.sessionId,
           "session.plan.updated",
