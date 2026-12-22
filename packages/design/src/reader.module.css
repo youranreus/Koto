@@ -366,6 +366,9 @@ button.mention {
   padding: 0 3px;
   margin: 0 1px;
 }
+.markdown button.mention:not([data-skill]):hover {
+  background: var(--koto-accent-link-hover);
+}
 .markdown .mention {
   display: inline-flex;
   align-items: baseline;

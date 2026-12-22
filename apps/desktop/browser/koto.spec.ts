@@ -6754,3 +6754,65 @@ test("连续粘贴时立即替换选区，后台完成后保留其间的输入�
     .poll(() => calls.filter((i) => i.kind === "draft").at(-1))
     .toMatchObject({ prompt: "左[shot.png](#att-img0)甲[shot.png](#att-img1)乙丙尾" });
 });
+
+test("历史消息先于工具目录恢复时，技能标签随目录补齐", async ({ page }) => {
+  await page.addInitScript(() => {
+    let ready = false;
+    const view: View = {
+      revision: 1,
+      pending: false,
+      targetKey: "local",
+      connected: true,
+      projectId: "p",
+      projects: [{ id: "p", name: "工作区", path: "/test" }],
+      sessionId: "s",
+      session: { title: "对话", cwd: "/test" },
+      detail: "ready",
+      strategy: {
+        harnessId: "codex",
+        model: "m",
+        levels: [],
+        runtimeMode: "full-access",
+        settled: false,
+      },
+      harnesses: [],
+      rows: [
+        { kind: "user", text: "一系列问题 $to-spec", id: "u" },
+        { kind: "user", text: "$implement-spec 开始实现吧", id: "v" },
+      ],
+    };
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        local: async () => view,
+        listen(fn: (v: View) => void) {
+          const load = () => {
+            ready = true;
+            fn({
+              ...view,
+              revision: 2,
+              harnesses: [{ id: "codex", name: "Codex", models: [{ id: "m", name: "当前" }] }],
+            });
+          };
+          window.addEventListener("catalogReady", load);
+          return () => window.removeEventListener("catalogReady", load);
+        },
+        complete: async () =>
+          ready
+            ? ["to-spec", "implement-spec"].map((label) => ({
+                kind: "skill",
+                label,
+                token: "$" + label,
+              }))
+            : [],
+      },
+    });
+  });
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".userBubble").last()).toContainText("开始实现吧");
+  await page.evaluate(() => window.dispatchEvent(new Event("catalogReady")));
+  await expect(page.locator(".userBubble [data-mention-kind=skill]")).toHaveText(
+    ["To Spec", "Implement Spec"],
+    { timeout: 2500 },
+  );
+});

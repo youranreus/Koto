@@ -2086,18 +2086,29 @@ function ConnectedWindow({
     }
   }, [view.composer, view.pending, projectId, sessionId, submitting]);
 
+  const catalogReady = view.harnesses.some((h) => h.id === activeHarnessId && h.enabled !== false);
+  const skillWorktree = !sessionId ? view.composer?.worktreeId : undefined;
   const hasSkills =
     draft.prompt.includes("$") ||
     !!view.composer?.prompt?.includes("$") ||
     !!view.failed?.prompt?.includes("$") ||
     view.rows.some((row) => row.kind === "user" && row.text.includes("$"));
   useEffect(() => {
-    if (!hasSkills || !complete || !view.connected || !view.targetKey) return;
+    if (
+      !hasSkills ||
+      !complete ||
+      !view.connected ||
+      !view.targetKey ||
+      !catalogReady ||
+      (sessionId && view.detail !== "ready")
+    )
+      return;
     let currentReq = true;
     void complete({
       targetKey: view.targetKey,
       projectId,
       ...(sessionId ? { sessionId } : {}),
+      ...(skillWorktree ? { worktreeId: skillWorktree } : {}),
       harnessId: activeHarnessId,
       kind: "catalog",
       query: "",
@@ -2119,7 +2130,18 @@ function ConnectedWindow({
     return () => {
       currentReq = false;
     };
-  }, [complete, hasSkills, view.connected, view.targetKey, projectId, sessionId, activeHarnessId]);
+  }, [
+    complete,
+    hasSkills,
+    catalogReady,
+    skillWorktree,
+    view.detail,
+    view.connected,
+    view.targetKey,
+    projectId,
+    sessionId,
+    activeHarnessId,
+  ]);
 
   const prompt = submitting || view.pending ? "" : draft.prompt;
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };

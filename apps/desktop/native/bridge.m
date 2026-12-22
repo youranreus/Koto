@@ -187,16 +187,17 @@ static napi_value showQuit(napi_env env, napi_callback_info info) {
     label.alignment = NSTextAlignmentCenter;
     label.maximumNumberOfLines = 2;
     label.lineBreakMode = NSLineBreakByWordWrapping;
-    NSSize textSize = [label.stringValue sizeWithAttributes:@{ NSFontAttributeName:label.font }];
-    [label setFrameSize:NSMakeSize(ceil(textSize.width)+HUD_LABEL_X, ceil(textSize.height)+HUD_LABEL_Y)];
-    NSSize size = NSMakeSize(label.frame.size.width + 2 * HUD_INSET_X, label.frame.size.height + 2 * HUD_INSET_Y);
+    [label sizeToFit];
+    NSSize size = NSMakeSize(NSWidth(label.frame) + 2 * HUD_INSET_X + HUD_LABEL_X,
+                             NSHeight(label.frame) + 2 * HUD_INSET_Y + HUD_LABEL_Y);
     NSRect area = (NSApp.keyWindow.screen ?: NSScreen.mainScreen).visibleFrame;
     [hud setFrame:NSMakeRect(NSMidX(area)-size.width/2, NSMidY(area)-size.height/2, size.width, size.height) display:NO];
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height)];
     view.wantsLayer = YES;
     view.layer.cornerRadius = HUD_RADIUS;
     view.layer.backgroundColor = HUD_BACKGROUND.CGColor;
-    [label setFrameOrigin:NSMakePoint(HUD_INSET_X, HUD_INSET_Y)];
+    [label setFrameOrigin:NSMakePoint((size.width - NSWidth(label.frame)) / 2,
+                                      (size.height - NSHeight(label.frame)) / 2)];
     [view addSubview:label];
     hud.contentView = view;
     [hud orderFrontRegardless];

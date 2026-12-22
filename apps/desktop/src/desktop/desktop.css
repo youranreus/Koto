@@ -3555,7 +3555,7 @@
 }
 .hubConnections {
   border: 0;
-  margin: 14px 16px 4px;
+  margin: 16px 0 4px;
   border-radius: var(--koto-radius-lg);
   background: var(--koto-fill-quaternary);
   min-width: 0;
@@ -3564,7 +3564,6 @@
   overflow-x: auto;
 }
 .hubTree {
-  background: radial-gradient(ellipse at top, var(--koto-accent-link-hover), transparent 65%);
   padding: 18px 0;
 }
 .hubRoot,
@@ -3640,7 +3639,7 @@
 .hubBranch[data-online="true"] .hubNode {
   color: var(--koto-status-online);
   border-color: currentColor;
-  box-shadow: 0 0 0 4px var(--koto-status-online-tint);
+  box-shadow: none;
 }
 .hubBranch[data-online="true"] {
   color: var(--koto-text-primary);

@@ -219,3 +219,23 @@ test("显式同名链接保留文件跳转，重复引用同一附件只显示�
     Reflect.deleteProperty(window, "webkit");
   }
 });
+
+test("同一段里的两个技能保留独立标签，代码和变量保持原文", () => {
+  const root = document.createElement("div");
+  root.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "skills",
+        mode: "coding",
+        user: true,
+        skills: ["to-spec", "implement-spec"],
+        text: "$to-spec 然后 $implement-spec\n\n`$to-spec` 和 $PATH",
+      },
+    }),
+  );
+  expect(
+    [...root.querySelectorAll("[data-mention-kind=skill]")].map((el) => el.textContent),
+  ).toEqual(["to-spec", "implement-spec"]);
+  expect(root.textContent).toContain("$PATH");
+  expect(root.querySelector("code")?.textContent).toBe("$to-spec");
+});

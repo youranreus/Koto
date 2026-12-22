@@ -179,8 +179,25 @@ function sourceMarks(
           String(node.properties.className).includes("math-inline")
         ) {
           const raw = source.slice(position.start.offset, position.end.offset);
-          if (decorate && /\]\((?:#att-|koto-attachment:)/.test(raw)) {
-            targets.push({ node, value: raw });
+          if (
+            decorate &&
+            (/\]\((?:#att-|koto-attachment:)/.test(raw) || skillMentions(raw, skills).length > 0)
+          ) {
+            // The closing dollar belongs to the next token. Keep it with its
+            // text so the decorator can recognize both names in one pass.
+            const next = parent.children[index + 1];
+            let value = raw;
+            if (
+              next?.type === "text" &&
+              next.position &&
+              next.position.start.offset === position.end.offset
+            ) {
+              value += next.value;
+              node.properties["data-md-end"] = next.position.end.offset;
+              parent.children.splice(index + 1, 1);
+            }
+            delete node.properties.className;
+            targets.push({ node, value });
             continue;
           }
           if (!decorate && skillMentions(raw, skills).length > 0) {

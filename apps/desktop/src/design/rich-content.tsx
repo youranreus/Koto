@@ -554,8 +554,10 @@ export function RichMarkdown({
   streaming,
   preview,
   decorate,
+  skillNames,
   attachmentNames,
 }: {
+  skillNames?: readonly string[] | undefined;
   attachmentNames?: readonly string[] | undefined;
   decorate?: React.ComponentProps<typeof Markdown>["decorate"];
   preview?: boolean;
@@ -566,6 +568,7 @@ export function RichMarkdown({
   return (
     <Markdown
       decorate={decorate}
+      skillNames={skillNames}
       attachmentNames={attachmentNames}
       renderImage={(src, alt) => (
         <RichImageView src={src} alt={alt} broken={!src} callbacks={callbacks} />

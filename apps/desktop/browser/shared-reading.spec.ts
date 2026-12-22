@@ -222,6 +222,8 @@ for (const mobile of [false, true]) {
         return color;
       }),
     );
+    await fileLink.hover();
+    await expect(fileLink).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await fileLink.click();
     expect(await page.evaluate(() => Reflect.get(window, "events"))).toEqual(
       expect.arrayContaining([

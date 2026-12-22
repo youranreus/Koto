@@ -507,6 +507,7 @@ export function UserMessageBubble({
           <RichMarkdown
             text={text}
             decorate={decorate}
+            skillNames={skillLabels && text.includes("$") ? [...skillLabels.keys()] : undefined}
             attachmentNames={attachments
               ?.filter((a) => !onOpenFile || a.kind === "image")
               .map((a) => a.name.replace(/（已过期）$/, ""))}

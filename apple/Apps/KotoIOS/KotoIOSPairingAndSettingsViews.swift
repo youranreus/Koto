@@ -917,7 +917,6 @@ private struct HubConnectionDiagram: View {
                                 .frame(width: 40, height: 40)
                                 .background(KotoDesignTokens.Colors.surfaceElevated, in: Circle())
                                 .overlay(Circle().strokeBorder(active ? online : border))
-                                .shadow(color: tint.opacity(0.15), radius: 4)
                             Text(machine.name).font(.caption).foregroundStyle(active ? Color.primary : tint)
                             Text(machine.statusLabel).font(.caption2).foregroundStyle(tint)
                         }
