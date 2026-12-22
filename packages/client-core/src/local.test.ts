@@ -2736,3 +2736,50 @@ test("a reconnect waiting for the directory does not lock cached navigation or s
   });
   expect(writes).toEqual([]);
 });
+
+test("a clipped snapshot restores the plan and ordered replay preserves unfinished steps only", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  const plan = {
+    sessionId: "s",
+    turnId: "t",
+    updatedAt: timestamp,
+    steps: [{ step: "分析", status: "pending" as const }],
+  };
+  await client.connect(
+    createConnection(async (_, frame, receive) => {
+      emit = frame;
+      receive({ ...snapshot, plan });
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  expect(client.snapshot().plan).toEqual(plan);
+  const start = (seq: number, turnId: string) =>
+    emit({
+      ...accepted,
+      seq,
+      event: "session.turn.started",
+      payload: { sessionId: "s", turnId, startedAt: timestamp },
+    });
+  start(3, "t2");
+  expect(client.snapshot().plan).toEqual(plan);
+  const completed = { ...plan, turnId: "t2", steps: [{ step: "分析", status: "completed" }] };
+  emit({ ...accepted, seq: 4, event: "session.plan.updated", payload: completed });
+  emit({ ...accepted, seq: 3, event: "session.plan.updated", payload: plan });
+  expect(client.snapshot().plan).toEqual(completed);
+  emit({ ...accepted, seq: 5, event: "session.plan.updated", payload: plan });
+  expect(client.snapshot().plan).toEqual(completed);
+  start(6, "t3");
+  expect(client.snapshot().plan).toBeUndefined();
+  emit({ ...accepted, seq: 7, event: "session.plan.updated", payload: { ...plan, turnId: "t3" } });
+  emit({
+    ...accepted,
+    seq: 8,
+    event: "session.plan.updated",
+    payload: { ...plan, steps: [], turnId: "t3" },
+  });
+  expect(client.snapshot().plan).toBeUndefined();
+  expect(client.snapshot().detail).toBe("ready");
+});

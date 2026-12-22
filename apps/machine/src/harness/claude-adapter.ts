@@ -31,7 +31,9 @@ import {
   type InteractionMode,
   type JsonValue,
   type RuntimeMode,
+  type SessionPlanStep,
   type SessionTokenUsage,
+  sessionPlanStepSchema,
   type ToolCallStatus,
   type ToolCallSummary,
   toolCallSummarySchema,
@@ -227,7 +229,61 @@ interface StreamToolBlockState {
   inputJson: string;
 }
 
+function taskResult(
+  tasks: Map<string, SessionPlanStep>,
+  name: string,
+  input: unknown,
+  result: unknown,
+): SessionPlanStep[] | undefined {
+  const output = asRecord(result);
+  const args = asRecord(input);
+  if (output?.success === false) return;
+  if (name === "TaskList") {
+    if (!Array.isArray(output?.tasks)) return;
+    const next = new Map<string, SessionPlanStep>();
+    for (const item of output.tasks) {
+      const task = asRecord(item);
+      const parsed = sessionPlanStepSchema.safeParse({
+        id: task?.id,
+        step: task?.subject,
+        status: task?.status,
+      });
+      if (!parsed.success || !parsed.data.id) return;
+      next.set(parsed.data.id, parsed.data);
+    }
+    tasks.clear();
+    for (const [id, step] of next) tasks.set(id, step);
+  } else if (name === "TaskCreate") {
+    const task = asRecord(output?.task);
+    const parsed = sessionPlanStepSchema.safeParse({
+      id: task?.id,
+      step: task?.subject ?? args?.subject,
+      status: task?.status ?? "pending",
+    });
+    if (!parsed.success || !parsed.data.id) return;
+    tasks.set(parsed.data.id, parsed.data);
+  } else if (name === "TaskUpdate") {
+    const id = output?.taskId ?? args?.taskId;
+    if (typeof id !== "string" || !tasks.has(id) || output?.success !== true) return;
+    const status = asRecord(output.statusChange)?.to ?? args?.status;
+    if (status === "deleted") tasks.delete(id);
+    else {
+      const old = tasks.get(id);
+      const parsed = sessionPlanStepSchema.safeParse({
+        id,
+        step: args?.subject ?? old?.step,
+        status: status ?? old?.status,
+      });
+      if (!parsed.success) return;
+      tasks.set(id, parsed.data);
+    }
+  } else return;
+  return [...tasks.values()];
+}
+
 interface ActiveClaudeTurn {
+  readonly tasks: Map<string, SessionPlanStep>;
+  readonly planInputs: Map<string, unknown>;
   compacted?: boolean;
   readonly callbacks: HarnessPromptCallbacks;
   readonly emittedToolCalls: Set<string>;
@@ -281,7 +337,7 @@ const MAX_STDERR_TAIL_BYTES = 4096;
  * Default capabilities for ClaudeHarnessAdapter (@anthropic-ai/claude-agent-sdk).
  * - `steerTurn: false`: mid-turn input automatically degrades to "queue for next turn".
  * - `listSessions: false`: strictly respects ADR-0002 / ADR-0004 (never scans external CLI history).
- * - `planStream: false` & `diffStream: false`: client gracefully hides unsupported telemetry/plan panels.
+ * - Plan snapshots come from successful native task results.
  */
 export function createDefaultClaudeCapabilities(): HarnessCapabilities {
   return harnessCapabilitiesSchema.parse({
@@ -292,7 +348,7 @@ export function createDefaultClaudeCapabilities(): HarnessCapabilities {
     steerTurn: false,
     requestPermission: true,
     thinkingStream: true,
-    planStream: false,
+    planStream: true,
     diffStream: false,
     imageInput: true,
     embeddedContext: true,
@@ -1378,6 +1434,10 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         emittedToolCalls: new Set(),
         activeToolBlocks: new Map(),
         toolNames: new Map(),
+        planInputs: new Map(),
+        tasks: new Map(
+          input.previousPlan?.flatMap((step) => (step.id ? [[step.id, step] as const] : [])),
+        ),
         declinedToolIds: new Set(),
         messageId: randomUUID(),
         streamText: "",
@@ -2240,6 +2300,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
             this.recordChild(session, toolCallId, block);
             continue;
           }
+          if (["TaskCreate", "TaskUpdate", "TaskList", "TodoWrite"].includes(name))
+            turn.planInputs.set(toolCallId, block.input);
           const inputRec = asRecord(block.input);
           const rawInput = normalizeClaudeToolInput(name, block.input);
           const title = formatClaudeToolTitle(name, inputRec);
@@ -2308,6 +2370,35 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           : block.is_error === true
             ? "failed"
             : "completed";
+        const name = turn.toolNames.get(toolCallId);
+        if (status === "completed" && name === "TodoWrite" && turn.planInputs.has(toolCallId)) {
+          const todos =
+            asRecord(msg.tool_use_result)?.newTodos ??
+            asRecord(turn.planInputs.get(toolCallId))?.todos;
+          if (Array.isArray(todos)) {
+            const steps = todos.flatMap((item) => {
+              const todo = asRecord(item);
+              const parsed = sessionPlanStepSchema.safeParse({
+                step: todo?.content,
+                status: todo?.status,
+              });
+              return parsed.success ? [parsed.data] : [];
+            });
+            if (steps.length === todos.length) {
+              turn.tasks.clear();
+              turn.callbacks.onPlanUpdate?.({ steps });
+            }
+          }
+        } else if (status === "completed" && name && turn.planInputs.has(toolCallId)) {
+          const steps = taskResult(
+            turn.tasks,
+            name,
+            turn.planInputs.get(toolCallId),
+            msg.tool_use_result,
+          );
+          if (steps) turn.callbacks.onPlanUpdate?.({ steps });
+        }
+        turn.planInputs.delete(toolCallId);
         const { rawOutput, rawInputPatch } = normalizeClaudeToolOutput(
           turn.toolNames.get(toolCallId),
           msg.tool_use_result,

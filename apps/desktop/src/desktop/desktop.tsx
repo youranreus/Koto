@@ -3702,6 +3702,7 @@ function ConnectedWindow({
           notice,
           handoffBanner,
           sessionInfo: {
+            plan: view.plan,
             remote: Boolean(view.remote),
             connected: view.connected,
             editor: view.editor ?? "system",

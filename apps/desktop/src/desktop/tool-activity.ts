@@ -60,6 +60,8 @@ function localizeFallbackTitle(title: string): string {
 export function toolActivity(
   row: ViewRow,
 ): Omit<ActivityTurnItem, "id" | "status" | "startMs" | "completedAtMs"> {
+  if (row.toolKind === "plan" && row.title)
+    return { kind: "plan", standalone: true, label: row.title, detail: row.text };
   if (!row.toolTitle) {
     const isThinking = row.title === "思考过程";
     return {

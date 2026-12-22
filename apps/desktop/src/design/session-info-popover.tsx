@@ -6,6 +6,7 @@ import zedLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Re
 import { type Editor, editors } from "../settings-access.ts";
 import type { MachineMetricsSample } from "../system-types.ts";
 import type { Session } from "./scenes.ts";
+import { SessionPlan } from "./session-plan.tsx";
 
 const SESSION_INFO_PANEL_WIDTH = 284;
 const SESSION_INFO_RIGHT_INSET = 16;
@@ -31,6 +32,7 @@ export function resolveSessionInfoMode(
 }
 
 export interface SessionInfoBridge {
+  plan?: readonly import("@koto/protocol").SessionPlanStep[] | undefined;
   remote: boolean;
   connected: boolean;
   editor: Editor;
@@ -344,6 +346,11 @@ export function SessionInfoPanel({
         )}
       </div>
 
+      <SessionPlan
+        key={session.id}
+        steps={info?.plan ?? []}
+        running={Boolean(session.running && connected)}
+      />
       <hr className="sessionInfoDivider" />
 
       {/* 2. Machine Runtime Status (CPU / Memory / Disk) */}

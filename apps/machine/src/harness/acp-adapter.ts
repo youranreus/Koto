@@ -1767,7 +1767,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           ? update.entries
           : Array.isArray(update.steps)
             ? update.steps
-            : [];
+            : undefined;
+        if (!rawEntries) return;
         const steps: SessionPlanStep[] = [];
         for (const entry of rawEntries) {
           const rec = asRecord(entry);
@@ -1782,7 +1783,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
             steps.push({ step: stepText, status: normalizeAcpPlanStatus(rec.status) });
           }
         }
-        if (steps.length > 0) {
+        if (steps.length === rawEntries.length) {
           const explanation =
             typeof update.explanation === "string" && update.explanation.trim().length > 0
               ? update.explanation.trim()

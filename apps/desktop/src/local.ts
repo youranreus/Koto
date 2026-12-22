@@ -487,18 +487,27 @@ export function transcript(
         break;
       }
       case "session.plan.updated": {
-        const plan = sessionPlanUpdatedPayloadSchema.parse(frame.payload);
+        // Older offline caches omitted plan payloads.
+        const parsed = sessionPlanUpdatedPayloadSchema.safeParse(frame.payload);
+        if (!parsed.success) break;
+        const plan = parsed.data;
         const labels = { pending: "待处理", in_progress: "进行中", completed: "已完成" };
         const body = [plan.explanation, ...plan.steps.map((s) => `${labels[s.status]} · ${s.step}`)]
           .filter(Boolean)
           .join("\n");
+        const done = plan.steps.filter((step) => step.status === "completed").length;
+        const title = plan.steps.length
+          ? `更新任务进度 · ${done}/${plan.steps.length}`
+          : "清空任务进度";
         add(
-          `${turnId}:plan:${plan.itemId ?? "plan"}`,
+          `${turnId}:plan:${frame.seq}`,
           "step",
-          body || "计划",
+          body || "任务清单已清空",
+          frame.seq,
+          "success",
+          title,
           undefined,
-          undefined,
-          "计划",
+          { toolKind: "plan" },
         );
         break;
       }
@@ -1064,6 +1073,7 @@ export class LocalDesktop {
             ...(handoffBrief ? { handoffBrief } : {}),
           }
         : undefined,
+      plan: state.plan?.steps,
       tokenUsage: latestUsage(state),
       sessionEpoch: state.sessionEpoch,
       completedSeq: state.events.findLast((event) => event.event === "session.turn.completed")?.seq,

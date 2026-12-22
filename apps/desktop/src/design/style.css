@@ -4367,6 +4367,8 @@ body {
 
 /* Floating Session Info Panel (right-anchored to chat edge, persistent when wide, dismissible when narrow) */
 .sessionInfoPanel {
+  max-height: calc(100% - 76px);
+  overflow-y: auto;
   position: absolute;
   top: 60px;
   right: 16px;
@@ -4380,6 +4382,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.sessionInfoPanel > * {
+  flex-shrink: 0;
 }
 
 .sessionInfoPanel.is-inline {

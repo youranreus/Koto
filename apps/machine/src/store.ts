@@ -43,6 +43,7 @@ import {
   type SessionOrigin,
   type SessionRuntimeRequestRespondResult,
   type SessionTurn,
+  sessionPlanUpdatedPayloadSchema,
   sessionRuntimeRequestRespondResultSchema,
   sessionTurnSchema,
   type ToolCallSummary,
@@ -503,6 +504,8 @@ export class MachineStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
 
     this.migrateIfNeeded(options.appVersion ?? "0.1.0");
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_plan
+      ON session_events(session_id, epoch_id, seq) WHERE event = 'session.plan.updated'`);
     this.epochId = this.loadOrInitEpochId();
     this.latestSeq = this.loadOrInitLatestSeq();
   }
@@ -2832,6 +2835,28 @@ export class MachineStore {
         ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
       }),
     );
+  }
+
+  // The plan may predate the contiguous replay window by many turns.
+  getSessionPlan(sessionId: string) {
+    const row = this.db
+      .prepare(`SELECT seq, payload_json FROM session_events
+      WHERE session_id = ? AND epoch_id = ? AND event = 'session.plan.updated'
+      ORDER BY seq DESC LIMIT 1`)
+      .get(sessionId, this.epochId);
+    if (!row || typeof row.payload_json !== "string") return;
+    const plan = sessionPlanUpdatedPayloadSchema.parse(JSON.parse(row.payload_json));
+    if (!plan.steps.length) return;
+    if (
+      plan.steps.every((step) => step.status === "completed") &&
+      this.db
+        .prepare(
+          `SELECT 1 FROM session_events WHERE session_id=? AND epoch_id=? AND seq>? AND event='session.turn.started' LIMIT 1`,
+        )
+        .get(sessionId, this.epochId, Number(row.seq))
+    )
+      return;
+    return plan;
   }
 
   getRecentSessionEvents(sessionId: string, limit = 200): EventFrame[] {

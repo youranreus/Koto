@@ -11327,6 +11327,10 @@
       "$id": "#/$defs/SessionPlanStep",
       "additionalProperties": false,
       "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
         "status": {
           "$ref": "#/$defs/PlanStepStatus"
         },
@@ -11870,6 +11874,9 @@
             "$ref": "#/$defs/RuntimeRequest"
           },
           "type": "array"
+        },
+        "plan": {
+          "$ref": "#/$defs/SessionPlanUpdatedPayload"
         },
         "queuedTurns": {
           "items": {

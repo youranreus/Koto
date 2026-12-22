@@ -117,6 +117,7 @@ export interface LocalView {
         brief: import("@koto/protocol").HandoffBrief;
       }
     | undefined;
+  plan?: readonly import("@koto/protocol").SessionPlanStep[] | undefined;
   tokenUsage?: import("@koto/protocol").SessionTokenUsage | undefined;
   workspaceOptions?:
     | {

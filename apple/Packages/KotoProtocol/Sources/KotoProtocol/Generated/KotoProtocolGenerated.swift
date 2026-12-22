@@ -10642,13 +10642,16 @@ public struct KotoSessionListResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionPlanStep: Codable, Sendable, Equatable {
+    public let id: String?
     public let step: String
     public let status: KotoPlanStepStatus
 
     public init(
+        id: String? = nil,
         step: String,
         status: KotoPlanStepStatus
     ) {
+        self.id = id
         self.step = step
         self.status = status
     }
@@ -11010,6 +11013,7 @@ public struct KotoSessionSnapshot: Codable, Sendable, Equatable {
     public let queuedTurns: [KotoSessionTurn]
     public let pendingRuntimeRequests: [KotoRuntimeRequest]
     public let recentEvents: [KotoEventFrame]
+    public let plan: KotoSessionPlanUpdatedPayload?
     public let draftSnapshot: KotoTurnDraftSnapshotPayload?
     public let generatedAt: String
 
@@ -11021,6 +11025,7 @@ public struct KotoSessionSnapshot: Codable, Sendable, Equatable {
         queuedTurns: [KotoSessionTurn],
         pendingRuntimeRequests: [KotoRuntimeRequest],
         recentEvents: [KotoEventFrame],
+        plan: KotoSessionPlanUpdatedPayload? = nil,
         draftSnapshot: KotoTurnDraftSnapshotPayload? = nil,
         generatedAt: String
     ) {
@@ -11031,6 +11036,7 @@ public struct KotoSessionSnapshot: Codable, Sendable, Equatable {
         self.queuedTurns = queuedTurns
         self.pendingRuntimeRequests = pendingRuntimeRequests
         self.recentEvents = recentEvents
+        self.plan = plan
         self.draftSnapshot = draftSnapshot
         self.generatedAt = generatedAt
     }

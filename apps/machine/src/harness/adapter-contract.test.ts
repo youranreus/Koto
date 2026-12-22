@@ -191,6 +191,35 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
   }
 
   describe.each(CONTRACT_TARGETS)("$name", (target) => {
+    it("retains distinct native plan revisions and explicit clears, ignoring child and missing data", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv();
+      const {
+        session: { sessionId },
+      } = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: target.harnessId },
+          { clientActionId: "plan-create" },
+        ),
+      );
+      const frames: EventFrame[] = [];
+      mux.onEvent((e) => {
+        if (e.channel === sessionChannel(sessionId)) frames.push(e);
+      });
+      await subscribeSession(sessionId);
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "PLAN_NATIVE" },
+        { clientActionId: "plan-prompt" },
+      );
+      await waitFor(() => frames.find((e) => e.event === "session.turn.completed"));
+      const plans = frames
+        .filter((e) => e.event === "session.plan.updated")
+        .map((e) => sessionPlanUpdatedPayloadSchema.parse(e.payload));
+      expect(plans.map((p) => p.steps)).toEqual([[{ step: "检查", status: "pending" }], []]);
+      expect(plans[0]?.itemId).not.toBe(plans[1]?.itemId);
+    });
+
     it("runs session lifecycle, streaming normalization, idle unload, and transparent resume", async () => {
       const { daemon, mux, projectId, subscribeSession } = await bootTestEnv();
 
@@ -979,6 +1008,35 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
   });
 
   describe("ClaudeHarnessAdapter native SDK integration, interrupt, policy & capabilities", () => {
+    it("restores successful Claude task results across turns and clears completed plans only on next start", async () => {
+      const { mux, projectId, subscribeSession } = await bootTestEnv();
+      const {
+        session: { sessionId },
+      } = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "claude" },
+          { clientActionId: "create-plan" },
+        ),
+      );
+      const frames: EventFrame[] = [];
+      mux.onEvent((e) => {
+        if (e.channel === sessionChannel(sessionId)) frames.push(e);
+      });
+      await subscribeSession(sessionId);
+      async function prompt(prompt: string) {
+        frames.length = 0;
+        await mux.request("session.prompt", { sessionId, prompt }, { clientActionId: prompt });
+        await waitFor(() => frames.find((e) => e.event === "session.turn.completed"));
+        return sessionSnapshotSchema.parse(await mux.request("session.snapshot", { sessionId }))
+          .plan?.steps;
+      }
+      expect(await prompt("TASK_CREATE")).toMatchObject([{ step: "开发", status: "pending" }]);
+      expect(await prompt("TASK_LIST")).toMatchObject([{ step: "编写", status: "in_progress" }]);
+      expect(await prompt("TASK_UPDATE")).toMatchObject([{ step: "编写", status: "completed" }]);
+      expect(await prompt("next")).toBeUndefined();
+    });
+
     it("declares accurate v1.0 Claude capabilities without external CLI session scanning or steerTurn", () => {
       const caps = createDefaultClaudeCapabilities();
       expect(caps).toEqual({
@@ -989,7 +1047,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         steerTurn: false,
         requestPermission: true,
         thinkingStream: true,
-        planStream: false,
+        planStream: true,
         diffStream: false,
         imageInput: true,
         embeddedContext: true,

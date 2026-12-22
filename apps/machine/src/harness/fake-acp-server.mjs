@@ -218,6 +218,16 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.includes("PLAN_NATIVE")) {
+      sendUpdate(sessionId, {
+        sessionUpdate: "plan",
+        parentToolCallId: "child",
+        entries: [{ content: "子任务" }],
+      });
+      const plan = [{ content: "检查", status: "pending" }];
+      for (const entries of [plan, plan, undefined, []])
+        sendUpdate(sessionId, { sessionUpdate: "plan", entries });
+    }
     if (promptText.includes("TIMELINE_NATIVE")) {
       sendUpdate(sessionId, {
         sessionUpdate: "agent_message_chunk",

@@ -362,6 +362,7 @@ export const sessionToolCallPayloadSchema = z.object({
 export type SessionToolCallPayload = z.infer<typeof sessionToolCallPayloadSchema>;
 
 export const sessionPlanStepSchema = z.object({
+  id: nonEmptyString.optional(),
   step: nonEmptyString,
   status: planStepStatusSchema,
 });
@@ -536,6 +537,7 @@ export const sessionSnapshotSchema = z.object({
   queuedTurns: z.array(sessionTurnSchema),
   pendingRuntimeRequests: z.array(runtimeRequestSchema),
   recentEvents: z.array(eventFrameSchema),
+  plan: sessionPlanUpdatedPayloadSchema.optional(),
   draftSnapshot: turnDraftSnapshotPayloadSchema.optional(),
   generatedAt: isoTimestamp,
 });

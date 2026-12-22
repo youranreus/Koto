@@ -1756,13 +1756,15 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
       case "turn/plan/updated": {
         const planNotif = rec as unknown as CodexTurnPlanUpdatedNotification;
-        const rawSteps = Array.isArray(planNotif.plan) ? planNotif.plan : [];
+        const rawSteps = planNotif.plan;
+        if (!Array.isArray(rawSteps)) return;
         const steps: SessionPlanStep[] = rawSteps
-          .filter((s) => typeof s?.step === "string" && s.step.length > 0)
+          .filter((s) => typeof s?.step === "string" && s.step.trim().length > 0)
           .map((s) => ({
             step: s.step,
             status: normalizePlanStepStatus(s.status),
           }));
+        if (steps.length !== rawSteps.length) return;
         proc.activeCallbacks?.onPlanUpdate?.({
           ...(typeof planNotif.explanation === "string" && planNotif.explanation.length > 0
             ? { explanation: planNotif.explanation }

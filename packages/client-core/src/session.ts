@@ -7,6 +7,7 @@ import {
   runtimeRequestSchema,
   type SessionSnapshot,
   type SessionTurn,
+  sessionPlanUpdatedPayloadSchema,
   sessionRuntimeRequestCreatedPayloadSchema,
   sessionRuntimeRequestResolvedPayloadSchema,
   sessionToolCallPayloadSchema,
@@ -103,6 +104,18 @@ export function draftOrder(events: EventFrame[], draft: TurnDraftSnapshotPayload
 export class SessionFeed {
   readonly runtime = new Map<string, RuntimeRequest>();
   readonly events: EventFrame[];
+  plan: SessionSnapshot["plan"];
+  private updatePlan(frame: EventFrame) {
+    if (frame.event === "session.plan.updated") {
+      const plan = sessionPlanUpdatedPayloadSchema.parse(frame.payload);
+      this.plan = plan.steps.length ? plan : undefined;
+    } else if (
+      frame.event === "session.turn.started" &&
+      this.plan?.steps.every((step) => step.status === "completed")
+    ) {
+      this.plan = undefined;
+    }
+  }
   readonly session: CodingSession;
   readonly queued: SessionTurn[];
   private readonly channel: string;
@@ -145,6 +158,7 @@ export class SessionFeed {
     this.channel = sessionChannel(target.sessionId);
     const { session, recentEvents, draftSnapshot } = snapshot;
     if (
+      (snapshot.plan && snapshot.plan.sessionId !== session.sessionId) ||
       snapshot.epochId !== epochId ||
       session.sessionId !== target.sessionId ||
       session.machineId !== target.machineId ||
@@ -172,6 +186,7 @@ export class SessionFeed {
       sessionSeqs: { [session.sessionId]: snapshot.sessionSeq },
     });
     this.events = [...recentEvents];
+    this.plan = snapshot.plan;
     this.session = { ...session };
     this.queued = [...snapshot.queuedTurns];
     for (const raw of snapshot.pendingRuntimeRequests) {
@@ -187,6 +202,7 @@ export class SessionFeed {
     }
     this.draft = structuredClone(draftSnapshot);
     for (const event of recentEvents) {
+      if (!snapshot.plan) this.updatePlan(event);
       if (session.activeTurnId && event.payload.turnId === session.activeTurnId) {
         this.applyFinal(event);
         this.notePosition(event);
@@ -285,6 +301,12 @@ export class SessionFeed {
       } else if (frame.payload.turnId === this.session.activeTurnId) {
         this.applyFinal(frame);
       }
+      // A late result from a previous turn remains historical only.
+      if (
+        frame.event !== "session.plan.updated" ||
+        frame.payload.turnId === this.session.activeTurnId
+      )
+        this.updatePlan(frame);
       this.notePosition(frame);
     } catch (error) {
       this.cursor.setSessionCursor(this.session.sessionId, this.session.sessionSeq);

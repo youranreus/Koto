@@ -217,6 +217,7 @@ export interface HarnessPromptAttachment {
 }
 
 export interface HarnessPromptInput {
+  readonly previousPlan?: readonly SessionPlanStep[] | undefined;
   readonly kotoMcp?: KotoMcp;
   readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;

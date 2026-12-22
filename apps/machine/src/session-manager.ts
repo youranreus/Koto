@@ -121,7 +121,7 @@ export interface SessionManagerOptions {
 }
 
 interface ActiveTurnDraft {
-  planPosition?: number;
+  lastPlan?: string;
   messages: import("@koto/protocol").TimelineMessage[];
   target: string;
 
@@ -2934,6 +2934,7 @@ export class SessionManager {
       status: "pending",
     });
     const recentEvents = this.store.getRecentSessionEvents(sessionId, recentEventLimit);
+    const plan = this.store.getSessionPlan(sessionId);
     const draftSnapshot = this.getTurnDraftSnapshot(sessionId);
 
     return sessionSnapshotSchema.parse({
@@ -2944,6 +2945,7 @@ export class SessionManager {
       queuedTurns,
       pendingRuntimeRequests,
       recentEvents,
+      ...(plan ? { plan } : {}),
       ...(draftSnapshot !== undefined ? { draftSnapshot } : {}),
       generatedAt: new Date().toISOString(),
     });
@@ -3440,6 +3442,10 @@ export class SessionManager {
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
           ...harnessPrompt(turn.prompt, harnessAttachments),
+          previousPlan:
+            session.harnessId === "claude"
+              ? this.store.getSessionPlan(session.sessionId)?.steps
+              : undefined,
           runtimeMode: effectiveRuntimeMode,
           interactionMode: "default",
           ...(turnModel !== undefined ? { model: turnModel } : {}),
@@ -3465,14 +3471,17 @@ export class SessionManager {
           onPlanUpdate: (update) => {
             if (this.activeDrafts.get(session.sessionId) !== draft) return;
             draft.throttler.flush();
-            draft.planPosition ??= this.store.getLatestSessionSeq(session.sessionId) + 1;
+            const revision = JSON.stringify([update.steps, update.explanation]);
+            if (draft.lastPlan === revision) return;
+            draft.lastPlan = revision;
+            const position = this.store.getLatestSessionSeq(session.sessionId) + 1;
             this.emitValidatedSessionEvent(
               session.sessionId,
               "session.plan.updated",
               sessionPlanUpdatedPayloadSchema,
               {
-                itemId: `${turn.turnId}:plan`,
-                afterSeq: draft.planPosition,
+                itemId: `${turn.turnId}:plan:${position}`,
+                afterSeq: position,
                 sessionId: session.sessionId,
                 turnId: turn.turnId,
                 ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),

@@ -298,6 +298,7 @@ export class LocalClient {
       epochId: this.record.epochId,
       session: { ...session },
       events: events.map(transcriptEvent),
+      plan: feed.plan,
     };
     try {
       this.storage.history.save(history);
@@ -436,6 +437,7 @@ export class LocalClient {
       failed: this.record?.failed,
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
       events,
+      plan: this.feed ? this.feed.plan : this.savedHistory?.plan,
       historyTruncated: events.length < (session?.sessionSeq ?? 0),
       order: this.feed?.order ?? [],
       draft: this.feed?.draft,
@@ -528,6 +530,7 @@ export class LocalClient {
           this.savedHistory = {
             session: this.feed.session,
             events: this.feed.events,
+            plan: this.feed.plan,
             epochId: selected.epochId,
           };
         this.feed = undefined;

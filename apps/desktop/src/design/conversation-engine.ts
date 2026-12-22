@@ -13,6 +13,7 @@ export type ActivityKind =
   | "agent"
   | "thinking"
   | "askQuestion"
+  | "plan"
   | "task"
   | "approval"
   | "other";
@@ -806,6 +807,8 @@ export function getToolVerbAndTarget(item: ActivityTurnItem): ToolVerbAndTarget 
         target: item.subLabel || item.path || "",
       };
 
+    case "plan":
+      return { verb: item.label, target: "" };
     case "task":
     case "agent":
       return {

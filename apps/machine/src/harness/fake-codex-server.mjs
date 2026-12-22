@@ -502,6 +502,12 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       return;
     }
 
+    if (promptText.includes("PLAN_NATIVE")) {
+      notify("turn/plan/updated", { threadId: "child", turnId, plan: [] });
+      const plan = [{ step: "检查", status: "pending" }];
+      for (const steps of [plan, plan, undefined, []])
+        notify("turn/plan/updated", { threadId, turnId, plan: steps });
+    }
     if (promptText.includes("RICH_EVENTS")) {
       notify("turn/plan/updated", {
         threadId,

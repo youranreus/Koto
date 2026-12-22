@@ -1331,3 +1331,24 @@ test("restored uploads without dimensions keep the original image identity", () 
   });
   expect(rows[0]?.attachments).toMatchObject([{ id: "f", imageVersion: "v", thumbnail: false }]);
 });
+
+test("session plan revisions remain separate expandable records after clearing", () => {
+  const timestamp = "2026-12-22T12:00:00.000Z";
+  const rows = transcript({
+    events: [[{ step: "核对", status: "completed" }], []].map((steps, index) => ({
+      type: "event",
+      epochId: "epoch",
+      channel: "session:s",
+      seq: index + 1,
+      timestamp,
+      event: "session.plan.updated",
+      payload: { sessionId: "s", turnId: "t", itemId: "legacy", steps, updatedAt: timestamp },
+    })),
+    draft: undefined,
+    pending: undefined,
+  });
+  expect(rows).toMatchObject([
+    { toolKind: "plan", title: "更新任务进度 · 1/1", text: "已完成 · 核对" },
+    { toolKind: "plan", title: "清空任务进度", text: "任务清单已清空" },
+  ]);
+});

@@ -267,6 +267,65 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
           emitSingleTextTurn("D", "继续");
           return;
         }
+        if (promptText.startsWith("TASK_")) {
+          function report(name: string, input: unknown, result: unknown, error = false) {
+            const id = randomUUID();
+            emit({
+              type: "assistant",
+              parent_tool_use_id: null,
+              message: { id: randomUUID(), content: [{ type: "tool_use", id, name, input }] },
+            } as unknown as SDKMessage);
+            emit({
+              type: "user",
+              parent_tool_use_id: null,
+              message: { content: [{ type: "tool_result", tool_use_id: id, is_error: error }] },
+              tool_use_result: result,
+            } as unknown as SDKMessage);
+          }
+          if (promptText === "TASK_CREATE")
+            report("TaskCreate", { subject: "开发" }, { task: { id: "1", subject: "开发" } });
+          if (promptText === "TASK_LIST")
+            report(
+              "TaskList",
+              {},
+              { tasks: [{ id: "2", subject: "编写", status: "in_progress" }] },
+            );
+          if (promptText === "TASK_UPDATE") {
+            report("TaskUpdate", { taskId: "2", status: "deleted" }, { success: false });
+            report("TaskUpdate", { taskId: "2", status: "deleted" }, { success: true }, true);
+            report(
+              "TaskUpdate",
+              { taskId: "2", status: "pending" },
+              {
+                success: true,
+                taskId: "2",
+                statusChange: { from: "in_progress", to: "completed" },
+              },
+            );
+          }
+        }
+        if (promptText.includes("PLAN_NATIVE")) {
+          for (const todos of [[{ content: "检查", status: "pending" }], [], []]) {
+            const id = randomUUID();
+            const parent_tool_use_id = todos.length && "child";
+            for (const parent of parent_tool_use_id ? ["child", null] : [null]) {
+              emit({
+                type: "assistant",
+                parent_tool_use_id: parent,
+                message: {
+                  id: randomUUID(),
+                  content: [{ type: "tool_use", id, name: "TodoWrite", input: { todos } }],
+                },
+              } as unknown as SDKMessage);
+              emit({
+                type: "user",
+                parent_tool_use_id: parent,
+                message: { content: [{ type: "tool_result", tool_use_id: id }] },
+                tool_use_result: { newTodos: todos },
+              } as unknown as SDKMessage);
+            }
+          }
+        }
         if (promptText.includes("TIMELINE_NATIVE")) {
           emit({
             type: "assistant",
