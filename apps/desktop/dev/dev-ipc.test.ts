@@ -8,14 +8,20 @@ describe("dev IPC and request boundaries", () => {
   it("registers every request channel used by the shared preload in both main processes", () => {
     const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
     const requests = new Set(
-      Array.from(source("../src/preload.ts").matchAll(/ipcRenderer\.invoke\(\s*(\w+)/g), (m) => m[1]),
+      Array.from(
+        source("../src/preload.ts").matchAll(/ipcRenderer\.invoke\(\s*(\w+)/g),
+        (m) => m[1],
+      ),
     );
     expect(requests.size).toBeGreaterThan(0);
     for (const entry of ["./dev-main.ts", "../src/main.ts"]) {
       const handlers = new Set(
         Array.from(source(entry).matchAll(/ipcMain\.handle\(\s*(\w+)/g), (m) => m[1]),
       );
-      expect([...requests].filter((name) => !handlers.has(name)), entry).toEqual([]);
+      expect(
+        [...requests].filter((name) => !handlers.has(name)),
+        entry,
+      ).toEqual([]);
     }
   });
 

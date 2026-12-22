@@ -1,6 +1,6 @@
 # Mac 会话信息与操作反馈
 
-2026-12-22 两轮讨论已确认，已在本地分支 `integration/spec-164` 集成（`13df881`），待验收。数据归属见 [ADR 0026](../adr/0026-session-plan-and-subscription-usage.md)。
+2026-12-22 两轮讨论已确认，[#164](https://github.com/youranreus/Koto/issues/164) 已验收通过。数据归属见 [ADR 0026](../adr/0026-session-plan-and-subscription-usage.md)。
 
 ## 会话信息
 
