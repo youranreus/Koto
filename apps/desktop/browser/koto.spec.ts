@@ -267,6 +267,7 @@ test("浏览器模拟使用同一输入框，两个回合保留同一会话标�
   await expect(page.locator(".richMarkdown")).toContainText("已收到模拟消息");
   const session = await page.locator(".desktop").getAttribute("data-session");
   await expect(input).toBeEditable();
+  await expect(page.locator("[data-stop-button]")).toHaveCount(0);
   await input.fill("追问");
   await input.press("Enter");
   await expect(page.locator(".richMarkdown").last()).toContainText("模拟回复：已收到「追问」");
@@ -3572,7 +3573,9 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
 
   await expect(page.locator("[data-queue-tray]")).toHaveCount(0);
   for (const prompt of ["回车发送", "点击发送"]) {
+    await input.click();
     await input.fill(prompt);
+    await expect(page.locator(".composerSendBtn")).toBeEnabled();
     await expect(page.getByRole("button", { name: "立即补充" })).toHaveCount(0);
     if (prompt === "回车发送") await input.press("Enter");
     else await page.locator(".composerSendBtn").click();
