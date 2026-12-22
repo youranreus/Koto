@@ -39,6 +39,9 @@ Koto 向 **Harness** 提供的当前 **Coding Session** 的运行信息与 **Cli
 某台 **Machine** 上的代码仓库或工作目录，作为一等上下文对象同时对 ADE 视图与 **Mind** 可见。
 _Avoid_: Workspace, Repo
 
+**Project Instructions**（项目提示词）:
+用户为某台 **Machine** 上的 **Project** 设定的长期指令，适用于该项目下的所有 **Coding Session**，包括 **Mind** 派发的任务所用的会话。
+
 **Session**:
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
