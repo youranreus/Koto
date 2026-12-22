@@ -1,4 +1,5 @@
 import {
+  antigravityPlanSteps,
   applyMessageDelta,
   type CodingSession,
   type EphemeralFrame,
@@ -105,8 +106,23 @@ export class SessionFeed {
   readonly runtime = new Map<string, RuntimeRequest>();
   readonly events: EventFrame[];
   plan: SessionSnapshot["plan"];
-  private updatePlan(frame: EventFrame) {
-    if (frame.event === "session.plan.updated") {
+  private updatePlan(frame: EventFrame, replay = false) {
+    // Older machines supplied only the merged tool record. Recover it on replay
+    // and while connected to an older daemon, without reading assistant text.
+    if (
+      this.session.harnessId === "antigravity" &&
+      (frame.event === "session.tool_call" || frame.event === "session.tool_call.updated") &&
+      (replay || frame.payload.turnId === this.session.activeTurnId)
+    ) {
+      const parsed = sessionToolCallPayloadSchema.safeParse(frame.payload);
+      if (!parsed.success) return;
+      const { sessionId, turnId, toolCall } = parsed.data;
+      const steps = antigravityPlanSteps(toolCall);
+      if (steps)
+        this.plan = steps.length
+          ? { sessionId, turnId, steps, updatedAt: frame.timestamp }
+          : undefined;
+    } else if (frame.event === "session.plan.updated") {
       const plan = sessionPlanUpdatedPayloadSchema.parse(frame.payload);
       this.plan = plan.steps.length ? plan : undefined;
     } else if (
@@ -202,7 +218,7 @@ export class SessionFeed {
     }
     this.draft = structuredClone(draftSnapshot);
     for (const event of recentEvents) {
-      if (!snapshot.plan) this.updatePlan(event);
+      if (!snapshot.plan) this.updatePlan(event, true);
       if (session.activeTurnId && event.payload.turnId === session.activeTurnId) {
         this.applyFinal(event);
         this.notePosition(event);

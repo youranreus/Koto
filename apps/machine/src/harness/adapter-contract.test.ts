@@ -216,7 +216,11 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       const plans = frames
         .filter((e) => e.event === "session.plan.updated")
         .map((e) => sessionPlanUpdatedPayloadSchema.parse(e.payload));
-      expect(plans.map((p) => p.steps)).toEqual([[{ step: "检查", status: "pending" }], []]);
+      expect(plans.map((p) => p.steps)).toEqual([
+        ...(target.harnessId === "antigravity" ? [[{ step: "整理", status: "in_progress" }]] : []),
+        [{ step: "检查", status: "pending" }],
+        [],
+      ]);
       expect(plans[0]?.itemId).not.toBe(plans[1]?.itemId);
     });
 

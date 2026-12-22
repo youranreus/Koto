@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   type AttachmentMetadata,
+  antigravityPlanSteps,
   type CodingSession,
   type EphemeralFrame,
   type EventFrame,
@@ -74,6 +75,7 @@ import {
   type HarnessPermissionDecision,
   type HarnessPermissionHandler,
   type HarnessPermissionRequest,
+  type HarnessPlanUpdate,
   HarnessProcessCrashError,
   type HarnessPromptAttachment,
   type HarnessSessionModelConfigState,
@@ -3437,6 +3439,36 @@ export class SessionManager {
         return;
       }
       const onUsage = this.harnessCatalog?.usageListener(session.harnessId);
+      const onPlanUpdate = (update: HarnessPlanUpdate) => {
+        if (this.activeDrafts.get(session.sessionId) !== draft) return;
+        draft.throttler.flush();
+        const revision = JSON.stringify([update.steps, update.explanation]);
+        if (draft.lastPlan === revision) return;
+        draft.lastPlan = revision;
+        const position = this.store.getLatestSessionSeq(session.sessionId) + 1;
+        this.emitValidatedSessionEvent(
+          session.sessionId,
+          "session.plan.updated",
+          sessionPlanUpdatedPayloadSchema,
+          {
+            itemId: `${turn.turnId}:plan:${position}`,
+            afterSeq: position,
+            sessionId: session.sessionId,
+            turnId: turn.turnId,
+            ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
+            steps: update.steps,
+            updatedAt: new Date().toISOString(),
+          },
+        );
+      };
+      const onTool = (tool: ToolCallSummary | HarnessToolCallUpdate, isUpdate: boolean) => {
+        if (this.activeDrafts.get(session.sessionId) !== draft) return;
+        this.handleToolCallEvent(draft, tool, isUpdate);
+        if (session.harnessId !== "antigravity") return;
+        const merged = draft.toolCalls.get(tool.toolCallId);
+        const steps = merged && antigravityPlanSteps(merged);
+        if (steps) onPlanUpdate({ steps });
+      };
       const promptPromise = adapter.prompt(
         {
           ...runtimeContext,
@@ -3461,36 +3493,9 @@ export class SessionManager {
           ),
           onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
           onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
-          onToolCall: (toolCall) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            this.handleToolCallEvent(draft, toolCall, false);
-          },
-          onToolCallUpdate: (toolCall) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            this.handleToolCallEvent(draft, toolCall, true);
-          },
-          onPlanUpdate: (update) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            draft.throttler.flush();
-            const revision = JSON.stringify([update.steps, update.explanation]);
-            if (draft.lastPlan === revision) return;
-            draft.lastPlan = revision;
-            const position = this.store.getLatestSessionSeq(session.sessionId) + 1;
-            this.emitValidatedSessionEvent(
-              session.sessionId,
-              "session.plan.updated",
-              sessionPlanUpdatedPayloadSchema,
-              {
-                itemId: `${turn.turnId}:plan:${position}`,
-                afterSeq: position,
-                sessionId: session.sessionId,
-                turnId: turn.turnId,
-                ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
-                steps: update.steps,
-                updatedAt: new Date().toISOString(),
-              },
-            );
-          },
+          onToolCall: (tool) => onTool(tool, false),
+          onToolCallUpdate: (tool) => onTool(tool, true),
+          onPlanUpdate,
           onDiffUpdate: (update) => {
             if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.emitValidatedSessionEvent(

@@ -224,6 +224,18 @@ async function handlePrompt(id, params) {
         parentToolCallId: "child",
         entries: [{ content: "子任务" }],
       });
+      for (const status of ["failed", "completed"]) {
+        sendUpdate(sessionId, {
+          sessionUpdate: "tool_call",
+          toolCallId: status,
+          title: "Run update_steps",
+          status: "in_progress",
+          rawInput: {
+            steps: [{ title: "整理", status: status === "failed" ? "done" : "in_progress" }],
+          },
+        });
+        sendUpdate(sessionId, { sessionUpdate: "tool_call_update", toolCallId: status, status });
+      }
       const plan = [{ content: "检查", status: "pending" }];
       for (const entries of [plan, plan, undefined, []])
         sendUpdate(sessionId, { sessionUpdate: "plan", entries });

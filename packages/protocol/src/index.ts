@@ -781,6 +781,7 @@ export {
 } from "./pty.ts";
 export { buildProtocolJsonSchema } from "./schema.ts";
 export {
+  antigravityPlanSteps,
   applyMessageDelta,
   CODING_SESSION_STATUSES,
   type CodingSession,

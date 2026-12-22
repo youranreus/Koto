@@ -2783,3 +2783,50 @@ test("a clipped snapshot restores the plan and ordered replay preserves unfinish
   expect(client.snapshot().plan).toBeUndefined();
   expect(client.snapshot().detail).toBe("ready");
 });
+
+test("Antigravity restores update_steps from a tool-only snapshot and follows successful changes", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  const update = (
+    seq: number,
+    steps: import("@koto/protocol").JsonValue[],
+    status = "completed",
+  ) => ({
+    ...accepted,
+    event: "session.tool_call.updated",
+    seq,
+    payload: {
+      sessionId: "s",
+      turnId: "t",
+      toolCall: { toolCallId: String(seq), title: "Run update_steps", status, rawInput: { steps } },
+    },
+  });
+  const steps = [
+    { title: "整理", status: "in_progress" },
+    { title: "开发", status: "pending" },
+  ];
+  await client.connect(
+    createConnection(async (_, frame, receive) => {
+      emit = frame;
+      receive({
+        ...snapshot,
+        session: { ...session, harnessId: "antigravity" },
+        recentEvents: [update(2, steps)],
+      });
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  expect(client.snapshot().plan?.steps).toEqual([
+    { step: "整理", status: "in_progress" },
+    { step: "开发", status: "pending" },
+  ]);
+  emit(update(3, [], "failed"));
+  emit(update(4, [{}]));
+  expect(client.snapshot().plan?.steps).toHaveLength(2);
+  emit(update(5, [{ title: "整理", status: "done" }]));
+  expect(client.snapshot().plan?.steps).toEqual([{ step: "整理", status: "completed" }]);
+  emit(update(6, []));
+  expect(client.snapshot().plan).toBeUndefined();
+});

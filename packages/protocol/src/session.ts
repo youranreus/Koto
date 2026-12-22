@@ -368,6 +368,32 @@ export const sessionPlanStepSchema = z.object({
 });
 export type SessionPlanStep = z.infer<typeof sessionPlanStepSchema>;
 
+// Antigravity reports update_steps as a tool call, sometimes without an ACP plan.
+// Parse the whole list atomically: only an explicit empty array clears the plan.
+const antigravitySteps = z.object({
+  steps: z.array(
+    z.object({
+      title: z.string().trim().min(1),
+      status: z.enum(["pending", "in_progress", "done", "completed", "failed", "skipped"]),
+    }),
+  ),
+});
+
+export function antigravityPlanSteps(tool: ToolCallSummary): SessionPlanStep[] | undefined {
+  if (tool.status !== "completed" || !/^(?:Run )?update_steps$/.test(tool.title)) return;
+  const parsed = antigravitySteps.safeParse(tool.rawInput);
+  if (!parsed.success) return;
+  return parsed.data.steps.map(({ title, status }) => ({
+    step: title,
+    status:
+      status === "done" || status === "completed"
+        ? "completed"
+        : status === "in_progress"
+          ? "in_progress"
+          : "pending",
+  }));
+}
+
 export const sessionPlanUpdatedPayloadSchema = z.object({
   itemId: nonEmptyString.optional(),
   afterSeq: nonNegativeInt.optional(),
