@@ -106,6 +106,7 @@ import {
 import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
 import { OnboardingModal } from "./onboarding-modal.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
+import { revealWorkspacePath } from "./reveal-file.ts";
 import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
@@ -807,6 +808,7 @@ export interface ConnectedDesktop {
     resize: (width: number) => void;
     openFiles: () => void;
     openFile: (location: { path: string; line?: number }) => void;
+    revealFile?: ((location: { path: string }) => void) | undefined;
     openDiff: () => void;
     openTerminal: (source?: "menu" | "keyboard" | "button") => void;
     openHtml: (payload: { title: string; html: string }) => void;
@@ -3624,6 +3626,21 @@ function ConnectedWindow({
                 void openLink(targetHref).then((msg) => pushToast({ message: msg }));
               }
             },
+            revealFile:
+              !view.remote && view.connected && workbenchTarget && bridge.system
+                ? ({ path: rawPath }) => {
+                    void revealWorkspacePath({
+                      system: bridge.system,
+                      target: workbenchTarget,
+                      cwd: path,
+                      rawPath,
+                      remote: view.remote,
+                      connected: view.connected,
+                      onNotify: (message, tone) =>
+                        pushToast(tone ? { message, tone } : { message }),
+                    });
+                  }
+                : undefined,
             openDiff: openLiveDiff,
             openTerminal: (source = "keyboard") => openLiveTerminal(source),
             openHtml: openLiveHtml,

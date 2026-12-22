@@ -16,6 +16,7 @@ import {
 import { LiveWorkbenchDiff } from "./live-workbench-diff.tsx";
 import { LiveWorkbenchFiles } from "./live-workbench-files.tsx";
 import { LiveWorkbenchTerminal } from "./live-workbench-terminal.tsx";
+import { revealWorkspacePath } from "./reveal-file.ts";
 import {
   type LiveWorkbenchTransient,
   type ResolvedLiveTab,
@@ -99,6 +100,17 @@ export function LiveWorkbenchPanel({
   onNotify,
 }: LiveWorkbenchPanelProps) {
   const terminalRuntime = useTerminalRuntime();
+  const revealPath = (rawPath: string) => {
+    void revealWorkspacePath({
+      system: bridge.system,
+      target,
+      cwd: directory,
+      rawPath,
+      remote: Boolean(view.remote),
+      connected: view.connected,
+      onNotify,
+    });
+  };
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
@@ -359,17 +371,28 @@ export function LiveWorkbenchPanel({
                           {tab.pinned ? "取消固定" : "固定页签"}
                         </ContextMenu.Item>
                       )}
-                      {tab.kind === "file" && tab.path && (
-                        <ContextMenu.Item
-                          onSelect={() => {
-                            const abs = `${directory.replace(/\/+$/, "")}/${tab.path}`;
-                            copyText(abs, `已复制路径：${abs}`);
-                          }}
-                        >
-                          <Icon name="copy" size="sm" />
-                          复制路径
-                        </ContextMenu.Item>
-                      )}
+                      {(() => {
+                        const tabPath = tab.kind === "file" ? tab.path : undefined;
+                        if (!tabPath) return null;
+                        return (
+                          <>
+                            {!view.remote && view.connected && bridge.system && (
+                              <ContextMenu.Item onSelect={() => revealPath(tabPath)}>
+                                <Icon name="folder-open" size="sm" />用 Finder 打开
+                              </ContextMenu.Item>
+                            )}
+                            <ContextMenu.Item
+                              onSelect={() => {
+                                const abs = `${directory.replace(/\/+$/, "")}/${tabPath}`;
+                                copyText(abs, `已复制路径：${abs}`);
+                              }}
+                            >
+                              <Icon name="copy" size="sm" />
+                              复制路径
+                            </ContextMenu.Item>
+                          </>
+                        );
+                      })()}
                       {tab.kind === "terminal" && termId && (
                         <>
                           <ContextMenu.Item
@@ -570,6 +593,9 @@ export function LiveWorkbenchPanel({
                 onChangeLayout(saveReviewState(layout, review), scrolling)
               }
               onOpenFile={(path) => onOpenFile({ path, line: 1 }, { pin: false })}
+              onRevealFile={
+                !view.remote && view.connected && bridge.system ? revealPath : undefined
+              }
               onQuoteToDraft={quoteAndUnmaximize}
               onNotify={onNotify}
             />

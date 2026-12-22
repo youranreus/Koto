@@ -1812,6 +1812,12 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             void connected.openLink(line ? `${path}:${line}` : path).then(notify);
           }
         },
+        onRevealFile:
+          current && connected.workbench?.revealFile
+            ? ({ path, href }) => {
+                connected.workbench?.revealFile?.({ path: href ?? path });
+              }
+            : undefined,
         onOpenHtml: current
           ? connected.workbench?.available
             ? (payload) => connected.workbench?.openHtml(payload)
@@ -1831,6 +1837,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         collapseToolCalls: prefs.collapseToolCalls,
         offline,
         onOpenFile: openFileRequest,
+        onRevealFile: ({ path }) => notify(`已模拟用 Finder 打开：${path}`),
         onOpenHtml: openHtmlRequest,
         onOpenLink: (url, title) => notify(`已模拟打开链接：${title}（${url}）`),
         onQuoteReference: (refStr) => {

@@ -26,7 +26,7 @@ import {
 import { imageReader } from "./attachment-image.ts";
 import type { AttachmentInput } from "./attachments.ts";
 import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
-import { type HubServices, hubServices } from "./hub-services.ts";
+import { type HubServices, hubServices, type LocalPresenceUpdate } from "./hub-services.ts";
 import { subscriptions } from "./loopback.ts";
 import { postAttachment, postFileParts, textInput } from "./pastes.ts";
 import type { LocalConnection } from "./types.ts";
@@ -183,12 +183,14 @@ export async function connectHub(
     )
       throw invalid();
     const listeners = new Set<(snapshot: HubDirectorySnapshot) => void>();
+    const localPresenceListeners = new Set<(update: LocalPresenceUpdate) => void>();
     let closed = false;
     const close = () => {
       if (closed) return;
       closed = true;
       for (const member of members) member.close();
       listeners.clear();
+      localPresenceListeners.clear();
       void adapter.close();
     };
     connection.onClose(close);
@@ -264,6 +266,11 @@ export async function connectHub(
         snapshot.epochId,
         () => !closed,
         connection.handshake.negotiatedCapabilities.includes("readProgressV1"),
+        (listener) => {
+          if (closed) return () => {};
+          localPresenceListeners.add(listener);
+          return () => localPresenceListeners.delete(listener);
+        },
       ),
       onAssistantName(listener) {
         // Read settings without blocking machine discovery. A live change takes
@@ -312,19 +319,39 @@ export async function connectHub(
       onLocalPresence(id, listener) {
         if (!excluded.has(id)) return;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let polled = false;
+        let last: MachineState | undefined;
         async function refreshPresence() {
           let local: MachineState | undefined;
+          let valid = false;
           try {
             const result = hubMachinesListResultSchema.parse(
               await mux.request("hub.machines.list", {}),
             );
-            if (result.epochId === snapshot.epochId)
+            if (result.epochId === snapshot.epochId) {
               local = result.machines.find((m) => m.machineId === id);
+              valid = true;
+            }
           } catch {
             /* A failed read leaves the link unknown. */
           }
           if (closed) return;
           listener(local);
+          if (valid) {
+            const changed =
+              !polled ||
+              local?.machineId !== last?.machineId ||
+              local?.status !== last?.status ||
+              local?.panicLocked !== last?.panicLocked ||
+              local?.name !== last?.name ||
+              local?.epochId !== last?.epochId;
+            polled = true;
+            last = local;
+            if (changed) {
+              for (const notify of localPresenceListeners)
+                notify({ machineId: id, machine: local ? structuredClone(local) : undefined });
+            }
+          }
           timer = setTimeout(refreshPresence, 15000);
           timer.unref();
         }

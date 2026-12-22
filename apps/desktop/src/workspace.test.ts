@@ -1757,3 +1757,184 @@ test.for(["success", "failure"])(
     expect(publish.mock.calls.flatMap(([view]) => (view.error ? [view.error] : []))).toEqual([]);
   },
 );
+
+test("assistant automatically retries and recovers MindClient when Hub stays connected", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const io = services();
+  io.connect.mockResolvedValueOnce(machine("mac"));
+  const createdAt = "2020-01-01T00:00:00.000Z";
+  const session = {
+    sessionId: "main",
+    title: "助理",
+    status: "idle",
+    messageCount: 0,
+    linkedTaskIds: [],
+    createdAt,
+    updatedAt: createdAt,
+  };
+  let failMind = true;
+  const eventListeners = new Set<
+    (frame: { event: string; payload: Record<string, unknown> }) => void
+  >();
+  const request = vi.fn(async (method: string) => {
+    if (method === "mind.session.list") {
+      if (failMind) throw Error("mind_unavailable");
+      return { epochId: "e", hubSeq: 1, sessions: [session] };
+    }
+    if (method === "mind.session.get") {
+      if (failMind) throw Error("mind_get_failed");
+      return { session, messages: [] };
+    }
+    if (method === "hub.machines.list") {
+      return { machines: [], epochId: "e", hubSeq: 1 };
+    }
+    if (method === "panic.status") {
+      return { global: { active: false, scope: "global" }, machines: [], epochId: "e", seq: 1 };
+    }
+    if (method === "dispatch.proposal.list") {
+      return { proposals: [], pendingCount: 0, totalCount: 0, epochId: "e", hubSeq: 1 };
+    }
+    if (method === "hub.sessions.list") {
+      return { sessions: [], totalCount: 0, epochId: "e", hubSeq: 1 };
+    }
+    if (method === "kanban.board.get") {
+      return {
+        board: { tasks: [], totalCount: 0, epochId: "e", hubSeq: 1 },
+        epochId: "e",
+        hubSeq: 1,
+      };
+    }
+    throw Error(`unexpected_request:${method}`);
+  });
+  io.open.mockResolvedValueOnce({
+    ...hub(),
+    services: {
+      hubId: "h",
+      deviceId: "client",
+      epochId: "e",
+      connected: true,
+      onClose: () => () => {},
+      onEvent: (fn) => {
+        eventListeners.add(
+          fn as (frame: { event: string; payload: Record<string, unknown> }) => void,
+        );
+        return () =>
+          eventListeners.delete(
+            fn as (frame: { event: string; payload: Record<string, unknown> }) => void,
+          );
+      },
+      subscribeMind: async () => () => {},
+      request,
+      uploadAttachment: async () => ({}),
+    },
+  });
+
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "connect", targetKey: app.currentView().targetKey ?? "" });
+  await vi.advanceTimersByTimeAsync(1);
+  // Dispatch succeeded while Mind failed on initial connect.
+  expect(app.currentView().hubStatus).toBe("connected");
+  expect(app.currentView().assistant?.dispatch.connected).toBe(true);
+  expect(app.currentView().assistant?.connected).toBe(false);
+  expect(app.currentView().assistant?.connectionError).toBe("助理连接未就绪，正在自动重试。");
+
+  // Mind recovers automatically on retry without Hub reconnecting.
+  failMind = false;
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(app.currentView().assistant?.connected).toBe(true);
+  expect(app.currentView().assistant?.connectionError).toBeUndefined();
+
+  // A subsequent refresh failure disconnects Mind, and retry recovers it again.
+  failMind = true;
+  for (const fn of eventListeners) {
+    fn({ event: "mind.session.updated", payload: { sessionId: "main" } });
+  }
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.currentView().assistant?.connected).toBe(false);
+
+  failMind = false;
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(app.currentView().assistant?.connected).toBe(true);
+});
+
+test("MindClient switches to the Hub's new primary session instead of staying offline after restart", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const createdAt = "2020-01-01T00:00:00.000Z";
+  const makeSession = (sessionId: string) => ({
+    sessionId,
+    title: "助理",
+    status: "idle" as const,
+    messageCount: 0,
+    linkedTaskIds: [],
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let currentSession = makeSession("main-1");
+  const makeHubServices = () => ({
+    hubId: "h",
+    deviceId: "client",
+    epochId: "e",
+    connected: true,
+    onClose: () => () => {},
+    onEvent: () => () => {},
+    subscribeMind: async () => () => {},
+    uploadAttachment: async () => ({}),
+    request: vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "mind.session.list")
+        return { epochId: "e", hubSeq: 1, sessions: [currentSession] };
+      if (method === "mind.session.get") {
+        expect(params?.sessionId).toBe(currentSession.sessionId);
+        return { session: currentSession, messages: [] };
+      }
+      if (method === "hub.machines.list") return { machines: [], epochId: "e", hubSeq: 1 };
+      if (method === "panic.status")
+        return { global: { active: false, scope: "global" }, machines: [], epochId: "e", seq: 1 };
+      if (method === "dispatch.proposal.list")
+        return { proposals: [], pendingCount: 0, totalCount: 0, epochId: "e", hubSeq: 1 };
+      if (method === "hub.sessions.list")
+        return { sessions: [], totalCount: 0, epochId: "e", hubSeq: 1 };
+      if (method === "kanban.board.get")
+        return {
+          board: { tasks: [], totalCount: 0, epochId: "e", hubSeq: 1 },
+          epochId: "e",
+          hubSeq: 1,
+        };
+      throw Error(`unexpected_request:${method}`);
+    }),
+  });
+
+  const io1 = services();
+  io1.connect.mockResolvedValueOnce(machine("mac"));
+  io1.open.mockResolvedValueOnce({ ...hub(), services: makeHubServices() });
+  const app1 = new DesktopWorkspace(dir, p, io1, vi.fn());
+  await app1.run({ kind: "connect", targetKey: app1.currentView().targetKey ?? "" });
+  await vi.waitFor(() => expect(app1.currentView().assistant?.connected).toBe(true));
+  expect(app1.currentView().assistant?.sessionId).toBe("main-1");
+  app1.close();
+
+  // Simulate Hub rotating/updating primary session before next launch.
+  currentSession = makeSession("main-2");
+  const io2 = services();
+  io2.connect.mockResolvedValueOnce(machine("mac"));
+  io2.open.mockResolvedValueOnce({ ...hub(), services: makeHubServices() });
+  const app2 = new DesktopWorkspace(dir, open(), io2, vi.fn());
+  onTestFinished(() => app2.close());
+  await app2.run({ kind: "connect", targetKey: app2.currentView().targetKey ?? "" });
+  await vi.waitFor(() => expect(app2.currentView().assistant?.connected).toBe(true));
+  expect(app2.currentView().assistant?.sessionId).toBe("main-2");
+});

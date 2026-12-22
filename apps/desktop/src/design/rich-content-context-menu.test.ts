@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { DesignProvider } from "@koto/design";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { RichMarkdown } from "./rich-content.tsx";
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+describe("RichMarkdown file context menu", () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("opens custom ContextMenu on right-click and invokes onRevealFile for Finder", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onOpenFile = vi.fn();
+    const onRevealFile = vi.fn();
+
+    act(() => {
+      root.render(
+        createElement(
+          DesignProvider,
+          null,
+          createElement(RichMarkdown, {
+            text: "产物：[KotoMac.app](apps/desktop/dist/KotoMac.app)",
+            callbacks: {
+              sessionKind: "coding",
+              onOpenFile,
+              onRevealFile,
+            },
+          }),
+        ),
+      );
+    });
+
+    const pill = container.querySelector<HTMLButtonElement>(
+      "button[title='apps/desktop/dist/KotoMac.app']",
+    );
+    expect(pill).toBeTruthy();
+
+    act(() => {
+      pill?.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 40,
+          clientY: 50,
+        }),
+      );
+    });
+
+    const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const finderItem = items.find((el) => el.textContent?.includes("用 Finder 打开"));
+    expect(finderItem).toBeTruthy();
+    expect(items.some((el) => el.textContent?.includes("打开文件"))).toBe(true);
+    expect(items.some((el) => el.textContent?.includes("复制路径"))).toBe(true);
+
+    act(() => {
+      finderItem?.click();
+    });
+
+    expect(onRevealFile).toHaveBeenCalledWith({
+      href: "apps/desktop/dist/KotoMac.app",
+      path: "apps/desktop/dist/KotoMac.app",
+      line: undefined,
+      label: "apps/desktop/dist/KotoMac.app",
+    });
+    expect(onOpenFile).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+  });
+});

@@ -19,44 +19,154 @@ function draft(input: Snapshot["draft"]) {
 function operation(op: Snapshot["pending"]) {
   return op && { clientActionId: op.clientActionId, input: draft(op.input) };
 }
+function describeMindConnectionError(error: unknown): string {
+  if (error && typeof error === "object") {
+    const code = "code" in error && typeof error.code === "string" ? error.code : "";
+    const retryable = "retryable" in error && error.retryable === true;
+    const details =
+      "details" in error && error.details && typeof error.details === "object"
+        ? (error.details as { reason?: unknown })
+        : undefined;
+    if (code === "timeout") return "连接助理服务超时，正在自动重试。";
+    if (code === "unauthorized" || code === "forbidden")
+      return "助理服务鉴权失败，请检查 Hub 配对状态。";
+    if (details?.reason === "hermes_not_configured" || code === "not_found")
+      return "Hub 上的助理服务未就绪，正在自动重试。";
+    if (code === "unavailable" || retryable) return "Hub 上的助理服务暂时不可用，正在自动重试。";
+    if (code) return "助理服务连接异常，正在自动重试。";
+  }
+  const message = error instanceof Error ? error.message : "";
+  if (message === "wrong_hub") return "Hub 会话状态已变更，正在重新同步。";
+  if (message === "primary_changed") return "助理主会话已切换，正在重新同步。";
+  if (/timeout/i.test(message)) return "连接助理服务超时，正在自动重试。";
+  return "助理连接未就绪，正在自动重试。";
+}
+
 export class AssistantDesktop {
   private readonly mind: MindClient;
   private readonly tasks: TaskClient;
   private readonly dispatch: DispatchClient;
   private readonly unsubscribe: (() => void)[];
+  private readonly changed: () => void;
   private services: HubServices | undefined;
+  private offServices: (() => void) | undefined;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryDelay = 1000;
+  private connecting: Promise<unknown> | undefined;
+  private connectionError: string | undefined;
   constructor(root: string, hubId: string, deviceId: string, changed: () => void) {
     this.mind = new MindClient(root, hubId, deviceId);
     this.tasks = new TaskClient(this.mind);
     this.dispatch = new DispatchClient(root);
+    this.changed = changed;
+    const notify = () => {
+      if (this.mind.snapshot().connected) this.connectionError = undefined;
+      this.syncRetry();
+      changed();
+    };
     this.unsubscribe = [
-      this.mind.subscribe(changed),
-      this.tasks.subscribe(changed),
-      this.dispatch.subscribe(changed),
+      this.mind.subscribe(notify),
+      this.tasks.subscribe(notify),
+      this.dispatch.subscribe(notify),
     ];
+  }
+  private hasDisconnectedClient() {
+    return (
+      !this.mind.snapshot().connected ||
+      !this.tasks.snapshot().connected ||
+      !this.dispatch.snapshot().connected
+    );
+  }
+  private clearRetry() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+  private scheduleRetry(services: HubServices) {
+    if (this.retryTimer || this.services !== services || !services.connected) return;
+    const delay = this.retryDelay;
+    this.retryDelay = Math.min(30000, this.retryDelay * 2);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.services !== services || !services.connected || !this.hasDisconnectedClient())
+        return;
+      this.connect(services);
+    }, delay);
+    this.retryTimer.unref?.();
+  }
+  private syncRetry() {
+    const services = this.services;
+    if (!services?.connected) {
+      this.clearRetry();
+      return;
+    }
+    if (!this.hasDisconnectedClient()) {
+      this.retryDelay = 1000;
+      this.clearRetry();
+      return;
+    }
+    if (!this.connecting && !this.retryTimer) {
+      this.scheduleRetry(services);
+    }
+  }
+  private connectPending(services: HubServices) {
+    this.clearRetry();
+    const pending: Promise<unknown>[] = [];
+    if (!this.mind.snapshot().connected) {
+      pending.push(
+        this.mind.connect(services).catch((error) => {
+          console.warn("[AssistantDesktop] mind connect failed:", error);
+          if (this.services === services && services.connected) {
+            const nextError = describeMindConnectionError(error);
+            if (this.connectionError !== nextError) {
+              this.connectionError = nextError;
+              this.changed();
+            }
+          }
+          throw error;
+        }),
+      );
+    }
+    if (!this.tasks.snapshot().connected) pending.push(this.tasks.connect(services));
+    if (!this.dispatch.snapshot().connected) pending.push(this.dispatch.connect(services));
+    if (pending.length === 0) {
+      this.retryDelay = 1000;
+      return;
+    }
+    const task = Promise.allSettled(pending).finally(() => {
+      if (this.connecting === task) this.connecting = undefined;
+      if (this.services === services) this.syncRetry();
+    });
+    this.connecting = task;
   }
   connect(services: HubServices) {
     if (this.services === services) {
-      const pending: Promise<unknown>[] = [];
-      if (!this.mind.snapshot().connected) pending.push(this.mind.connect(services));
-      if (!this.tasks.snapshot().connected) pending.push(this.tasks.connect(services));
-      if (!this.dispatch.snapshot().connected) pending.push(this.dispatch.connect(services));
-      if (pending.length > 0) void Promise.allSettled(pending);
+      if (this.connecting || !services.connected) return;
+      this.connectPending(services);
       return;
     }
+    this.clearRetry();
+    this.offServices?.();
+    this.offServices = undefined;
+    this.retryDelay = 1000;
+    this.connecting = undefined;
+    this.connectionError = undefined;
     this.services = services;
-    void Promise.allSettled([
-      this.mind.connect(services),
-      this.tasks.connect(services),
-      this.dispatch.connect(services),
-    ]);
+    this.offServices = services.onClose(() => {
+      if (this.services === services) this.clearRetry();
+    });
+    this.connectPending(services);
   }
   close() {
+    this.clearRetry();
+    this.offServices?.();
+    this.offServices = undefined;
+    this.connecting = undefined;
+    this.connectionError = undefined;
+    this.services = undefined;
     for (const off of this.unsubscribe) off();
     this.mind.disconnect();
     this.tasks.disconnect();
     this.dispatch.disconnect();
-    this.services = undefined;
   }
   async attachment(sessionId: string, id: string, save: boolean) {
     const services = this.services;
@@ -98,6 +208,7 @@ export class AssistantDesktop {
       connected,
       busy,
       checked,
+      ...(this.connectionError && !connected ? { connectionError: this.connectionError } : {}),
       status: session?.status,
       ...(session && { sessionId: session.sessionId }),
       draft: draft(input),

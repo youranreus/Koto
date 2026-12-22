@@ -528,6 +528,21 @@ export function AssistantRecoveryBanners({
         </div>
       )}
 
+      {!assistant.connected && assistant.connectionError && (
+        <div className="m7InlineAlert" role="status">
+          <Icon name="circle-alert" size="sm" />
+          <span>{assistant.connectionError}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={assistant.busy}
+            onClick={() => onAssistant({ kind: "refresh" })}
+          >
+            立即重试
+          </Button>
+        </div>
+      )}
+
       {unknown && (
         <section className="m7RecoveryCard" role="status" data-assistant-unknown-turn="true">
           <div className="m7RecoveryBody">

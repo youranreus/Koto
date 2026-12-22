@@ -27,6 +27,7 @@ import {
 } from "../file-reader.tsx";
 import type { FileTab } from "../layout.ts";
 import { type Editor, editors } from "../settings-access.ts";
+import { revealWorkspacePath } from "./reveal-file.ts";
 
 export interface LiveWorkbenchFilesProps {
   workspaceTick?: number;
@@ -97,6 +98,7 @@ function LiveDirectoryBranch({
   loadDir,
   onToggleDir,
   onOpenFile,
+  onRevealPath,
   onQuotePath,
   onCopy,
 }: {
@@ -108,6 +110,7 @@ function LiveDirectoryBranch({
   loadDir: (dirPath: string) => Promise<FileResult>;
   onToggleDir: (dirPath: string) => void;
   onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
+  onRevealPath?: ((filePath: string) => void) | undefined;
   onQuotePath: (filePath: string) => void;
   onCopy: (text: string, message: string) => void;
 }) {
@@ -187,6 +190,11 @@ function LiveDirectoryBranch({
                 </button>
               </ContextMenu.Trigger>
               <ContextMenu.Content>
+                {onRevealPath && (
+                  <ContextMenu.Item onSelect={() => onRevealPath(childPath)}>
+                    <Icon name="folder-open" size="sm" />用 Finder 打开
+                  </ContextMenu.Item>
+                )}
                 {!entry.directory && (
                   <ContextMenu.Item
                     onSelect={() => onOpenFile({ path: childPath, line: 1 }, { pin: true })}
@@ -229,6 +237,7 @@ function LiveDirectoryBranch({
                 loadDir={loadDir}
                 onToggleDir={onToggleDir}
                 onOpenFile={onOpenFile}
+                onRevealPath={onRevealPath}
                 onQuotePath={onQuotePath}
                 onCopy={onCopy}
               />
@@ -456,6 +465,21 @@ export function LiveWorkbenchFiles({
       copyPathWithNotice(text, onNotify, message);
     },
     [onNotify],
+  );
+
+  const revealPath = useCallback(
+    (targetPath: string) => {
+      void revealWorkspacePath({
+        system: bridge.system,
+        target,
+        cwd: directory,
+        rawPath: targetPath,
+        remote,
+        connected: !remote,
+        onNotify,
+      });
+    },
+    [bridge.system, target, directory, remote, onNotify],
   );
 
   const openExternal = useCallback(
@@ -1093,6 +1117,10 @@ export function LiveWorkbenchFiles({
                     : { path: payload.path, line: payload.line ?? 1 };
                   if (location) onOpenFile(location, { pin: false });
                 },
+                onRevealFile:
+                  !remote && bridge.system
+                    ? (payload) => revealPath(payload.href ?? payload.path)
+                    : undefined,
                 onOpenHtml: (payload) => onOpenHtmlPreview(payload),
                 onQuoteReference: (refStr, snippet) => onQuoteToDraft(refStr, snippet),
               }}
@@ -1159,6 +1187,7 @@ export function LiveWorkbenchFiles({
                   onOpenFile(loc, opts);
                   if (treeLayout.mode === "overlay") onToggleTree();
                 }}
+                onRevealPath={!remote && bridge.system ? revealPath : undefined}
                 onQuotePath={(p) => onQuoteToDraft(p)}
                 onCopy={copyText}
               />

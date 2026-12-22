@@ -33,6 +33,20 @@ export function systemIntent(
   if (!trusted(owner, event) || args.length !== 1) throw new StatusDenied("拒绝访问");
   return parseSystemIntent(args[0]);
 }
+const validScopedPath = (v: {
+  scope: unknown;
+  targetKey: unknown;
+  sessionId: unknown;
+  path: unknown;
+}) =>
+  validText(v.scope) &&
+  /^[a-f0-9]{64}$/.test(v.scope) &&
+  validText(v.targetKey) &&
+  validText(v.sessionId) &&
+  validText(v.path) &&
+  !v.path.includes("\\") &&
+  (v.path === "." || v.path.split("/").every((p) => !!p && p !== ".." && p !== "."));
+
 export function parseSystemIntent(value: unknown): SystemIntent {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new StatusDenied("拒绝访问");
@@ -81,16 +95,13 @@ export function parseSystemIntent(value: unknown): SystemIntent {
     case "file":
       if (
         size === 6 &&
-        validText(v.scope) &&
-        /^[a-f0-9]{64}$/.test(v.scope) &&
-        validText(v.targetKey) &&
-        validText(v.sessionId) &&
-        validText(v.path) &&
-        !v.path.includes("\\") &&
-        (v.path === "." || v.path.split("/").every((p) => !!p && p !== ".." && p !== ".")) &&
+        validScopedPath(v) &&
         ["system", "finder", "vscode", "cursor", "zed", "xcode"].includes(v.editor)
       )
         return v;
+      break;
+    case "reveal":
+      if (size === 5 && validScopedPath(v)) return v;
       break;
     case "directory":
       if (

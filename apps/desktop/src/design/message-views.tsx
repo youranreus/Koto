@@ -39,6 +39,7 @@ import {
 } from "./conversation-engine.ts";
 import {
   type CopyRecord,
+  FileLinkContextMenu,
   type FileOpenPayload,
   type RichContentCallbacks,
   RichImageView,
@@ -1583,20 +1584,25 @@ export function CodingTurnView({
             <ul className="changeFileList">
               {visibleChanges.map((fc) => (
                 <li key={fc.path} className="changeFileItem">
-                  <button
-                    type="button"
-                    className="changeFileRow"
-                    onClick={() =>
-                      callbacks.onOpenFile?.({ path: fc.path, line: 1, label: fc.path })
-                    }
+                  <FileLinkContextMenu
+                    payload={{ path: fc.path, line: 1, label: fc.path }}
+                    callbacks={callbacks}
                   >
-                    <FileIcon path={fc.path} />
-                    <span className="changeFilePath">{fc.path}</span>
-                    <span className="changeStats">
-                      {fc.added > 0 && <span className="statAdd">+{fc.added}</span>}
-                      {fc.removed > 0 && <span className="statDel">-{fc.removed}</span>}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      className="changeFileRow"
+                      onClick={() =>
+                        callbacks.onOpenFile?.({ path: fc.path, line: 1, label: fc.path })
+                      }
+                    >
+                      <FileIcon path={fc.path} />
+                      <span className="changeFilePath">{fc.path}</span>
+                      <span className="changeStats">
+                        {fc.added > 0 && <span className="statAdd">+{fc.added}</span>}
+                        {fc.removed > 0 && <span className="statDel">-{fc.removed}</span>}
+                      </span>
+                    </button>
+                  </FileLinkContextMenu>
                   {callbacks.onQuoteReference && (
                     <button
                       type="button"

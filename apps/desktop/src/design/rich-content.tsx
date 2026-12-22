@@ -43,6 +43,7 @@ export interface RichContentCallbacks {
   collapseToolCalls?: boolean | undefined;
   offline?: boolean | undefined;
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
+  onRevealFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;
   onOpenLink?: ((url: string, title: string) => void) | undefined;
   onQuoteReference?: ((refStr: string, snippet?: string) => void) | undefined;
@@ -55,6 +56,88 @@ function hasReaderBridge() {
   return Boolean(
     (window as Window & { webkit?: { messageHandlers?: { reader?: unknown } } }).webkit
       ?.messageHandlers?.reader,
+  );
+}
+
+export function decodeFileLinkHref(href: string): FileOpenPayload | undefined {
+  if (/^(https?:|koto:)/i.test(href)) return undefined;
+  const line = /(?:#|:)L?(\d+)(?:-L?\d+)?$/.exec(href);
+  const raw = (line ? href.slice(0, line.index) : href).replace(
+    /^(?:file:\/\/|koto-session-file:\/)/,
+    "",
+  );
+  let path: string;
+  try {
+    path = decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+  return {
+    href,
+    path,
+    line: line ? Number(line[1]) : undefined,
+    label: href,
+  };
+}
+
+export function FileLinkContextMenu({
+  payload,
+  callbacks,
+  children,
+}: {
+  payload: FileOpenPayload;
+  callbacks: RichContentCallbacks;
+  children: React.ReactElement;
+}) {
+  const notify = useContext(CopyNotice);
+  const isDirectory = payload.path.endsWith("/");
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Content aria-label="文件菜单">
+        <ContextMenu.Item
+          disabled={!callbacks.onRevealFile}
+          onSelect={() => {
+            callbacks.onRevealFile?.(payload);
+          }}
+        >
+          <Icon name="folder-open" size="sm" />
+          <span>用 Finder 打开</span>
+        </ContextMenu.Item>
+        {callbacks.onOpenFile && !isDirectory && (
+          <ContextMenu.Item onSelect={() => callbacks.onOpenFile?.(payload)}>
+            <Icon name="file-text" size="sm" />
+            <span>打开文件</span>
+          </ContextMenu.Item>
+        )}
+        <ContextMenu.Separator />
+        {callbacks.onQuoteReference && (
+          <ContextMenu.Item
+            onSelect={() => {
+              const name = payload.path.replace(/\/+$/, "").split("/").pop() || payload.path;
+              const ref = payload.line ? `${payload.path}:${payload.line}` : payload.path;
+              callbacks.onQuoteReference?.(
+                `[${name.replaceAll("]", "\\]")}](${ref.replaceAll(" ", "%20")})`,
+              );
+            }}
+          >
+            <Icon name="text-quote" size="sm" />
+            <span>添加到对话</span>
+          </ContextMenu.Item>
+        )}
+        <ContextMenu.Item
+          onSelect={() => {
+            const target = payload.line ? `${payload.path}:${payload.line}` : payload.path;
+            void writeClipboardText(target, "text", callbacks.onCopyRecord)
+              .then(() => notify(`已复制路径：${target}`))
+              .catch(() => notify(copyFailure));
+          }}
+        >
+          <Icon name="copy" size="sm" />
+          <span>复制路径</span>
+        </ContextMenu.Item>
+      </ContextMenu.Content>
+    </ContextMenu.Root>
   );
 }
 
@@ -326,21 +409,30 @@ export function CodeBlockView({
             <span>{lang}</span>
             {fileHeader && (
               <>
-                <button
-                  type="button"
-                  className="codeFileLink"
-                  disabled={!callbacks.onOpenFile}
-                  onClick={() =>
-                    callbacks.onOpenFile?.({
-                      path: fileHeader,
-                      line: startLine,
-                      label: fileHeader,
-                    })
-                  }
+                <FileLinkContextMenu
+                  payload={{
+                    path: fileHeader,
+                    line: startLine,
+                    label: fileHeader,
+                  }}
+                  callbacks={callbacks}
                 >
-                  <FileIcon path={fileHeader} />
-                  <span>{fileHeader}</span>
-                </button>
+                  <button
+                    type="button"
+                    className="codeFileLink"
+                    disabled={!callbacks.onOpenFile}
+                    onClick={() =>
+                      callbacks.onOpenFile?.({
+                        path: fileHeader,
+                        line: startLine,
+                        label: fileHeader,
+                      })
+                    }
+                  >
+                    <FileIcon path={fileHeader} />
+                    <span>{fileHeader}</span>
+                  </button>
+                </FileLinkContextMenu>
                 <span className="codeLineRange">
                   第 {startLine}–{endLine} 行
                 </span>
@@ -608,25 +700,20 @@ export function RichMarkdown({
       onCopy={async (value) => {
         await writeClipboardText(value, "code", callbacks.onCopyRecord);
       }}
+      renderFileLink={({ href, element }) => {
+        const payload = decodeFileLinkHref(href);
+        if (!payload) return element;
+        return (
+          <FileLinkContextMenu payload={payload} callbacks={callbacks}>
+            {element}
+          </FileLinkContextMenu>
+        );
+      }}
       onLink={(href) => {
         if (/^(https?:|koto:)/i.test(href)) return callbacks.onOpenLink?.(href, href);
-        const line = /(?:#|:)L?(\d+)(?:-L?\d+)?$/.exec(href);
-        const raw = (line ? href.slice(0, line.index) : href).replace(
-          /^(?:file:\/\/|koto-session-file:\/)/,
-          "",
-        );
-        let path: string;
-        try {
-          path = decodeURIComponent(raw);
-        } catch {
-          return;
-        }
-        callbacks.onOpenFile?.({
-          href,
-          path,
-          line: line ? Number(line[1]) : undefined,
-          label: href,
-        });
+        const payload = decodeFileLinkHref(href);
+        if (!payload) return;
+        callbacks.onOpenFile?.(payload);
       }}
     />
   );

@@ -18,10 +18,20 @@ test("only the active document can request exact system actions", () => {
     { kind: "privacy", pane: "network" },
     { kind: "privacy", pane: "automation" },
     { kind: "file", sessionId: "s", targetKey: "a", path: "../secret", editor: "cursor" },
+    { kind: "reveal", scope: "a".repeat(64), sessionId: "s", targetKey: "a", path: "../secret" },
+    { kind: "reveal", scope: "a".repeat(64), sessionId: "s", targetKey: "a", path: "a\\b" },
     { kind: "menu", enabled: ["unknown"], modal: false, activeSession: false },
   ]) {
     expect(() => systemIntent(owner, event, [request])).toThrow();
   }
+  const reveal = {
+    kind: "reveal",
+    scope: "a".repeat(64),
+    sessionId: "s",
+    targetKey: "a",
+    path: "apps/desktop/dist/KotoMac.app",
+  };
+  expect(systemIntent(owner, event, [reveal])).toEqual(reveal);
 });
 
 test("menu labels allow long Unicode names within the bounded system text channel", () => {

@@ -356,6 +356,7 @@ export interface LiveWorkbenchDiffProps {
   saved: SavedReview[];
   onSaveReview: (review: SavedReview, scrolling?: boolean) => void;
   onOpenFile: (path: string) => void;
+  onRevealFile?: ((path: string) => void) | undefined;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
   onNotify: (message: string) => void;
 }
@@ -370,6 +371,7 @@ export function LiveWorkbenchDiff({
   saved,
   onSaveReview,
   onOpenFile,
+  onRevealFile,
   onQuoteToDraft,
   onNotify,
 }: LiveWorkbenchDiffProps) {
@@ -958,6 +960,11 @@ export function LiveWorkbenchDiff({
                         </header>
                       </ContextMenu.Trigger>
                       <ContextMenu.Content>
+                        {onRevealFile && (
+                          <ContextMenu.Item onSelect={() => onRevealFile(file.path)}>
+                            用 Finder 打开
+                          </ContextMenu.Item>
+                        )}
                         <ContextMenu.Item onSelect={() => onOpenFile(file.path)}>
                           打开文件
                         </ContextMenu.Item>

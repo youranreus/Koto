@@ -253,6 +253,30 @@ export class DispatchClient {
           void this.refresh(hub).catch(() => {});
       }),
     );
+    if (hub.onLocalPresenceChange) {
+      this.subscriptions.push(
+        hub.onLocalPresenceChange(({ machineId, machine }) => {
+          if (this.hub !== hub) return;
+          if (!this.view.connected) {
+            void this.refresh(hub).catch(() => {});
+            return;
+          }
+          const existing = this.view.machines.find((m) => m.machineId === machineId);
+          const nextOnline = machine?.status === "online";
+          const nextLocked = Boolean(machine?.panicLocked);
+          if (
+            (machine &&
+              (!existing ||
+                existing.online !== nextOnline ||
+                existing.name !== machine.name ||
+                (!this.view.globalLocked && existing.locked !== nextLocked))) ||
+            (!machine && existing)
+          ) {
+            void this.refresh(hub).catch(() => {});
+          }
+        }),
+      );
+    }
     await this.refresh(hub);
   }
   private refresh(hub: HubServices) {

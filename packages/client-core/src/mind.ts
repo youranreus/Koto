@@ -150,9 +150,22 @@ export class MindClient {
       this.current(hub);
       if (list.epochId !== hub.epochId) throw Error("wrong_hub");
       const primary = list.sessions[0];
-      if (this.session && primary?.sessionId !== this.session.sessionId)
-        throw Error("primary_changed");
-      if (primary) await this.open(hub, primary);
+      const existing = this.session
+        ? list.sessions.find((s) => s.sessionId === this.session?.sessionId)
+        : undefined;
+      if (this.store.state.pending) {
+        if (existing) {
+          await this.open(hub, existing);
+          return;
+        }
+        if (this.session && primary?.sessionId !== this.session.sessionId)
+          throw Error("primary_changed");
+      }
+      if (primary) {
+        await this.open(hub, primary);
+      } else if (this.session) {
+        this.commit({ session: undefined, messages: [] });
+      }
     })().finally(() => {
       if (this.finding === finding) this.finding = undefined;
     });

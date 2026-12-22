@@ -18,6 +18,7 @@ type Target = {
   rows: readonly { text: string }[];
 };
 export type FileIntent = Extract<SystemIntent, { kind: "file" }>;
+export type RevealIntent = Extract<SystemIntent, { kind: "reveal" }>;
 export type DirectoryIntent = Extract<SystemIntent, { kind: "directory" }>;
 interface SystemIO {
   authorizeFile(intent: FileIntent): Promise<void>;
@@ -121,37 +122,48 @@ export class ExternalTools {
     const url = resolve();
     return this.open(url, this.browsers().browserId, () => resolve() === url);
   }
+  private resolveSessionRoot(
+    intent: { scope: string; targetKey: string; sessionId: string },
+    cwd: string,
+  ) {
+    const current = this.io.target();
+    if (
+      current?.remote !== false ||
+      !current.connected ||
+      current.targetKey !== intent.targetKey ||
+      current.sessionId !== intent.sessionId ||
+      !intent.scope ||
+      current.workbench?.scope !== intent.scope ||
+      !current.machineId ||
+      !current.projectId ||
+      current.detail !== "ready" ||
+      current.session?.cwd !== cwd
+    )
+      throw Error();
+    const root = realpathSync(cwd);
+    const expected =
+      process.platform === "darwin"
+        ? absolute(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
+        : absolute(cwd);
+    if (root !== expected) throw Error();
+    return root;
+  }
+  private resolveScopedPath(
+    intent: { scope: string; targetKey: string; sessionId: string; path: string },
+    cwd: string,
+  ) {
+    const root = this.resolveSessionRoot(intent, cwd);
+    const candidate = join(root, intent.path);
+    const path = realpathSync(candidate);
+    if (path !== candidate) throw Error();
+    const rel = relative(root, path);
+    if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw Error();
+    return path;
+  }
   private async file(intent: FileIntent) {
     const cwd = this.io.target()?.session?.cwd;
     if (!cwd || !isAbsolute(cwd)) throw Error();
-    const resolve = () => {
-      const current = this.io.target();
-      if (
-        current?.remote !== false ||
-        !current.connected ||
-        current.targetKey !== intent.targetKey ||
-        current.sessionId !== intent.sessionId ||
-        !intent.scope ||
-        current.workbench?.scope !== intent.scope ||
-        !current.machineId ||
-        !current.projectId ||
-        current.detail !== "ready" ||
-        current.session?.cwd !== cwd
-      )
-        throw Error();
-      const root = realpathSync(cwd);
-      const expected =
-        process.platform === "darwin"
-          ? absolute(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
-          : absolute(cwd);
-      if (root !== expected) throw Error();
-      const candidate = join(root, intent.path);
-      const path = realpathSync(candidate);
-      if (path !== candidate) throw Error();
-      const rel = relative(root, path);
-      if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw Error();
-      return path;
-    };
+    const resolve = () => this.resolveScopedPath(intent, cwd);
     const path = resolve();
     const file = statSync(path);
     if (!file.isFile()) throw Error();
@@ -177,32 +189,19 @@ export class ExternalTools {
     }[intent.editor];
     return this.open(path, bundle, permitted);
   }
+  private async reveal(intent: RevealIntent) {
+    const cwd = this.io.target()?.session?.cwd;
+    if (!cwd || !isAbsolute(cwd)) throw Error();
+    const path = this.resolveScopedPath(intent, cwd);
+    const entry = statSync(path);
+    if (!entry.isFile() && !entry.isDirectory()) throw Error();
+    this.io.reveal(path);
+    return {};
+  }
   private async directory(intent: DirectoryIntent) {
     const cwd = this.io.target()?.session?.cwd;
     if (!cwd || !isAbsolute(cwd)) throw Error();
-    const resolve = () => {
-      const current = this.io.target();
-      if (
-        current?.remote !== false ||
-        !current.connected ||
-        current.targetKey !== intent.targetKey ||
-        current.sessionId !== intent.sessionId ||
-        !intent.scope ||
-        current.workbench?.scope !== intent.scope ||
-        !current.machineId ||
-        !current.projectId ||
-        current.detail !== "ready" ||
-        current.session?.cwd !== cwd
-      )
-        throw Error();
-      const root = realpathSync(cwd);
-      const expected =
-        process.platform === "darwin"
-          ? absolute(cwd).replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1")
-          : absolute(cwd);
-      if (root !== expected) throw Error();
-      return root;
-    };
+    const resolve = () => this.resolveSessionRoot(intent, cwd);
     const root = resolve();
     const entry = statSync(root);
     if (!entry.isDirectory()) throw Error();
@@ -241,6 +240,7 @@ export class ExternalTools {
         return {};
       }
       if (intent.kind === "file") return await this.file(intent);
+      if (intent.kind === "reveal") return await this.reveal(intent);
       if (intent.kind === "directory") return await this.directory(intent);
       if (intent.kind === "metrics") {
         const metrics = this.io.metrics?.();

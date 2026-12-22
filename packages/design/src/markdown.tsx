@@ -39,6 +39,9 @@ export type ReadingActions = {
   renderDiff?: (patch: string) => import("react").ReactNode;
   renderCommandAction?: (command: string) => import("react").ReactNode;
   skillNames?: readonly string[] | undefined;
+  renderFileLink?:
+    | ((link: { href: string; path: string; element: React.ReactElement }) => React.ReactNode)
+    | undefined;
   onLink?: (href: string) => void;
   onCopy?: (text: string) => Promise<void>;
 };
@@ -374,7 +377,7 @@ const components: Components = {
     );
   },
   a: function RoutedLink({ href, children, node, ...props }) {
-    const { onLink } = useContext(Actions);
+    const { onLink, renderFileLink } = useContext(Actions);
     const source = useContext(Source);
     const start = node?.position?.start.offset;
     // GFM also recognizes a bare URL inside an unfinished link destination.
@@ -388,19 +391,23 @@ const components: Components = {
       ) : (
         <FileIcon path={decodeURIComponent(path.replace(/(?:#|:)L?\d+(?:-L?\d+)?$/, ""))} />
       ));
-    return href && onLink ? (
-      <button
-        data-md-start={node?.position?.start.offset}
-        data-md-end={node?.position?.end.offset}
-        className={path ? styles.mention : styles.link}
-        type="button"
-        title={path}
-        onClick={() => onLink(href)}
-      >
-        {glyph}
-        {children}
-      </button>
-    ) : (
+    if (href && onLink) {
+      const button = (
+        <button
+          data-md-start={node?.position?.start.offset}
+          data-md-end={node?.position?.end.offset}
+          className={path ? styles.mention : styles.link}
+          type="button"
+          title={path}
+          onClick={() => onLink(href)}
+        >
+          {glyph}
+          {children}
+        </button>
+      );
+      return path && renderFileLink ? renderFileLink({ href, path, element: button }) : button;
+    }
+    return (
       <span {...props} className={path ? styles.mention : undefined} title={path || undefined}>
         {glyph}
         {children}

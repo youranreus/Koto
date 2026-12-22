@@ -307,3 +307,39 @@ test("directory open targets verified local workspace root and metrics reports s
   view.remote = true;
   expect((await toolsWithMetrics.run(dirIntent)).message).toBeTruthy();
 });
+
+test("reveal opens local files and app bundles in Finder while blocking remote or escaped paths", async ({
+  onTestFinished,
+}) => {
+  const { tools, root, view, io } = fixture(onTestFinished);
+  view.remote = false;
+  mkdirSync(join(root, "apps/desktop/dist/KotoMac.app/Contents"), { recursive: true });
+  writeFileSync(join(root, "apps/desktop/dist/KotoMac-arm64.dmg"), "dmg");
+  symlinkSync(tmpdir(), join(root, "escape"));
+
+  const bundleReveal = {
+    kind: "reveal" as const,
+    targetKey: "k",
+    sessionId: "s",
+    scope: view.workbench.scope,
+    path: "apps/desktop/dist/KotoMac.app",
+  };
+  expect(parseSystemIntent(bundleReveal)).toEqual(bundleReveal);
+  expect(await tools.run(bundleReveal)).toEqual({});
+  expect(io.reveal).toHaveBeenLastCalledWith(join(root, "apps/desktop/dist/KotoMac.app"));
+
+  const fileReveal = {
+    ...bundleReveal,
+    path: "apps/desktop/dist/KotoMac-arm64.dmg",
+  };
+  expect(await tools.run(fileReveal)).toEqual({});
+  expect(io.reveal).toHaveBeenLastCalledWith(join(root, "apps/desktop/dist/KotoMac-arm64.dmg"));
+  expect(io.authorizeFile).not.toHaveBeenCalled();
+
+  io.reveal.mockClear();
+  expect((await tools.run({ ...bundleReveal, path: "escape" })).message).toBeTruthy();
+  expect((await tools.run({ ...bundleReveal, path: "missing.app" })).message).toBeTruthy();
+  view.remote = true;
+  expect((await tools.run(bundleReveal)).message).toBeTruthy();
+  expect(io.reveal).not.toHaveBeenCalled();
+});

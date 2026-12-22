@@ -54,6 +54,13 @@ export type SystemIntent =
       editor: "system" | "finder" | "vscode" | "cursor" | "zed" | "xcode";
     }
   | {
+      kind: "reveal";
+      scope: string;
+      targetKey: string;
+      sessionId: string;
+      path: string;
+    }
+  | {
       kind: "directory";
       scope: string;
       targetKey: string;
