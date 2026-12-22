@@ -569,7 +569,7 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
           primary: {
             usedPercent: 18.5,
             windowDurationMins: 300,
-            resetsAt: 1796914800,
+            resetsAt: Math.floor(Date.now() / 1000) + 3600,
           },
           secondary: null,
         },

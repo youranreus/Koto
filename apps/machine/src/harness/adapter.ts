@@ -281,6 +281,9 @@ export interface HarnessAdapter {
     interaction: InteractionMode,
   ): boolean;
   configureRuntime?(config: HarnessRuntimeConfigOverride): void;
+  readSubscriptionUsage?(
+    expected?: import("@koto/protocol").HarnessAccountInfo,
+  ): Promise<import("@koto/protocol").SubscriptionWindow[] | null>;
   probe?(options?: HarnessProbeOptions): Promise<HarnessProbeResult>;
   createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle>;
   resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;

@@ -93,6 +93,7 @@ import {
   promptParts,
   resolveExecutablePath,
 } from "./shared.ts";
+import { quotaWindows } from "./subscription-usage.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 export interface CodexHarnessAdapterOptions {
@@ -593,6 +594,42 @@ function parseCodexAccountInfo(
  * token/quota telemetry, and `requestApproval` -> Runtime Request suspension.
  */
 export class CodexHarnessAdapter implements HarnessAdapter {
+  async readSubscriptionUsage(expected?: HarnessAccountInfo) {
+    const client = new AcpJsonRpcClient({
+      command: this.command,
+      args: this.args,
+      cwd: tmpdir(),
+      env: this.buildSpawnEnv(),
+      requestTimeoutMs: 4000,
+    });
+    try {
+      await client.request("initialize", this.buildInitializePayload());
+      client.notify("initialized");
+      const { account } = await client.request<CodexAccountReadResponse>("account/read", {});
+      if (
+        !account ||
+        account.type === "apiKey" ||
+        (expected?.email && account.email !== expected.email)
+      )
+        return null;
+      type Snapshot = CodexAccountRateLimitsUpdatedNotification["rateLimits"];
+      const result = await client.request<{
+        rateLimits: Snapshot;
+        rateLimitsByLimitId?: Record<string, Snapshot>;
+      }>("account/rateLimits/read", {});
+      const groups = Object.values(result.rateLimitsByLimitId ?? {});
+      return (groups.length ? groups : [result.rateLimits]).flatMap((rl) =>
+        quotaWindows("codex", {
+          limitId: rl.limitId ?? "codex",
+          limitName: rl.limitName ?? undefined,
+          primary: normalizeRateLimitWindow(rl.primary),
+          secondary: normalizeRateLimitWindow(rl.secondary),
+        }),
+      );
+    } finally {
+      await client.close().catch(() => {});
+    }
+  }
   readonly harnessId: HarnessId;
 
   private readonly defaultCommand: string;

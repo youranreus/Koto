@@ -3740,6 +3740,33 @@ function ConnectedWindow({
                     editor: nextEditor,
                   })
               : undefined,
+            usage:
+              sessionId &&
+              view.targetKey &&
+              bridge.subscriptionUsage &&
+              view.connected &&
+              tool?.id === activeHarnessId &&
+              tool.enabled !== false &&
+              tool.status !== "not_authenticated" &&
+              tool.status !== "not_installed" &&
+              activeHarnessId !== "acp"
+                ? {
+                    scope: JSON.stringify([
+                      view.targetKey,
+                      view.machineId,
+                      activeHarnessId,
+                      tool.account,
+                      tool.resolvedCliPath,
+                      tool.detectedHomeDir,
+                    ]),
+                    sessionId,
+                    model: model?.id ?? "",
+                    revision: view.quotaRevision,
+                    running: !!view.turnActive,
+                    read: (force) =>
+                      bridge.subscriptionUsage!({ targetKey: view.targetKey!, sessionId, force }),
+                  }
+                : undefined,
             readMetrics: bridge.system
               ? async () => {
                   const res = await bridge.system?.({ kind: "metrics" });

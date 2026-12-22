@@ -853,8 +853,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   private readonly defaultCommand: string;
   private readonly defaultArgs: readonly string[];
   private readonly explicitCommandProvided: boolean;
-  private command: string;
-  private args: readonly string[];
+  protected command: string;
+  protected args: readonly string[];
   private customEnv?: Readonly<Record<string, string>>;
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly clientName: string;
@@ -900,7 +900,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
   }
 
-  private buildSpawnEnv(): NodeJS.ProcessEnv {
+  protected buildSpawnEnv(): NodeJS.ProcessEnv {
     return mergeRuntimeEnv(sanitizeAcpSpawnEnv(this.getEnv()), this.customEnv);
   }
 

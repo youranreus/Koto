@@ -288,6 +288,11 @@ export {
   harnessSkillsListParamsSchema,
   harnessSkillsListResultSchema,
   harnessThinkingOptionSchema,
+  type SubscriptionUsage,
+  type SubscriptionWindow,
+  subscriptionUsageParamsSchema,
+  subscriptionUsageSchema,
+  subscriptionWindowSchema,
 } from "./harness.ts";
 export {
   DEVICE_STATUSES,

@@ -118,6 +118,7 @@ export interface LocalView {
       }
     | undefined;
   plan?: readonly import("@koto/protocol").SessionPlanStep[] | undefined;
+  quotaRevision?: number | undefined;
   tokenUsage?: import("@koto/protocol").SessionTokenUsage | undefined;
   workspaceOptions?:
     | {

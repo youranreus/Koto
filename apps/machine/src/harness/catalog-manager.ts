@@ -15,6 +15,7 @@ import {
 import type { MachineHarnessConfigs } from "../config.ts";
 import { type DiskSpaceCheckOptions, writeFileAtomic } from "../fs-atomic.ts";
 import type { HarnessAdapter, HarnessProbeResult } from "./adapter.ts";
+import { SubscriptionUsageCache } from "./subscription-usage.ts";
 
 export const DEFAULT_HARNESS_PROBE_TIMEOUT_MS = 12_000;
 
@@ -233,6 +234,45 @@ export class HarnessCatalogManager {
     });
   }
 
+  private readonly usage = new SubscriptionUsageCache();
+  private readonly usageGenerations = new Map<HarnessId, number>();
+  private usageIdentity(id: HarnessId) {
+    return JSON.stringify([this.usageGenerations.get(id), this.getEntry(id)?.account]);
+  }
+  private changeUsageIdentity(id: HarnessId) {
+    this.usageGenerations.set(id, (this.usageGenerations.get(id) ?? 0) + 1);
+    this.usage.clear(id);
+  }
+  usageListener(id: HarnessId) {
+    const identity = this.usageIdentity(id);
+    return (quota: import("@koto/protocol").SessionQuotaTelemetry) => {
+      if (identity === this.usageIdentity(id)) this.usage.update(id, identity, quota);
+    };
+  }
+  async readSubscriptionUsage(
+    id: HarnessId,
+    force = false,
+  ): Promise<import("@koto/protocol").SubscriptionUsage> {
+    const adapter = this.adapters.get(id);
+    const entry = this.getEntry(id);
+    const identity = this.usageIdentity(id);
+    const hidden = { status: "hidden" as const, windows: [] };
+    if (
+      !entry?.enabled ||
+      entry.status === "not_authenticated" ||
+      entry.status === "not_installed" ||
+      !adapter?.readSubscriptionUsage ||
+      entry.account?.authType === "apiKey"
+    )
+      return hidden;
+    const result = await this.usage.read(
+      id,
+      identity,
+      () => adapter.readSubscriptionUsage?.(entry.account) ?? Promise.resolve(null),
+      force,
+    );
+    return identity === this.usageIdentity(id) ? result : hidden;
+  }
   getEntry(harnessId: HarnessId): HarnessCatalogEntry | undefined {
     return this.entries.get(harnessId);
   }
@@ -344,6 +384,7 @@ export class HarnessCatalogManager {
           JSON.stringify(current.cliArgs ?? []) !== JSON.stringify(cfg.cliArgs ?? []) ||
           current.homeDir !== cfg.homeDir ||
           prevEnvSig !== nextEnvSig;
+        if (cliChanged || current.enabled !== cfg.enabled) this.changeUsageIdentity(harnessId);
         if (cliChanged) {
           this.probedModels.set(harnessId, []);
         }
@@ -518,6 +559,12 @@ export class HarnessCatalogManager {
     });
 
     const nextEntry = this.overlayConfig(probedEntry, cfg, canRetainCachedModels);
+    if (
+      nextEntry.status === "not_authenticated" ||
+      nextEntry.status === "not_installed" ||
+      JSON.stringify(previous?.account) !== JSON.stringify(nextEntry.account)
+    )
+      this.changeUsageIdentity(harnessId);
     this.entries.set(harnessId, nextEntry);
     return nextEntry;
   }

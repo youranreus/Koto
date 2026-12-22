@@ -33,6 +33,7 @@ import {
   sessionStrategyUpdateParamsSchema,
   sessionStrategyUpdateResultSchema,
   sessionTurnUpdateResultSchema,
+  subscriptionUsageSchema,
   worktreeListResultSchema,
   worktreeRemoveResultSchema,
 } from "@koto/protocol";
@@ -780,6 +781,18 @@ export class LocalClient {
     )
       throw Error("wrong_project");
     return { branches, worktrees: list.worktrees.filter((w) => w.status === "active") };
+  }
+  async subscriptionUsage(sessionId: string, force: boolean) {
+    const connection = this.online();
+    const session = this.snapshot().session;
+    if (!session || session.sessionId !== sessionId) throw Error("wrong_session");
+    const result = await connection.request("harness.usage.read", {
+      harnessId: session.harnessId,
+      force,
+    });
+    if (connection !== this.online() || this.snapshot().session?.sessionId !== sessionId)
+      throw Error("wrong_session");
+    return subscriptionUsageSchema.parse(result);
   }
   async complete(
     input: {
