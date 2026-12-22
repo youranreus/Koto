@@ -117,7 +117,9 @@ function captureActivation(event: Event) {
     assistant: button?.dataset.assistantAction,
     projects:
       button?.dataset.projectsAction ??
-      (event.type === "focusout" && event.target instanceof HTMLTextAreaElement
+      ((event.type === "focusout" ||
+        (event.type === "keydown" && event instanceof KeyboardEvent && event.key === "Enter")) &&
+      (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)
         ? event.target.dataset.projectsAction
         : undefined),
   };
@@ -131,6 +133,7 @@ function activate(event: Event) {
   }, 0);
 }
 const editedInstructions = new WeakMap<HTMLTextAreaElement, string>();
+const editedProjectInputs = new WeakMap<HTMLInputElement, string>();
 const editedSettingsActions = new Set<string>();
 window.addEventListener("click", activate, true);
 window.addEventListener(
@@ -142,6 +145,12 @@ window.addEventListener(
       event.target.dataset.projectsAction
     )
       editedInstructions.set(event.target, event.target.value);
+    if (
+      event.isTrusted &&
+      event.target instanceof HTMLInputElement &&
+      event.target.dataset.projectsAction
+    )
+      editedProjectInputs.set(event.target, event.target.value);
     if (
       event.isTrusted &&
       event.target instanceof HTMLInputElement &&
@@ -159,6 +168,13 @@ window.addEventListener(
       event.isTrusted &&
       event.target instanceof HTMLTextAreaElement &&
       editedInstructions.get(event.target) === event.target.value
+    )
+      activate(event);
+    if (
+      event.isTrusted &&
+      event.target instanceof HTMLInputElement &&
+      event.target.dataset.projectsAction &&
+      editedProjectInputs.get(event.target) === event.target.value
     )
       activate(event);
     if (
@@ -236,6 +252,16 @@ contextBridge.exposeInMainWorld("koto", {
             (args[0] as { kind?: string })?.kind === "instructions" &&
             editedInstructions.get(click.event.target) ===
               (args[0] as { projectInstructions?: string }).projectInstructions
+          ) &&
+          !(
+            (args[0] as { kind?: string })?.kind === "renameMachine" &&
+            click.event.target instanceof HTMLInputElement &&
+            ((click.event.type === "keydown" &&
+              click.event instanceof KeyboardEvent &&
+              click.event.key === "Enter") ||
+              click.event.type === "focusout") &&
+            editedProjectInputs.get(click.event.target) === click.event.target.value &&
+            click.event.target.value.trim() === (args[0] as { name?: string }).name
           )) ||
         click.event.eventPhase === Event.NONE ||
         !click.projects ||

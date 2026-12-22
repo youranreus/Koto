@@ -3182,7 +3182,11 @@ export class HubStore {
         if (parsed.success && parsed.data.machineId === machineId) {
           const prev = this.getMachine(machineId);
           this.upsertMachineInTx(parsed.data, nowMs);
-          if (prev === undefined || prev.status !== parsed.data.status) {
+          if (
+            prev === undefined ||
+            prev.status !== parsed.data.status ||
+            prev.name !== parsed.data.name
+          ) {
             broadcastEvents.push(
               this.insertEventInTx(
                 "machine.status_changed",

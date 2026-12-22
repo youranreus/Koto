@@ -1313,9 +1313,63 @@ export function HubAndDevicesSettingsPanel({
   const [confirmAction, setConfirmAction] = useState<"unpair" | "enrollLocal" | null>(null);
   const [pairLink, setPairLink] = useState("");
   const [pairInvalid, setPairInvalid] = useState(false);
+  const [editingMachineId, setEditingMachineId] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const [optimisticName, setOptimisticName] = useState<{
+    machineId: string;
+    baseline: string;
+    name: string;
+  } | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameCommittedRef = useRef(false);
   const status: HubStatus = view.hubStatus ?? "unpaired";
   const targetKey = view.targetKey ?? "";
   const devices = view.machines ?? [];
+
+  useEffect(() => {
+    if (!editingMachineId) return;
+    const input = renameInputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, [editingMachineId]);
+
+  function localDeviceBaseName(item: Device) {
+    const raw = item.name.trim();
+    return !raw || raw === item.machineId ? "本机" : raw;
+  }
+
+  function startRename(item: Device, currentDisplayName: string) {
+    renameCommittedRef.current = false;
+    setNameDraft(currentDisplayName);
+    setEditingMachineId(item.machineId);
+  }
+
+  function cancelRename() {
+    renameCommittedRef.current = true;
+    setEditingMachineId(null);
+  }
+
+  async function commitRename(item: Device, serverBaseline: string) {
+    if (renameCommittedRef.current) return;
+    renameCommittedRef.current = true;
+    setEditingMachineId(null);
+    const trimmed = nameDraft.trim();
+    if (!trimmed || trimmed === serverBaseline) return;
+    if (!bridge.projects || !targetKey) return;
+    setOptimisticName({ machineId: item.machineId, baseline: serverBaseline, name: trimmed });
+    try {
+      await bridge.projects({
+        targetKey,
+        machineId: item.machineId,
+        kind: "renameMachine",
+        name: trimmed,
+      });
+    } catch {
+      setOptimisticName(null);
+      onToast({ message: "修改设备名称失败，请检查本机服务连接后重试", tone: "danger" });
+    }
+  }
 
   async function verifyAndPair() {
     const trimmed = pairLink.trim();
@@ -1588,12 +1642,77 @@ export function HubAndDevicesSettingsPanel({
             const duplicateName =
               !item.local &&
               devices.filter((other) => !other.local && other.name === item.name).length > 1;
+            const serverName = item.local ? localDeviceBaseName(item) : deviceLabel(item);
+            const displayName =
+              item.local &&
+              optimisticName &&
+              optimisticName.machineId === item.machineId &&
+              optimisticName.baseline === serverName
+                ? optimisticName.name
+                : serverName;
+            const isEditing = item.local && editingMachineId === item.machineId;
+            const canRename = Boolean(
+              item.local && item.connected && targetKey && bridge.projects && !busy,
+            );
             return (
               <div key={item.machineId} className="row dailySettingsRow">
                 <span className="dailySettingsRowText">
-                  <strong>
-                    <Icon name="laptop" size="sm" /> {deviceLabel(item)}
-                    {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
+                  <strong className="dailyDeviceNameRow">
+                    <Icon name="laptop" size="sm" />
+                    {isEditing ? (
+                      <input
+                        ref={renameInputRef}
+                        type="text"
+                        className="dailyDeviceNameInput"
+                        aria-label="本机设备名称"
+                        data-projects-action={JSON.stringify({
+                          targetKey,
+                          machineId: item.machineId,
+                          kind: "renameMachine",
+                          name: nameDraft.trim(),
+                        })}
+                        value={nameDraft}
+                        maxLength={256}
+                        size={Math.max(1, nameDraft.length)}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        onBlur={() => void commitRename(item, serverName)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitRename(item, serverName);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            cancelRename();
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="dailyDeviceNameText">
+                        {displayName}
+                        {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
+                      </span>
+                    )}
+                    {item.local &&
+                      (isEditing || !canRename ? (
+                        <span className="dailyDeviceLocalTag is-static">
+                          <span className="dailyDeviceLocalTagLabel">本机</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="dailyDeviceLocalTag"
+                          aria-label="编辑本机名称"
+                          title="编辑本机名称"
+                          onClick={() => startRename(item, displayName)}
+                        >
+                          <span className="dailyDeviceLocalTagLabel">本机</span>
+                          <span className="dailyDeviceLocalTagIcon" aria-hidden="true">
+                            <Icon name="pencil" size="xs" />
+                          </span>
+                        </button>
+                      ))}
                   </strong>
                   <small>{item.connected ? "在线" : "未连接"}</small>
                 </span>

@@ -26,6 +26,11 @@ const grant = {
 };
 const request = z.discriminatedUnion("kind", [
   z.strictObject({ ...target, kind: z.literal("read") }),
+  z.strictObject({
+    ...target,
+    kind: z.literal("renameMachine"),
+    name: z.string().trim().min(1).max(256),
+  }),
   z.strictObject({ ...write, kind: z.literal("grant"), ...grant }),
   z.strictObject({
     ...write,
@@ -117,7 +122,7 @@ export async function configureProjects(
   check(
     current() &&
       action.machineId === machineId &&
-      (action.kind === "read" || action.epochId === epochId),
+      (action.kind === "read" || action.kind === "renameMachine" || action.epochId === epochId),
   );
   const { machine: m } = machineStatusResultSchema.parse(await c.request("machine.status", {}));
   check(current() && m.machineId === machineId && m.epochId === epochId);
@@ -180,7 +185,12 @@ export async function configureProjects(
       ),
     };
   }
-  if (action.kind === "ceiling") {
+  if (action.kind === "renameMachine") {
+    const { config } = machineConfigUpdateResultSchema.parse(
+      await write("machine.config.update", { name: action.name }),
+    );
+    check(config.name === action.name);
+  } else if (action.kind === "ceiling") {
     const { localCeiling, maxRuntimeMode, mindMaxRuntimeMode, allowRemoteTerminal } = action;
     const { config } = machineConfigUpdateResultSchema.parse(
       await write("machine.config.update", {
@@ -275,7 +285,9 @@ export async function configureProjects(
     current,
   );
   const actual = fresh.machine;
-  if (action.kind === "grant")
+  if (action.kind === "renameMachine") {
+    check(actual.machineId === machineId);
+  } else if (action.kind === "grant")
     check(
       actual.effectiveAuthorizationLevel === action.authorizationLevel &&
         actual.effectiveMindMaxRuntimeMode === action.mindMaxRuntimeMode,

@@ -1780,6 +1780,14 @@ export class MachineDaemon {
           if (previous.allowRemoteTerminal && !this.config.allowRemoteTerminal) {
             this.ptyManager?.revokeRemoteTerminals();
           }
+          if (previous.name !== this.config.name) {
+            const updatedMachine = this.getMachineState();
+            this.broadcastEvent(
+              this.store.appendEvent("machine.status_changed", {
+                machine: updatedMachine as unknown as JsonObject,
+              }),
+            );
+          }
           if (
             policyAfterConfig !== undefined &&
             (previous.localCeiling !== this.config.localCeiling ||

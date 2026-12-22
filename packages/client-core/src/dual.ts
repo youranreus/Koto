@@ -64,6 +64,12 @@ export class DualClient {
   private publish(changedMachine?: string) {
     for (const listener of this.listeners) listener(changedMachine);
   }
+  setLocalName(name: string) {
+    const trimmed = name.trim();
+    if (!trimmed || this.localName === trimmed) return;
+    this.localName = trimmed;
+    this.publish(this.localId);
+  }
   snapshot() {
     const machines = [...this.names].map(([machineId, name]) => ({
       machineId,

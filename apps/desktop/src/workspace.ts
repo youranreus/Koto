@@ -678,10 +678,18 @@ export class DesktopWorkspace {
     const action = parseProjectRequest(raw);
     const current = () => !this.closed && this.key === action.targetKey;
     const device = this.dual.snapshot().machines.find((m) => m.machineId === action.machineId);
-    if (!current() || !device || (action.kind === "ceiling" && !device.local))
+    if (
+      !current() ||
+      !device ||
+      ((action.kind === "ceiling" || action.kind === "renameMachine") && !device.local)
+    )
       throw new StatusDenied();
     const client = device.local ? this.local : await this.dual.open(device.machineId);
-    return client.projectSettings(action, current);
+    const result = await client.projectSettings(action, current);
+    if (action.kind === "renameMachine" && current()) {
+      this.dual.setLocalName(action.name);
+    }
+    return result;
   }
   async pair(deepLink?: string) {
     if (this.pairing) throw new StatusDenied();
