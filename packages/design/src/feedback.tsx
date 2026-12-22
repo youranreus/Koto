@@ -561,8 +561,8 @@ export function useToastQueue(options?: { maxItems?: number | undefined }) {
 }
 
 const TOAST_EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const TOAST_ENTER = { duration: 0.16, ease: TOAST_EASE_OUT } as const;
-const TOAST_EXIT = { duration: 0.12, ease: TOAST_EASE_OUT } as const;
+const TOAST_ENTER = { duration: 0.2, ease: TOAST_EASE_OUT } as const;
+const TOAST_EXIT = { duration: 0.18, ease: TOAST_EASE_OUT } as const;
 const TOAST_FADE = { duration: 0.08 } as const;
 const TOAST_BACK_LAYERS = 2;
 const TOAST_TUCK_PX = 7;
@@ -593,7 +593,7 @@ function ToastSurfaceBody({
     >
       <div className={styles.toastLead}>
         <span className={styles.toastIcon} aria-hidden="true">
-          <Icon name={iconName} size="sm" />
+          <Icon name={iconName} size="lg" />
         </span>
         <div className={styles.toastText}>
           <span className={styles.toastMessage}>{item.message}</span>
@@ -631,7 +631,6 @@ function ToastRow({
   depth,
   fresh,
   backLayers,
-  ids,
   reduce,
   onDismiss,
 }: {
@@ -639,32 +638,23 @@ function ToastRow({
   depth: number;
   fresh: boolean;
   backLayers: number;
-  ids: Set<string>;
   reduce: boolean;
   onDismiss: (id: string) => void;
 }) {
-  const [flung, setFlung] = useState<{ x: number; y: number } | null>(null);
   const isCard = Boolean(item.detail);
   const tucked = { opacity: 0, y: TOAST_TUCK_PX, scale: 1 - TOAST_SHRINK };
 
   const initial = reduce
     ? { opacity: 0 }
     : fresh && depth === 0
-      ? { opacity: 0, y: -TOAST_RISE_PX, scale: 0.96 }
+      ? { opacity: 0, y: -TOAST_RISE_PX }
       : depth === 0
         ? tucked
         : { opacity: 0, y: -TOAST_RISE_PX * 1.2, scale: 1 - TOAST_SHRINK };
 
-  const exit = (() => {
-    if (reduce) return { opacity: 0, transition: TOAST_FADE };
-    if (flung) return { opacity: 0, ...flung, transition: TOAST_EXIT };
-    if (ids.has(item.id)) {
-      return depth === 0
-        ? { ...tucked, transition: TOAST_EXIT }
-        : { opacity: 0, y: -TOAST_RISE_PX, scale: 1 - TOAST_SHRINK, transition: TOAST_EXIT };
-    }
-    return { opacity: 0, y: -TOAST_RISE_PX, scale: 0.96, transition: TOAST_EXIT };
-  })();
+  const exit = reduce
+    ? { opacity: 0, transition: TOAST_FADE }
+    : { opacity: 0, y: -TOAST_RISE_PX, transition: TOAST_EXIT };
 
   const onDragEnd = (_: unknown, info: PanInfo) => {
     const { x, y } = info.offset;
@@ -673,7 +663,7 @@ function ToastRow({
     const speed = Math.abs(alongX ? info.velocity.x : info.velocity.y);
     const validDirection = alongX || y < 0;
     if (!validDirection || (distance < TOAST_SWIPE_DISTANCE && speed < TOAST_SWIPE_SPEED)) return;
-    setFlung(alongX ? { x: (x < 0 ? -1 : 1) * 120, y: 0 } : { x: 0, y: -48 });
+
     onDismiss(item.id);
   };
 
@@ -744,12 +734,12 @@ export function ToastStack({
   const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const knownRef = useRef<Set<string>>(new Set());
 
+  const [mounted, setMounted] = useState(false);
   const visible = items.slice(-Math.max(1, maxVisible));
   const reading = (hovered || focused) && visible.length > 0;
   const newest = visible[visible.length - 1];
   const shown = reading ? [...visible].reverse() : newest ? [newest] : [];
   const backLayers = reading ? 0 : Math.min(Math.max(0, visible.length - 1), TOAST_BACK_LAYERS);
-  const ids = new Set(visible.map((t) => t.id));
 
   useEffect(() => {
     knownRef.current = new Set(visible.map((t) => t.id));
@@ -774,7 +764,13 @@ export function ToastStack({
     [],
   );
 
-  if (visible.length === 0) return null;
+  // Keep the portal alive through the last row’s exit, including when a
+  // notification arrives during that exit.
+  useLayoutEffect(() => {
+    if (visible.length) setMounted(true);
+  }, [visible.length]);
+
+  if (!visible.length && !mounted) return null;
 
   const content = (
     <section
@@ -808,7 +804,11 @@ export function ToastStack({
       }}
     >
       <ol className={styles.toastList} data-collapsed={reading ? "false" : "true"}>
-        <AnimatePresence initial={false}>
+        <AnimatePresence
+          onExitComplete={() => {
+            if (!visible.length) setMounted(false);
+          }}
+        >
           {shown.map((item, depth) => (
             <ToastRow
               key={item.id}
@@ -816,7 +816,6 @@ export function ToastStack({
               depth={depth}
               fresh={!knownRef.current.has(item.id)}
               backLayers={depth === 0 ? backLayers : 0}
-              ids={ids}
               reduce={reduce}
               onDismiss={onDismiss}
             />

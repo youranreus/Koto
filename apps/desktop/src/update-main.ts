@@ -27,7 +27,7 @@ import { downloadRelease } from "./update-source.ts";
 
 const installed = "/Applications/KotoMac.app";
 const executable = join(installed, "Contents/MacOS/KotoMac");
-const cancel = { ok: false, message: "已取消更新。" };
+const cancel = { ok: false, cancelled: true, message: "已取消更新。" };
 
 async function copyBundle(source: string, destination: string) {
   if (
@@ -216,7 +216,11 @@ export async function manualUpdate(
         if (!exchanged && result.originalVerified) checkpoint("retained");
         warn(result.message);
       } else if (phase) receipt.save(null);
-      return { ok: result.ok, message: result.message };
+      return {
+        ok: result.ok,
+        message: result.message,
+        ...(result.cancelled && { cancelled: true }),
+      };
     }
     return result;
   } catch {

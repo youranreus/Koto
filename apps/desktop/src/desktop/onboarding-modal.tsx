@@ -256,7 +256,6 @@ export function OnboardingModal({
     const trimmed = pairLink.trim();
     if (!trimmed) {
       setPairInvalid(true);
-      onToast({ message: "请先粘贴一次性客户端配对链接", tone: "danger" });
       return;
     }
     try {
@@ -266,10 +265,6 @@ export function OnboardingModal({
       }
     } catch {
       setPairInvalid(true);
-      onToast({
-        message: "配对链接格式无效，请确认粘贴的是一次性客户端配对链接",
-        tone: "danger",
-      });
       return;
     }
     setPairInvalid(false);
@@ -781,9 +776,15 @@ export function OnboardingModal({
                                       disabled={switchDisabled}
                                       onCheckedChange={(checked) => {
                                         setTogglingHarnessId(entry.id);
-                                        void onSaveTool({ harnessId, enabled: checked }).finally(
-                                          () => setTogglingHarnessId(null),
-                                        );
+                                        void onSaveTool({ harnessId, enabled: checked })
+                                          .then((ok) => {
+                                            if (!ok)
+                                              onToast({
+                                                message: "保存失败，请检查本机服务连接后重试。",
+                                                tone: "danger",
+                                              });
+                                          })
+                                          .finally(() => setTogglingHarnessId(null));
                                       }}
                                     />
                                   )}
@@ -918,38 +919,43 @@ export function OnboardingModal({
                               </p>
                               {!devRuntime &&
                                 (hubStatus === "unpaired" || hubStatus === "reconnect") && (
-                                  <div className="dailyHubPairRow">
-                                    <Input
-                                      aria-label="客户端配对链接"
-                                      placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
-                                      value={pairLink}
-                                      invalid={pairInvalid}
-                                      disabled={busy || pairing}
-                                      onChange={(e) => {
-                                        setPairLink(e.target.value);
-                                        if (pairInvalid) setPairInvalid(false);
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (
-                                          e.key === "Enter" &&
-                                          !busy &&
-                                          !pairing &&
-                                          pairLink.trim()
-                                        ) {
-                                          e.preventDefault();
-                                          void verifyAndPair();
-                                        }
-                                      }}
-                                    />
-                                    <Button
-                                      size="md"
-                                      variant="primary"
-                                      disabled={busy || pairing || !pairLink.trim()}
-                                      onClick={() => void verifyAndPair()}
-                                    >
-                                      {hubStatus === "reconnect" ? "重新校验" : "校验配对"}
-                                    </Button>
-                                  </div>
+                                  <>
+                                    <div className="dailyHubPairRow">
+                                      <Input
+                                        aria-label="客户端配对链接"
+                                        placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
+                                        value={pairLink}
+                                        invalid={pairInvalid}
+                                        disabled={busy || pairing}
+                                        onChange={(e) => {
+                                          setPairLink(e.target.value);
+                                          if (pairInvalid) setPairInvalid(false);
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (
+                                            e.key === "Enter" &&
+                                            !busy &&
+                                            !pairing &&
+                                            pairLink.trim()
+                                          ) {
+                                            e.preventDefault();
+                                            void verifyAndPair();
+                                          }
+                                        }}
+                                      />
+                                      <Button
+                                        size="md"
+                                        variant="primary"
+                                        disabled={busy || pairing || !pairLink.trim()}
+                                        onClick={() => void verifyAndPair()}
+                                      >
+                                        {hubStatus === "reconnect" ? "重新校验" : "校验配对"}
+                                      </Button>
+                                    </div>
+                                    {pairInvalid && (
+                                      <small role="alert">请粘贴有效的一次性客户端配对链接</small>
+                                    )}
+                                  </>
                                 )}
                               {!devRuntime && hubStatus === "offline" && (
                                 <div className="dailySettingsActions">
@@ -1017,33 +1023,38 @@ export function OnboardingModal({
                             分钟内有效），粘贴到下方并点击校验即可完成安全配对。
                           </p>
                           {(hubStatus === "unpaired" || hubStatus === "reconnect") && (
-                            <div className="dailyHubPairRow">
-                              <Input
-                                aria-label="客户端配对链接"
-                                placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
-                                value={pairLink}
-                                invalid={pairInvalid}
-                                disabled={busy || pairing}
-                                onChange={(e) => {
-                                  setPairLink(e.target.value);
-                                  if (pairInvalid) setPairInvalid(false);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" && !busy && !pairing && pairLink.trim()) {
-                                    e.preventDefault();
-                                    void verifyAndPair();
-                                  }
-                                }}
-                              />
-                              <Button
-                                size="md"
-                                variant="primary"
-                                disabled={busy || pairing || !pairLink.trim()}
-                                onClick={() => void verifyAndPair()}
-                              >
-                                {hubStatus === "reconnect" ? "重新校验" : "校验配对"}
-                              </Button>
-                            </div>
+                            <>
+                              <div className="dailyHubPairRow">
+                                <Input
+                                  aria-label="客户端配对链接"
+                                  placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
+                                  value={pairLink}
+                                  invalid={pairInvalid}
+                                  disabled={busy || pairing}
+                                  onChange={(e) => {
+                                    setPairLink(e.target.value);
+                                    if (pairInvalid) setPairInvalid(false);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" && !busy && !pairing && pairLink.trim()) {
+                                      e.preventDefault();
+                                      void verifyAndPair();
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  size="md"
+                                  variant="primary"
+                                  disabled={busy || pairing || !pairLink.trim()}
+                                  onClick={() => void verifyAndPair()}
+                                >
+                                  {hubStatus === "reconnect" ? "重新校验" : "校验配对"}
+                                </Button>
+                              </div>
+                              {pairInvalid && (
+                                <small role="alert">请粘贴有效的一次性客户端配对链接</small>
+                              )}
+                            </>
                           )}
                           {hubStatus === "offline" && (
                             <div className="dailySettingsActions">

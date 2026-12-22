@@ -26,7 +26,7 @@ export type AssistantPreferences = Awaited<
   ReturnType<typeof import("./settings-main.ts").assistantSettings>
 >;
 export type SettingsResult =
-  | { update: { ok: boolean; message: string } }
+  | { update: { ok: boolean; message: string; cancelled?: boolean } }
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
   | { assistant: AssistantPreferences }

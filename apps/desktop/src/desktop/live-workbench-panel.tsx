@@ -58,6 +58,7 @@ export interface LiveWorkbenchPanelProps {
   onCloseWorkbench: () => void;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
   onNotify: (message: string) => void;
+  onError: (message: string) => void;
 }
 
 function LiveTabIcon({ tab }: { tab: ResolvedLiveTab }) {
@@ -98,6 +99,7 @@ export function LiveWorkbenchPanel({
   onCloseWorkbench,
   onQuoteToDraft,
   onNotify,
+  onError,
 }: LiveWorkbenchPanelProps) {
   const terminalRuntime = useTerminalRuntime();
   const revealPath = (rawPath: string) => {
@@ -598,6 +600,7 @@ export function LiveWorkbenchPanel({
               }
               onQuoteToDraft={quoteAndUnmaximize}
               onNotify={onNotify}
+              onError={onError}
             />
           ) : (
             <div className="wbLiveStatus" role="status">

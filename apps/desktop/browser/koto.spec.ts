@@ -208,7 +208,11 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await input.dispatchEvent("compositionend");
   await expect(input).toHaveText("口令");
   await input.press("Enter");
-  await expect(page.locator(".warning[role=alert]")).toContainText("发送失败");
+  const failure = page.getByRole("region", { name: "通知提示" }).getByRole("alert");
+  await expect(failure).toHaveText("发送失败");
+  await failure.getByRole("button", { name: "关闭提示" }).click();
+  await expect(page.getByText("发送失败")).toHaveCount(0);
+  await input.focus();
   await expect(input).toHaveText("口令");
   await input.press("Enter");
   await expect(page.locator(".composerFooter")).toBeVisible();
@@ -3095,6 +3099,7 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
     codexSection.locator("[data-harness-model-id='gpt-6.1-terra'] .harnessModelTag.isDefault"),
   ).toHaveText("默认");
 
+  expect(await page.getByText(/已将 .* 设为默认模型/).count()).toBe(0);
   // Also rename Antigravity to a custom Chinese name ("反重力") to verify model picker keeps Antigravity icon
   await page.locator("[data-harness-tab='antigravity']").click();
   await agySection.locator("#harness-name-antigravity").fill("反重力");
@@ -4236,8 +4241,10 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await version.click();
   await expect(page.locator("body")).toHaveAttribute("data-copied", await version.innerText());
   await expect(aboutPane).not.toContainText("后台服务已连接");
+  expect(await page.getByText("已复制版本信息").count()).toBe(0);
   await aboutPane.getByRole("button", { name: "复制诊断信息" }).click();
   await expect(page.locator("body")).toHaveAttribute("data-copied", /协议版本:.+后台服务: 已连接/s);
+  expect(await page.getByText("已复制诊断信息").count()).toBe(0);
   await expect(aboutPane).toContainText("隔离开发模式（实例：m4-ui · 真实智能体）");
   await expect(aboutPane).toContainText("2 个（Codex、Antigravity）");
 
@@ -4749,6 +4756,8 @@ test("M5：变更审阅范围与只读分支禁写、Git 暂存/丢弃确认/提
           }
           if (req.kind === "validate") return { kind: "validated" };
           if (req.kind === "file") {
+            if (req.action === "discard")
+              return { kind: "error", message: "文件已经更改，请重新检查。" };
             if (req.action === "stage") fileStaged = true;
             if (req.action === "unstage") fileStaged = false;
             return { kind: "closed" };
@@ -4832,6 +4841,10 @@ test("M5：变更审阅范围与只读分支禁写、Git 暂存/丢弃确认/提
     .poll(() => diffCalls.find((c) => (c as { action?: string }).action === "discard"))
     .toMatchObject({ kind: "file", action: "discard", confirmed: true });
 
+  const failure = page.getByRole("region", { name: "通知提示" }).getByRole("alert");
+  await expect(failure).toHaveText("文件已经更改，请重新检查。");
+  await failure.getByRole("button", { name: "关闭提示" }).click();
+  await expect(page.getByText("文件已经更改，请重新检查。")).toHaveCount(0);
   // 4. Switch to read-only branch comparison -> write buttons must disappear!
   await page.getByRole("button", { name: "比较分支" }).click();
   await page.getByRole("menuitem", { name: /main/ }).click();
@@ -5044,6 +5057,14 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
             window as unknown as { recordM6Settings: (r: unknown) => Promise<void> }
           ).recordM6Settings(req);
           if (req.kind === "probe") return { tools: [] };
+          if (req.kind === "update") {
+            return {
+              update:
+                req.action === "local"
+                  ? { ok: false, cancelled: true, message: "已取消更新。" }
+                  : { ok: false, message: "无法检查更新，请检查网络连接后重试。".repeat(5) },
+            };
+          }
           if (req.kind === "service") {
             if (req.action === "inspect") {
               return {
@@ -5083,6 +5104,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
             return { browsers: ["com.apple.Safari", "com.google.Chrome"], browserId };
           }
           if (intent.kind === "browser") {
+            if (intent.browserId === "com.apple.Safari") throw Error("save failed");
             browserId = intent.browserId ?? "";
             return { browsers: ["com.apple.Safari", "com.google.Chrome"], browserId };
           }
@@ -5100,6 +5122,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
     });
   });
 
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(`${server.url}/app?desktop=koto`);
 
   // 1. First-run 5-step immersive onboarding opens automatically (Welcome -> Permissions -> Keychain -> Harnesses -> Ready)
@@ -5131,9 +5154,54 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   });
   const dialog = page.getByRole("dialog", { name: "设置" });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("应用托管已启用，登录时自动启动。");
+  const notifications = page.getByRole("region", { name: "通知提示" });
+  await expect(dialog.getByRole("button", { name: "安装链接" })).toBeVisible();
+  await expect(notifications.getByRole("status")).toHaveCount(0);
+  await expect(dialog).not.toContainText("应用托管已启用，登录时自动启动。");
+  const motion = await page.evaluateHandle(() => {
+    const positions: number[] = [];
+    const sample = () => {
+      const toast = document.querySelector('[aria-label="通知提示"] [role="status"]');
+      if (toast) positions.push(toast.getBoundingClientRect().top);
+      else if (positions.length) return;
+      requestAnimationFrame(sample);
+    };
+    sample();
+    return positions;
+  });
+  await dialog.getByRole("button", { name: "检查状态", exact: true }).click();
+  await expect(notifications.getByRole("status")).toHaveText("应用托管已启用，登录时自动启动。");
+  await notifications.getByRole("button", { name: "关闭提示" }).click();
+  await expect(notifications.getByRole("status")).toHaveCount(0);
+  await expect(notifications).toHaveCount(0, { timeout: 800 });
+  const positions = await motion.jsonValue();
+  expect(positions[0]).toBeLessThan(52);
+  expect(Math.max(...positions)).toBeCloseTo(52);
+  expect(positions.at(-1)).toBeLessThan(52);
   await expect(dialog).toContainText("/Applications/KotoMac.app");
 
+  await dialog.getByRole("button", { name: "检查更新" }).click();
+  const updateFailure = notifications.getByRole("alert");
+  await expect(updateFailure).toHaveText("无法检查更新，请检查网络连接后重试。".repeat(5));
+  await expect(dialog).toContainText("验证更新包签名后，会请你确认安装并重新启动");
+  await expect(dialog).not.toContainText("无法检查更新");
+  await expect(updateFailure).toHaveCSS("font-size", "14px");
+  await expect(updateFailure.locator("svg").first()).toHaveCSS("width", "20px");
+  await expect.poll(async () => (await updateFailure.boundingBox())?.y).toBe(52);
+  const bounds = await updateFailure.boundingBox();
+  expect(bounds?.y).toBe(52);
+  expect(bounds?.height).toBeGreaterThan(44);
+  expect(bounds?.width).toBeLessThanOrEqual(480);
+  if (!bounds) throw Error("Missing update failure");
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(bounds.x + 50, y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 180, y, { steps: 12 });
+  await page.mouse.up();
+  await expect(updateFailure).toHaveCount(0, { timeout: 1200 });
+  await dialog.getByRole("button", { name: "选择更新包…" }).click();
+  await expect(dialog.getByRole("button", { name: "检查更新" })).toBeEnabled();
+  await expect(page.getByText("已取消更新。")).toHaveCount(0);
   // Default browser switch
   await dialog.getByRole("combobox", { name: "默认网页浏览器" }).click();
   await page.getByRole("option", { name: "com.google.Chrome" }).click();
@@ -5147,12 +5215,22 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
     )
     .toBe(true);
 
+  await expect(notifications.getByRole("status")).toHaveCount(0);
+  const browser = dialog.getByRole("combobox", { name: "默认网页浏览器" });
+  await browser.click();
+  await page.getByRole("option", { name: "com.apple.Safari" }).click();
+  await expect(notifications.getByRole("alert")).toHaveText("保存默认浏览器失败，请重试");
+  await expect(browser).toContainText("com.google.Chrome");
+  await notifications.getByRole("button", { name: "关闭提示" }).click();
+  await expect(notifications.getByRole("alert")).toHaveCount(0);
   // Command link install carries settingsGesture
   const installLinkBtn = dialog.getByRole("button", { name: "安装链接" });
   await expect(installLinkBtn).toHaveAttribute("data-settings-action", /"installLink"/);
   await installLinkBtn.click();
   await expect(dialog.getByRole("button", { name: "移除链接" })).toBeVisible();
 
+  await expect(notifications.getByRole("status")).toHaveText("已安装命令链接。");
+  await expect(dialog).not.toContainText("已安装命令链接。");
   // Drain wait -> cancelDrain
   await dialog.getByRole("button", { name: "关闭服务" }).click();
   await expect(dialog).toContainText("正在等待服务停止…");
@@ -5521,6 +5599,8 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   });
 
   await page.addInitScript(() => {
+    let rejectFirstAttach = true;
+
     let revision = 1;
     let systemListener: ((event: unknown) => void) | undefined;
     const listeners = new Set<(view: unknown) => void>();
@@ -5809,6 +5889,10 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
             }
           }
           if (intent.kind === "task" && intent.action?.kind === "attach" && intent.action.taskId) {
+            if (rejectFirstAttach) {
+              rejectFirstAttach = false;
+              return { ...emit(), assistantError: "暂时无法转入任务，请重试。" };
+            }
             const uri = `koto://kanban/${intent.action.taskId}`;
             if (!assistant.draft.references.some((r) => r.uri === uri)) {
               assistant.draft.references.push({ uri });
@@ -6027,6 +6111,16 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await expect(drawer).toBeVisible();
   await drawer.locator("[data-assistant-drawer-tab='kanban']").click();
   await drawer.getByRole("button", { name: /验证跨机派发同步/ }).click();
+  await page.getByRole("button", { name: "转入小琴" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "通知提示" })
+      .getByRole("alert")
+      .filter({ hasText: "暂时无法转入任务" }),
+  ).toHaveText("暂时无法转入任务，请重试。");
+  await expect(page.getByRole("dialog", { name: "任务详情" }).getByRole("alert")).toHaveCount(0, {
+    timeout: 500,
+  });
   await page.getByRole("button", { name: "转入小琴" }).click();
   await expect
     .poll(() =>
@@ -6260,6 +6354,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
               );
               if (p) {
                 p.status = "approved";
+                assistant.dispatch.notice = "已批准并派发。";
                 p.dispatchedSessionId = "s-remote-1";
               }
             }
@@ -6407,6 +6502,9 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(approveBtn).toHaveAttribute("data-dispatch-action", /"kind":"approve"/);
   await approveBtn.click();
   await expect(page.locator("[data-dispatch-proposal='prop-2']")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "通知提示" }).getByRole("status")).toHaveText(
+    "已批准并派发。",
+  );
   // Recent dispatches live cleanly inside the right-side Inspector Drawer (not in the main chat transcript)
   await expect(page.locator(".chat .lane")).not.toContainText("近期派发");
   await expect(inspector.locator("[data-drawer-recent-dispatches='true']")).toContainText(

@@ -417,7 +417,7 @@ function HarnessDetailSection({
     patch: HarnessConfigPatch,
     options?: { message?: string; onFail?: () => void },
   ): Promise<boolean> {
-    const ok = await onSaveTool(patch);
+    const ok = await onSaveTool(patch).catch(() => false);
     if (ok) {
       if (options?.message) {
         onToast?.({ message: options.message });
@@ -474,13 +474,7 @@ function HarnessDetailSection({
       const trimmed = row.key.trim();
       return trimmed.length > 0 && !ENV_KEY_PATTERN.test(trimmed);
     });
-    if (invalid) {
-      onToast?.({
-        message: `变量名「${invalid.key.trim()}」格式不正确，仅支持字母、数字和下划线且不能以数字开头`,
-        tone: "danger",
-      });
-      return;
-    }
+    if (invalid) return;
     const nextSig = envSignature(rowsToSave);
     const persistedSig = recordEnvSignature(config?.env);
     if (nextSig === persistedSig || nextSig === lastSubmittedEnvRef.current) return;
@@ -509,7 +503,6 @@ function HarnessDetailSection({
     await commitPatch(
       { harnessId, enabled: checked },
       {
-        message: checked ? `已启用 ${harness.name}` : `已停用 ${harness.name}`,
         onFail: () => setOptimisticEnabled(prev),
       },
     );
@@ -528,7 +521,6 @@ function HarnessDetailSection({
     await commitPatch(
       { harnessId, hiddenModels: Array.from(next) },
       {
-        message: show ? "已在模型选择器中显示" : "已在模型选择器中隐藏",
         onFail: () => setOptimisticHidden(prev),
       },
     );
@@ -542,7 +534,6 @@ function HarnessDetailSection({
     await commitPatch(
       { harnessId, hiddenModels: nextHidden },
       {
-        message: allHidden ? "已全部启用模型显示" : "已隐藏全部模型",
         onFail: () => setOptimisticHidden(prev),
       },
     );
@@ -562,7 +553,6 @@ function HarnessDetailSection({
       ...(unhid ? { hiddenModels: Array.from(nextHidden) } : {}),
     };
     await commitPatch(patch, {
-      message: `已将 ${modelId} 设为默认模型`,
       onFail: () => {
         setOptimisticDefaultModel(prevDefault);
         setOptimisticHidden(prevHidden);
@@ -570,14 +560,12 @@ function HarnessDetailSection({
     });
   }
 
+  const duplicateModel = harness.models.some((m) => m.id === newModelId.trim());
   async function addCustomModel() {
     const id = newModelId.trim();
     const name = newModelName.trim();
     if (!id || disconnected) return;
-    if (harness.models.some((m) => m.id === id)) {
-      onToast?.({ message: `模型 ${id} 已在列表中`, tone: "danger" });
-      return;
-    }
+    if (duplicateModel) return;
     const nextCustom = [...customModelsList, { id, ...(name ? { name } : {}) }];
     const ok = await commitPatch(
       { harnessId, customModels: nextCustom },
@@ -657,7 +645,6 @@ function HarnessDetailSection({
               disabled={isDefaultHarness}
               onClick={() => {
                 onSelectDefaultHarness(harness.id);
-                onToast?.({ message: `已将 ${harness.name} 设为默认新建工具` });
               }}
             >
               {isDefaultHarness ? "默认新建工具" : "设为默认工具"}
@@ -895,6 +882,9 @@ function HarnessDetailSection({
           </Button>
         </div>
 
+        {envRows.some((row) => row.key.trim() && !ENV_KEY_PATTERN.test(row.key.trim())) && (
+          <small role="alert">变量名只能包含字母、数字和下划线，且不能以数字开头</small>
+        )}
         {envRows.map((row) => {
           const trimmedKey = row.key.trim();
           const rowKeyInvalid = trimmedKey.length > 0 && !ENV_KEY_PATTERN.test(trimmedKey);
@@ -996,20 +986,11 @@ function HarnessDetailSection({
               onValueChange={(nextValue) => {
                 const next = nextValue === "__default__" ? "" : nextValue;
                 if (effectiveThinking === next) return;
-                const matched = [
-                  { value: "", label: "默认" },
-                  ...thinkingLevels.map((level) => ({
-                    value: level.value,
-                    label: thinkingLevelName(level.value, level.label),
-                  })),
-                ].find((opt) => opt.value === next);
-                const label = matched?.label ?? (next || "默认");
                 const prev = optimisticThinking;
                 setOptimisticThinking({ baseline: persistedThinking, value: next });
                 void commitPatch(
                   { harnessId, defaultThinkingLevel: next },
                   {
-                    message: `已更新默认思考深度为「${label}」`,
                     onFail: () => setOptimisticThinking(prev),
                   },
                 );
@@ -1077,6 +1058,9 @@ function HarnessDetailSection({
           </div>
         </div>
 
+        {addingModel && duplicateModel && (
+          <small role="alert">模型 {newModelId.trim()} 已在列表中</small>
+        )}
         {addingModel && (
           <div className="row harnessAddModelRow" data-harness-add-model="true">
             <Input
@@ -1084,6 +1068,7 @@ function HarnessDetailSection({
               data-settings-action={toolGesture}
               placeholder="模型 ID（必填）"
               value={newModelId}
+              invalid={duplicateModel}
               disabled={disconnected}
               onChange={(e) => setNewModelId(e.target.value)}
               onKeyDown={(e) => {
@@ -1120,7 +1105,7 @@ function HarnessDetailSection({
               size="md"
               variant="primary"
               data-settings-action={toolGesture}
-              disabled={disconnected || !newModelId.trim()}
+              disabled={disconnected || duplicateModel || !newModelId.trim()}
               onClick={() => void addCustomModel()}
             >
               添加

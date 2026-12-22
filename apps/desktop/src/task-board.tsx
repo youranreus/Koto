@@ -39,7 +39,7 @@ function sortTasks(a: TaskItem, b: TaskItem) {
 }
 interface BoardProps {
   view: TaskView;
-  run: (action: TaskAction) => Promise<void>;
+  run: (action: TaskAction) => Promise<boolean | void>;
   assistantName: string;
   onAssistant: () => void;
   compact?: boolean | undefined;
@@ -262,7 +262,12 @@ function TaskEditor({
     if (disabled) return;
     setSaving(true);
     try {
-      await run(action);
+      setError("");
+      if ((await run(action)) === false) {
+        // The desktop already reported this failure. Leave the editor open for retry.
+        setSaving(false);
+        return;
+      }
       close();
       if (action.kind === "attach") onAssistant();
     } catch {

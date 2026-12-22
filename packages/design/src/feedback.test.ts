@@ -323,7 +323,7 @@ describe("Overlays, TooltipGroup/HoverTip, and Feedback primitives", () => {
       undoBtn?.click();
     });
     expect(onUndo).toHaveBeenCalledTimes(1);
-    expect(view.host.querySelector('[role="status"]')).toBeNull();
+    expect(view.host.querySelector('[role="status"]')).not.toBeNull();
   });
 
   it("ToastStack collapses multiple toasts with downward back layers and expands on hover", () => {

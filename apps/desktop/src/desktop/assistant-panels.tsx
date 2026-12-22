@@ -78,7 +78,6 @@ export function EmergencyStopButton({
 }) {
   const [choice, setChoice] = useState<Pick<PanicAction, "target" | "lock">>();
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
   const panic =
     choice && ({ kind: "panic", ...choice, confirmed: true, token: view.token } as const);
   const selected = choice?.target;
@@ -94,7 +93,6 @@ export function EmergencyStopButton({
   function close() {
     setOpen(false);
     setChoice(undefined);
-    setError("");
   }
 
   return (
@@ -165,20 +163,13 @@ export function EmergencyStopButton({
                 data-dispatch-action={JSON.stringify(panic)}
                 onClick={async () => {
                   if (!panic) return;
-                  setError("");
                   const ok = await run(panic);
                   if (ok) close();
-                  else setError("操作未确认，请刷新并核对结果。");
                 }}
               >
                 {choice.lock ? "确认停止" : "确认解除"}
               </Button>
             </>
-          )}
-          {error && (
-            <div className="m7InlineAlert" role="alert">
-              {error}
-            </div>
           )}
           <div className="m7DialogFooter">
             {choice && (
@@ -256,7 +247,6 @@ function DispatchProposalCard({
   run: (action: DispatchAction) => Promise<boolean>;
 }) {
   const [prompt, setPrompt] = useState(item.prompt);
-  const [error, setError] = useState("");
   const allowed = RUNTIME_MODES.slice(0, RUNTIME_MODES.indexOf(item.mindMaxRuntimeMode) + 1);
   const [runtimeMode, setRuntimeMode] = useState(
     allowed.includes(item.requestedRuntimeMode)
@@ -287,12 +277,6 @@ function DispatchProposalCard({
         : "现有 Worktree";
   const dirtyLabel =
     item.dirty === undefined ? "工作区状态未知" : item.dirty ? "有未提交更改" : "工作区干净";
-
-  async function submit(action: DispatchAction) {
-    setError("");
-    const ok = await run(action);
-    if (!ok) setError("操作未确认，请刷新并核对结果。");
-  }
 
   return (
     <article
@@ -362,11 +346,6 @@ function DispatchProposalCard({
           {locked ? "设备已锁定" : "目标设备离线"}，暂时无法批准。
         </div>
       )}
-      {error && (
-        <div className="m7InlineAlert" role="alert">
-          {error}
-        </div>
-      )}
       <div className="m7DispatchActions">
         <Button
           size="sm"
@@ -374,7 +353,7 @@ function DispatchProposalCard({
           disabled={blocked || !machine?.online || locked || (!interrupt && !prompt.trim())}
           data-collaboration-target={targetKey}
           data-dispatch-action={JSON.stringify(approve)}
-          onClick={() => void submit(approve)}
+          onClick={() => void run(approve)}
         >
           批准
         </Button>
@@ -384,7 +363,7 @@ function DispatchProposalCard({
           disabled={blocked}
           data-collaboration-target={targetKey}
           data-dispatch-action={JSON.stringify(reject)}
-          onClick={() => void submit(reject)}
+          onClick={() => void run(reject)}
         >
           拒绝
         </Button>
@@ -413,7 +392,10 @@ export function AssistantDispatchSection({
   const pending = view.proposals.filter((p) => p.status === "pending");
   const resolved = showResolved ? view.proposals.filter((p) => p.status !== "pending") : [];
   const hasAny =
-    pending.length > 0 || resolved.length > 0 || Boolean(view.notice) || view.globalLocked;
+    pending.length > 0 ||
+    resolved.length > 0 ||
+    (!view.connected && Boolean(view.notice)) ||
+    view.globalLocked;
 
   if (!hasAny) return null;
 
@@ -430,7 +412,7 @@ export function AssistantDispatchSection({
           )}
         </div>
       )}
-      {view.notice && (
+      {!view.connected && view.notice && (
         <div className="m7DispatchNotice" role="status">
           <span>{view.notice}</span>
           <Button
@@ -498,14 +480,12 @@ export function AssistantDispatchSection({
 
 export function AssistantRecoveryBanners({
   assistant,
-  assistantError,
   targetKey,
   sources,
   onOpenSource,
   onAssistant,
 }: {
   assistant: AssistantData;
-  assistantError?: string | undefined;
   targetKey?: string | undefined;
   sources: readonly CollaborationSource[];
   onOpenSource: (uri: string) => void;
@@ -521,13 +501,6 @@ export function AssistantRecoveryBanners({
 
   return (
     <div className="m7RecoveryStack">
-      {assistantError && (
-        <div className="m7InlineAlert" role="alert">
-          <Icon name="circle-alert" size="sm" />
-          <span>{assistantError}</span>
-        </div>
-      )}
-
       {!assistant.connected && assistant.connectionError && (
         <div className="m7InlineAlert" role="status">
           <Icon name="circle-alert" size="sm" />
@@ -719,7 +692,7 @@ export function AssistantInspectorDrawer({
   onInsertReference?: ((uri: string, label: string) => void) | undefined;
   onDispatch: (action: DispatchAction) => Promise<boolean>;
   onAssistant: (action: AssistantAction) => Promise<boolean>;
-  onTask: (action: TaskAction) => Promise<void>;
+  onTask: (action: TaskAction) => Promise<boolean>;
   onToast: (toast: { message: string; tone?: "default" | "danger" }) => void;
 }) {
   const [avatarColor, setAvatarColor] = useAssistantAvatar();
@@ -739,7 +712,6 @@ export function AssistantInspectorDrawer({
 
   const [globalPanicConfirm, setGlobalPanicConfirm] = useState(false);
   const [machinePanicConfirmId, setMachinePanicConfirmId] = useState<string | null>(null);
-  const [panicError, setPanicError] = useState("");
 
   useEffect(() => {
     if (!editingName) setNameDraft(view.assistantName ?? "");
@@ -793,10 +765,8 @@ export function AssistantInspectorDrawer({
   };
 
   async function executePanic(action: PanicAction, onSuccess: () => void) {
-    setPanicError("");
     const ok = await onDispatch(action);
     if (ok) onSuccess();
-    else setPanicError("操作未确认，请刷新并核对结果。");
   }
 
   return (
@@ -1061,11 +1031,6 @@ export function AssistantInspectorDrawer({
                         : "立即停止全部设备的派发、取消待审批请求并中断相关任务。"}
                     </small>
                   </div>
-                  {panicError && (
-                    <div className="m7InlineAlert" role="alert">
-                      {panicError}
-                    </div>
-                  )}
                   <div className="m7DrawerPanicActions">
                     {globalPanicConfirm ? (
                       <>
@@ -1075,7 +1040,6 @@ export function AssistantInspectorDrawer({
                           disabled={panicBusy}
                           onClick={() => {
                             setGlobalPanicConfirm(false);
-                            setPanicError("");
                           }}
                         >
                           取消
@@ -1100,7 +1064,6 @@ export function AssistantInspectorDrawer({
                         disabled={panicBusy || !assistant.dispatch.connected}
                         data-emergency-trigger="true"
                         onClick={() => {
-                          setPanicError("");
                           setGlobalPanicConfirm(true);
                         }}
                       >
@@ -1229,11 +1192,6 @@ export function AssistantInspectorDrawer({
                       </div>
                     );
                   })}
-                </div>
-              )}
-              {panicError && (
-                <div className="m7InlineAlert" role="alert">
-                  {panicError}
                 </div>
               )}
             </div>
@@ -1401,7 +1359,7 @@ export function AssistantKanbanView({
   assistantName: string;
   focusUri?: string | undefined;
   onBackToAssistant: () => void;
-  onTask: (action: TaskAction) => Promise<void>;
+  onTask: (action: TaskAction) => Promise<boolean>;
 }) {
   return (
     <div className="m7KanbanPage" data-kanban-page="true">
@@ -1455,7 +1413,6 @@ export function CrossMachineHandoffModal({
   const [draft, setDraft] = useState<Draft>({ prompt: "" });
   const [autoStartTurn, setAutoStartTurn] = useState(true);
   const [review, setReview] = useState(false);
-  const [error, setError] = useState("");
 
   const busy = view.pending.includes("handoff");
   const preview =
@@ -1509,18 +1466,11 @@ export function CrossMachineHandoffModal({
       confirmed: true,
     } as const);
 
-  async function execute(action: DispatchAction) {
-    setError("");
-    const ok = await onDispatch(action);
-    if (!ok) setError("操作未确认，请刷新并核对结果。");
-    return ok;
-  }
-
   function loadPreview() {
     setSelectedTarget("");
     setDraft({ prompt: "" });
     setReview(false);
-    void execute(initialPreviewAction);
+    void onDispatch(initialPreviewAction);
   }
 
   async function handlePrepare() {
@@ -1536,7 +1486,7 @@ export function CrossMachineHandoffModal({
             : {}),
         }
       : undefined;
-    const ok = await execute({
+    const ok = await onDispatch({
       kind: "prepare",
       ...selection,
       targetHarnessId: tool,
@@ -1598,7 +1548,7 @@ export function CrossMachineHandoffModal({
                   size="sm"
                   variant="secondary"
                   disabled={busy}
-                  onClick={() => void execute({ kind: "refresh", token: view.token })}
+                  onClick={() => void onDispatch({ kind: "refresh", token: view.token })}
                 >
                   刷新派生会话
                 </Button>
@@ -1751,7 +1701,7 @@ export function CrossMachineHandoffModal({
                           draft={draft}
                           change={(patch) => setDraft({ ...draft, ...patch })}
                           disabled={busy}
-                          load={() => void execute({ kind: "options", ...selection })}
+                          load={() => void onDispatch({ kind: "options", ...selection })}
                         />
                       )}
 
@@ -1781,12 +1731,6 @@ export function CrossMachineHandoffModal({
                 </>
               )}
 
-              {error && (
-                <div className="m7InlineAlert" role="alert">
-                  {error}
-                </div>
-              )}
-
               <div className="m7DialogFooter">
                 {preview && (
                   <Button
@@ -1808,7 +1752,7 @@ export function CrossMachineHandoffModal({
                     data-collaboration-target={collaborationKey}
                     data-dispatch-action={JSON.stringify(confirmAction)}
                     onClick={async () => {
-                      if (await execute(confirmAction)) {
+                      if (await onDispatch(confirmAction)) {
                         setNote("");
                         onClose();
                       }

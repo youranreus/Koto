@@ -113,14 +113,14 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(380px, calc(100vw - 32px));
+  width: min(480px, calc(100vw - 32px));
   max-width: 100%;
   pointer-events: none;
 }
 
 .toastStack[data-floating="true"] {
   position: fixed;
-  top: 14px;
+  top: 52px;
   left: 0;
   right: 0;
   margin-inline: auto;
@@ -141,6 +141,7 @@
 
 .toastList[data-collapsed="true"] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-items: start;
 }
@@ -160,7 +161,7 @@
 .toastBackLayer {
   position: absolute;
   inset: 0;
-  border-radius: var(--koto-radius-full);
+  border-radius: var(--koto-radius-composer);
   background: var(--koto-bg-elevated);
   box-shadow:
     0 6px 14px -4px var(--koto-elevation-popover-ambient),
@@ -181,15 +182,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  max-width: min(360px, calc(100vw - 32px));
-  min-height: 36px;
-  padding: 0 8px 0 12px;
-  border-radius: var(--koto-radius-full);
+  max-width: min(480px, calc(100vw - 32px));
+  min-height: 44px;
+  padding: 10px 8px 10px 12px;
+  border-radius: var(--koto-radius-composer);
   background: var(--koto-bg-elevated);
   color: var(--koto-text-primary);
   font-family: var(--koto-font-sans);
-  font-size: var(--koto-font-size-sm);
-  line-height: var(--koto-line-height-sm);
+  font-size: var(--koto-font-size-base);
+  line-height: var(--koto-line-height-base);
   font-weight: 450;
   box-shadow:
     0 10px 24px -4px var(--koto-elevation-popover-ambient),
@@ -244,26 +245,15 @@
   min-width: 0;
 }
 
-.toastMessage {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.toast[data-shape="card"] .toastMessage {
-  white-space: normal;
-  word-break: break-word;
+.toastMessage,
+.toastDetail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .toastDetail {
-  font-size: var(--koto-font-size-xs);
-  line-height: var(--koto-line-height-xs);
   font-weight: 400;
   color: var(--koto-text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .toastActions {
