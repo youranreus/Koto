@@ -22,10 +22,12 @@ import {
   localChannel,
   parseCompletion,
   parseIntent,
+  parseUsage,
   projectChannel,
   StatusDenied,
   statusChannel,
   updatesChannel,
+  usageChannel,
   type View,
 } from "../src/access.ts";
 import { pastedAttachment, validDroppedPaths } from "../src/attachment-input.ts";
@@ -134,6 +136,7 @@ const ipcChannels = [
   projectChannel,
   fileChannel,
   diffChannel,
+  usageChannel,
   completionChannel,
   settingsChannel,
   systemChannel,
@@ -731,6 +734,17 @@ function registerIpc() {
     recordIpcCall(fileChannel, async () => {
       assertTrusted(event);
       return activeWorkspace().files(parseFileRequest(args));
+    }),
+  );
+
+  ipcMain.handle(usageChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(usageChannel, async () => {
+      assertTrusted(event);
+      try {
+        return await activeWorkspace().subscriptionUsage(parseUsage(args));
+      } catch {
+        return { status: "failed", windows: [] };
+      }
     }),
   );
 
