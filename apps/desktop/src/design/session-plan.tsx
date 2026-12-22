@@ -123,7 +123,7 @@ export function SessionPlan({
                       return (
                         <motion.li
                           ref={current === index ? active : undefined}
-                          onLayoutAnimationComplete={current === index ? follow : undefined}
+                          {...(current === index ? { onLayoutAnimationComplete: follow } : {})}
                           onAnimationComplete={follow}
                           layout={reduce ? false : "position"}
                           key={id ? `id:${id}` : `${occurrence}:${step}`}

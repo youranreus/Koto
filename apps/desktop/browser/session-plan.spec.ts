@@ -15,7 +15,26 @@ test("会话信息实时跟随主计划，手动滚动暂停跟随，完成后�
               Object.assign(window, { publish });
               return () => {};
             },
-            system: async () => ({}),
+            subscriptionUsage: async () => ({
+              status: "ready",
+              windows: [
+                { id: "primary", windowDurationMins: 300, usedPercent: 23 },
+                { id: "weekly", windowDurationMins: 10080, usedPercent: 71 },
+              ],
+            }),
+            system: async () => ({
+              metrics: {
+                cpuUsagePercent: 12,
+                cpuCoreCount: 8,
+                memoryUsedBytes: 4294967296,
+                memoryTotalBytes: 17179869184,
+                memoryUsagePercent: 25,
+                diskUsedBytes: 50000000000,
+                diskTotalBytes: 500000000000,
+                diskUsagePercent: 10,
+                diskMountPath: "/",
+              },
+            }),
             onSystem: () => () => {},
             local: async () => initial,
           },
@@ -40,6 +59,7 @@ test("会话信息实时跟随主计划，手动滚动暂停跟随，完成后�
             { machineId: "one", machine: "工作室", online: true, projects: [...view.projects] },
           ],
         },
+        harnesses: [{ id: "codex", name: "Codex", models: [{ id: "model", name: "Example" }] }],
         turnActive: index < 14,
         plan: Array.from({ length: 14 }, (_, i) => ({
           step: i === 11 ? `检查${"longname".repeat(15)}` : `任务 ${i + 1}`,
@@ -61,7 +81,10 @@ test("会话信息实时跟随主计划，手动滚动暂停跟随，完成后�
     await page.setViewportSize({ width: 440, height: 420 });
     await expect(panel).toBeVisible();
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await expect(panel.getByText(/远程设备/)).toBeVisible();
+    await expect(panel.getByText("已用 23%")).toBeVisible();
+    await panel.getByText(/远程设备/).scrollIntoViewIfNeeded();
+    await expect(panel.getByText(/远程设备/)).toBeInViewport();
+    await title.scrollIntoViewIfNeeded();
     await update(14);
     await expect(title).toHaveAttribute("aria-expanded", "false");
     await title.click();
@@ -73,6 +96,7 @@ test("会话信息实时跟随主计划，手动滚动暂停跟随，完成后�
       ...view,
       remote: false,
       mode: "embedded",
+      harnesses: [{ id: "codex", name: "Codex", models: [{ id: "model", name: "Example" }] }],
       turnActive: true,
       rows: [
         { id: "u", kind: "user", text: "检查" },
@@ -105,6 +129,8 @@ test("会话信息实时跟随主计划，手动滚动暂停跟随，完成后�
     await trigger.click();
     const active = panel.getByRole("img", { name: "进行中" });
     await expect(active).toBeVisible();
+    await expect(panel.getByText("已用 71%")).toBeVisible();
+    await expect(panel.getByText("CPU")).toBeVisible();
     await expect(panel.getByRole("img", { name: "待处理" })).toBeVisible();
     await push({
       ...local,
