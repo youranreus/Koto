@@ -577,7 +577,10 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   expect(calls.filter((intent) => intent.kind === "prompt")).toHaveLength(1);
 });
 
-async function openAttachmentComposer(page: Page, group: "local" | "remote" | null = null) {
+async function openAttachmentComposer(
+  page: Page,
+  group: "local" | "remote" | "delayed" | null = null,
+) {
   const calls: Intent[] = [];
   await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
   await page.addInitScript((group) => {
@@ -633,7 +636,19 @@ async function openAttachmentComposer(page: Page, group: "local" | "remote" | nu
               JSON.stringify({ ...view.composer, prompt: intent.prompt }),
             );
           }
-          if (intent.kind === "pasteAttachment") {
+          if (intent.kind === "pasteAttachment" && group === "delayed") {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const prev = view.composer?.attachments ?? [];
+            view.composer = {
+              projectId: "p",
+              sessionId: "s",
+              prompt: "",
+              attachments: [
+                ...prev,
+                { id: "img" + prev.length, filename: "shot.png", sizeBytes: 12 },
+              ],
+            };
+          } else if (intent.kind === "pasteAttachment") {
             view.composer = {
               projectId: "p",
               sessionId: "s",
@@ -896,6 +911,7 @@ async function openCopyFixture(page: Page, kind: "assistant" | "user", text: str
 test("表格同时复制制表符文本和安全 HTML，菜单失败时提示", async ({ page }) => {
   await openCopyFixture(page, "assistant", "| 名字 | 值 |\n| --- | --- |\n| A&B | 42 |");
   const table = page.getByRole("table");
+  await expect(table.getByRole("columnheader").first()).toHaveCSS("border-left-width", "0px");
   await table.hover();
   await page.getByRole("button", { name: "复制表格" }).click();
   await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
@@ -5704,6 +5720,14 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
             if (intent.action.kind === "draft" && typeof intent.action.text === "string") {
               assistant.draft.text = intent.action.text;
             }
+            if (intent.action.kind === "pasteAttachment") {
+              await new Promise((resolve) => setTimeout(resolve, 150));
+              assistant.draft.attachments.push({
+                id: "photo",
+                filename: "粘贴.png",
+                sizeBytes: 128,
+              });
+            }
             if (intent.action.kind === "pin" && intent.action.uri) {
               assistant.pinnedFocus.push({ uri: intent.action.uri });
               assistant.draft.references = assistant.draft.references.filter(
@@ -5895,7 +5919,28 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
       ),
     )
     .toBe(true);
+  await editor.evaluate((node) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["png"], "粘贴.png", { type: "image/png" }));
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, cancelable: true, bubbles: true }),
+    );
+  });
+  await page.keyboard.insertText("详情");
+  await expect(editor.locator('[data-chip="粘贴.png"]')).toHaveCount(1);
+  await expect(assistantComposerBox.getByText("粘贴.png", { exact: true })).toHaveCount(1);
   await page.locator("[data-assistant] [data-send-button]").click();
+  await expect
+    .poll(() => intents)
+    .toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        action: expect.objectContaining({
+          kind: "send",
+          text: expect.stringContaining("继续同步远端日志[粘贴.png](#att-photo)详情"),
+        }),
+      }),
+    );
   const sentUserMsg = page
     .locator("[data-transcript-kind='assistant'] [data-user-message='true']")
     .last();
@@ -6593,4 +6638,28 @@ test("跨设备切换先选中设备与项目并允许输入，分支展示加�
   await expect(page.locator("[data-branch-loading='true']")).toHaveCount(0);
   await expect(page.locator("[data-branch-picker='true']")).toHaveCount(0);
   expect(calls.some((c) => c.kind === "workspaceOptions")).toBe(true);
+});
+
+test("连续粘贴时立即替换选区，后台完成后保留其间的输入和光标", async ({ page }) => {
+  const calls = await openAttachmentComposer(page, "delayed");
+  const input = page.getByRole("textbox", { name: "消息" });
+  await input.click();
+  await page.keyboard.insertText("左替尾");
+  await input.press("ArrowLeft");
+  await input.press("Shift+ArrowLeft");
+  for (const value of ["甲", "乙"]) {
+    await input.evaluate((node) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+      node.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, cancelable: true, bubbles: true }),
+      );
+    });
+    await page.keyboard.insertText(value);
+  }
+  await expect(input.locator('[data-chip="shot.png"]')).toHaveCount(2, { timeout: 3000 });
+  await page.keyboard.insertText("丙");
+  await expect
+    .poll(() => calls.filter((i) => i.kind === "draft").at(-1))
+    .toMatchObject({ prompt: "左[shot.png](#att-img0)甲[shot.png](#att-img1)乙丙尾" });
 });

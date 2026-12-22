@@ -357,6 +357,9 @@ importers:
       '@koto/design-tokens':
         specifier: workspace:*
         version: link:../design-tokens
+      '@lexical/list':
+        specifier: ^0.54.0
+        version: 0.54.0(typescript@7.0.2)
       '@lexical/react':
         specifier: ^0.54.0
         version: 0.54.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)

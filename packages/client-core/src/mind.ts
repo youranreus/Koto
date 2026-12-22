@@ -25,6 +25,7 @@ import type { AttachmentInput, AttachmentRef } from "./attachments.ts";
 import type { HubServices } from "./hub-services.ts";
 import { groupMindMessages, mindBubble } from "./mind-messages.ts";
 import { emptyDraft, type MindDraft, type MindRecord, MindStore, outbound } from "./mind-record.ts";
+import { wireAttachmentLinks } from "./record.ts";
 
 export { groupMindMessages, type MindBubble } from "./mind-messages.ts";
 export class MindClient {
@@ -442,7 +443,7 @@ export class MindClient {
             "mind.session.send",
             {
               sessionId,
-              text,
+              text: wireAttachmentLinks(text, input.attachments, ids),
               ...(ids.length ? { attachmentIds: ids } : {}),
               ...(input.references.length ? { references: input.references } : {}),
             },

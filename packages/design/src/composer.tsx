@@ -1,3 +1,4 @@
+import { ListItemNode, ListNode } from "@lexical/list";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
@@ -5,7 +6,6 @@ import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
 import {
-  $createParagraphNode,
   $createRangeSelectionFromDom,
   $createTextNode,
   $getNodeByKey,
@@ -17,6 +17,7 @@ import {
   $isTextNode,
   $setSelection,
   CLEAR_HISTORY_COMMAND,
+  HISTORY_MERGE_TAG,
   HISTORY_PUSH_TAG,
   PASTE_TAG,
   SKIP_DOM_SELECTION_TAG,
@@ -24,6 +25,7 @@ import {
 } from "lexical";
 import { type ClipboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./composer.module.css";
+import { $blocks, $listKey, $markdown, registerComposerLists } from "./composer-lists.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { MentionNode } from "./mention-node.tsx";
 import { kotoReferenceKind, skillDisplayName, skillMentions, workspacePath } from "./mentions.ts";
@@ -63,7 +65,7 @@ type Props = {
   onSubmit: () => void;
   onPaste?: (
     event: ClipboardEvent<HTMLDivElement>,
-    insertFiles: (files: readonly { label: string; token: string }[]) => boolean,
+    reserve: () => (files: readonly { label: string; token: string }[]) => boolean,
   ) => void;
   complete?: Complete | undefined;
   completeEmptyMessages?: { file?: string | undefined; skill?: string | undefined } | undefined;
@@ -165,14 +167,11 @@ function $load(
   names: readonly string[] = noSkills,
   inlineSkills?: ReadonlyMap<string, string>,
 ) {
-  const line = $createParagraphNode();
-  if (text) {
-    const node = $createTextNode(text);
-    line.append(node);
-    $projectMentions(node, names, inlineSkills);
-  }
-  $getRoot().clear().append(line);
-  line.selectEnd();
+  const root = $getRoot()
+    .clear()
+    .append(...$blocks(text));
+  for (const node of root.getAllTextNodes()) $projectMentions(node, names, inlineSkills);
+  root.selectEnd();
 }
 function $trigger(inline = false) {
   const selection = $getSelection();
@@ -222,6 +221,7 @@ function Editor({
   skillNames = noSkills,
 }: Props) {
   const [editor] = useLexicalComposerContext();
+  useLayoutEffect(() => registerComposerLists(editor), [editor]);
   const props = useRef({ onChange, complete });
   const id = useId();
   const composing = useRef(false);
@@ -288,7 +288,7 @@ function Editor({
     () =>
       editor.registerUpdateListener(({ editorState }) => {
         const { rawNext, active } = editorState.read(() => ({
-          rawNext: $getRoot().getTextContent(),
+          rawNext: $markdown(),
           active: $trigger(inline),
         }));
         const next =
@@ -386,39 +386,64 @@ function Editor({
             $createRangeSelectionFromDom(window.getSelection(), editor) ?? $getSelection();
           return $isRangeSelection(selection) ? selection.clone() : null;
         });
-        const original = editor.read(() => $getRoot().getTextContent());
-        onPaste?.(event, (files) => {
-          if (
-            !range ||
-            previousContext.current !== context ||
-            !editor.getRootElement() ||
-            files.some(({ token }) => original.includes(token))
-          )
-            return false;
-          let inserted = false;
-          const focused = document.activeElement === editor.getRootElement();
+        // Reserve the selection during the native paste event. The clipboard read
+        // may finish after more keystrokes, pastes or a move to another session.
+        onPaste?.(event, () => {
+          if (!range) return () => false;
+          let key = "";
           editor.update(
             () => {
-              if (
-                $getRoot().getTextContent() !== original ||
-                !$getNodeByKey(range.anchor.key)?.isAttached() ||
-                !$getNodeByKey(range.focus.key)?.isAttached()
-              )
-                return;
-              const chips = files.map(
-                ({ label, token }) => new MentionNode({ kind: "file", label, token }),
-              );
-              const last = chips.at(-1);
-              if (!last) return;
               $setSelection(range);
-              range.insertNodes(chips);
-              last.selectNext(0, 0);
-              inserted = true;
+              const pending = new MentionNode({ kind: "file", label: "正在粘贴…", token: "" });
+              key = pending.getKey();
+              range.insertNodes([pending]);
+              pending.selectNext(0, 0);
             },
-            { discrete: true, tag: focused ? HISTORY_PUSH_TAG : SKIP_DOM_SELECTION_TAG },
+            { discrete: true, tag: HISTORY_PUSH_TAG },
           );
-          return inserted;
+          return (files) => {
+            if (previousContext.current !== context || !editor.getRootElement()) return false;
+            let inserted = false;
+            editor.update(
+              () => {
+                const pending = $getNodeByKey(key);
+                if (!pending?.isAttached()) return;
+                const parent = pending.getParentOrThrow();
+                const index = pending.getIndexWithinParent();
+                const chips = files.map(
+                  ({ label, token }) => new MentionNode({ kind: "file", label, token }),
+                );
+                parent.splice(index, 1, chips);
+                inserted = true;
+              },
+              {
+                discrete: true,
+                tag:
+                  document.activeElement === editor.getRootElement()
+                    ? HISTORY_MERGE_TAG
+                    : SKIP_DOM_SELECTION_TAG,
+              },
+            );
+            return inserted;
+          };
         });
+        const text = event.clipboardData.getData("text/plain");
+        if (!event.defaultPrevented && range && /^([ \t]*)(\d{1,9}\.|[-*]) /m.test(text)) {
+          event.preventDefault();
+          editor.update(
+            () => {
+              $setSelection(range);
+              const blocks = $blocks(text);
+              if ($getRoot().isEmpty() || !$getRoot().getTextContent()) {
+                $getRoot()
+                  .clear()
+                  .append(...blocks)
+                  .selectEnd();
+              } else range.insertNodes(blocks);
+            },
+            { discrete: true, tag: PASTE_TAG },
+          );
+        }
         if (event.defaultPrevented) event.stopPropagation();
       }}
       onKeyDownCapture={(event) => {
@@ -497,6 +522,18 @@ function Editor({
             (results?.target === trigger && results.context === context)
           )
             onSubmit();
+          return;
+        }
+        if (key === "Enter" || key === "Tab" || key === "Backspace") {
+          editor.update(
+            () => {
+              if ($listKey(key, event.shiftKey)) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            },
+            { discrete: true },
+          );
         }
       }}
     >
@@ -634,7 +671,7 @@ export function ComposerEditor(props: Props) {
     <LexicalComposer
       initialConfig={{
         namespace: "KotoComposer",
-        nodes: [MentionNode],
+        nodes: [MentionNode, ListNode, ListItemNode],
         editable: !props.disabled,
         onError(error) {
           throw error;

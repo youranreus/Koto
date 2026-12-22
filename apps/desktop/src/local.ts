@@ -1200,7 +1200,7 @@ export class LocalDesktop {
       }
       return this.view();
     }
-    if (intent.kind !== "draft") this.generation++;
+    if (intent.kind !== "draft" && intent.kind !== "pasteAttachment") this.generation++;
     if (intent.kind === "attachFile" || intent.kind === "pasteAttachment")
       return this.attach(intent, dropped);
     let previous = this.busy;

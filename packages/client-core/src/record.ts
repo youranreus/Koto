@@ -66,20 +66,27 @@ const pendingCreateSchema = z
     ({ input, references }) => !!references?.length || localCreateSchema.safeParse(input).success,
   );
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
-export function wirePrompt({
-  input,
-  references,
-  attachments,
-}: Pick<PendingCreate, "input" | "references" | "attachments">) {
+export function wireAttachmentLinks(
+  text: string,
+  attachments: readonly { id: string }[],
+  uploaded: readonly string[],
+) {
   // Receipts are indexed by the submitted draft, independent of upload timing.
-  const ids = new Map(attachments?.map((file, index) => [file.id, input.attachmentIds?.[index]]));
-  const prompt = input.prompt.replace(
+  const ids = new Map(attachments.map((file, index) => [file.id, uploaded[index]]));
+  return text.replace(
     /\[((?:\\.|[^\]\\\r\n])+)\]\(#att-([^)\r\n]+)\)/gu,
     (_, label: string, localId: string) => {
       const id = ids.get(localId);
       return id ? `[${label}](koto-attachment://file/${id})` : label;
     },
   );
+}
+export function wirePrompt({
+  input,
+  references,
+  attachments,
+}: Pick<PendingCreate, "input" | "references" | "attachments">) {
+  const prompt = wireAttachmentLinks(input.prompt, attachments ?? [], input.attachmentIds ?? []);
   if (!references?.length) return prompt;
   const quotes = references.map((r) => r.text.replace(/^/gm, "> "));
   if (prompt) quotes.push(prompt);

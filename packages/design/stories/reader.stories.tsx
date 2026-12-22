@@ -198,3 +198,8 @@ export function Finalize() {
     </div>
   );
 }
+
+export function InlineLinks(){
+  const [link,open]=useState("");
+  return <article><Markdown text="`src/a.ts:42` [文件](src/a.ts:42) [链接](https://example.org)" onLink={open}/><output>{link}</output></article>
+}

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@koto/design-tokens": "workspace:*",
+    "@lexical/list": "^0.54.0",
     "@lexical/react": "^0.54.0",
     "@radix-ui/react-alert-dialog": "^1.2.4",
     "@radix-ui/react-context-menu": "^2.4.4",

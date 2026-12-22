@@ -91,3 +91,79 @@ test("inline 模式支持 @ 目录引用、$ 技能与 / 命令内联补全", as
   await input.press("Meta+Enter");
   await expect(page.getByTestId("inline-sent")).toHaveText("检查 [src/](src/)  $review  /compact ");
 });
+
+test("有序列表换行续号、空项退出并按发送设置提交 Markdown", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--both&viewMode=story");
+  const input = page.getByRole("textbox", { name: "编码", exact: true });
+  await input.pressSequentially("1. a");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  await input.press("Shift+Enter");
+  await page.keyboard.insertText("乙");
+  await expect(input.getByRole("listitem")).toHaveCount(2);
+  await input.press("Shift+Enter");
+  await input.press("Shift+Enter");
+  await page.keyboard.insertText("正文");
+  await input.press("Enter");
+  await expect(page.getByTestId("编码")).toHaveText("1. a\n2. 乙\n正文");
+});
+
+test("缩进、撤销重做、退格和取消列表会重编号", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--both&viewMode=story");
+  const input = page.getByRole("textbox", { name: "助理", exact: true });
+  await input.pressSequentially("1. a");
+  await input.press("Shift+Enter");
+  await input.press("b");
+  await input.press("Tab");
+  await expect(input.locator("ol ol")).toHaveText("b");
+  await input.press("ControlOrMeta+z");
+  await expect(input.locator("ol ol")).toHaveCount(0);
+  await input.press("ControlOrMeta+Shift+z");
+  await expect(input.locator("ol ol")).toHaveText("b");
+  await input.press("Shift+Enter");
+  await input.press("Shift+Tab");
+  await input.press("c");
+  await input.press("Home");
+  await input.press("Backspace");
+  await input.press("Enter");
+  await expect(page.getByTestId("助理")).toHaveText("1. a\n    1. b\nc");
+});
+
+test("粘贴混排列表保留文件、技能和代码段，恢复后继续编辑", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--inline-mentions&viewMode=story");
+  const input = page.getByRole("textbox", { name: "内联输入" });
+  await input.click();
+  const draft = "1. a\n    - [app.ts](src/app.ts) $review\n2. b\n```md\n- 原样\n```";
+  await input.evaluate((node, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }),
+    );
+  }, draft);
+  await expect(input.locator("ol ul [data-chip]")).toHaveCount(2);
+  await expect(input.getByRole("list")).toHaveCount(2);
+  await input.press("Meta+Enter");
+  await expect(page.getByTestId("inline-sent")).toHaveJSProperty("textContent", draft);
+  await page.getByRole("button", { name: "恢复草稿" }).click();
+  await expect(input.locator("ol ul [data-chip]")).toHaveCount(2);
+});
+
+test("⌘Enter 模式下，混合列表切换项目类型并保留选词", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--inline-mentions&viewMode=story");
+  const input = page.getByRole("textbox", { name: "内联输入" });
+  await input.pressSequentially("1. a");
+  await input.press("Enter");
+  await input.press("Tab");
+  await input.pressSequentially("* b");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
+  await input.dispatchEvent("keydown", { key: "Tab", isComposing: true, bubbles: true });
+  await expect(input.locator("ol ul")).toHaveText("b");
+  await input.press("Enter");
+  await input.press("Enter");
+  await page.keyboard.insertText("乙");
+  await input.press("Meta+Enter");
+  await expect(page.getByTestId("inline-sent")).toHaveJSProperty(
+    "textContent",
+    "1. a\n    - b\n2. 乙",
+  );
+});

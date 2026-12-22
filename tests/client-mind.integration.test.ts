@@ -355,3 +355,24 @@ it("reopens ordered Mind rows and preserves an interrupted partial reply", async
     "部分",
   ]);
 });
+
+it("助理发送图文列表时按正文位置使用上传后的附件 ID", async () => {
+  const { open, create } = await setup();
+  const mind = create(),
+    hub = await open();
+  await mind.connect(hub);
+  const request = vi.spyOn(hub, "request");
+  mind.importBytes({
+    filename: "only.txt",
+    bytes: Buffer.from("only"),
+    mimeType: "text/plain",
+    source: "upload",
+  });
+  const local = mind.snapshot().draft.attachments[0]?.id;
+  mind.saveDraft(`1. 前[only.txt](#att-${local})后`);
+  await mind.send();
+  const sent = request.mock.calls.find(([method]) => method === "mind.session.send")?.[1];
+  expect(sent?.text).toBe(
+    `1. 前[only.txt](koto-attachment://file/${Array.isArray(sent?.attachmentIds) && sent.attachmentIds[0]})后`,
+  );
+});

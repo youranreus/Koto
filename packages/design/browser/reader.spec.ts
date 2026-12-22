@@ -218,3 +218,18 @@ test("跨消息选区根据解码后的字符定位实体和转义", async ({ pa
   });
   expect(parts).toEqual(["B\nC \\* D", "&amp; B\nC \\*", " &amp; B\nC \\* "]);
 });
+
+test("反引号路径保留行内代码，显式链接跳到行号", async ({ page }) => {
+  await page.goto("/iframe.html?id=reader--inline-links&viewMode=story");
+  await expect(page.locator("p code").filter({ hasText: "src/a.ts:42" })).toHaveCSS(
+    "border-radius",
+    "4px",
+  );
+  await page.getByRole("button", { name: "文件" }).click();
+  await expect(page.getByRole("status")).toHaveText("src/a.ts:42");
+  const link = page.getByRole("button", { name: "链接" });
+  await expect(link).toHaveCSS("padding-inline-start", "4px");
+  const before = await link.boundingBox();
+  await link.hover();
+  expect(await link.boundingBox()).toEqual(before);
+});

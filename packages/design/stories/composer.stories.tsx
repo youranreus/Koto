@@ -67,6 +67,7 @@ export function InlineMentions() {
       <div style={{ marginTop: "30vh", position: "relative" }}>
         <ComposerEditor
           inline
+          modEnter
           value={value}
           label="内联输入"
           placeholder="输入消息"
@@ -94,6 +95,9 @@ export function InlineMentions() {
             ];
           }}
         />
+        <button type="button" onClick={() => set(sent)}>
+          恢复草稿
+        </button>
         <output data-testid="inline-sent">{sent}</output>
       </div>
     </DesignProvider>

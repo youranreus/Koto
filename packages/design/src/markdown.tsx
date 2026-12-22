@@ -411,20 +411,8 @@ const components: Components = {
     return renderTable(rows, table);
   },
   code: function InlineCode({ children, className }) {
-    const { onLink } = useContext(Actions);
     if (className?.includes("math-inline") && typeof children === "string")
       return <Formula text={children} />;
-    if (
-      typeof children === "string" &&
-      onLink &&
-      /^[\w./-]+(?:\.\w+|:L?\d+(?:-L?\d+)?)$/.test(children) &&
-      documentPath(children)
-    )
-      return (
-        <button type="button" className={styles.mention} onClick={() => onLink(children)}>
-          {children}
-        </button>
-      );
     return <code className={className}>{children}</code>;
   },
   img: function Image({ src, alt }) {

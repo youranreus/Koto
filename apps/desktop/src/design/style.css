@@ -1533,7 +1533,7 @@ body {
 /* Inline file & skill mention tags (Grok Build: blue icon + blue inline text, zero border/box) */
 .inlineMentionTag {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
   padding: 0 3px;
   margin: 0 1px;
@@ -1543,11 +1543,14 @@ body {
   color: var(--koto-accent-text);
   font: inherit;
   line-height: inherit;
-  vertical-align: -2px;
+  vertical-align: baseline;
   white-space: nowrap;
 }
 .inlineMentionTag:hover {
   background: var(--koto-accent-link-hover);
+}
+.inlineMentionTag > :is(svg, img, [aria-hidden="true"]) {
+  align-self: center;
 }
 .inlineMentionTag svg {
   color: var(--koto-accent-text);
@@ -3299,7 +3302,6 @@ body {
 .richTable td {
   padding: 8px 12px;
   text-align: left;
-  border-bottom: 1px solid var(--koto-border-tertiary);
   white-space: nowrap;
 }
 .richTable th {
@@ -3307,8 +3309,15 @@ body {
   color: var(--koto-text-secondary);
   background: var(--koto-fill-quaternary);
 }
-.richTable tbody tr:last-child td {
-  border-bottom: 0;
+/* The rounded scroll container owns all four outside edges. */
+:is(.tableCard, .zoomTableSheet) table :is(th, td) {
+  border: 0;
+}
+:is(.tableCard, .zoomTableSheet) table :is(th, td) + :is(th, td) {
+  border-inline-start: var(--koto-hairline-width) solid var(--koto-border-secondary);
+}
+:is(.tableCard, .zoomTableSheet) table tbody td {
+  border-top: var(--koto-hairline-width) solid var(--koto-border-secondary);
 }
 
 /* Math, Charts, Images */

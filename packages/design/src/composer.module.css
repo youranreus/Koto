@@ -203,14 +203,17 @@
   font: inherit;
   display: inline-flex;
   gap: 4px;
-  align-items: center;
   padding: 0 3px;
   margin: 0 1px;
   max-width: 100%;
-  vertical-align: -2px;
+  vertical-align: baseline;
+  align-items: baseline;
   color: var(--koto-accent-text);
   line-height: inherit;
   cursor: pointer;
+}
+.chip > :is(svg, [aria-hidden="true"]) {
+  align-self: center;
 }
 .chip > span:last-child {
   overflow: hidden;
@@ -223,4 +226,11 @@
 .empty {
   padding: 8px 10px;
   color: var(--koto-text-secondary);
+}
+.input :is(ul, ol) {
+  margin: 0;
+  padding-inline-start: var(--koto-ade-list-indent);
+}
+.input li:has(> :is(ul, ol)) {
+  list-style: none;
 }

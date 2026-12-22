@@ -20,7 +20,6 @@ import {
   type RuntimeMode,
 } from "@koto/protocol";
 import {
-  type ClipboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -323,6 +322,19 @@ export default function Desktop({
         } finally {
           if (opening.current === route) opening.current = null;
         }
+      }
+      if (
+        actions.length === 1 &&
+        (route?.kind === "pasteAttachment" ||
+          (route?.kind === "assistant" && route.action.kind === "pasteAttachment"))
+      ) {
+        const next = await bridge
+          .local({ ...route, ...(targetKey ? { targetKey } : {}) })
+          .catch(() => undefined);
+        if (next) receive(next);
+        const error = next?.error ?? next?.assistantError;
+        if (!next || error) pushToast({ message: error ?? "无法粘贴，请重试。", tone: "danger" });
+        return { ok: !!next && !error, last: next };
       }
       if (lock.current) return { ok: false };
       lock.current = true;
@@ -1157,6 +1169,48 @@ function turns(
     }
   }
   return result;
+}
+
+type PasteHandler = NonNullable<NonNullable<ComposerPanelProps["connected"]>["onPaste"]>;
+type PastedFile = { id: string; filename: string; inlineToken?: string | undefined };
+
+// Each paste must enter the bridge during its trusted DOM event. Multiple
+// responses can contain the same attachments, so claim each ID only once.
+function useInlinePaste(scope: string) {
+  const [pending, setPending] = useState(0);
+  const batch = useRef({ scope, ids: new Set<string>(), pending: 0 });
+  const paste = useCallback(
+    async (
+      reserve: Parameters<PasteHandler>[1],
+      existing: readonly PastedFile[],
+      load: () => Promise<readonly PastedFile[] | undefined>,
+    ) => {
+      if (batch.current.scope !== scope || !batch.current.pending)
+        batch.current = { scope, ids: new Set(), pending: 0 };
+      const active = batch.current;
+      active.pending++;
+      const claimed = active.ids;
+      const insert = reserve();
+      for (const file of existing) claimed.add(file.id);
+      setPending((n) => n + 1);
+      try {
+        const files = await load();
+        const added = (files ?? []).filter((file) => !claimed.has(file.id));
+        for (const file of added) claimed.add(file.id);
+        insert(
+          added.map((file) => ({
+            label: file.filename,
+            token: file.inlineToken ?? formatInlineAttachmentToken(file.id, file.filename),
+          })),
+        );
+      } finally {
+        active.pending--;
+        setPending((n) => n - 1);
+      }
+    },
+    [scope],
+  );
+  return { pending, paste };
 }
 
 function formatInlineAttachmentToken(id: string, filename: string): string {
@@ -2064,10 +2118,7 @@ function ConnectedWindow({
 
   const files = useMemo(() => view.composer?.attachments ?? [], [view.composer?.attachments]);
   const pastedTexts = draft.pastedTexts ?? [];
-  const pasteInsertion = useRef<{
-    scope: string;
-    insert: (files: readonly { label: string; token: string }[]) => boolean;
-  } | null>(null);
+  const { pending: pendingPastes, paste: pasteFiles } = useInlinePaste(composerKey);
   const syncedAttachmentsRef = useRef<{ scope: string; ids: Set<string> }>({
     scope: composerKey,
     ids: new Set(),
@@ -2088,6 +2139,7 @@ function ConnectedWindow({
   // A Finder paste can publish both path tokens and attachment refs in one view.
   // Consume the whole group before either fallback appends it to the draft.
   useEffect(() => {
+    if (pendingPastes) return;
     const previous = lastServerPromptRef.current;
     lastServerPromptRef.current = { scope: composerKey, prompt: serverDraftPrompt };
     const prevTokens = new Set(extractPathLinkTokens(previous.prompt));
@@ -2096,7 +2148,6 @@ function ConnectedWindow({
         ? extractPathLinkTokens(serverDraftPrompt).filter((token) => !prevTokens.has(token))
         : [];
     if (syncedAttachmentsRef.current.scope !== composerKey) {
-      pasteInsertion.current = null;
       syncedAttachmentsRef.current = { scope: composerKey, ids: new Set() };
     }
     const prevIds = syncedAttachmentsRef.current.ids;
@@ -2105,22 +2156,10 @@ function ConnectedWindow({
     const removed = Array.from(prevIds).filter((id) => !currentIds.has(id));
     syncedAttachmentsRef.current = { scope: composerKey, ids: currentIds };
     if (submitting || view.pending || (!added.length && !removed.length && !paths.length)) return;
-    const paste = pasteInsertion.current;
-    pasteInsertion.current = null;
-    const group = added.map((file) => ({
-      label: file.filename,
-      token: file.inlineToken ?? formatInlineAttachmentToken(file.id, file.filename),
-    }));
-    const inserted =
-      paste?.scope === composerKey && group.length > 0 && !removed.length && paste.insert(group);
-    const remainingPaths = paths.filter(
-      (token) => !inserted || !group.some((file) => file.token === token),
-    );
-    if (inserted && !remainingPaths.length) return;
     update((curr) => {
       let nextPrompt = curr.prompt;
       let appended = false;
-      for (const token of remainingPaths) {
+      for (const token of paths) {
         if (nextPrompt.includes(token)) continue;
         const separator = nextPrompt && !/\s$/.test(nextPrompt) ? " " : "";
         nextPrompt += `${separator}${token} `;
@@ -2129,7 +2168,7 @@ function ConnectedWindow({
       for (const id of removed) {
         nextPrompt = stripInlineAttachmentToken(nextPrompt, id);
       }
-      for (const att of inserted ? [] : added) {
+      for (const att of added) {
         const alreadyRepresented =
           nextPrompt.includes(`(#att-${att.id})`) ||
           (att.inlineToken
@@ -2146,7 +2185,7 @@ function ConnectedWindow({
       if (appended) requestAnimationFrame(focusComposerEnd);
       return { ...curr, prompt: nextPrompt };
     });
-  }, [composerKey, files, serverDraftPrompt, submitting, view.pending]);
+  }, [composerKey, files, serverDraftPrompt, submitting, view.pending, pendingPastes]);
 
   const messageReferences = view.composer?.references ?? [];
   const inlineReferenceSeqs = useMemo(() => extractInlineQuoteSeqs(prompt), [prompt]);
@@ -2170,7 +2209,7 @@ function ConnectedWindow({
   );
   const failedFiles = uploadItems.filter((file) => view.attachmentUploads?.[file.id] === "failed");
   const pendingUploadCount = waitingFiles.length + (view.importingAttachments ?? 0);
-  const uploadsBlocked = pendingUploadCount > 0 || failedFiles.length > 0;
+  const uploadsBlocked = pendingPastes > 0 || pendingUploadCount > 0 || failedFiles.length > 0;
   const selected = {
     ...(files.length ? { attachmentIds: files.map((file) => file.id) } : {}),
     ...(pastedTexts.length ? { pastedTexts } : {}),
@@ -2369,22 +2408,19 @@ function ConnectedWindow({
     await sendWithMode();
   }
 
-  const handleComposerPaste = (
-    event: ClipboardEvent<HTMLDivElement>,
-    insert: (files: readonly { label: string; token: string }[]) => boolean,
-  ) => {
+  const handleComposerPaste: PasteHandler = (event, reserve) => {
     const data = event.clipboardData;
-    if (data.files?.length || data.getData("text/uri-list")?.startsWith("file:")) {
+    if (
+      data.files?.length ||
+      data.types.includes("image/png") ||
+      data.getData("text/uri-list")?.startsWith("file:")
+    ) {
       event.preventDefault();
-      if (!busy) {
-        pasteInsertion.current = { scope: composerKey, insert };
-        void runWithView({ kind: "pasteAttachment", ...target }).then((next) => {
-          const added = next?.composer?.attachments?.some(
-            (item) => !files.some((file) => file.id === item.id),
-          );
-          if (!added && pasteInsertion.current?.insert === insert) pasteInsertion.current = null;
+      if (!busy)
+        void pasteFiles(reserve, files, async () => {
+          const next = await runWithView({ kind: "pasteAttachment", ...target });
+          return next?.composer?.attachments;
         });
-      }
       return;
     }
     const text = data.getData("text/plain");
@@ -3053,8 +3089,12 @@ function ConnectedWindow({
   const assistantComposerDisabled = Boolean(
     assistantSubmitting || !view.assistant || !view.assistant.connected || view.assistant.busy,
   );
+  const { pending: pendingAssistantPastes, paste: pasteAssistantFiles } = useInlinePaste(
+    view.targetKey ?? "",
+  );
   const assistantSendable = Boolean(
-    view.assistant &&
+    !pendingAssistantPastes &&
+      view.assistant &&
       !assistantComposerDisabled &&
       !assistantRunning &&
       !(assistantComposerProblem && assistantEdit) &&
@@ -3074,18 +3114,27 @@ function ConnectedWindow({
 
   const handleAssistantDraftChange = useCallback(
     (nextText: string) => {
+      const removed = extractInlineAttachmentIds(assistantDraftText);
+      for (const id of extractInlineAttachmentIds(nextText)) removed.delete(id);
       const pending = { text: nextText };
       setAssistantEdit(pending);
       setAssistantComposerProblem("");
       const prev = assistantDraftSyncRef.current ?? Promise.resolve(true);
       const nextPromise = prev
         .catch(() => true)
-        .then(() =>
-          runCollaboration({
+        .then(async () => {
+          for (const file of assistantAttachments) {
+            if (removed.has(file.id))
+              await runCollaboration({
+                kind: "assistant",
+                action: { kind: "removeAttachment", id: file.id },
+              });
+          }
+          return runCollaboration({
             kind: "assistant",
             action: { kind: "draft", text: nextText },
-          }),
-        )
+          });
+        })
         .then((ok) => {
           if (ok) {
             assistantDraftSyncedTextRef.current = nextText;
@@ -3097,7 +3146,7 @@ function ConnectedWindow({
         });
       assistantDraftSyncRef.current = nextPromise;
     },
-    [runCollaboration],
+    [runCollaboration, assistantDraftText, assistantAttachments],
   );
 
   const handleInsertAssistantReference = useCallback(
@@ -3160,8 +3209,8 @@ function ConnectedWindow({
     assistantRefs,
   ]);
 
-  const handleAssistantPaste = useCallback(
-    (event: ClipboardEvent<HTMLDivElement>) => {
+  const handleAssistantPaste = useCallback<PasteHandler>(
+    (event, reserve) => {
       const data = event.clipboardData;
       const pastedText = data.getData("text/plain");
       if (
@@ -3170,7 +3219,13 @@ function ConnectedWindow({
         data.getData("text/uri-list").startsWith("file:")
       ) {
         event.preventDefault();
-        void handleAssistantAction({ kind: "pasteAttachment" });
+        void pasteAssistantFiles(reserve, assistantAttachments, async () => {
+          const next = await runWithView({
+            kind: "assistant",
+            action: { kind: "pasteAttachment" },
+          });
+          return next?.assistant?.draft.attachments;
+        });
         return;
       }
       const size = pasteSize(pastedText);
@@ -3178,7 +3233,7 @@ function ConnectedWindow({
       event.preventDefault();
       void handleAssistantAction({ kind: "pasteText", text: pastedText });
     },
-    [handleAssistantAction],
+    [handleAssistantAction, pasteAssistantFiles, assistantAttachments, runWithView],
   );
 
   const assistantComposerConfig = useMemo<
@@ -3186,7 +3241,8 @@ function ConnectedWindow({
   >(() => {
     if (!view.assistant) return undefined;
     const onlineMachinesCount = view.assistant.dispatch.machines.filter((m) => m.online).length;
-    const hasAttachmentChips = assistantAttachments.length > 0;
+    const inlineIds = extractInlineAttachmentIds(assistantDraftText);
+    const trailing = assistantAttachments.filter((file) => !inlineIds.has(file.id));
     return {
       assistant: true,
       targetKey: view.targetKey,
@@ -3260,9 +3316,12 @@ function ConnectedWindow({
           onAssistant={(action) => void handleAssistantAction(action)}
         />
       ),
-      chips: hasAttachmentChips ? (
+      chips: trailing.length ? (
         <AssistantComposerChips
-          assistant={view.assistant}
+          assistant={{
+            ...view.assistant,
+            draft: { ...view.assistant.draft, attachments: trailing },
+          }}
           disabled={assistantComposerDisabled}
           onAssistant={(action) => void handleAssistantAction(action)}
         />
@@ -3296,7 +3355,8 @@ function ConnectedWindow({
     view.assistant,
     view.targetKey,
     assistantName,
-    assistantAttachments.length,
+    assistantDraftText,
+    assistantAttachments,
     nativePanelOpen,
     handleAssistantAction,
     handleAssistantPaste,
