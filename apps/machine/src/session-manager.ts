@@ -1856,7 +1856,9 @@ export class SessionManager {
             sessionId: session.sessionId,
             turnId: activeTurn.turnId,
             text: params.prompt,
-            ...(resolvedAttachmentsMeta ? { attachments: resolvedAttachmentsMeta } : {}),
+            ...(resolvedAttachmentsMeta
+              ? { attachments: resolvedAttachmentsMeta as unknown as JsonObject["attachments"] }
+              : {}),
             steered: true,
             ...(clientActionId !== undefined ? { clientActionId } : {}),
           },

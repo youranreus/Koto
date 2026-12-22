@@ -1991,7 +1991,11 @@ export class LocalClient {
       }
       const target = current.inactive?.find(matches);
       if (!target) return false;
-      const { session, failed, drafts } = update({
+      const {
+        session,
+        failed: nextFailure,
+        drafts,
+      } = update({
         ...current,
         ...target,
         session: target.session,
@@ -2000,7 +2004,7 @@ export class LocalClient {
         ...current,
         drafts,
         inactive: current.inactive?.map((item) =>
-          item === target ? { ...item, session, failed, pending: undefined } : item,
+          item === target ? { ...item, session, failed: nextFailure, pending: undefined } : item,
         ),
       });
       return true;
