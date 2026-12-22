@@ -464,3 +464,34 @@ describe("mergeHandoffLineage & summarizeAssistantSidebar", () => {
     });
   });
 });
+
+it("routes historical images through the assistant session even without a coding project", () => {
+  const assistant = makeAssistant({
+    groups: [
+      {
+        role: "user",
+        messages: [
+          {
+            role: "user",
+            messageId: "u",
+            sessionId: "mind-1",
+            status: "complete",
+            createdAt: "2026-12-19T01:00:00.000Z",
+            text: "[图](koto-attachment://file/a)",
+            references: [],
+            attachments: [
+              { attachmentId: "a", filename: "photo.heic", sizeBytes: 9, mimeType: "image/heic" },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const { messages } = mapAssistantTranscript(assistant, "target", async () => ({
+    kind: "cancelled",
+  }));
+  expect(messages[0]?.attachments?.[0]).toMatchObject({
+    id: "a",
+    image: { target: { targetKey: "target", sessionId: "mind-1", scope: "assistant" } },
+  });
+});

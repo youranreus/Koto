@@ -1309,3 +1309,25 @@ test("transcript hides pending or cancelled queued turns and applies edited prom
     { kind: "user", text: "编辑后的内容" },
   ]);
 });
+
+test("restored uploads without dimensions keep the original image identity", () => {
+  const rows = transcript({
+    draft: undefined,
+    pending: undefined,
+    events: [
+      {
+        type: "event",
+        epochId: "e",
+        channel: "session:s",
+        timestamp: "2026-12-15T00:00:00.000Z",
+        seq: 1,
+        event: "session.user_message",
+        payload: {
+          text: "",
+          attachments: [{ filename: "photo.heic", attachmentId: "f", kind: "image", sha256: "v" }],
+        },
+      },
+    ],
+  });
+  expect(rows[0]?.attachments).toMatchObject([{ id: "f", imageVersion: "v", thumbnail: false }]);
+});

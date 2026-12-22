@@ -12,7 +12,7 @@ export interface AssistantMessage {
   stopped?: boolean | undefined;
   errorKind?: "business" | "technical" | undefined;
   errorMessage?: string | undefined;
-  attachments?: readonly { id: string; name: string; kind: "file" | "image" }[] | undefined;
+  attachments?: readonly import("./attachment-image.tsx").BubbleAttachment[] | undefined;
   references?: readonly string[] | undefined;
   systemNote?: boolean | undefined;
 }

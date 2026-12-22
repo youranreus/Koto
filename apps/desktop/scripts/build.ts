@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { build } from "esbuild";
 import manifest from "../package.json" with { type: "json" };
+import { desktopVersion } from "../scripts/build-version.ts";
 import { writeDockIconPng } from "./app-icon.ts";
 
 const out = "dist/app";
@@ -46,6 +47,7 @@ await build({
 });
 await build({
   entryPoints: ["src/app.tsx"],
+  define: desktopVersion(),
   loader: { ".png": "dataurl" },
   outdir: `${out}/renderer`,
   bundle: true,

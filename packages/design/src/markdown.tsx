@@ -212,7 +212,8 @@ function sourceMarks(
             const attachment =
               label?.type === "text" &&
               attachmentNames.includes(label.value) &&
-              workspacePath(String(node.properties.href)) &&
+              (workspacePath(String(node.properties.href)) ||
+                /^\/(?!\/)/.test(String(node.properties.href))) &&
               !/[#:]/.test(String(node.properties.href));
             if (
               position &&

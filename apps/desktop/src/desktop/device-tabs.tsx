@@ -1,5 +1,11 @@
 import type { Device } from "../access.ts";
 
+export function deviceLabel(item: Device) {
+  if (!item.local) return item.name;
+  const name = item.name.trim();
+  return !name || name === item.machineId || name === "本机" ? "本机" : `${name}（本机）`;
+}
+
 export function DeviceTabs({
   devices,
   selected,
@@ -21,7 +27,7 @@ export function DeviceTabs({
           className="settingsPillBtn"
           onClick={() => onSelect(item.machineId)}
         >
-          {item.local ? "本机" : item.name}
+          {deviceLabel(item)}
         </button>
       ))}
     </div>

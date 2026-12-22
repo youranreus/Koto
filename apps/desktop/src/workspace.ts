@@ -14,6 +14,7 @@ import {
 import { hubEnrollIssueMachineResultSchema, parseKotoUri } from "@koto/protocol";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
+import { displayAttachment } from "./attachment-display.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import type { DiffRequest } from "./diff-access.ts";
 import type { FileRequest, FileResult } from "./file-access.ts";
@@ -34,6 +35,7 @@ import { terminalAction } from "./terminal-actions.ts";
 import { TerminalScreens } from "./terminal-screens.ts";
 
 interface Operations extends AttachmentServices {
+  saveAttachment?(name: string, data: Buffer, current: () => boolean): Promise<boolean>;
   localEnrolled?(): boolean;
   terminalWeb?(url: string, current: () => boolean): Promise<unknown>;
   terminalData?(frame: TerminalFrame): void | Promise<void>;
@@ -781,7 +783,60 @@ export class DesktopWorkspace {
     )
       throw new StatusDenied();
   }
+  private async attachment(
+    input: Extract<FileRequest, { kind: "saveAttachment" | "attachmentImage" }>,
+  ): Promise<FileResult> {
+    const { id, sessionId, scope, targetKey } = input;
+    const save = input.kind === "saveAttachment";
+    const assistant = this.assistant;
+    const active = this.active;
+    const current = () => {
+      if (this.closed || targetKey !== this.key) return false;
+      if (scope === "assistant")
+        return (
+          !!assistant && this.assistant === assistant && assistant.view().sessionId === sessionId
+        );
+      const view = this.currentView();
+      return (
+        active === this.active &&
+        view.connected &&
+        view.sessionId === sessionId &&
+        scope === view.workbench?.scope
+      );
+    };
+    if (!current()) throw new StatusDenied();
+    try {
+      let filename: string | undefined;
+      let uri: string | undefined;
+      if (scope === "assistant") {
+        if (!assistant || (!save && input.thumbnail)) throw new StatusDenied();
+        ({ filename, uri } = await assistant.attachment(sessionId, id, save));
+      } else {
+        if (save)
+          filename = this.currentView()
+            .rows.flatMap((row) => row.attachments ?? [])
+            .find((file) => file.id === id)?.filename;
+        uri = await active.attachmentImage(sessionId, id, !save && input.thumbnail, save);
+      }
+      if (!current()) throw new StatusDenied();
+      if (save) {
+        if (!uri || !filename || !this.io.saveAttachment) throw Error("missing_file");
+        const data = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+        const saved = await this.io.saveAttachment(filename, data, current);
+        return { kind: saved ? "saved" : "cancelled" };
+      }
+      const display = uri && (await displayAttachment(uri));
+      if (!current()) throw new StatusDenied();
+      return { kind: "attachmentImage", uri: display };
+    } catch (error) {
+      if (error instanceof Error && error.message === "attachment_expired")
+        return { kind: "error", expired: true, message: "附件已过期" };
+      return { kind: "error", message: save ? "无法保存附件，请重试" : "图片暂不可用" };
+    }
+  }
   async files(input: FileRequest): Promise<FileResult> {
+    if (input.kind === "attachmentImage" || input.kind === "saveAttachment")
+      return this.attachment(input);
     if (input.kind === "cancelRead") {
       const active = this.reading?.request;
       if (
@@ -807,11 +862,6 @@ export class DesktopWorkspace {
     if (!current()) throw new StatusDenied();
     if (input.kind === "read") this.stopReading();
     try {
-      if (input.kind === "attachmentImage") {
-        const uri = await active.attachmentImage(input.sessionId, input.id, input.thumbnail);
-        if (!current()) throw new StatusDenied();
-        return { kind: "attachmentImage", uri };
-      }
       const client = active.workspaceFiles(input.sessionId);
       if (input.kind === "watch") {
         await client.watch();

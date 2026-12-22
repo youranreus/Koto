@@ -140,7 +140,11 @@ function mapMindAttachments(
   }));
 }
 
-export function mapAssistantTranscript(assistant: AssistantData): {
+export function mapAssistantTranscript(
+  assistant: AssistantData,
+  targetKey?: string,
+  files?: import("../file-access.ts").FileBridge,
+): {
   messages: AssistantMessage[];
   waitingVariant: AssistantWaitingVariant;
 } {
@@ -150,7 +154,30 @@ export function mapAssistantTranscript(assistant: AssistantData): {
     if (group.role === "user") {
       for (const message of group.messages) {
         const ts = Date.parse(message.createdAt) || Date.now();
-        const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
+        const mappedAttachments = mapMindAttachments(message.messageId, message.attachments)?.map(
+          (file) => {
+            if (
+              !files ||
+              !targetKey ||
+              !assistant.sessionId ||
+              !message.attachments.some((raw) => raw.attachmentId === file.id)
+            )
+              return file;
+            const target = { scope: "assistant", sessionId: assistant.sessionId, targetKey };
+            if (file.kind === "file") return { ...file, download: { files, target } };
+            return {
+              ...file,
+              image: {
+                files,
+                target,
+                online: assistant.connected,
+                version: file.id,
+                ratio: 1,
+                thumbnail: false,
+              },
+            };
+          },
+        );
         messages.push({
           id: `msg:${message.messageId}`,
           role: "user",

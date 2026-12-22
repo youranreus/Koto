@@ -153,3 +153,66 @@ it("keeps an unmentioned namesake accessible after the inline mention", async ({
   );
   expect(host.querySelector(".userBubbleBody")?.textContent).toBe("读取 a.txt a.txt");
 });
+
+it("browses images in message order, skips files, retries and saves the selected original", async ({
+  onTestFinished,
+}) => {
+  const { UserMessageBubble } = await import("./message-views.tsx");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    vi.unstubAllGlobals();
+  });
+  let fail = true;
+  const files = vi.fn<FileBridge>().mockImplementation(async (input) => {
+    if (input.kind !== "attachmentImage") return { kind: "cancelled" };
+    if (input.id === "b" && fail) return { kind: "error", message: "offline" };
+    return { kind: "attachmentImage", uri: input.id };
+  });
+  const image = {
+    files,
+    target: { targetKey: "A", sessionId: "s", scope: "scope" },
+    version: "1",
+    ratio: 1,
+    thumbnail: false,
+  };
+  await act(async () =>
+    root.render(
+      createElement(UserMessageBubble, {
+        timestampMs: 0,
+        text: "[a](koto-attachment://file/a) [x](koto-attachment://file/x) [b](koto-attachment://file/b)",
+        attachments: [
+          { id: "c", kind: "image", name: "a.png", image },
+          { id: "b", kind: "image", name: "b.heic", image },
+          { id: "x", kind: "file", name: "x.txt" },
+          { id: "a", kind: "image", name: "a.png", image },
+        ],
+      }),
+    ),
+  );
+  await act(async () => host.querySelectorAll<HTMLButtonElement>(".inlineMentionTag")[2]?.click());
+  const click = async (label: string) =>
+    act(async () =>
+      document.querySelector<HTMLButtonElement>(`dialog [aria-label="${label}"]`)?.click(),
+    );
+  expect(document.querySelector("dialog")?.textContent).toContain("2 / 3");
+  fail = false;
+  await click("重试");
+  expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("b");
+  await click("上一张");
+  expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("a");
+  await click("下一张");
+  await click("下一张");
+  await click("保存图片");
+  expect(files).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: "c", kind: "saveAttachment" }),
+  );
+});

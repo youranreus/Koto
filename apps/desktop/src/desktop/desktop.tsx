@@ -974,6 +974,22 @@ function turns(
           ? row.attachments.map((att) => ({
               id: att.id,
               name: att.filename,
+              ...(!att.imageVersion &&
+              opts.files &&
+              view.targetKey &&
+              view.sessionId &&
+              view.workbench?.scope
+                ? {
+                    download: {
+                      files: opts.files,
+                      target: {
+                        targetKey: view.targetKey,
+                        sessionId: view.sessionId,
+                        scope: view.workbench.scope,
+                      },
+                    },
+                  }
+                : {}),
               ...(att.imageRatio &&
               att.imageVersion &&
               opts.files &&
@@ -983,6 +999,8 @@ function turns(
                 ? {
                     image: {
                       online: view.connected && view.detail === "ready",
+                      thumbnail: att.thumbnail ?? true,
+                      expired: !!att.expired,
                       ratio: att.imageRatio,
                       version: att.imageVersion,
                       files: opts.files,
@@ -994,7 +1012,8 @@ function turns(
                     },
                   }
                 : {}),
-              kind: (/\.(?:png|jpe?g|webp|gif)(?:（已过期）)?$/i.test(att.filename)
+              kind: (att.imageVersion ||
+              /\.(?:png|jpe?g|webp|gif|heic|heif|avif)(?:（已过期）)?$/i.test(att.filename)
                 ? "image"
                 : "file") as "image" | "file",
             }))
@@ -1773,9 +1792,9 @@ function ConnectedWindow({
   const assistantTranscript = useMemo(
     () =>
       view.assistant
-        ? mapAssistantTranscript(view.assistant)
+        ? mapAssistantTranscript(view.assistant, view.targetKey, bridge.files)
         : { messages: [], waitingVariant: "none" as const },
-    [view.assistant],
+    [view.assistant, view.targetKey, bridge.files],
   );
 
   const runCollaboration = useCallback(

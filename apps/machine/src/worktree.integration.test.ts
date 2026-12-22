@@ -196,6 +196,12 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         ),
       );
       const { sessionId } = session;
+      const instructions = "  First\n" + "项目".repeat(1500) + "\nEnd  ";
+      await client.mux.request(
+        "project.update",
+        { projectId: project.projectId, projectInstructions: instructions },
+        { clientActionId: "edit" },
+      );
       const initial = creates[0]?.runtimeContext;
       expect(initial?.dynamic).toContain("main");
       expect(initial?.dynamic).not.toContain("<fake>");
@@ -229,6 +235,7 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         { clientActionId: "rename-long" },
       );
       const long = await send("long");
+      expect(long?.projectInstructions).toBe(instructions);
       expect(long?.dynamic).toContain("长");
       expect(Buffer.byteLength(String(long?.stable) + long?.dynamic)).toBeLessThanOrEqual(1800);
       execFileSync("git", ["switch", "-qc", "next"], { cwd });
@@ -240,8 +247,14 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       expect(next?.stable).toBe(initial?.stable);
 
       await adapter.unloadSession(sessionId);
+      await client.mux.request(
+        "project.update",
+        { projectId: project.projectId, projectInstructions: "resume policy" },
+        { clientActionId: "resume-edit" },
+      );
       execFileSync("git", ["switch", "-q", "--detach"], { cwd });
       const detached = await send("second", { model: "new-model", thinkingLevel: "low" });
+      expect(detached?.projectInstructions).toBe("resume policy");
       expect(detached?.dynamic).toContain("new-model");
       expect(detached?.dynamic).toContain("low");
       expect(resumes.mock.calls[0]?.[0].runtimeContext).toEqual(detached);
@@ -311,6 +324,7 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
           {
             rootPath: repoDir,
             name: "KotoDemo",
+            projectInstructions: "Shared policy",
             worktreeSetupCommand: 'echo "bootstrapped:$KOTO_WORKTREE_BRANCH" > .bootstrap-log',
           },
           { clientActionId: "reg-1" },
@@ -370,6 +384,7 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       expect(recordedCodex).toHaveLength(1);
       expect(recordedCodex[0]?.cwd).toBe(expectedWorktreePath);
       const context = recordedCodex[0]?.runtimeContext;
+      expect(context?.projectInstructions).toBe("Shared policy");
       expect(context?.stable).toContain("KotoDemo");
       expect(context?.stable).toContain(repoDir);
       expect(context?.stable).toContain(expectedWorktreePath);
@@ -393,6 +408,7 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       expect(createdSess2.session.cwd).toBe(expectedWorktreePath);
       expect(createdSess2.session.worktreeId).toBe(createdSess1.session.worktreeId);
       expect(recordedClaude).toHaveLength(1);
+      expect(recordedClaude[0]?.runtimeContext?.projectInstructions).toBe("Shared policy");
       expect(recordedClaude[0]?.cwd).toBe(expectedWorktreePath);
 
       // 5. Verify directory snapshot includes worktrees & session worktree bindings

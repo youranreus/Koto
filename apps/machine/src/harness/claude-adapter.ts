@@ -57,7 +57,7 @@ import {
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
 import { stdio, summarizeQueries, waitForDiscovery, withTools } from "./koto-mcp.ts";
-import { canAttachRuntime, reportRuntimeContext } from "./runtime-context.ts";
+import { canAttachRuntime, prepareRuntimeParts, reportRuntimeContext } from "./runtime-context.ts";
 import {
   asRecord,
   buildStandardApprovalOptions,
@@ -247,7 +247,7 @@ interface ActiveClaudeSession {
   retriedMcp?: boolean;
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly stableContext?: string;
-  sentDynamic?: string;
+  sentContext?: { stable?: string; dynamic?: string; projectInstructions?: string };
   readonly sessionId: string;
   harnessSessionId: string;
   readonly expectedResumedSessionId?: string;
@@ -1436,17 +1436,17 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       blocks.push({ type: "text", text: formatAttachmentFallbackNote(attachment) });
     }
 
-    const dynamic = withTools(input.runtimeContext, session.kotoMcp)?.dynamic;
-    const attach =
-      dynamic &&
-      dynamic !== session.sentDynamic &&
+    const context = withTools(input.runtimeContext, session.kotoMcp);
+    const confirmed = session.sentContext ?? { stable: context?.stable ?? "" };
+    const parts =
+      context &&
       canAttachRuntime(input.prompt) &&
-      canAttachRuntime(String(blocks[0]?.text ?? input.prompt));
-    if (attach) {
-      delete session.sentDynamic;
-      reportRuntimeContext("claude.text", [dynamic]);
-    }
-    if (attach) blocks.push({ type: "text", text: dynamic });
+      canAttachRuntime(String(blocks[0]?.text ?? input.prompt))
+        ? prepareRuntimeParts(confirmed, context)
+        : [];
+    const attach = parts.length > 0;
+    if (attach) reportRuntimeContext("claude.text", parts);
+    for (const text of parts) blocks.push({ type: "text", text });
     const messageContent =
       blocks.length === 1 && blocks[0]?.type === "text" ? blocks[0].text : blocks;
 
@@ -1464,7 +1464,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       session.inputQueue.push(userMessage);
       const result = await turnPromise;
       if (attach && !turn.compacted && result.stopReason !== "cancelled")
-        session.sentDynamic = dynamic;
+        session.sentContext = { ...context };
       return result;
     } finally {
       if (promptTimer !== null) {
@@ -2014,7 +2014,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     }
     if (msg.type === "system") {
       if (msg.subtype === "compact_boundary") {
-        delete session.sentDynamic;
+        delete session.sentContext;
         if (session.activeTurn) session.activeTurn.compacted = true;
         return;
       }

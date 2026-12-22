@@ -51,6 +51,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var readTarget: VisibleReadTarget? = nil
     var cwd: String = ""
     var openReview: (() -> Void)? = nil
+    var openAttachment: ((Item, String) -> Void)? = nil
     var pagedHistory = false
     var hasNativeFooter: (Item) -> Bool = { _ in false }
     let webRow: (Item) -> ReaderRow?
@@ -287,6 +288,11 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             selecting = value as? Bool == true
             setNeedsLayout()
         case "review": source.openReview?()
+        case "attachment":
+            guard let request = value as? [String: String], let row = request["row"], let id = request["id"],
+                  webRows[.message(row)]?.attachments.contains(where: { $0.id == id }) == true,
+                  let entry = source.entries.first(where: { $0.id == row }) else { return }
+            source.openAttachment?(entry, id)
         case "file":
             if !source.cwd.isEmpty, let path = value as? String, let url = URL(string: path),
                let location = KotoSessionFileLocation(url: url, cwd: source.cwd),
@@ -473,6 +479,34 @@ struct ReaderRow: Encodable, Equatable {
     var running = false
     var timestamp: Double?
     var skills: [String] = []
+    struct Attachment: Encodable, Equatable {
+        let id: String
+        let name: String
+        let kind: String
+    }
+    var attachments: [Attachment] = []
+
+    static func mindUser(id: String, text: String, timestamp: Double?) -> Self {
+        var row = Self(id: id, mode: .assistant, text: text, user: true, timestamp: timestamp)
+        // Hermes adds a metadata trailer for historical uploads. Never expose its storage paths.
+        if let start = text.range(of: "\n\n[Koto Attachments]\n", options: .backwards) {
+            let lines = text[start.upperBound...].split(separator: "\n")
+            let files = lines.compactMap { line -> Attachment? in
+                guard let match = line.wholeMatch(of: /^- \[Koto Attachment\] id=([A-Za-z0-9_-]{1,128}) name=(.+) mime=(\S+) bytes=\d+ path=.+$/) else { return nil }
+                return Attachment(id: String(match.1), name: String(match.2), kind: match.3.hasPrefix("image/") ? "image" : "file")
+            }
+            if !files.isEmpty && files.count == lines.count {
+                row.text = String(text[..<start.lowerBound])
+                row.attachments = files
+            }
+        }
+        for part in KotoMindReferenceParser.inlineContent(row.text ?? "") {
+            if case .attachment(let id, let label) = part, !row.attachments.contains(where: { $0.id == id }) {
+                row.attachments.append(Attachment(id: id, name: label, kind: "file"))
+            }
+        }
+        return row
+    }
 
     static func coding(_ turn: KotoADEAssistantTurn) -> Self {
         var row = Self(id: turn.id, mode: .coding, running: turn.isRunning,

@@ -39,6 +39,7 @@ const request = z.discriminatedUnion("kind", [
   z.strictObject({
     ...project,
     kind: z.literal("edit"),
+    projectInstructions: z.string().optional(),
     worktreeSetupCommand: z
       .string()
       .max(65536)
@@ -78,6 +79,7 @@ export interface ProjectSettingsData {
     | "authorizationLevel"
     | "mindMaxRuntimeMode"
     | "allowMainWorkspaceDispatch"
+    | "projectInstructions"
     | "worktreeSetupCommand"
   >[];
 }
@@ -97,7 +99,9 @@ function verifyProject(
     );
   else
     check(
-      (saved.worktreeSetupCommand ?? "") === action.worktreeSetupCommand.trim() &&
+      (action.projectInstructions === undefined ||
+        (saved.projectInstructions ?? "") === action.projectInstructions) &&
+        (saved.worktreeSetupCommand ?? "") === action.worktreeSetupCommand.trim() &&
         !!saved.allowMainWorkspaceDispatch === action.allowMainWorkspaceDispatch,
     );
 }
@@ -156,6 +160,7 @@ export async function configureProjects(
           authorizationLevel,
           mindMaxRuntimeMode,
           allowMainWorkspaceDispatch,
+          projectInstructions,
           worktreeSetupCommand,
         }) => ({
           projectId,
@@ -166,6 +171,7 @@ export async function configureProjects(
           authorizationLevel,
           mindMaxRuntimeMode,
           allowMainWorkspaceDispatch,
+          projectInstructions,
           worktreeSetupCommand,
         }),
       ),
@@ -239,6 +245,9 @@ export async function configureProjects(
               mindMaxRuntimeMode: action.mindMaxRuntimeMode,
             }
           : {
+              ...(action.projectInstructions !== undefined
+                ? { projectInstructions: action.projectInstructions }
+                : {}),
               worktreeSetupCommand: action.worktreeSetupCommand.trim(),
               allowMainWorkspaceDispatch: action.allowMainWorkspaceDispatch,
             };

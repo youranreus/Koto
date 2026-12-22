@@ -2166,6 +2166,9 @@ export class MachineDaemon {
             ...(parsed.data.allowMainWorkspaceDispatch !== undefined
               ? { allowMainWorkspaceDispatch: parsed.data.allowMainWorkspaceDispatch }
               : {}),
+            ...(parsed.data.projectInstructions !== undefined
+              ? { projectInstructions: parsed.data.projectInstructions }
+              : {}),
             ...(parsed.data.worktreeSetupCommand !== undefined
               ? { worktreeSetupCommand: parsed.data.worktreeSetupCommand }
               : {}),
@@ -2244,6 +2247,9 @@ export class MachineDaemon {
               : {}),
             ...(parsed.data.allowMainWorkspaceDispatch !== undefined
               ? { allowMainWorkspaceDispatch: parsed.data.allowMainWorkspaceDispatch }
+              : {}),
+            ...(parsed.data.projectInstructions !== undefined
+              ? { projectInstructions: parsed.data.projectInstructions }
               : {}),
             ...(parsed.data.worktreeSetupCommand !== undefined
               ? { worktreeSetupCommand: parsed.data.worktreeSetupCommand }

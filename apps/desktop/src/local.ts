@@ -431,16 +431,16 @@ export function transcript(
                   : `${frame.seq}:att:${index}`;
               return {
                 id,
-                ...(!expired &&
-                file.thumbnailId === id &&
-                typeof file.pixelWidth === "number" &&
-                typeof file.pixelHeight === "number"
+                ...(file.kind === "image" || file.thumbnailId === id
                   ? {
+                      thumbnail: file.thumbnailId === id,
                       imageRatio:
-                        typeof file.imageOrientation === "number" && file.imageOrientation >= 5
-                          ? file.pixelHeight / file.pixelWidth
-                          : file.pixelWidth / file.pixelHeight,
-                      imageVersion: String(file.sha256),
+                        typeof file.pixelWidth === "number" && typeof file.pixelHeight === "number"
+                          ? typeof file.imageOrientation === "number" && file.imageOrientation >= 5
+                            ? file.pixelHeight / file.pixelWidth
+                            : file.pixelWidth / file.pixelHeight
+                          : 1,
+                      imageVersion: String(file.sha256 ?? id),
                     }
                   : {}),
                 filename: expired ? `${name}（已过期）` : name,
@@ -964,8 +964,8 @@ export class LocalDesktop {
   workspaceDiff(sessionId: string) {
     return this.client.workspaceDiff(sessionId);
   }
-  attachmentImage(sessionId: string, id: string, thumbnail: boolean) {
-    return this.client.attachmentImage(sessionId, id, thumbnail);
+  attachmentImage(sessionId: string, id: string, thumbnail: boolean, save = false) {
+    return this.client.attachmentImage(sessionId, id, thumbnail, save);
   }
   workspaceFiles(sessionId: string) {
     return this.client.workspaceFiles(sessionId);

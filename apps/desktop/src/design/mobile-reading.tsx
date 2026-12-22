@@ -34,6 +34,7 @@ export type ReaderRow = {
   running?: boolean;
   timestamp?: number;
   skills?: string[];
+  attachments?: { id: string; name: string; kind: "image" | "file" }[];
 };
 
 export function post(action: string, value: unknown) {
@@ -81,6 +82,10 @@ export function MobileRow({ row }: { row: ReaderRow }) {
       post("file", file.href ?? (file.line ? `${file.path}:${file.line}` : file.path)),
     onOpenLink: (url) => post("link", url),
   };
+  const attachments = row.attachments?.map((file) => ({
+    ...file,
+    open: () => post("attachment", { row: row.id, id: file.id }),
+  }));
   const text = row.text ?? "";
   const timestampMs = row.timestamp ?? Date.now();
   if (row.mode === "preview") return <RichMarkdown preview text={text} callbacks={callbacks} />;
@@ -93,6 +98,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
             role: row.user ? "user" : "assistant",
             text,
             timestampMs,
+            attachments,
             streaming: row.running,
           },
         ]}
@@ -106,6 +112,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
       <UserMessageBubble
         text={text}
         timestampMs={timestampMs}
+        attachments={attachments}
         skillLabels={new Map(row.skills?.map((name) => [name, name]))}
         onCopyRecord={callbacks.onCopyRecord}
         onOpenFile={callbacks.onOpenFile}

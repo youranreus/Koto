@@ -74,6 +74,8 @@ function ProjectAuthorizationCard({
   const initialAuth = minAuthorizationLevel(authCap, detail.authorizationLevel ?? authCap);
   const initialMax = minRuntimeMode(maxCap, detail.maxRuntimeMode ?? maxCap);
   const initialMind = minRuntimeMode(mindCap, initialMax, detail.mindMaxRuntimeMode ?? mindCap);
+  const initialInstructions = detail.projectInstructions ?? "";
+  const [instructions, setInstructions] = useState(initialInstructions);
   const initialSetup = detail.worktreeSetupCommand ?? "";
   const initialMainDispatch = Boolean(detail.allowMainWorkspaceDispatch);
 
@@ -88,9 +90,17 @@ function ProjectAuthorizationCard({
     setAuth(initialAuth);
     setMaxMode(initialMax);
     setMindMode(initialMind);
+    setInstructions(initialInstructions);
     setSetupDraft(initialSetup);
     setMainDispatch(initialMainDispatch);
-  }, [initialAuth, initialMax, initialMind, initialSetup, initialMainDispatch]);
+  }, [
+    initialAuth,
+    initialMax,
+    initialMind,
+    initialInstructions,
+    initialSetup,
+    initialMainDispatch,
+  ]);
 
   const baseAction = {
     machineId: machineDetail.machineId,
@@ -102,7 +112,10 @@ function ProjectAuthorizationCard({
   };
 
   const policyDirty = auth !== initialAuth || maxMode !== initialMax || mindMode !== initialMind;
-  const editDirty = setupDraft !== initialSetup || mainDispatch !== initialMainDispatch;
+  const editDirty =
+    instructions !== initialInstructions ||
+    setupDraft !== initialSetup ||
+    mainDispatch !== initialMainDispatch;
 
   const policyAction: ProjectSettingsRequest = {
     ...baseAction,
@@ -115,6 +128,7 @@ function ProjectAuthorizationCard({
   const editAction: ProjectSettingsRequest = {
     ...baseAction,
     kind: "edit",
+    ...(instructions !== initialInstructions ? { projectInstructions: instructions } : {}),
     worktreeSetupCommand: setupDraft,
     allowMainWorkspaceDispatch: mainDispatch,
   };
@@ -199,6 +213,21 @@ function ProjectAuthorizationCard({
 
       <div className="projectDetailCol">
         <span className="projectDetailLabel">
+          项目提示词
+          <small>适用于主目录和所有 Worktree 的编程会话，保存后从下一轮生效</small>
+        </span>
+        <div className="projectSetupRow">
+          <TextArea
+            aria-label={`${row.name} 项目提示词`}
+            rows={5}
+            value={instructions}
+            disabled={disabled}
+            onChange={(e) => setInstructions(e.target.value)}
+          />
+        </div>
+      </div>
+      <div className="projectDetailCol">
+        <span className="projectDetailLabel">
           Worktree 初始化脚本
           <small>新建 Worktree 后自动执行，仅填写你信任的命令</small>
         </span>
@@ -236,6 +265,7 @@ function ProjectAuthorizationCard({
             variant="ghost"
             disabled={disabled}
             onClick={() => {
+              setInstructions(initialInstructions);
               setSetupDraft(initialSetup);
               setMainDispatch(initialMainDispatch);
             }}
@@ -325,7 +355,12 @@ export function ProjectsSettingsPanel({
   const loadGenRef = useRef(0);
 
   const targetKey = view.targetKey;
-  const activeMachineOnline = activeMachine ? activeMachine.connected : view.connected;
+  const activeMachineOnline = activeMachine
+    ? activeMachine.connected ||
+      (!activeMachine.local &&
+        (activeMachine.hubPresence ?? activeMachine.presence) === "online" &&
+        view.hubStatus === "connected")
+    : view.connected;
   const loadProjects = useCallback(async () => {
     const reqId = ++loadGenRef.current;
     if (!bridge.projects || !targetKey || !activeMachineId || !activeMachineOnline) {
@@ -351,9 +386,6 @@ export function ProjectsSettingsPanel({
   }, [loadProjects]);
 
   const rows = useMemo<ProjectRowView[]>(() => {
-    const detailById = new Map(
-      (settingsData?.projects ?? []).map((item) => [item.projectId, item]),
-    );
     if (settingsData && activeMachineId && settingsData.machine.machineId === activeMachineId) {
       return settingsData.projects.map((p) => ({
         id: p.projectId,
@@ -370,8 +402,7 @@ export function ProjectsSettingsPanel({
       const filtered = activeMachineId
         ? locations.filter((loc) => loc.machineId === activeMachineId)
         : locations;
-      const source = filtered.length > 0 ? filtered : locations;
-      return source.flatMap((loc) =>
+      return filtered.flatMap((loc) =>
         loc.projects.map((p) => ({
           id: p.id,
           name: p.name,
@@ -379,10 +410,10 @@ export function ProjectsSettingsPanel({
           machineId: loc.machineId,
           machineName: loc.machine,
           online: loc.online,
-          detail: detailById.get(p.id),
         })),
       );
     }
+    if (activeMachineId && activeMachineId !== view.machineId) return [];
     return view.projects.map((p) => ({
       id: p.id,
       name: p.name,
@@ -390,7 +421,6 @@ export function ProjectsSettingsPanel({
       machineId: view.machineId ?? "",
       machineName: "本机",
       online: view.connected,
-      detail: detailById.get(p.id),
     }));
   }, [
     settingsData,
@@ -413,11 +443,12 @@ export function ProjectsSettingsPanel({
     successMessage: string,
   ) => {
     if (!bridge.projects) return;
+    const generation = loadGenRef.current;
     setSavingId(projectId);
     try {
       const next = await bridge.projects(action);
       if (!next) throw Error();
-      setSettingsData(next);
+      if (generation === loadGenRef.current) setSettingsData(next);
       onToast({ message: successMessage });
     } catch {
       onToast({
@@ -430,7 +461,9 @@ export function ProjectsSettingsPanel({
   };
 
   const activeWorktrees =
-    view.workspaceOptions?.git && view.workspaceOptions.worktrees.length > 0
+    activeMachineId === view.machineId &&
+    view.workspaceOptions?.git &&
+    view.workspaceOptions.worktrees.length > 0
       ? view.workspaceOptions.worktrees
       : [];
 
@@ -446,7 +479,7 @@ export function ProjectsSettingsPanel({
           <Button
             size="sm"
             variant="ghost"
-            disabled={busy || loading || !view.connected}
+            disabled={busy || loading || !activeMachineOnline}
             onClick={() => void loadProjects()}
           >
             刷新
@@ -572,6 +605,8 @@ export function ProjectsSettingsPanel({
   );
 }
 
+declare const __KOTO_VERSION__: string;
+
 export function AboutSettingsPanel({
   view,
   devRuntime,
@@ -581,6 +616,7 @@ export function AboutSettingsPanel({
   devRuntime?: DevRuntimeMeta | undefined;
   onToast: (toast: SettingsToastPayload) => void;
 }) {
+  const version = typeof __KOTO_VERSION__ === "string" ? __KOTO_VERSION__ : "开发版";
   const readyHarnesses = view.harnesses.filter((h) => h.id !== "acp" && !h.unavailable);
   const onlineMachines = (view.machines ?? []).filter((m) => m.connected).length;
   const totalMachines = Math.max(1, view.machines?.length ?? 1);
@@ -595,10 +631,10 @@ export function AboutSettingsPanel({
   const [copied, confirmCopy] = useCopyFeedback();
   const copyDiagnostics = () => {
     const lines = [
-      `Koto Desktop`,
+      `Koto Desktop ${version}`,
       `协议版本: ${PROTOCOL_VERSION}`,
       `运行模式: ${modeLabel}`,
-      `连接状态: ${view.connected ? "已连接" : "未连接"}`,
+      `后台服务: ${view.connected ? "已连接" : "未连接"}`,
       `在线设备: ${onlineMachines}/${totalMachines}`,
       `已就绪编码工具: ${readyHarnesses.map((h) => h.name).join(", ") || "无"}`,
       ...(view.installationPath ? [`安装位置: ${view.installationPath}`] : []),
@@ -621,7 +657,19 @@ export function AboutSettingsPanel({
           <span>
             Koto Desktop
             <small>
-              协议版本 {PROTOCOL_VERSION} · {view.connected ? "后台服务已连接" : "后台服务未连接"}
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="复制版本信息"
+                onClick={() =>
+                  void confirmCopy("version", () => copyText(version)).then((ok) => {
+                    if (ok) onToast({ message: "已复制版本信息" });
+                  })
+                }
+              >
+                {version}
+                <Icon name={copied === "version" ? "check" : "copy"} size="sm" />
+              </Button>
             </small>
           </span>
         </p>
@@ -660,7 +708,7 @@ export function AboutSettingsPanel({
             <small>复制协议版本、连接状态与已就绪智能体清单，便于排查问题</small>
           </span>
           <Button size="sm" variant="secondary" onClick={copyDiagnostics}>
-            <Icon name={copied ? "check" : "copy"} size="sm" />
+            <Icon name={copied === "diagnostics" ? "check" : "copy"} size="sm" />
             复制诊断信息
           </Button>
         </div>

@@ -4848,3 +4848,76 @@ body {
   display: table;
   min-width: 100%;
 }
+
+.imageViewer {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  background: transparent;
+  color: var(--koto-text-on-primary);
+  padding: 0;
+  border: none;
+  overflow: hidden;
+}
+.imageViewer[open] {
+  display: grid;
+  place-items: center;
+}
+.imageViewer::backdrop {
+  background: color-mix(in srgb, var(--koto-bg-scrim-heavy) 85%, transparent);
+  backdrop-filter: blur(5px);
+}
+.imageViewer > img {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  touch-action: none;
+  user-select: none;
+  border-radius: var(--koto-radius-sm);
+}
+.imageViewer > button,
+.imageTools,
+.imageCount {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  background: var(--koto-bg-scrim-heavy);
+  border-radius: var(--koto-radius-base);
+}
+.imageViewer button {
+  color: inherit;
+  border: none;
+  cursor: pointer;
+}
+.imageTools button {
+  background: transparent;
+  padding: 6px;
+  border-radius: var(--koto-radius-sm);
+}
+.imageTools button:hover {
+  background: var(--koto-bg-scrim);
+}
+.imageViewer button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.imageClose {
+  top: 16px;
+  right: 16px;
+}
+.imageTools {
+  bottom: 20px;
+}
+.imageCount {
+  top: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.imagePrevious {
+  left: 16px;
+}
+.imageNext {
+  right: 16px;
+}

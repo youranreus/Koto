@@ -1065,6 +1065,7 @@ test("local scripts, project restrictions and ceilings survive restart, a false 
     ...item,
     kind: "edit",
     allowMainWorkspaceDispatch: true,
+    projectInstructions: "  始\n" + "指令".repeat(40000) + "终  ",
     worktreeSetupCommand: "pnpm install",
   };
   await expect(first.projects(edit)).rejects.toThrow();
@@ -1095,6 +1096,7 @@ test("local scripts, project restrictions and ceilings survive restart, a false 
     kind: "read",
   });
   expect(result?.projects[0]).toMatchObject({
+    projectInstructions: "  始\n" + "指令".repeat(40000) + "终  ",
     worktreeSetupCommand: "pnpm install",
     allowMainWorkspaceDispatch: true,
     authorizationLevel: "read-only",
@@ -1409,11 +1411,24 @@ test("Hub presence enables a cold remote draft and survives Hub reconnect", asyn
   expect(remote()).toMatchObject({ online: true, needsConnection: true, projects: [] });
   const targetKey = app.currentView().targetKey ?? "";
   const data = service.directory();
+  update({
+    ...data,
+    machines: data.machines.map((m) => ({
+      ...m,
+      name: m.machineId === "mac" ? "Studio" : "Laptop",
+    })),
+  });
+  expect(app.currentView().machines).toMatchObject([
+    { local: true, name: "Studio", hubPresence: "online" },
+    { local: false, name: "Laptop", connected: false, hubPresence: "online" },
+  ]);
   update({ ...data, machines: data.machines.map((m) => ({ ...m, status: "offline" as const })) });
+  expect(app.currentView().machines?.map((m) => m.hubPresence)).toEqual(["offline", "offline"]);
   expect(remote()).toMatchObject({ online: false, unavailable: "离线" });
   update(data);
   expect(remote()?.online).toBe(true);
   service.close();
+  expect(app.currentView().machines?.map((m) => m.hubPresence)).toEqual(["unknown", "unknown"]);
   expect(remote()).toMatchObject({ online: false, unavailable: "Hub 未连接" });
   io.open.mockRejectedValueOnce(Error("network"));
   expect((await app.run({ kind: "reconnectHub", targetKey })).error).toContain("无法连接 Hub");

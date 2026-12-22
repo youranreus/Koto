@@ -17,6 +17,15 @@ struct KotoIOSCodingSessionDetailView: View {
         return model.store.visibleReadTarget(id)
     }
 
+    @State private var history = KotoIOSMessageHistory()
+    @State private var selected: Preview?
+
+    private struct Preview: Identifiable {
+        let attachment: KotoAttachmentMetadata
+        let target: KotoAttachmentTarget
+        var id: String { attachment.attachmentId }
+    }
+
     @State private var scrollControls = ConversationScrollControls()
     @State private var scrollToBottomToken = 0
     @State private var reopening = false
@@ -261,12 +270,23 @@ struct KotoIOSCodingSessionDetailView: View {
             return false
         })?.id
 
-        let segments = timeline.adeSegments
+        let all = timeline.adeSegments
+        let ids = all.map(\.id)
+        let sessionID = model.activeCodingSessionId
+        let start = history.start(in: ids, session: sessionID)
+        let segments = Array(all.dropFirst(start))
         return GeometryReader { geometry in
             ConversationTimeline(
                 insets: geometry.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
                 entries: segments, bottomToken: scrollToBottomToken, controls: scrollControls,
                 header: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                    if start > 0 {
+                        Button("加载更早的消息") {
+                            history.update(ids, session: sessionID, earlier: true)
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
                     if let error = model.codingInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
                     if let session, let sourceID = session.handoffFromSessionId {
                         handoffLineageBanner(session: session, sourceSessionId: sourceID)
@@ -306,20 +326,30 @@ struct KotoIOSCodingSessionDetailView: View {
                 readTarget: readTarget,
                 cwd: session?.cwd ?? "",
                 openReview: { model.toggleCodingDiffView() },
+                openAttachment: { segment, id in
+                    guard let sessionID, sessionID == model.activeCodingSessionId,
+                          case .userMessage(let entry) = segment,
+                          case .userMessage(_, let files, _, _) = entry.kind,
+                          let file = files.first(where: { $0.attachmentId == id }) else { return }
+                    selected = Preview(attachment: file, target: model.store.attachmentTarget(forSessionId: sessionID))
+                },
+                pagedHistory: true,
                 hasNativeFooter: { segment in
                     guard case .userMessage(let entry) = segment,
-                          case .userMessage(_, let attachments, _, let delivery) = entry.kind else { return false }
+                          case .userMessage(_, _, _, let delivery) = entry.kind else { return false }
                     if case .failed = delivery { return true }
-                    return !attachments.isEmpty || (isMindOrigin && entry.id == firstUserEntryId)
+                    return isMindOrigin && entry.id == firstUserEntryId
                 },
                 webRow: { segment in
                     switch segment {
                     case .assistantTurn(let turn): return .coding(turn)
                     case .userMessage(let entry):
-                        guard case .userMessage(let text, _, _, _) = entry.kind else { return nil }
+                        guard case .userMessage(let text, let files, _, _) = entry.kind else { return nil }
                         return ReaderRow(id: entry.id, mode: .coding, text: text, user: true,
                             timestamp: KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 },
-                            skills: skillNames.sorted())
+                            skills: skillNames.sorted(), attachments: files.map {
+                                .init(id: $0.attachmentId, name: $0.filename, kind: $0.kind == .image ? "image" : "file")
+                            })
                     default: return nil
                     }
                 },
@@ -332,7 +362,22 @@ struct KotoIOSCodingSessionDetailView: View {
                     ))
                 }
             )
-            .id(model.activeCodingSessionId)
+            .id(sessionID)
+            .onChange(of: ids, initial: true) { _, ids in
+                history.update(ids, session: sessionID)
+            }
+            .sheet(item: $selected) { item in
+                if item.attachment.kind == .image {
+                    CodingImagePreview(attachment: item.attachment, store: model.store, target: item.target)
+                } else {
+                    ScrollView {
+                        Text(item.attachment.textPreview ?? item.attachment.filename)
+                            .textSelection(.enabled)
+                            .padding()
+                    }
+                }
+            }
+
             // The timeline applies geometry.safeAreaInsets itself. Shrinking its
             // bounds for the keyboard as well would count the keyboard twice.
             .ignoresSafeArea(.all, edges: .vertical)
@@ -351,10 +396,9 @@ struct KotoIOSCodingSessionDetailView: View {
     ) -> some View {
         switch segment {
         case .userMessage(let entry):
-            if case .userMessage(_, let attachments, _, let deliveryState) = entry.kind {
+            if case .userMessage(_, _, _, let deliveryState) = entry.kind {
                 userMessageBubble(
                     entryId: entry.id,
-                    attachments: attachments,
                     deliveryState: deliveryState,
                     annotateAsMindDispatched: annotateAsMindDispatched,
                     sourceMindSessionId: sourceMindSessionId
@@ -378,7 +422,6 @@ struct KotoIOSCodingSessionDetailView: View {
 
     private func userMessageBubble(
         entryId: String,
-        attachments: [KotoAttachmentMetadata],
         deliveryState: TranscriptDeliveryState,
         annotateAsMindDispatched: Bool,
         sourceMindSessionId: String?
@@ -404,10 +447,6 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(sourceMindSessionId == nil)
-                }
-
-                if !attachments.isEmpty {
-                    CodingAttachments(attachments: attachments, model: model)
                 }
 
                 switch deliveryState {
@@ -1049,44 +1088,6 @@ struct LocalImagePreview: View {
     }
 }
 
-private struct CodingAttachments: View {
-    let attachments: [KotoAttachmentMetadata]
-    let model: KotoIOSModel
-    @State private var selected: Preview?
-
-    private struct Preview: Identifiable {
-        let attachment: KotoAttachmentMetadata
-        let target: KotoAttachmentTarget
-        var id: String { attachment.attachmentId }
-    }
-
-    var body: some View {
-        KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-            ForEach(attachments, id: \.attachmentId) { attachment in
-                Button {
-                    guard let session = model.activeCodingSessionId else { return }
-                    selected = Preview(attachment: attachment, target: model.store.attachmentTarget(forSessionId: session))
-                } label: {
-                    KotoIconLabel(attachment.filename, icon: .paperclip)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .sheet(item: $selected) { item in
-            if item.attachment.kind == .image {
-                CodingImagePreview(attachment: item.attachment, store: model.store, target: item.target)
-            } else {
-                ScrollView {
-                    Text(item.attachment.textPreview ?? item.attachment.filename)
-                        .textSelection(.enabled)
-                        .padding()
-                }
-            }
-        }
-    }
-}
-
 private struct CodingImagePreview: View {
     let attachment: KotoAttachmentMetadata
     let store: KotoStore
@@ -1094,21 +1095,31 @@ private struct CodingImagePreview: View {
     @State private var preview: CGImage?
     @State private var original: CGImage?
     @State private var unavailable = false
+    @State private var expired = false
+    @State private var retry = 0
 
     var body: some View {
-        Group {
-            if attachment.isExpired { Text("图片已过期") }
-            else if let image = original ?? preview {
-                Image(decorative: image, scale: 1).resizable().scaledToFit()
-                    .accessibilityLabel(attachment.filename)
-            } else if unavailable { Text("图片暂不可用") }
-            else { ProgressView() }
+        VStack {
+            if attachment.isExpired || expired {
+                Text("图片已过期")
+            } else {
+                if let image = original ?? preview {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        .accessibilityLabel(attachment.filename)
+                }
+                if unavailable {
+                    Text("图片暂不可用")
+                    Button("重试") { unavailable = false; retry += 1 }
+                } else if original == nil {
+                    ProgressView("正在加载原图")
+                }
+            }
         }
         .task {
             guard !attachment.isExpired, attachment.thumbnailId != nil else { return }
             preview = await load(thumbnail: true)
         }
-        .task {
+        .task(id: retry) {
             guard !attachment.isExpired else { return }
             original = await load(thumbnail: false)
             unavailable = original == nil
@@ -1117,10 +1128,9 @@ private struct CodingImagePreview: View {
 
     private func load(thumbnail: Bool) async -> CGImage? {
         guard thumbnail || attachment.sizeBytes <= 64 * 1024 * 1024 else { return nil }
-        let data = await AttachmentPreview.fetch {
-            try await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail)
-        }
-        guard let data, !Task.isCancelled else { return nil }
+        let result = try? await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail)
+        if !thumbnail && result?.isExpired == true { expired = true }
+        guard case .available(let data, _) = result, !Task.isCancelled else { return nil }
         return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
     }
 }
