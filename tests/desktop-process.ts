@@ -16,12 +16,15 @@ export async function runIsolatedDriver(
     stdio: ["ignore", "pipe", "inherit"],
   });
   const pid = driver.pid;
+  let reaped = false;
   function reap() {
-    if (pid === undefined || pid <= 1) return;
+    if (reaped || pid === undefined || pid <= 1) return;
+    reaped = true;
     try {
       process.kill(-pid, "SIGKILL");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ESRCH" && code !== "EPERM") throw error;
     }
   }
   // Descendants can inherit stdout and hold "close" open after an early driver exit.
