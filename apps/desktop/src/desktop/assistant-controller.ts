@@ -118,9 +118,13 @@ export function resolveCollaborationSource(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-function isImageMimeOrName(mimeType?: string, filename?: string): boolean {
+export function isImageMimeOrName(mimeType?: string, filename?: string): boolean {
   if (mimeType?.toLowerCase().startsWith("image/")) return true;
-  if (filename && /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|avif)$/i.test(filename)) return true;
+  if (
+    filename &&
+    /\.(png|jpe?g|gif|webp|svg|bmp|ico|heic|heif|avif)(?:（已过期）)?$/i.test(filename)
+  )
+    return true;
   return false;
 }
 

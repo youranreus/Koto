@@ -74,10 +74,10 @@ export function wireAttachmentLinks(
   // Receipts are indexed by the submitted draft, independent of upload timing.
   const ids = new Map(attachments.map((file, index) => [file.id, uploaded[index]]));
   return text.replace(
-    /\[((?:\\.|[^\]\\\r\n])+)\]\(#att-([^)\r\n]+)\)/gu,
-    (_, label: string, localId: string) => {
+    /\[((?:\\.|[^\]\\\r\n])+)\]\(#att-([^)\r\n]+?)( "path:[^"\r\n)]+")?\)/gu,
+    (_, label: string, localId: string, title = "") => {
       const id = ids.get(localId);
-      return id ? `[${label}](koto-attachment://file/${id})` : label;
+      return id ? `[${label}](koto-attachment://file/${id}${title})` : label;
     },
   );
 }

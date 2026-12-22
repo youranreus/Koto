@@ -400,3 +400,51 @@ it.each(["drop", "paste"])(
     );
   },
 );
+
+it("commits only the user's edited project instructions on trusted blur", async () => {
+  vi.resetModules();
+  const listeners = new Map<string, EventListener>();
+  const spy = vi.spyOn(window, "addEventListener").mockImplementation((name, fn) => {
+    if ((name === "input" || name === "focusout") && typeof fn === "function")
+      listeners.set(name, fn);
+  });
+  try {
+    await import("./preload.ts");
+  } finally {
+    spy.mockRestore();
+  }
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  const target = document.createElement("textarea");
+  target.value = "第一行\n第二行";
+  const action = {
+    kind: "instructions" as const,
+    projectInstructions: target.value,
+    projectId: "p",
+    targetKey: "device",
+    machineId: "mac",
+    epochId: "epoch",
+    rootPath: "/repo",
+    updatedAt: "now",
+  };
+  target.dataset.projectsAction = JSON.stringify(action);
+  const fire = (type: string, isTrusted = true) =>
+    listeners.get(type)?.({
+      type,
+      isTrusted,
+      target,
+      eventPhase: Event.CAPTURING_PHASE,
+    } as unknown as Event);
+  fire("focusout");
+  await expect(bridge.projects?.(action)).rejects.toThrow("拒绝访问");
+  fire("input");
+  fire("focusout", false);
+  await expect(bridge.projects?.(action)).rejects.toThrow("拒绝访问");
+  fire("focusout");
+  await expect(bridge.projects?.({ ...action, projectInstructions: "篡改" })).rejects.toThrow(
+    "拒绝访问",
+  );
+  fire("focusout");
+  electron.ipcRenderer.invoke.mockResolvedValueOnce(undefined);
+  await expect(bridge.projects?.(action)).resolves.toBeUndefined();
+  await expect(bridge.projects?.(action)).rejects.toThrow("拒绝访问");
+});

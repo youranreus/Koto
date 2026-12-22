@@ -700,9 +700,9 @@ it("reopens a private attachment, sends it alone and recovers a lost quote-only 
     if (!first || !second) throw Error("missing staged images");
     await client.promptSession({
       sessionId,
-      prompt: `[second.png](#att-${second.id})中间 $review [first.png](#att-${first.id})结尾`,
+      prompt: `[second.png](#att-${second.id})中间 $review [first.png](#att-${first.id} "path:dir/first.png")结尾`,
     });
-    await expect.poll(() => prompts.at(-1)).toBe("中间 $review 结尾");
+    await expect.poll(() => prompts.at(-1)).toBe("中间 $review [first.png](dir/first.png)结尾");
     client.disconnect();
     client = reopen();
     const sent = client
@@ -713,7 +713,7 @@ it("reopens a private attachment, sends it alone and recovers a lost quote-only 
     expect(sent.attachments).toMatchObject([{ filename: "first.png" }, { filename: "second.png" }]);
     const ids = (sent.attachments as { attachmentId: string }[]).map((file) => file.attachmentId);
     expect(sent.text).toBe(
-      `[second.png](koto-attachment://file/${ids[1]})中间 $review [first.png](koto-attachment://file/${ids[0]})结尾`,
+      `[second.png](koto-attachment://file/${ids[1]})中间 $review [first.png](koto-attachment://file/${ids[0]} "path:dir/first.png")结尾`,
     );
   } finally {
     client.disconnect();

@@ -67,6 +67,7 @@ import {
   type AssistantSidebarSummary,
   buildCollaborationSources,
   computeDeviceFooterLabel,
+  isImageMimeOrName,
   mapAssistantTranscript,
   mergeHandoffLineage,
   resolveCollaborationSource,
@@ -1012,8 +1013,7 @@ function turns(
                     },
                   }
                 : {}),
-              kind: (att.imageVersion ||
-              /\.(?:png|jpe?g|webp|gif|heic|heif|avif)(?:（已过期）)?$/i.test(att.filename)
+              kind: (att.imageVersion || isImageMimeOrName(undefined, att.filename)
                 ? "image"
                 : "file") as "image" | "file",
             }))
@@ -2304,7 +2304,7 @@ function ConnectedWindow({
     attachments: (submitting || view.pending ? [] : files).map((file) => ({
       id: file.id,
       name: file.filename,
-      kind: /\.(?:png|jpe?g|webp|gif)$/i.test(file.filename) ? "image" : "file",
+      kind: isImageMimeOrName(undefined, file.filename) ? "image" : "file",
     })),
     references: [],
     width: 480,
@@ -2323,7 +2323,7 @@ function ConnectedWindow({
       attachments: (qt.attachments ?? []).map((att) => ({
         id: att.id,
         name: att.filename,
-        kind: /\.(?:png|jpe?g|webp|gif)$/i.test(att.filename) ? "image" : "file",
+        kind: isImageMimeOrName(undefined, att.filename) ? "image" : "file",
       })),
       references: [],
     })),
@@ -2372,7 +2372,17 @@ function ConnectedWindow({
       draftTimerRef.current = undefined;
     }
     dirtyDraftRef.current = null;
-    const outboundPrompt = stripInternalComposerTokens(prompt);
+    let outboundPrompt = stripInternalComposerTokens(prompt);
+    // Bind only the exact chip produced by a Finder import. Keep the path
+    // as a Markdown title so the agent still sees the original workspace link.
+    for (const file of files) {
+      const token = file.inlineToken;
+      if (!token || !outboundPrompt.includes(token)) continue;
+      const path = token.slice(token.indexOf("](") + 2, -1);
+      const encoded = encodeURI(path).replaceAll(")", "%29");
+      const link = formatInlineAttachmentToken(file.id, file.filename).slice(0, -1);
+      outboundPrompt = outboundPrompt.replace(token, () => `${link} "path:${encoded}")`);
+    }
     const first = { projectId, harnessId: tool.id, model: model.id, prompt: outboundPrompt };
     const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
     const pendingStrategyForQueue =

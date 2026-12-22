@@ -313,8 +313,8 @@ export function UserMessageBubble({
       ),
     ].map((group) => group.map((seg) => ({ seg, key: String(offset++) })));
     const segments = groups.flat();
-    // Claim explicit IDs first. Path mentions only carry the file name, so
-    // consume one matching attachment per mention, preserving same-name files.
+    // Older Finder image chips used absolute paths without receipt IDs.
+    // Never claim workspace links, line references or plain file attachments.
     const remaining = new Map(attachments?.map((att) => [att.id, att]));
     const inline = new Map<string, BubbleAttachment>();
     for (const { seg, key } of segments) {
@@ -327,6 +327,7 @@ export function UserMessageBubble({
     }
     const byName = new Map<string, BubbleAttachment[]>();
     for (const att of Array.from(remaining.values()).reverse()) {
+      if (onOpenFile && att.kind !== "image") continue;
       const name = att.name.replace(/（已过期）$/, "");
       const group = byName.get(name);
       if (group) group.push(att);
@@ -334,7 +335,14 @@ export function UserMessageBubble({
     }
     for (const { seg, key } of segments) {
       if (!remaining.size) break;
-      if (seg.kind !== "file" || seg.path.endsWith("/")) continue;
+      if (
+        seg.kind !== "file" ||
+        seg.line ||
+        (onOpenFile && !seg.path.startsWith("/")) ||
+        /[#:]/.test(seg.path) ||
+        seg.path.endsWith("/")
+      )
+        continue;
       const name = seg.path.split("/").at(-1);
       if (!name || name !== seg.label.split("/").at(-1)) continue;
       const att = byName.get(name)?.pop();
@@ -499,7 +507,9 @@ export function UserMessageBubble({
           <RichMarkdown
             text={text}
             decorate={decorate}
-            attachmentNames={attachments?.map((a) => a.name.replace(/（已过期）$/, ""))}
+            attachmentNames={attachments
+              ?.filter((a) => !onOpenFile || a.kind === "image")
+              .map((a) => a.name.replace(/（已过期）$/, ""))}
             callbacks={{
               sessionKind: "coding",
               onOpenFile,

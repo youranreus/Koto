@@ -67,9 +67,13 @@ struct KotoIOSMindTabView: View {
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
                 openAttachment: { entry, id in
-                    guard case .userMessage(let text, _, _, _, _) = entry.kind,
-                          let file = ReaderRow.mindUser(id: entry.id, text: text, timestamp: nil).attachments.first(where: { $0.id == id }) else { return }
-                    preview = MindAttachment(id: id, label: file.name)
+                    guard case .userMessage(let text, _, _, _, _) = entry.kind else { return }
+                    let row = ReaderRow.mindUser(id: entry.id, text: text, timestamp: nil)
+                    let images = row.attachments.filter {
+                        $0.kind == "image" || UTType(filenameExtension: ($0.name as NSString).pathExtension)?.conforms(to: .image) == true
+                    }
+                    preview = MindAttachment(id: id, files: row.attachments,
+                        ids: messageGalleryIDs(selected: id, text: row.text ?? "", images: images.map(\.id)))
                 },
                 pagedHistory: true,
                 hasNativeFooter: { entry in
@@ -100,7 +104,11 @@ struct KotoIOSMindTabView: View {
             })
             .id(session)
             .sheet(item: $preview) { item in
-                MindAttachmentPreview(item: item, store: model.store)
+                MessageGallery(selected: item.id, ids: item.ids) { id in
+                    if let file = item.files.first(where: { $0.id == id }) {
+                        MindAttachmentPreview(item: file, store: model.store)
+                    }
+                }
             }
             .onChange(of: ids, initial: true) { _, ids in
                 if historySession != session {
@@ -340,11 +348,12 @@ private struct MindMessageActions: View {
 
 private struct MindAttachment: Identifiable {
     let id: String
-    let label: String
+    let files: [ReaderRow.Attachment]
+    let ids: [String]
 }
 
 private struct MindAttachmentPreview: View {
-    let item: MindAttachment
+    let item: ReaderRow.Attachment
     let store: KotoStore
     @State private var retry = 0
     @State private var failed = false
@@ -355,7 +364,7 @@ private struct MindAttachmentPreview: View {
         Group {
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()
-                    .accessibilityLabel(item.label)
+                    .accessibilityLabel(item.name)
             } else if let text {
                 ScrollView { Text(text).textSelection(.enabled).padding() }
             } else {

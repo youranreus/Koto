@@ -173,7 +173,9 @@ export function parseInlineMentions(
     const raw = match[0] ?? "";
     if (match[2]) {
       const quoteMatch = /^#msg-(\d+)$/.exec(match[2]);
-      const attachmentId = sentAttachmentId(match[2]) ?? /^#att-([^)\r\n]+)$/.exec(match[2])?.[1];
+      const destination = match[2].replace(/ "path:[^"]+"$/, "");
+      const attachmentId =
+        sentAttachmentId(destination) ?? /^#att-([^)\r\n]+)$/.exec(destination)?.[1];
       const pasteMatch = /^#paste-(\d+)$/.exec(match[2]);
       const kotoKind = kotoReferenceKind(match[2]);
       const unescapedLabel = raw.slice(1, raw.lastIndexOf("](")).replaceAll(/\\([\\[\]])/gu, "$1");

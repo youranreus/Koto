@@ -90,17 +90,12 @@ function ProjectAuthorizationCard({
     setAuth(initialAuth);
     setMaxMode(initialMax);
     setMindMode(initialMind);
-    setInstructions(initialInstructions);
+  }, [initialAuth, initialMax, initialMind]);
+  useEffect(() => setInstructions(initialInstructions), [initialInstructions]);
+  useEffect(() => {
     setSetupDraft(initialSetup);
     setMainDispatch(initialMainDispatch);
-  }, [
-    initialAuth,
-    initialMax,
-    initialMind,
-    initialInstructions,
-    initialSetup,
-    initialMainDispatch,
-  ]);
+  }, [initialSetup, initialMainDispatch]);
 
   const baseAction = {
     machineId: machineDetail.machineId,
@@ -112,10 +107,7 @@ function ProjectAuthorizationCard({
   };
 
   const policyDirty = auth !== initialAuth || maxMode !== initialMax || mindMode !== initialMind;
-  const editDirty =
-    instructions !== initialInstructions ||
-    setupDraft !== initialSetup ||
-    mainDispatch !== initialMainDispatch;
+  const editDirty = setupDraft !== initialSetup || mainDispatch !== initialMainDispatch;
 
   const policyAction: ProjectSettingsRequest = {
     ...baseAction,
@@ -128,11 +120,15 @@ function ProjectAuthorizationCard({
   const editAction: ProjectSettingsRequest = {
     ...baseAction,
     kind: "edit",
-    ...(instructions !== initialInstructions ? { projectInstructions: instructions } : {}),
     worktreeSetupCommand: setupDraft,
     allowMainWorkspaceDispatch: mainDispatch,
   };
 
+  const instructionAction: ProjectSettingsRequest = {
+    ...baseAction,
+    kind: "instructions",
+    projectInstructions: instructions,
+  };
   const removeAction: ProjectSettingsRequest = {
     ...baseAction,
     kind: "remove",
@@ -222,7 +218,12 @@ function ProjectAuthorizationCard({
             rows={5}
             value={instructions}
             disabled={disabled}
+            data-projects-action={JSON.stringify(instructionAction)}
             onChange={(e) => setInstructions(e.target.value)}
+            onBlur={() => {
+              if (!disabled && instructions !== initialInstructions)
+                void onSendAction(row.id, instructionAction, "已保存项目提示词");
+            }}
           />
         </div>
       </div>
@@ -238,7 +239,7 @@ function ProjectAuthorizationCard({
             maxLength={65536}
             placeholder="例如：pnpm install"
             value={setupDraft}
-            disabled={disabled}
+            disabled={busy}
             onChange={(e) => setSetupDraft(e.target.value)}
           />
         </div>
@@ -265,7 +266,6 @@ function ProjectAuthorizationCard({
             variant="ghost"
             disabled={disabled}
             onClick={() => {
-              setInstructions(initialInstructions);
               setSetupDraft(initialSetup);
               setMainDispatch(initialMainDispatch);
             }}
@@ -556,7 +556,7 @@ export function ProjectsSettingsPanel({
 
                 {isExpanded && canManage && detail && machineDetail && targetKey && (
                   <ProjectAuthorizationCard
-                    key={`${detail.projectId}:${detail.updatedAt}`}
+                    key={rowKey}
                     row={row}
                     detail={detail}
                     machineDetail={machineDetail}

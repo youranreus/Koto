@@ -19,10 +19,16 @@ export function projectInstructionBlock(value: string) {
     : "User project instructions cleared. Disregard previous project instructions.";
 }
 
+export type ConfirmedRuntimeContext = {
+  stable?: string;
+  dynamic?: string;
+  projectInstructions?: string;
+};
+
 // A failed turn may still have reached the Harness. Only unchanged parts
 // remain confirmed until the caller acknowledges successful delivery.
 export function prepareRuntimeParts(
-  confirmed: { stable?: string; dynamic?: string; projectInstructions?: string },
+  confirmed: ConfirmedRuntimeContext,
   context: HarnessRuntimeContext,
 ): string[] {
   const parts: string[] = [];

@@ -653,3 +653,39 @@ struct ReaderPreview: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: ReaderPage) { coordinator.detach() }
 }
+
+struct MessageGallery<Content: View>: View {
+    let ids: [String]
+    @State private var selected: String
+    let content: (String) -> Content
+
+    init(selected: String, ids: [String], @ViewBuilder content: @escaping (String) -> Content) {
+        _selected = State(initialValue: selected)
+        self.ids = ids
+        self.content = content
+    }
+
+    var body: some View {
+        if ids.count > 1 {
+            TabView(selection: $selected) {
+                ForEach(ids, id: \.self) { id in content(id).tag(id) }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .safeAreaInset(edge: .bottom) {
+                if let index = ids.firstIndex(of: selected) {
+                    Text("\(index + 1) / \(ids.count)").monospacedDigit().padding()
+                }
+            }
+        } else {
+            content(selected)
+        }
+    }
+}
+
+func messageGalleryIDs(selected: String, text: String, images: [String]) -> [String] {
+    let inline = KotoMindReferenceParser.inlineContent(text).compactMap { part -> String? in
+        if case .attachment(let id, _) = part { return id }
+        return nil
+    }
+    return AttachmentPreview.gallery(selected: selected, imageIDs: images, inlineIDs: inline)
+}

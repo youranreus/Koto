@@ -57,7 +57,12 @@ import {
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
 import { stdio, summarizeQueries, waitForDiscovery, withTools } from "./koto-mcp.ts";
-import { canAttachRuntime, prepareRuntimeParts, reportRuntimeContext } from "./runtime-context.ts";
+import {
+  type ConfirmedRuntimeContext,
+  canAttachRuntime,
+  prepareRuntimeParts,
+  reportRuntimeContext,
+} from "./runtime-context.ts";
 import {
   asRecord,
   buildStandardApprovalOptions,
@@ -247,7 +252,7 @@ interface ActiveClaudeSession {
   retriedMcp?: boolean;
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly stableContext?: string;
-  sentContext?: { stable?: string; dynamic?: string; projectInstructions?: string };
+  sentContext?: ConfirmedRuntimeContext;
   readonly sessionId: string;
   harnessSessionId: string;
   readonly expectedResumedSessionId?: string;

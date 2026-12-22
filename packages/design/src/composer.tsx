@@ -433,7 +433,7 @@ function Editor({
           editor.update(
             () => {
               $setSelection(range);
-              const blocks = $blocks(text);
+              const blocks = $blocks(text, range.getNodes()[0]?.getTopLevelElement());
               if ($getRoot().isEmpty() || !$getRoot().getTextContent()) {
                 $getRoot()
                   .clear()

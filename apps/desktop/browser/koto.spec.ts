@@ -735,6 +735,18 @@ for (const group of ["local", "remote"] as const)
     await expect
       .poll(() => calls.filter((i) => i.kind === "draft").at(-1))
       .toMatchObject({ prompt: `$review 左${tokens}右 $PATH 尾` });
+    if (group === "local") {
+      await page.evaluate(() =>
+        (window as unknown as { setUploadState(s: string): void }).setUploadState("ready"),
+      );
+      await input.press("Enter");
+      await expect
+        .poll(() => calls.find((i) => i.kind === "prompt"))
+        .toMatchObject({
+          prompt:
+            '$review 左[shot.png](#att-attachment "path:/tmp/shot.png")[two.png](#att-second "path:/tmp/two.png")右 $PATH 尾',
+        });
+    }
   });
 
 test("技能后在文字中间粘贴图片，上传和失焦后保留标签和插入点", async ({ page }) => {
@@ -4125,13 +4137,14 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
                 projectInstructions: "Remote only",
               })),
             };
-          if (req.kind === "edit" && req.worktreeSetupCommand !== undefined) {
+          if (req.kind === "instructions" || req.kind === "edit") {
             projectData = {
               ...projectData,
               projects: projectData.projects.map((p) => ({
                 ...p,
+                updatedAt: new Date().toISOString(),
                 projectInstructions: req.projectInstructions ?? p.projectInstructions,
-                worktreeSetupCommand: req.worktreeSetupCommand ?? "",
+                worktreeSetupCommand: req.worktreeSetupCommand ?? p.worktreeSetupCommand,
               })),
             };
           }
@@ -4225,21 +4238,33 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(projectsPane).toContainText("feat/ui");
   await projectsPane.getByRole("button", { name: "管理项目 Koto" }).click();
   await expect(projectsPane.getByRole("tab", { name: "Studio（本机）" })).toBeVisible();
-  await projectsPane.getByLabel("Koto 项目提示词").fill("  行一\n行二  ");
+
   const setupInput = projectsPane.getByLabel("Koto Worktree 初始化脚本");
   await expect(setupInput).toHaveValue("pnpm install");
   await setupInput.fill("pnpm install --frozen-lockfile");
+  const instructions = projectsPane.getByLabel("Koto 项目提示词");
+  await instructions.fill("  行一");
+  await instructions.press("Enter");
+  await instructions.pressSequentially("行二  ");
+  const edits = () =>
+    projectCalls.filter((c) => ["edit", "instructions"].includes((c as { kind: string }).kind));
+  expect(edits()).toHaveLength(0);
+  await instructions.blur();
+  await expect
+    .poll(edits)
+    .toMatchObject([{ kind: "instructions", projectInstructions: "  行一\n行二  " }]);
+  await expect(setupInput).toHaveValue("pnpm install --frozen-lockfile");
   const saveSetupBtn = projectsPane.getByRole("button", { name: "保存项目", exact: true });
   await expect(saveSetupBtn).toHaveAttribute("data-projects-action", /"kind":"edit"/);
   await saveSetupBtn.click();
   await expect
-    .poll(() => projectCalls.find((c) => (c as { kind?: string }).kind === "edit"))
+    .poll(() => edits()[1])
     .toMatchObject({
       kind: "edit",
       projectId: "p1",
       worktreeSetupCommand: "pnpm install --frozen-lockfile",
-      projectInstructions: "  行一\n行二  ",
     });
+  expect(edits()).toHaveLength(2);
 
   for (const [name, value] of [
     ["Laptop", "Remote only"],

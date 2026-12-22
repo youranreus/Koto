@@ -21,9 +21,10 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var selected: Preview?
 
     private struct Preview: Identifiable {
-        let attachment: KotoAttachmentMetadata
+        let id: String
+        let files: [KotoAttachmentMetadata]
+        let ids: [String]
         let target: KotoAttachmentTarget
-        var id: String { attachment.attachmentId }
     }
 
     @State private var scrollControls = ConversationScrollControls()
@@ -329,9 +330,12 @@ struct KotoIOSCodingSessionDetailView: View {
                 openAttachment: { segment, id in
                     guard let sessionID, sessionID == model.activeCodingSessionId,
                           case .userMessage(let entry) = segment,
-                          case .userMessage(_, let files, _, _) = entry.kind,
-                          let file = files.first(where: { $0.attachmentId == id }) else { return }
-                    selected = Preview(attachment: file, target: model.store.attachmentTarget(forSessionId: sessionID))
+                          case .userMessage(let text, let files, _, _) = entry.kind,
+                          files.contains(where: { $0.attachmentId == id }) else { return }
+                    let images = files.filter { $0.kind == .image }.map(\.attachmentId)
+                    selected = Preview(id: id, files: files,
+                        ids: messageGalleryIDs(selected: id, text: text, images: images),
+                        target: model.store.attachmentTarget(forSessionId: sessionID))
                 },
                 pagedHistory: true,
                 hasNativeFooter: { segment in
@@ -367,13 +371,15 @@ struct KotoIOSCodingSessionDetailView: View {
                 history.update(ids, session: sessionID)
             }
             .sheet(item: $selected) { item in
-                if item.attachment.kind == .image {
-                    CodingImagePreview(attachment: item.attachment, store: model.store, target: item.target)
-                } else {
-                    ScrollView {
-                        Text(item.attachment.textPreview ?? item.attachment.filename)
-                            .textSelection(.enabled)
-                            .padding()
+                MessageGallery(selected: item.id, ids: item.ids) { id in
+                    if let file = item.files.first(where: { $0.attachmentId == id }) {
+                        if file.kind == .image {
+                            CodingImagePreview(attachment: file, store: model.store, target: item.target)
+                        } else {
+                            ScrollView {
+                                Text(file.textPreview ?? file.filename).textSelection(.enabled).padding()
+                            }
+                        }
                     }
                 }
             }

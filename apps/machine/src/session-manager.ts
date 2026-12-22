@@ -167,7 +167,9 @@ function harnessPrompt(text: string, files: HarnessPromptAttachment[] = []) {
   const attachments: HarnessPromptAttachment[] = [];
   let prompt = "";
   let cursor = 0;
-  const links = [...text.matchAll(/\[((?:\\.|[^[\]\\\r\n])+)\]\(([^)\r\n]+)\)/gu)];
+  const links = [
+    ...text.matchAll(/\[((?:\\.|[^[\]\\\r\n])+)\]\(([^)\r\n]+?)(?: "path:([^"\r\n)]+)")?\)/gu),
+  ];
   const prefix = "koto-attachment://file/";
   // Explicit receipt IDs take precedence over older workspace path chips.
   const reserved = new Set(
@@ -181,6 +183,14 @@ function harnessPrompt(text: string, files: HarnessPromptAttachment[] = []) {
       const id = href.startsWith(prefix) ? href.slice(prefix.length) : "";
       const file = remaining.get(id);
       if (file) {
+        if (match[3]) {
+          try {
+            const path = decodeURIComponent(match[3]);
+            if (!/[\r\n]/.test(path)) prompt += `[${label}](${path})`;
+          } catch {
+            // A malformed optional path never invalidates the receipt.
+          }
+        }
         attachments.push({ ...file, offset: prompt.length });
         remaining.delete(id);
       } else if (!attachments.some((item) => item.attachmentId === id)) {

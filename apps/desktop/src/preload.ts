@@ -115,7 +115,11 @@ function captureActivation(event: Event) {
     settingsFromInput: settingsControl instanceof HTMLInputElement,
     git: button?.dataset.gitAction,
     assistant: button?.dataset.assistantAction,
-    projects: button?.dataset.projectsAction,
+    projects:
+      button?.dataset.projectsAction ??
+      (event.type === "focusout" && event.target instanceof HTMLTextAreaElement
+        ? event.target.dataset.projectsAction
+        : undefined),
   };
 }
 let activation: ReturnType<typeof captureActivation> | undefined;
@@ -126,11 +130,18 @@ function activate(event: Event) {
     if (activation?.event === event) activation = undefined;
   }, 0);
 }
+const editedInstructions = new WeakMap<HTMLTextAreaElement, string>();
 const editedSettingsActions = new Set<string>();
 window.addEventListener("click", activate, true);
 window.addEventListener(
   "input",
   (event) => {
+    if (
+      event.isTrusted &&
+      event.target instanceof HTMLTextAreaElement &&
+      event.target.dataset.projectsAction
+    )
+      editedInstructions.set(event.target, event.target.value);
     if (
       event.isTrusted &&
       event.target instanceof HTMLInputElement &&
@@ -144,6 +155,12 @@ window.addEventListener(
 window.addEventListener(
   "focusout",
   (event) => {
+    if (
+      event.isTrusted &&
+      event.target instanceof HTMLTextAreaElement &&
+      editedInstructions.get(event.target) === event.target.value
+    )
+      activate(event);
     if (
       event.isTrusted &&
       event.target instanceof HTMLInputElement &&
@@ -211,7 +228,15 @@ contextBridge.exposeInMainWorld("koto", {
       const click = activation;
       activation = undefined;
       if (
-        click?.event.type !== "click" ||
+        !click ||
+        (click.event.type !== "click" &&
+          !(
+            click.event.type === "focusout" &&
+            click.event.target instanceof HTMLTextAreaElement &&
+            (args[0] as { kind?: string })?.kind === "instructions" &&
+            editedInstructions.get(click.event.target) ===
+              (args[0] as { projectInstructions?: string }).projectInstructions
+          )) ||
         click.event.eventPhase === Event.NONE ||
         !click.projects ||
         click.projects !== JSON.stringify(args[0])

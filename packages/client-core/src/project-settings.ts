@@ -36,6 +36,7 @@ const request = z.discriminatedUnion("kind", [
     allowRemoteTerminal: z.boolean(),
   }),
   z.strictObject({ ...project, kind: z.literal("remove") }),
+  z.strictObject({ ...project, kind: z.literal("instructions"), projectInstructions: z.string() }),
   z.strictObject({
     ...project,
     kind: z.literal("edit"),
@@ -89,9 +90,11 @@ function check(ok: unknown): asserts ok {
 
 function verifyProject(
   saved: ProjectSettingsData["projects"][number],
-  action: Extract<ProjectRequest, { kind: "edit" | "policy" }>,
+  action: Extract<ProjectRequest, { kind: "edit" | "policy" | "instructions" }>,
 ) {
-  if (action.kind === "policy")
+  if (action.kind === "instructions")
+    check((saved.projectInstructions ?? "") === action.projectInstructions);
+  else if (action.kind === "policy")
     check(
       saved.authorizationLevel === action.authorizationLevel &&
         saved.maxRuntimeMode === action.maxRuntimeMode &&
@@ -238,19 +241,21 @@ export async function configureProjects(
         );
       }
       const patch =
-        action.kind === "policy"
-          ? {
-              authorizationLevel: action.authorizationLevel,
-              maxRuntimeMode: action.maxRuntimeMode,
-              mindMaxRuntimeMode: action.mindMaxRuntimeMode,
-            }
-          : {
-              ...(action.projectInstructions !== undefined
-                ? { projectInstructions: action.projectInstructions }
-                : {}),
-              worktreeSetupCommand: action.worktreeSetupCommand.trim(),
-              allowMainWorkspaceDispatch: action.allowMainWorkspaceDispatch,
-            };
+        action.kind === "instructions"
+          ? { projectInstructions: action.projectInstructions }
+          : action.kind === "policy"
+            ? {
+                authorizationLevel: action.authorizationLevel,
+                maxRuntimeMode: action.maxRuntimeMode,
+                mindMaxRuntimeMode: action.mindMaxRuntimeMode,
+              }
+            : {
+                ...(action.projectInstructions !== undefined
+                  ? { projectInstructions: action.projectInstructions }
+                  : {}),
+                worktreeSetupCommand: action.worktreeSetupCommand.trim(),
+                allowMainWorkspaceDispatch: action.allowMainWorkspaceDispatch,
+              };
       const result = projectUpdateResultSchema.parse(
         await write("project.update", { projectId, ...patch }),
       );

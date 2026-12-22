@@ -77,6 +77,7 @@ import type {
 } from "./codex-protocol.ts";
 import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import {
+  type ConfirmedRuntimeContext,
   canAttachRuntime,
   prepareRuntimeParts,
   projectInstructionBlock,
@@ -135,7 +136,7 @@ const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
 interface ActiveCodexProcess {
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   supportsAdditionalContext: boolean;
-  sentContext?: { stable?: string; dynamic?: string; projectInstructions?: string };
+  sentContext?: ConfirmedRuntimeContext;
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;

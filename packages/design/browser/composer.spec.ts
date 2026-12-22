@@ -133,13 +133,16 @@ test("粘贴混排列表保留文件、技能和代码段，恢复后继续编�
   const input = page.getByRole("textbox", { name: "内联输入" });
   await input.click();
   const draft = "1. a\n    - [app.ts](src/app.ts) $review\n2. b\n```md\n- 原样\n```";
-  await input.evaluate((node, text) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", text);
-    node.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }),
-    );
-  }, draft);
+  await input.evaluate(
+    (node, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      node.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }),
+      );
+    },
+    draft.replace("1. a\n", "1. a\n\n"),
+  );
   await expect(input.locator("ol ul [data-chip]")).toHaveCount(2);
   await expect(input.getByRole("list")).toHaveCount(2);
   await input.press("Meta+Enter");
@@ -166,4 +169,22 @@ test("⌘Enter 模式下，混合列表切换项目类型并保留选词", async
     "textContent",
     "1. a\n    - b\n2. 乙",
   );
+});
+
+test("已打开的代码围栏内粘贴保留星号和空格", async ({ page }) => {
+  await page.goto("/iframe.html?id=composer--inline-mentions&viewMode=story");
+  const input = page.getByRole("textbox", { name: "内联输入" });
+  await input.click();
+  await page.keyboard.insertText("```md");
+  await input.press("Enter");
+  await input.evaluate((node) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "* foo");
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, cancelable: true, bubbles: true }),
+    );
+  });
+  await expect(input.getByRole("list")).toHaveCount(0, { timeout: 500 });
+  await input.press("Meta+Enter");
+  await expect(page.getByTestId("inline-sent")).toHaveJSProperty("textContent", "```md\n* foo");
 });

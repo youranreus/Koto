@@ -4868,6 +4868,11 @@ body {
   background: color-mix(in srgb, var(--koto-bg-scrim-heavy) 85%, transparent);
   backdrop-filter: blur(5px);
 }
+.imageViewer > .imageNotice {
+  position: absolute;
+  top: var(--koto-spacing-md);
+  z-index: 2;
+}
 .imageViewer > img {
   position: absolute;
   max-width: none;

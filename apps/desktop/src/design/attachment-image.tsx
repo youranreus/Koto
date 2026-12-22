@@ -1,4 +1,4 @@
-import { FileIcon, Icon } from "@koto/design";
+import { FileIcon, Icon, ToastStack, useToastQueue } from "@koto/design";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FileBridge, FileTarget } from "../file-access.ts";
@@ -234,7 +234,7 @@ function Slide({
   placeholder: string | undefined;
 }) {
   const original = useRendition(image, id, false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const toast = useToastQueue();
   const [zoom, setZoom] = useState<number>();
   const [size, setSize] = useState({ width: 1, height: 1 });
   const [offset, pan] = useState({ x: 0, y: 0 });
@@ -272,9 +272,9 @@ function Slide({
   const save = async () => {
     try {
       const result = await image.files({ ...image.target, id, kind: "saveAttachment" });
-      setSaveFailed(result.kind === "error");
+      if (result.kind === "error") toast.push({ tone: "danger", message: "保存失败，请重试" });
     } catch {
-      setSaveFailed(true);
+      toast.push({ tone: "danger", message: "保存失败，请重试" });
     }
   };
   if (original.expired) return <span>图片已过期</span>;
@@ -309,6 +309,13 @@ function Slide({
           }}
         />
       )}
+      <ToastStack
+        className="imageNotice"
+        items={toast.items}
+        onDismiss={toast.dismiss}
+        onPause={toast.pause}
+        onResume={toast.resume}
+      />
       <div className="imageTools">
         {original.failed ? (
           <>
@@ -336,7 +343,6 @@ function Slide({
             <button type="button" aria-label="保存图片" onClick={() => void save()}>
               保存图片
             </button>
-            {saveFailed && <span role="alert">保存失败，请重试</span>}
           </>
         )}
       </div>
@@ -345,7 +351,7 @@ function Slide({
 }
 
 export function AttachmentFile({ attachment }: { attachment: BubbleAttachment }) {
-  const [error, setError] = useState("");
+  const toast = useToastQueue();
   const download = async () => {
     const source = attachment.download;
     if (!source) return;
@@ -355,9 +361,9 @@ export function AttachmentFile({ attachment }: { attachment: BubbleAttachment })
         kind: "saveAttachment",
         id: attachment.id,
       });
-      setError(result.kind === "error" ? result.message : "");
+      if (result.kind === "error") toast.push({ tone: "danger", message: result.message });
     } catch {
-      setError("无法打开附件，请重试");
+      toast.push({ tone: "danger", message: "无法打开附件，请重试" });
     }
   };
   return (
@@ -371,7 +377,13 @@ export function AttachmentFile({ attachment }: { attachment: BubbleAttachment })
         <FileIcon path={attachment.name} />
         <span>{attachment.name}</span>
       </button>
-      {error && <span role="alert">{error}</span>}
+      <ToastStack
+        floating
+        items={toast.items}
+        onDismiss={toast.dismiss}
+        onPause={toast.pause}
+        onResume={toast.resume}
+      />
     </>
   );
 }

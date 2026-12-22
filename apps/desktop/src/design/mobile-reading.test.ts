@@ -178,3 +178,44 @@ test.each(["coding", "assistant"] as const)(
     }
   },
 );
+
+test("显式同名链接保留文件跳转，重复引用同一附件只显示一次", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const events: unknown[] = [];
+  Object.assign(window, {
+    webkit: { messageHandlers: { reader: { postMessage: (e: unknown) => events.push(e) } } },
+  });
+  try {
+    flushSync(() =>
+      root.render(
+        createElement(MobileRow, {
+          row: {
+            id: "p",
+            user: true,
+            mode: "coding",
+            text: '[a.ts](src/a.ts) [a.ts](src/a.ts#L42) [b.png](koto-attachment://file/img "path:dir/b.png")\n\n[b.png](koto-attachment://file/img)',
+            attachments: [
+              { id: "old", name: "a.ts", kind: "file" },
+              { id: "img", name: "b.png", kind: "image" },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(el.querySelector(".userBubbleBody")?.textContent?.match(/b.png/g)).toHaveLength(1);
+    for (const button of el.querySelectorAll<HTMLButtonElement>(".userBubbleBody button"))
+      button.click();
+    expect(events).toEqual([
+      { action: "file", value: "src/a.ts" },
+      { action: "file", value: "src/a.ts#L42" },
+      { action: "attachment", value: { row: "p", id: "img" } },
+      { action: "attachment", value: { row: "p", id: "old" } },
+    ]);
+  } finally {
+    root.unmount();
+    Reflect.deleteProperty(window, "webkit");
+  }
+});

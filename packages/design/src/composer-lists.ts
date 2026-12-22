@@ -126,11 +126,18 @@ function inFence(lines: string[]) {
   return !!lines.reduce(fenceAfter, "");
 }
 
-export function $blocks(text: string) {
+export function $blocks(text: string, insertionLine?: LexicalNode | null) {
   const blocks: ElementNode[] = [];
   const stack: { indent: number; list: ListNode }[] = [];
-  let fence = "";
-  for (const raw of text.split(/\r?\n/)) {
+  let fence =
+    insertionLine
+      ?.getPreviousSiblings()
+      .map((line) => line.getTextContent())
+      .reduce(fenceAfter, "") ?? "";
+  const lines = text.split(/\r?\n/);
+  for (const [index, raw] of lines.entries()) {
+    if (stack.length && !raw.trim() && /^[ \t]+(?:\d{1,9}\.|[-*]) /.test(lines[index + 1] ?? ""))
+      continue;
     fence = fenceAfter(fence, raw);
     const match = !fence && /^([ \t]*)(\d{1,9}\.|[-*]) (.*)$/.exec(raw);
     if (!match) {

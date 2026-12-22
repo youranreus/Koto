@@ -47,6 +47,7 @@ import {
 } from "./adapter.ts";
 import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import {
+  type ConfirmedRuntimeContext,
   canAttachRuntime,
   prepareRuntimeParts,
   renderDynamic,
@@ -141,7 +142,7 @@ interface ActiveAcpProcess {
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly runtimeMetadata: boolean;
   readonly mcpListChanged: boolean;
-  runtime: { stable?: string; dynamic?: string; projectInstructions?: string };
+  runtime: ConfirmedRuntimeContext;
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;

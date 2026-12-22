@@ -1071,6 +1071,17 @@ test("local scripts, project restrictions and ceilings survive restart, a false 
   await expect(first.projects(edit)).rejects.toThrow();
   ignored = false;
   await first.projects(edit);
+  const instructions = { ...item, kind: "instructions", projectInstructions: "" };
+  await expect(
+    first.projects({ ...instructions, worktreeSetupCommand: "unexpected" }),
+  ).rejects.toThrow();
+  const cleared = await first.projects(instructions);
+  expect(cleared?.projects[0]).toMatchObject({
+    projectInstructions: "",
+    worktreeSetupCommand: "pnpm install",
+    allowMainWorkspaceDispatch: true,
+  });
+  await first.projects({ ...instructions, projectInstructions: edit.projectInstructions });
   const policy = {
     ...item,
     kind: "policy",

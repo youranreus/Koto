@@ -28,3 +28,11 @@ import Testing
     }
     #expect(expired == nil)
 }
+
+@Test func attachmentGalleryFollowsMessageOrderAndSkipsFiles() {
+    let ids = AttachmentPreview.gallery(
+        selected: "b", imageIDs: ["c", "b", "a"], inlineIDs: ["a", "txt", "b", "a"]
+    )
+    #expect(ids == ["a", "b", "c"])
+    #expect(AttachmentPreview.gallery(selected: "txt", imageIDs: ["a"], inlineIDs: []) == ["txt"])
+}

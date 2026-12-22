@@ -312,7 +312,7 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
         }
       });
 
-      const inline = `[shot.png](koto-attachment://file/${uploadedIds[4]})ECHO_ATTACHMENTS inspect [shot.png](koto-attachment://file/${uploadedIds[0]}) and [ref](koto-attachment://file/unknown) [path.png](dir/path.png) end`;
+      const inline = `[shot.png](koto-attachment://file/${uploadedIds[4]})ECHO_ATTACHMENTS inspect [shot.png](koto-attachment://file/${uploadedIds[0]}) and [ref](koto-attachment://file/unknown) [path.png](koto-attachment://file/${uploadedIds[2]} "path:dir/path.png") end`;
       const promptRes = sessionPromptResultSchema.parse(
         await mux.request(
           "session.prompt",

@@ -1,6 +1,12 @@
 import Foundation
 
 public enum AttachmentPreview {
+    public static func gallery(selected: String, imageIDs: [String], inlineIDs: [String]) -> [String] {
+        var remaining = Set(imageIDs)
+        guard remaining.contains(selected) else { return [selected] }
+        return (inlineIDs + imageIDs).filter { remaining.remove($0) != nil }
+    }
+
     /// Caller owns the task lifetime, including cancellation on a route change.
     @MainActor public static func fetch(
         sleep: (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },

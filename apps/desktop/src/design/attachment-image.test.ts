@@ -173,7 +173,7 @@ it("browses images in message order, skips files, retries and saves the selected
   });
   let fail = true;
   const files = vi.fn<FileBridge>().mockImplementation(async (input) => {
-    if (input.kind !== "attachmentImage") return { kind: "cancelled" };
+    if (input.kind !== "attachmentImage") return { kind: "error", message: "保存失败，请重试" };
     if (input.id === "b" && fail) return { kind: "error", message: "offline" };
     return { kind: "attachmentImage", uri: input.id };
   });
@@ -212,6 +212,8 @@ it("browses images in message order, skips files, retries and saves the selected
   await click("下一张");
   await click("下一张");
   await click("保存图片");
+  expect(document.querySelector("dialog [role=alert]")?.textContent).toContain("保存失败");
+  expect(document.querySelector(".imageTools [role=alert]")).toBeNull();
   expect(files).toHaveBeenLastCalledWith(
     expect.objectContaining({ id: "c", kind: "saveAttachment" }),
   );
