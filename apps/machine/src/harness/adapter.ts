@@ -147,6 +147,7 @@ export interface HarnessRuntimeContext {
     readonly title: string;
   };
   readonly stable: string;
+  readonly projectInstructions?: string;
   readonly dynamic: string;
 }
 

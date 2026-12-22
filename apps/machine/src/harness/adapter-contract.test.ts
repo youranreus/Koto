@@ -579,10 +579,19 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         await adapter.dispose();
       });
       const { harnessSessionId } = await adapter.createSession(options);
-      return async (prompt = "ECHO_RUNTIME", dynamic = "branch") => {
+      return async (prompt = "ECHO_RUNTIME", dynamic = "branch", projectInstructions?: string) => {
         let output = "";
         await adapter.prompt(
-          { ...options, harnessSessionId, prompt, runtimeContext: { stable: "host", dynamic } },
+          {
+            ...options,
+            harnessSessionId,
+            prompt,
+            runtimeContext: {
+              stable: "host",
+              dynamic,
+              ...(projectInstructions === undefined ? {} : { projectInstructions }),
+            },
+          },
           {
             ...callbacks,
             onTextDelta(delta) {
@@ -593,6 +602,16 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         return JSON.parse(output);
       };
     }
+
+    it("replaces project instructions in Codex additional context", async () => {
+      const send = await codex();
+      const first = await send(undefined, undefined, "  project  ");
+      expect(first.additionalContext["koto.project"].value).toContain("  project  ");
+      expect((await send(undefined, undefined, "  project  ")).additionalContext).toBeUndefined();
+      expect(
+        (await send(undefined, undefined, "")).additionalContext["koto.project"].value,
+      ).toContain("cleared");
+    });
 
     it("defers legacy text blocks for commands and refreshes after compaction", async () => {
       const send = await codex("--legacy");
@@ -624,13 +643,17 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       });
       adapter.configureRuntime({ cliArgs: ["--append-system-prompt", "personal", "--verbose"] });
       const { harnessSessionId } = await adapter.createSession(options);
-      const send = (prompt: string, dynamic = "branch") =>
+      const send = (prompt: string, dynamic = "branch", projectInstructions?: string) =>
         adapter.prompt(
           {
             ...options,
             harnessSessionId,
             prompt,
-            runtimeContext: { stable: "host", dynamic },
+            runtimeContext: {
+              stable: "host",
+              dynamic,
+              ...(projectInstructions === undefined ? {} : { projectInstructions }),
+            },
           },
           callbacks,
         );
@@ -643,6 +666,9 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       await send("changed", "next");
       await adapter.resumeSession({ ...options, harnessSessionId });
       await send("restored", "next");
+      await send("instructions", "next", "  project  ");
+      await send("repeat", "next", "  project  ");
+      await send("clear", "next", "");
       expect(sdk.capturedOptions).toHaveLength(2);
       for (const config of sdk.capturedOptions) {
         expect(config.systemPrompt).toEqual({
@@ -661,6 +687,9 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         "retry\nbranch",
         "changed\nnext",
         "restored\nnext",
+        expect.stringContaining("  project  "),
+        "repeat",
+        expect.stringContaining("cleared"),
       ]);
     });
 

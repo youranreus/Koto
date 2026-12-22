@@ -4006,7 +4006,12 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
         branches: ["main"],
         worktrees: [{ id: "wt-1", branch: "feat/ui", path: "/repo/koto/.wt/ui" }],
       },
-      machines: [{ machineId: "m1", name: "本机", local: true, connected: true }],
+      hubStatus: "connected",
+      localEnrolled: true,
+      machines: [
+        { machineId: "m1", name: "Studio", local: true, connected: true, hubPresence: "unknown" },
+        { machineId: "m2", name: "Laptop", local: false, connected: false, hubPresence: "online" },
+      ],
       directory: {
         locations: [
           {
@@ -4049,6 +4054,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
           name: "Koto",
           rootPath: "/repo/koto",
           updatedAt: "2026-12-18T06:00:00.000Z",
+          projectInstructions: "",
           worktreeSetupCommand: "pnpm install",
           allowMainWorkspaceDispatch: false,
           maxRuntimeMode: "approval-required" as const,
@@ -4070,6 +4076,9 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
         }),
       },
       koto: {
+        async copy(text: string) {
+          document.body.dataset.copied = text;
+        },
         async readStatus() {
           return { service: "enabled", disk: "granted", browserCount: 0 };
         },
@@ -4082,16 +4091,30 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
           ).recordSettingsCall(req);
           return { editor: "cursor" };
         },
-        projects: async (req: { kind: string; worktreeSetupCommand?: string }) => {
+        projects: async (req: {
+          kind: string;
+          machineId: string;
+          projectInstructions?: string;
+          worktreeSetupCommand?: string;
+        }) => {
           await (
             window as Window &
               typeof globalThis & { recordProjectCall: (c: unknown) => Promise<void> }
           ).recordProjectCall(req);
+          if (req.machineId === "m2")
+            return {
+              machine: { ...projectData.machine, machineId: "m2" },
+              projects: projectData.projects.map((p) => ({
+                ...p,
+                projectInstructions: "Remote only",
+              })),
+            };
           if (req.kind === "edit" && req.worktreeSetupCommand !== undefined) {
             projectData = {
               ...projectData,
               projects: projectData.projects.map((p) => ({
                 ...p,
+                projectInstructions: req.projectInstructions ?? p.projectInstructions,
                 worktreeSetupCommand: req.worktreeSetupCommand ?? "",
               })),
             };
@@ -4185,6 +4208,8 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(projectsPane).toContainText("/repo/koto");
   await expect(projectsPane).toContainText("feat/ui");
   await projectsPane.getByRole("button", { name: "管理项目 Koto" }).click();
+  await expect(projectsPane.getByRole("tab", { name: "Studio（本机）" })).toBeVisible();
+  await projectsPane.getByLabel("Koto 项目提示词").fill("  行一\n行二  ");
   const setupInput = projectsPane.getByLabel("Koto Worktree 初始化脚本");
   await expect(setupInput).toHaveValue("pnpm install");
   await setupInput.fill("pnpm install --frozen-lockfile");
@@ -4197,12 +4222,32 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
       kind: "edit",
       projectId: "p1",
       worktreeSetupCommand: "pnpm install --frozen-lockfile",
+      projectInstructions: "  行一\n行二  ",
     });
 
+  for (const [name, value] of [
+    ["Laptop", "Remote only"],
+    ["Studio（本机）", "  行一\n行二  "],
+  ] as const) {
+    await projectsPane.getByRole("tab", { name }).click();
+    await projectsPane.getByRole("button", { name: "管理项目 Koto" }).click();
+    await expect(projectsPane.getByLabel("Koto 项目提示词")).toHaveValue(value);
+  }
+  await dialog.locator("#settings-服务连接").click();
+  const graph = dialog.getByRole("group", { name: "Hub 连接图" });
+  await expect(graph).toContainText("Studio（本机）状态未知");
+  await expect(graph).toContainText("Laptop在线");
   // 8. 关于 tab: shows Koto Desktop, runtime mode, instance, devices, and harnesses
   await dialog.locator("#settings-关于").click();
   const aboutPane = dialog.locator("[data-settings-about='true']");
   await expect(aboutPane).toContainText("Koto Desktop");
+  const version = aboutPane.getByRole("button", { name: "复制版本信息" });
+  await expect(version).toHaveText(/\d+\.\d+\.\d+ · [0-9a-f]{7,}/);
+  await version.click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", await version.innerText());
+  await expect(aboutPane).not.toContainText("后台服务已连接");
+  await aboutPane.getByRole("button", { name: "复制诊断信息" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", /协议版本:.+后台服务: 已连接/s);
   await expect(aboutPane).toContainText("隔离开发模式（实例：m4-ui · 真实智能体）");
   await expect(aboutPane).toContainText("2 个（Codex、Antigravity）");
 

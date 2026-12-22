@@ -8415,6 +8415,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
     public let authorizationLevel: KotoAuthorizationLevel?
     public let mindMaxRuntimeMode: KotoRuntimeMode?
     public let allowMainWorkspaceDispatch: Bool?
+    public let projectInstructions: String?
     public let worktreeSetupCommand: String?
     public let quickScripts: [KotoProjectQuickScript]?
     public let createdAt: String
@@ -8431,6 +8432,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
         authorizationLevel: KotoAuthorizationLevel? = nil,
         mindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowMainWorkspaceDispatch: Bool? = nil,
+        projectInstructions: String? = nil,
         worktreeSetupCommand: String? = nil,
         quickScripts: [KotoProjectQuickScript]? = nil,
         createdAt: String,
@@ -8446,6 +8448,7 @@ public struct KotoProject: Codable, Sendable, Equatable {
         self.authorizationLevel = authorizationLevel
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
+        self.projectInstructions = projectInstructions
         self.worktreeSetupCommand = worktreeSetupCommand
         self.quickScripts = quickScripts
         self.createdAt = createdAt
@@ -8991,6 +8994,7 @@ public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
     public let authorizationLevel: KotoAuthorizationLevel?
     public let mindMaxRuntimeMode: KotoRuntimeMode?
     public let allowMainWorkspaceDispatch: Bool?
+    public let projectInstructions: String?
     public let worktreeSetupCommand: String?
     public let quickScripts: [KotoProjectQuickScript]?
 
@@ -9001,6 +9005,7 @@ public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
         authorizationLevel: KotoAuthorizationLevel? = nil,
         mindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowMainWorkspaceDispatch: Bool? = nil,
+        projectInstructions: String? = nil,
         worktreeSetupCommand: String? = nil,
         quickScripts: [KotoProjectQuickScript]? = nil
     ) {
@@ -9010,6 +9015,7 @@ public struct KotoProjectRegisterParams: Codable, Sendable, Equatable {
         self.authorizationLevel = authorizationLevel
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
+        self.projectInstructions = projectInstructions
         self.worktreeSetupCommand = worktreeSetupCommand
         self.quickScripts = quickScripts
     }
@@ -9281,6 +9287,7 @@ public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
     public let authorizationLevel: KotoAuthorizationLevel?
     public let mindMaxRuntimeMode: KotoRuntimeMode?
     public let allowMainWorkspaceDispatch: Bool?
+    public let projectInstructions: String?
     public let worktreeSetupCommand: String?
     public let quickScripts: [KotoProjectQuickScript]?
 
@@ -9291,6 +9298,7 @@ public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
         authorizationLevel: KotoAuthorizationLevel? = nil,
         mindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowMainWorkspaceDispatch: Bool? = nil,
+        projectInstructions: String? = nil,
         worktreeSetupCommand: String? = nil,
         quickScripts: [KotoProjectQuickScript]? = nil
     ) {
@@ -9300,6 +9308,7 @@ public struct KotoProjectUpdateParams: Codable, Sendable, Equatable {
         self.authorizationLevel = authorizationLevel
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.allowMainWorkspaceDispatch = allowMainWorkspaceDispatch
+        self.projectInstructions = projectInstructions
         self.worktreeSetupCommand = worktreeSetupCommand
         self.quickScripts = quickScripts
     }

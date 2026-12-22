@@ -3541,3 +3541,39 @@
 .m7GlobalLockBanner button {
   margin-left: auto;
 }
+
+.hubConnections {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 16px;
+  text-align: center;
+  overflow-x: auto;
+}
+.hubBranches {
+  position: relative;
+  display: flex;
+  min-width: min-content;
+  justify-content: center;
+  padding-top: 40px;
+}
+.hubLinks {
+  position: absolute;
+  top: 4px;
+  left: 0;
+}
+.hubBranch {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 88px;
+  color: var(--koto-text-tertiary);
+  overflow-wrap: anywhere;
+}
+.hubBranch[data-online="true"] {
+  color: var(--koto-status-online);
+}
+.hubBranch[data-online="true"] span {
+  color: var(--koto-text-primary);
+}

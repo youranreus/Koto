@@ -486,8 +486,39 @@ it("keeps the other machine writable when either half of a live dual connection 
   expect(subscriptions).toBe(0);
   await routes.connectLocal(a.local);
   await expect.poll(() => routes.snapshot().hubConnected).toBe(true);
+  await expect
+    .poll(() => routes.snapshot().machines)
+    .toMatchObject([
+      { local: true, hubPresence: "online", name: a.local.machineName },
+      { local: false, hubPresence: "online", connected: false },
+    ]);
   const remote = await routes.open(b.machineId);
   expect(remote.snapshot().projects.map((p) => p.rootPath)).toEqual([b.project]);
+  const target = { machineId: b.machineId, targetKey: "indirect" };
+  const { machine, projects } = await remote.projectSettings(
+    { ...target, kind: "read" },
+    () => true,
+  );
+  const project = projects[0];
+  if (!project) throw Error("missing project");
+  await remote.projectSettings(
+    {
+      ...target,
+      kind: "edit",
+      epochId: machine.epochId,
+      projectId: project.projectId,
+      rootPath: project.rootPath,
+      updatedAt: project.updatedAt,
+      projectInstructions: "  remote rules  ",
+      worktreeSetupCommand: "",
+      allowMainWorkspaceDispatch: false,
+    },
+    () => true,
+  );
+  expect(await b.local.request("project.list", {})).toMatchObject({
+    projects: [{ projectInstructions: "  remote rules  " }],
+  });
+  expect(JSON.stringify(await a.local.request("project.list", {}))).not.toContain("remote rules");
   expect((await routes.open(a.machineId)).snapshot().projects.map((p) => p.rootPath)).toEqual([
     a.project,
   ]);

@@ -117,6 +117,7 @@ export const projectSchema = z.object({
   authorizationLevel: authorizationLevelSchema.optional(),
   mindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowMainWorkspaceDispatch: z.boolean().optional(),
+  projectInstructions: z.string().optional(),
   worktreeSetupCommand: nonEmptyString.optional(),
   quickScripts: z.array(projectQuickScriptSchema).optional(),
   createdAt: isoTimestamp,
@@ -195,6 +196,7 @@ export const projectRegisterParamsSchema = z.object({
   authorizationLevel: authorizationLevelSchema.optional(),
   mindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowMainWorkspaceDispatch: z.boolean().optional(),
+  projectInstructions: z.string().optional(),
   worktreeSetupCommand: nonEmptyString.optional(),
   quickScripts: z.array(projectQuickScriptSchema).optional(),
 });
@@ -214,6 +216,7 @@ export const projectUpdateParamsSchema = z.object({
   authorizationLevel: authorizationLevelSchema.optional(),
   mindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowMainWorkspaceDispatch: z.boolean().optional(),
+  projectInstructions: z.string().optional(),
   worktreeSetupCommand: z.string().optional(),
   quickScripts: z.array(projectQuickScriptSchema).optional(),
 });

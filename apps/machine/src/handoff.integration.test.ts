@@ -326,6 +326,11 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
       expect(replayedCodex.turn?.turnId).toBe(handoffCodexRes.turn?.turnId);
 
       // 6. Handoff Antigravity -> Claude Code inside a newly created managed Git Worktree
+      await client.mux.request(
+        "project.update",
+        { projectId, projectInstructions: "latest handoff instructions" },
+        { clientActionId: "edit-instructions" },
+      );
       const handoffClaudeRes = sessionHandoffResultSchema.parse(
         await client.mux.request(
           "session.handoff",
@@ -371,6 +376,11 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
         ),
       );
 
+      expect(claudeRecorder.receivedPrompts[0]).toContain("latest handoff instructions");
+      const history = await client.mux.request("session.snapshot", {
+        sessionId: claudeSession.sessionId,
+      });
+      expect(JSON.stringify(history)).not.toContain("latest handoff instructions");
       // Verify directory snapshot lists source + both derived handoff sessions with intact lineage
       const dirSnapshot = machineDirectorySnapshotSchema.parse(
         await client.mux.request("machine.directory.snapshot"),

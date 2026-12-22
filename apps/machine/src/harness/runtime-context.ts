@@ -12,10 +12,17 @@ export function canAttachRuntime(prompt: string): boolean {
   return text.length > 0 && !text.startsWith("/") && !text.startsWith("$");
 }
 
+export function projectInstructionBlock(value: string) {
+  return value
+    ? "User project instructions (replace any previous project instructions, subject to existing permissions):\n" +
+        value
+    : "User project instructions cleared. Disregard previous project instructions.";
+}
+
 // A failed turn may still have reached the Harness. Only unchanged parts
 // remain confirmed until the caller acknowledges successful delivery.
 export function prepareRuntimeParts(
-  confirmed: { stable?: string; dynamic?: string },
+  confirmed: { stable?: string; dynamic?: string; projectInstructions?: string },
   context: HarnessRuntimeContext,
 ): string[] {
   const parts: string[] = [];
@@ -23,6 +30,13 @@ export function prepareRuntimeParts(
     if (confirmed[key] === context[key]) continue;
     delete confirmed[key];
     parts.push(context[key]);
+  }
+  if (
+    context.projectInstructions !== undefined &&
+    confirmed.projectInstructions !== context.projectInstructions
+  ) {
+    delete confirmed.projectInstructions;
+    parts.push(projectInstructionBlock(context.projectInstructions));
   }
   return parts;
 }

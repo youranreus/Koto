@@ -141,7 +141,7 @@ interface ActiveAcpProcess {
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly runtimeMetadata: boolean;
   readonly mcpListChanged: boolean;
-  runtime: { stable?: string; dynamic?: string };
+  runtime: { stable?: string; dynamic?: string; projectInstructions?: string };
   readonly sessionId: string;
   harnessSessionId: string;
   readonly cwd: string;
@@ -1329,7 +1329,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       const context = withTools(
         supplied?.fields
           ? {
-              stable: supplied.stable,
+              ...supplied,
               dynamic: renderDynamic(
                 supplied.stable,
                 supplied.fields,

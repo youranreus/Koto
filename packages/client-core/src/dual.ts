@@ -20,6 +20,8 @@ export class DualClient {
   private readonly options: DualOptions;
   private localId: string | undefined;
   private identified = false;
+  private localName: string | undefined;
+  private hubLocal: MachineState | undefined;
   private hubId: string | undefined;
   private waiting: OpenHub | undefined;
   private hub: HubClient | undefined;
@@ -67,6 +69,7 @@ export class DualClient {
       machineId,
       name,
       local: false,
+      hubPresence: this.presence.get(machineId) ?? ("unknown" as const),
       presence: this.hub
         ? (this.presence.get(machineId) ?? ("unknown" as const))
         : ("disconnected" as const),
@@ -75,7 +78,8 @@ export class DualClient {
     if (this.localId)
       machines.unshift({
         machineId: this.localId,
-        name: this.localId,
+        name: this.localName ?? this.hubLocal?.name ?? "",
+        hubPresence: this.hubLocal?.status ?? "unknown",
         local: true,
         presence: this.options.local.connected ? "online" : "offline",
         connected: this.options.local.connected,
@@ -109,6 +113,7 @@ export class DualClient {
     // Invalidate Hub opens made without that exclusion before binding it locally.
     if (!this.localId && this.options.localPaused) this.disconnectHub();
     this.localId = connection.machineId;
+    this.localName = connection.machineName;
     this.identified = true;
     this.clients.get(this.localId)?.disconnect();
     this.clients.delete(this.localId);
@@ -142,6 +147,12 @@ export class DualClient {
       if (this.hub === hub) this.receive(directory);
     });
     this.receive(hub.directory());
+    if (this.localId)
+      hub.onLocalPresence?.(this.localId, (machine) => {
+        if (this.hub !== hub || (machine && machine.machineId !== this.localId)) return;
+        this.hubLocal = machine;
+        this.publish();
+      });
     hub.onAssistantName?.((name) => {
       if (this.hub !== hub || this.assistantName === name) return;
       this.assistantName = name;
@@ -157,7 +168,10 @@ export class DualClient {
     this.presence.clear();
     this.online.clear();
     for (const machine of directory.machines) {
-      if (machine.machineId === this.localId) continue;
+      if (machine.machineId === this.localId) {
+        this.hubLocal = machine;
+        continue;
+      }
       this.names.set(machine.machineId, machine.name);
       this.presence.set(machine.machineId, machine.status);
       if (machine.status === "online") {
@@ -238,6 +252,7 @@ export class DualClient {
     this.waiting = undefined;
     const previous = this.hub;
     this.hub = undefined;
+    this.hubLocal = undefined;
     this.assistantName = undefined;
     this.opening.clear();
     this.presence.clear();
