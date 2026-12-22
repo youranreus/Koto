@@ -29,7 +29,8 @@ it("prioritizes the selected model and keeps stale readings visibly dated", () =
   expect(html).toContain("Gemini");
   expect(html.indexOf("Claude")).toBeLessThan(html.indexOf("Gemini"));
   expect(html).toContain("95%");
-  expect(html).toContain("重置");
+  expect(html).toContain("暂无重置时间");
+  expect(html).toContain(" 重置");
   expect(html).toContain("更新于");
   expect(html).toContain("is-danger");
 });

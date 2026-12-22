@@ -135,11 +135,9 @@ export function UsageSection({
                 style={{ width: `${row.usedPercent}%` }}
               />
             </div>
-            {row.resetsAt && (
-              <div className="sessionInfoMetricsHint">
-                {displayTime.format(new Date(row.resetsAt))} 重置
-              </div>
-            )}
+            <div className="sessionInfoMetricsHint">
+              {row.resetsAt ? displayTime.format(new Date(row.resetsAt)) + " 重置" : "暂无重置时间"}
+            </div>
           </div>
         ))}
         {usage?.status === "failed" && (
