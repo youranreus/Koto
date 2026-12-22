@@ -39,6 +39,7 @@ import { fileChannel, parseFileRequest } from "../src/file-access.ts";
 import { readNativeStatus } from "../src/native.ts";
 import { previewUrl } from "../src/preview-store.ts";
 import { DesktopProfile } from "../src/profile.ts";
+import { saveAttachment } from "../src/save-attachment.ts";
 import { parseSettings, settingsChannel } from "../src/settings-access.ts";
 import { parseSystemIntent, systemChannel, systemEvent } from "../src/system-access.ts";
 import { macTools } from "../src/system-macos.ts";
@@ -383,6 +384,18 @@ function localWorkspace() {
         await clipboard.writeText(link);
       },
       clipboard: () => clipboard.readText(),
+      saveAttachment: async (name, data, current) => {
+        const owner = mainWindow;
+        if (headless || !owner?.isFocused() || panels || !current()) throw new StatusDenied();
+        panels++;
+        panelState();
+        try {
+          return await saveAttachment(owner, name, data, () => mainWindow === owner && current());
+        } finally {
+          panels--;
+          panelState();
+        }
+      },
       confirm: () => false,
       attachment: async (kind, current) => {
         const owner = mainWindow;

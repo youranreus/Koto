@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +17,7 @@ import {
   ATTACHMENT_MAX_REQUEST_BODY_BYTES,
   attachmentErrorResponseSchema,
   attachmentUploadResponseSchema,
+  sessionAssistantMessagePayloadSchema,
   sessionCreateResultSchema,
   sessionPromptResultSchema,
   sessionSnapshotSchema,
@@ -21,6 +30,7 @@ import {
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
+import { captureReplyImages } from "./reply-images.ts";
 
 const FAKE_ACP_SERVER = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -206,19 +216,17 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
     }
   });
 
-  it("accepts six attachments per message, passes image & text attachments to ACP, and preserves expired metadata placeholder after 7-day TTL cleanup", async () => {
+  async function openImageSession(now: () => number = Date.now) {
     const baseDir = createTempDir("koto-att-e2e-");
     const projectDir = join(baseDir, "repo");
     mkdirSync(projectDir, { recursive: true });
-
-    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
 
     const daemon = new MachineDaemon({
       baseDir,
       port: 0,
       shellCapturer: async () => ({}),
       attachmentCleanupIntervalMs: 0,
-      attachmentNow: () => fakeNowMs,
+      attachmentNow: now,
       acpOptions: {
         command: process.execPath,
         args: [FAKE_ACP_SERVER],
@@ -260,6 +268,98 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       );
       const sessionId = createRes.session.sessionId;
 
+      return { daemon, conn, discovery, httpBase, projectDir, baseDir, mux, sessionId };
+    } catch (error) {
+      mux.close();
+      conn.close();
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+      throw error;
+    }
+  }
+
+  it("retains only authorized Markdown images in assistant messages after originals disappear", async () => {
+    const { daemon, conn, discovery, httpBase, projectDir, baseDir, mux, sessionId } =
+      await openImageSession();
+    try {
+      const bytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const image = join(projectDir, "result 1.png");
+      const outside = join(baseDir, "outside.png");
+      writeFileSync(image, bytes);
+      writeFileSync(outside, bytes);
+      writeFileSync(join(projectDir, "code.png"), bytes);
+      const tempMessage = {
+        kind: "text",
+        itemId: "temp",
+        afterSeq: 0,
+        firstChunk: 1,
+        text: "![图](" + outside + ")",
+      };
+      const born = statSync(outside).birthtimeMs;
+      const capture = (started: number) =>
+        captureReplyImages(daemon.getAttachmentManager(), [tempMessage], projectDir, started);
+      expect(capture(born + 1).size).toBe(0);
+      expect(capture(born - 1).get("temp")?.attachments).toHaveLength(1);
+      writeFileSync(join(projectDir, "fake.png"), "not a picture");
+      symlinkSync(outside, join(projectDir, "link.png"));
+      await mux.subscribe({ id: "image", channel: sessionChannel(sessionId) });
+      const done = new Promise<void>((resolve) =>
+        mux.onEvent((frame) => {
+          if (frame.event === "session.turn.completed") resolve();
+        }),
+      );
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt:
+            "![one](result%201.png) ![repeat](result%201.png) ![link](link.png) ![bad](fake.png) ![outside](../outside.png) `![code](code.png)`",
+        },
+        { clientActionId: "image-prompt" },
+      );
+      await done;
+      rmSync(image);
+      const snap = sessionSnapshotSchema.parse(
+        await mux.request("session.snapshot", { sessionId }),
+      );
+      const payload = sessionAssistantMessagePayloadSchema.parse(
+        snap.recentEvents.find((e) => e.event === "session.assistant_message")?.payload,
+      );
+      expect(payload.attachments).toHaveLength(1);
+      const meta = payload.attachments?.[0];
+      expect(payload.imageRefs).toEqual(
+        ["![one]", "![repeat]"].map((label) => ({
+          offset: payload.text.indexOf(label),
+          attachmentId: meta?.attachmentId,
+        })),
+      );
+      const response = await fetch(httpBase + "/api/v1/attachments/" + meta?.attachmentId, {
+        headers: { Authorization: "Bearer " + discovery.loopbackToken },
+      });
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+      daemon.getAttachmentManager().sweepExpired(Date.now() + ATTACHMENT_MACHINE_TTL_MS + 1000);
+      const expired = sessionSnapshotSchema.parse(
+        await mux.request("session.snapshot", { sessionId }),
+      );
+      expect(
+        expired.recentEvents.find((e) => e.event === "session.assistant_message")?.payload
+          .attachments,
+      ).toMatchObject([{ status: "expired" }]);
+    } finally {
+      mux.close();
+      conn.close();
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+    }
+  });
+
+  it("accepts six attachments per message, passes image & text attachments to ACP, and preserves expired metadata placeholder after 7-day TTL cleanup", async () => {
+    let fakeNowMs = Date.parse("2026-12-01T10:00:00.000Z");
+    const { daemon, conn, discovery, httpBase, mux, sessionId } = await openImageSession(
+      () => fakeNowMs,
+    );
+    try {
       // Six attachments, including one larger than the legacy single-request budget.
       const uploadedIds: string[] = [];
       for (let i = 0; i < 5; i++) {

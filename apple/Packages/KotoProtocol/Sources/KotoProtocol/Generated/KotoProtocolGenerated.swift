@@ -9510,6 +9510,19 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoReplyImageRef: Codable, Sendable, Equatable {
+    public let offset: Int
+    public let attachmentId: String
+
+    public init(
+        offset: Int,
+        attachmentId: String
+    ) {
+        self.offset = offset
+        self.attachmentId = attachmentId
+    }
+}
+
 public struct KotoReqFrame: Codable, Sendable, Equatable {
     public let type: String
     public let id: String
@@ -9657,6 +9670,8 @@ public struct KotoRuntimeRequestOption: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionAssistantMessagePayload: Codable, Sendable, Equatable {
+    public let attachments: [KotoAttachmentMetadata]?
+    public let imageRefs: [KotoReplyImageRef]?
     public let itemId: String?
     public let afterSeq: Int?
     public let firstChunk: Int?
@@ -9665,6 +9680,8 @@ public struct KotoSessionAssistantMessagePayload: Codable, Sendable, Equatable {
     public let text: String
 
     public init(
+        attachments: [KotoAttachmentMetadata]? = nil,
+        imageRefs: [KotoReplyImageRef]? = nil,
         itemId: String? = nil,
         afterSeq: Int? = nil,
         firstChunk: Int? = nil,
@@ -9672,6 +9689,8 @@ public struct KotoSessionAssistantMessagePayload: Codable, Sendable, Equatable {
         turnId: String,
         text: String
     ) {
+        self.attachments = attachments
+        self.imageRefs = imageRefs
         self.itemId = itemId
         self.afterSeq = afterSeq
         self.firstChunk = firstChunk

@@ -1333,7 +1333,12 @@ function renderGroupedRow(
         key={row.id}
         className={`codingProseBlock richMarkdown message${animateEnter ? " messageEnter" : ""}`}
       >
-        <RichMarkdown text={row.item.text} streaming={row.item.streaming} callbacks={callbacks} />
+        <RichMarkdown
+          images={row.item.images}
+          text={row.item.text}
+          streaming={row.item.streaming}
+          callbacks={callbacks}
+        />
       </div>
     );
   }

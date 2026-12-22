@@ -959,55 +959,56 @@ function turns(
   for (const row of view.rows) {
     const time = row.startedAtMs ?? row.timestamp ?? Date.now();
     let turn = result.at(-1);
+    const messageFiles = row.attachments?.length
+      ? row.attachments.map((att) => ({
+          id: att.id,
+          offsets: att.offsets,
+          name: att.filename,
+          ...(!att.imageVersion &&
+          opts.files &&
+          view.targetKey &&
+          view.sessionId &&
+          view.workbench?.scope
+            ? {
+                download: {
+                  files: opts.files,
+                  target: {
+                    targetKey: view.targetKey,
+                    sessionId: view.sessionId,
+                    scope: view.workbench.scope,
+                  },
+                },
+              }
+            : {}),
+          ...(att.imageRatio &&
+          att.imageVersion &&
+          opts.files &&
+          view.targetKey &&
+          view.sessionId &&
+          view.workbench?.scope
+            ? {
+                image: {
+                  online: view.connected && view.detail === "ready",
+                  thumbnail: att.thumbnail ?? true,
+                  expired: !!att.expired,
+                  ratio: att.imageRatio,
+                  version: att.imageVersion,
+                  files: opts.files,
+                  target: {
+                    targetKey: view.targetKey,
+                    sessionId: view.sessionId,
+                    scope: view.workbench.scope,
+                  },
+                },
+              }
+            : {}),
+          kind: (att.imageVersion || isImageMimeOrName(undefined, att.filename)
+            ? "image"
+            : "file") as "image" | "file",
+        }))
+      : undefined;
     if (row.kind === "user" || !turn) {
-      const userAttachments =
-        row.kind === "user" && row.attachments?.length
-          ? row.attachments.map((att) => ({
-              id: att.id,
-              name: att.filename,
-              ...(!att.imageVersion &&
-              opts.files &&
-              view.targetKey &&
-              view.sessionId &&
-              view.workbench?.scope
-                ? {
-                    download: {
-                      files: opts.files,
-                      target: {
-                        targetKey: view.targetKey,
-                        sessionId: view.sessionId,
-                        scope: view.workbench.scope,
-                      },
-                    },
-                  }
-                : {}),
-              ...(att.imageRatio &&
-              att.imageVersion &&
-              opts.files &&
-              view.targetKey &&
-              view.sessionId &&
-              view.workbench?.scope
-                ? {
-                    image: {
-                      online: view.connected && view.detail === "ready",
-                      thumbnail: att.thumbnail ?? true,
-                      expired: !!att.expired,
-                      ratio: att.imageRatio,
-                      version: att.imageVersion,
-                      files: opts.files,
-                      target: {
-                        targetKey: view.targetKey,
-                        sessionId: view.sessionId,
-                        scope: view.workbench.scope,
-                      },
-                    },
-                  }
-                : {}),
-              kind: (att.imageVersion || isImageMimeOrName(undefined, att.filename)
-                ? "image"
-                : "file") as "image" | "file",
-            }))
-          : undefined;
+      const userAttachments = row.kind === "user" ? messageFiles : undefined;
       turn = {
         id: row.id,
         userSeq: row.kind === "user" ? row.seq : undefined,
@@ -1036,6 +1037,7 @@ function turns(
         id: row.id,
         kind: "markdown",
         text: row.text,
+        images: messageFiles,
         streaming: row.status === "running",
         startMs: time,
         ...(row.completedAtMs ? { completedAtMs: row.completedAtMs } : {}),

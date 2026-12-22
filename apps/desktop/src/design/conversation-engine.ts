@@ -80,6 +80,7 @@ export interface ActivityTurnItem {
 }
 
 export interface MarkdownTurnItem {
+  images?: import("./attachment-image.tsx").BubbleAttachment[] | undefined;
   id: string;
   kind: "markdown";
   text: string;

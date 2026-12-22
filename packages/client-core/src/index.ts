@@ -716,7 +716,10 @@ export class LocalClient {
   async attachmentImage(sessionId: string, id: string, thumbnail: boolean, save = false) {
     const [connection, , assertCurrent] = this.workspaceTarget(sessionId);
     for (const frame of this.feed?.events ?? []) {
-      if (frame.event !== "session.user_message" || !Array.isArray(frame.payload.attachments))
+      if (
+        (frame.event !== "session.user_message" && frame.event !== "session.assistant_message") ||
+        !Array.isArray(frame.payload.attachments)
+      )
         continue;
       for (const raw of frame.payload.attachments) {
         const parsed = attachmentMetadataSchema.safeParse(raw);

@@ -4,6 +4,7 @@ import {
   type EventFrame,
   eventFrameSchema,
   projectSchema,
+  replyImageRefSchema,
   sessionCreateParamsSchema,
   sessionPlanUpdatedPayloadSchema,
 } from "@koto/protocol";
@@ -232,7 +233,16 @@ export function transcriptEvent(frame: EventFrame): EventFrame {
     errorMessage.length > 0
   )
     payload.errorMessage = errorMessage;
-  if (frame.event === "session.user_message" && Array.isArray(attachments) && attachments.length)
+  if (frame.event === "session.assistant_message" && Array.isArray(frame.payload.imageRefs))
+    payload.imageRefs = frame.payload.imageRefs.flatMap((ref) => {
+      const result = replyImageRefSchema.safeParse(ref);
+      return result.success ? [result.data] : [];
+    });
+  if (
+    (frame.event === "session.user_message" || frame.event === "session.assistant_message") &&
+    Array.isArray(attachments) &&
+    attachments.length
+  )
     payload.attachments = attachments.map((raw) => {
       const parsed = attachmentMetadataSchema.safeParse(raw);
       if (!parsed.success) return {};

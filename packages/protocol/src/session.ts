@@ -334,7 +334,13 @@ export const sessionUserMessagePayloadSchema = z.object({
 });
 export type SessionUserMessagePayload = z.infer<typeof sessionUserMessagePayloadSchema>;
 
+export const replyImageRefSchema = z.object({
+  offset: nonNegativeInt,
+  attachmentId: nonEmptyString,
+});
 export const sessionAssistantMessagePayloadSchema = z.object({
+  attachments: z.array(attachmentMetadataSchema).optional(),
+  imageRefs: z.array(replyImageRefSchema).optional(),
   itemId: nonEmptyString.optional(),
   afterSeq: nonNegativeInt.optional(),
   firstChunk: nonNegativeInt.optional(),

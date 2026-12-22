@@ -2830,3 +2830,49 @@ test("Antigravity restores update_steps from a tool-only snapshot and follows su
   emit(update(6, []));
   expect(client.snapshot().plan).toBeUndefined();
 });
+
+test("reply image references survive cache reload and only authorize this session's attachments", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-reply-images-"));
+  try {
+    const client = new LocalClient({ storage: new FileLocalStorage(dir) });
+    const image = {
+      attachmentId: "image",
+      filename: "shot.png",
+      kind: "image",
+      mimeType: "image/png",
+      status: "available",
+      sha256: "a".repeat(64),
+      sizeBytes: 50,
+      createdAt: timestamp,
+      expiresAt: timestamp,
+    };
+    const payload = {
+      sessionId: "s",
+      turnId: "t",
+      text: "![图](/tmp/shot.png)",
+      attachments: [image],
+      imageRefs: [{ offset: 0, attachmentId: "image" }],
+    };
+    const read = vi.fn(async () => "data:image/png;base64,AAAA");
+    await client.connect({
+      ...createConnection(async (_, _frame, receive) => {
+        receive({
+          ...snapshot,
+          recentEvents: [{ ...accepted, event: "session.assistant_message", payload }],
+        });
+        return () => {};
+      }),
+      attachmentImage: read,
+    });
+    client.selectProject("p");
+    await client.createSession({ prompt: "go" });
+    await expect(client.attachmentImage("s", "image", false, true)).resolves.toContain(
+      "data:image/png",
+    );
+    await expect(client.attachmentImage("s", "other", false)).rejects.toThrow();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(new FileLocalStorage(dir).history.load("s")?.events[0]?.payload).toMatchObject(payload);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

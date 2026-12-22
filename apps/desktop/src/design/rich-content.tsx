@@ -2,6 +2,7 @@ import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "
 import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
+import { AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
 import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
 import {
   getLineNumberDigits,
@@ -649,6 +650,7 @@ export function RichImageView({
 }
 
 export function RichMarkdown({
+  images,
   text,
   callbacks,
   streaming,
@@ -658,6 +660,7 @@ export function RichMarkdown({
   attachmentNames,
 }: {
   skillNames?: readonly string[] | undefined;
+  images?: BubbleAttachment[] | undefined;
   attachmentNames?: readonly string[] | undefined;
   decorate?: React.ComponentProps<typeof Markdown>["decorate"];
   preview?: boolean;
@@ -670,9 +673,14 @@ export function RichMarkdown({
       decorate={decorate}
       skillNames={skillNames}
       attachmentNames={attachmentNames}
-      renderImage={(src, alt) => (
-        <RichImageView src={src} alt={alt} broken={!src} callbacks={callbacks} />
-      )}
+      renderImage={(src, alt, offset) => {
+        const file =
+          offset === undefined ? undefined : images?.find((item) => item.offsets?.includes(offset));
+        if (file?.image && images)
+          return <AttachmentImage attachment={file} gallery={images} alt={alt} />;
+        if (!src && streaming) return <span className="imageFallback">{alt}</span>;
+        return <RichImageView src={src} alt={alt} broken={!src} callbacks={callbacks} />;
+      }}
       text={text}
       streaming={preview ? undefined : Boolean(streaming)}
       {...(preview

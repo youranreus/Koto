@@ -90,6 +90,7 @@ import {
   StreamChunkThrottler,
 } from "./harness/stream-throttler.ts";
 import { LocalMcpService } from "./mcp/service.ts";
+import { captureReplyImages } from "./reply-images.ts";
 import { extractAutoSessionTitle, formatDefaultSessionTitle } from "./session-title.ts";
 import type { MachineStore } from "./store.ts";
 import { generateAutoWorktreeBranch, type WorktreeManager } from "./worktree-manager.ts";
@@ -123,6 +124,8 @@ export interface SessionManagerOptions {
 }
 
 interface ActiveTurnDraft {
+  readonly cwd: string;
+  readonly started: number;
   lastPlan?: string;
   messages: import("@koto/protocol").TimelineMessage[];
   target: string;
@@ -3053,6 +3056,8 @@ export class SessionManager {
     });
 
     const draft: ActiveTurnDraft = {
+      cwd: session.cwd,
+      started: Date.now(),
       messages: [],
       target: "",
 
@@ -3362,7 +3367,11 @@ export class SessionManager {
     this.dispatchedTurns.delete(turnId);
     this.activeDrafts.delete(sessionId);
 
-    for (const ev of this.store.finishMessages(sessionId, turnId)) {
+    const images =
+      this.attachments && status === "completed"
+        ? captureReplyImages(this.attachments, draft.messages, draft.cwd, draft.started)
+        : undefined;
+    for (const ev of this.store.finishMessages(sessionId, turnId, images)) {
       this.onSessionEvent(sessionId, ev);
     }
 

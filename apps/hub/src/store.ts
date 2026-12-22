@@ -2723,7 +2723,8 @@ export class HubStore {
       const item = parsedRows[i];
       if (
         item === undefined ||
-        item.row.event !== "session.user_message" ||
+        (item.row.event !== "session.user_message" &&
+          item.row.event !== "session.assistant_message") ||
         !Array.isArray(item.payload.attachments)
       ) {
         continue;

@@ -28,7 +28,7 @@ export type ReadingActions = {
       })
     | undefined;
   streaming?: boolean | undefined;
-  renderImage?: (src: string, alt: string) => React.ReactNode;
+  renderImage?: (src: string, alt: string, offset?: number) => React.ReactNode;
   renderCode?: (
     code: string,
     lang: string,
@@ -440,10 +440,14 @@ const components: Components = {
       return <Formula text={children} />;
     return <code className={className}>{children}</code>;
   },
-  img: function Image({ src, alt }) {
+  img: function Image({ src, alt, node }) {
     const { renderImage } = useContext(Actions);
     const title = alt || "图片";
-    return renderImage ? renderImage(typeof src === "string" ? src : "", title) : <>{title}</>;
+    return renderImage ? (
+      renderImage(typeof src === "string" ? src : "", title, node?.position?.start.offset)
+    ) : (
+      <>{title}</>
+    );
   },
   pre: function CodeBlock({ node, children }) {
     const { onCopy, renderCode, renderDiff, renderCommandAction } = useContext(Actions);

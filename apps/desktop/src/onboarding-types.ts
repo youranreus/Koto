@@ -218,6 +218,7 @@ export interface LocalView {
       | readonly {
           id: string;
           filename: string;
+          offsets?: number[];
           imageRatio?: number;
           thumbnail?: boolean;
           imageVersion?: string;

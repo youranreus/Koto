@@ -6872,3 +6872,78 @@ test("历史消息先于工具目录恢复时，技能标签随目录补齐", as
     { timeout: 2500 },
   );
 });
+
+test("远程回复的本地路径图片通过附件加载、放大和保存", async ({ page }) => {
+  const text =
+    "查看结果\n\n![效果图](/tmp/result.png)\n\n![原图](other.png)\n\n`![示例](code.png)`";
+  const calls: { kind: string; id?: string }[] = [];
+  await page.exposeFunction(
+    "loadReplyFile",
+    (request: { kind: string; id: string; thumbnail?: boolean }) => {
+      calls.push(request);
+      if (request.id === "other" && request.thumbnail)
+        return { kind: "error", message: "图片暂不可用" };
+      return request.kind === "saveAttachment"
+        ? { kind: "saved" }
+        : {
+            kind: "attachmentImage",
+            uri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          };
+    },
+  );
+  await page.addInitScript(
+    (initial) =>
+      Object.assign(window, {
+        kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+        koto: {
+          listen: () => () => {},
+          system: async () => ({}),
+          onSystem: () => () => {},
+          local: async () => initial,
+          files: Reflect.get(window, "loadReplyFile"),
+        },
+      }),
+    {
+      ...workspaceView,
+      rows: [
+        workspaceView.rows[0],
+        {
+          kind: "assistant",
+          id: "reply",
+          text,
+          attachments: [
+            {
+              id: "other",
+              filename: "other.png",
+              imageVersion: "v1",
+              imageRatio: 1,
+              offsets: [text.indexOf("![原图]")],
+            },
+            {
+              id: "shot",
+              filename: "result.png",
+              imageVersion: "v1",
+              imageRatio: 1,
+              offsets: [text.indexOf("![效果图]")],
+            },
+          ],
+        },
+      ],
+    },
+  );
+  await page.goto(server.url + "/app?desktop=koto");
+  const image = page.getByRole("button", { name: "放大图片：效果图" });
+  await expect(image.locator("img")).toHaveJSProperty("naturalWidth", 1);
+  await expect(
+    page.getByRole("button", { name: "放大图片：原图" }).locator("img"),
+  ).toHaveJSProperty("naturalWidth", 1);
+  await image.click();
+  await page.getByRole("button", { name: "保存图片" }).click();
+  await expect
+    .poll(() => calls.filter((c) => c.id === "shot"))
+    .toMatchObject([
+      { kind: "attachmentImage", thumbnail: true, sessionId: "session" },
+      { kind: "attachmentImage", thumbnail: false, sessionId: "session" },
+      { kind: "saveAttachment", sessionId: "session" },
+    ]);
+});

@@ -228,6 +228,42 @@ const toolStatuses = new Map([
   ["in_progress", "执行中"],
 ]);
 
+function displayMessageFiles(files: unknown, seq: number) {
+  return Array.isArray(files)
+    ? files.map((file, index) => {
+        if (!file || typeof file !== "object" || Array.isArray(file)) {
+          return { id: `${seq}:att:${index}`, filename: "附件" };
+        }
+        const name =
+          typeof file.filename === "string" && !/[/\\\r\n]/.test(file.filename)
+            ? file.filename
+            : "附件";
+        const expired = file.status === "expired";
+        const id =
+          typeof file.attachmentId === "string" && file.attachmentId
+            ? file.attachmentId
+            : `${seq}:att:${index}`;
+        return {
+          id,
+          ...(file.kind === "image" || file.thumbnailId === id
+            ? {
+                thumbnail: file.thumbnailId === id,
+                imageRatio:
+                  typeof file.pixelWidth === "number" && typeof file.pixelHeight === "number"
+                    ? typeof file.imageOrientation === "number" && file.imageOrientation >= 5
+                      ? file.pixelHeight / file.pixelWidth
+                      : file.pixelWidth / file.pixelHeight
+                    : 1,
+                imageVersion: String(file.sha256 ?? id),
+              }
+            : {}),
+          filename: expired ? `${name}（已过期）` : name,
+          ...(expired ? { expired: true } : {}),
+        };
+      })
+    : [];
+}
+
 export function transcript(
   state: Pick<LocalSnapshot, "events" | "draft" | "pending"> & {
     order?: LocalSnapshot["order"];
@@ -415,40 +451,7 @@ export function transcript(
         if (turnId !== undefined && queuedTurnIds.has(turnId) && !startedTurnIds.has(turnId)) {
           break;
         }
-        const files = frame.payload.attachments;
-        const rowAttachments = Array.isArray(files)
-          ? files.map((file, index) => {
-              if (!file || typeof file !== "object" || Array.isArray(file)) {
-                return { id: `${frame.seq}:att:${index}`, filename: "附件" };
-              }
-              const name =
-                typeof file.filename === "string" && !/[/\\\r\n]/.test(file.filename)
-                  ? file.filename
-                  : "附件";
-              const expired = file.status === "expired";
-              const id =
-                typeof file.attachmentId === "string" && file.attachmentId
-                  ? file.attachmentId
-                  : `${frame.seq}:att:${index}`;
-              return {
-                id,
-                ...(file.kind === "image" || file.thumbnailId === id
-                  ? {
-                      thumbnail: file.thumbnailId === id,
-                      imageRatio:
-                        typeof file.pixelWidth === "number" && typeof file.pixelHeight === "number"
-                          ? typeof file.imageOrientation === "number" && file.imageOrientation >= 5
-                            ? file.pixelHeight / file.pixelWidth
-                            : file.pixelWidth / file.pixelHeight
-                          : 1,
-                      imageVersion: String(file.sha256 ?? id),
-                    }
-                  : {}),
-                filename: expired ? `${name}（已过期）` : name,
-                ...(expired ? { expired: true } : {}),
-              };
-            })
-          : [];
+        const rowAttachments = displayMessageFiles(frame.payload.attachments, frame.seq);
         const labels = rowAttachments.map((file) => file.filename);
         const editedPrompt = turnId !== undefined ? updatedQueuedPrompts.get(turnId) : undefined;
         const rawBody = editedPrompt ?? (typeof text === "string" ? text : "");
@@ -470,6 +473,21 @@ export function transcript(
         break;
       }
       case "session.assistant_message": {
+        const refs = Array.isArray(frame.payload.imageRefs) ? frame.payload.imageRefs : [];
+        const attachments = displayMessageFiles(frame.payload.attachments, frame.seq).map(
+          (file) => ({
+            ...file,
+            offsets: refs.flatMap((ref) =>
+              ref &&
+              typeof ref === "object" &&
+              !Array.isArray(ref) &&
+              ref.attachmentId === file.id &&
+              typeof ref.offset === "number"
+                ? [ref.offset]
+                : [],
+            ),
+          }),
+        );
         const started = turnStart.get(turnId);
         const computed =
           turnDuration.get(turnId) ??
@@ -484,6 +502,7 @@ export function transcript(
           frame.seq === 0 ? "running" : undefined,
           undefined,
           computed,
+          attachments.length ? { attachments } : undefined,
         );
         break;
       }

@@ -9612,6 +9612,26 @@
       ],
       "type": "object"
     },
+    "ReplyImageRef": {
+      "$id": "#/$defs/ReplyImageRef",
+      "additionalProperties": false,
+      "properties": {
+        "attachmentId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "attachmentId"
+      ],
+      "type": "object"
+    },
     "ReqFrame": {
       "$id": "#/$defs/ReqFrame",
       "additionalProperties": false,
@@ -9900,10 +9920,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentMetadata"
+          },
+          "type": "array"
+        },
         "firstChunk": {
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "imageRefs": {
+          "items": {
+            "$ref": "#/$defs/ReplyImageRef"
+          },
+          "type": "array"
         },
         "itemId": {
           "minLength": 1,

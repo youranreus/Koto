@@ -23,6 +23,7 @@ import {
   harnessThinkingOptionSchema,
   type InteractionMode,
   type JsonObject,
+  jsonObjectSchema,
   type MachineEventType,
   type ManagedWorktree,
   managedWorktreeSchema,
@@ -2689,7 +2690,12 @@ export class MachineStore {
       );
   }
 
-  private promoteMessages(sessionId: string, turnId: string, nowMs: number) {
+  private promoteMessages(
+    sessionId: string,
+    turnId: string,
+    nowMs: number,
+    images?: ReadonlyMap<string, import("./reply-images.ts").ReplyImages>,
+  ) {
     const messages = this.db
       .prepare("SELECT * FROM streaming_messages WHERE turn_id=? ORDER BY first_chunk")
       .all(turnId);
@@ -2705,6 +2711,9 @@ export class MachineStore {
           afterSeq: Number(m.after_seq),
           firstChunk: Number(m.first_chunk),
           text: String(m.body),
+          ...(m.kind === "text" && images?.has(String(m.item_id))
+            ? jsonObjectSchema.parse(images.get(String(m.item_id)))
+            : undefined),
         },
         nowMs,
       ),
@@ -2713,8 +2722,12 @@ export class MachineStore {
     return frames;
   }
 
-  finishMessages(sessionId: string, turnId: string) {
-    return this.withTransaction(() => this.promoteMessages(sessionId, turnId, Date.now()));
+  finishMessages(
+    sessionId: string,
+    turnId: string,
+    images?: ReadonlyMap<string, import("./reply-images.ts").ReplyImages>,
+  ) {
+    return this.withTransaction(() => this.promoteMessages(sessionId, turnId, Date.now(), images));
   }
 
   appendSessionEvent(
@@ -4349,7 +4362,10 @@ export class MachineStore {
   }
 
   private hydrateSessionEventPayload(event: string, payload: JsonObject): JsonObject {
-    if (event !== "session.user_message" || !Array.isArray(payload.attachments)) {
+    if (
+      (event !== "session.user_message" && event !== "session.assistant_message") ||
+      !Array.isArray(payload.attachments)
+    ) {
       return payload;
     }
     const parsed: AttachmentMetadata[] = [];

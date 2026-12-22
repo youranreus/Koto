@@ -357,6 +357,7 @@ import {
   handoffWorkspaceSummarySchema,
   planStepStatusSchema,
   promptDeliveryModeSchema,
+  replyImageRefSchema,
   runtimeRequestDecisionSchema,
   runtimeRequestKindSchema,
   runtimeRequestOptionSchema,
@@ -591,6 +592,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionTurnUpdatedPayloadSchema, { id: "SessionTurnUpdatedPayload" });
   registry.add(sessionTurnStartedPayloadSchema, { id: "SessionTurnStartedPayload" });
   registry.add(sessionUserMessagePayloadSchema, { id: "SessionUserMessagePayload" });
+  registry.add(replyImageRefSchema, { id: "ReplyImageRef" });
   registry.add(sessionAssistantMessagePayloadSchema, { id: "SessionAssistantMessagePayload" });
   registry.add(sessionThinkingPayloadSchema, { id: "SessionThinkingPayload" });
   registry.add(sessionToolCallPayloadSchema, { id: "SessionToolCallPayload" });

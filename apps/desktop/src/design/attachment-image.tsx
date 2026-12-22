@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import type { FileBridge, FileTarget } from "../file-access.ts";
 
 export interface BubbleAttachment {
+  offsets?: number[] | undefined;
   id: string;
   name: string;
   kind: "file" | "image";
@@ -23,9 +24,11 @@ export interface BubbleAttachment {
 export function AttachmentImage({
   attachment,
   gallery = [attachment],
+  alt,
 }: {
   attachment: BubbleAttachment;
   gallery?: BubbleAttachment[];
+  alt?: string;
 }) {
   const { image, id, name } = attachment;
   if (!image) return null;
@@ -34,6 +37,7 @@ export function AttachmentImage({
     <ScopedImage
       key={JSON.stringify([targetKey, sessionId, scope, id, image.version])}
       gallery={gallery}
+      alt={alt}
       id={id}
       name={name}
       image={image}
@@ -118,6 +122,7 @@ function useRendition(image: ImageSource, id: string, thumbnail: boolean) {
 }
 
 function ScopedImage({
+  alt,
   id,
   name,
   image,
@@ -127,9 +132,37 @@ function ScopedImage({
   name: string;
   image: ImageSource;
   gallery: BubbleAttachment[];
+  alt?: string | undefined;
 }) {
   const [selected, select] = useState<string>();
-  const preview = useRendition(image, id, true);
+  // A remote machine may have the original but no thumbnail generator.
+  const [originalPreview, setOriginalPreview] = useState(false);
+  const preview = useRendition(
+    image,
+    id,
+    alt === undefined || (!originalPreview && image.thumbnail !== false),
+  );
+  useEffect(() => {
+    if (
+      alt !== undefined &&
+      !originalPreview &&
+      image.online !== false &&
+      image.thumbnail !== false &&
+      preview.failed &&
+      !preview.expired
+    ) {
+      setOriginalPreview(true);
+      preview.retry();
+    }
+  }, [
+    alt,
+    originalPreview,
+    image.online,
+    image.thumbnail,
+    preview.failed,
+    preview.expired,
+    preview.retry,
+  ]);
   const dialog = useRef<HTMLDialogElement>(null);
   const index = gallery.findIndex((item) => item.id === selected);
   const active = gallery[index];
@@ -140,26 +173,48 @@ function ScopedImage({
   const move = (by: number) => select(gallery[index + by]?.id ?? selected);
   return (
     <>
-      <button
-        type="button"
-        className="inlineMentionTag"
-        data-mention-kind="file"
-        onClick={() => select(id)}
-      >
-        {preview.uri ? (
-          <img
-            src={preview.uri}
-            onError={preview.broken}
-            width={16}
-            height={16}
-            style={{ objectFit: "contain" }}
-            alt=""
-          />
-        ) : (
-          <FileIcon path={name} />
-        )}
-        <span>{name}</span>
-      </button>
+      {alt !== undefined ? (
+        <span className="richFigure">
+          <button
+            type="button"
+            className="imageTrigger"
+            aria-label={`放大图片：${alt}`}
+            onClick={() => select(id)}
+          >
+            {preview.uri ? (
+              <img src={preview.uri} alt={alt} onError={preview.broken} />
+            ) : (
+              <span className="imageFallback">
+                {preview.expired ? "图片已过期" : preview.failed ? "图片暂不可用" : "正在加载图片…"}
+              </span>
+            )}
+            <span className="imageZoomHint">
+              <Icon name="maximize" size="xs" />
+            </span>
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="inlineMentionTag"
+          data-mention-kind="file"
+          onClick={() => select(id)}
+        >
+          {preview.uri ? (
+            <img
+              src={preview.uri}
+              onError={preview.broken}
+              width={16}
+              height={16}
+              style={{ objectFit: "contain" }}
+              alt=""
+            />
+          ) : (
+            <FileIcon path={name} />
+          )}
+          <span>{name}</span>
+        </button>
+      )}
       {active?.image &&
         createPortal(
           <dialog

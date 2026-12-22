@@ -821,6 +821,7 @@ export {
   type RuntimeRequestKind,
   type RuntimeRequestOption,
   type RuntimeRequestStatus,
+  replyImageRefSchema,
   runtimeRequestDecisionSchema,
   runtimeRequestKindSchema,
   runtimeRequestOptionSchema,
