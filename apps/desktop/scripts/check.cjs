@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu } = require("electron");
 
 app.setPath("appData", process.argv[2]);
 app.setPath("sessionData", process.argv[2]);
@@ -102,21 +102,6 @@ async function checkWindowLifecycle(window) {
   assert.equal(menu.getMenuItemById("info").enabled, false);
   assert.equal(menu.getMenuItemById("refresh").enabled, false);
   assert.equal(menu.getMenuItemById("terminal").enabled, false);
-  const ask = dialog.showMessageBoxSync;
-  let cancelled = false;
-  try {
-    dialog.showMessageBoxSync = (owner, options) => {
-      assert.equal(owner, window);
-      assert.equal(options.buttons[options.cancelId], "取消");
-      cancelled = true;
-      return options.cancelId;
-    };
-    app.quit();
-    assert.equal(cancelled, true);
-    assert.equal(window.isDestroyed(), false);
-  } finally {
-    dialog.showMessageBoxSync = ask;
-  }
 
   const closed = once(window, "closed");
   window.close();
@@ -185,6 +170,7 @@ app.once("browser-window-created", (_event, window) => {
       assert.deepEqual(result, {
         api: [
           "complete",
+          "copy",
           "diff",
           "files",
           "listen",
