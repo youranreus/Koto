@@ -171,7 +171,7 @@ it("retires only the old session generation in an isolated copy", async () => {
   hubSample.exec("PRAGMA user_version=12");
   hubSample.close();
   const sample = new DatabaseSync(dbPath);
-  sample.exec("PRAGMA user_version=14");
+  sample.exec("ALTER TABLE projects DROP COLUMN project_instructions; PRAGMA user_version=14");
   sample.close();
   const hub = new HubDaemon({
     dataDir,
