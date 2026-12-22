@@ -172,35 +172,60 @@ function sourceMarks(
           node.properties["data-md-end"] = position.end.offset;
         }
         // Two dollar-prefixed mentions can be parsed as one formula, hiding
-        // the attachment between them. Recover only that span from the source.
+        // attachments or skills between them. Recover only that span from the source.
         if (
-          decorate &&
           position &&
           node.tagName === "code" &&
           String(node.properties.className).includes("math-inline")
         ) {
           const raw = source.slice(position.start.offset, position.end.offset);
-          if (/\]\((?:#att-|koto-attachment:)/.test(raw)) {
+          if (decorate && /\]\((?:#att-|koto-attachment:)/.test(raw)) {
             targets.push({ node, value: raw });
+            continue;
+          }
+          if (!decorate && skillMentions(raw, skills).length > 0) {
+            node.tagName = "span";
+            node.properties = {
+              "data-md-start": position.start.offset,
+              "data-md-end": position.end.offset,
+            };
+            const children: ElementNode["children"] = [];
+            let cursor = 0;
+            for (const { start, end } of skillMentions(raw, skills)) {
+              if (start > cursor) children.push({ type: "text", value: raw.slice(cursor, start) });
+              children.push({
+                type: "element",
+                tagName: "span",
+                properties: { className: [styles.mention ?? ""], "data-skill": true },
+                children: [{ type: "text", value: raw.slice(start, end) }],
+              });
+              cursor = end;
+            }
+            if (cursor < raw.length) children.push({ type: "text", value: raw.slice(cursor) });
+            node.children = children;
             continue;
           }
         }
         if (node.tagName === "a") {
-          if (!decorate) continue;
-          const label = node.children.length === 1 ? node.children[0] : undefined;
-          const attachment =
-            label?.type === "text" &&
-            attachmentNames.includes(label.value) &&
-            workspacePath(String(node.properties.href)) &&
-            !/[#:]/.test(String(node.properties.href));
-          if (
-            position &&
-            (attachment ||
-              /^(?:koto(?:-attachment)?:|#(?:att|paste|msg)-)/.test(String(node.properties.href)))
-          ) {
-            targets.push({ node, value: source.slice(position.start.offset, position.end.offset) });
+          if (decorate) {
+            const label = node.children.length === 1 ? node.children[0] : undefined;
+            const attachment =
+              label?.type === "text" &&
+              attachmentNames.includes(label.value) &&
+              workspacePath(String(node.properties.href)) &&
+              !/[#:]/.test(String(node.properties.href));
+            if (
+              position &&
+              (attachment ||
+                /^(?:koto(?:-attachment)?:|#(?:att|paste|msg)-)/.test(String(node.properties.href)))
+            ) {
+              targets.push({
+                node,
+                value: source.slice(position.start.offset, position.end.offset),
+              });
+              continue;
+            }
           }
-          continue;
         }
         if (node.tagName !== "pre" && node.tagName !== "code") visit(node);
       } else if (node.type === "text" && position && node.value) {
