@@ -6,10 +6,12 @@ import {
   localChannel,
   parseCompletion,
   parseIntent,
+  parseUsage,
   projectChannel,
   sandboxFlag,
   statusChannel,
   updatesChannel,
+  usageChannel,
   type View,
 } from "./access.ts";
 import { copyChannel } from "./clipboard.ts";
@@ -286,6 +288,8 @@ contextBridge.exposeInMainWorld("koto", {
     return ipcRenderer.invoke(diffChannel, request);
   },
   files: async (...args: unknown[]) => ipcRenderer.invoke(fileChannel, parseFileRequest(args)),
+  subscriptionUsage: async (...args: unknown[]) =>
+    ipcRenderer.invoke(usageChannel, parseUsage(args)),
   complete: async (...args: unknown[]) =>
     ipcRenderer.invoke(completionChannel, parseCompletion(args)),
   local: async (...args: unknown[]) => {

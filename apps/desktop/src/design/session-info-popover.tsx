@@ -6,6 +6,7 @@ import zedLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Re
 import { type Editor, editors } from "../settings-access.ts";
 import type { MachineMetricsSample } from "../system-types.ts";
 import type { Session } from "./scenes.ts";
+import { UsageSection, type UsageSource, useSubscriptionUsage } from "./subscription-usage.tsx";
 
 const SESSION_INFO_PANEL_WIDTH = 284;
 const SESSION_INFO_RIGHT_INSET = 16;
@@ -37,6 +38,7 @@ export interface SessionInfoBridge {
   openDirectory: (editor: Editor | "finder") => Promise<string | undefined>;
   selectEditor?: ((editor: Editor) => Promise<void>) | undefined;
   editorActionGesture?: ((editor: Editor) => string | undefined) | undefined;
+  usage?: UsageSource | undefined;
   readMetrics?: (() => Promise<MachineMetricsSample | undefined>) | undefined;
 }
 
@@ -175,6 +177,7 @@ export function SessionInfoPanel({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, editorMenuOpen, onClose]);
 
+  const usage = useSubscriptionUsage(info?.usage, open, onNotify);
   const readMetrics = info?.readMetrics;
 
   useEffect(() => {
@@ -346,6 +349,7 @@ export function SessionInfoPanel({
 
       <hr className="sessionInfoDivider" />
 
+      {info?.usage && <UsageSection model={info.usage.model} {...usage} />}
       {/* 2. Machine Runtime Status (CPU / Memory / Disk) */}
       <div className="sessionInfoGroup sessionInfoMetricsGroup" data-session-info-metrics="true">
         {remote ? (

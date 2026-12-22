@@ -87,6 +87,7 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
       args: [FAKE_ACP_SERVER],
     });
     const flakeyAgy: HarnessAdapter = {
+      readSubscriptionUsage: async () => [{ id: "weekly", usedPercent: 57, privateData: "secret" }],
       harnessId: "antigravity",
       getDefaultCapabilities: () => realAgy.getDefaultCapabilities(),
       configureRuntime: (cfg) => realAgy.configureRuntime(cfg),
@@ -149,6 +150,11 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
     const claudeEntry = refreshed.catalog.harnesses.find((h) => h.harnessId === "claude");
 
     expect(agyEntry?.status).toBe("ready");
+    expect(await mux1.request("harness.usage.read", { harnessId: "antigravity" })).toEqual({
+      status: "ready",
+      windows: [{ id: "weekly", usedPercent: 57 }],
+      updatedAt: expect.any(Number),
+    });
     expect(agyEntry?.models.map((m) => m.id)).toContain("gemini-4-neon");
     expect(codexEntry?.status).toBe("ready");
     expect(codexEntry?.models.map((m) => m.id)).toContain("gpt-6-luna");

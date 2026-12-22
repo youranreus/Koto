@@ -970,6 +970,9 @@ export class LocalDesktop {
   workspaceFiles(sessionId: string) {
     return this.client.workspaceFiles(sessionId);
   }
+  async subscriptionUsage(input: import("./access.ts").UsageRequest) {
+    return this.client.subscriptionUsage(input.sessionId, input.force);
+  }
   async complete(input: import("./access.ts").CompletionQuery) {
     const tool = this.catalog.find((h) => h.harnessId === input.harnessId && h.enabled);
     if (input.kind !== "file" && !tool) return [];
@@ -1065,6 +1068,9 @@ export class LocalDesktop {
           }
         : undefined,
       tokenUsage: latestUsage(state),
+      quotaRevision: state.events.findLast(
+        (frame) => frame.event === "session.telemetry.updated" && frame.payload.quota,
+      )?.seq,
       sessionEpoch: state.sessionEpoch,
       completedSeq: state.events.findLast((event) => event.event === "session.turn.completed")?.seq,
       rows: transcript(state),

@@ -22,6 +22,7 @@ import {
   localIntent,
   page,
   parseCompletion,
+  parseUsage,
   projectChannel,
   readStatus,
   StatusDenied,
@@ -29,6 +30,7 @@ import {
   statusChannel,
   trusted,
   updatesChannel,
+  usageChannel,
   type View,
 } from "./access.ts";
 import { allowsAsset, serveAsset } from "./assets.ts";
@@ -477,6 +479,14 @@ function start() {
   ipcMain.handle(fileChannel, async (event, ...args: unknown[]) => {
     if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
     return activeWorkspace().files(parseFileRequest(args));
+  });
+  ipcMain.handle(usageChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
+    try {
+      return await activeWorkspace().subscriptionUsage(parseUsage(args));
+    } catch {
+      return { status: "failed", windows: [] };
+    }
   });
   ipcMain.handle(completionChannel, async (event, ...args: unknown[]) => {
     if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");

@@ -189,3 +189,22 @@ export const harnessSkillsListResultSchema = z.object({
   refreshedAt: nonEmptyString,
 });
 export type HarnessSkillsListResult = z.infer<typeof harnessSkillsListResultSchema>;
+
+export const subscriptionUsageParamsSchema = z.object({
+  harnessId: harnessIdSchema,
+  force: z.boolean().optional(),
+});
+export const subscriptionWindowSchema = z.object({
+  id: nonEmptyString,
+  group: nonEmptyString.optional(),
+  windowDurationMins: nonNegativeInt.optional(),
+  usedPercent: z.number().min(0).max(100),
+  resetsAt: isoTimestamp.optional(),
+});
+export type SubscriptionWindow = z.infer<typeof subscriptionWindowSchema>;
+export const subscriptionUsageSchema = z.object({
+  status: z.enum(["ready", "hidden", "failed"]),
+  windows: z.array(subscriptionWindowSchema),
+  updatedAt: nonNegativeInt.optional(),
+});
+export type SubscriptionUsage = z.infer<typeof subscriptionUsageSchema>;

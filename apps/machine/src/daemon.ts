@@ -112,6 +112,7 @@ import {
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
   sessionTurnUpdateParamsSchema,
+  subscriptionUsageParamsSchema,
   type UnsubFrame,
   worktreeCreateParamsSchema,
   worktreeListParamsSchema,
@@ -2045,6 +2046,17 @@ export class MachineDaemon {
           return result as unknown as JsonObject;
         }
 
+        case "harness.usage.read": {
+          const parsed = subscriptionUsageParamsSchema.safeParse(req.params);
+          if (!parsed.success || !this.harnessCatalog)
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "Invalid usage request", false),
+            );
+          return (await this.harnessCatalog.readSubscriptionUsage(
+            parsed.data.harnessId,
+            parsed.data.force,
+          )) as unknown as JsonObject;
+        }
         case "harness.catalog.get": {
           if (this.harnessCatalog === null) {
             throw new KotoTransportError(

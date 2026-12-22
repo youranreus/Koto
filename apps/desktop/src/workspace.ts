@@ -934,6 +934,14 @@ export class DesktopWorkspace {
       return { kind: "error", message };
     }
   }
+  async subscriptionUsage(input: import("./access.ts").UsageRequest) {
+    if (this.closed || this.key !== input.targetKey) throw new StatusDenied();
+    const active = this.active;
+    const result = await active.subscriptionUsage(input);
+    if (this.closed || this.key !== input.targetKey || active !== this.active)
+      throw new StatusDenied();
+    return result;
+  }
   async complete(input: import("./access.ts").CompletionQuery) {
     if (this.closed || this.key !== input.targetKey) throw new StatusDenied();
     const active = this.active;
