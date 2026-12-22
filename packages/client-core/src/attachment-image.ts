@@ -5,15 +5,22 @@ import type { AttachmentMetadata } from "@koto/protocol";
 export function imageReader(base: string, token: string) {
   const cache = new Map<string, string>();
   let bytes = 0;
-  return async (image: AttachmentMetadata, thumbnail: boolean) => {
+  return async (
+    image: Pick<
+      AttachmentMetadata,
+      "kind" | "sizeBytes" | "status" | "attachmentId" | "thumbnailId" | "sha256" | "filename"
+    >,
+    thumbnail: boolean,
+    save = false,
+  ) => {
+    if (image.status === "expired") throw Error("attachment_expired");
     if (
-      image.status === "expired" ||
-      image.kind !== "image" ||
-      !image.thumbnailId ||
+      (!save && image.kind !== "image") ||
+      (thumbnail && !image.thumbnailId) ||
       !/^[a-zA-Z0-9_-]{1,128}$/.test(image.attachmentId)
     )
       throw Error("invalid_image");
-    const key = `${image.attachmentId}:${image.sha256}:${thumbnail}`;
+    const key = `${image.attachmentId}:${image.sha256}:${thumbnail}:${save}`;
     if (cache.has(key)) return cache.get(key);
     const url = new URL(
       `/api/v1/attachments/${image.attachmentId}${thumbnail ? "/thumbnail" : ""}`,
@@ -40,10 +47,16 @@ export function imageReader(base: string, token: string) {
         await res.body?.cancel().catch(() => {});
         return;
       }
+      if (res.status === 410) {
+        await res.body?.cancel().catch(() => {});
+        throw Error("attachment_expired");
+      }
       mime = res.headers.get("content-type")?.split(";")[0] ?? "";
+      if (mime === "application/octet-stream" && /\.hei[cf]$/i.test(image.filename))
+        mime = "image/heic";
       const length = Number(res.headers.get("content-length"));
       if (
-        !/^image\/(png|jpeg|webp|gif|avif)$/.test(mime) ||
+        (!save && !/^image\/(png|jpeg|webp|gif|avif|heic|heif|tiff|bmp)$/.test(mime)) ||
         length < 1 ||
         length > budget ||
         !Number.isSafeInteger(length) ||
@@ -61,7 +74,7 @@ export function imageReader(base: string, token: string) {
     const data = Buffer.concat(chunks);
     if (!thumbnail && createHash("sha256").update(data).digest("hex") !== image.sha256)
       throw Error("invalid_image");
-    const uri = `data:${mime};base64,${data.toString("base64")}`;
+    const uri = `data:${save ? "application/octet-stream" : mime};base64,${data.toString("base64")}`;
     if (bytes + uri.length > 32 * 1024 * 1024) {
       cache.clear();
       bytes = 0;

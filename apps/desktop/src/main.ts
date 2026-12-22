@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connectHub, connectLoopback, enrollHub, preflightLocalStop } from "@koto/client-core";
@@ -301,6 +301,33 @@ function localWorkspace() {
         await clipboard.writeText(link);
       },
       clipboard: () => clipboard.readText(),
+      saveAttachment: async (name, data, current) => {
+        const owner = main;
+        if (!owner?.isFocused() || panels || !current()) throw new StatusDenied();
+        const pid = owner.webContents.getOSProcessId();
+        panels++;
+        panelState();
+        try {
+          const filename = name.replace(/[\\/:\p{Cc}]/gu, "_").replace(/^\.+/, "") || "附件";
+          const { canceled, filePath } = await dialog.showSaveDialog(owner, {
+            title: "保存附件",
+            defaultPath: filename,
+          });
+          if (canceled || !filePath) return false;
+          if (
+            !current() ||
+            main !== owner ||
+            owner.isDestroyed() ||
+            pid !== owner.webContents.getOSProcessId()
+          )
+            throw new StatusDenied();
+          await writeFile(filePath, data);
+          return true;
+        } finally {
+          panels--;
+          panelState();
+        }
+      },
       confirm: (origin) =>
         !!main &&
         dialog.showMessageBoxSync(main, {

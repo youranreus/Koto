@@ -8,6 +8,7 @@ export interface FileTarget {
 }
 export type FileAction =
   | { kind: "attachmentImage"; id: string; thumbnail: boolean }
+  | { kind: "saveAttachment"; id: string }
   | { kind: "watch" }
   | { kind: "stat"; path: string }
   | { kind: "list"; path: string }
@@ -52,7 +53,8 @@ export type FileResult =
       truncated: boolean;
     }
   | { kind: "read"; document: FileDocument | SourceHandle }
-  | { kind: "error"; message: string };
+  | { kind: "saved" }
+  | { kind: "error"; message: string; expired?: boolean };
 export type FileBridge = (input: FileRequest) => Promise<FileResult>;
 
 function text(value: unknown, limit = 4096): value is string {
@@ -78,10 +80,16 @@ export function parseFileRequest(args: unknown[]): FileRequest {
     text(request.targetKey) &&
     text(request.sessionId) &&
     text(request.scope) &&
-    /^[0-9a-f]{64}$/.test(request.scope)
+    (/^[0-9a-f]{64}$/.test(request.scope) ||
+      (request.scope === "assistant" &&
+        (request.kind === "attachmentImage" || request.kind === "saveAttachment")))
   ) {
     const count = Object.keys(request).length;
     switch (request.kind) {
+      case "saveAttachment":
+        if (count === 5 && text(request.id, 128) && /^[a-zA-Z0-9_-]+$/.test(request.id))
+          return request;
+        break;
       case "attachmentImage":
         if (
           count === 6 &&

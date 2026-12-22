@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
     @State private var scrollControls = ConversationScrollControls()
+    @State private var preview: MindAttachment?
     @State private var history = KotoIOSMessageHistory()
     @State private var historySession: String?
     @State private var scrollToBottomToken = 0
@@ -65,11 +66,16 @@ struct KotoIOSMindTabView: View {
                     }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
+                openAttachment: { entry, id in
+                    guard case .userMessage(let text, _, _, _, _) = entry.kind,
+                          let file = ReaderRow.mindUser(id: entry.id, text: text, timestamp: nil).attachments.first(where: { $0.id == id }) else { return }
+                    preview = MindAttachment(id: id, label: file.name)
+                },
                 pagedHistory: true,
                 hasNativeFooter: { entry in
-                    guard case .userMessage(let text, let references, _, _, let delivery) = entry.kind else { return false }
+                    guard case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
                     if case .failed = delivery { return true }
-                    return !references.isEmpty || text.contains("koto-attachment:")
+                    return !references.isEmpty
                 },
                 webRow: { entry in
                     let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
@@ -78,7 +84,7 @@ struct KotoIOSMindTabView: View {
                         return ReaderRow(id: entry.id, mode: .assistant, text: text,
                                          running: isRunning && entry.id == entries.last?.id, timestamp: date)
                     case .userMessage(let text, _, _, _, _):
-                        return ReaderRow(id: entry.id, mode: .assistant, text: text, user: true, timestamp: date)
+                        return .mindUser(id: entry.id, text: text, timestamp: date)
                     default: return nil
                     }
                 },
@@ -93,6 +99,9 @@ struct KotoIOSMindTabView: View {
                 return .handled
             })
             .id(session)
+            .sheet(item: $preview) { item in
+                MindAttachmentPreview(item: item, store: model.store)
+            }
             .onChange(of: ids, initial: true) { _, ids in
                 if historySession != session {
                     history = KotoIOSMessageHistory()
@@ -269,7 +278,6 @@ private struct MindMessageActions: View {
     @Environment(\.conversationBubbleWidth) private var bubbleWidth
     let model: KotoIOSModel
     let entry: MindTranscriptEntry
-    @State private var preview: MindAttachment?
 
     var body: some View {
         if case .userMessage(let text, let references, let resolved, _, let delivery) = entry.kind {
@@ -300,10 +308,7 @@ private struct MindMessageActions: View {
                 KotoFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                     ForEach(parts.indices, id: \.self) { index in
                         switch parts[index] {
-                        case .attachment(let id, let label):
-                            Button { preview = MindAttachment(id: id, label: label) } label: {
-                                KotoIconLabel(label, icon: .paperclip)
-                            }
+                        case .attachment: EmptyView()
                         case .reference(let uri, let label):
                             if !text.contains("](\(uri))") {
                                 let chip = model.resolveChip(uri: uri, explicitLabel: labelsByURI[uri] ?? label, resolved: resolvedByURI[uri])
@@ -318,9 +323,6 @@ private struct MindMessageActions: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .sheet(item: $preview) { item in
-                    MindAttachmentPreview(item: item, store: model.store)
-                }
 
                 switch deliveryState {
                 case .failed(let err):
@@ -344,6 +346,8 @@ private struct MindAttachment: Identifiable {
 private struct MindAttachmentPreview: View {
     let item: MindAttachment
     let store: KotoStore
+    @State private var retry = 0
+    @State private var failed = false
     @State private var image: CGImage?
     @State private var text: String?
 
@@ -358,7 +362,10 @@ private struct MindAttachmentPreview: View {
                 ProgressView()
             }
         }
-        .task(id: item.id) {
+        .overlay(alignment: .bottom) {
+            if failed { Button("重试") { failed = false; text = nil; retry += 1 }.padding() }
+        }
+        .task(id: retry) {
             switch try? await store.fetchMindAttachment(id: item.id) {
             case .available(let data, _):
                 if let decoded = await scaledImage(data, maxPixel: 3072) {
@@ -367,7 +374,7 @@ private struct MindAttachmentPreview: View {
                     text = String(data: data.prefix(64 * 1024), encoding: .utf8) ?? "附件暂不可用"
                 }
             case .expired: text = "附件已过期"
-            default: text = "附件暂不可用"
+            default: text = "附件暂不可用"; failed = true
             }
         }
     }

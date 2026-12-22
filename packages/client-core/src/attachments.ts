@@ -109,6 +109,9 @@ function read(path: string, privateCopy = false) {
   }
 }
 const mimeTypes: Record<string, string> = {
+  ".heic": "image/heic",
+  ".heif": "image/heif",
+  ".avif": "image/avif",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",

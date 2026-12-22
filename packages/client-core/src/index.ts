@@ -709,7 +709,7 @@ export class LocalClient {
     if (!session || !project || !epochId || this.registering) throw Error("wrong_session");
     this.activateProject(project, epochId, session);
   }
-  async attachmentImage(sessionId: string, id: string, thumbnail: boolean) {
+  async attachmentImage(sessionId: string, id: string, thumbnail: boolean, save = false) {
     const [connection, , assertCurrent] = this.workspaceTarget(sessionId);
     for (const frame of this.feed?.events ?? []) {
       if (frame.event !== "session.user_message" || !Array.isArray(frame.payload.attachments))
@@ -718,7 +718,7 @@ export class LocalClient {
         const parsed = attachmentMetadataSchema.safeParse(raw);
         if (!parsed.success || parsed.data.attachmentId !== id) continue;
         if (!connection.attachmentImage) throw Error("image_unavailable");
-        const result = await connection.attachmentImage(parsed.data, thumbnail);
+        const result = await connection.attachmentImage(parsed.data, thumbnail, save);
         assertCurrent();
         return result;
       }

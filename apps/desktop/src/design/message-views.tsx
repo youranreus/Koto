@@ -17,7 +17,7 @@ import {
   formatRelativeTime,
   formatTimeHm,
 } from "./assistant-bubble.ts";
-import { AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
+import { AttachmentFile, AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
 import {
   type ActivityTurnItem,
   aggregateFileChanges,
@@ -358,10 +358,30 @@ export function UserMessageBubble({
     const separateKotoSources = kotoSources.filter((uri) => !inlineKotoUris.has(uri));
     const separateAttachments = Array.from(remaining.values());
 
+    const gallery = [...segments.map(({ key }) => inline.get(key)), ...separateAttachments].filter(
+      (file): file is BubbleAttachment => !!file?.image,
+    );
+    function openTag(att: BubbleAttachment, key: string) {
+      return (
+        <button
+          type="button"
+          key={key}
+          className="inlineMentionTag"
+          data-mention-kind="file"
+          onClick={att.open}
+        >
+          <FileIcon path={att.name} />
+          <span>{att.name}</span>
+        </button>
+      );
+    }
     function render(group: typeof segments) {
       return group.map(({ seg, key }) => {
         const att = inline.get(key);
-        if (att?.image) return <AttachmentImage key={key} attachment={att} />;
+        if (att?.open) return openTag(att, key);
+        if (att?.image) return <AttachmentImage gallery={gallery} key={key} attachment={att} />;
+        if (att?.download && seg.kind === "attachment")
+          return <AttachmentFile key={key} attachment={att} />;
         if (seg.kind === "file") {
           const isDir = seg.label.endsWith("/") || seg.path.endsWith("/");
           const displayLabel =
@@ -438,8 +458,12 @@ export function UserMessageBubble({
           {separateAttachments.map((att, idx) => (
             <Fragment key={att.id}>
               {idx > 0 || segments.length > 0 ? " " : null}
-              {att.image ? (
-                <AttachmentImage attachment={att} />
+              {att.download ? (
+                <AttachmentFile attachment={att} />
+              ) : att.open ? (
+                openTag(att, att.id)
+              ) : att.image ? (
+                <AttachmentImage gallery={gallery} attachment={att} />
               ) : (
                 <span className="inlineMentionTag" data-mention-kind="file">
                   <FileIcon path={att.name.replace(/（已过期）$/, "")} />

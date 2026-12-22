@@ -6426,6 +6426,15 @@ test("手机多图正文先显示，缩略图逆序到达不移动阅读位置�
   await tags.last().click();
   await expect(page.getByRole("dialog").getByAltText("b.png")).toBeVisible();
   await expect.poll(() => originals).toEqual(["b"]);
+  const viewer = page.getByRole("dialog");
+  await expect(viewer).toContainText("2 / 2");
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewer.getByAltText("a.png")).toBeVisible();
+  await viewer.getByRole("button", { name: "放大" }).click();
+  await viewer.getByRole("button", { name: "下一张" }).click();
+  await expect(viewer.getByAltText("b.png")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
 });
 
 test("跨设备切换先选中设备与项目并允许输入，分支展示加载、重试与非 Git 收起态", async ({

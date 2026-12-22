@@ -1,4 +1,4 @@
-import { FileIcon } from "@koto/design";
+import { FileIcon, Icon } from "@koto/design";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FileBridge, FileTarget } from "../file-access.ts";
@@ -7,8 +7,12 @@ export interface BubbleAttachment {
   id: string;
   name: string;
   kind: "file" | "image";
+  open?: () => void;
+  download?: { files: FileBridge; target: FileTarget };
   image?: {
     online?: boolean;
+    thumbnail?: boolean;
+    expired?: boolean;
     ratio: number;
     version: string;
     target: FileTarget;
@@ -16,13 +20,20 @@ export interface BubbleAttachment {
   };
 }
 
-export function AttachmentImage({ attachment }: { attachment: BubbleAttachment }) {
+export function AttachmentImage({
+  attachment,
+  gallery = [attachment],
+}: {
+  attachment: BubbleAttachment;
+  gallery?: BubbleAttachment[];
+}) {
   const { image, id, name } = attachment;
   if (!image) return null;
   const { targetKey, sessionId, scope } = image.target;
   return (
     <ScopedImage
       key={JSON.stringify([targetKey, sessionId, scope, id, image.version])}
+      gallery={gallery}
       id={id}
       name={name}
       image={image}
@@ -32,21 +43,23 @@ export function AttachmentImage({ attachment }: { attachment: BubbleAttachment }
 
 type ImageSource = NonNullable<BubbleAttachment["image"]>;
 
-function useRendition(image: ImageSource, id: string, thumbnail: boolean, enabled: boolean) {
+function useRendition(image: ImageSource, id: string, thumbnail: boolean) {
   const [uri, setUri] = useState<string>();
+  const [failure, setFailure] = useState<"expired" | "failed">();
   const {
     files,
     target: { targetKey, sessionId, scope },
+    online = true,
+    expired,
   } = image;
   useEffect(() => {
-    if (!enabled || uri) return;
+    if (!online || expired || uri || failure || (thumbnail && image.thumbnail === false)) return;
     let cancelled = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let delay = 500;
     async function load() {
-      if (cancelled) return;
       try {
-        const response = await files({
+        const result = await files({
           kind: "attachmentImage",
           id,
           thumbnail,
@@ -54,68 +67,311 @@ function useRendition(image: ImageSource, id: string, thumbnail: boolean, enable
           sessionId,
           scope,
         });
-        if (cancelled || response.kind !== "attachmentImage") return;
-        if (response.uri) {
-          setUri(response.uri);
-          return;
+        if (cancelled) return;
+        if (result.kind === "attachmentImage") {
+          if (result.uri) {
+            setUri(result.uri);
+            return;
+          }
+          if (delay <= 2000) {
+            timer = setTimeout(load, delay);
+            delay *= 2;
+            return;
+          }
         }
-        retry = setTimeout(load, delay);
-        delay = Math.min(30000, delay * 2);
+        setFailure(result.kind === "error" && result.expired ? "expired" : "failed");
       } catch {
-        /* An unavailable rendition leaves the fixed filename placeholder. */
+        if (!cancelled) setFailure("failed");
       }
     }
     void load();
     return () => {
       cancelled = true;
-      clearTimeout(retry);
+      clearTimeout(timer);
     };
-  }, [id, files, targetKey, sessionId, scope, enabled, thumbnail, uri]);
-  return uri;
+  }, [
+    online,
+    expired,
+    uri,
+    failure,
+    thumbnail,
+    image.thumbnail,
+    id,
+    targetKey,
+    sessionId,
+    scope,
+    files,
+  ]);
+  return {
+    uri,
+    expired: expired || failure === "expired",
+    failed: !online || !!failure,
+    retry: () => {
+      setFailure(undefined);
+      setUri(undefined);
+    },
+    broken: () => {
+      setUri(undefined);
+      setFailure("failed");
+    },
+  };
 }
 
-function ScopedImage({ id, name, image }: { id: string; name: string; image: ImageSource }) {
-  const [open, setOpen] = useState(false);
+function ScopedImage({
+  id,
+  name,
+  image,
+  gallery,
+}: {
+  id: string;
+  name: string;
+  image: ImageSource;
+  gallery: BubbleAttachment[];
+}) {
+  const [selected, select] = useState<string>();
+  const preview = useRendition(image, id, true);
   const dialog = useRef<HTMLDialogElement>(null);
-  const online = image.online ?? true;
-  const preview = useRendition(image, id, true, online);
-  const original = useRendition(image, id, false, open && online);
+  const index = gallery.findIndex((item) => item.id === selected);
+  const active = gallery[index];
+  const open = !!active;
   useEffect(() => {
     if (open) dialog.current?.showModal();
   }, [open]);
+  const move = (by: number) => select(gallery[index + by]?.id ?? selected);
   return (
     <>
       <button
         type="button"
         className="inlineMentionTag"
         data-mention-kind="file"
-        disabled={!online && !preview && !original}
-        onClick={() => setOpen(true)}
+        onClick={() => select(id)}
       >
-        {preview ? (
-          <img src={preview} width={16} height={16} style={{ objectFit: "contain" }} alt="" />
+        {preview.uri ? (
+          <img
+            src={preview.uri}
+            onError={preview.broken}
+            width={16}
+            height={16}
+            style={{ objectFit: "contain" }}
+            alt=""
+          />
         ) : (
           <FileIcon path={name} />
         )}
         <span>{name}</span>
       </button>
-      {open &&
+      {active?.image &&
         createPortal(
-          <dialog ref={dialog} onClose={() => setOpen(false)}>
-            <button type="button" aria-label="关闭图片" onClick={() => dialog.current?.close()}>
-              {original || preview ? (
-                <img
-                  src={original ?? preview}
-                  alt={name}
-                  style={{ maxWidth: "85vw", maxHeight: "85vh", objectFit: "contain" }}
-                />
-              ) : (
-                name
-              )}
+          <dialog
+            className="imageViewer"
+            aria-label={active.name}
+            ref={dialog}
+            onClose={() => select(undefined)}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) select(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft") move(-1);
+              if (event.key === "ArrowRight") move(1);
+            }}
+          >
+            <Slide
+              key={active.id}
+              image={active.image}
+              id={active.id}
+              name={active.name}
+              placeholder={active.id === id ? preview.uri : undefined}
+            />
+            <button
+              className="imageClose"
+              type="button"
+              aria-label="关闭图片"
+              onClick={() => select(undefined)}
+            >
+              <Icon name="x" />
             </button>
+            {gallery.length > 1 && (
+              <>
+                <button
+                  className="imagePrevious"
+                  type="button"
+                  aria-label="上一张"
+                  disabled={!index}
+                  onClick={() => move(-1)}
+                >
+                  <Icon name="chevron-left" />
+                </button>
+                <button
+                  className="imageNext"
+                  type="button"
+                  aria-label="下一张"
+                  disabled={index === gallery.length - 1}
+                  onClick={() => move(1)}
+                >
+                  <Icon name="chevron-right" />
+                </button>
+                <span className="imageCount">
+                  {index + 1} / {gallery.length}
+                </span>
+              </>
+            )}
           </dialog>,
           document.body,
         )}
+    </>
+  );
+}
+
+function Slide({
+  image,
+  id,
+  name,
+  placeholder,
+}: {
+  image: ImageSource;
+  id: string;
+  name: string;
+  placeholder: string | undefined;
+}) {
+  const original = useRendition(image, id, false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [zoom, setZoom] = useState<number>();
+  const [size, setSize] = useState({ width: 1, height: 1 });
+  const [offset, pan] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const [bounds, resize] = useState({ width: window.innerWidth, height: window.innerHeight });
+  const fit = Math.min(1, (bounds.width - 112) / size.width, (bounds.height - 148) / size.height);
+  const scale = zoom ?? fit;
+  const change = (value?: number) => {
+    setZoom(value === undefined ? undefined : Math.min(16, Math.max(Math.min(fit, 0.1), value)));
+    pan({ x: 0, y: 0 });
+  };
+  const limit = (position: number, extent: number) =>
+    Math.sign(position) * Math.min(Math.abs(position), Math.max(0, extent / 2));
+  const x = limit(offset.x, size.width * scale - bounds.width + 112);
+  const y = limit(offset.y, size.height * scale - bounds.height + 148);
+  const node = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const update = () => resize({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  useEffect(() => {
+    if (!original.uri && !placeholder) return;
+    const img = node.current;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setZoom((previous) =>
+        Math.max(Math.min(0.1, fit), Math.min(16, (previous ?? fit) * Math.exp(-e.deltaY * 0.01))),
+      );
+    };
+    img?.addEventListener("wheel", wheel, { passive: false });
+    return () => img?.removeEventListener("wheel", wheel);
+  }, [fit, original.uri, placeholder]);
+  const save = async () => {
+    try {
+      const result = await image.files({ ...image.target, id, kind: "saveAttachment" });
+      setSaveFailed(result.kind === "error");
+    } catch {
+      setSaveFailed(true);
+    }
+  };
+  if (original.expired) return <span>图片已过期</span>;
+  return (
+    <>
+      {(original.uri || placeholder) && (
+        <img
+          ref={node}
+          src={original.uri ?? placeholder}
+          alt={name}
+          draggable={false}
+          onLoad={({ currentTarget: img }) =>
+            setSize({ width: img.naturalWidth, height: img.naturalHeight })
+          }
+          onError={original.uri ? original.broken : undefined}
+          style={{
+            width: size.width * scale,
+            height: size.height * scale,
+            transform: `translate(${x}px,${y}px)`,
+            cursor: scale > fit ? "grab" : "zoom-in",
+          }}
+          onDoubleClick={() => change(scale > fit ? undefined : Math.max(1, fit * 2))}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current = { x: e.clientX - x, y: e.clientY - y };
+          }}
+          onLostPointerCapture={() => {
+            drag.current = null;
+          }}
+          onPointerMove={(e) => {
+            if (drag.current) pan({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y });
+          }}
+        />
+      )}
+      <div className="imageTools">
+        {original.failed ? (
+          <>
+            <span>图片暂不可用</span>
+            <button type="button" aria-label="重试" onClick={original.retry}>
+              重试
+            </button>
+          </>
+        ) : !original.uri ? (
+          <span role="status">正在加载原图…</span>
+        ) : (
+          <>
+            <button type="button" aria-label="缩小" onClick={() => change(scale / 1.25)}>
+              <Icon name="circle-minus" />
+            </button>
+            <button type="button" aria-label="放大" onClick={() => change(scale * 1.25)}>
+              <Icon name="circle-plus" />
+            </button>
+            <button type="button" onClick={() => change(1)}>
+              实际大小
+            </button>
+            <button type="button" onClick={() => change()}>
+              适应窗口
+            </button>
+            <button type="button" aria-label="保存图片" onClick={() => void save()}>
+              保存图片
+            </button>
+            {saveFailed && <span role="alert">保存失败，请重试</span>}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function AttachmentFile({ attachment }: { attachment: BubbleAttachment }) {
+  const [error, setError] = useState("");
+  const download = async () => {
+    const source = attachment.download;
+    if (!source) return;
+    try {
+      const result = await source.files({
+        ...source.target,
+        kind: "saveAttachment",
+        id: attachment.id,
+      });
+      setError(result.kind === "error" ? result.message : "");
+    } catch {
+      setError("无法打开附件，请重试");
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="inlineMentionTag"
+        data-mention-kind="file"
+        onClick={() => void download()}
+      >
+        <FileIcon path={attachment.name} />
+        <span>{attachment.name}</span>
+      </button>
+      {error && <span role="alert">{error}</span>}
     </>
   );
 }

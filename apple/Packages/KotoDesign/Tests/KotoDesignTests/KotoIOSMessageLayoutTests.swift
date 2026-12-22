@@ -4,6 +4,15 @@ import Testing
 
 @Suite("Assistant reading position")
 struct KotoIOSMessageLayoutTests {
+    @Test func changingCodingSessionStartsAtLatestPageEvenWithSharedEntryIDs() {
+        var history = KotoIOSMessageHistory()
+        let ids = (0..<60).map(String.init)
+        history.update(ids, session: "a")
+        history.update(ids, session: "a", earlier: true)
+        #expect(history.start(in: ids, session: "a") == 20)
+        #expect(history.start(in: ids, session: "b") == 40)
+    }
+
     @Test func historyOnlyExpandsOnRequestAndRetainsNewMessages() {
         var history = KotoIOSMessageHistory()
         var ids = (0..<45).map(String.init)

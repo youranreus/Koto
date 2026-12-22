@@ -138,3 +138,43 @@ test("桌面文件预览只在点击后将 HTTPS 自动链接交给打开回调"
   root.unmount();
   expect(opened).toEqual([url]);
 });
+
+test.each(["coding", "assistant"] as const)(
+  "气泡中的外部图片和同名历史附件按身份打开 %s",
+  async (mode) => {
+    const { createRoot } = await import("react-dom/client");
+    const { flushSync } = await import("react-dom");
+    const { vi } = await import("vitest");
+    const postMessage = vi.fn();
+    vi.stubGlobal("webkit", { messageHandlers: { reader: { postMessage } } });
+    const el = document.createElement("div");
+    const root = createRoot(el);
+    try {
+      flushSync(() =>
+        root.render(
+          createElement(MobileRow, {
+            row: {
+              mode,
+              id: "u",
+              user: true,
+              text: "图 [a.heic](/tmp/a.heic) 后",
+              attachments: [
+                { id: "1", name: "a.heic", kind: "image" },
+                { id: "2", name: "a.heic", kind: "image" },
+              ],
+            },
+          }),
+        ),
+      );
+      expect(el.querySelector(".userBubbleBody")?.textContent).toBe("图 a.heic 后 a.heic");
+      for (const button of el.querySelectorAll<HTMLButtonElement>("button.inlineMentionTag"))
+        button.click();
+      expect(postMessage.mock.calls).toEqual(
+        ["1", "2"].map((id) => [{ action: "attachment", value: { row: "u", id } }]),
+      );
+    } finally {
+      root.unmount();
+      vi.unstubAllGlobals();
+    }
+  },
+);

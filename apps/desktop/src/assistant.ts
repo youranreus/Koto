@@ -58,6 +58,25 @@ export class AssistantDesktop {
     this.dispatch.disconnect();
     this.services = undefined;
   }
+  async attachment(sessionId: string, id: string, save: boolean) {
+    const services = this.services;
+    const current = () => {
+      const state = this.mind.snapshot();
+      if (state.session?.sessionId !== sessionId || services !== this.services || !state.connected)
+        throw Error("wrong_session");
+      const file = state.messages
+        .filter((m) => m.role === "user")
+        .flatMap((m) => m.attachments)
+        .find((f) => f.attachmentId === id);
+      if (!file) throw Error("missing_image");
+      return file.filename;
+    };
+    const filename = current();
+    if (!services?.readMindAttachment) throw Error("image_unavailable");
+    const uri = await services.readMindAttachment(id, save);
+    current();
+    return { filename, uri };
+  }
   invalidate() {
     this.mind.invalidateUploads();
   }

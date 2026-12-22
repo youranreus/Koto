@@ -56,3 +56,49 @@ it("discards interrupted thumbnail bytes and caches only the complete retry", as
   expect(await read(image, true)).toBe("data:image/png;base64,YQ==");
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it.each(["image/png", "image/heic"])(
+  "loads a verified %s original without a thumbnail",
+  async (mimeType) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("a", {
+          status: 206,
+          headers: { "Content-Type": mimeType, "Content-Length": "1" },
+        }),
+      ),
+    );
+    const { thumbnailId: _, ...metadata } = image;
+    expect(
+      await imageReader("http://localhost", "token")(
+        {
+          ...metadata,
+          sha256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+        },
+        false,
+      ),
+    ).toBe(`data:${mimeType};base64,YQ==`);
+  },
+);
+
+it("allows saving a verified ordinary file but never renders it as an image", async () => {
+  const meta = {
+    ...image,
+    kind: "file" as const,
+    sha256: "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response("a", {
+        status: 206,
+        headers: { "Content-Type": "text/plain", "Content-Length": "1" },
+      }),
+    ),
+  );
+  const read = imageReader("http://localhost", "token");
+  await expect(read(meta, false)).rejects.toThrow();
+  expect(await read(meta, false, true)).toBe("data:application/octet-stream;base64,YQ==");
+  await expect(read(meta, false)).rejects.toThrow();
+});

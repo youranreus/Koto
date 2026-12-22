@@ -3,17 +3,19 @@ import CoreGraphics
 /// Keep the first displayed message stable as live messages arrive.
 public struct KotoIOSMessageHistory {
     public private(set) var firstID: String?
+    private var session: String?
     private static let pageSize = 20
 
     public init() {}
 
-    public func start(in ids: [String]) -> Int {
-        if let firstID, let index = ids.firstIndex(of: firstID) { return index }
+    public func start(in ids: [String], session: String? = nil) -> Int {
+        if self.session == session, let firstID, let index = ids.firstIndex(of: firstID) { return index }
         return max(0, ids.count - Self.pageSize)
     }
 
-    public mutating func update(_ ids: [String], earlier: Bool = false) {
-        let index = max(0, start(in: ids) - (earlier ? Self.pageSize : 0))
+    public mutating func update(_ ids: [String], session: String? = nil, earlier: Bool = false) {
+        let index = max(0, start(in: ids, session: session) - (earlier ? Self.pageSize : 0))
+        self.session = session
         firstID = ids.isEmpty ? nil : ids[index]
     }
 }
