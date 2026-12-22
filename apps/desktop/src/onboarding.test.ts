@@ -143,7 +143,7 @@ it("uses the selected directory and waits for the confirmed project before enabl
     projectId: "one",
     harnessId: "codex",
     model: "small",
-    prompt: "检查测试",
+    prompt: "检查测试\n",
   });
 });
 it("isolates unsent messages and selected models per project", () => {
@@ -537,7 +537,9 @@ it("picks, pastes and removes local copies offline, sends just IDs even after ed
   chooseMenuItem("[data-attach-button]", "添加文件…");
   chooseMenuItem("[data-attach-button]", "粘贴剪贴板图片");
   const event = new Event("paste", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "clipboardData", { value: { files: [new File(["x"], "s.png")] } });
+  Object.defineProperty(event, "clipboardData", {
+    value: { getData: () => "", files: [new File(["x"], "s.png")] },
+  });
   act(() => {
     document.querySelector("[data-lexical-editor]")?.dispatchEvent(event);
   });

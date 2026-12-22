@@ -13,7 +13,8 @@ export function editDraft(input: Element, text: string) {
     () => {
       $getRoot()
         .clear()
-        .append($createParagraphNode().append($createTextNode(text)));
+        .append($createParagraphNode().append($createTextNode(text)))
+        .selectEnd();
     },
     { discrete: true },
   );
