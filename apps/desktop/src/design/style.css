@@ -2817,11 +2817,6 @@ body {
   border-radius: var(--koto-radius-lg);
   font-size: max(12px, 0.92em);
 }
-.turnStatusTag.stopped {
-  background: var(--koto-fill-quaternary);
-  border: 1px solid var(--koto-border-tertiary);
-  color: var(--koto-text-secondary);
-}
 .turnStatusTag.business {
   background: var(--koto-status-attention-tint);
   color: var(--koto-status-attention-text);
@@ -3649,7 +3644,6 @@ body {
 
 .composerRegion .tCard,
 .composerRegion .approvalCard,
-.composerRegion .queueTray,
 .composerRegion .scrollToBottomBtn,
 .composerRegion .composer,
 .composerRegion .composerFooter {
@@ -3738,81 +3732,6 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.queueTray {
-  padding: 10px 12px;
-  border-radius: var(--koto-radius-xxl);
-  border: 1px solid var(--koto-border-secondary);
-  background: var(--koto-bg-elevated);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.queueTrayHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 500;
-}
-.queueList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.queueItem {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: var(--koto-radius-md);
-  background: var(--koto-fill-quaternary);
-}
-.queueText {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.queueIndex {
-  color: var(--koto-text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.queueItemActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-.queueMiniBtn {
-  padding: 3px 6px;
-  font-size: 12px;
-  border-radius: var(--koto-radius-sm);
-  color: var(--koto-text-secondary);
-}
-.queueEditRow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-}
-.queueEditRow input {
-  flex: 1;
-  padding: 4px 8px;
-  border-radius: var(--koto-radius-sm);
-  border: 1px solid var(--koto-border-primary);
-  background: var(--koto-bg-canvas);
-  color: var(--koto-text-primary);
-  font: inherit;
 }
 
 /* Override Stage 02 placeholder composer box with exact Build 3.35.4 capsule/card geometry */

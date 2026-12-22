@@ -1598,6 +1598,8 @@ export class LocalDesktop {
         if (cause.message === "draft_in_use")
           return { ...view, error: "已有新草稿，无法覆盖。请先保存或清空新稿。" };
       }
+      if (intent.kind === "prompt" && intent.deliveryMode === "steer" && !view.pending)
+        return { ...view, error: "未能补充消息，请检查输入内容或等本次回复结束后再发送。" };
       if (intent.kind === "strategy") return { ...view, error: "会话设置未保存，请重新选择。" };
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
       if (intent.kind === "send" && intent.pastedTexts?.length && !view.pending && !view.failed) {

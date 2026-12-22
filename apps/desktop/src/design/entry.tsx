@@ -155,13 +155,11 @@ function PlaybackDriver({
   isMind,
   speed,
   store,
-  onStartQueued,
 }: {
   id: string;
   isMind: boolean;
   speed: string;
   store: React.Dispatch<React.SetStateAction<Record<string, Workspace>>>;
-  onStartQueued: (sessionId: string) => void;
 }) {
   useEffect(() => {
     const factor = Number.parseFloat(speed) || 1;
@@ -259,7 +257,6 @@ function PlaybackDriver({
             },
           };
         });
-        onStartQueued(id);
       });
     } else {
       // Coding playback: R1 running -> R2 running -> public prose + streaming code tail -> completed & folded
@@ -378,7 +375,6 @@ function PlaybackDriver({
             },
           };
         });
-        onStartQueued(id);
       });
     }
 
@@ -386,7 +382,7 @@ function PlaybackDriver({
       cancelled = true;
       for (const t of timers) clearTimeout(t);
     };
-  }, [id, isMind, speed, store, onStartQueued]);
+  }, [id, isMind, speed, store]);
 
   return null;
 }
@@ -573,7 +569,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   }, []);
   const focusAfterSelection = useRef(false);
   const serial = useRef(0);
-  const queueSerial = useRef(0);
 
   // Reading position / scroll-follow tracking (Appendix C interaction.md)
   const [scrollState, setScrollState] = useState({
@@ -1031,35 +1026,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     [sessions],
   );
 
-  const startNextQueued = useCallback(
-    (sessionId: string) => {
-      let nextItem: {
-        text: string;
-        attachments: ComposerAttachment[];
-        references: string[];
-      } | null = null;
-      store((prev) => {
-        const target = prev[sessionId];
-        if (!target || target.pending || target.queue.length === 0) return prev;
-        const [head, ...rest] = target.queue;
-        if (!head) return prev;
-        nextItem = { text: head.text, attachments: head.attachments, references: head.references };
-        return { ...prev, [sessionId]: { ...target, queue: rest } };
-      });
-      if (nextItem) {
-        const item = nextItem as {
-          text: string;
-          attachments: ComposerAttachment[];
-          references: string[];
-        };
-        setTimeout(() => {
-          launchMessage(sessionId, item.text, item.attachments, item.references, false);
-        }, 40);
-      }
-    },
-    [launchMessage],
-  );
-
   function send() {
     if (connected) {
       connected.send();
@@ -1080,55 +1046,26 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     launchMessage(active, w.draft, w.attachments, w.references, true);
   }
 
-  function queueDraft() {
-    if (!w.draft.trim() && w.attachments.length === 0) return;
-    if (fault !== "正常") {
-      setSendError(`加入队列失败（${fault}），已为你保留当前草稿。`);
-      return;
-    }
-    const id = `q-${++queueSerial.current}`;
-    change({
-      queue: [
-        ...w.queue,
-        {
-          id,
-          text: w.draft.trim() || "(仅附件)",
-          attachments: [...w.attachments],
-          references: [...w.references],
-        },
-      ],
-      draft: "",
-      selectionStart: 0,
-      selectionEnd: 0,
-      attachments: [],
-      references: [],
-      expanded: false,
-    });
-  }
-
-  function steerWith(explicitText?: string) {
-    const text = (explicitText ?? w.draft).trim();
+  function steerWith() {
+    const text = w.draft.trim();
     if (!text || !w.pending) return;
     const now = Date.now();
     store((prev) => {
       const target = prev[active];
       if (!target) return prev;
-      const clearDraft = explicitText === undefined;
-      const draftPatch = clearDraft
-        ? {
-            draft: "",
-            selectionStart: 0,
-            selectionEnd: 0,
-            attachments: [],
-            references: [],
-            expanded: false,
-          }
-        : {};
+      const draftPatch = {
+        draft: "",
+        selectionStart: 0,
+        selectionEnd: 0,
+        attachments: [],
+        references: [],
+        expanded: false,
+      };
       if (active === "mind") {
         const steerMsg: AssistantMessage = {
           id: `steer-${now}`,
           role: "user",
-          text: `[立即补充] ${text}`,
+          text,
           timestampMs: now,
         };
         return {
@@ -1150,7 +1087,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             {
               id: `steer-${now}`,
               kind: "markdown",
-              text: `> 已收到立即补充指令：${text}`,
+              text: `> 已收到补充内容：${text}`,
               startMs: now,
             },
           ],
@@ -2321,14 +2258,12 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               effort={w.effort}
               usage={w.usage}
               isRunning={current ? w.pending : Boolean(connected?.assistantRunning)}
-              canSteer={current ? w.canSteer : false}
               disabled={
                 current
                   ? (connected?.disabled ?? fault !== "正常")
                   : Boolean(connected?.assistantDisabled)
               }
               sendShortcut={prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter"}
-              queue={current ? w.queue : []}
               pendingApproval={current ? approvalState.current : null}
               queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
               showScrollToBottom={showScrollButton}
@@ -2380,49 +2315,12 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               onChangeModel={(model) => change({ model })}
               onChangeEffort={(effort) => change({ effort })}
               onSend={!current && connected?.onAssistantSend ? connected.onAssistantSend : send}
-              onQueue={connected?.queueDraft ?? queueDraft}
-              onSteer={connected ? () => (connected.steerDraft ?? connected.send)() : steerWith}
+              onSteer={connected ? connected.send : steerWith}
               onStop={
                 !current && connected?.onAssistantStop
                   ? connected.onAssistantStop
                   : (connected?.stop ?? stopGeneration)
               }
-              onEditQueued={(qId, text) => {
-                if (connected?.editQueued) {
-                  connected.editQueued(qId, text);
-                  return;
-                }
-                change({
-                  queue: w.queue.map((item) => (item.id === qId ? { ...item, text } : item)),
-                });
-              }}
-              onDeleteQueued={(qId) => {
-                if (connected?.deleteQueued) {
-                  connected.deleteQueued(qId);
-                  return;
-                }
-                change({ queue: w.queue.filter((item) => item.id !== qId) });
-              }}
-              onMoveQueued={(qId, dir) => {
-                const idx = w.queue.findIndex((item) => item.id === qId);
-                if (idx < 0) return;
-                const targetIdx = dir === "up" ? idx - 1 : idx + 1;
-                if (targetIdx < 0 || targetIdx >= w.queue.length) return;
-                const next = [...w.queue];
-                const [moved] = next.splice(idx, 1);
-                if (moved) next.splice(targetIdx, 0, moved);
-                change({ queue: next });
-              }}
-              onSteerQueued={(qId) => {
-                if (connected?.steerQueued) {
-                  connected.steerQueued(qId);
-                  return;
-                }
-                const found = w.queue.find((item) => item.id === qId);
-                if (!found) return;
-                change({ queue: w.queue.filter((item) => item.id !== qId) });
-                steerWith(found.text);
-              }}
               onRespondApproval={respondApproval}
             />
           )}
@@ -2468,14 +2366,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         Object.entries(spaces).map(
           ([id, space]) =>
             space.pending && (
-              <PlaybackDriver
-                key={id}
-                id={id}
-                isMind={id === "mind"}
-                speed="1×"
-                store={store}
-                onStartQueued={startNextQueued}
-              />
+              <PlaybackDriver key={id} id={id} isMind={id === "mind"} speed="1×" store={store} />
             ),
         )}
 

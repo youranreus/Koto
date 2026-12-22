@@ -1668,6 +1668,9 @@ export class LocalClient {
     > & { sessionId: string; deliveryMode?: PromptDeliveryMode },
     pastedTexts?: readonly string[],
   ) {
+    const expectedTurnId =
+      input.deliveryMode === "steer" ? this.feed?.session.activeTurnId : undefined;
+    if (input.deliveryMode === "steer" && !expectedTurnId) throw Error("expired_turn");
     if (this.strategies.saving(input.sessionId)) {
       const selection = this.selection;
       const revision = this.draftRevision;
@@ -1702,6 +1705,7 @@ export class LocalClient {
       session.sessionId,
       undefined,
       input.deliveryMode,
+      expectedTurnId,
     );
   }
   async updateQueuedTurn(sessionId: string, turnId: string, prompt: string) {
@@ -1861,6 +1865,7 @@ export class LocalClient {
     followUp?: string,
     failed?: PendingCreate,
     deliveryMode?: PromptDeliveryMode,
+    expectedTurnId?: string,
   ) {
     const connection = this.online();
     if (this.importing.has(this.selection)) throw Error("attachments_not_ready");
@@ -1955,10 +1960,30 @@ export class LocalClient {
         item.project.rootPath === record.project.rootPath &&
         item.epochId === record.epochId &&
         item.pending?.clientActionId === pending.clientActionId;
-      const update = (item: LocalRecord) =>
-        "session" in result
-          ? this.confirmed(item, result.session)
-          : { ...item, pending: undefined, failed: result.failed };
+      const update = (item: LocalRecord): LocalRecord => {
+        if ("session" in result) return this.confirmed(item, result.session);
+        if (
+          deliveryMode === "steer" &&
+          !failed &&
+          followUp &&
+          otherDrafts(item).length === (item.drafts?.length ?? 0)
+        ) {
+          const drafts = otherDrafts(item);
+          drafts.push({
+            rootPath: record.project.rootPath,
+            value: {
+              projectId: record.project.projectId,
+              sessionId: followUp,
+              prompt: input.prompt,
+              attachments,
+              references,
+              pastedTexts: pending.pastedTexts,
+            },
+          });
+          return { ...item, drafts, pending: undefined };
+        }
+        return { ...item, pending: undefined, failed: result.failed };
+      };
       if (matches(current)) {
         this.save(update(current));
         if ("session" in result || result.failed.sessionId) await this.refreshSession();
@@ -1991,6 +2016,7 @@ export class LocalClient {
           ...wire,
           sessionId: retry,
           ...(deliveryMode ? { deliveryMode } : {}),
+          ...(expectedTurnId ? { expectedTurnId } : {}),
         });
         const result = sessionPromptResultSchema.parse(
           await connection.request("session.prompt", params, pending.clientActionId),

@@ -84,7 +84,6 @@ describe("composer-logic: IME guard and send shortcut classifier", () => {
         altKey: false,
         sendShortcut: "enter",
         isRunning: false,
-        canSteer: true,
         hasContent: true,
       }),
     ).toBe("ime");
@@ -99,7 +98,6 @@ describe("composer-logic: IME guard and send shortcut classifier", () => {
         altKey: false,
         sendShortcut: "enter",
         isRunning: false,
-        canSteer: true,
         hasContent: true,
       }),
     ).toBe("ime");
@@ -113,7 +111,6 @@ describe("composer-logic: IME guard and send shortcut classifier", () => {
       shiftKey: false,
       modKey: false,
       altKey: false,
-      canSteer: true,
       hasContent: true,
     };
     expect(classifyComposerKey({ ...base, sendShortcut: "enter", isRunning: false })).toBe(
@@ -122,7 +119,7 @@ describe("composer-logic: IME guard and send shortcut classifier", () => {
     expect(
       classifyComposerKey({ ...base, sendShortcut: "enter", isRunning: false, shiftKey: true }),
     ).toBe("newline");
-    expect(classifyComposerKey({ ...base, sendShortcut: "enter", isRunning: true })).toBe("queue");
+    expect(classifyComposerKey({ ...base, sendShortcut: "enter", isRunning: true })).toBe("steer");
     expect(
       classifyComposerKey({ ...base, sendShortcut: "enter", isRunning: true, modKey: true }),
     ).toBe("steer");
@@ -136,7 +133,7 @@ describe("composer-logic: IME guard and send shortcut classifier", () => {
     ).toBe("submit");
     expect(
       classifyComposerKey({ ...base, sendShortcut: "mod-enter", isRunning: true, modKey: true }),
-    ).toBe("queue");
+    ).toBe("steer");
     expect(
       classifyComposerKey({
         ...base,

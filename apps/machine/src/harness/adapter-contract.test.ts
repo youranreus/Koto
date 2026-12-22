@@ -913,7 +913,12 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       const midTurn = sessionPromptResultSchema.parse(
         await mux.request(
           "session.prompt",
-          { sessionId, prompt: "Early steer during startup" },
+          {
+            sessionId,
+            prompt: "Early steer during startup",
+            deliveryMode: "steer",
+            expectedTurnId: first.turn.turnId,
+          },
           { clientActionId: "prompt-codex-race-2" },
         ),
       );

@@ -643,6 +643,7 @@ export const sessionPromptParamsSchema = z.object({
   model: nonEmptyString.optional(),
   thinkingLevel: nonEmptyString.optional(),
   deliveryMode: promptDeliveryModeSchema.optional(),
+  expectedTurnId: nonEmptyString.optional(),
   mindDispatch: mindDispatchMetadataSchema.optional(),
 });
 export type SessionPromptParams = z.infer<typeof sessionPromptParamsSchema>;

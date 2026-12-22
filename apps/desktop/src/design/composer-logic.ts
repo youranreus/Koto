@@ -69,7 +69,7 @@ export function evaluateComposerCompact(input: ComposerShapeInput): boolean {
 
 export type SendShortcutMode = "enter" | "mod-enter";
 
-export type ComposerKeyIntent = "ime" | "submit" | "queue" | "steer" | "newline" | "ignore";
+export type ComposerKeyIntent = "ime" | "submit" | "steer" | "newline" | "ignore";
 
 export interface ComposerKeyInput {
   key: string;
@@ -80,7 +80,6 @@ export interface ComposerKeyInput {
   altKey: boolean;
   sendShortcut: SendShortcutMode;
   isRunning: boolean;
-  canSteer: boolean;
   hasContent: boolean;
 }
 
@@ -93,26 +92,9 @@ export function classifyComposerKey(input: ComposerKeyInput): ComposerKeyIntent 
     return "ignore";
   }
 
-  if (input.sendShortcut === "enter") {
-    if (input.shiftKey) return "newline";
-    if (input.modKey) {
-      if (!input.hasContent) return "ignore";
-      if (input.isRunning && input.canSteer) return "steer";
-      return input.isRunning ? "queue" : "submit";
-    }
-    if (!input.hasContent) return "ignore";
-    return input.isRunning ? "queue" : "submit";
-  }
-
-  // sendShortcut === "mod-enter"
-  if (!input.modKey) {
-    return "newline";
-  }
+  if (input.sendShortcut === "enter" ? input.shiftKey : !input.modKey) return "newline";
   if (!input.hasContent) return "ignore";
-  if (input.altKey && input.isRunning && input.canSteer) {
-    return "steer";
-  }
-  return input.isRunning ? "queue" : "submit";
+  return input.isRunning ? "steer" : "submit";
 }
 
 export interface ContextUsageCategory {

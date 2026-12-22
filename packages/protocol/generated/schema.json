@@ -11399,6 +11399,10 @@
         "deliveryMode": {
           "$ref": "#/$defs/PromptDeliveryMode"
         },
+        "expectedTurnId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },

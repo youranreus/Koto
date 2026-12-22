@@ -160,6 +160,32 @@ interface ActiveCodexProcess {
 export const DEFAULT_CODEX_COMMAND = "codex";
 export const DEFAULT_CODEX_ARGS = ["app-server"] as const;
 
+function codexTurnInput(
+  input: Pick<HarnessPromptInput, "prompt" | "attachments">,
+  imageInput: boolean,
+) {
+  const turnInput: Array<Record<string, unknown>> = [];
+  for (const attachment of promptParts(input)) {
+    if (typeof attachment === "string") {
+      turnInput.push({ type: "text", text: attachment, text_elements: [] });
+      continue;
+    }
+    if (attachment.kind === "image" && imageInput) {
+      turnInput.push({ type: "localImage", path: attachment.filePath });
+    } else {
+      turnInput.push({
+        type: "text",
+        text: formatAttachmentFallbackNote(attachment),
+        text_elements: [],
+      });
+    }
+  }
+  if (turnInput.length === 0) {
+    turnInput.push({ type: "text", text: "", text_elements: [] });
+  }
+  return turnInput;
+}
+
 export function createDefaultCodexCapabilities(): HarnessCapabilities {
   return harnessCapabilitiesSchema.parse({
     resumeSession: true,
@@ -1085,25 +1111,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     try {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
-      const turnInput: Array<Record<string, unknown>> = [];
-      for (const attachment of promptParts(input)) {
-        if (typeof attachment === "string") {
-          turnInput.push({ type: "text", text: attachment, text_elements: [] });
-          continue;
-        }
-        if (attachment.kind === "image" && proc.capabilities.imageInput) {
-          turnInput.push({ type: "localImage", path: attachment.filePath });
-        } else {
-          turnInput.push({
-            type: "text",
-            text: formatAttachmentFallbackNote(attachment),
-            text_elements: [],
-          });
-        }
-      }
-      if (turnInput.length === 0) {
-        turnInput.push({ type: "text", text: "", text_elements: [] });
-      }
+      const turnInput = codexTurnInput(input, proc.capabilities.imageInput);
       if (input.model !== undefined && input.model.length > 0) {
         proc.model = input.model;
       }
@@ -1240,7 +1248,12 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
   }
 
-  async steerTurn(sessionId: string, harnessSessionId: string, prompt: string): Promise<void> {
+  async steerTurn(
+    sessionId: string,
+    harnessSessionId: string,
+    prompt: string,
+    attachments?: HarnessPromptInput["attachments"],
+  ): Promise<void> {
     const proc = this.processes.get(sessionId);
     if (proc === undefined || !proc.client.isAlive()) {
       throw new Error(`Codex app-server process for session "${sessionId}" is not loaded`);
@@ -1264,7 +1277,10 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       {
         threadId: harnessSessionId,
         expectedTurnId,
-        input: [{ type: "text", text: prompt, text_elements: [] }],
+        input: codexTurnInput(
+          { prompt, ...(attachments ? { attachments } : {}) },
+          proc.capabilities.imageInput,
+        ),
       },
       this.initTimeoutMs,
     );

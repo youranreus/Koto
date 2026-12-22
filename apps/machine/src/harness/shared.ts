@@ -37,7 +37,10 @@ export async function skillTranslator(
 
 // Translate the whole prompt once (skills can add a shared postscript).
 // Use a separator absent from the input and remove it before dispatch.
-export function promptParts(input: HarnessPromptInput, translate = (text: string) => text) {
+export function promptParts(
+  input: Pick<HarnessPromptInput, "prompt" | "attachments">,
+  translate = (text: string) => text,
+) {
   if (!input.attachments?.some((file) => file.offset !== undefined)) {
     const prompt = translate(input.prompt);
     return [...(prompt ? [prompt] : []), ...(input.attachments ?? [])];

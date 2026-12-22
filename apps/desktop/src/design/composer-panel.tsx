@@ -38,13 +38,6 @@ export interface ComposerAttachment {
   kind: "file" | "image";
 }
 
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  attachments: ComposerAttachment[];
-  references: string[];
-}
-
 export interface SessionUsageTelemetry {
   reportedTotal?: number | undefined;
   capacity?: number | undefined;
@@ -130,12 +123,11 @@ export interface ComposerPanelProps {
         path: string;
         isWorktree?: boolean | undefined;
         canStop: boolean;
-        disableQueue?: boolean | undefined;
+        disableRunningSend?: boolean | undefined;
         disableAttachments?: boolean | undefined;
         canSendOverride?: boolean | undefined;
         sendButtonLabel?: string | undefined;
         stopButtonLabel?: string | undefined;
-        onPullBackQueued?: ((id: string) => void) | undefined;
       }
     | undefined;
   sessionId: string;
@@ -154,10 +146,8 @@ export interface ComposerPanelProps {
   effort: string;
   usage: SessionUsageTelemetry;
   isRunning: boolean;
-  canSteer: boolean;
   disabled: boolean;
   sendShortcut: SendShortcutMode;
-  queue: QueuedMessage[];
   pendingApproval: ActivityTurnItem | null;
   queuedApprovalsBehind: number;
   showScrollToBottom?: boolean | undefined;
@@ -174,13 +164,8 @@ export interface ComposerPanelProps {
   onChangeModel: (model: string) => void;
   onChangeEffort: (effort: string) => void;
   onSend: () => void;
-  onQueue: () => void;
-  onSteer: (text?: string) => void;
+  onSteer: () => void;
   onStop: () => void;
-  onEditQueued: (id: string, text: string) => void;
-  onDeleteQueued: (id: string) => void;
-  onMoveQueued: (id: string, direction: "up" | "down") => void;
-  onSteerQueued: (id: string) => void;
   onRespondApproval: (decision: "once" | "session" | "reject") => void;
 }
 
@@ -550,10 +535,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
     effort,
     usage,
     isRunning,
-    canSteer,
     disabled,
     sendShortcut,
-    queue,
     pendingApproval,
     queuedApprovalsBehind,
     showScrollToBottom = false,
@@ -569,13 +552,8 @@ export function ComposerPanel(props: ComposerPanelProps) {
     onChangeModel,
     onChangeEffort,
     onSend,
-    onQueue,
     onSteer,
     onStop,
-    onEditQueued,
-    onDeleteQueued,
-    onMoveQueued,
-    onSteerQueued,
     onRespondApproval,
   } = props;
 
@@ -590,8 +568,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const composingRef = useRef(false);
   const restoringSelectionRef = useRef(false);
   const [boxWidth, setBoxWidth] = useState(0);
-  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
-  const [editingQueueText, setEditingQueueText] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepthRef = useRef(0);
   const attachSerial = useRef(0);
@@ -780,12 +756,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
     pastedTexts.length > 0 ||
     references.length > 0 ||
     messageReferences.length > 0;
-  const canSteerDraft = Boolean(
-    canSteer &&
-      attachments.length === 0 &&
-      pastedTexts.length === 0 &&
-      messageReferences.length === 0,
-  );
   const usageSummary = computeContextUsage({
     reportedTotal: usage.reportedTotal,
     capacity: usage.capacity,
@@ -817,7 +787,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
       altKey: e.altKey,
       sendShortcut,
       isRunning,
-      canSteer,
       hasContent,
     });
 
@@ -825,9 +794,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
     if (disabled) return;
 
     e.preventDefault();
-    if (intent === "submit") onSend();
-    else if (intent === "queue") onQueue();
-    else if (intent === "steer") onSteer();
+    sendMessage();
   };
 
   const plusMenu = connected?.plusMenu ? (
@@ -912,21 +879,17 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
   const canSendNow =
     connected?.canSendOverride !== undefined ? connected.canSendOverride : hasContent && !disabled;
-  const allowRunningSend = !connected?.disableQueue && hasContent;
+  const allowRunningSend = !connected?.disableRunningSend && hasContent;
+
+  const sendMessage = () => {
+    if (composingRef.current) return;
+    if (isRunning) {
+      if (allowRunningSend && !disabled && connected?.canSendOverride !== false) onSteer();
+    } else if (canSendNow) onSend();
+  };
 
   const primaryActions = (
     <div className="composerActionBtns">
-      {isRunning && hasContent && canSteerDraft && !connected?.disableQueue && (
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={disabled || connected?.canSendOverride === false}
-          onClick={() => onSteer()}
-        >
-          立即补充
-        </Button>
-      )}
       {isRunning && (
         <Button
           type="button"
@@ -949,24 +912,14 @@ export function ComposerPanel(props: ComposerPanelProps) {
           shape="circle"
           className="composerSendBtn"
           data-send-button=""
-          aria-label={isRunning ? "加入队列" : (connected?.sendButtonLabel ?? "发送")}
-          title={
-            isRunning
-              ? "加入队列"
-              : sendShortcut === "enter"
-                ? `${connected?.sendButtonLabel ?? "发送"}（Enter）`
-                : `${connected?.sendButtonLabel ?? "发送"}（⌘/Ctrl+Enter）`
-          }
+          aria-label={connected?.sendButtonLabel ?? "发送"}
+          title={`${connected?.sendButtonLabel ?? "发送"}（${sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}）`}
           disabled={
             isRunning
               ? !hasContent || disabled || connected?.canSendOverride === false
               : !canSendNow
           }
-          onClick={() => {
-            if (composingRef.current) return;
-            if (isRunning) onQueue();
-            else onSend();
-          }}
+          onClick={sendMessage}
         >
           <Icon name={isRunning ? "undo-2" : "arrow-up"} size="sm" />
         </Button>
@@ -1014,130 +967,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
                   拒绝
                 </Button>
               </div>
-            </section>
-          )}
-        </AnimatedTray>
-
-        {/* Queued follow-up messages tray — animated enter/exit */}
-        <AnimatedTray visible={queue.length > 0} className="dockTraySlot">
-          {queue.length > 0 && (
-            <section className="queueTray" aria-label="排队消息" data-queue-tray="true">
-              <div className="queueTrayHead">
-                <span>排队消息（{queue.length}）</span>
-                <small>当前轮结束后按顺序发送</small>
-              </div>
-              <ul className="queueList">
-                {queue.map((item, idx) => (
-                  <li key={item.id} className="queueItem" data-queue-item={item.id}>
-                    {editingQueueId === item.id ? (
-                      <div className="queueEditRow">
-                        <input
-                          type="text"
-                          aria-label="编辑排队消息"
-                          value={editingQueueText}
-                          onChange={(e) => setEditingQueueText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                              e.preventDefault();
-                              if (editingQueueText.trim()) {
-                                onEditQueued(item.id, editingQueueText.trim());
-                                setEditingQueueId(null);
-                              }
-                            } else if (e.key === "Escape") {
-                              setEditingQueueId(null);
-                            }
-                          }}
-                        />
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => {
-                            if (editingQueueText.trim()) {
-                              onEditQueued(item.id, editingQueueText.trim());
-                              setEditingQueueId(null);
-                            }
-                          }}
-                        >
-                          保存
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEditingQueueId(null)}>
-                          取消
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        <span className="queueText">
-                          <span className="queueIndex">{idx + 1}.</span>
-                          <span>{item.text}</span>
-                        </span>
-                        <div className="queueItemActions">
-                          {canSteer && isRunning && item.attachments.length === 0 && (
-                            <button
-                              type="button"
-                              className="queueMiniBtn"
-                              onClick={() => onSteerQueued(item.id)}
-                            >
-                              立即补充
-                            </button>
-                          )}
-                          {connected?.onPullBackQueued && (
-                            <button
-                              type="button"
-                              className="queueMiniBtn"
-                              aria-label={`撤回第 ${idx + 1} 条排队消息到草稿`}
-                              title="撤回草稿"
-                              onClick={() => connected.onPullBackQueued?.(item.id)}
-                            >
-                              <Icon name="undo-2" size="xs" />
-                            </button>
-                          )}
-                          {!connected && (
-                            <>
-                              <button
-                                type="button"
-                                className="queueMiniBtn"
-                                aria-label={`上移第 ${idx + 1} 条排队消息`}
-                                disabled={idx === 0}
-                                onClick={() => onMoveQueued(item.id, "up")}
-                              >
-                                <Icon name="chevron-up" size="xs" />
-                              </button>
-                              <button
-                                type="button"
-                                className="queueMiniBtn"
-                                aria-label={`下移第 ${idx + 1} 条排队消息`}
-                                disabled={idx === queue.length - 1}
-                                onClick={() => onMoveQueued(item.id, "down")}
-                              >
-                                <Icon name="chevron-down" size="xs" />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            className="queueMiniBtn"
-                            aria-label={`编辑第 ${idx + 1} 条排队消息`}
-                            onClick={() => {
-                              setEditingQueueId(item.id);
-                              setEditingQueueText(item.text);
-                            }}
-                          >
-                            <Icon name="pencil" size="xs" />
-                          </button>
-                          <button
-                            type="button"
-                            className="queueMiniBtn"
-                            aria-label={`删除第 ${idx + 1} 条排队消息`}
-                            onClick={() => onDeleteQueued(item.id)}
-                          >
-                            <Icon name="trash" size="xs" />
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
             </section>
           )}
         </AnimatedTray>
@@ -1310,22 +1139,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     completeEmptyMessages={connected.completeEmptyMessages}
                     {...(connected.onPaste ? { onPaste: connected.onPaste } : {})}
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}
-                    onSubmit={() => {
-                      if (isRunning) {
-                        if (
-                          connected.disableQueue ||
-                          !hasContent ||
-                          disabled ||
-                          connected.canSendOverride === false
-                        )
-                          return;
-                        if (canSteerDraft) onSteer();
-                        else onQueue();
-                      } else {
-                        if (!canSendNow) return;
-                        onSend();
-                      }
-                    }}
+                    onSubmit={sendMessage}
                     modEnter={sendShortcut === "mod-enter"}
                     inline
                   />

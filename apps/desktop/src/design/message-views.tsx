@@ -689,9 +689,8 @@ export function AssistantTranscriptView({
                     />
                   )}
                   {msg.stopped && (
-                    <div className="turnStatusTag stopped" role="status">
-                      <Icon name="circle-stop" size="xs" />
-                      <span>已停止生成，以上已保留</span>
+                    <div className="tailStatusRow" role="status">
+                      已停止生成
                     </div>
                   )}
                   {msg.errorKind && (
@@ -1533,9 +1532,13 @@ export function CodingTurnView({
           ))}
 
         {turn.stoppedByUser && (
-          <div className="turnStatusTag stopped" role="status" data-turn-status="stopped">
-            <Icon name="circle-stop" size="xs" />
-            <span>已主动停止生成，保留已输出内容</span>
+          <div
+            className="tailStatusRow"
+            role="status"
+            data-turn-status="stopped"
+            style={{ fontSize: `${agentFontSize}px` }}
+          >
+            已停止生成
           </div>
         )}
 

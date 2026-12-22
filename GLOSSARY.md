@@ -46,6 +46,9 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
+**Steer**（引导）:
+用户向 **Coding Session** 中正在执行的轮次追加指令，让该轮次根据新信息继续执行。
+
 **Subagent**（子 Agent）:
 由 **Coding Session** 内的主 Agent 直接或间接委派、独立执行部分工作的智能体。它在执行中产生的消息和工具调用属于它自身，主 Agent 采纳结果后撰写的回复属于主 Agent。
 

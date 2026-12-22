@@ -463,6 +463,13 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     )) as SessionPromptResult;
     expect(turn1.queued).toBe(false);
 
+    await expect(
+      client.mux.request(
+        "session.prompt",
+        { sessionId, prompt: "No fallback", deliveryMode: "steer" },
+        { clientActionId: "unsupported-steer" },
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
     const turn2 = (await client.mux.request(
       "session.prompt",
       { sessionId, prompt: "Follow-up task" },
@@ -1006,6 +1013,25 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
         { clientActionId: `cancel-next-${index}` },
       );
     }
+
+    await expect(
+      client.mux.request(
+        "session.prompt",
+        { sessionId, prompt: "Stale", deliveryMode: "steer", expectedTurnId: "expired" },
+        { clientActionId: "steer-expired" },
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
+    const guided = (await client.mux.request(
+      "session.prompt",
+      { sessionId, prompt: "Stay here", deliveryMode: "steer", expectedTurnId: turn1.turn.turnId },
+      { clientActionId: "steer-explicit" },
+    )) as SessionPromptResult;
+    expect(guided).toMatchObject({
+      queued: false,
+      steered: true,
+      turn: { turnId: turn1.turn.turnId },
+    });
+    expect(steerCalls).toHaveLength(2);
 
     // Release the single active turn and verify completion without any second turn
     promptGate.release?.();

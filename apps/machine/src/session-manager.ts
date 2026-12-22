@@ -67,7 +67,7 @@ import {
   turnDraftSnapshotPayloadSchema,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError, sessionChannel } from "@koto/transport";
-import type { AttachmentManager } from "./attachment-manager.ts";
+import type { AttachmentManager, ResolvedTurnAttachment } from "./attachment-manager.ts";
 import { buildHandoffBrief } from "./handoff-brief.ts";
 import {
   type HarnessAdapter,
@@ -157,6 +157,18 @@ export function minRuntimeMode(...modes: Array<RuntimeMode | undefined>): Runtim
     }
   }
   return lowest;
+}
+
+function harnessAttachment(r: ResolvedTurnAttachment): HarnessPromptAttachment {
+  return {
+    attachmentId: r.metadata.attachmentId,
+    filename: r.metadata.filename,
+    mimeType: r.metadata.mimeType,
+    kind: r.metadata.kind,
+    sizeBytes: r.metadata.sizeBytes,
+    filePath: r.filePath,
+    ...(r.metadata.textPreview !== undefined ? { textPreview: r.metadata.textPreview } : {}),
+  };
 }
 
 // Only bind links to files resolved for this turn. Keep offsets in the clean
@@ -1700,7 +1712,14 @@ export class SessionManager {
   private readonly promptTails = new Map<string, Promise<SessionPromptResult>>();
   private admitPrompt(params: SessionPromptParams, clientActionId?: string) {
     const previous = this.promptTails.get(params.sessionId);
-    const start = () => this.executePromptSession(params, clientActionId);
+    const targetTurnId =
+      params.deliveryMode === "steer"
+        ? (params.expectedTurnId ??
+          this.activeDrafts.get(params.sessionId)?.turnId ??
+          this.store.getSession(params.sessionId)?.activeTurnId)
+        : undefined;
+    const start = () =>
+      this.executePromptSession(params, clientActionId, "session.prompt", targetTurnId);
     const pending = (previous ? previous.then(start, start) : start()).finally(() => {
       if (this.promptTails.get(params.sessionId) === pending)
         this.promptTails.delete(params.sessionId);
@@ -1725,6 +1744,7 @@ export class SessionManager {
     params: SessionPromptParams,
     clientActionId?: string,
     action: "session.create" | "session.prompt" = "session.prompt",
+    targetTurnId?: string,
   ): Promise<SessionPromptResult> {
     const session = this.store.getSession(params.sessionId);
     if (session === undefined) {
@@ -1735,6 +1755,7 @@ export class SessionManager {
       );
     }
 
+    const strictSteer = params.deliveryMode === "steer";
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
     const interactionMode = "default";
     this.assertSupportedStrategy(session, runtimeMode, interactionMode);
@@ -1745,8 +1766,9 @@ export class SessionManager {
     );
 
     if (
-      (params.model !== undefined && params.model !== session.model) ||
-      (params.thinkingLevel !== undefined && params.thinkingLevel !== session.thinkingLevel)
+      !strictSteer &&
+      ((params.model !== undefined && params.model !== session.model) ||
+        (params.thinkingLevel !== undefined && params.thinkingLevel !== session.thinkingLevel))
     ) {
       await this.updateSessionStrategy({
         sessionId: session.sessionId,
@@ -1769,6 +1791,7 @@ export class SessionManager {
       );
     }
 
+    let resolvedFiles: ResolvedTurnAttachment[] = [];
     let resolvedAttachmentsMeta: AttachmentMetadata[] | undefined;
     if (attachmentIds.length > 0) {
       if (this.attachments === undefined) {
@@ -1776,8 +1799,8 @@ export class SessionManager {
           createKotoError("invalid_request", "Attachments are not enabled on this machine", false),
         );
       }
-      const resolved = await this.attachments.resolveForTurn(attachmentIds);
-      resolvedAttachmentsMeta = resolved.map((r) => r.metadata);
+      resolvedFiles = await this.attachments.resolveForTurn(attachmentIds);
+      resolvedAttachmentsMeta = resolvedFiles.map((r) => r.metadata);
     }
 
     const activeDraft = this.activeDrafts.get(session.sessionId);
@@ -1785,12 +1808,12 @@ export class SessionManager {
 
     const adapter = this.getAdapterOrThrow(session.harnessId);
 
-    // If a turn is active and the adapter supports native steerTurn, steer in place without starting a concurrent turn (text-only)
+    // Automatic delivery keeps the existing next-turn strategy and attachment rules.
     if (
       action === "session.prompt" &&
       params.deliveryMode !== "queue" &&
       hasActiveTurn &&
-      attachmentIds.length === 0 &&
+      (strictSteer || attachmentIds.length === 0) &&
       session.capabilities.steerTurn &&
       adapter.steerTurn !== undefined
     ) {
@@ -1805,14 +1828,27 @@ export class SessionManager {
       if (
         draftStillActive &&
         activeTurn !== undefined &&
-        activeTurn.runtimeMode === runtimeMode &&
-        activeTurn.interactionMode === interactionMode &&
-        activeTurn.model === effectiveModel &&
-        activeTurn.thinkingLevel === effectiveThinkingLevel &&
+        (strictSteer
+          ? activeTurn.turnId === targetTurnId
+          : activeTurn.runtimeMode === runtimeMode &&
+            activeTurn.interactionMode === interactionMode &&
+            activeTurn.model === effectiveModel &&
+            activeTurn.thinkingLevel === effectiveThinkingLevel) &&
         latestSession?.harnessSessionId !== undefined
       ) {
         if (params.mindDispatch) this.delegatedSessions.add(session.sessionId);
-        await adapter.steerTurn(session.sessionId, latestSession.harnessSessionId, params.prompt);
+        this.assertRuntimeModeAllowed(
+          activeTurn.runtimeMode,
+          params.mindDispatch ? "mind" : session.origin,
+          session.projectId,
+        );
+        const input = harnessPrompt(params.prompt, resolvedFiles.map(harnessAttachment));
+        await adapter.steerTurn(
+          session.sessionId,
+          latestSession.harnessSessionId,
+          input.prompt,
+          input.attachments,
+        );
         const steeredEv = this.store.appendSessionEvent(
           session.sessionId,
           "session.user_message",
@@ -1820,6 +1856,7 @@ export class SessionManager {
             sessionId: session.sessionId,
             turnId: activeTurn.turnId,
             text: params.prompt,
+            ...(resolvedAttachmentsMeta ? { attachments: resolvedAttachmentsMeta } : {}),
             steered: true,
             ...(clientActionId !== undefined ? { clientActionId } : {}),
           },
@@ -1842,7 +1879,12 @@ export class SessionManager {
       }
     }
 
-    // Degrade to "queue for next turn" whenever a turn is already active and native steerTurn is absent
+    if (strictSteer) {
+      throw new KotoTransportError(
+        createKotoError("conflict", "Cannot steer the requested turn", false),
+      );
+    }
+
     const latestSessionAfterWait = this.store.getSession(session.sessionId);
     const shouldQueue =
       this.activeDrafts.has(session.sessionId) ||
@@ -3380,15 +3422,7 @@ export class SessionManager {
         const resolved = await this.attachments.resolveForTurn(
           turn.attachments.map((a) => a.attachmentId),
         );
-        harnessAttachments = resolved.map((r) => ({
-          attachmentId: r.metadata.attachmentId,
-          filename: r.metadata.filename,
-          mimeType: r.metadata.mimeType,
-          kind: r.metadata.kind,
-          sizeBytes: r.metadata.sizeBytes,
-          filePath: r.filePath,
-          ...(r.metadata.textPreview !== undefined ? { textPreview: r.metadata.textPreview } : {}),
-        }));
+        harnessAttachments = resolved.map(harnessAttachment);
       }
 
       const turnModel = turn.model ?? session.model;

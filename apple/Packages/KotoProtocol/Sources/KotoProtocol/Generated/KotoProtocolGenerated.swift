@@ -10691,6 +10691,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
     public let model: String?
     public let thinkingLevel: String?
     public let deliveryMode: KotoPromptDeliveryMode?
+    public let expectedTurnId: String?
     public let mindDispatch: KotoMindDispatchMetadata?
 
     public init(
@@ -10702,6 +10703,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
         model: String? = nil,
         thinkingLevel: String? = nil,
         deliveryMode: KotoPromptDeliveryMode? = nil,
+        expectedTurnId: String? = nil,
         mindDispatch: KotoMindDispatchMetadata? = nil
     ) {
         self.sessionId = sessionId
@@ -10712,6 +10714,7 @@ public struct KotoSessionPromptParams: Codable, Sendable, Equatable {
         self.model = model
         self.thinkingLevel = thinkingLevel
         self.deliveryMode = deliveryMode
+        self.expectedTurnId = expectedTurnId
         self.mindDispatch = mindDispatch
     }
 }

@@ -1,9 +1,5 @@
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
-import type {
-  ComposerAttachment,
-  QueuedMessage,
-  SessionUsageTelemetry,
-} from "./composer-panel.tsx";
+import type { ComposerAttachment, SessionUsageTelemetry } from "./composer-panel.tsx";
 import type { CodingTurn } from "./message-views.tsx";
 import { blankWorkbench, type WorkbenchState } from "./workbench-state.ts";
 
@@ -137,12 +133,10 @@ export type Workspace = {
   pending: boolean;
   model: string;
   effort: string;
-  queue: QueuedMessage[];
   codingTurns: CodingTurn[];
   assistantMessages: AssistantMessage[];
   assistantWaiting: AssistantWaitingVariant;
   usage: SessionUsageTelemetry;
-  canSteer: boolean;
   htmlPreviewTitle?: string | undefined;
   htmlPreviewCode?: string | undefined;
   htmlStopped?: boolean | undefined;
@@ -626,7 +620,6 @@ export function workspace(sessionId = "", sample?: Session): Workspace {
     pending: false,
     model: matched?.tool === "Claude" ? "Claude Sonnet 4.6" : "GPT-5.3 Codex",
     effort: "Medium",
-    queue: [],
     codingTurns: matched ? buildCodingSeed(matched) : [],
     assistantMessages: isMind ? buildAssistantSeed() : [],
     assistantWaiting: "none",
@@ -645,7 +638,6 @@ export function workspace(sessionId = "", sample?: Session): Workspace {
           categories: [],
           cumulativeTokens: isMind ? 28400 : 61200,
         },
-    canSteer: true,
     htmlPreviewTitle: "潮汐预报",
     htmlPreviewCode: SAMPLE_HTML_SNIPPET,
     htmlStopped: false,

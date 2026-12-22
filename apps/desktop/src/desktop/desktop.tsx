@@ -864,11 +864,6 @@ export interface ConnectedDesktop {
   openHandoff?: ((sessionId: string) => void) | undefined;
   pendingStatusIds?: ReadonlySet<string> | undefined;
   send: () => void;
-  queueDraft?: (() => void) | undefined;
-  steerDraft?: (() => void) | undefined;
-  editQueued?: ((turnId: string, text: string) => void) | undefined;
-  deleteQueued?: ((turnId: string) => void) | undefined;
-  steerQueued?: ((turnId: string) => void) | undefined;
   quoteMessage?: ((seq: number) => void) | undefined;
   quoteReference?: ((refStr: string, snippet?: string) => void) | undefined;
   stop: () => void;
@@ -1629,7 +1624,6 @@ function ConnectedWindow({
   };
   if (sessionId && !sessions.some((s) => s.id === sessionId)) sessions.unshift(current);
 
-  // The machine only steers a turn when the saved strategy still matches it.
   // Commit picker changes after the turn finishes, never before a guide.
   const [nextStrategy, setNextStrategy] = useState<{ model?: string; thinkingLevel?: string }>();
   useEffect(() => {
@@ -2341,16 +2335,6 @@ function ConnectedWindow({
     pending: !!view.turnActive,
     model: model?.id ?? "",
     effort: draft.thinkingLevel ?? "",
-    queue: (view.queuedTurns ?? []).map((qt) => ({
-      id: qt.turnId,
-      text: qt.prompt,
-      attachments: (qt.attachments ?? []).map((att) => ({
-        id: att.id,
-        name: att.filename,
-        kind: isImageMimeOrName(undefined, att.filename) ? "image" : "file",
-      })),
-      references: [],
-    })),
     codingTurns: turns(
       preview ? { ...view, pending: true, rows: [...view.rows, preview] } : view,
       skillLabels,
@@ -2369,11 +2353,14 @@ function ConnectedWindow({
       capacity: view.tokenUsage?.modelContextWindow,
       cumulativeTokens: view.tokenUsage?.totalTokens,
     },
-    canSteer,
     workbench: blankWorkbench(current.id, path),
   };
 
-  async function sendWithMode(deliveryMode?: "auto" | "steer" | "queue") {
+  async function send() {
+    if (view.turnActive && !canSteer) {
+      pushToast({ message: "暂时无法补充消息，请等本次回复结束后再发送。" });
+      return;
+    }
     const hasDraftPayload =
       Boolean(prompt.trim()) ||
       files.length > 0 ||
@@ -2409,11 +2396,6 @@ function ConnectedWindow({
     }
     const first = { projectId, harnessId: tool.id, model: model.id, prompt: outboundPrompt };
     const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
-    const pendingStrategyForQueue =
-      sessionId && deliveryMode === "queue" && nextStrategy ? nextStrategy : undefined;
-    if (pendingStrategyForQueue) {
-      setNextStrategy(undefined);
-    }
     const cleared = { ...draft, prompt: "", pastedTexts: undefined };
     update(cleared);
     setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
@@ -2429,18 +2411,13 @@ function ConnectedWindow({
       },
     });
     const ok = sessionId
-      ? await run(
-          ...(pendingStrategyForQueue
-            ? [{ kind: "strategy" as const, projectId, sessionId, ...pendingStrategyForQueue }]
-            : []),
-          {
-            kind: "prompt",
-            sessionId,
-            prompt: outboundPrompt,
-            ...selectedFollowup,
-            ...(deliveryMode ? { deliveryMode } : {}),
-          },
-        )
+      ? await run({
+          kind: "prompt",
+          sessionId,
+          prompt: outboundPrompt,
+          ...selectedFollowup,
+          ...(view.turnActive ? { deliveryMode: "steer" as const } : {}),
+        })
       : await run(
           {
             kind: "draft",
@@ -2455,10 +2432,6 @@ function ConnectedWindow({
     setSubmission(undefined);
     // Restore only the untouched editor. The user may already be in another session.
     if (!ok) update((curr) => (curr === cleared ? draft : curr));
-  }
-
-  async function send() {
-    await sendWithMode();
   }
 
   const handleComposerPaste: PasteHandler = (event, reserve) => {
@@ -3399,7 +3372,7 @@ function ConnectedWindow({
       hideUsage: true,
       path: "",
       canStop: !assistantComposerDisabled,
-      disableQueue: true,
+      disableRunningSend: true,
       canSendOverride: assistantSendable,
       sendButtonLabel: `发送给${assistantName}`,
       stopButtonLabel: `停止${assistantName}回复`,
@@ -3778,31 +3751,6 @@ function ConnectedWindow({
           requests,
           loading,
           send,
-          queueDraft: () => void sendWithMode("queue"),
-          steerDraft: () => void sendWithMode("steer"),
-          editQueued: (turnId, text) => {
-            if (!sessionId) return;
-            void run({ kind: "editQueued", projectId, sessionId, turnId, prompt: text });
-          },
-          deleteQueued: (turnId) => {
-            if (!sessionId) return;
-            void run({ kind: "cancelQueued", projectId, sessionId, turnId });
-          },
-          steerQueued: (turnId) => {
-            if (!sessionId) return;
-            const queuedItem = view.queuedTurns?.find((t) => t.turnId === turnId);
-            if (!queuedItem) return;
-            void (async () => {
-              const cancelled = await run({ kind: "cancelQueued", projectId, sessionId, turnId });
-              if (!cancelled) return;
-              await run({
-                kind: "prompt",
-                sessionId,
-                prompt: queuedItem.prompt,
-                deliveryMode: "steer",
-              });
-            })();
-          },
           quoteMessage: (seq) => {
             if (!sessionId) return;
             const row = view.rows.find((item) => item.seq === seq);
@@ -3954,27 +3902,6 @@ function ConnectedWindow({
                 : undefined,
             removeAttachment: (attachmentId) => {
               void run({ kind: "removeAttachment", ...target, attachmentId });
-            },
-            onPullBackQueued: (turnId) => {
-              if (!sessionId) return;
-              const queuedItem = view.queuedTurns?.find((t) => t.turnId === turnId);
-              const prevLocalPrompt = draft.prompt;
-              flushDirtyDraft();
-              void run({
-                kind: "cancelQueued",
-                projectId,
-                sessionId,
-                turnId,
-                returnToDraft: true,
-              }).then((ok) => {
-                if (!ok || !queuedItem) return;
-                const expectedMerged = prevLocalPrompt.trim()
-                  ? `${queuedItem.prompt}\n${prevLocalPrompt}`
-                  : queuedItem.prompt;
-                update((curr) =>
-                  curr.prompt === expectedMerged ? curr : { ...curr, prompt: expectedMerged },
-                );
-              });
             },
             complete: async ({ kind, query }) => {
               if (!view.targetKey || !complete) return [];

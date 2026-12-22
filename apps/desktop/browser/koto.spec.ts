@@ -551,12 +551,17 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await input.press("ArrowRight");
   await expect(skill).toHaveAttribute("data-selected", "false");
   await expect(page.getByRole("button", { name: "停止生成" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "立即补充", exact: true })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "加入队列", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "立即补充", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
   await input.press("Enter");
   await expect
     .poll(() => calls.at(-1))
-    .toMatchObject({ kind: "prompt", sessionId: "s", prompt: "前[b.ts](src/b.ts) $ask-matt 后" });
+    .toMatchObject({
+      kind: "prompt",
+      sessionId: "s",
+      deliveryMode: "steer",
+      prompt: "前[b.ts](src/b.ts) $ask-matt 后",
+    });
   await expect(page.getByText("引导", { exact: true })).toBeVisible();
   await expect(
     page.locator(".userBubble").getByRole("button", { name: "b.ts", exact: true }),
@@ -1816,7 +1821,11 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
     );
   });
 
-  await expect(page.getByText("已主动停止生成，保留已输出内容")).toBeVisible();
+  const stopped = page.locator('[data-turn-status="stopped"]');
+  await expect(stopped).toBeVisible();
+  await expect(stopped).toHaveText("已停止生成");
+  await expect(stopped).toHaveClass("tailStatusRow");
+  await expect(stopped.locator("svg")).toHaveCount(0);
   await expect(page.locator("[data-step-status='aborted']")).toContainText("已中止");
   const input = page.getByRole("textbox", { name: "消息" });
   await expect(input).toBeEditable();
@@ -3387,7 +3396,7 @@ test("工具栏实时预览在步骤间隙不反复折叠、新消息渐显、�
   await expect(page.locator(".scrollToBottomBtn")).toHaveCount(0);
 });
 
-test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段粘贴文本、消息/代码引用与生成中追加/排队/编辑/撤回草稿", async ({
+test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段粘贴文本、消息/代码引用与生成中按回车或点击发送均引导当前轮次", async ({
   page,
 }) => {
   const calls: Intent[] = [];
@@ -3472,31 +3481,7 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
           await (
             window as Window & typeof globalThis & { recordIntent: (i: Intent) => Promise<void> }
           ).recordIntent(intent);
-          if (intent.kind === "editQueued") {
-            view = {
-              ...view,
-              revision: ++view.revision,
-              queuedTurns: (view.queuedTurns ?? []).map((item) =>
-                item.turnId === intent.turnId ? { ...item, prompt: intent.prompt } : item,
-              ),
-            };
-          } else if (intent.kind === "cancelQueued") {
-            const removed = (view.queuedTurns ?? []).find((item) => item.turnId === intent.turnId);
-            view = {
-              ...view,
-              revision: ++view.revision,
-              queuedTurns: (view.queuedTurns ?? []).filter((item) => item.turnId !== intent.turnId),
-              ...(intent.returnToDraft && removed
-                ? {
-                    composer: {
-                      projectId: "p1",
-                      sessionId: "s1",
-                      prompt: removed.prompt,
-                    },
-                  }
-                : {}),
-            };
-          } else if (intent.kind === "quoteMessage") {
+          if (intent.kind === "quoteMessage") {
             view = {
               ...view,
               revision: ++view.revision,
@@ -3520,19 +3505,6 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
                 prompt: view.composer?.prompt ?? "",
                 references: (view.composer?.references ?? []).filter((r) => r.seq !== intent.seq),
               },
-            };
-          } else if (intent.kind === "prompt" && intent.deliveryMode === "queue") {
-            view = {
-              ...view,
-              revision: ++view.revision,
-              queuedTurns: [
-                ...(view.queuedTurns ?? []),
-                {
-                  turnId: `q-${Date.now()}`,
-                  prompt: intent.prompt,
-                  createdAt: new Date().toISOString(),
-                },
-              ],
             };
           }
           publish?.(view);
@@ -3593,52 +3565,17 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
   await input.press("Backspace");
   await expect(inlineQuoteChip).toHaveCount(0);
 
-  // 4. Mid-turn steer vs explicit queue
-  await input.click();
-  await input.fill("立即补充方向");
-  await expect(input).toContainText("立即补充方向");
-  await page
-    .locator(".composerActionBtns")
-    .getByRole("button", { name: "立即补充", exact: true })
-    .click();
-  await expect
-    .poll(() => calls.find((i) => i.kind === "prompt" && i.deliveryMode === "steer"))
-    .toMatchObject({
-      kind: "prompt",
-      sessionId: "s1",
-      prompt: "立即补充方向",
-      deliveryMode: "steer",
-    });
-
-  await input.fill("明确排队消息");
-  const queueBtn = page.locator(".composerSendBtn");
-  await expect(queueBtn).toHaveAttribute("aria-label", "加入队列");
-  await queueBtn.click();
-  await expect
-    .poll(() => calls.find((i) => i.kind === "prompt" && i.deliveryMode === "queue"))
-    .toMatchObject({
-      kind: "prompt",
-      sessionId: "s1",
-      prompt: "明确排队消息",
-      deliveryMode: "queue",
-    });
-
-  // 5. Queue tray: edit queued item & pull queued item back to draft
-  const queueTray = page.locator("[data-queue-tray='true']");
-  await expect(queueTray).toContainText("待发消息一");
-  await queueTray.getByRole("button", { name: "编辑第 1 条排队消息" }).click();
-  await queueTray.getByRole("textbox", { name: "编辑排队消息" }).fill("已修改排队消息一");
-  await queueTray.getByRole("button", { name: "保存", exact: true }).click();
-  await expect
-    .poll(() => calls.find((i) => i.kind === "editQueued"))
-    .toMatchObject({ kind: "editQueued", turnId: "q1", prompt: "已修改排队消息一" });
-  await expect(queueTray).toContainText("已修改排队消息一");
-
-  await queueTray.getByRole("button", { name: "撤回第 2 条排队消息到草稿" }).click();
-  await expect
-    .poll(() => calls.find((i) => i.kind === "cancelQueued" && i.returnToDraft === true))
-    .toMatchObject({ kind: "cancelQueued", turnId: "q2", returnToDraft: true });
-  await expect(input).toHaveText("待发消息二");
+  await expect(page.locator("[data-queue-tray]")).toHaveCount(0);
+  for (const prompt of ["回车发送", "点击发送"]) {
+    await input.fill(prompt);
+    await expect(page.getByRole("button", { name: "立即补充" })).toHaveCount(0);
+    if (prompt === "回车发送") await input.press("Enter");
+    else await page.locator(".composerSendBtn").click();
+    await expect
+      .poll(() => calls.find((i) => i.kind === "prompt" && i.prompt === prompt))
+      .toMatchObject({ sessionId: "s1", deliveryMode: "steer" });
+  }
+  expect(calls.some((i) => i.kind === "prompt" && i.deliveryMode === "queue")).toBe(false);
 });
 
 test("M4：⌘K 会话搜索支持多字段过滤、分组、离线标记、空态、键盘导航与 ⌘1-9 直达", async ({

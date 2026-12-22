@@ -495,10 +495,15 @@ struct KotoIOSCodingSessionDetailView: View {
                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
                     .fill(KotoDesignTokens.Colors.statusDanger.opacity(0.08))
             )
-        case .interrupted, .cancelled:
+        case .cancelled:
+            Text("已停止生成")
+                .font(KotoDesignTokens.Typography.transcriptBody)
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .interrupted:
             HStack(spacing: 6) {
                 KotoIcon(.circleStop, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.Colors.statusAttention)
-                Text(status == .cancelled ? "已取消" : "本轮已中断")
+                Text("本轮已中断")
                     .font(.system(size: 12))
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
@@ -948,9 +953,17 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
+                    .background(KotoDesignTokens.Colors.surfaceElevated, in: Capsule())
                     .disabled(reopening || !model.isActiveCodingSessionWritable)
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.top, 30)
+                .padding(.bottom, 6)
+                .background {
+                    ConversationEdgeBackdrop(edge: .bottom)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .allowsHitTesting(false)
+                }
             } else {
                 KotoIOSCodingFloatingComposer(model: model, skills: skillNames) {
                     scrollToBottomToken += 1

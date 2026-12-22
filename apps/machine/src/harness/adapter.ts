@@ -295,9 +295,14 @@ export interface HarnessAdapter {
   cancel(sessionId: string, harnessSessionId: string): Promise<void>;
   /**
    * Optional native mid-turn steer capability.
-   * When omitted (e.g. ACP v1), SessionManager automatically degrades to queuing for the next turn.
+   * Explicit steer requests fail when unavailable. Automatic delivery may queue.
    */
-  steerTurn?(sessionId: string, harnessSessionId: string, prompt: string): Promise<void>;
+  steerTurn?(
+    sessionId: string,
+    harnessSessionId: string,
+    prompt: string,
+    attachments?: readonly HarnessPromptAttachment[],
+  ): Promise<void>;
   unloadSession(sessionId: string): Promise<void>;
   isSessionLoaded(sessionId: string): boolean;
   dispose(): Promise<void>;

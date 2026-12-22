@@ -794,6 +794,45 @@ test("switching away during an upload cancels the pending send", async () => {
   expect(client.snapshot().pending).toBeUndefined();
 });
 
+test("a rejected steer keeps the text and paste editable on the original session", async () => {
+  const client = new LocalClient({ storage: memory() });
+  const paste = "草稿".repeat(6000);
+  const requests: unknown[] = [];
+  await client.connect(
+    connection({
+      uploadText,
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+      request: async (method, params) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return created;
+        if (method === "session.prompt") {
+          requests.push(params);
+          throw new KotoTransportError(createKotoError("conflict", "expired", false));
+        }
+        return snapshot;
+      },
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go", model: "mini", harnessId: "codex" });
+  await expect(
+    client.promptSession({ sessionId: "s", prompt: "continue", deliveryMode: "steer" }, [paste]),
+  ).rejects.toThrow("expired");
+  expect(requests).toMatchObject([
+    { expectedTurnId: "t", deliveryMode: "steer", attachmentIds: ["attachment"] },
+  ]);
+  expect(client.snapshot().composer).toMatchObject({
+    sessionId: "s",
+    prompt: "continue",
+    pastedTexts: [paste],
+  });
+  expect(client.snapshot().failed).toBeUndefined();
+  expect(client.snapshot().pending).toBeUndefined();
+});
+
 test("a rejected first message remains editable after a project switch and restart", async () => {
   const storage = memory();
   const client = new LocalClient({ storage });
