@@ -118,7 +118,12 @@ for (const mobile of [false, true]) {
       ].join("\n"),
       false,
     );
-    for (const name of ["说明", "README:8-12", "README:8"]) {
+    await expect(page.getByRole("button", { name: "README:8", exact: true })).toHaveCount(0);
+    await expect(page.locator("p code").filter({ hasText: "README:8" })).toHaveCSS(
+      "border-radius",
+      "4px",
+    );
+    for (const name of ["说明", "README:8-12"]) {
       const button = page.getByRole("button", { name, exact: true });
       await expect(button).toBeVisible();
       await button.click();
@@ -129,7 +134,7 @@ for (const mobile of [false, true]) {
           (event: { action: string }) => event.action === "file",
         ),
       ),
-    ).toEqual(["README:8", "README:8-12", "README:8"].map((value) => ({ action: "file", value })));
+    ).toEqual(["README:8", "README:8-12"].map((value) => ({ action: "file", value })));
     await expect(page.getByRole("button", { name: /危险|数据|外部|越界|远程/ })).toHaveCount(0);
     await expect(page.locator("pre")).toHaveText("README:8");
     await expect(page.locator("pre button")).toHaveCount(0);

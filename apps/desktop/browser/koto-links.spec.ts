@@ -40,7 +40,7 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
         {
           id: "2",
           kind: "assistant",
-          text: "参考 [《我的叔叔于勒》读后感](https://example.org/story) 和 [文章](/tmp/文章.md) 和 `src/chart.ts:18`。",
+          text: "参考 [《我的叔叔于勒》读后感](https://example.org/story) 和 [文章](/tmp/文章.md) 和 `src/chart.ts:18`。见 [定位](src/chart.ts:18)。",
         },
       ],
       detail: "ready",
@@ -108,7 +108,8 @@ test("顶栏可拖选复制，正文引用与文字基线对齐，网页交给�
   await page.getByRole("button", { name: "文章", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("已复制路径");
   expect(copies.at(-1)).toBe("/tmp/文章.md");
-  const file = page.getByRole("button", { name: "src/chart.ts:18" });
+  await expect(page.locator("p code")).toHaveText("src/chart.ts:18");
+  const file = page.getByRole("button", { name: "定位" });
   await expect(file).toHaveCSS("cursor", "pointer");
   await file.click();
   await expect.poll(() => copies.at(-1)).toBe("src/chart.ts:18");
