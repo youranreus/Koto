@@ -715,6 +715,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     it("streams turn/plan/updated, turn/diff/updated, and token/quota telemetry as normalized session events", async () => {
       const { mux, projectId, subscribeSession } = await bootTestEnv();
 
+      await mux.request("harness.catalog.refresh", { harnessIds: ["codex"] });
       const created = sessionCreateResultSchema.parse(
         await mux.request(
           "session.create",
@@ -773,6 +774,10 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       const quotaEvent = parsedTelemetry.find((t) => t.quota !== undefined);
       expect(quotaEvent?.quota?.limitId).toBe("codex-pro");
       expect(quotaEvent?.quota?.primary?.usedPercent).toBe(18.5);
+      expect(await mux.request("harness.usage.read", { harnessId: "codex" })).toMatchObject({
+        status: "ready",
+        windows: expect.arrayContaining([expect.objectContaining({ usedPercent: 18.5 })]),
+      });
     });
 
     it("auto-accepts fileChange approvals in auto-accept-edits mode and suspends in approval-required", async () => {

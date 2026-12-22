@@ -27,6 +27,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "harness.catalog.get",
   "harness.catalog.refresh",
   "harness.skills.list",
+  "harness.usage.read",
   "project.list",
   "project.register",
   "project.update",

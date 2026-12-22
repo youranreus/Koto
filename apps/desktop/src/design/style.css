@@ -4845,3 +4845,24 @@ body {
 .imageNext {
   right: 16px;
 }
+
+.subscriptionUsage {
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.subscriptionUsage .sessionInfoMetricRow {
+  justify-content: space-between;
+}
+.subscriptionUsage .sessionInfoMetricValue {
+  min-width: 0;
+}
+.subscriptionUsage button {
+  color: var(--koto-text-primary);
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .subscriptionUsage .sessionInfoMetricFill {
+    transition: none;
+  }
+}

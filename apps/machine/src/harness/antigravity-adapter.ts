@@ -1,10 +1,14 @@
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type {
   HarnessAccountInfo,
   HarnessCapabilities,
   InteractionMode,
   RuntimeMode,
+  SubscriptionWindow,
 } from "@koto/protocol";
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./acp-adapter.ts";
 import type { AcpJsonRpcClient } from "./acp-jsonrpc.ts";
@@ -14,9 +18,41 @@ import type {
   HarnessPromptInput,
 } from "./adapter.ts";
 import { asRecord } from "./shared.ts";
+import { resetTime } from "./subscription-usage.ts";
 
 export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
   private readonly settingsFile: string | undefined;
+  async readSubscriptionUsage(): Promise<SubscriptionWindow[] | null> {
+    const args = this.args[0] === "acp" ? [] : this.args;
+    const { stdout } = await promisify(execFile)(this.command, [...args, "usage", "--json"], {
+      env: this.buildSpawnEnv(),
+      cwd: tmpdir(),
+      timeout: 13500,
+    });
+    const result = JSON.parse(stdout);
+    if (result.status !== "SUCCESS" || result.command?.name !== "usage") throw Error();
+    const windows: SubscriptionWindow[] = [];
+    for (const group of result.command.data.groups) {
+      for (const bucket of group.buckets ?? []) {
+        const fraction = bucket.remaining_fraction;
+        if (typeof fraction !== "number" || fraction < 0 || fraction > 1) continue;
+        windows.push({
+          id: bucket.id,
+          group:
+            group.name?.replace(/ models$/i, "") ||
+            (bucket.id.startsWith("3p-") ? "Claude and GPT" : "Gemini"),
+          usedPercent: Math.round((1 - fraction) * 10000) / 100,
+          ...(bucket.window === "weekly"
+            ? { windowDurationMins: 10080 }
+            : bucket.window === "5h"
+              ? { windowDurationMins: 300 }
+              : {}),
+          ...resetTime(bucket.reset_time),
+        });
+      }
+    }
+    return windows;
+  }
 
   constructor(options: AcpHarnessAdapterOptions & { settingsDirectory?: string } = {}) {
     super({ ...options, harnessId: "antigravity" });

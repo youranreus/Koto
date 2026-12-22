@@ -223,6 +223,17 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
         },
       } as unknown as SDKMessage);
 
+      emit({
+        type: "rate_limit_event",
+        session_id: sessionId,
+        uuid: randomUUID(),
+        rate_limit_info: {
+          status: "allowed",
+          rateLimitType: "five_hour",
+          utilization: 0.32,
+          resetsAt: 1735689600,
+        },
+      });
       // 5. Result with usage -> contextTokens
       emit({
         type: "result",
@@ -332,8 +343,13 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
       answers: { "要部署到哪个环境？": "预发环境" },
     });
 
-    expect(telemetries).toHaveLength(1);
-    expect(telemetries[0]?.tokenUsage).toMatchObject({
+    expect(telemetries).toHaveLength(2);
+    expect(telemetries[0]?.quota?.primary).toMatchObject({
+      usedPercent: 32,
+      windowDurationMins: 300,
+      resetsAt: "2025-01-01T00:00:00.000Z",
+    });
+    expect(telemetries[1]?.tokenUsage).toMatchObject({
       contextTokens: 2000,
       inputTokens: 2000,
       cachedInputTokens: 800,

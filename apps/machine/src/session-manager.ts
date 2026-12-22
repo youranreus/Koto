@@ -3434,6 +3434,7 @@ export class SessionManager {
         draft.resolveDispatchReady();
         return;
       }
+      const onUsage = this.harnessCatalog?.usageListener(session.harnessId);
       const promptPromise = adapter.prompt(
         {
           ...runtimeContext,
@@ -3500,6 +3501,7 @@ export class SessionManager {
           },
           onTelemetryUpdate: (update) => {
             if (this.activeDrafts.get(session.sessionId) !== draft) return;
+            if (update.quota) onUsage?.(update.quota);
             this.emitValidatedSessionEvent(
               session.sessionId,
               "session.telemetry.updated",

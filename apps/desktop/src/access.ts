@@ -101,6 +101,7 @@ export interface DesktopBridge extends Partial<SystemBridge> {
   ): Promise<import("@koto/client-core").ProjectSettingsData | undefined>;
   diff?: import("./diff-access.ts").DiffBridge;
   files?: import("./file-access.ts").FileBridge;
+  subscriptionUsage?(input: UsageRequest): Promise<import("@koto/protocol").SubscriptionUsage>;
   complete?(input: CompletionQuery): ReturnType<CompletionRequest>;
   local(intent: Intent): Promise<View>;
   listen(listener: (view: View) => void): () => void;
@@ -468,6 +469,25 @@ export async function readStatus(
   return { service, disk, browserCount: browsers.length };
 }
 
+export const usageChannel = "desktop:subscription-usage";
+export interface UsageRequest {
+  targetKey: string;
+  sessionId: string;
+  force: boolean;
+}
+export function parseUsage(args: unknown[]): UsageRequest {
+  const input = args[0] as UsageRequest;
+  if (
+    args.length !== 1 ||
+    !input ||
+    !nonempty(input.targetKey) ||
+    !nonempty(input.sessionId) ||
+    typeof input.force !== "boolean" ||
+    Object.keys(input).length !== 3
+  )
+    throw new StatusDenied("拒绝访问");
+  return { targetKey: input.targetKey, sessionId: input.sessionId, force: input.force };
+}
 export const completionChannel = "desktop:completion";
 type CompletionRequest = import("@koto/client-core").LocalClient["complete"];
 export type CompletionQuery = Parameters<CompletionRequest>[0] & { targetKey: string };

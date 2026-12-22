@@ -19,6 +19,7 @@ import {
   type SDKResultSuccess,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { SubscriptionWindow } from "@koto/protocol";
 import {
   type HarnessAccountInfo,
   type HarnessCapabilities,
@@ -76,6 +77,7 @@ import {
   resolveExecutablePath,
   skillTranslator,
 } from "./shared.ts";
+import { resetTime } from "./subscription-usage.ts";
 import { buildUnifiedDiffFromTexts, formatStructuredPatchHunks } from "./unified-diff.ts";
 
 export type ClaudeQueryFn = (params: {
@@ -1078,6 +1080,72 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     return createDefaultClaudeCapabilities();
   }
 
+  async readSubscriptionUsage(expected?: HarnessAccountInfo): Promise<SubscriptionWindow[] | null> {
+    const env = this.buildSpawnEnv();
+    const path = resolveExecutablePath(this.cliPath ?? "claude", env);
+    const args = parseClaudeExtraArgs(this.cliArgs);
+    const abortController = new AbortController();
+    const prompt = new AsyncPushQueue<SDKUserMessage>();
+    const query = this.queryFn({
+      prompt,
+      options: {
+        cwd: tmpdir(),
+        env,
+        persistSession: false,
+        abortController,
+        ...(path ? { pathToClaudeCodeExecutable: path } : {}),
+        ...(args ? { extraArgs: args } : {}),
+      },
+    });
+    const timer = setTimeout(() => abortController.abort(), 12000);
+    try {
+      const account = await query.accountInfo();
+      if (
+        !account.email ||
+        (account.apiKeySource && !account.subscriptionType) ||
+        (account.apiProvider && account.apiProvider !== "firstParty") ||
+        (expected?.email && account.email !== expected.email) ||
+        (expected?.organization && account.organization !== expected.organization)
+      )
+        return null;
+      const limits = (
+        await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+          skipBehaviors: true,
+        })
+      ).rate_limits;
+      if (!limits) throw Error();
+      const windows: SubscriptionWindow[] = [];
+      for (const key of [
+        "five_hour",
+        "seven_day",
+        "seven_day_opus",
+        "seven_day_sonnet",
+        "seven_day_oauth_apps",
+      ] as const) {
+        const row = limits[key];
+        if (row && typeof row.utilization === "number") {
+          const window = claudeWindow(key, row.utilization, row.resets_at);
+          if (window) windows.push(window);
+        }
+      }
+      for (const row of limits.model_scoped ?? []) {
+        if (typeof row.utilization === "number")
+          windows.push({
+            id: "model:" + row.display_name,
+            group: row.display_name,
+            usedPercent: row.utilization,
+            windowDurationMins: 10080,
+            ...resetTime(row.resets_at),
+          });
+      }
+      return windows;
+    } finally {
+      clearTimeout(timer);
+      prompt.close();
+      abortController.abort();
+      query.close();
+    }
+  }
   async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
     const env = this.buildSpawnEnv();
     const timeoutMs = options?.timeoutMs ?? 12_000;
@@ -2078,6 +2146,21 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       return;
     }
 
+    if (msg.type === "rate_limit_event") {
+      const { rateLimitType, utilization, resetsAt } = msg.rate_limit_info;
+      if (rateLimitType && typeof utilization === "number") {
+        const window = claudeWindow(rateLimitType, utilization * 100, resetsAt);
+        if (window)
+          turn.callbacks.onTelemetryUpdate?.({
+            quota: {
+              limitId: window.id,
+              ...(window.group ? { limitName: window.group } : {}),
+              primary: window,
+            },
+          });
+      }
+      return;
+    }
     if (rawMsg?.type === "tool_progress") {
       const toolCallId =
         typeof rawMsg.tool_use_id === "string" && rawMsg.tool_use_id.length > 0
@@ -2365,4 +2448,23 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       });
     }
   }
+}
+
+function claudeWindow(id: string, percent: number, reset: unknown): SubscriptionWindow | undefined {
+  if (id !== "five_hour" && !id.startsWith("seven_day")) return;
+  const group = (
+    {
+      seven_day_opus: "Opus",
+      seven_day_sonnet: "Sonnet",
+      seven_day_oauth_apps: "OAuth 应用",
+      seven_day_overage_included: "额外额度",
+    } as Record<string, string>
+  )[id];
+  return {
+    id,
+    ...(group ? { group } : {}),
+    windowDurationMins: id === "five_hour" ? 300 : 10080,
+    usedPercent: Math.min(100, Math.max(0, percent)),
+    ...resetTime(reset),
+  };
 }
