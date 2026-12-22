@@ -610,11 +610,9 @@ declare const __KOTO_VERSION__: string;
 export function AboutSettingsPanel({
   view,
   devRuntime,
-  onToast,
 }: {
   view: View;
   devRuntime?: DevRuntimeMeta | undefined;
-  onToast: (toast: SettingsToastPayload) => void;
 }) {
   const version = typeof __KOTO_VERSION__ === "string" ? __KOTO_VERSION__ : "开发版";
   const readyHarnesses = view.harnesses.filter((h) => h.id !== "acp" && !h.unavailable);
@@ -642,9 +640,7 @@ export function AboutSettingsPanel({
         ? [`隔离工作目录: ${devRuntime.workspaceDir}`, `隔离数据目录: ${devRuntime.desktopDataDir}`]
         : []),
     ];
-    void confirmCopy("diagnostics", () => copyText(lines.join("\n"))).then((ok) => {
-      if (ok) onToast({ message: "已复制诊断信息" });
-    });
+    void confirmCopy("diagnostics", () => copyText(lines.join("\n")));
   };
 
   return (
@@ -661,11 +657,7 @@ export function AboutSettingsPanel({
                 type="button"
                 className="aboutVersion"
                 aria-label="复制版本信息"
-                onClick={() =>
-                  void confirmCopy("version", () => copyText(version)).then((ok) => {
-                    if (ok) onToast({ message: "已复制版本信息" });
-                  })
-                }
+                onClick={() => void confirmCopy("version", () => copyText(version))}
               >
                 {version}
                 <Icon name={copied === "version" ? "check" : "copy"} size="sm" />

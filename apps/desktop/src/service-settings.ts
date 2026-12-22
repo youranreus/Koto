@@ -39,6 +39,7 @@ import {
 type Registration = NativeStatus["service"];
 type Link = "installed" | "absent" | "conflict";
 export type ServiceReport = {
+  cancelled?: boolean;
   ok: boolean;
   message: string;
   link?: Link;

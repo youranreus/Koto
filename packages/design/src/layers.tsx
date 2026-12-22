@@ -293,7 +293,11 @@ export const Dialog = {
           {...layer}
           className={`${styles.modal} ${className}`}
           onPointerDownOutside={(event) => {
-            if (!dismissOnOutside) event.preventDefault();
+            if (
+              !dismissOnOutside ||
+              (event.target instanceof Element && event.target.closest("[data-toast-count]"))
+            )
+              event.preventDefault();
             onPointerDownOutside?.(event);
           }}
         />

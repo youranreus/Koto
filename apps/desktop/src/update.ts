@@ -47,7 +47,7 @@ export async function installUpdate(
   if (!next || !newer(next.version, previous.version)) return invalid;
   const changed = next.payload !== previous.payload;
   if (!host.current() || !host.confirm(next.version, changed) || !host.current())
-    return { ok: false, message: "已取消更新。" };
+    return { ok: false, cancelled: true, message: "已取消更新。" };
   let swapped = false;
   try {
     const result = await host.prepare(changed);

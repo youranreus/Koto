@@ -359,6 +359,7 @@ export interface LiveWorkbenchDiffProps {
   onRevealFile?: ((path: string) => void) | undefined;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
   onNotify: (message: string) => void;
+  onError: (message: string) => void;
 }
 
 export function LiveWorkbenchDiff({
@@ -374,6 +375,7 @@ export function LiveWorkbenchDiff({
   onRevealFile,
   onQuoteToDraft,
   onNotify,
+  onError,
 }: LiveWorkbenchDiffProps) {
   const [snapshot, setSnapshot] = useState<SummarySnapshot>();
   const [error, setError] = useState("");
@@ -419,7 +421,7 @@ export function LiveWorkbenchDiff({
         );
         if (write.kind === "commit") setCommitMessage("");
       } else {
-        onNotify(result?.kind === "error" ? result.message : "操作未确认，请核对分支和变更。");
+        onError(result?.kind === "error" ? result.message : "操作未确认，请核对分支和变更。");
       }
     }
     const result = await bridge({
@@ -921,7 +923,7 @@ export function LiveWorkbenchDiff({
                             className="wbDiffCopyPathBtn"
                             aria-label={`复制路径 ${file.path}`}
                             title="复制路径"
-                            onClick={() => copyPath(file.path)}
+                            onClick={() => void confirmCopy(file.path, () => copyText(file.path))}
                           >
                             <Icon name={copiedPath === file.path ? "check" : "copy"} size="xs" />
                           </button>

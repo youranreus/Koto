@@ -369,23 +369,28 @@ export function LocalServiceSection({
   const [pending, setPending] = useState<ServiceAction | undefined>(undefined);
   const targetKey = view.targetKey ?? "";
 
-  const refresh = useCallback(() => {
-    if (setup || devRuntime || !bridge.settings || !targetKey) return;
-    setPending("inspect");
-    void bridge
-      .settings({ kind: "service", action: "inspect", targetKey })
-      .then(
-        (result) => {
-          if ("service" in result) setReport(result.service);
-        },
-        () => {
-          setReport({ ok: false, message: "无法检查本机后台服务状态，请重试。" });
-        },
-      )
-      .finally(() => {
+  const refresh = useCallback(
+    async (manual = false) => {
+      if (setup || devRuntime || !bridge.settings || !targetKey) return;
+      setPending("inspect");
+      try {
+        const result = await bridge.settings({ kind: "service", action: "inspect", targetKey });
+        if (!("service" in result)) throw Error();
+        setReport(result.service);
+        if (manual || !result.service.ok) {
+          onToast?.({
+            message: result.service.message,
+            tone: result.service.ok ? "default" : "danger",
+          });
+        }
+      } catch {
+        onToast?.({ message: "无法检查本机后台服务状态，请重试。", tone: "danger" });
+      } finally {
         setPending(undefined);
-      });
-  }, [bridge, targetKey, setup, devRuntime]);
+      }
+    },
+    [bridge, targetKey, setup, devRuntime, onToast],
+  );
 
   useEffect(() => {
     refresh();
@@ -411,14 +416,13 @@ export function LocalServiceSection({
             if (!result || !("service" in result)) throw Error();
             if (!isCancel) {
               setReport((old) => ({ ...old, ...result.service }));
+              onToast?.({
+                message: result.service.message,
+                tone: result.service.ok ? "default" : "danger",
+              });
             }
-            onToast?.({
-              message: result.service.message,
-              tone: result.service.ok ? "default" : "danger",
-            });
           } catch {
             const msg = "操作未完成，请检查本机后台服务状态后重试。";
-            setReport({ ok: false, message: msg });
             onToast?.({ message: msg, tone: "danger" });
           } finally {
             if (!isCancel) setPending(undefined);
@@ -472,7 +476,7 @@ export function LocalServiceSection({
             size="sm"
             variant="secondary"
             disabled={Boolean(pending) || busy}
-            onClick={refresh}
+            onClick={() => void refresh(true)}
           >
             检查状态
           </Button>
@@ -484,8 +488,8 @@ export function LocalServiceSection({
             <strong>{localConnected ? "本机后台服务运行中" : "尚未连接本机后台服务"}</strong>
             {pending ? (
               <small role="status">{waiting ? "正在等待服务停止…" : "正在检查服务状态…"}</small>
-            ) : report ? (
-              <small role={report.ok ? "status" : "alert"}>{report.message}</small>
+            ) : report?.registration === "requiresApproval" ? (
+              <small role="alert">请在系统设置的登录项中批准 Koto 后台运行</small>
             ) : (
               <small>应用托管的服务在关闭窗口后继续运行，退出 Koto 时停止</small>
             )}
@@ -612,8 +616,7 @@ export function GeneralSystemSettings({
     };
   }, [bridge]);
 
-  const [updatePending, setUpdatePending] = useState(false);
-  const [updateNotice, setUpdateNotice] = useState("");
+  const [updatePending, setUpdatePending] = useState<"check" | "local">();
   const targetKey = view.targetKey ?? "";
 
   const browserOptions = [
@@ -678,20 +681,13 @@ export function GeneralSystemSettings({
                           setOptimisticEditorState({ key: editorBaseline, value: editorKey });
                           void bridge
                             .settings({ kind: "editor", targetKey, editor: editorKey })
-                            .then(
-                              () => {
-                                onToast({
-                                  message: `已切换默认编辑器为 ${editors[editorKey]}`,
-                                });
-                              },
-                              () => {
-                                setOptimisticEditorState(prev);
-                                onToast({
-                                  message: "保存默认编辑器失败，请检查文件权限后重试",
-                                  tone: "danger",
-                                });
-                              },
-                            );
+                            .catch(() => {
+                              setOptimisticEditorState(prev);
+                              onToast({
+                                message: "保存默认编辑器失败，请检查文件权限后重试",
+                                tone: "danger",
+                              });
+                            });
                         }}
                       >
                         <span>{editors[editorKey]}</span>
@@ -758,7 +754,6 @@ export function GeneralSystemSettings({
                                 return;
                               }
                               setBrowserInfo(res);
-                              onToast({ message: `已切换默认浏览器为 ${item.label}` });
                             },
                             () => {
                               setSelectedBrowser(prev);
@@ -831,9 +826,7 @@ export function GeneralSystemSettings({
             <div className="dailySettingsRow">
               <span className="dailySettingsRowText">
                 <strong>软件更新</strong>
-                <small role="status">
-                  {updateNotice || "验证更新包签名后，会请你确认安装并重新启动"}
-                </small>
+                <small role="status">验证更新包签名后，会请你确认安装并重新启动</small>
               </span>
               <div className="dailySettingsActions">
                 {(["check", "local"] as const).map((action) => {
@@ -843,29 +836,31 @@ export function GeneralSystemSettings({
                       key={action}
                       size="sm"
                       variant="secondary"
-                      disabled={updatePending || busy}
+                      disabled={Boolean(updatePending) || busy}
                       data-settings-action={settingsGesture(req)}
                       onClick={async () => {
-                        setUpdatePending(true);
-                        setUpdateNotice("正在检查更新…");
+                        setUpdatePending(action);
                         try {
                           const res = await bridge.settings?.(req);
                           if (!res || !("update" in res)) throw Error();
-                          setUpdateNotice(res.update.message);
+                          if (res.update.cancelled) return;
                           onToast({
                             message: res.update.message,
                             tone: res.update.ok ? "default" : "danger",
                           });
                         } catch {
                           const msg = "无法检查更新，请稍后再试。";
-                          setUpdateNotice(msg);
                           onToast({ message: msg, tone: "danger" });
                         } finally {
-                          setUpdatePending(false);
+                          setUpdatePending(undefined);
                         }
                       }}
                     >
-                      {action === "check" ? "检查更新" : "选择更新包…"}
+                      {updatePending === action
+                        ? "正在检查…"
+                        : action === "check"
+                          ? "检查更新"
+                          : "选择更新包…"}
                     </Button>
                   );
                 })}
@@ -1375,7 +1370,6 @@ export function HubAndDevicesSettingsPanel({
     const trimmed = pairLink.trim();
     if (!trimmed) {
       setPairInvalid(true);
-      onToast({ message: "请先粘贴一次性客户端配对链接", tone: "danger" });
       return;
     }
     try {
@@ -1385,10 +1379,6 @@ export function HubAndDevicesSettingsPanel({
       }
     } catch {
       setPairInvalid(true);
-      onToast({
-        message: "配对链接格式无效，请确认粘贴的是一次性客户端配对链接",
-        tone: "danger",
-      });
       return;
     }
     setPairInvalid(false);
@@ -1408,7 +1398,7 @@ export function HubAndDevicesSettingsPanel({
   }
 
   const [copied, confirmCopy] = useCopyFeedback();
-  async function runHubProjectAction(action: ProjectSettingsRequest, successMessage: string) {
+  async function runHubProjectAction(action: ProjectSettingsRequest, successMessage?: string) {
     if (!bridge.projects) return;
     setPending(true);
     try {
@@ -1417,7 +1407,7 @@ export function HubAndDevicesSettingsPanel({
         if (!(await confirmCopy("link", () => projects(action)))) return;
       } else await projects(action);
       setConfirmAction(null);
-      onToast({ message: successMessage });
+      if (successMessage) onToast({ message: successMessage });
     } catch {
       onToast({ message: "操作失败，请检查网络连接后重试", tone: "danger" });
     } finally {
@@ -1456,33 +1446,36 @@ export function HubAndDevicesSettingsPanel({
             </small>
           </span>
           {(status === "unpaired" || status === "reconnect") && (
-            <div className="dailyHubPairRow">
-              <Input
-                aria-label="客户端配对链接"
-                placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
-                value={pairLink}
-                invalid={pairInvalid}
-                disabled={busy || pending || Boolean(devRuntime)}
-                onChange={(e) => {
-                  setPairLink(e.target.value);
-                  if (pairInvalid) setPairInvalid(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !devRuntime && !busy && !pending && pairLink.trim()) {
-                    e.preventDefault();
-                    void verifyAndPair();
-                  }
-                }}
-              />
-              <Button
-                size="md"
-                variant="primary"
-                disabled={busy || pending || Boolean(devRuntime) || !pairLink.trim()}
-                onClick={() => void verifyAndPair()}
-              >
-                {status === "reconnect" ? "重新校验" : "校验配对"}
-              </Button>
-            </div>
+            <>
+              <div className="dailyHubPairRow">
+                <Input
+                  aria-label="客户端配对链接"
+                  placeholder="粘贴一次性客户端配对链接（koto://enroll?...）"
+                  value={pairLink}
+                  invalid={pairInvalid}
+                  disabled={busy || pending || Boolean(devRuntime)}
+                  onChange={(e) => {
+                    setPairLink(e.target.value);
+                    if (pairInvalid) setPairInvalid(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !devRuntime && !busy && !pending && pairLink.trim()) {
+                      e.preventDefault();
+                      void verifyAndPair();
+                    }
+                  }}
+                />
+                <Button
+                  size="md"
+                  variant="primary"
+                  disabled={busy || pending || Boolean(devRuntime) || !pairLink.trim()}
+                  onClick={() => void verifyAndPair()}
+                >
+                  {status === "reconnect" ? "重新校验" : "校验配对"}
+                </Button>
+              </div>
+              {pairInvalid && <small role="alert">请粘贴有效的一次性客户端配对链接</small>}
+            </>
           )}
           {status !== "unpaired" && status !== "reconnect" && (
             <div className="dailySettingsActions">
@@ -1503,16 +1496,12 @@ export function HubAndDevicesSettingsPanel({
                     variant="accent"
                     disabled={busy || pending}
                     data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
-                    onClick={() =>
-                      void runHubProjectAction(
-                        { targetKey, kind: "copyLink" },
-                        "已复制一次性设备配对链接（10 分钟内有效）",
-                      )
-                    }
+                    onClick={() => void runHubProjectAction({ targetKey, kind: "copyLink" })}
                   >
                     <Icon name={copied ? "check" : "copy"} size="sm" />
                     复制配对链接
                   </Button>
+                  <small>一次性链接，10 分钟内有效</small>
                   {!view.localEnrolled &&
                     devices.some((m) => m.local && m.connected) &&
                     (confirmAction === "enrollLocal" ? (

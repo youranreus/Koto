@@ -1031,7 +1031,7 @@ export class DesktopWorkspace {
           if (!prepared) this.profile.save({ ...this.profile.current, servicePaused: true });
           this.reset();
           this.start();
-          this.publish({ ...this.view(), notice: service.message });
+          this.publish(this.view());
         }
         return { service };
       } finally {

@@ -215,11 +215,12 @@ function readStoredDefaultHarness(): string | undefined {
   }
 }
 
-function writeStoredDefaultHarness(id: string): void {
+function writeStoredDefaultHarness(id: string): boolean {
   try {
     localStorage.setItem(DEFAULT_HARNESS_STORAGE_KEY, id);
+    return true;
   } catch {
-    // Ignore storage quota errors
+    return false;
   }
 }
 
@@ -298,7 +299,10 @@ export default function Desktop({
   }, []);
   const targetKey = view?.targetKey;
   const executeIntents = useCallback(
-    async (actions: readonly Intent[]): Promise<{ ok: boolean; last?: View | undefined }> => {
+    async (
+      actions: readonly Intent[],
+      reportErrors = true,
+    ): Promise<{ ok: boolean; last?: View | undefined }> => {
       const route = actions[0];
       if (actions.length === 1 && route?.kind === "loadSessions") {
         const next = await bridge
@@ -315,10 +319,10 @@ export default function Desktop({
           if (opening.current !== route) return { ok: false };
           opening.current = null;
           receive(next);
-          if (next.error) pushToast({ message: next.error, tone: "danger" });
+          if (reportErrors && next.error) pushToast({ message: next.error, tone: "danger" });
           return { ok: !next.error, last: next };
         } catch {
-          if (opening.current === route)
+          if (reportErrors && opening.current === route)
             pushToast({ message: "无法打开会话，请稍后重试。", tone: "danger" });
           return { ok: false };
         } finally {
@@ -364,8 +368,7 @@ export default function Desktop({
           receive(next);
           if (next.notice) pushToast({ message: next.notice });
           if (next.error) {
-            setError(next.error);
-            pushToast({ message: next.error, tone: "danger" });
+            if (reportErrors) pushToast({ message: next.error, tone: "danger" });
             return { ok: false, last };
           }
           if (next.failed && (intent.kind === "send" || intent.kind === "prompt")) {
@@ -374,9 +377,7 @@ export default function Desktop({
         }
         return { ok: true, last };
       } catch {
-        const msg = "操作未确认，请刷新会话后再试。";
-        setError(msg);
-        pushToast({ message: msg, tone: "danger" });
+        if (reportErrors) pushToast({ message: "操作未确认，请刷新会话后再试。", tone: "danger" });
         return { ok: false, last };
       } finally {
         const latest = navigation.current?.latest;
@@ -390,7 +391,10 @@ export default function Desktop({
   );
 
   const runWithView = useCallback(
-    async (intent: Intent): Promise<View | undefined> => (await executeIntents([intent])).last,
+    // followDesktopRoute reports its own navigation errors.
+    async (intent: Intent): Promise<View | undefined> =>
+      (await executeIntents([intent], intent.kind !== "openProject" && intent.kind !== "switch"))
+        .last,
     [executeIntents],
   );
 
@@ -480,12 +484,12 @@ export default function Desktop({
         receive(next);
         if (next.notice) pushToast({ message: next.notice });
         if (next.error) {
-          setError(next.error);
+          pushToast({ message: next.error, tone: "danger" });
           return false;
         }
         return true;
       } catch {
-        setError("操作未确认，请刷新会话后再试。");
+        pushToast({ message: "操作未确认，请刷新会话后再试。", tone: "danger" });
         return false;
       } finally {
         setPendingStatusIds((prev) => {
@@ -593,17 +597,6 @@ export default function Desktop({
 
   const notice = (
     <>
-      {error && (
-        <div role="alert" className="warning">
-          {error}
-          <Button
-            disabled={busy}
-            onClick={() => run(view?.sessionId ? { kind: "refresh" } : { kind: "read" })}
-          >
-            刷新
-          </Button>
-        </div>
-      )}
       {view?.connectingLocal ? null : !view?.connected && !isConnectingRemote ? (
         <div className="warning">
           {view?.remote ? "尚未连接远程设备" : "尚未连接本机后台服务"}
@@ -1801,11 +1794,13 @@ function ConnectedWindow({
           ...(view.targetKey ? { targetKey: view.targetKey } : {}),
         });
         receive(next);
-        if (next.notice) pushToast({ message: next.notice });
         if (next.assistantError) {
           pushToast({ message: next.assistantError, tone: "danger" });
           return false;
         }
+        const dispatch = intent.kind === "dispatch" ? next.assistant?.dispatch : undefined;
+        const message = next.notice ?? (dispatch?.connected ? dispatch.notice : undefined);
+        if (message) pushToast({ message });
         return true;
       } catch {
         pushToast({ message: "操作未确认，请刷新后重试。", tone: "danger" });
@@ -1834,8 +1829,7 @@ function ConnectedWindow({
 
   const runTaskAction = useCallback(
     async (action: Extract<CollaborationIntent, { kind: "task" }>["action"]) => {
-      const ok = await runCollaboration({ kind: "task", action });
-      if (!ok) throw Error("task_action_failed");
+      return runCollaboration({ kind: "task", action });
     },
     [runCollaboration],
   );
@@ -3027,8 +3021,11 @@ function ConnectedWindow({
       connected={view.connected}
       defaultHarnessId={defaultHarnessId ?? activeHarnessId}
       onSelectDefaultHarness={(nextId) => {
+        if (!writeStoredDefaultHarness(nextId)) {
+          pushToast({ message: "保存默认工具失败，请检查本机存储空间后重试。", tone: "danger" });
+          return;
+        }
         setDefaultHarnessId(nextId);
-        writeStoredDefaultHarness(nextId);
         if (!sessionId) {
           const nextDraft: Draft = {
             ...draft,
@@ -3392,9 +3389,7 @@ function ConnectedWindow({
     assistantSendable,
   ]);
 
-  const aboutSettings = (
-    <AboutSettingsPanel view={view} devRuntime={devRuntime} onToast={pushToast} />
-  );
+  const aboutSettings = <AboutSettingsPanel view={view} devRuntime={devRuntime} />;
 
   return (
     <TerminalProvider
@@ -3457,7 +3452,6 @@ function ConnectedWindow({
           assistantBottomSlot: view.assistant ? (
             <AssistantRecoveryBanners
               assistant={view.assistant}
-              assistantError={view.assistantError}
               targetKey={view.targetKey}
               sources={collaborationSources}
               onOpenSource={openCollaborationSource}
@@ -3673,6 +3667,7 @@ function ConnectedWindow({
                   onCloseWorkbench={() => persistLayout(setWorkbenchOpen(effectiveLayout, false))}
                   onQuoteToDraft={onQuoteToDraft}
                   onNotify={onNotify}
+                  onError={(message) => pushToast({ message, tone: "danger" })}
                 />
               ) : null,
           },
@@ -4260,7 +4255,6 @@ function ConnectedWindow({
                   updateDraftWorkspace({ kind: "main" });
                 }
                 setRemovingWorktree(null);
-                pushToast({ message: `已移除 Worktree「${targetWt.branch || targetWt.id}」` });
               } else {
                 setRemovingWorktree((prev) =>
                   prev
