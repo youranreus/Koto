@@ -62,6 +62,13 @@ _Avoid_: Thread, Chat, Conversation
 用户主动将 **Coding Session** 标记完成后的可逆状态。会话移入侧栏的已完成分组，释放空闲 **Harness** 与终端资源。单轮回复结束、拒绝审批或停止生成都不会自动完成会话。用户可重新打开会话或发送新消息恢复活跃。
 _Avoid_: Archived, Closed, Done
 
+**Session Plan**（会话计划）:
+Agent 在一条 **Coding Session** 中维护的有序步骤及其执行进度。步骤全部完成与用户将会话标为 **Settled** 相互独立。
+_Avoid_: Task, Todo
+
+**Subscription Usage**（订阅用量）:
+执行会话的 **Machine** 上，当前 **Harness** 登录账号在各额度周期内的使用比例与重置时间。同一账号的多个会话共享额度。
+
 **Task**:
 由 **Mind** 在内嵌看板中维护的自主研究条目或个人待办/复查项，独立于运行在各 **Machine** 上的 **Coding Session**。
 _Avoid_: Card, Ticket, Todo
