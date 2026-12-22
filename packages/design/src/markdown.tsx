@@ -163,7 +163,7 @@ function sourceMarks(
   }
   // Track Markdown offsets, not DOM offsets. A fully selected formatted span
   // includes its delimiters while partial selections stay within the text.
-  function visit(parent: Pick<ElementNode, "children">) {
+  function visit(parent: Pick<ElementNode, "children">, inLink = false) {
     for (const [index, node] of parent.children.entries()) {
       const position = node.position;
       if (node.type === "element") {
@@ -226,9 +226,23 @@ function sourceMarks(
               continue;
             }
           }
+          visit(node, true);
+          continue;
         }
-        if (node.tagName !== "pre" && node.tagName !== "code") visit(node);
+        if (node.tagName !== "pre" && node.tagName !== "code") visit(node, inLink);
       } else if (node.type === "text" && position && node.value) {
+        if (inLink) {
+          parent.children[index] = {
+            type: "element",
+            tagName: "span",
+            properties: {
+              "data-md-start": position.start.offset,
+              "data-md-end": position.end.offset,
+            },
+            children: [{ type: "text", value: node.value }],
+          };
+          continue;
+        }
         if (decorate && /[@$[]/.test(node.value)) {
           const replacement = slot(null);
           replacement.properties = {
