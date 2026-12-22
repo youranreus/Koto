@@ -20,10 +20,19 @@ import {
   HISTORY_MERGE_TAG,
   HISTORY_PUSH_TAG,
   PASTE_TAG,
+  type RangeSelection,
   SKIP_DOM_SELECTION_TAG,
   TextNode,
 } from "lexical";
-import { type ClipboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ClipboardEvent,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import styles from "./composer.module.css";
 import { $blocks, $listKey, $markdown, registerComposerLists } from "./composer-lists.ts";
 import { FileIcon } from "./file-icon.tsx";
@@ -57,6 +66,7 @@ type Props = {
   label: string;
   placeholder: string;
   value: string;
+  insertReferenceRef?: React.Ref<(token: string) => void> | undefined;
   disabled?: boolean;
   inline?: boolean;
   modEnter?: boolean;
@@ -207,6 +217,7 @@ function Editor({
   label,
   placeholder,
   value,
+  insertReferenceRef,
   onChange,
   onPaste,
   onSubmit,
@@ -225,6 +236,23 @@ function Editor({
   const props = useRef({ onChange, complete });
   const id = useId();
   const composing = useRef(false);
+
+  const savedRange = useRef<RangeSelection | null>(null);
+  useImperativeHandle(
+    insertReferenceRef,
+    () => (token: string) => {
+      editor.update(
+        () => {
+          const range = savedRange.current?.clone() ?? $getRoot().selectEnd();
+          $setSelection(range);
+          range.insertText(token);
+        },
+        { discrete: true, tag: [HISTORY_PUSH_TAG, PASTE_TAG] },
+      );
+      editor.focus();
+    },
+    [editor],
+  );
 
   const current = useRef(value);
   const previousContext = useRef(context);
@@ -253,6 +281,7 @@ function Editor({
       composing.current = false;
       setResults(undefined);
     }
+    savedRange.current = null;
     current.current = value;
     setTrigger(undefined);
     const rootElement = editor.getRootElement();
@@ -287,10 +316,13 @@ function Editor({
   useLayoutEffect(
     () =>
       editor.registerUpdateListener(({ editorState }) => {
-        const { rawNext, active } = editorState.read(() => ({
-          rawNext: $markdown(),
-          active: $trigger(inline),
-        }));
+        const { rawNext, active } = editorState.read(() => {
+          // Opening a context menu clears the live selection before its action runs.
+          const selection = $getSelection();
+          if (insertReferenceRef && $isRangeSelection(selection))
+            savedRange.current = selection.clone();
+          return { rawNext: $markdown(), active: $trigger(inline) };
+        });
         const next =
           composing.current || editor.isComposing()
             ? rawNext.replaceAll(LEXICAL_IME_SENTINEL, "")
@@ -302,7 +334,7 @@ function Editor({
         if (!composing.current && editor.getRootElement() === document.activeElement)
           setTrigger((prev) => (same(prev, active) ? prev : active));
       }),
-    [editor, inline],
+    [editor, inline, insertReferenceRef],
   );
   useEffect(() => {
     if (!trigger || disabled || panel || !props.current.complete) return;

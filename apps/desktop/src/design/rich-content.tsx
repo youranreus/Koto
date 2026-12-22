@@ -1,5 +1,5 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
-import { Fragment, useContext, useEffect, useId, useState } from "react";
+import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
 import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
@@ -90,11 +90,18 @@ export function FileLinkContextMenu({
   children: React.ReactElement;
 }) {
   const notify = useContext(CopyNotice);
+  const addingToChat = useRef(false);
   const isDirectory = payload.path.endsWith("/");
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      <ContextMenu.Content aria-label="文件菜单">
+      <ContextMenu.Content
+        aria-label="文件菜单"
+        onCloseAutoFocus={(event) => {
+          if (addingToChat.current) event.preventDefault();
+          addingToChat.current = false;
+        }}
+      >
         <ContextMenu.Item
           disabled={!callbacks.onRevealFile}
           onSelect={() => {
@@ -114,6 +121,7 @@ export function FileLinkContextMenu({
         {callbacks.onQuoteReference && (
           <ContextMenu.Item
             onSelect={() => {
+              addingToChat.current = true;
               const name = payload.path.replace(/\/+$/, "").split("/").pop() || payload.path;
               const ref = payload.line ? `${payload.path}:${payload.line}` : payload.path;
               callbacks.onQuoteReference?.(

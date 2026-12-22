@@ -4513,6 +4513,27 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
   await composerBox.click();
   await page.keyboard.type("已有草稿内容");
 
+  await page.keyboard.press("ArrowLeft");
+  const fileLink = page.getByRole("button", { name: /src\/app\.ts:12/ });
+  const addFile = async () => {
+    await fileLink.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "添加到对话" }).click();
+    await expect(composerBox).toBeFocused();
+  };
+  await addFile();
+  await page.keyboard.type("!");
+  expect(await composerBox.textContent()).toBe("已有草稿内app.ts!容");
+
+  await composerBox.fill("");
+  await addFile();
+  await addFile();
+  await page.keyboard.type("!");
+  await expect(composerBox.locator("[data-chip]")).toHaveCount(2);
+  expect(await composerBox.textContent()).toBe("app.tsapp.ts!");
+  await expect(composerBox.locator("p")).toHaveCount(1);
+  await expect(composerBox.locator("br")).toHaveCount(0);
+  await composerBox.fill("已有草稿内容");
+
   // 1. Open workbench via top-right toggle button and verify 5:4 empty cards
   const toggleBtn = page.getByRole("button", { name: "工作台", exact: true });
   await expect(toggleBtn).toBeEnabled();

@@ -162,6 +162,7 @@ export interface ComposerPanelProps {
   queuedApprovalsBehind: number;
   showScrollToBottom?: boolean | undefined;
   onScrollToBottom?: (() => void) | undefined;
+  insertReferenceRef?: ComponentProps<typeof ComposerEditor>["insertReferenceRef"];
   draftRef: RefObject<HTMLTextAreaElement | null>;
   onChangeDraft: (text: string, selectionStart: number, selectionEnd: number) => void;
   onChangeSelection: (selectionStart: number, selectionEnd: number) => void;
@@ -1291,6 +1292,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                 )}
                 {connected ? (
                   <ComposerEditor
+                    insertReferenceRef={props.insertReferenceRef}
                     label={connected.editorLabel ?? "消息"}
                     placeholder={
                       connected.placeholder ??

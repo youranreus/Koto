@@ -555,6 +555,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     [connected?.onToast, previewToasts.push],
   );
 
+  const insertReferenceRef = useRef<((token: string) => void) | null>(null);
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
@@ -789,6 +790,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     }
     document.querySelector<HTMLElement>(".composer [role=textbox], .composer textarea")?.focus();
   }, []);
+
+  function quoteReference(refStr: string, snippet?: string) {
+    if (!snippet && insertReferenceRef.current) {
+      insertReferenceRef.current(refStr);
+      return;
+    }
+    connected?.quoteReference?.(refStr, snippet);
+    requestAnimationFrame(focusComposer);
+  }
 
   function close() {
     show("");
@@ -1823,13 +1833,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             ? (payload) => connected.workbench?.openHtml(payload)
             : undefined
           : (payload) => setAssistantHtml(payload),
-        onQuoteReference:
-          current && connected.quoteReference
-            ? (refStr, snippet) => {
-                connected.quoteReference?.(refStr, snippet);
-                requestAnimationFrame(() => focusComposer());
-              }
-            : undefined,
+        onQuoteReference: current && connected.quoteReference ? quoteReference : undefined,
       }
     : {
         sessionKind: current ? "coding" : "assistant",
@@ -2343,6 +2347,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                   caughtUp: true,
                 };
               }}
+              insertReferenceRef={insertReferenceRef}
               draftRef={draftRef}
               onChangeDraft={(text, selectionStart, selectionEnd) => {
                 if (!current && connected?.onAssistantDraftChange) {
@@ -2453,10 +2458,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 overlay,
                 theme: resolvedTheme,
                 onNotify: notify,
-                onQuoteToDraft: (refStr, snippet) => {
-                  connected?.quoteReference?.(refStr, snippet);
-                  requestAnimationFrame(focusComposer);
-                },
+                onQuoteToDraft: quoteReference,
               })}
         </aside>
       </div>
