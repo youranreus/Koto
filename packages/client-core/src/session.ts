@@ -314,6 +314,10 @@ export class SessionFeed {
           this.session.pendingRuntimeRequestCount = this.runtime.size;
           this.session.status = this.runtime.size ? "awaiting_approval" : "running";
         }
+      } else if (frame.event === "session.harness.resumed") {
+        this.session.harnessLoaded = true;
+      } else if (frame.event === "session.harness.unloaded") {
+        this.session.harnessLoaded = false;
       } else if (frame.payload.turnId === this.session.activeTurnId) {
         this.applyFinal(frame);
       }

@@ -144,10 +144,19 @@ function mapMindAttachments(
   }));
 }
 
+export interface OptimisticAssistantSubmission {
+  readonly text: string;
+  readonly references: readonly string[];
+  readonly attachments: readonly { id: string; filename: string; sizeBytes: number }[];
+  readonly timestampMs: number;
+  readonly priorUserCount?: number | undefined;
+}
+
 export function mapAssistantTranscript(
   assistant: AssistantData,
   targetKey?: string,
   files?: import("../file-access.ts").FileBridge,
+  optimisticSubmission?: OptimisticAssistantSubmission,
 ): {
   messages: AssistantMessage[];
   waitingVariant: AssistantWaitingVariant;
@@ -257,6 +266,7 @@ export function mapAssistantTranscript(
     }
   }
 
+  const persistedUserCount = messages.filter((msg) => msg.role === "user").length;
   const isSendingPending = Boolean(assistant.busy && assistant.pending);
   if (
     isSendingPending &&
@@ -277,7 +287,67 @@ export function mapAssistantTranscript(
       })),
     });
     activelyStreamingProse = false;
+  } else if (
+    optimisticSubmission &&
+    !assistant.pending &&
+    !assistant.failed &&
+    (optimisticSubmission.priorUserCount === undefined ||
+      persistedUserCount <= optimisticSubmission.priorUserCount)
+  ) {
+    messages.push({
+      id: "optimistic:assistant-send",
+      role: "user",
+      text: optimisticSubmission.text,
+      timestampMs: optimisticSubmission.timestampMs,
+      ...(optimisticSubmission.references.length > 0
+        ? { references: optimisticSubmission.references }
+        : {}),
+      ...(optimisticSubmission.attachments.length > 0
+        ? {
+            attachments: optimisticSubmission.attachments.map((file) => ({
+              id: file.id,
+              name: file.filename,
+              kind: isImageMimeOrName(undefined, file.filename) ? "image" : "file",
+            })),
+          }
+        : {}),
+    });
+    activelyStreamingProse = false;
   }
+
+  if (assistant.failed && !assistant.busy && !assistant.pending) {
+    const { input, clientActionId } = assistant.failed;
+    const errorMessage =
+      "errorMessage" in assistant.failed && typeof assistant.failed.errorMessage === "string"
+        ? assistant.failed.errorMessage
+        : "发送失败，请重试";
+    messages.push({
+      id: `failed:${clientActionId}`,
+      role: "user",
+      text: input.text,
+      timestampMs: Date.now(),
+      ...(input.references.length > 0
+        ? { references: input.references.map((ref) => ref.uri) }
+        : {}),
+      ...(input.attachments.length > 0
+        ? {
+            attachments: input.attachments.map((file) => ({
+              id: file.id,
+              name: file.filename,
+              kind: isImageMimeOrName(undefined, file.filename) ? "image" : "file",
+            })),
+          }
+        : {}),
+      failedDelivery: {
+        id: clientActionId,
+        errorMessage,
+        canRetry: assistant.connected,
+        canEdit: true,
+        busy: assistant.busy,
+      },
+    });
+  }
+
   const stream = assistant.stream;
   const hasStreamText = Boolean(stream?.text?.trim());
 
@@ -293,7 +363,11 @@ export function mapAssistantTranscript(
     activelyStreamingProse = true;
   }
 
-  const isRunning = assistant.status === "running" || Boolean(stream) || isSendingPending;
+  const isOptimisticSending = Boolean(
+    optimisticSubmission && !assistant.pending && !assistant.failed,
+  );
+  const isRunning =
+    assistant.status === "running" || Boolean(stream) || isSendingPending || isOptimisticSending;
   const waitingVariant: AssistantWaitingVariant =
     !isRunning || activelyStreamingProse ? "none" : "working";
 

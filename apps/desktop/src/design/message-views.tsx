@@ -13,6 +13,7 @@ import {
   type AssistantMessage,
   type AssistantWaitingVariant,
   computeAssistantBubbleLayout,
+  type FailedUserDelivery,
   formatDayDivider,
   formatRelativeTime,
   formatTimeHm,
@@ -77,6 +78,7 @@ export interface CodingTurn {
   interruptionMessage?: string | undefined;
   errorKind?: "business" | "technical" | "unresumable" | undefined;
   errorMessage?: string | undefined;
+  failedDelivery?: FailedUserDelivery | undefined;
   completedAtMs?: number | undefined;
 }
 
@@ -240,6 +242,7 @@ export function UserMessageBubble({
   timestampMs,
   attachments,
   references,
+  failedDelivery,
   compactCorners,
   extraTopMarginPx = 0,
   animateEnter = false,
@@ -249,6 +252,8 @@ export function UserMessageBubble({
   onOpenLink,
   resolveSourceLabel,
   onQuote,
+  onRetryFailed,
+  onEditFailed,
 }: {
   text: string;
   timestampMs: number;
@@ -256,6 +261,7 @@ export function UserMessageBubble({
   references?: readonly string[] | undefined;
   skillLabels?: ReadonlyMap<string, string> | undefined;
   steered?: boolean | undefined;
+  failedDelivery?: FailedUserDelivery | undefined;
   compactCorners?: { prev: boolean; next: boolean } | undefined;
   extraTopMarginPx?: number | undefined;
   animateEnter?: boolean | undefined;
@@ -265,6 +271,8 @@ export function UserMessageBubble({
   resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
   onOpenLink?: RichContentCallbacks["onOpenLink"];
   onQuote?: (() => void) | undefined;
+  onRetryFailed?: ((id: string) => void) | undefined;
+  onEditFailed?: ((id: string) => void) | undefined;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
@@ -553,10 +561,41 @@ export function UserMessageBubble({
           />
         </div>
       </div>
-      <div className="userMeta">
-        {steered && <span className="steerBadge">引导</span>}
-        <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
-      </div>
+      {failedDelivery ? (
+        <div className="userDeliveryFailed" role="alert" data-failed-delivery={failedDelivery.id}>
+          <span className="userDeliveryFailedText">
+            <Icon name="circle-alert" size="xs" />
+            <span>{failedDelivery.errorMessage}</span>
+          </span>
+          <div className="userDeliveryFailedActions">
+            {onRetryFailed && (
+              <button
+                type="button"
+                className="userDeliveryFailedBtn"
+                disabled={!failedDelivery.canRetry || failedDelivery.busy}
+                onClick={() => onRetryFailed(failedDelivery.id)}
+              >
+                重试
+              </button>
+            )}
+            {onEditFailed && failedDelivery.canEdit && (
+              <button
+                type="button"
+                className="userDeliveryFailedBtn"
+                disabled={failedDelivery.busy}
+                onClick={() => onEditFailed(failedDelivery.id)}
+              >
+                退回编辑
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="userMeta">
+          {steered && <span className="steerBadge">引导</span>}
+          <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
+        </div>
+      )}
     </div>
   );
 }
@@ -567,6 +606,8 @@ export function AssistantTranscriptView({
   assistantName = "助理",
   callbacks,
   onRetry,
+  onRetryFailed,
+  onEditFailed,
   onOpenSource,
   resolveSourceLabel,
   nowMs = Date.now(),
@@ -576,6 +617,8 @@ export function AssistantTranscriptView({
   assistantName?: string;
   callbacks: RichContentCallbacks;
   onRetry?: (() => void) | undefined;
+  onRetryFailed?: ((id: string) => void) | undefined;
+  onEditFailed?: ((id: string) => void) | undefined;
   onOpenSource?: ((uri: string) => void) | undefined;
   resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
   nowMs?: number | undefined;
@@ -603,6 +646,7 @@ export function AssistantTranscriptView({
                 timestampMs={msg.timestampMs}
                 attachments={msg.attachments}
                 references={msg.references}
+                failedDelivery={msg.failedDelivery}
                 compactCorners={{
                   prev: Boolean(meta?.isContinuedFromPrev),
                   next: Boolean(meta?.isContinuedToNext),
@@ -613,6 +657,8 @@ export function AssistantTranscriptView({
                 onOpenLink={callbacks.onOpenLink}
                 onOpenSource={onOpenSource}
                 resolveSourceLabel={resolveSourceLabel}
+                onRetryFailed={onRetryFailed}
+                onEditFailed={onEditFailed}
               />
             </div>
           );
@@ -1383,6 +1429,8 @@ export function CodingTurnView({
   callbacks,
   onOpenReview,
   onRetry,
+  onRetryFailed,
+  onEditFailed,
   onQuoteMessage,
   isLatestTurn,
   animateEnter = false,
@@ -1395,6 +1443,8 @@ export function CodingTurnView({
   callbacks: RichContentCallbacks;
   onOpenReview?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
+  onRetryFailed?: ((id: string) => void) | undefined;
+  onEditFailed?: ((id: string) => void) | undefined;
   onQuoteMessage?: ((seq: number) => void) | undefined;
   isLatestTurn: boolean;
   animateEnter?: boolean | undefined;
@@ -1422,7 +1472,8 @@ export function CodingTurnView({
   }
 
   const tailStatus = computeTailStatus({
-    isGenerating: turn.isGenerating && !turn.stoppedByUser && !turn.errorKind,
+    isGenerating:
+      turn.isGenerating && !turn.stoppedByUser && !turn.errorKind && !turn.failedDelivery,
     isStopping: turn.isStopping,
     isReconnecting: turn.isReconnecting,
     startingLabel: turn.startingLabel,
@@ -1480,10 +1531,13 @@ export function CodingTurnView({
           timestampMs={turn.userTimestampMs}
           attachments={turn.userAttachments}
           references={turn.userReferences}
+          failedDelivery={turn.failedDelivery}
           animateEnter={animateEnter}
           onCopyRecord={callbacks.onCopyRecord}
           onOpenFile={callbacks.onOpenFile}
           onOpenLink={callbacks.onOpenLink}
+          onRetryFailed={onRetryFailed}
+          onEditFailed={onEditFailed}
           onQuote={
             onQuoteMessage && userSeq !== undefined ? () => onQuoteMessage(userSeq) : undefined
           }

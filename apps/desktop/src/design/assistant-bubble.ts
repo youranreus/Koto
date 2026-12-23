@@ -1,3 +1,11 @@
+export interface FailedUserDelivery {
+  id: string;
+  errorMessage: string;
+  canRetry: boolean;
+  canEdit: boolean;
+  busy?: boolean | undefined;
+}
+
 export interface AssistantMessage {
   id: string;
   role: "user" | "assistant";
@@ -12,6 +20,7 @@ export interface AssistantMessage {
   stopped?: boolean | undefined;
   errorKind?: "business" | "technical" | undefined;
   errorMessage?: string | undefined;
+  failedDelivery?: FailedUserDelivery | undefined;
   attachments?: readonly import("./attachment-image.tsx").BubbleAttachment[] | undefined;
   references?: readonly string[] | undefined;
   systemNote?: boolean | undefined;

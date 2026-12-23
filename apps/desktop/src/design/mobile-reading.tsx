@@ -31,7 +31,14 @@ export type ReaderRow = {
   items?: Item[];
   text?: string;
   user?: boolean;
+  steered?: boolean;
   running?: boolean;
+  stopping?: boolean;
+  reconnecting?: boolean;
+  startingLabel?: string;
+  pendingApprovalTitle?: string;
+  pendingQuestionTitle?: string;
+  waiting?: "working" | "typing";
   stopped?: boolean;
   errorMessage?: string;
   timestamp?: number;
@@ -91,32 +98,45 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   const text = row.text ?? "";
   const timestampMs = row.timestamp ?? Date.now();
   if (row.mode === "preview") return <RichMarkdown preview text={text} callbacks={callbacks} />;
-  if (row.mode === "assistant")
+  if (row.mode === "assistant") {
+    const waitingOnly =
+      !row.user &&
+      Boolean(row.waiting) &&
+      !text.trim() &&
+      !attachments?.length &&
+      !row.stopped &&
+      !row.errorMessage;
     return (
       <AssistantTranscriptView
-        messages={[
-          {
-            id: row.id,
-            role: row.user ? "user" : "assistant",
-            text,
-            timestampMs,
-            attachments,
-            streaming: row.running,
-            ...(row.stopped ? { stopped: true } : {}),
-            ...(row.errorMessage
-              ? { errorKind: "technical" as const, errorMessage: row.errorMessage }
-              : {}),
-          },
-        ]}
-        waitingVariant="none"
+        messages={
+          waitingOnly
+            ? []
+            : [
+                {
+                  id: row.id,
+                  role: row.user ? "user" : "assistant",
+                  text,
+                  timestampMs,
+                  attachments,
+                  streaming: row.running,
+                  ...(row.stopped ? { stopped: true } : {}),
+                  ...(row.errorMessage
+                    ? { errorKind: "technical" as const, errorMessage: row.errorMessage }
+                    : {}),
+                },
+              ]
+        }
+        waitingVariant={row.waiting ?? "none"}
         callbacks={callbacks}
         onOpenSource={(url) => post("link", url)}
       />
     );
+  }
   if (row.user)
     return (
       <UserMessageBubble
         text={text}
+        steered={row.steered}
         timestampMs={timestampMs}
         attachments={attachments}
         skillLabels={new Map(row.skills?.map((name) => [name, name]))}
@@ -137,6 +157,11 @@ export function MobileRow({ row }: { row: ReaderRow }) {
           activity(item, !!row.running && index === items.length - 1),
         ),
         isGenerating: !!row.running,
+        isStopping: !!row.stopping,
+        isReconnecting: !!row.reconnecting,
+        startingLabel: row.startingLabel,
+        pendingApprovalTitle: row.pendingApprovalTitle,
+        pendingQuestionTitle: row.pendingQuestionTitle,
       }}
       foldOverrides={folds}
       onToggleFold={(key, next) => {

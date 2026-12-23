@@ -540,6 +540,59 @@ describe("mapAssistantTranscript", () => {
     expect(mapped.waitingVariant).toBe("working");
     expect(mapped.messages).toEqual([]);
   });
+
+  it("shows optimistic user bubble and three-dot indicator immediately before pending IPC arrives", () => {
+    const { sessionId: _, ...withoutSession } = makeAssistant();
+    const mapped = mapAssistantTranscript(withoutSession, undefined, undefined, {
+      text: "帮我总结今天的进展",
+      references: ["koto://kanban/t-1"],
+      attachments: [{ id: "att-1", filename: "notes.txt", sizeBytes: 12 }],
+      timestampMs: 1_700_000_000_000,
+    });
+    expect(mapped.waitingVariant).toBe("working");
+    expect(mapped.messages).toMatchObject([
+      {
+        role: "user",
+        text: "帮我总结今天的进展",
+        references: ["koto://kanban/t-1"],
+        attachments: [{ id: "att-1", name: "notes.txt", kind: "file" }],
+      },
+    ]);
+  });
+
+  it("renders explicit send failure as a retained user bubble with failedDelivery and no working indicator", () => {
+    const mapped = mapAssistantTranscript(
+      makeAssistant({
+        busy: false,
+        status: "idle",
+        failed: {
+          clientActionId: "fail-mind-1",
+          errorMessage: "权限不足，无法发送此消息",
+          input: {
+            text: "请帮我检查远端日志",
+            references: [{ uri: "koto://machine/m-remote" }],
+            attachments: [{ id: "att-2", filename: "shot.png", sizeBytes: 42 }],
+          },
+        },
+      }),
+    );
+    expect(mapped.waitingVariant).toBe("none");
+    expect(mapped.messages).toMatchObject([
+      {
+        id: "failed:fail-mind-1",
+        role: "user",
+        text: "请帮我检查远端日志",
+        references: ["koto://machine/m-remote"],
+        attachments: [{ id: "att-2", name: "shot.png", kind: "image" }],
+        failedDelivery: {
+          id: "fail-mind-1",
+          errorMessage: "权限不足，无法发送此消息",
+          canRetry: true,
+          canEdit: true,
+        },
+      },
+    ]);
+  });
 });
 
 describe("mergeHandoffLineage & summarizeAssistantSidebar", () => {

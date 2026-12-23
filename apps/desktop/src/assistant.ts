@@ -16,8 +16,30 @@ function draft(input: Snapshot["draft"]) {
     })),
   };
 }
-function operation(op: Snapshot["pending"]) {
-  return op && { clientActionId: op.clientActionId, input: draft(op.input) };
+function describeMindSendFailure(errorCode?: string): string {
+  switch (errorCode) {
+    case "forbidden":
+      return "权限不足，无法发送此消息";
+    case "unauthorized":
+      return "配对状态已失效，请检查 Hub 连接";
+    case "not_found":
+      return "助理会话不存在，请刷新后重试";
+    case "conflict":
+      return "当前状态已变更，请重试";
+    case "invalid_request":
+      return "消息内容或附件无效，请检查后重试";
+    default:
+      return "发送失败，请重试";
+  }
+}
+function operation(op: Snapshot["pending"], includeFailureMessage = false) {
+  return (
+    op && {
+      clientActionId: op.clientActionId,
+      input: draft(op.input),
+      ...(includeFailureMessage ? { errorMessage: describeMindSendFailure(op.errorCode) } : {}),
+    }
+  );
 }
 function describeMindConnectionError(error: unknown): string {
   if (error && typeof error === "object") {
@@ -213,7 +235,7 @@ export class AssistantDesktop {
       ...(session && { sessionId: session.sessionId }),
       draft: draft(input),
       pending: operation(pending),
-      failed: operation(failed),
+      failed: operation(failed, true),
       pinnedFocus,
       groups,
       stream,
@@ -280,6 +302,9 @@ export class AssistantDesktop {
       case "discard":
         if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
         return mind.discard(a.id);
+      case "editFailed":
+        if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
+        return mind.editFailed(a.id);
       case "resolveUnknown":
         return mind.resolveUnknown(a.admissionId, a.executionGeneration);
       case "reconcile":
@@ -319,6 +344,7 @@ export class AssistantDesktop {
 export function assistantFailure(error: unknown) {
   const message = error instanceof Error ? error.message : "";
   if (message === "draft_changed") return "草稿已经变化，请核对后再发送。";
+  if (message === "draft_in_use") return "已有新草稿，无法覆盖。请先清空输入框后再退回编辑。";
   if (message === "attachment_changed" || message === "unsafe_attachment_file")
     return "附件已失效，请重新选择文件。";
   const attachment = attachmentError(error);

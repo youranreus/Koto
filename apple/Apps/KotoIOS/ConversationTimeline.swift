@@ -445,6 +445,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
 struct ReaderRow: Encodable, Equatable {
     enum Mode: String, Codable { case coding, assistant, preview }
+    enum Waiting: String, Codable { case working, typing }
 
     struct Item: Encodable, Equatable {
         enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion }
@@ -476,7 +477,14 @@ struct ReaderRow: Encodable, Equatable {
     var items: [Item] = []
     var text: String?
     var user = false
+    var steered: Bool? = nil
     var running = false
+    var stopping: Bool? = nil
+    var reconnecting: Bool? = nil
+    var startingLabel: String? = nil
+    var pendingApprovalTitle: String? = nil
+    var pendingQuestionTitle: String? = nil
+    var waiting: Waiting? = nil
     var stopped: Bool? = nil
     var errorMessage: String? = nil
     var timestamp: Double?

@@ -8,7 +8,7 @@ export type AssistantAction =
   | { kind: "send"; text: string; attachmentIds: string[]; references: string[] }
   | { kind: "removeAttachment"; id: string }
   | { kind: "addReference" | "removeReference" | "pin" | "unpin"; uri: string }
-  | { kind: "retry" | "discard"; id: string; confirmUnknown: boolean }
+  | { kind: "retry" | "discard" | "editFailed"; id: string; confirmUnknown: boolean }
   | { kind: "resolveUnknown"; admissionId: string; executionGeneration: number };
 
 export type CollaborationIntent =
@@ -62,6 +62,7 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
       return count === 2 && id(uri) ? { kind, uri } : undefined;
     case "retry":
     case "discard":
+    case "editFailed":
       return count === 3 && id(input.id) && typeof confirmUnknown === "boolean"
         ? { kind, id: input.id, confirmUnknown }
         : undefined;

@@ -70,6 +70,7 @@ import {
   isImageMimeOrName,
   mapAssistantTranscript,
   mergeHandoffLineage,
+  type OptimisticAssistantSubmission,
   resolveCollaborationSource,
   summarizeAssistantSidebar,
 } from "./assistant-controller.ts";
@@ -398,6 +399,11 @@ export default function Desktop({
     [executeIntents],
   );
 
+  const runResult = useCallback(
+    async (...actions: Intent[]) => executeIntents(actions),
+    [executeIntents],
+  );
+
   const run: Run = useCallback(
     async (...actions: Intent[]) => (await executeIntents(actions)).ok,
     [executeIntents],
@@ -702,6 +708,7 @@ export default function Desktop({
           view,
           receive,
           run,
+          runResult,
           runWithView,
           runQuiet,
           saveDraftQuiet,
@@ -776,6 +783,10 @@ export interface ConnectedDesktop {
   onAssistantDraftChange?: ((text: string) => void) | undefined;
   onAssistantSend?: (() => void) | undefined;
   onAssistantStop?: (() => void) | undefined;
+  onRetryFailed?: ((failedId: string) => void) | undefined;
+  onEditFailed?: ((failedId: string) => void) | undefined;
+  onRetryAssistantFailed?: ((failedId: string) => void) | undefined;
+  onEditAssistantFailed?: ((failedId: string) => void) | undefined;
   renderAssistantUnpaired?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
   renderAssistantSettings?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
   onOpenSource?: ((uri: string) => void) | undefined;
@@ -948,6 +959,8 @@ function turns(
     watchedTurnIds: ReadonlySet<string>;
     isStopping: boolean;
     startingLabel?: string | undefined;
+    isSendingPending: boolean;
+    busy: boolean;
   },
 ) {
   const pendingToolIds = new Set(
@@ -1155,7 +1168,7 @@ function turns(
 
   const latest = result.at(-1);
   if (latest) {
-    latest.isGenerating = !!(view.turnActive || view.pending);
+    latest.isGenerating = !!(view.turnActive || opts.isSendingPending);
     latest.isStopping = opts.isStopping && latest.isGenerating;
     latest.isReconnecting = !view.connected && latest.isGenerating;
     latest.startingLabel = latest.isGenerating ? opts.startingLabel : undefined;
@@ -1178,6 +1191,46 @@ function turns(
     if (!latest.isGenerating && opts.watchedTurnIds.has(latest.id)) {
       latest.unfoldOnComplete = true;
     }
+  }
+
+  if (view.failed && !view.pending && !view.failed.unconfirmed && view.failed.id) {
+    const failedQuotes = view.failed.references?.map((ref) => ref.text.replace(/^/gm, "> ")) ?? [];
+    const failedText = [...failedQuotes, view.failed.prompt].filter(Boolean).join("\n");
+    const failedAttachments = [
+      ...(view.failed.attachments?.map((file) => ({
+        id: file.id,
+        name: file.filename,
+        kind: (isImageMimeOrName(undefined, file.filename) ? "image" : "file") as "image" | "file",
+      })) ?? []),
+      ...(view.failed.pastedTexts?.map((_, index) => ({
+        id: `failed-paste-${index + 1}`,
+        name: `粘贴的文本-${index + 1}.txt`,
+        kind: "file" as const,
+      })) ?? []),
+    ];
+    const waitingForSession = Boolean(view.failed.created && view.detail !== "ready");
+    result.push({
+      id: `failed:${view.failed.id}`,
+      userText: failedText || (failedAttachments.length ? "" : "附件"),
+      ...(failedAttachments.length ? { userAttachments: failedAttachments } : {}),
+      skillLabels,
+      userTimestampMs: Date.now(),
+      isGenerating: false,
+      items: [],
+      failedDelivery: {
+        id: view.failed.id,
+        errorMessage: view.failed.errorMessage ?? "消息发送失败，请重试",
+        canRetry: Boolean(
+          view.connected &&
+            !waitingForSession &&
+            !view.turnActive &&
+            !view.stopTarget &&
+            !view.requests?.length,
+        ),
+        canEdit: Boolean(!waitingForSession || Boolean(view.sessionId)),
+        busy: opts.busy,
+      },
+    });
   }
   return result;
 }
@@ -1331,6 +1384,7 @@ function ConnectedWindow({
   view,
   receive,
   run,
+  runResult,
   runWithView,
   runQuiet,
   saveDraftQuiet,
@@ -1356,6 +1410,7 @@ function ConnectedWindow({
   view: View;
   receive: (next: View) => void;
   run: Run;
+  runResult: (...actions: Intent[]) => Promise<{ ok: boolean; last?: View | undefined }>;
   runWithView: (intent: Intent) => Promise<View | undefined>;
   runQuiet: (sessionId: string, intent: Intent) => Promise<boolean>;
   saveDraftQuiet: (intent: Extract<Intent, { kind: "draft" }>) => void;
@@ -1449,6 +1504,7 @@ function ConnectedWindow({
   const [submission, setSubmission] = useState<{
     scope: string;
     lastUserId: string | undefined;
+    steered?: boolean | undefined;
     row: View["rows"][number];
   }>();
   const submitting = submission?.scope === composerKey;
@@ -1776,6 +1832,8 @@ function ConnectedWindow({
   const assistantDraftSyncedTextRef = useRef<string | undefined>(undefined);
   const [assistantExpanded, setAssistantExpanded] = useState(false);
   const [assistantComposerProblem, setAssistantComposerProblem] = useState("");
+  const [assistantSubmission, setAssistantSubmission] = useState<OptimisticAssistantSubmission>();
+  const assistantSubmitting = Boolean(assistantSubmission);
 
   const assistantName = view.assistantName?.trim() || "助理";
   const assistantSidebar = useMemo(() => summarizeAssistantSidebar(view), [view]);
@@ -1783,13 +1841,13 @@ function ConnectedWindow({
   const assistantTranscript = useMemo(
     () =>
       view.assistant
-        ? mapAssistantTranscript(view.assistant, view.targetKey, bridge.files)
+        ? mapAssistantTranscript(view.assistant, view.targetKey, bridge.files, assistantSubmission)
         : { messages: [], waitingVariant: "none" as const },
-    [view.assistant, view.targetKey, bridge.files],
+    [view.assistant, view.targetKey, bridge.files, assistantSubmission],
   );
 
-  const runCollaboration = useCallback(
-    async (intent: CollaborationIntent): Promise<boolean> => {
+  const runCollaborationResult = useCallback(
+    async (intent: CollaborationIntent): Promise<{ ok: boolean; next?: View }> => {
       try {
         const next = await bridge.local({
           ...intent,
@@ -1797,19 +1855,39 @@ function ConnectedWindow({
         });
         receive(next);
         if (next.assistantError) {
-          pushToast({ message: next.assistantError, tone: "danger" });
-          return false;
+          const handledInline =
+            intent.kind === "assistant" &&
+            (intent.action.kind === "send" || intent.action.kind === "retry") &&
+            Boolean(next.assistant?.failed || next.assistant?.pending);
+          if (!handledInline) {
+            pushToast({ message: next.assistantError, tone: "danger" });
+          }
+          return { ok: false, next };
+        }
+        if (
+          (intent.kind === "assistant" &&
+            (intent.action.kind === "send" || intent.action.kind === "retry") &&
+            next.assistant?.failed) ||
+          (next.assistant?.pending && !next.assistant.busy)
+        ) {
+          return { ok: false, next };
         }
         const dispatch = intent.kind === "dispatch" ? next.assistant?.dispatch : undefined;
         const message = next.notice ?? (dispatch?.connected ? dispatch.notice : undefined);
         if (message) pushToast({ message });
-        return true;
+        return { ok: true, next };
       } catch {
         pushToast({ message: "操作未确认，请刷新后重试。", tone: "danger" });
-        return false;
+        return { ok: false };
       }
     },
     [bridge, pushToast, receive, view.targetKey],
+  );
+
+  const runCollaboration = useCallback(
+    async (intent: CollaborationIntent): Promise<boolean> =>
+      (await runCollaborationResult(intent)).ok,
+    [runCollaborationResult],
   );
 
   const openKanbanView = useCallback((uri?: string) => {
@@ -2288,28 +2366,37 @@ function ConnectedWindow({
     return entries;
   }, [sessionId, model?.id, activeHarnessId, view.harnesses]);
 
-  const isStartingHarness = Boolean(
-    view.pending &&
-      !sessionId &&
-      view.connected &&
-      busy &&
-      !view.returnableId &&
-      !view.manualReturnId,
-  );
   const showPendingReceiptBanner = Boolean(
-    view.pending && (!busy || !view.connected || Boolean(view.returnableId || view.manualReturnId)),
+    view.pending &&
+      ((!submitting && !busy) ||
+        !view.connected ||
+        Boolean(view.returnableId || view.manualReturnId)),
   );
+  const isSendingPending = Boolean(submitting || (view.pending && !showPendingReceiptBanner));
+  const isStartingNewSession = Boolean(
+    !sessionId &&
+      view.connected &&
+      !view.returnableId &&
+      !view.manualReturnId &&
+      (submitting || (view.pending && busy)),
+  );
+  const isResumingUnloadedSession = Boolean(
+    sessionId &&
+      view.connected &&
+      view.session?.harnessLoaded === false &&
+      !view.returnableId &&
+      !view.manualReturnId &&
+      !submission?.steered &&
+      (isSendingPending || view.turnActive),
+  );
+  const isStartingHarness = isStartingNewSession || isResumingUnloadedSession;
   const startingLabel = isStartingHarness
     ? formatStartingHarnessLabel(tool?.name ?? displayNameForTool(activeHarnessId))
     : undefined;
 
-  // Bridge the gap until the persisted pending row (or its receipt) arrives.
+  // Bridge the gap until the persisted pending row (or its receipt) arrives, including mid-turn Steer.
   const preview =
-    submitting &&
-    !view.pending &&
-    !view.failed &&
-    !view.turnActive &&
-    latestUserRowId === submission.lastUserId
+    submitting && !view.pending && !view.failed && latestUserRowId === submission.lastUserId
       ? submission.row
       : undefined;
   const workspace: Workspace = {
@@ -2331,16 +2418,14 @@ function ConnectedWindow({
     pending: !!view.turnActive,
     model: model?.id ?? "",
     effort: draft.thinkingLevel ?? "",
-    codingTurns: turns(
-      preview ? { ...view, pending: true, rows: [...view.rows, preview] } : view,
-      skillLabels,
-      {
-        files: bridge.files,
-        watchedTurnIds: watchedTurnIdsRef.current,
-        isStopping,
-        startingLabel,
-      },
-    ),
+    codingTurns: turns(preview ? { ...view, rows: [...view.rows, preview] } : view, skillLabels, {
+      files: bridge.files,
+      watchedTurnIds: watchedTurnIdsRef.current,
+      isStopping,
+      startingLabel,
+      isSendingPending,
+      busy,
+    }),
     assistantMessages: assistantTranscript.messages,
     assistantWaiting: assistantTranscript.waitingVariant,
     usage: {
@@ -2395,9 +2480,11 @@ function ConnectedWindow({
     const cleared = { ...draft, prompt: "", pastedTexts: undefined };
     update(cleared);
     setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
+    const isSteerSend = Boolean(sessionId && view.turnActive);
     setSubmission({
       scope: composerKey,
       lastUserId: latestUserRowId,
+      steered: isSteerSend,
       row: {
         id: "pending",
         kind: "user",
@@ -2406,15 +2493,15 @@ function ConnectedWindow({
         attachments: uploadItems.map(({ id, filename }) => ({ id, filename })),
       },
     });
-    const ok = sessionId
-      ? await run({
+    const { ok, last } = sessionId
+      ? await runResult({
           kind: "prompt",
           sessionId,
           prompt: outboundPrompt,
           ...selectedFollowup,
           ...(view.turnActive ? { deliveryMode: "steer" as const } : {}),
         })
-      : await run(
+      : await runResult(
           {
             kind: "draft",
             ...first,
@@ -2426,8 +2513,10 @@ function ConnectedWindow({
           { kind: "send", ...first, ...selected },
         );
     setSubmission(undefined);
-    // Restore only the untouched editor. The user may already be in another session.
-    if (!ok) update((curr) => (curr === cleared ? draft : curr));
+    // Never auto-refill composer when the failed/pending message is retained in the timeline.
+    if (!ok && !last?.failed && !last?.pending) {
+      update((curr) => (curr === cleared ? draft : curr));
+    }
   }
 
   const handleComposerPaste: PasteHandler = (event, reserve) => {
@@ -2952,7 +3041,7 @@ function ConnectedWindow({
       {showPendingReceiptBanner && (
         <PendingReceiptBanner view={view} projectId={projectId} busy={busy} run={run} />
       )}
-      {view.failed && !view.pending && (
+      {view.failed && !view.pending && view.failed.unconfirmed && (
         <Failure
           view={view}
           busy={busy}
@@ -3101,7 +3190,6 @@ function ConnectedWindow({
     />
   );
 
-  const [assistantSubmitting, setAssistantSubmitting] = useState(false);
   const assistantDraftText =
     assistantSubmitting || view.assistant?.pending
       ? ""
@@ -3187,7 +3275,6 @@ function ConnectedWindow({
   const handleAssistantSend = useCallback(() => {
     if (!assistantSendable || !view.assistant) return;
     setAssistantComposerProblem("");
-    setAssistantSubmitting(true);
     const textToSend = assistantDraftText;
     const attachmentIds = assistantAttachments.map((file) => file.id);
     const mergedRefs = Array.from(
@@ -3196,6 +3283,16 @@ function ConnectedWindow({
         ...assistantRefs.map((ref) => ref.uri),
       ]),
     );
+    const priorUserCount = view.assistant.groups
+      .filter((group) => group.role === "user")
+      .reduce((count, group) => count + group.messages.length, 0);
+    setAssistantSubmission({
+      text: textToSend,
+      references: mergedRefs,
+      attachments: assistantAttachments,
+      timestampMs: Date.now(),
+      priorUserCount,
+    });
     const serverDraftText = view.assistant.draft.text;
     void (async () => {
       if (assistantDraftSyncRef.current) {
@@ -3210,7 +3307,7 @@ function ConnectedWindow({
         if (!saved) return;
         assistantDraftSyncedTextRef.current = textToSend;
       }
-      const ok = await runCollaboration({
+      const { ok, next } = await runCollaborationResult({
         kind: "assistant",
         action: {
           kind: "send",
@@ -3219,16 +3316,17 @@ function ConnectedWindow({
           references: mergedRefs,
         },
       });
-      if (ok) {
+      if (ok || next?.assistant?.failed || next?.assistant?.pending) {
         assistantDraftSyncedTextRef.current = "";
         setAssistantEdit(undefined);
         setAssistantExpanded(false);
       }
-    })().finally(() => setAssistantSubmitting(false));
+    })().finally(() => setAssistantSubmission(undefined));
   }, [
     assistantSendable,
     view.assistant,
     runCollaboration,
+    runCollaborationResult,
     assistantDraftText,
     assistantAttachments,
     assistantRefs,
@@ -3515,6 +3613,23 @@ function ConnectedWindow({
           onAssistantDraftChange: handleAssistantDraftChange,
           onAssistantSend: handleAssistantSend,
           onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
+          onRetryFailed: (failedId) => {
+            void run({ ...target, kind: "retryFailed", failedId });
+          },
+          onEditFailed: (failedId) => {
+            void run({
+              kind: "editFailed",
+              projectId,
+              ...(sessionId ? { sessionId } : {}),
+              failedId,
+            });
+          },
+          onRetryAssistantFailed: (failedId) => {
+            void handleAssistantAction({ kind: "retry", id: failedId, confirmUnknown: false });
+          },
+          onEditAssistantFailed: (failedId) => {
+            void handleAssistantAction({ kind: "editFailed", id: failedId, confirmUnknown: false });
+          },
           renderAssistantUnpaired: !view.assistant
             ? (openTab) => (
                 <AssistantUnpairedView
@@ -4080,6 +4195,8 @@ function ConnectedWindow({
           draftControls:
             !sessionId &&
             (projects.length > 0 || Boolean(view.remote) || Boolean(view.connectingRemote)) &&
+            !submitting &&
+            !view.pending &&
             !view.failed &&
             !view.rows.length &&
             !view.requests?.length ? (

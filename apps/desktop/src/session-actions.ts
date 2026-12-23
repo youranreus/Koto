@@ -22,7 +22,7 @@ export type SessionIntent =
       confirmed: true;
       force?: boolean;
     }
-  | { kind: "editFailed"; projectId: string; failedId: string }
+  | { kind: "editFailed"; projectId: string; sessionId?: string; failedId: string }
   | (Target &
       (
         | { kind: "settleSession" | "reopenSession" }
@@ -104,8 +104,11 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
       ...(r.force === true ? { force: true } : {}),
     };
   }
-  if (kind === "editFailed" && keys.length === 3 && text(failedId))
-    return { kind, projectId, failedId };
+  if (kind === "editFailed" && text(failedId)) {
+    if (keys.length === 3) return { kind, projectId, failedId };
+    if (keys.length === 4 && text(sessionId)) return { kind, projectId, sessionId, failedId };
+    return;
+  }
   if (!text(sessionId)) return;
   const target = { projectId, sessionId };
   if (kind === "checkoutBranch" && keys.length === 4 && text(r.branch) && !r.branch.startsWith("-"))

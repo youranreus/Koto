@@ -63,6 +63,7 @@ const pendingCreateSchema = z
     pastedTexts: pastedTextsSchema.optional(),
     sessionId: z.string().min(1).optional(),
     unconfirmed: z.literal(true).optional(),
+    errorCode: z.string().min(1).optional(),
   })
   .refine(
     ({ input, references }) => !!references?.length || localCreateSchema.safeParse(input).success,

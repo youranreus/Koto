@@ -794,7 +794,7 @@ test("switching away during an upload cancels the pending send", async () => {
   expect(client.snapshot().pending).toBeUndefined();
 });
 
-test("a rejected steer keeps the text and paste editable on the original session", async () => {
+test("a rejected steer records failed delivery without auto-refilling composer until editFailed", async () => {
   const client = new LocalClient({ storage: memory() });
   const paste = "草稿".repeat(6000);
   const requests: unknown[] = [];
@@ -824,13 +824,22 @@ test("a rejected steer keeps the text and paste editable on the original session
   expect(requests).toMatchObject([
     { expectedTurnId: "t", deliveryMode: "steer", attachmentIds: ["attachment"] },
   ]);
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().composer).toBeUndefined();
+  const failed = client.snapshot().failed;
+  expect(failed).toMatchObject({
+    sessionId: "s",
+    errorCode: "conflict",
+    input: { prompt: "continue" },
+    pastedTexts: [paste],
+  });
+  client.editFailed(failed!.clientActionId);
   expect(client.snapshot().composer).toMatchObject({
     sessionId: "s",
     prompt: "continue",
     pastedTexts: [paste],
   });
   expect(client.snapshot().failed).toBeUndefined();
-  expect(client.snapshot().pending).toBeUndefined();
 });
 
 test("a rejected first message remains editable after a project switch and restart", async () => {
@@ -2875,4 +2884,126 @@ test("reply image references survive cache reload and only authorize this sessio
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("harnessLoaded propagates through session lifecycle events and machine session.updated even while a turn is active", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emitSessionFrame: Parameters<LocalConnection["subscribe"]>[1] = () => {};
+  let emitSessionUpdate: Parameters<NonNullable<LocalConnection["onSessionUpdate"]>>[0] | undefined;
+  await client.connect({
+    ...connection({
+      subscribe: async (_, frame, receive) => {
+        emitSessionFrame = frame;
+        receive({
+          ...snapshot,
+          session: { ...session, harnessLoaded: false, activeTurnId: "t", status: "running" },
+        });
+        return () => {};
+      },
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create")
+          return {
+            ...created,
+            session: { ...session, harnessLoaded: false, activeTurnId: "t", status: "running" },
+          };
+        return {
+          ...snapshot,
+          session: { ...session, harnessLoaded: false, activeTurnId: "t", status: "running" },
+        };
+      },
+    }),
+    onSessionUpdate: (listener) => {
+      emitSessionUpdate = listener;
+      return () => {};
+    },
+  });
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  expect(client.snapshot().session?.harnessLoaded).toBe(false);
+
+  // 1. Machine-level session.updated updates harnessLoaded even while activeTurnId is set
+  emitSessionUpdate?.(
+    {
+      type: "event",
+      epochId: "epoch",
+      channel: "machine",
+      seq: 10,
+      event: "session.updated",
+      timestamp,
+      payload: {
+        session: {
+          ...session,
+          sessionSeq: 2,
+          harnessLoaded: true,
+          activeTurnId: "t",
+          status: "running",
+        },
+      },
+    },
+    1,
+  );
+  expect(client.snapshot().session?.harnessLoaded).toBe(true);
+
+  // 2. Session-channel harness lifecycle events update harnessLoaded in-band
+  emitSessionFrame({
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+    seq: 3,
+    event: "session.harness.unloaded",
+    timestamp,
+    payload: { sessionId: "s" },
+  });
+  expect(client.snapshot().session?.harnessLoaded).toBe(false);
+
+  emitSessionFrame({
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+    seq: 4,
+    event: "session.harness.resumed",
+    timestamp,
+    payload: { sessionId: "s" },
+  });
+  expect(client.snapshot().session?.harnessLoaded).toBe(true);
+});
+
+test("existing-session prompt rejection records failed delivery with errorCode and editFailed restores composer draft", async () => {
+  const client = new LocalClient({ storage: memory(), newId: () => "fail-op" });
+  const idleSession = { ...session, activeTurnId: undefined, status: "idle" as const };
+  await client.connect(
+    connection({
+      subscribe: async (_, __, receive) => {
+        receive({ ...snapshot, session: idleSession });
+        return () => {};
+      },
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return { ...created, session: idleSession };
+        if (method === "session.prompt") {
+          throw new KotoTransportError(createKotoError("invalid_request", "bad input", false));
+        }
+        return { ...snapshot, session: idleSession };
+      },
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  await expect(client.promptSession({ sessionId: "s", prompt: "follow up" })).rejects.toThrow();
+  expect(client.snapshot().composer).toBeUndefined();
+  expect(client.snapshot().failed).toMatchObject({
+    clientActionId: "fail-op",
+    sessionId: "s",
+    errorCode: "invalid_request",
+    input: { prompt: "follow up" },
+  });
+
+  client.editFailed("fail-op");
+  expect(client.snapshot().failed).toBeUndefined();
+  expect(client.snapshot().composer).toMatchObject({
+    projectId: "p",
+    sessionId: "s",
+    prompt: "follow up",
+  });
 });

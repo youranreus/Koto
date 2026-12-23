@@ -310,7 +310,7 @@ export class MindClient {
   ) {
     if (result.status === "error") {
       this.optimisticUser = undefined;
-      this.commit({ pending: undefined, failed: operation });
+      this.commit({ pending: undefined, failed: { ...operation, errorCode: "internal_error" } });
       return;
     }
     if (!mindSendAccepted(result.status)) {
@@ -473,6 +473,15 @@ export class MindClient {
       throw Error("unresolved_message");
     this.commit({ pending: undefined, failed: undefined });
   }
+  editFailed(clientActionId: string) {
+    const { draft, pending, failed } = this.store.state;
+    const target = pending ?? failed;
+    if (this.busy || target?.clientActionId !== clientActionId || (pending && !this.checked))
+      throw Error("unresolved_message");
+    if (draft.text.trim() || draft.references.length || draft.attachments.length)
+      throw Error("draft_in_use");
+    this.commit({ pending: undefined, failed: undefined, draft: target.input });
+  }
   private async exclusive<T>(fn: (hub: HubServices) => Promise<T>) {
     const hub = this.current();
     if (this.busy || !this.ready) throw Error("unavailable");
@@ -572,7 +581,13 @@ export class MindClient {
                 error.code,
               )))
         )
-          this.commit({ pending: undefined, failed: operation });
+          this.commit({
+            pending: undefined,
+            failed: {
+              ...operation,
+              ...(error instanceof KotoTransportError ? { errorCode: error.code } : {}),
+            },
+          });
         else this.publish();
         throw error;
       }

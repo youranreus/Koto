@@ -267,3 +267,117 @@ test("个人助手离线阅读行支持展示无正文时的停止与失败状�
   );
   expect(errorRoot.textContent).toContain("回复未完成，请稍后重试");
 });
+
+test("移动端编程行透传启动态、停止中、重连中、思考中、折叠工具摘要、阻塞态与引导标记", () => {
+  const render = (row: Parameters<typeof MobileRow>[0]["row"]) => {
+    const el = document.createElement("div");
+    el.innerHTML = renderToStaticMarkup(createElement(MobileRow, { row }));
+    return el;
+  };
+
+  const starting = render({
+    id: "starting",
+    mode: "coding",
+    running: true,
+    startingLabel: "正在启动 Claude",
+    items: [],
+  });
+  expect(starting.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+    "正在启动 Claude",
+  );
+
+  const planning = render({
+    id: "planning",
+    mode: "coding",
+    running: true,
+    items: [],
+  });
+  expect(planning.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe("正在规划下一步");
+
+  const stopping = render({
+    id: "stopping",
+    mode: "coding",
+    running: true,
+    stopping: true,
+    items: [],
+  });
+  expect(stopping.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe("正在停止…");
+
+  const reconnecting = render({
+    id: "reconnecting",
+    mode: "coding",
+    running: true,
+    reconnecting: true,
+    items: [],
+  });
+  expect(reconnecting.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+    "正在重新连接…",
+  );
+
+  const thinkingInGroup = render({
+    id: "thinking",
+    mode: "coding",
+    running: true,
+    items: [
+      { id: "t1", kind: "tool", tool: { title: "读取文件", kind: "read", status: "completed" } },
+      { id: "th1", kind: "thinking", text: "分析代码" },
+    ],
+  });
+  expect(thinkingInGroup.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe("思考中");
+
+  const collapsedRunningTool = render({
+    id: "tool-running",
+    mode: "coding",
+    running: true,
+    items: [
+      { id: "t1", kind: "tool", tool: { title: "读取文件", kind: "read", status: "completed" } },
+      {
+        id: "t2",
+        kind: "tool",
+        tool: {
+          title: "执行命令",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "pnpm test" },
+        },
+      },
+    ],
+  });
+  expect(collapsedRunningTool.querySelector(".tailStatusRow .shimmerText")?.textContent).toContain(
+    "pnpm test",
+  );
+
+  const blocked = render({
+    id: "blocked",
+    mode: "coding",
+    running: true,
+    pendingApprovalTitle: "允许执行命令",
+    items: [],
+  });
+  expect(blocked.querySelector(".tailStatusRow")).toBeNull();
+
+  const steeredUser = render({
+    id: "u-steer",
+    mode: "coding",
+    user: true,
+    steered: true,
+    text: "顺便补上单测",
+  });
+  expect(steeredUser.querySelector(".steerBadge")?.textContent).toBe("引导");
+});
+
+test("移动端助理行支持直接渲染共享三点加载气泡", () => {
+  const el = document.createElement("div");
+  el.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "mind-waiting",
+        mode: "assistant",
+        waiting: "working",
+      },
+    }),
+  );
+  expect(el.querySelector(".assistantWaitingBubble .threeDots.working")).toBeTruthy();
+  expect(el.querySelectorAll(".assistantWaitingBubble .dot")).toHaveLength(3);
+  expect(el.querySelector(".assistantBubble")).toBeNull();
+});

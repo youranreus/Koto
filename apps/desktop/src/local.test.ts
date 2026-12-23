@@ -1352,3 +1352,103 @@ test("session plan revisions remain separate expandable records after clearing",
     { toolKind: "plan", title: "清空任务进度", text: "任务清单已清空" },
   ]);
 });
+
+test("LocalDesktop exposes session.harnessLoaded, localized failed.errorMessage without duplicate error toast, and supports editFailed on existing sessions", async () => {
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(client, { pick: async () => undefined }, vi.fn());
+  const baseSnap = client.snapshot();
+  const baseSession = {
+    sessionId: "s-1",
+    machineId: "m-1",
+    projectId: "p-1",
+    harnessId: "claude" as const,
+    title: "测试会话",
+    cwd: "/repo",
+    status: "idle" as const,
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    origin: "user" as const,
+    capabilities: {
+      resumeSession: true,
+      loadSession: true,
+      listSessions: true,
+      cancelTurn: true,
+      steerTurn: true,
+      requestPermission: true,
+      thinkingStream: true,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    },
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    harnessLoaded: false,
+    createdAt: "2026-12-23T08:00:00.000Z",
+    updatedAt: "2026-12-23T08:00:00.000Z",
+    lastActivityAt: "2026-12-23T08:00:00.000Z",
+  };
+  const failedOp = {
+    clientActionId: "fail-1",
+    sessionId: "s-1",
+    createdAt: "2026-12-23T08:01:00.000Z",
+    errorCode: "forbidden",
+    input: { prompt: "继续检查", harnessId: "claude" as const },
+  };
+  let currentFailed: typeof failedOp | undefined;
+  vi.spyOn(client, "snapshot").mockImplementation(() => ({
+    ...baseSnap,
+    connected: true,
+    detail: "ready",
+    projects: [
+      {
+        projectId: "p-1",
+        machineId: "m-1",
+        name: "Repo",
+        rootPath: "/repo",
+        createdAt: "2026-12-23T08:00:00.000Z",
+        updatedAt: "2026-12-23T08:00:00.000Z",
+      },
+    ],
+    project: {
+      projectId: "p-1",
+      machineId: "m-1",
+      name: "Repo",
+      rootPath: "/repo",
+      createdAt: "2026-12-23T08:00:00.000Z",
+      updatedAt: "2026-12-23T08:00:00.000Z",
+    },
+    session: baseSession,
+    composerTarget: { projectId: "p-1", sessionId: "s-1" },
+    failed: currentFailed,
+  }));
+  expect(desktop.view().session?.harnessLoaded).toBe(false);
+
+  vi.spyOn(client, "promptSession").mockImplementation(async () => {
+    currentFailed = failedOp;
+    throw Object.assign(Error("forbidden"), { code: "forbidden" });
+  });
+  const editSpy = vi.spyOn(client, "editFailed").mockImplementation(() => {
+    currentFailed = undefined;
+  });
+
+  const failedView = await desktop.run({
+    kind: "prompt",
+    sessionId: "s-1",
+    prompt: "继续检查",
+  });
+  expect(failedView.error).toBeUndefined();
+  expect(failedView.failed?.errorMessage).toBe("权限不足，无法发送此消息");
+
+  const editedView = await desktop.run({
+    kind: "editFailed",
+    projectId: "p-1",
+    sessionId: "s-1",
+    failedId: "fail-1",
+  });
+  expect(editSpy).toHaveBeenCalledWith("fail-1");
+  expect(editedView.error).toBeUndefined();
+  desktop.close();
+});
