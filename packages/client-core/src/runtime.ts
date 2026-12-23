@@ -13,6 +13,7 @@ export const targetSchema = z.strictObject({
   turnId: z.string().min(1),
 });
 const questionAnswer = z.strictObject({
+  selectedOptionIds: z.array(z.string().min(1)).nonempty().optional(),
   id: z.string().min(1),
   selectedOptionId: z.string().min(1).optional(),
   text: z.string().trim().min(1).optional(),
@@ -65,8 +66,18 @@ const questionsSchema = z
         .min(1)
         .refine((id) => id !== "__proto__"),
       question: z.string().min(1),
+      header: z.string().nullish(),
+      required: z.boolean().optional(),
+      allowCustom: z.boolean().optional(),
+      multiSelect: z.boolean().optional(),
       options: z
-        .array(z.object({ label: z.string().min(1), description: z.string().optional() }))
+        .array(
+          z.object({
+            label: z.string().min(1),
+            value: z.string().min(1).optional(),
+            description: z.string().nullish(),
+          }),
+        )
         .nullish(),
     }),
   )
@@ -75,10 +86,19 @@ const questionsSchema = z
     (questions) =>
       new Set(questions.map((q) => q.id)).size === questions.length &&
       questions.every(
-        (q) => !q.options || new Set(q.options.map((o) => o.label)).size === q.options.length,
+        (q) =>
+          !q.options || new Set(q.options.map((o) => o.value ?? o.label)).size === q.options.length,
       ),
   );
 export type RuntimeQuestion = z.infer<typeof questionsSchema>[number];
+
+export function isAsyncQuestion(request: RuntimeRequest) {
+  return (
+    request.kind === "elicitation" &&
+    request.requestedSchema?.async === true &&
+    request.requestId.startsWith("async:")
+  );
+}
 
 export function runtimeQuestions(request: RuntimeRequest) {
   const questions = request.requestedSchema?.questions;
@@ -87,25 +107,34 @@ export function runtimeQuestions(request: RuntimeRequest) {
   return questionsSchema.safeParse(questions).data ?? [];
 }
 
-function codexAnswers(questions: RuntimeQuestion[], answer: RuntimeAnswer) {
+function questionAnswers(questions: RuntimeQuestion[], answer: RuntimeAnswer) {
   const { answers, selectedOptionId, text } = answer;
-  if (!questions.length || (answers && (selectedOptionId || text))) throw Error("invalid_reply");
-  const replies = answers ?? [{ id: questions[0]?.id, selectedOptionId, text }];
-  if (replies.length !== questions.length) throw Error("incomplete_reply");
+  const first = questions[0];
+  if (!first || (answers && (selectedOptionId || text)) || (!answers && questions.length !== 1))
+    throw Error("invalid_reply");
+  const replies = answers ?? [{ id: first.id, selectedOptionId, text }];
+  const byId = new Map(replies.map((reply) => [reply.id, reply]));
+  if (byId.size !== replies.length) throw Error("duplicate_reply");
   const values: Record<string, string | string[]> = {};
   for (const question of questions) {
-    const reply = replies.find((r) => r.id === question.id);
-    if (!reply || (!reply.text && !reply.selectedOptionId)) throw Error("missing_answer");
+    const reply = byId.get(question.id);
+    if (!reply && question.required === false) continue;
+    if (!reply) throw Error("missing_answer");
+    byId.delete(question.id);
+    const choices =
+      reply.selectedOptionIds ?? (reply.selectedOptionId ? [reply.selectedOptionId] : []);
     if (
-      reply.selectedOptionId &&
-      !question.options?.some((o) => o.label === reply.selectedOptionId)
+      (reply.selectedOptionIds && (!question.multiSelect || reply.selectedOptionId)) ||
+      new Set(choices).size !== choices.length ||
+      choices.some((value) => !question.options?.some((o) => (o.value ?? o.label) === value)) ||
+      (reply.text && question.allowCustom === false)
     )
       throw Error("invalid_choice");
-    const value = reply.selectedOptionId ?? reply.text;
-    if (!value) throw Error("missing_answer");
-    values[question.id] =
-      reply.selectedOptionId && reply.text ? [reply.selectedOptionId, reply.text] : value;
+    const parts = reply.text ? [...choices, reply.text] : choices;
+    if (!parts[0]) throw Error("missing_answer");
+    values[question.id] = question.multiSelect || parts.length > 1 ? parts : parts[0];
   }
+  if (byId.size) throw Error("unknown_question");
   return {
     ...(selectedOptionId ? { selectedOptionId } : {}),
     ...(text ? { text } : {}),
@@ -153,7 +182,7 @@ function elicitation(request: RuntimeRequest, answer: RuntimeAnswer) {
     sessionId,
     requestId,
     decision,
-    responsePayload: questions ? codexAnswers(questions, answer) : formAnswers(request, answer),
+    responsePayload: questions ? questionAnswers(questions, answer) : formAnswers(request, answer),
     ...(selectedOptionId ? { selectedOptionId } : {}),
   };
 }

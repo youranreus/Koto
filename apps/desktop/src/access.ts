@@ -143,11 +143,20 @@ function validAnswers(value: unknown): value is NonNullable<RuntimeAnswer["answe
         !!item &&
         typeof item === "object" &&
         !Array.isArray(item) &&
-        Object.keys(item).every((key) => ["id", "selectedOptionId", "text"].includes(key)) &&
+        Object.keys(item).every((key) =>
+          ["id", "selectedOptionId", "selectedOptionIds", "text"].includes(key),
+        ) &&
         nonempty(item.id) &&
         (item.selectedOptionId === undefined || nonempty(item.selectedOptionId)) &&
         (item.text === undefined || nonempty(item.text)) &&
-        (item.selectedOptionId !== undefined || item.text !== undefined),
+        (item.selectedOptionIds === undefined ||
+          (Array.isArray(item.selectedOptionIds) &&
+            item.selectedOptionIds.length > 0 &&
+            item.selectedOptionIds.every(nonempty) &&
+            item.selectedOptionId === undefined)) &&
+        (item.selectedOptionId !== undefined ||
+          item.selectedOptionIds !== undefined ||
+          item.text !== undefined),
     )
   );
 }

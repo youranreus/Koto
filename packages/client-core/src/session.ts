@@ -22,6 +22,7 @@ import {
   turnToolCallDeltaPayloadSchema,
 } from "@koto/protocol";
 import { CursorTracker, sessionChannel } from "@koto/transport";
+import { isAsyncQuestion } from "./runtime.ts";
 
 function toolId(payload: EventFrame["payload"]) {
   const tool = payload.toolCall;
@@ -209,7 +210,7 @@ export class SessionFeed {
       const request = runtimeRequestSchema.parse(raw);
       if (
         request.sessionId !== session.sessionId ||
-        request.turnId !== session.activeTurnId ||
+        (request.turnId !== session.activeTurnId && !isAsyncQuestion(request)) ||
         request.status !== "pending" ||
         this.runtime.has(request.requestId)
       )
@@ -277,7 +278,7 @@ export class SessionFeed {
         this.session.activeTurnId = turnId;
         this.session.status = "running";
         this.clearDraft();
-        this.runtime.clear();
+        this.clearSynchronousRequests();
         this.durableSteps.clear();
         this.finalized = false;
         this.thinkingFinal = false;
@@ -308,11 +309,14 @@ export class SessionFeed {
           created !== (request.status === "pending")
         )
           throw Error("invalid_runtime");
-        if (turnId === this.session.activeTurnId) {
+        if (turnId === this.session.activeTurnId || isAsyncQuestion(request)) {
           if (created) this.runtime.set(request.requestId, request);
           else this.runtime.delete(request.requestId);
           this.session.pendingRuntimeRequestCount = this.runtime.size;
-          this.session.status = this.runtime.size ? "awaiting_approval" : "running";
+          if (!isAsyncQuestion(request))
+            this.session.status = [...this.runtime.values()].some((r) => !isAsyncQuestion(r))
+              ? "awaiting_approval"
+              : "running";
         }
       } else if (frame.event === "session.harness.resumed") {
         this.session.harnessLoaded = true;
@@ -336,6 +340,12 @@ export class SessionFeed {
     if (frame.timestamp) this.session.lastActivityAt = frame.timestamp;
     this.events.push(frame);
     return true;
+  }
+
+  private clearSynchronousRequests() {
+    for (const [key, request] of this.runtime)
+      if (!isAsyncQuestion(request)) this.runtime.delete(key);
+    this.session.pendingRuntimeRequestCount = this.runtime.size;
   }
 
   private applyFinal(frame: EventFrame) {
@@ -366,8 +376,8 @@ export class SessionFeed {
         const { status } = sessionTurnEndedPayloadSchema.parse(frame.payload);
         this.session.status = status === "failed" || status === "interrupted" ? status : "idle";
         delete this.session.activeTurnId;
-        this.runtime.clear();
-        this.session.pendingRuntimeRequestCount = 0;
+        this.clearSynchronousRequests();
+
         this.clearDraft();
         this.finalized = true;
       }

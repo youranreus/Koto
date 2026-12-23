@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import {
   harnessCatalogGetResultSchema,
+  isAsyncQuestion,
   type LocalClient,
   type LocalConnection,
   type LocalDraft,
@@ -12,6 +13,7 @@ import {
   runtimeQuestions,
 } from "@koto/client-core";
 import {
+  runtimeRequestSchema,
   sessionHandoffReceivedPayloadSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionTelemetryUpdatedPayloadSchema,
@@ -173,6 +175,19 @@ function requestTitle(title: string) {
     .replace(/^Modify files in /, "修改以下目录中的文件：");
 }
 
+export function questionHistory(request: RuntimeRequest) {
+  const questions = runtimeQuestions(request);
+  return questions
+    ?.map((q) => {
+      const raw = request.responsePayload?.[q.id];
+      const answers = (Array.isArray(raw) ? raw : [raw])
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => q.options?.find((o) => (o.value ?? o.label) === value)?.label ?? value);
+      return [q.question, answers.join("、")].filter(Boolean).join("\n");
+    })
+    .join("\n\n");
+}
+
 function card(request: RuntimeRequest): RequestCard {
   const { sessionId, turnId, requestId, title, message, kind, toolCall } = request;
   const toolData = toolCall ? extractToolData(toolCall.rawInput, toolCall.rawOutput) : undefined;
@@ -217,7 +232,14 @@ function card(request: RuntimeRequest): RequestCard {
   const choices = request.options
     .filter((option) => option.kind === "choice" && !option.decision)
     .map(({ optionId, name }) => ({ id: optionId, name }));
-  return { ...header, kind, choices, questions: runtimeQuestions(request) };
+  return {
+    ...header,
+    kind,
+    choices,
+    async: isAsyncQuestion(request),
+    dismissible: request.requestedSchema?.dismissible === true,
+    questions: runtimeQuestions(request),
+  };
 }
 
 const toolStatuses = new Map([
@@ -592,11 +614,15 @@ export function transcript(
             : undefined;
         const resolvedKind = kind === "permission" || kind === "elicitation" ? kind : undefined;
         const resolvedStatus = status === "resolved" || status === "cancelled" ? status : undefined;
+        const question =
+          kind === "elicitation" ? runtimeRequestSchema.safeParse(request).data : undefined;
+        const detail = question && questionHistory(question);
         const resolution: LocalView["rows"][number]["requestResolution"] =
           typeof requestId === "string" && resolvedKind && resolvedStatus
             ? {
                 requestId,
                 kind: resolvedKind,
+                ...(detail ? { detail } : {}),
                 status: resolvedStatus,
                 ...(isDecision(decision) ? { decision } : {}),
                 ...(typeof reqTitle === "string" ? { title: requestTitle(reqTitle) } : {}),

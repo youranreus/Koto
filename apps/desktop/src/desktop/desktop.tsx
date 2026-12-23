@@ -108,6 +108,7 @@ import {
 import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
 import { OnboardingModal } from "./onboarding-modal.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
+import { useQuestionDrafts } from "./question-card.tsx";
 import { revealWorkspacePath } from "./reveal-file.ts";
 import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
@@ -1118,7 +1119,7 @@ function turns(
 
     if (row.eventKind === "request_resolved") {
       const res = row.requestResolution;
-      if (res?.toolCallId) {
+      if (res?.toolCallId && !res.detail) {
         const matched = turn.items.find(
           (item) => item.kind !== "markdown" && item.toolCallId === res.toolCallId,
         );
@@ -1138,6 +1139,7 @@ function turns(
           kind: res.kind === "elicitation" ? "askQuestion" : "approval",
           label: res.title ?? row.text,
           approvalTitle: res.title,
+          detail: res.detail,
           approvalDecision: res.status === "cancelled" ? "cancelled" : res.decision,
           status:
             res.status === "cancelled"
@@ -1191,8 +1193,10 @@ function turns(
     latest.isStopping = opts.isStopping && latest.isGenerating;
     latest.isReconnecting = !view.connected && latest.isGenerating;
     latest.startingLabel = latest.isGenerating ? opts.startingLabel : undefined;
-    latest.awaitingInput = !!view.requests?.length || !view.connected;
-    const activeRequest = view.requests?.[0];
+    const activeRequest = view.requests?.find(
+      (request) => request.kind !== "elicitation" || !request.async,
+    );
+    latest.awaitingInput = !!activeRequest || !view.connected;
     if (activeRequest && activeRequest.kind === "permission") {
       latest.pendingApprovalTitle = activeRequest.title;
     } else if (activeRequest && activeRequest.kind === "elicitation") {
@@ -3027,6 +3031,12 @@ function ConnectedWindow({
       </div>
     ) : null;
 
+  const questionDrafts = useQuestionDrafts(
+    composerKey,
+    view.requests,
+    view.connected && view.detail === "ready",
+  );
+  const pendingRequest = view.requests?.[0];
   const requests = (
     <>
       {showPendingReceiptBanner && (
@@ -3044,13 +3054,15 @@ function ConnectedWindow({
       )}
       {view.requests && view.requests.length > 0 && (
         <HoistedRequests
+          questionDrafts={questionDrafts}
           requests={view.requests}
           disabled={busy || isStopping || !view.connected || view.detail !== "ready"}
           offline={!view.connected}
           expired={
-            isStopping ||
-            !view.turnActive ||
-            Boolean(view.stopTarget && view.requests[0]?.turnId !== view.stopTarget.turnId)
+            !(pendingRequest?.kind === "elicitation" && pendingRequest.async) &&
+            (isStopping ||
+              !view.turnActive ||
+              Boolean(view.stopTarget && pendingRequest?.turnId !== view.stopTarget.turnId))
           }
           onAnswer={(answer) => run({ kind: "answer", ...answer })}
         />
