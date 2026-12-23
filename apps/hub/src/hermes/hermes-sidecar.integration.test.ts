@@ -286,6 +286,71 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(isPidAlive(newPid)).toBe(false);
   });
 
+  it.each(["ANSWER", "TIMEOUT"])(
+    "bridges native clarify %s within the original Mind turn",
+    async (mode) => {
+      const { hub, httpUrl, wsUrl } = await startHubWithHermes();
+      const { mux } = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac");
+      const phone = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "phone");
+      const {
+        session: { sessionId },
+      } = (await mux.request("mind.session.create", {})) as unknown as MindSessionCreateResult;
+      const events: EventFrame[] = [];
+      mux.onEvent((e) => events.push(e));
+      await mux.subscribe({
+        id: "hub",
+        channel: EVENTS_CHANNEL,
+        epochId: hub.getEpochId(),
+        afterSeq: 0,
+      });
+      const live: EphemeralFrame[] = [];
+      mux.onEphemeral((e) => live.push(e));
+      await mux.subscribe({ id: "live", channel: sessionChannel(sessionId) });
+
+      await mux.request("mind.session.send", { sessionId, text: "[NATIVE_" + mode + "]" });
+      await waitFor(
+        () =>
+          live.some((e) => e.event === "mind.tool.progress" && e.payload.toolName === "clarify"),
+        2000,
+        "native clarify card",
+      );
+      const read = async () =>
+        (await phone.mux.request("mind.session.get", {
+          sessionId,
+        })) as unknown as MindSessionGetResult;
+      const request = (await read()).activeMessages?.find(
+        (m) => m.questionRequest,
+      )?.questionRequest;
+      if (!request) throw Error("no active question");
+      expect(request.requestedSchema?.questions).toMatchObject([
+        { id: "q0", multiSelect: true },
+        { id: "q1" },
+      ]);
+      const answer = () =>
+        phone.mux.request("mind.session.send", {
+          sessionId,
+          text: "回答",
+          questionResponse: {
+            requestId: request.requestId,
+            decision: "accept",
+            responsePayload: { q0: ["甲", "乙"], q1: "好" },
+          },
+        });
+      if (mode === "ANSWER") await answer();
+      await waitFor(() => events.some((e) => e.event === "mind.turn.completed"), 3000, "completed");
+      const completed = events.find((e) => e.event === "mind.turn.completed");
+      const reply = JSON.parse(String(completed?.payload.text));
+      if (mode === "ANSWER")
+        expect(reply).toEqual({ outcome: "submitted", answers: { q0: '["甲","乙"]', q1: "好" } });
+      else expect(reply.outcome).toBe("timed_out");
+      expect((await read()).messages.find((m) => m.questionRequest)?.questionRequest?.status).toBe(
+        mode === "ANSWER" ? "resolved" : "cancelled",
+      );
+      await expect(answer()).rejects.toThrow();
+      expect(events.filter((e) => e.event === "mind.turn.started")).toHaveLength(1);
+    },
+  );
+
   it("keeps an explicit Mind question after completion and accepts only one device's answer", async () => {
     const { hub, httpUrl, wsUrl } = await startHubWithHermes();
     const { mux } = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac");
@@ -430,6 +495,12 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       })) as unknown as MindSessionGetResult;
     expect((await read(10)).activeMessages?.map((m) => m.text)).toEqual(["适配", "B"]);
     await waitFor(() => events.some((e) => e.event === "mind.turn.completed"), 3000, "completed");
+    // Durable events and live updates are delivered on independent channels.
+    await waitFor(
+      () => live.some((e) => e.event === "mind.message.delta" && e.payload.delta === "总结"),
+      3000,
+      "final delta",
+    );
     expect(live.findLast((e) => e.event === "mind.message.delta")?.payload.timeline).toMatchObject([
       { text: "适配器" },
       { text: "B" },

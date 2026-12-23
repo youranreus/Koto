@@ -279,7 +279,9 @@ def _on_pre_llm_call(
             return None
         return {"context": rendered + """
 
-When asking the user a choice or a set of questions, append exactly one
+Use the native clarify tool when you need an answer during this turn.
+Never repeat a clarify request in your final reply. For an asynchronous
+question that the user can answer after the turn ends, append exactly one
 <koto-question> JSON block on its own line at the end of your final reply.
 Keep any introductory context outside it. Don't repeat questions as plain text.
 Use unique IDs and distinct option values. Omit options for free text.

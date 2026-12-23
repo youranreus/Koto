@@ -280,10 +280,11 @@ export class MindClient {
       throw Error("wrong_session");
     if (this.questionAttempts.size) {
       const pending = new Set(
-        result.messages.flatMap(({ questionRequest: request }) =>
-          request?.status === "pending"
-            ? [JSON.stringify([sessionId, request.turnId, request.requestId])]
-            : [],
+        [...result.messages, ...(result.activeMessages ?? [])].flatMap(
+          ({ questionRequest: request }) =>
+            request?.status === "pending"
+              ? [JSON.stringify([sessionId, request.turnId, request.requestId])]
+              : [],
         ),
       );
       for (const key of this.questionAttempts.keys()) {
@@ -454,7 +455,7 @@ export class MindClient {
     const answer = answerSchema.parse(input);
     const { sessionId, turnId, requestId, decision } = answer;
     const hub = this.current();
-    const request = this.messages.find(
+    const request = [...this.messages, ...this.activeMessages].find(
       (m) =>
         m.role === "assistant" &&
         m.sessionId === sessionId &&

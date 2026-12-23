@@ -19,7 +19,7 @@ export class MindTimeline {
     this.turnId = turnId;
     this.rows = rows;
     for (const row of rows)
-      if (row.role === "assistant") {
+      if (row.role === "assistant" && !row.questionRequest) {
         this.segment =
           Number(row.messageId.split(":").at(-1)) + (row.status === "complete" ? 1 : 0);
       }

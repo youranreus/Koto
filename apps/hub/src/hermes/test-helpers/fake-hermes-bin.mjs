@@ -604,6 +604,7 @@ function runGatewayServer() {
         },
       });
 
+      const clarifications = new Map();
       client.onMessage((raw) => {
         let msg;
         try {
@@ -620,8 +621,17 @@ function runGatewayServer() {
             error: { code, message, ...(data !== undefined ? { data } : {}) },
           });
 
+        if (!method && clarifications.has(id)) {
+          clarifications.get(id)(msg.result);
+          clarifications.delete(id);
+          return;
+        }
         if (method === "client.capabilities") {
-          reply({ server_requests: ["approval", "clarify"], declines_not_shown: true });
+          reply({
+            canonical_clarify_batch: true,
+            server_requests: ["approval", "clarify"],
+            declines_not_shown: true,
+          });
           return;
         }
 
@@ -952,6 +962,45 @@ function runGatewayServer() {
             execution_generation: s.execution_generation || 1,
             turn_id: turnId,
           });
+
+          if (text.startsWith("[NATIVE_") && params.clarify_batch) {
+            const requestId = "srq-" + turnId;
+            broadcastInteractiveEvent("message.start", liveId, { turn_id: turnId });
+            clarifications.set(requestId, (result) => {
+              const content = JSON.stringify(result);
+              s.messages.push({ role: "assistant", content, turn_id: turnId });
+              s.running = false;
+              saveState();
+              broadcastInteractiveEvent("message.complete", liveId, {
+                turn_id: turnId,
+                status: "complete",
+                text: content,
+              });
+            });
+            client.sendJson({
+              jsonrpc: "2.0",
+              id: requestId,
+              method: "clarify",
+              params: {
+                session_id: liveId,
+                questions: [
+                  { qid: "q0", question: "选哪些？", choices: ["甲", "乙"], multi_select: true },
+                  { qid: "q1", question: "说明？", multi_select: false },
+                ],
+              },
+            });
+            if (text === "[NATIVE_TIMEOUT]")
+              setTimeout(
+                () =>
+                  broadcastInteractiveEvent("request.cancel", liveId, {
+                    id: requestId,
+                    method: "clarify",
+                    reason: "timeout",
+                  }),
+                300,
+              );
+            return;
+          }
 
           if (text.includes("[TRIGGER_UNKNOWN]")) {
             s.running = false;

@@ -103,6 +103,7 @@ import {
   mindTurnStatusSchema,
   mindTurnUnknownPayloadSchema,
   mindUnknownTurnSchema,
+  type RuntimeRequest,
 } from "@koto/protocol";
 import { createKotoError, isKotoTransportError, KotoTransportError } from "@koto/transport";
 import {
@@ -113,10 +114,10 @@ import type { SituationTaskSummary } from "../context/situation.ts";
 import type { HubStore } from "../store.ts";
 import { HermesConfigStore } from "./config-store.ts";
 import { type MindCoalescedDelta, MindDeltaCoalescer } from "./delta-coalescer.ts";
-import type { HermesGatewayNotification } from "./gateway-client.ts";
+import type { HermesGatewayNotification, HermesServerRequest } from "./gateway-client.ts";
 import type { HermesRawKanbanEvent } from "./kanban-bridge.ts";
 import { MindTimeline } from "./mind-timeline.ts";
-import { mindAnswerText, projectQuestion, visibleMindText } from "./questions.ts";
+import { mindAnswerText, nativeQuestions, projectQuestion, visibleMindText } from "./questions.ts";
 import { type HermesInternalLoopbackConfig, HermesSidecarSupervisor } from "./supervisor.ts";
 
 export interface HermesSidecarServiceOptions {
@@ -311,6 +312,7 @@ export class HermesSidecarService {
   private timeline(sessionId: string, turnId?: string) {
     const draft = this.drafts.get(sessionId);
     if (draft && (!turnId || draft.turnId === turnId)) return draft;
+    if (draft) this.cancelClarifications(sessionId);
     const next = new MindTimeline(
       sessionId,
       turnId ?? this.activeTurnIdBySessionId.get(sessionId) ?? randomUUID(),
@@ -378,6 +380,7 @@ export class HermesSidecarService {
           sidecar: health as unknown as JsonObject,
         });
       },
+      onServerRequest: (request) => this.handleServerRequest(request),
       onGatewayEvent: (notification) => {
         this.handleGatewayNotification(notification);
       },
@@ -759,7 +762,11 @@ export class HermesSidecarService {
     if (active && session?.status === "running" && !this.drafts.has(params.sessionId))
       this.drafts.set(
         params.sessionId,
-        new MindTimeline(params.sessionId, active.turnId, active.messages),
+        new MindTimeline(
+          params.sessionId,
+          active.turnId,
+          active.messages.filter((m) => m.questionRequest?.status !== "pending"),
+        ),
       );
     const unknownTurn = this.unknownTurns.get(params.sessionId);
     const resolvedSession = this.buildMindSession({
@@ -789,6 +796,93 @@ export class HermesSidecarService {
     });
   }
 
+  private readonly clarifications = new Map<
+    string,
+    {
+      request: RuntimeRequest;
+      reply: Promise<Record<string, unknown>>;
+      settle: (result: Record<string, unknown>) => void;
+    }
+  >();
+
+  private handleServerRequest({ method, id, params }: HermesServerRequest) {
+    if (method === "approval")
+      return { choice: "deny", reason: "No interactive approval handler attached" };
+    if (method !== "clarify") throw Error("Unsupported server request");
+    const group = nativeQuestions(params.questions);
+    const sessionId =
+      typeof params.session_id === "string" ? this.resolveStoredSessionId(params.session_id) : "";
+    const draft =
+      this.drafts.get(sessionId) ??
+      (this.activeTurnIdBySessionId.has(sessionId) ? this.timeline(sessionId) : undefined);
+    if (!group || !draft || !sessionId || isChildMessage(params))
+      return { outcome: "cancelled", answers: null };
+    const requestId = `clarify:${id}`;
+    const duplicate = this.clarifications.get(requestId);
+    if (duplicate) return duplicate.reply;
+    const { promise: reply, resolve: settle } = Promise.withResolvers<Record<string, unknown>>();
+    const createdAt = new Date(this.now()).toISOString();
+    const request: RuntimeRequest = {
+      sessionId,
+      turnId: draft.turnId,
+      requestId,
+      createdAt,
+      kind: "elicitation",
+      status: "pending",
+      title: "补充提问",
+      options: [],
+      requestedSchema: { ...group, async: false },
+    };
+    const existing = draft.rows.find((m) => m.questionRequest?.requestId === requestId);
+    if (existing) existing.questionRequest = request;
+    else
+      draft.rows.push({
+        messageId: draft.turnId + ":" + requestId,
+        sessionId,
+        turnId: draft.turnId,
+        createdAt,
+        role: "assistant",
+        text: "",
+        status: "complete",
+        questionRequest: request,
+      });
+    this.clarifications.set(requestId, { request, settle, reply });
+    this.publishClarification(request);
+    return reply;
+  }
+
+  private publishClarification(request: RuntimeRequest) {
+    const { sessionId, turnId, requestId, status } = request;
+    const draft = this.drafts.get(sessionId);
+    if (!draft || draft.turnId !== turnId) return;
+    this.store.saveMindTimeline(sessionId, turnId, true, draft.rows);
+    this.onMindEphemeral(
+      sessionId,
+      "mind.tool.progress",
+      mindToolProgressPayloadSchema.parse({
+        sessionId,
+        turnId,
+        toolName: "clarify",
+        toolCallId: requestId,
+        status,
+        timeline: draft.visibleRows,
+      }) as unknown as JsonObject,
+    );
+  }
+
+  private cancelClarifications(sessionId?: string, requestId?: string, reason = "interrupted") {
+    for (const [id, { request, settle }] of this.clarifications) {
+      if ((sessionId && request.sessionId !== sessionId) || (requestId && id !== requestId))
+        continue;
+      this.clarifications.delete(id);
+      request.status = "cancelled";
+      request.resolvedAt = new Date(this.now()).toISOString();
+      request.resolutionReason = reason;
+      settle({ outcome: reason === "timeout" ? "timed_out" : "cancelled", answers: null });
+      this.publishClarification(request);
+    }
+  }
+
   private readonly answering = new Set<string>();
 
   async sendMindMessage(
@@ -797,6 +891,30 @@ export class HermesSidecarService {
   ): Promise<MindSessionSendResult> {
     const response = params.questionResponse;
     if (!response) return this.submitMindMessage(params);
+    const pending = this.clarifications.get(response.requestId);
+    if (pending && pending.request.sessionId === params.sessionId) {
+      const { request, settle } = pending;
+      mindAnswerText(request, response);
+      const answers = Object.fromEntries(
+        Object.entries(response.responsePayload).map(([key, value]) => [
+          key,
+          Array.isArray(value) ? JSON.stringify(value) : value,
+        ]),
+      );
+      this.clarifications.delete(request.requestId);
+      request.status = "resolved";
+      request.decision = response.decision;
+      request.responsePayload = response.responsePayload;
+      if (clientActionId) request.resolvedByClientActionId = clientActionId;
+      request.resolvedAt = new Date(this.now()).toISOString();
+      settle(
+        response.decision === "accept"
+          ? { outcome: "submitted", answers }
+          : { outcome: "cancelled", answers: null },
+      );
+      this.publishClarification(request);
+      return { sessionId: params.sessionId, turnId: request.turnId, status: "streaming" };
+    }
     const key = JSON.stringify([params.sessionId, response.requestId]);
     const timeline = this.store
       .mindTimelines(params.sessionId)
@@ -885,6 +1003,7 @@ export class HermesSidecarService {
     const raw = await gw.call("prompt.submit", {
       session_id: liveSessionId,
       text: promptText,
+      ...(gw.capabilities?.canonical_clarify_batch === true ? { clarify_batch: true } : {}),
       submission_id: submissionId ?? `sub-${randomUUID()}`,
     });
     this.updateSessionMetaFromRaw(params.sessionId, raw);
@@ -1054,6 +1173,7 @@ export class HermesSidecarService {
     this.updateSessionMetaFromRaw(params.sessionId, raw);
 
     const interrupted = raw.interrupted !== false;
+    if (interrupted) this.cancelClarifications(params.sessionId);
     const status =
       typeof raw.status === "string" && raw.status.length > 0
         ? raw.status
@@ -1455,6 +1575,7 @@ export class HermesSidecarService {
   }
 
   private clearLiveSession(storedSessionId: string): void {
+    this.cancelClarifications(storedSessionId);
     const liveId = this.storedToLiveSessionId.get(storedSessionId);
     this.storedToLiveSessionId.delete(storedSessionId);
     if (liveId !== undefined) {
@@ -1466,6 +1587,7 @@ export class HermesSidecarService {
   }
 
   private clearAllLiveSessions(): void {
+    this.cancelClarifications();
     this.storedToLiveSessionId.clear();
     this.liveToStoredSessionId.clear();
     this.sessionMeta.clear();
@@ -1825,6 +1947,14 @@ export class HermesSidecarService {
         });
       }
 
+      if (type === "request.cancel" && payload.method === "clarify" && payload.id !== undefined) {
+        this.cancelClarifications(
+          sessionId,
+          "clarify:" + String(payload.id),
+          String(payload.reason ?? "cancelled"),
+        );
+        return;
+      }
       if (type === "message.start") {
         const turnId =
           typeof payload.turn_id === "string" && payload.turn_id.length > 0
@@ -1988,6 +2118,7 @@ export class HermesSidecarService {
       if (type === "message.complete" || (type === "error" && this.drafts.has(sessionId))) {
         const active = this.activeTurnIdBySessionId.get(sessionId);
         if (active && typeof payload.turn_id === "string" && payload.turn_id !== active) return;
+        this.cancelClarifications(sessionId);
         // Flush any buffered deltas strictly BEFORE emitting mind.turn.completed.
         this.deltaCoalescer.flushSession(sessionId);
 

@@ -487,7 +487,7 @@ public struct MindActiveTurnDraft: Codable, Sendable, Equatable {
 public struct MindSessionDetailState: Codable, Sendable, Equatable {
     public let sessionId: String
     public var pendingQuestions: [KotoRuntimeRequest] {
-        transcript.compactMap { entry in
+        (transcript + (activeDraft?.timeline ?? []).map(MindTranscriptEntry.init(from:))).compactMap { entry in
             guard let request = entry.questionRequest, request.status == .pending,
                   request.sessionId == sessionId, request.questionGroup != nil else { return nil }
             return request

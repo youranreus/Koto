@@ -57,3 +57,18 @@ export function mindAnswerText(
   }
   return formatQuestionAnswers(questions, content, invalid);
 }
+
+// Hermes sends the whole batch on one reverse RPC. Keep its qids and display
+// choices verbatim: Hermes maps the displayed labels back to original values.
+export function nativeQuestions(raw: unknown) {
+  const questions = Array.isArray(raw)
+    ? raw.map((q) => ({
+        id: q?.qid,
+        question: q?.question,
+        multiSelect: q?.multi_select === true,
+        options: Array.isArray(q?.choices) ? q.choices.map((label: unknown) => ({ label })) : [],
+      }))
+    : [];
+  const group = mindQuestionGroupSchema.safeParse({ questions, dismissible: true });
+  return group.success ? group.data : undefined;
+}

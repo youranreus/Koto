@@ -2169,6 +2169,14 @@ extension MultiMachineMindKanbanStoreTests {
             return .init(messageId: "m", sessionId: sid, role: .assistant,
                          questionRequest: request, text: "", createdAt: request.createdAt)
         }
+        var running = MindSessionDetailState(sessionId: sid)
+        var active = MindActiveTurnDraft(sessionId: sid, turnId: "t")
+        active.restore([question(.pending)])
+        running.activeDraft = active
+        #expect(running.pendingQuestions.map(\.requestId) == ["q"])
+        active.restore([question(.cancelled)])
+        running.activeDraft = active
+        #expect(running.pendingQuestions.isEmpty)
         box.setPersistedMessages([question(.pending)])
         let opened = try await store.openMindSession(sid)
         let request = try #require(opened.pendingQuestions.first)
