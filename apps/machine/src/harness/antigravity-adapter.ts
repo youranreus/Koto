@@ -19,9 +19,36 @@ import type {
 } from "./adapter.ts";
 import { asRecord } from "./shared.ts";
 import { resetTime } from "./subscription-usage.ts";
+import { runTitleCommand } from "./title-command.ts";
 
 export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
   private readonly settingsFile: string | undefined;
+  async generateTitle(
+    prompt: string,
+    model: string | undefined,
+    controller: AbortController,
+  ): Promise<string> {
+    if (this.args[0] !== "acp") return "";
+    return runTitleCommand(
+      this.command,
+      [
+        "--print",
+        "--disable-slash-commands",
+        "--sandbox",
+        "--mode",
+        "plan",
+        "--effort",
+        "low",
+        "--print-timeout",
+        "45s",
+        ...(model ? ["--model", model] : []),
+      ],
+      this.buildSpawnEnv(),
+      prompt,
+      controller.signal,
+    );
+  }
+
   async readSubscriptionUsage(): Promise<SubscriptionWindow[] | null> {
     const args = this.args[0] === "acp" ? [] : this.args;
     const { stdout } = await promisify(execFile)(this.command, [...args, "usage", "--json"], {

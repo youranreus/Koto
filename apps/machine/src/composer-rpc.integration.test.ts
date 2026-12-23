@@ -204,11 +204,9 @@ describe("MachineDaemon composer mentions & skill RPCs (Issue #69)", () => {
     );
     expect(promptResult.turn.turnId).toBeTruthy();
 
-    // Wait briefly for the fake Claude SDK turn to receive the prompt
-    const deadline = Date.now() + 5_000;
-    while (fakeClaude.receivedPrompts.length === 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(fakeClaude.receivedPrompts[0]).toBe("/review check $PATH in [auth.ts](src/auth.ts)");
+    // The independent title query can reach the SDK before the main session.
+    await expect
+      .poll(() => fakeClaude.receivedPrompts)
+      .toContain("/review check $PATH in [auth.ts](src/auth.ts)");
   });
 });

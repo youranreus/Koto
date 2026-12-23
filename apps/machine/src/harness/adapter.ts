@@ -275,6 +275,11 @@ export interface HarnessPromptResult {
  * Enforces the 1 Coding Session <-> 1 Harness lifecycle invariant.
  */
 export interface HarnessAdapter {
+  generateTitle?(
+    prompt: string,
+    model: string | undefined,
+    controller: AbortController,
+  ): Promise<string>;
   readonly harnessId: HarnessId;
   getDefaultCapabilities(): HarnessCapabilities;
   supportsStrategy?(

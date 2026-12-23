@@ -1138,6 +1138,40 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     return createDefaultClaudeCapabilities();
   }
 
+  async generateTitle(
+    prompt: string,
+    model: string | undefined,
+    controller: AbortController,
+  ): Promise<string> {
+    const env = this.buildSpawnEnv();
+    const path = resolveExecutablePath(this.cliPath ?? "claude", env);
+    if (this.cliPath && !path) return "";
+    const query = this.queryFn({
+      prompt,
+      options: {
+        env,
+        cwd: tmpdir(),
+        ...(path ? { pathToClaudeCodeExecutable: path } : {}),
+        model: model ?? "haiku",
+        abortController: controller,
+        persistSession: false,
+        maxTurns: 1,
+        tools: [],
+        strictMcpConfig: true,
+        settingSources: [],
+        permissionMode: "dontAsk",
+      },
+    });
+    try {
+      for await (const message of query) {
+        if (message.type === "result" && message.subtype === "success") return message.result;
+      }
+      return "";
+    } finally {
+      query.close();
+    }
+  }
+
   async readSubscriptionUsage(expected?: HarnessAccountInfo): Promise<SubscriptionWindow[] | null> {
     const env = this.buildSpawnEnv();
     const path = resolveExecutablePath(this.cliPath ?? "claude", env);

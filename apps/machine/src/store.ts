@@ -59,8 +59,9 @@ import {
   sessionChannel,
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
+import { firstQuestionTitle } from "./session-title.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 16;
+export const MACHINE_DB_SCHEMA_VERSION = 17;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -112,6 +113,7 @@ interface CodingSessionRow {
   harness_id: string;
   harness_session_id: string | null;
   title: string;
+  awaiting_title: number;
   cwd: string;
   worktree_id: string | null;
   worktree_path: string | null;
@@ -297,6 +299,7 @@ export interface CreateCodingSessionInput {
   readonly harnessId: HarnessId;
   readonly harnessSessionId?: string;
   readonly title: string;
+  readonly awaitingTitle?: boolean;
   readonly cwd: string;
   readonly worktreeId?: string;
   readonly worktreePath?: string;
@@ -350,7 +353,6 @@ export interface EnqueueSessionTurnInput {
   readonly model?: string;
   readonly thinkingLevel?: string;
   readonly queued: boolean;
-  readonly autoTitle?: string;
   readonly action?: "session.create" | "session.prompt";
   readonly clientActionId?: string;
 }
@@ -367,6 +369,7 @@ export interface DeleteCodingSessionOutcome {
 }
 
 export interface EnqueueSessionTurnOutcome {
+  readonly claimedTitle?: boolean;
   readonly session: CodingSession;
   readonly turn: SessionTurn;
   readonly queued: boolean;
@@ -958,6 +961,10 @@ export class MachineStore {
         }
         if (currentVersion < 16)
           this.db.exec("ALTER TABLE projects ADD COLUMN project_instructions TEXT");
+        if (currentVersion < 17)
+          this.db.exec(
+            "ALTER TABLE coding_sessions ADD COLUMN awaiting_title INTEGER NOT NULL DEFAULT 0",
+          );
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1832,8 +1839,8 @@ export class MachineStore {
             source_mind_session_id, source_dispatch_proposal_id,
             handoff_from_session_id, handoff_source_json, capabilities_json, latest_session_seq,
             active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
-            created_at, updated_at, last_activity_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            created_at, updated_at, last_activity_at, awaiting_title
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -1868,6 +1875,7 @@ export class MachineStore {
           session.createdAt,
           session.updatedAt,
           session.lastActivityAt,
+          input.awaitingTitle ? 1 : 0,
         );
 
       const inserted = this.insertEventInTx(
@@ -1971,6 +1979,7 @@ export class MachineStore {
           `UPDATE coding_sessions
            SET harness_session_id = ?,
                title = ?,
+               awaiting_title = ?,
                branch = ?,
                status = ?,
                runtime_mode = ?,
@@ -1989,6 +1998,7 @@ export class MachineStore {
         .run(
           harnessSessionId,
           title,
+          patch.title === undefined ? existing.awaiting_title : 0,
           branch,
           status,
           runtimeMode,
@@ -2221,15 +2231,16 @@ export class MachineStore {
       const nextStatus: CodingSessionStatus = input.queued
         ? (existingRow.status as CodingSessionStatus)
         : "running";
-      const nextTitle =
-        input.autoTitle !== undefined && input.autoTitle.trim().length > 0
-          ? input.autoTitle.trim()
-          : existingRow.title;
+      // Claim the first meaningful prompt in the same transaction as its turn.
+      const autoTitle = existingRow.awaiting_title ? firstQuestionTitle(input.prompt) : undefined;
+      const claimedTitle = autoTitle !== undefined;
+      const nextTitle = autoTitle ?? existingRow.title;
 
       this.db
         .prepare(
           `UPDATE coding_sessions
            SET title = ?,
+               awaiting_title = ?,
                status = ?,
                runtime_mode = ?,
                interaction_mode = ?,
@@ -2241,6 +2252,7 @@ export class MachineStore {
         )
         .run(
           nextTitle,
+          claimedTitle ? 0 : existingRow.awaiting_title,
           nextStatus,
           input.runtimeMode,
           input.interactionMode,
@@ -2295,6 +2307,7 @@ export class MachineStore {
         queued: input.queued,
         epochId: this.epochId,
         sessionSeq: latestSessionSeq,
+        claimedTitle,
         sessionEvents,
         machineEvent,
         deduplicated: false,

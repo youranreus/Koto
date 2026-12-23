@@ -94,7 +94,11 @@ import {
 import { LocalMcpService } from "./mcp/service.ts";
 import { answerText } from "./questions.ts";
 import { captureReplyImages } from "./reply-images.ts";
-import { extractAutoSessionTitle, formatDefaultSessionTitle } from "./session-title.ts";
+import {
+  firstQuestionTitle,
+  formatDefaultSessionTitle,
+  generateSessionTitle,
+} from "./session-title.ts";
 import type { MachineStore } from "./store.ts";
 import { generateAutoWorktreeBranch, type WorktreeManager } from "./worktree-manager.ts";
 
@@ -949,7 +953,7 @@ export class SessionManager {
     const autoTitle =
       explicitTitle === undefined || explicitTitle.length === 0
         ? params.prompt !== undefined
-          ? extractAutoSessionTitle(params.prompt)
+          ? firstQuestionTitle(params.prompt)
           : undefined
         : undefined;
     const title =
@@ -968,6 +972,7 @@ export class SessionManager {
       projectId: project.projectId,
       harnessId,
       title,
+      awaitingTitle: !explicitTitle && !params.handoffFromSessionId,
       cwd: sessionCwd,
       ...(worktreeId !== undefined ? { worktreeId } : {}),
       ...(worktreePath !== undefined ? { worktreePath } : {}),
@@ -1904,20 +1909,6 @@ export class SessionManager {
       this.activeDrafts.has(session.sessionId) ||
       latestSessionAfterWait?.activeTurnId !== undefined;
 
-    // Deterministically auto-title a newly created session on its first message if it still has the default title
-    let autoTitle: string | undefined;
-    const currentSessionForTitle = latestSessionAfterWait ?? session;
-    if (this.store.countTurnsForSession(session.sessionId) === 0) {
-      const project = this.store.getProject(currentSessionForTitle.projectId);
-      const defaultTitle =
-        project !== undefined
-          ? formatDefaultSessionTitle(project.name, currentSessionForTitle.harnessId)
-          : undefined;
-      if (defaultTitle !== undefined && currentSessionForTitle.title === defaultTitle) {
-        autoTitle = extractAutoSessionTitle(params.prompt);
-      }
-    }
-
     const outcome = this.store.enqueueSessionTurn({
       sessionId: session.sessionId,
       prompt: params.prompt,
@@ -1927,7 +1918,6 @@ export class SessionManager {
       ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
       ...(effectiveThinkingLevel !== undefined ? { thinkingLevel: effectiveThinkingLevel } : {}),
       queued: shouldQueue,
-      ...(autoTitle !== undefined ? { autoTitle } : {}),
       ...(clientActionId !== undefined ? { clientActionId, action } : {}),
     });
 
@@ -1941,6 +1931,8 @@ export class SessionManager {
       });
     }
 
+    if (outcome.claimedTitle && outcome.session.origin === "user")
+      this.startTitleGeneration(outcome.session, params.prompt);
     if (params.mindDispatch) this.dispatchedTurns.add(outcome.turn.turnId);
     for (const ev of outcome.sessionEvents) {
       this.onSessionEvent(session.sessionId, ev);
@@ -2566,6 +2558,39 @@ export class SessionManager {
     );
   }
 
+  private readonly titleRequests = new Map<string, AbortController>();
+
+  private cancelTitleGeneration(sessionId: string): void {
+    this.titleRequests.get(sessionId)?.abort();
+    this.titleRequests.delete(sessionId);
+  }
+
+  private startTitleGeneration(session: CodingSession, question: string): void {
+    const { sessionId, harnessId } = session;
+    const adapter = this.adapters.get(harnessId);
+    if (!adapter?.generateTitle) return;
+    const controller = new AbortController();
+    this.titleRequests.set(sessionId, controller);
+    const models = this.harnessCatalog?.getEntry(harnessId)?.models ?? [];
+    const lightweight = models.find(({ id }) => /mini|haiku|flash|luna/i.test(id));
+    const model = lightweight?.id ?? session.model;
+    void generateSessionTitle(adapter.generateTitle.bind(adapter), question, model, controller)
+      .then((title) => {
+        if (!title || this.titleRequests.get(sessionId) !== controller) return;
+        // No await between checking ownership and committing the Machine event.
+        const current = this.store.getSession(sessionId);
+        if (!current || current.title !== session.title || current.title === title) return;
+        const updated = this.store.updateSession(sessionId, { title }, { emitMachineEvent: true });
+        if (updated.machineEvent) this.onMachineEvent(updated.machineEvent);
+      })
+      .catch(() => {
+        // Title generation is best effort. Never fail the accepted turn.
+      })
+      .finally(() => {
+        if (this.titleRequests.get(sessionId) === controller) this.titleRequests.delete(sessionId);
+      });
+  }
+
   async renameSession(
     params: SessionRenameParams,
     clientActionId?: string,
@@ -2593,6 +2618,7 @@ export class SessionManager {
           );
         }
 
+        this.cancelTitleGeneration(existing.sessionId);
         const updated = this.store.updateSession(
           existing.sessionId,
           { title: trimmedTitle },
@@ -2725,6 +2751,7 @@ export class SessionManager {
       ...(clientActionId !== undefined ? { clientActionId } : {}),
     });
 
+    this.cancelTitleGeneration(session.sessionId);
     this.onSessionDeleted?.(session.sessionId);
     if (!outcome.deduplicated && outcome.event !== undefined) {
       this.onMachineEvent(outcome.event);
@@ -3081,6 +3108,7 @@ export class SessionManager {
       draft.throttler.dispose();
     }
     this.activeDrafts.clear();
+    for (const id of this.titleRequests.keys()) this.cancelTitleGeneration(id);
     this.delegatedSessions.clear();
     for (const waiter of this.pendingRuntimeRequests.values()) {
       waiter.resolve({ outcome: "cancelled" });

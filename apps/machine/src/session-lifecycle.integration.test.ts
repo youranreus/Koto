@@ -16,6 +16,7 @@ import type {
 import { EVENTS_CHANNEL, isKotoTransportError, LocalLoopbackAdapter } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon, type MachineDaemonOptions } from "./daemon.ts";
+import { AntigravityHarnessAdapter } from "./harness/antigravity-adapter.ts";
 import type { PtyBackend, PtyProcess, PtyProcessExitInfo } from "./pty-manager.ts";
 import { extractAutoSessionTitle } from "./session-title.ts";
 
@@ -241,6 +242,68 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     });
     await conn.close();
   });
+
+  it.each([true, false])(
+    "claims the first question once (prompt on create: %s)",
+    async (onCreate) => {
+      const adapter = new AntigravityHarnessAdapter({
+        command: process.execPath,
+        args: [FAKE_ACP_SCRIPT],
+      });
+      const answer = Promise.withResolvers<string>();
+      const prompts: string[] = [];
+      adapter.generateTitle = async (prompt) => {
+        prompts.push(prompt);
+        return answer.promise;
+      };
+      const { projectDir, daemon, discovery } = await startDaemon({
+        harnessAdapters: new Map([["antigravity", adapter]]),
+      });
+      const { mux, conn } = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+      const { project } = (await mux.request("project.register", { rootPath: projectDir })) as {
+        project: { projectId: string };
+      };
+      const question = "检查登录失败\n保留登录状态";
+      const create = () =>
+        mux.request(
+          "session.create",
+          {
+            projectId: project.projectId,
+            harnessId: "antigravity",
+            ...(onCreate ? { prompt: question } : {}),
+          },
+          { clientActionId: "title-create" },
+        ) as Promise<SessionCreateResult>;
+      const {
+        session: { sessionId },
+      } = await create();
+      await create();
+      const send = (prompt: string, clientActionId: string) =>
+        mux.request("session.prompt", { sessionId, prompt }, { clientActionId });
+      if (!onCreate) {
+        await send(question, "first");
+        await send(question, "first");
+      }
+      const current = () => daemon.getStore().getSession(sessionId);
+      expect(current()?.title).toBe("检查登录失败");
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("保留登录状态");
+      if (onCreate) {
+        answer.resolve(JSON.stringify({ title: "修复登录状态" }));
+        await waitFor(() => current()?.title === "修复登录状态");
+      } else {
+        for (const title of ["自定义", "检查登录失败"]) {
+          await mux.request("session.rename", { sessionId, title }, { clientActionId: title });
+        }
+        answer.resolve(JSON.stringify({ title: "过期标题" }));
+      }
+      await waitFor(() => current()?.status === "idle");
+      await send("后续问题", "second");
+      expect(prompts).toHaveLength(1);
+      expect(current()?.title).toBe(onCreate ? "修复登录状态" : "检查登录失败");
+      await conn.close();
+    },
+  );
 
   it("extracts deterministic auto-title by stripping Markdown/whitespace and capping at 40 chars", () => {
     expect(

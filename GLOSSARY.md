@@ -46,6 +46,9 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
+**Session Title**（会话标题）:
+用于识别 **Coding Session** 的简短名称，可由用户指定，也可根据用户的首个问题自动生成。
+
 **Steer**（引导）:
 用户向 **Coding Session** 中正在执行的轮次追加指令，让该轮次根据新信息继续执行。
 

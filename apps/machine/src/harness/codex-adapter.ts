@@ -95,6 +95,7 @@ import {
   resolveExecutablePath,
 } from "./shared.ts";
 import { quotaWindows } from "./subscription-usage.ts";
+import { runTitleCommand } from "./title-command.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 export interface CodexHarnessAdapterOptions {
@@ -596,6 +597,70 @@ function parseCodexAccountInfo(
  * token/quota telemetry, and `requestApproval` -> Runtime Request suspension.
  */
 export class CodexHarnessAdapter implements HarnessAdapter {
+  async generateTitle(
+    prompt: string,
+    model: string | undefined,
+    controller: AbortController,
+  ): Promise<string> {
+    if (this.args.length !== 1 || this.args[0] !== "app-server") return "";
+    const env = this.buildSpawnEnv();
+    // Keep the configured provider and credentials. Empty MCP tables merge with
+    // user settings, so explicitly disable each configured server.
+    const isolated = [
+      "-c",
+      "features.plugins=false",
+      "-c",
+      "features.apps=false",
+      "-c",
+      "features.connectors=false",
+      "-c",
+      "features.hooks=false",
+    ];
+    const servers: unknown = JSON.parse(
+      await runTitleCommand(
+        this.command,
+        ["mcp", "list", "--json", ...isolated],
+        env,
+        "",
+        controller.signal,
+      ),
+    );
+    if (!Array.isArray(servers)) return "";
+    const disabled: string[] = [];
+    for (const server of servers) {
+      if (typeof server?.name !== "string") return "";
+      disabled.push(`${JSON.stringify(server.name)}={enabled=false}`);
+    }
+    if (disabled.length) isolated.push("-c", `mcp_servers={${disabled.join(",")}}`);
+    return runTitleCommand(
+      this.command,
+      [
+        "exec",
+        "--ephemeral",
+        "--thread-source",
+        "thread_title",
+        "--skip-git-repo-check",
+        ...isolated,
+        "--sandbox",
+        "read-only",
+        "--no-subagents",
+        "-c",
+        "features.shell_tool=false",
+        "-c",
+        "features.codex_hooks=false",
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        'model_reasoning_effort="low"',
+        ...(model ? ["--model", model] : []),
+        "-",
+      ],
+      env,
+      prompt,
+      controller.signal,
+    );
+  }
+
   async readSubscriptionUsage(expected?: HarnessAccountInfo) {
     const client = new AcpJsonRpcClient({
       command: this.command,
