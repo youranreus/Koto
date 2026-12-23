@@ -2393,6 +2393,37 @@ public enum KotoMindMessageRole: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMindQuestionDecision: Codable, Sendable, Equatable {
+    case accept
+    case decline
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "accept":
+            self = .accept
+        case "decline":
+            self = .decline
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .accept:
+            try container.encode("accept")
+        case .decline:
+            try container.encode("decline")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMindReferenceSource: Codable, Sendable, Equatable {
     case messageExplicit
     case messageInline
@@ -7249,6 +7280,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
     public let messageId: String
     public let sessionId: String
     public let role: KotoMindMessageRole
+    public let questionRequest: KotoRuntimeRequest?
     public let text: String
     public let reasoning: String?
     public let toolName: String?
@@ -7261,6 +7293,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
         messageId: String,
         sessionId: String,
         role: KotoMindMessageRole,
+        questionRequest: KotoRuntimeRequest? = nil,
         text: String,
         reasoning: String? = nil,
         toolName: String? = nil,
@@ -7272,6 +7305,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
         self.messageId = messageId
         self.sessionId = sessionId
         self.role = role
+        self.questionRequest = questionRequest
         self.text = text
         self.reasoning = reasoning
         self.toolName = toolName
@@ -7398,6 +7432,22 @@ public struct KotoMindProviderApiKeyStatus: Codable, Sendable, Equatable {
         self.configured = configured
         self.maskedKey = maskedKey
         self.source = source
+    }
+}
+
+public struct KotoMindQuestionResponse: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let responsePayload: [String: KotoJSONValue]
+    public let decision: KotoMindQuestionDecision
+
+    public init(
+        requestId: String,
+        responsePayload: [String: KotoJSONValue],
+        decision: KotoMindQuestionDecision
+    ) {
+        self.requestId = requestId
+        self.responsePayload = responsePayload
+        self.decision = decision
     }
 }
 
@@ -7873,6 +7923,7 @@ public struct KotoMindSessionRenameResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
+    public let questionResponse: KotoMindQuestionResponse?
     public let sessionId: String
     public let text: String
     public let attachmentIds: [String]?
@@ -7880,12 +7931,14 @@ public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
     public let references: [KotoMindContextReferenceInput]?
 
     public init(
+        questionResponse: KotoMindQuestionResponse? = nil,
         sessionId: String,
         text: String,
         attachmentIds: [String]? = nil,
         linkedTaskId: String? = nil,
         references: [KotoMindContextReferenceInput]? = nil
     ) {
+        self.questionResponse = questionResponse
         self.sessionId = sessionId
         self.text = text
         self.attachmentIds = attachmentIds

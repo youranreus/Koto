@@ -283,6 +283,8 @@ import {
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
   mindProviderApiKeyStatusSchema,
+  mindQuestionDecisionSchema,
+  mindQuestionResponseSchema,
   mindReasoningDeltaPayloadSchema,
   mindReferenceSourceSchema,
   mindResolvedReferenceSchema,
@@ -770,6 +772,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindResolvedReferenceSchema, { id: "MindResolvedReference" });
   registry.add(mindEphemeralEventTypeSchema, { id: "MindEphemeralEventType" });
   registry.add(mindUnknownTurnSchema, { id: "MindUnknownTurn" });
+  registry.add(mindQuestionDecisionSchema, { id: "MindQuestionDecision" });
+  registry.add(mindQuestionResponseSchema, { id: "MindQuestionResponse" });
   registry.add(mindMessageSchema, { id: "MindMessage" });
   registry.add(mindTaskLinkSchema, { id: "MindTaskLink" });
   registry.add(mindSessionSchema, { id: "MindSession" });
