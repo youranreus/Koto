@@ -108,6 +108,64 @@ struct KotoIOSPresentationTests {
         #expect(KotoIOSMindConversation(transcript: [], draft: draft).streamingReply == "正在回复")
     }
 
+    @Test func mindTimelineRowsShowOptimisticNewSessionBubbleAndSharedWaitingRowAcrossLifecycle() {
+        let optimistic = MindTranscriptEntry(
+            id: "action:new-1",
+            timestamp: "2026-12-23T10:00:00Z",
+            kind: .userMessage(
+                text: "帮我整理今天待办",
+                references: [],
+                resolvedReferences: [],
+                clientActionId: "new-1",
+                deliveryState: .pending
+            )
+        )
+
+        // 1. Brand-new Mind session (before createMindSession returns): optimistic user bubble + shared waiting row
+        let brandNew = KotoIOSMindConversation(transcript: [], draft: nil, pendingEntry: optimistic)
+        let brandNewRows = brandNew.timelineRows(isRunning: true)
+        #expect(brandNewRows.count == 2)
+        #expect(brandNewRows[0] == KotoIOSMindTimelineRow(id: "action:new-1", kind: .message(optimistic)))
+        #expect(brandNewRows[1] == KotoIOSMindTimelineRow(id: KotoIOSMindConversation.waitingIndicatorEntryId, kind: .waiting))
+
+        // 2. Seamless handoff once session exists with same entry id: no duplicate user bubble
+        let handedOff = KotoIOSMindConversation(transcript: [optimistic], draft: nil, pendingEntry: optimistic)
+        #expect(handedOff.timelineRows(isRunning: true).map(\.id) == ["action:new-1", KotoIOSMindConversation.waitingIndicatorEntryId])
+
+        // 3. Visible prose streaming hides waiting row
+        var draft = MindActiveTurnDraft(sessionId: "mind-1")
+        draft.timeline = [
+            .init(messageId: "a1", sessionId: "mind-1", role: .assistant, text: "好的，正在整理", status: .streaming, createdAt: "")
+        ]
+        let streaming = KotoIOSMindConversation(transcript: [optimistic], draft: draft)
+        #expect(streaming.timelineRows(isRunning: true).map(\.id) == ["action:new-1", "msg:a1"])
+
+        // 4. Hidden tool gap after interim reply brings waiting row back
+        draft.timeline = [
+            .init(messageId: "a1", sessionId: "mind-1", role: .assistant, text: "先查一下看板", status: .complete, createdAt: ""),
+            .init(messageId: "t1", sessionId: "mind-1", role: .tool, text: "kanban_list", status: .streaming, createdAt: "")
+        ]
+        let toolGap = KotoIOSMindConversation(transcript: [optimistic], draft: draft)
+        #expect(toolGap.timelineRows(isRunning: true).map(\.id) == ["action:new-1", "msg:a1", KotoIOSMindConversation.waitingIndicatorEntryId])
+
+        // 5. Explicit failure or unknown outcome drops waiting row while retaining failed user bubble
+        let failed = MindTranscriptEntry(
+            id: "action:new-1",
+            timestamp: "2026-12-23T10:00:00Z",
+            kind: .userMessage(
+                text: "帮我整理今天待办",
+                references: [],
+                resolvedReferences: [],
+                clientActionId: "new-1",
+                deliveryState: .failed(KotoError(code: .timeout, message: "发送超时，结果暂未确认", retryable: true))
+            )
+        )
+        let failedConversation = KotoIOSMindConversation(transcript: [], draft: nil, pendingEntry: failed)
+        #expect(failedConversation.timelineRows(isRunning: false) == [
+            KotoIOSMindTimelineRow(id: "action:new-1", kind: .message(failed))
+        ])
+    }
+
     @Test func iosTabsMatchSpecHeaderAndCapsuleLabels() {
         #expect(KotoIOSTab.allCases == [.sessions, .mind, .status])
         #expect(KotoIOSTab.allCases.map(\.icon) == [.folder, .messages, .layoutGrid])
