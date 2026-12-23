@@ -1,8 +1,16 @@
 import type { MindMessage } from "@koto/protocol";
+import { visibleMindText } from "./questions.ts";
 
 // Hermes numbers text segments by the number of sealed interim replies.
 // A tool never seals a segment. Its first notification reserves a separate row.
 export class MindTimeline {
+  get visibleRows() {
+    return this.rows.map((row) =>
+      row.role === "assistant" && row.status === "streaming"
+        ? { ...row, text: visibleMindText(row.text) }
+        : row,
+    );
+  }
   readonly sessionId: string;
   readonly turnId: string;
   readonly rows: MindMessage[];
@@ -62,8 +70,11 @@ export class MindTimeline {
       message.status === "error" ||
       message.status === "interrupted" ||
       message.status === "unknown_outcome";
-    if (message.text || previous || !this.rows.length || terminalIssue)
-      this.put(key, message.createdAt, { ...message, text: message.text || previous?.text || "" });
+    if (message.questionRequest || message.text || previous || !this.rows.length || terminalIssue)
+      this.put(key, message.createdAt, {
+        ...message,
+        text: message.questionRequest ? message.text : message.text || previous?.text || "",
+      });
     for (const row of this.rows) if (row.status === "streaming") row.status = message.status;
     return this.rows;
   }

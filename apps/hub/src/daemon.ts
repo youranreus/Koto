@@ -3115,7 +3115,8 @@ export class HubDaemon {
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () => (await hermes.sendMindMessage(params)) as unknown as JsonObject,
+          async () =>
+            (await hermes.sendMindMessage(params, req.clientActionId)) as unknown as JsonObject,
         );
       }
 

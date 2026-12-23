@@ -277,7 +277,15 @@ def _on_pre_llm_call(
         rendered = _format_situation_snapshot(payload)
         if not rendered:
             return None
-        return {"context": rendered}
+        return {"context": rendered + """
+
+When asking the user a choice or a set of questions, append exactly one
+<koto-question> JSON block on its own line at the end of your final reply.
+Keep any introductory context outside it. Don't repeat questions as plain text.
+Use unique IDs and distinct option values. Omit options for free text.
+Example:
+<koto-question>{"dismissible":false,"questions":[{"id":"route","header":"路线","question":"去哪儿？","options":[{"label":"海边","description":"看日出","value":"sea"},{"label":"山区","description":"徒步","value":"hill"}],"multiSelect":false,"required":true,"allowCustom":true}]}</koto-question>
+"""}
     except Exception:
         # Strict graceful degradation: never block or fail a Mind turn.
         return None

@@ -6140,6 +6140,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "questionRequest": {
+          "$ref": "#/$defs/RuntimeRequest"
+        },
         "reasoning": {
           "type": "string"
         },
@@ -6360,6 +6363,42 @@
         "provider",
         "configured",
         "source"
+      ],
+      "type": "object"
+    },
+    "MindQuestionDecision": {
+      "$id": "#/$defs/MindQuestionDecision",
+      "enum": [
+        "accept",
+        "decline"
+      ],
+      "type": "string"
+    },
+    "MindQuestionResponse": {
+      "$id": "#/$defs/MindQuestionResponse",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/MindQuestionDecision"
+        },
+        "requestId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "responsePayload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "requestId",
+        "responsePayload",
+        "decision"
       ],
       "type": "object"
     },
@@ -7115,6 +7154,9 @@
         "linkedTaskId": {
           "minLength": 1,
           "type": "string"
+        },
+        "questionResponse": {
+          "$ref": "#/$defs/MindQuestionResponse"
         },
         "references": {
           "items": {

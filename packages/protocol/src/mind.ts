@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { jsonObjectSchema } from "./json.ts";
+import { runtimeRequestSchema } from "./session.ts";
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
@@ -135,6 +137,7 @@ export const mindMessageSchema = z.object({
   messageId: nonEmptyString,
   sessionId: nonEmptyString,
   role: mindMessageRoleSchema,
+  questionRequest: runtimeRequestSchema.optional(),
   text: z.string(),
   reasoning: z.string().optional(),
   toolName: nonEmptyString.optional(),
@@ -237,7 +240,14 @@ export const mindSessionReceiptResultSchema = mindSessionReceiptParamsSchema.ext
 });
 export type MindSessionReceiptResult = z.infer<typeof mindSessionReceiptResultSchema>;
 
+export const mindQuestionDecisionSchema = z.enum(["accept", "decline"]);
+export const mindQuestionResponseSchema = z.object({
+  requestId: nonEmptyString,
+  responsePayload: jsonObjectSchema,
+  decision: mindQuestionDecisionSchema,
+});
 export const mindSessionSendParamsSchema = z.object({
+  questionResponse: mindQuestionResponseSchema.optional(),
   sessionId: nonEmptyString,
   text: nonEmptyString,
   attachmentIds: z.array(nonEmptyString).optional(),
@@ -517,3 +527,39 @@ export const mindSidecarStatusResultSchema = z.object({
   sidecar: mindSidecarHealthSchema,
 });
 export type MindSidecarStatusResult = z.infer<typeof mindSidecarStatusResultSchema>;
+
+// Explicit Hermes final-reply envelope. Never derive questions from prose.
+const questionField = z.string().trim().min(1);
+const mindQuestionSchema = z
+  .object({
+    id: questionField.refine((id) => id !== "__proto__"),
+    question: questionField,
+    header: z.string().default(""),
+    options: z
+      .array(
+        z
+          .object({
+            label: questionField,
+            description: z.string().default(""),
+            value: questionField.optional(),
+          })
+          .transform((o) => ({ ...o, value: o.value ?? o.label })),
+      )
+      .default([]),
+    multiSelect: z.boolean().default(false),
+    required: z.boolean().default(true),
+    allowCustom: z.boolean().default(true),
+  })
+  .refine(
+    (q) =>
+      (q.allowCustom || q.options.length > 0) &&
+      new Set(q.options.map((o) => o.value ?? o.label)).size === q.options.length,
+  );
+
+export const mindQuestionGroupSchema = z.object({
+  questions: z
+    .array(mindQuestionSchema)
+    .nonempty()
+    .refine((qs) => new Set(qs.map((q) => q.id)).size === qs.length),
+  dismissible: z.boolean().default(false),
+});
