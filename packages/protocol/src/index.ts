@@ -701,6 +701,7 @@ export {
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
   mindProviderApiKeyStatusSchema,
+  mindQuestionGroupSchema,
   mindReasoningDeltaPayloadSchema,
   mindReferenceSourceSchema,
   mindResolvedReferenceSchema,
