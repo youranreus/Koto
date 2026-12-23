@@ -1,7 +1,8 @@
-import type { TaskAction } from "@koto/client-core";
+import type { RuntimeAnswer, TaskAction } from "@koto/client-core";
 import { validPastes } from "./paste.ts";
 
 export type AssistantAction =
+  | { kind: "answerQuestion"; answer: RuntimeAnswer }
   | { kind: "refresh" | "reconcile" | "interrupt" | "attachFile" | "pasteAttachment" }
   | { kind: "draft"; text: string }
   | { kind: "pasteText"; text: string }

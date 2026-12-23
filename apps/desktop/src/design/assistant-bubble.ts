@@ -11,6 +11,7 @@ export interface AssistantMessage {
   role: "user" | "assistant";
   text: string;
   timestampMs: number;
+  questionHistory?: string;
   mediaOnly?: boolean | undefined;
   imageCaption?: string | undefined;
   imageUrl?: string | undefined;

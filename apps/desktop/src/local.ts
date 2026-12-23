@@ -188,7 +188,7 @@ export function questionHistory(request: RuntimeRequest) {
     .join("\n\n");
 }
 
-function card(request: RuntimeRequest): RequestCard {
+export function card(request: RuntimeRequest): RequestCard {
   const { sessionId, turnId, requestId, title, message, kind, toolCall } = request;
   const toolData = toolCall ? extractToolData(toolCall.rawInput, toolCall.rawOutput) : undefined;
   const header = {

@@ -2159,6 +2159,27 @@ extension MultiMachineMindKanbanStoreTests {
         #expect(mappedClosed.code == .machineDisconnected)
         #expect(!mappedClosed.message.contains("Socket"))
 
+        func question(_ status: KotoRuntimeRequestStatus) -> KotoMindMessage {
+            let request = KotoRuntimeRequest(
+                requestId: "q", sessionId: sid, turnId: "t", kind: .elicitation,
+                status: status, title: "选择", options: [],
+                requestedSchema: ["questions": .array([.object(["id": .string("a"), "question": .string("选哪个？")])])],
+                responsePayload: status == .resolved ? ["a": .string("甲")] : nil, createdAt: "2026-12-23T12:00:00Z"
+            )
+            return .init(messageId: "m", sessionId: sid, role: .assistant,
+                         questionRequest: request, text: "", createdAt: request.createdAt)
+        }
+        box.setPersistedMessages([question(.pending)])
+        let opened = try await store.openMindSession(sid)
+        let request = try #require(opened.pendingQuestions.first)
+        box.setPersistedMessages([question(.resolved)])
+        store.setComposerDraft("新消息", for: "mind:\(sid)")
+        try await store.answerMindQuestion(request, decision: .accept, payload: ["a": .string("甲")],
+                                           clientActionId: "act-question")
+        #expect(box.readSentActionIds().last == "act-question")
+        #expect(store.mindSessionDetailsById[sid]?.pendingQuestions.isEmpty == true)
+        #expect(store.composerDraft(for: "mind:\(sid)") == "新消息")
+
         await store.stop()
     }
 }

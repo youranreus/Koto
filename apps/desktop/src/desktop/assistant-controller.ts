@@ -229,6 +229,11 @@ export function mapAssistantTranscript(
       const isStopped = message.status === "interrupted";
       const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
       const hasText = Boolean(message.text.trim());
+      const history = assistant.questionHistory;
+      const questionHistory =
+        history && Object.hasOwn(history, message.messageId)
+          ? history[message.messageId]
+          : undefined;
 
       if (hasText) {
         activelyStreamingProse = message.status === "streaming";
@@ -236,6 +241,7 @@ export function mapAssistantTranscript(
 
       if (
         !hasText &&
+        !questionHistory &&
         !mappedAttachments &&
         message.references.length === 0 &&
         !isStopped &&
@@ -249,6 +255,7 @@ export function mapAssistantTranscript(
         role: "assistant",
         text: message.text,
         timestampMs: ts,
+        ...(questionHistory && { questionHistory }),
         streaming: message.status === "streaming",
         ...(isStopped ? { stopped: true } : {}),
         ...(isFailed

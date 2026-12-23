@@ -190,6 +190,10 @@ final class KotoIOSModel {
     // list can temporarily be empty, even if the question is still open.
     var retiredQuestions: Set<QuestionKey> {
         Set(questionCards.keys.filter { key in
+            if let detail = store.mindSessionDetailsById[key.sessionId] {
+                return !detail.isStale && detail.isSubscribed && detail.lastSyncedAt != nil &&
+                    !detail.pendingQuestions.contains { $0.requestId == key.requestId }
+            }
             guard let detail = store.sessionDetailsById[key.sessionId], !detail.isStale else { return false }
             return !detail.pendingRuntimeRequests.contains { $0.requestId == key.requestId && $0.status == .pending }
         })
@@ -963,6 +967,33 @@ final class KotoIOSModel {
                     for: error,
                     assistantDisplayName: assistantDisplayName
                 )
+            }
+        }
+    }
+
+    func respondToMindQuestion(_ request: KotoRuntimeRequest, decision: KotoRuntimeRequestDecision,
+                               payload: [String: KotoJSONValue]?) {
+        let key = QuestionKey(request)
+        guard request.sessionId == activeMindSessionId,
+              inFlightRuntimeRequestIds.insert(request.requestId).inserted else { return }
+        runtimeRequestErrorById.removeValue(forKey: request.requestId)
+        var state = questionCards[key] ?? QuestionCardState()
+        if state.lastDecision != decision || state.lastPayload != payload {
+            state.actionId = UUID().uuidString
+            state.lastDecision = decision
+            state.lastPayload = payload
+        }
+        questionCards[key] = state
+        Task {
+            defer { inFlightRuntimeRequestIds.remove(request.requestId) }
+            do {
+                try await store.answerMindQuestion(request, decision: decision == .decline ? .decline : .accept,
+                                                   payload: payload ?? [:], clientActionId: state.actionId)
+                questionCards.removeValue(forKey: key)
+            } catch {
+                if questionCards[key] != nil {
+                    runtimeRequestErrorById[request.requestId] = "未能确认回答，请重试"
+                }
             }
         }
     }

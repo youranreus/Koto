@@ -243,6 +243,20 @@ function parsePayload(request: Record<string, unknown>): Intent {
           ? { kind, action: data as import("@koto/client-core").TaskAction }
           : { kind, action: data as import("@koto/client-core").DispatchAction };
       }
+      if (
+        "kind" in data &&
+        data.kind === "answerQuestion" &&
+        "answer" in data &&
+        Object.keys(data).length === 2 &&
+        data.answer &&
+        typeof data.answer === "object" &&
+        !Array.isArray(data.answer)
+      ) {
+        const parsed = parsePayload({ ...data.answer, kind: "answer" });
+        if (parsed.kind !== "answer") break;
+        const { kind: _kind, ...answer } = parsed;
+        return { kind, action: { kind: "answerQuestion", answer } };
+      }
       const action = assistantAction(data as Record<string, unknown>);
       if (action) return { kind, action };
       break;

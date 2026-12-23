@@ -116,8 +116,9 @@ struct KotoIOSMindTabView: View {
                     (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14
                 },
                 hasNativeFooter: { row in
-                    guard case .message(let entry) = row.kind,
-                          case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
+                    guard case .message(let entry) = row.kind else { return false }
+                    if entry.questionHistory != nil { return true }
+                    guard case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
                     if case .failed = delivery { return true }
                     return !references.isEmpty
                 },
@@ -129,6 +130,7 @@ struct KotoIOSMindTabView: View {
                         let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
                         switch entry.kind {
                         case .assistantMessage(let text, _, let status):
+                            if entry.questionHistory != nil && text.isEmpty { return nil }
                             let stopped = status == .interrupted
                             let errorMessage: String? = switch status {
                             case .unknownOutcome: "本次回复状态未知，请核对记录后决定下一步"
@@ -153,6 +155,9 @@ struct KotoIOSMindTabView: View {
                 },
                 row: { index, _ in
                     if case .message(let entry) = entries[index].kind {
+                        if let request = entry.questionHistory {
+                            return AnyView(KotoADEWorkItemView(item: .requestHistory(request)))
+                        }
                         return AnyView(MindMessageActions(model: model, entry: entry) { entryId, isUnknown in
                             if isUnknown {
                                 confirmReturnUnknownEntryId = entryId

@@ -3,6 +3,7 @@ import { extractInlineKotoReferenceUris } from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
+import { card, questionHistory } from "./local.ts";
 
 type Snapshot = ReturnType<MindClient["snapshot"]>;
 function draft(input: Snapshot["draft"]) {
@@ -226,18 +227,43 @@ export class AssistantDesktop {
       stream,
     } = this.mind.snapshot();
     const unknown = session?.unknownTurn;
+    const history: Record<string, string> = Object.create(null);
+    const questions = groups.flatMap((group) =>
+      group.messages.flatMap((message) => {
+        const request = message.questionRequest;
+        if (
+          message.role !== "assistant" ||
+          !request ||
+          request.sessionId !== session?.sessionId ||
+          request.kind !== "elicitation"
+        )
+          return [];
+        if (request.status !== "pending") {
+          const text = questionHistory(request);
+          if (text) history[message.messageId] = text;
+          return [];
+        }
+        const item = card({ ...request, toolCall: undefined });
+        return item.kind === "elicitation" && item.questions?.length ? [item] : [];
+      }),
+    );
     return {
       connected,
       busy,
       checked,
       ...(this.connectionError && !connected ? { connectionError: this.connectionError } : {}),
+      ...(questions.length && { questions }),
+      ...(Object.keys(history).length && { questionHistory: history }),
       status: session?.status,
       ...(session && { sessionId: session.sessionId }),
       draft: draft(input),
       pending: operation(pending),
       failed: operation(failed, true),
       pinnedFocus,
-      groups,
+      groups: groups.map((group) => ({
+        ...group,
+        messages: group.messages.map(({ questionRequest: _request, ...message }) => message),
+      })),
       stream,
       unknown: unknown && {
         admissionId: unknown.admissionId,
@@ -258,6 +284,8 @@ export class AssistantDesktop {
     const a = intent.action;
     const mind = this.mind;
     switch (a.kind) {
+      case "answerQuestion":
+        return mind.answerQuestion(a.answer);
       case "refresh": {
         const services = this.services;
         if (!services?.connected) throw Error("offline");

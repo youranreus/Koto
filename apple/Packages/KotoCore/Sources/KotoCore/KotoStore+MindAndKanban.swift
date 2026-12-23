@@ -291,6 +291,57 @@ extension KotoStore {
     /// Sends a message to a Mind Session with `clientActionId` pending user bubble in-place promotion
     /// and `@koto://` reference extraction / attachment.
     @discardableResult
+    public func answerMindQuestion(
+        _ request: KotoRuntimeRequest,
+        decision: KotoMindQuestionDecision,
+        payload: [String: KotoJSONValue],
+        clientActionId: String
+    ) async throws {
+        let hub = try requireConnectedHubRouter()
+        let sessionId = request.sessionId
+        guard let detail = mindSessionDetailsById[sessionId], !detail.isStale,
+              detail.pendingQuestions.contains(request) else {
+            throw KotoCoreError.wire(KotoError(code: .conflict, message: "这组问题已失效", retryable: false))
+        }
+        let response = KotoMindQuestionResponse(requestId: request.requestId, responsePayload: payload, decision: decision)
+        do {
+            let result = try await hub.sendMindMessage(
+                KotoMindSessionSendParams(questionResponse: response, sessionId: sessionId,
+                                          text: decision == .decline ? "跳过提问" : "提交回答"),
+                clientActionId: clientActionId
+            )
+            guard result.sessionId == sessionId, result.status != .error, result.status != .unknownOutcome else {
+                throw KotoCoreError.wire(KotoError(code: .conflict, message: "未能确认回答", retryable: true))
+            }
+        } catch {
+            try? await refreshMindQuestions(sessionId)
+            throw error
+        }
+        try await refreshMindQuestions(sessionId)
+    }
+
+    // An answer changes an older row. The session summary alone cannot retire its card.
+    internal func refreshMindQuestions(_ sessionId: String) async throws {
+        guard activeSubscribedMindSessionIds.contains(sessionId),
+              mindSessionDetailsById[sessionId]?.pendingQuestions.isEmpty == false else { return }
+        let hub = try requireConnectedHubRouter()
+        let result = try await hub.getMindSession(KotoMindSessionGetParams(sessionId: sessionId))
+        guard activeSubscribedMindSessionIds.contains(sessionId), result.session.sessionId == sessionId,
+              var detail = mindSessionDetailsById[sessionId] else { return }
+        // Merge only terminal updates so intervening live deltas and ordinary sends survive.
+        for message in result.messages {
+            let entry = MindTranscriptEntry(from: message)
+            guard entry.questionHistory != nil,
+                  let index = detail.transcript.firstIndex(where: { $0.id == entry.id }) else { continue }
+            detail.transcript[index] = entry
+            if let i = detail.messages.firstIndex(where: { $0.messageId == message.messageId }) {
+                detail.messages[i] = message
+            }
+        }
+        mindSessionDetailsById[sessionId] = detail
+        try? cache?.saveMindSessionDetail(detail)
+    }
+
     public func sendMindMessage(
         sessionId: String,
         text: String,
@@ -809,6 +860,9 @@ extension KotoStore {
                         detail.pinnedFocus = pins
                     }
                     detail.unknownTurn = session.unknownTurn
+                    if !detail.pendingQuestions.isEmpty {
+                        Task { try? await self.refreshMindQuestions(session.sessionId) }
+                    }
                     mindSessionDetailsById[session.sessionId] = detail
                     try? cache?.saveMindSessionDetail(detail)
                 }
