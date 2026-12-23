@@ -819,7 +819,13 @@ export function getToolVerbAndTarget(item: ActivityTurnItem): ToolVerbAndTarget 
 
     case "askQuestion":
       return {
-        verb: loading ? "等待回复" : skipped ? "已跳过" : "已回答",
+        verb: loading
+          ? "等待回复"
+          : item.status === "aborted"
+            ? "已取消"
+            : skipped
+              ? "已跳过"
+              : "已回答",
         target: item.label,
       };
 

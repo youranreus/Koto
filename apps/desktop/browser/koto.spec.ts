@@ -1771,16 +1771,13 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   const askCard = page.locator("[data-pending-question='current']");
   await expect(askCard).toBeVisible();
   await askCard.getByRole("button", { name: /debug/ }).click();
-  await askCard.getByLabel("回答").fill("同时写入文件");
-  await askCard.getByRole("button", { name: /^提交/ }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
       kind: "answer",
       requestId: "req-ask-1",
       decision: "accept",
-      selectedOptionId: "debug",
-      text: "同时写入文件",
+      answers: [{ id: "q1", selectedOptionId: "debug" }],
     });
 
   // Offline disables pending actions cleanly
@@ -1837,7 +1834,7 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await input.fill("继续排查刚才失败的用例");
   await input.press("Enter");
   await expect
-    .poll(() => calls.at(-1))
+    .poll(() => calls.findLast((call) => call.kind === "prompt"))
     .toMatchObject({ kind: "prompt", sessionId: "s1", prompt: "继续排查刚才失败的用例" });
 });
 
@@ -6949,4 +6946,152 @@ test("远程回复的本地路径图片通过附件加载、放大和保存", as
       { kind: "attachmentImage", thumbnail: false, sessionId: "session" },
       { kind: "saveAttachment", sessionId: "session" },
     ]);
+});
+
+test("回合结束后逐题选择，收起保留进度，自由回答不覆盖消息草稿", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await message.fill("原草稿");
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "async:ask",
+              kind: "elicitation",
+              async: true,
+              title: "补充提问",
+              choices: [],
+              questions: [
+                { id: "one", question: "系统", options: [{ label: "苹果", value: "mac" }] },
+                {
+                  id: "two",
+                  question: "工具",
+                  multiSelect: true,
+                  options: [
+                    { label: "甲", value: "a" },
+                    { label: "乙", value: "b" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  const card = page.getByRole("region", { name: "补充提问" });
+  await expect(card.getByText("跳过")).toHaveCount(0);
+  await card.getByRole("button", { name: /苹果/ }).click();
+  await expect(card).toContainText("2 / 2");
+  await expect(card.getByRole("button", { name: "提交回答" })).toBeDisabled();
+  await card.getByRole("button", { name: "上一题" }).click();
+  await expect(card.getByRole("button", { name: /苹果/ })).toHaveAttribute("aria-pressed", "true");
+  await card.getByRole("button", { name: "下一题" }).click();
+  const field = card.getByRole("textbox", { name: "回答" });
+  await field.click();
+  await page.keyboard.type("12");
+  await page.keyboard.press("Alt+1");
+  await expect(field).toHaveText("12");
+  await card.getByRole("button", { name: "收起提问" }).click();
+  await expect(message).toContainText("原草稿");
+  await card.getByRole("button", { name: "展开提问" }).click();
+  await expect(field).toHaveText("12");
+  await card.getByRole("button", { name: /乙/ }).click();
+  await card.getByRole("button", { name: "提交回答" }).click();
+  await expect
+    .poll(() => calls.filter((c) => c.kind === "answer"))
+    .toMatchObject([
+      {
+        requestId: "async:ask",
+        answers: [
+          { id: "one", selectedOptionId: "mac" },
+          { id: "two", selectedOptionIds: ["a", "b"], text: "12" },
+        ],
+      },
+    ]);
+});
+
+test("提问按会话隔离草稿，允许跳过，并能展开另一端的回答", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  const select = (sessionId: string) =>
+    page.evaluate((sessionId) => {
+      window.dispatchEvent(
+        new CustomEvent("m2-update", {
+          detail: {
+            sessionId,
+            requests: [
+              {
+                sessionId,
+                turnId: "t1",
+                requestId: "shared-id",
+                kind: "elicitation",
+                dismissible: true,
+                choices: [],
+                title: "问题",
+                questions: [{ id: "why", question: "选择原因" }],
+              },
+              {
+                sessionId,
+                turnId: "t1",
+                requestId: "next",
+                kind: "elicitation",
+                choices: [],
+                title: "下组问题",
+                questions: [{ id: "next", question: "下一步" }],
+              },
+            ],
+          },
+        }),
+      );
+    }, sessionId);
+  await expect(page.getByRole("textbox", { name: "消息" })).toBeVisible();
+  await select("s1");
+  const card = page.getByRole("region", { name: "补充提问" });
+  const field = card.getByRole("textbox", { name: "回答" });
+  await expect(card).toContainText("还有 1 项");
+  await field.fill("会话一的草稿");
+  await select("s2");
+  await expect(field).toHaveText("");
+  await field.fill("会话二的草稿");
+  await select("s1");
+  await expect(field).toHaveText("会话一的草稿");
+  await card.getByRole("button", { name: "跳过" }).click();
+  await expect
+    .poll(() => calls.filter((c) => c.kind === "answer"))
+    .toMatchObject([{ sessionId: "s1", requestId: "shared-id", decision: "decline" }]);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          requests: [],
+          turnActive: false,
+          rows: [
+            { id: "u1", kind: "user", text: "开始" },
+            {
+              id: "r",
+              kind: "step",
+              eventKind: "request_resolved",
+              text: "补充提问已回答",
+              requestResolution: {
+                requestId: "next",
+                kind: "elicitation",
+                status: "resolved",
+                decision: "accept",
+                title: "下一步",
+                detail: "下一步\n运行检查",
+              },
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: /已回答.*下一步/ }).click();
+  await expect(page.getByText(/运行检查/)).toBeVisible();
 });
