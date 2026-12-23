@@ -38,3 +38,45 @@ const names = new Set([capabilities, search, proxy, ...queryTools].map((tool) =>
 export function isLocalTool(name: unknown): name is string {
   return typeof name === "string" && names.has(name);
 }
+
+export const askUser = {
+  name: "koto_ask_user",
+  description:
+    "Ask the user one or more questions in this session only when native questions are unavailable. Waits for answers keyed by question id.",
+  inputSchema: {
+    type: "object",
+    required: ["questions"],
+    additionalProperties: false,
+    properties: {
+      dismissible: { type: "boolean" },
+      questions: {
+        type: "array",
+        minItems: 1,
+        items: {
+          type: "object",
+          required: ["id", "question"],
+          properties: {
+            id: { type: "string" },
+            question: { type: "string" },
+            header: { type: "string" },
+            multiSelect: { type: "boolean" },
+            required: { type: "boolean" },
+            allowCustom: { type: "boolean" },
+            options: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["label"],
+                properties: {
+                  label: { type: "string" },
+                  value: { type: "string" },
+                  description: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};

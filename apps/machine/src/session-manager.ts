@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   type AttachmentMetadata,
@@ -57,6 +58,7 @@ import {
   sessionPromptResultSchema,
   sessionRenameResultSchema,
   sessionReopenResultSchema,
+  sessionRuntimeRequestRespondResultSchema,
   sessionSettleResultSchema,
   sessionSnapshotSchema,
   sessionStrategyUpdateResultSchema,
@@ -90,6 +92,7 @@ import {
   StreamChunkThrottler,
 } from "./harness/stream-throttler.ts";
 import { LocalMcpService } from "./mcp/service.ts";
+import { answerText } from "./questions.ts";
 import { captureReplyImages } from "./reply-images.ts";
 import { extractAutoSessionTitle, formatDefaultSessionTitle } from "./session-title.ts";
 import type { MachineStore } from "./store.ts";
@@ -370,8 +373,11 @@ export class SessionManager {
   constructor(options: SessionManagerOptions) {
     this.getMachineName = options.getMachineName;
     this.store = options.store;
-    this.mcp = new LocalMcpService(this.store, this.getMachineName, (id) =>
-      this.delegatedSessions.has(id),
+    this.mcp = new LocalMcpService(
+      this.store,
+      this.getMachineName,
+      (id) => this.delegatedSessions.has(id),
+      (id) => this.wireAdapterCallbacks(id).onPermissionRequest,
     );
     this.worktrees = options.worktrees;
     this.attachments = options.attachments;
@@ -459,6 +465,7 @@ export class SessionManager {
       | "session.handoff.receive"
       | "session.turn.update"
       | "session.prompt"
+      | "session.runtime_request.respond"
       | "session.cancel"
       | "session.strategy.update"
       | "session.settle"
@@ -2735,7 +2742,36 @@ export class SessionManager {
     });
   }
 
-  respondRuntimeRequest(
+  private readonly answering = new Set<string>();
+
+  respondRuntimeRequest(params: SessionRuntimeRequestRespondParams, clientActionId?: string) {
+    return this.runWithClientActionIdempotency(
+      "session.runtime_request.respond",
+      clientActionId,
+      (cached) => sessionRuntimeRequestRespondResultSchema.parse(cached),
+      async () => {
+        const request = this.store.getRuntimeRequest(params.requestId);
+        if (request?.status === "pending" && request.sessionId === params.sessionId) {
+          const prompt = answerText(request, params);
+          if (this.answering.has(request.requestId)) {
+            throw new KotoTransportError(createKotoError("conflict", "正在提交回答。", true));
+          }
+          if (request.requestId.startsWith("async:") && prompt) {
+            this.answering.add(request.requestId);
+            try {
+              await this.promptSession({ sessionId: params.sessionId, prompt }, request.requestId);
+              return this.resolveAnswer(params, clientActionId);
+            } finally {
+              this.answering.delete(request.requestId);
+            }
+          }
+        }
+        return this.resolveAnswer(params, clientActionId);
+      },
+    );
+  }
+
+  private resolveAnswer(
     params: SessionRuntimeRequestRespondParams,
     clientActionId?: string,
   ): SessionRuntimeRequestRespondResult {
@@ -2743,7 +2779,8 @@ export class SessionManager {
     const selectedOptionId =
       existing !== undefined &&
       existing.sessionId === params.sessionId &&
-      existing.status === "pending"
+      existing.status === "pending" &&
+      existing.kind === "permission"
         ? selectOptionForDecision(existing.options, params.decision, params.selectedOptionId)
         : params.selectedOptionId;
 
@@ -2818,7 +2855,7 @@ export class SessionManager {
     }
 
     const session = this.store.getSession(sessionId);
-    if (session === undefined) {
+    if (session === undefined || req.signal?.aborted) {
       return Promise.resolve({ outcome: "cancelled" });
     }
 
@@ -2859,7 +2896,15 @@ export class SessionManager {
     }
 
     const title = req.title ?? req.toolCall?.title ?? "Approval Required";
+    const requestId = req.asyncSourceId
+      ? `async:${createHash("sha256")
+          .update(JSON.stringify([sessionId, req.asyncSourceId]))
+          .digest("hex")}`
+      : undefined;
+    if (requestId && this.store.getRuntimeRequest(requestId))
+      return Promise.resolve({ outcome: "cancelled" });
     const created = this.store.createRuntimeRequest({
+      ...(requestId ? { requestId } : {}),
       sessionId,
       turnId: turnId || session.activeTurnId || "unknown-turn",
       kind,
@@ -2873,18 +2918,34 @@ export class SessionManager {
     this.onSessionEvent(sessionId, created.sessionEvent);
     this.onMachineEvent(created.machineEvent);
 
+    if (requestId) return Promise.resolve({ outcome: "cancelled" });
     return new Promise<HarnessPermissionDecision>((resolve) => {
+      const abort = () =>
+        this.cancelPendingRuntimeRequests(sessionId, "call_cancelled", created.request.requestId);
+      req.signal?.addEventListener("abort", abort, { once: true });
       this.pendingRuntimeRequests.set(created.request.requestId, {
         sessionId,
         request: created.request,
         ...(ruleSignature !== undefined ? { ruleSignature } : {}),
-        resolve,
+        resolve: (value) => {
+          req.signal?.removeEventListener("abort", abort);
+          resolve(value);
+        },
       });
     });
   }
 
-  private cancelPendingRuntimeRequests(sessionId: string, reason: string): void {
-    const outcome = this.store.cancelPendingRuntimeRequestsForSession(sessionId, reason);
+  private cancelPendingRuntimeRequests(
+    sessionId: string,
+    reason: string,
+    requestId?: string,
+  ): void {
+    const outcome = this.store.cancelPendingRuntimeRequestsForSession(
+      sessionId,
+      reason,
+      Date.now(),
+      requestId,
+    );
     for (const cancelled of outcome.cancelledRequests) {
       const waiter = this.pendingRuntimeRequests.get(cancelled.requestId);
       if (waiter !== undefined) {

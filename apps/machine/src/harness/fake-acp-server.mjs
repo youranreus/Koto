@@ -437,6 +437,55 @@ async function handlePrompt(id, params) {
       return;
     }
 
+    if (promptText.startsWith("MCP_ASK")) {
+      const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+      const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+      const server = sessions.get(sessionId).localMcp;
+      const client = new Client({ name: "test", version: "1" });
+      await client.connect(
+        new StdioClientTransport({
+          ...server,
+          env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+        }),
+      );
+      const { tools } = await client.listTools();
+      const args = {
+        questions: [
+          {
+            id: "items",
+            question: "部署哪些？",
+            multiSelect: true,
+            options: [
+              { label: "网页", value: "web" },
+              { label: "接口", value: "api" },
+            ],
+          },
+        ],
+        dismissible: true,
+      };
+      const call = async (input) => client.callTool({ name: "koto_ask_user", arguments: input });
+      const rejected = await call({ ...args, sessionId: "someone-else" });
+      const task = call(args);
+      if (promptText.includes("CANCEL")) {
+        setTimeout(() => client.close(), 200);
+      }
+      const result = await task.catch(() => ({}));
+      if (promptText.includes("CANCEL")) await new Promise((resolve) => setTimeout(resolve, 800));
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: {
+          type: "text",
+          text: JSON.stringify({
+            listed: tools.some((t) => t.name === "koto_ask_user"),
+            rejected: rejected.isError,
+            response: result.structuredContent,
+          }),
+        },
+      });
+      await client.close();
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (promptText.includes("ELICITATION")) {
       const resp = await requestClient("elicitation/create", {
         sessionId,
@@ -667,6 +716,7 @@ rl.on("line", (line) => {
         sessionId,
         cwd: params?.cwd ?? process.cwd(),
         resumed: false,
+        localMcp: params?.mcpServers?.find((s) => s.name === "koto"),
         kotoMeta: params?._meta?.koto ?? null,
         extras: {
           system: params?._meta?.antigravity?.systemPrompt?.append,
