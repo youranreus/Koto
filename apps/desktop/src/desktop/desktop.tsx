@@ -859,6 +859,7 @@ export interface ConnectedDesktop {
   composer: NonNullable<ComposerPanelProps["connected"]>;
   notice: ReactNode;
   requests: ReactNode;
+  question?: ReactNode;
   loading: ReactNode;
   change: (patch: Partial<Workspace>) => void;
   create: () => void;
@@ -3043,6 +3044,21 @@ function ConnectedWindow({
     view.connected && view.detail === "ready",
   );
   const pendingRequest = view.requests?.[0];
+  const pendingCard = view.requests && view.requests.length > 0 && (
+    <HoistedRequests
+      questionDrafts={questionDrafts}
+      requests={view.requests}
+      disabled={busy || isStopping || !view.connected || view.detail !== "ready"}
+      offline={!view.connected}
+      expired={
+        !(pendingRequest?.kind === "elicitation" && pendingRequest.async) &&
+        (isStopping ||
+          !view.turnActive ||
+          Boolean(view.stopTarget && pendingRequest?.turnId !== view.stopTarget.turnId))
+      }
+      onAnswer={(answer) => run({ kind: "answer", ...answer })}
+    />
+  );
   const requests = (
     <>
       {showPendingReceiptBanner && (
@@ -3058,21 +3074,7 @@ function ConnectedWindow({
           onSessionAction={run}
         />
       )}
-      {view.requests && view.requests.length > 0 && (
-        <HoistedRequests
-          questionDrafts={questionDrafts}
-          requests={view.requests}
-          disabled={busy || isStopping || !view.connected || view.detail !== "ready"}
-          offline={!view.connected}
-          expired={
-            !(pendingRequest?.kind === "elicitation" && pendingRequest.async) &&
-            (isStopping ||
-              !view.turnActive ||
-              Boolean(view.stopTarget && pendingRequest?.turnId !== view.stopTarget.turnId))
-          }
-          onAnswer={(answer) => run({ kind: "answer", ...answer })}
-        />
-      )}
+      {pendingRequest?.kind !== "elicitation" && pendingCard}
       {view.strategy?.settled && sessionId && (
         <div className="settledSessionBanner" role="status" data-settled-banner="true">
           <span className="settledSessionBannerText">
@@ -3919,6 +3921,7 @@ function ConnectedWindow({
           sessionInfoExtra,
           historyNotice,
           requests,
+          question: pendingRequest?.kind === "elicitation" && pendingCard,
           loading,
           send,
           quoteMessage: (seq) => {

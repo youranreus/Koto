@@ -2244,7 +2244,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           {isKanban || (!current && connected && connected.renderAssistantUnpaired) ? null : (
             <ComposerPanel
               draftControls={current ? draftControls : undefined}
-              aboveComposer={!current ? connected?.assistantAboveComposer : undefined}
+              aboveComposer={current ? connected?.question : connected?.assistantAboveComposer}
               connected={current ? connected?.composer : connected?.assistantComposer}
               sessionId={current ? active : (connected?.assistantSessionContext ?? active)}
               sessionKind={current ? "coding" : "assistant"}

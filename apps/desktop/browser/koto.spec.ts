@@ -7027,6 +7027,9 @@ test("回合结束后逐题选择，收起保留进度，自由回答不覆盖�
   );
   const card = page.getByRole("region", { name: "补充提问" });
   await expect(card.getByText("跳过")).toHaveCount(0);
+  await card.getByRole("button", { name: "填写回答" }).click();
+  await expect(card.getByRole("textbox", { name: "回答" })).toBeFocused();
+  await expect(message).toBeHidden();
   await card.getByRole("button", { name: /苹果/ }).click();
   await expect(card).toContainText("2 / 2");
   await expect(card.getByRole("button", { name: "提交回答" })).toBeDisabled();
@@ -7135,4 +7138,91 @@ test("提问按会话隔离草稿，允许跳过，并能展开另一端的回�
   await expect(card).toHaveCount(0);
   await page.getByRole("button", { name: /已回答.*下一步/ }).click();
   await expect(page.getByText(/运行检查/)).toBeVisible();
+});
+
+test("异步提问到达时继续输入的文字和回车仍属于消息", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await message.click();
+  await page.keyboard.type("abcdef");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "ask",
+              kind: "elicitation",
+              async: true,
+              title: "发布目标",
+              choices: [],
+              questions: [{ id: "one", question: "你想先发布哪个版本？" }],
+            },
+          ],
+        },
+      }),
+    );
+  });
+  await expect(page.getByRole("region", { name: "补充提问" })).toBeVisible();
+  await page.keyboard.type("ghi");
+  await expect(message).toBeFocused();
+  await expect(page.getByRole("button", { name: "填写回答" })).toBeVisible();
+  await expect(message).toHaveText("abcdefghi");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => calls.at(-1)).toMatchObject({ kind: "prompt", prompt: "abcdefghi" });
+  expect(calls.some((c) => c.kind === "answer")).toBe(false);
+});
+
+test("小窗口长提问从题首显示，滚动选项时仍可输入和提交", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 640 });
+  const calls = await openRunningTools(page);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await expect(message).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "long",
+              kind: "elicitation",
+              async: true,
+              title: "发布目标",
+              choices: [],
+              questions: [
+                {
+                  id: "one",
+                  question: "你想先发布哪个版本？".repeat(16),
+                  options: Array.from({ length: 10 }, (_, i) => ({
+                    label: "选项" + i,
+                    description: "很长的描述".repeat(18),
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  });
+  const card = page.getByRole("region", { name: "补充提问" });
+  const submit = card.getByRole("button", { name: "提交回答" });
+  const answer = card.getByRole("textbox", { name: "回答" });
+  await expect(card.getByText(/^你想先/)).toBeInViewport({ ratio: 1 });
+  await expect(message).toBeHidden();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  await card.getByRole("button", { name: /选项9/ }).scrollIntoViewIfNeeded();
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  await answer.fill("其他版本");
+  await submit.click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ kind: "answer", answers: [{ id: "one", text: "其他版本" }] });
 });
