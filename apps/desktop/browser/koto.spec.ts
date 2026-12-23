@@ -3475,8 +3475,16 @@ test("M4：完整输入补全（@目录/文件、/命令、$技能）、大段�
               },
             ];
           }
-          if (query.kind === "skill") {
-            return [{ kind: "skill", label: "Code Review", token: "$review", detail: "审查改动" }];
+          if (query.kind === "catalog") {
+            return [
+              {
+                kind: "skill",
+                label: "review",
+                displayName: "Code Review",
+                token: "$review",
+                detail: "审查改动",
+              },
+            ];
           }
           return [{ kind: "command", label: "/compact", token: "/compact", detail: "压缩上下文" }];
         },
