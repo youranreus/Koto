@@ -527,3 +527,39 @@ export const mindSidecarStatusResultSchema = z.object({
   sidecar: mindSidecarHealthSchema,
 });
 export type MindSidecarStatusResult = z.infer<typeof mindSidecarStatusResultSchema>;
+
+// Explicit Hermes final-reply envelope. Never derive questions from prose.
+const questionField = z.string().trim().min(1);
+const mindQuestionSchema = z
+  .object({
+    id: questionField.refine((id) => id !== "__proto__"),
+    question: questionField,
+    header: z.string().default(""),
+    options: z
+      .array(
+        z
+          .object({
+            label: questionField,
+            description: z.string().default(""),
+            value: questionField.optional(),
+          })
+          .transform((o) => ({ ...o, value: o.value ?? o.label })),
+      )
+      .default([]),
+    multiSelect: z.boolean().default(false),
+    required: z.boolean().default(true),
+    allowCustom: z.boolean().default(true),
+  })
+  .refine(
+    (q) =>
+      (q.allowCustom || q.options.length > 0) &&
+      new Set(q.options.map((o) => o.value ?? o.label)).size === q.options.length,
+  );
+
+export const mindQuestionGroupSchema = z.object({
+  questions: z
+    .array(mindQuestionSchema)
+    .nonempty()
+    .refine((qs) => new Set(qs.map((q) => q.id)).size === qs.length),
+  dismissible: z.boolean().default(false),
+});

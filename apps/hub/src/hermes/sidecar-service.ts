@@ -79,6 +79,7 @@ import {
   mindMessageSchema,
   mindPromptResolveUnknownResultSchema,
   mindReasoningDeltaPayloadSchema,
+  mindSendAccepted,
   mindSessionCreateResultSchema,
   mindSessionDeletedPayloadSchema,
   mindSessionDeleteResultSchema,
@@ -115,6 +116,7 @@ import { type MindCoalescedDelta, MindDeltaCoalescer } from "./delta-coalescer.t
 import type { HermesGatewayNotification } from "./gateway-client.ts";
 import type { HermesRawKanbanEvent } from "./kanban-bridge.ts";
 import { MindTimeline } from "./mind-timeline.ts";
+import { mindAnswerText, projectQuestion, visibleMindText } from "./questions.ts";
 import { type HermesInternalLoopbackConfig, HermesSidecarSupervisor } from "./supervisor.ts";
 
 export interface HermesSidecarServiceOptions {
@@ -738,7 +740,11 @@ export class HermesSidecarService {
         inserted.add(m.turnId);
         return completed.get(m.turnId) ?? [];
       })
-      .slice(-(params.limit ?? Infinity));
+      .filter(
+        (m, index, rows) =>
+          m.questionRequest?.status === "pending" ||
+          index >= rows.length - (params.limit ?? Infinity),
+      );
 
     // Also inspect any pending/unknown metadata returned by session.history
     this.extractUnknownTurnFromRaw(params.sessionId, rawHistory, nowIso, true);
@@ -777,13 +783,65 @@ export class HermesSidecarService {
     return mindSessionGetResultSchema.parse({
       session: resolvedSession,
       messages,
-      activeMessages: this.drafts.get(params.sessionId)?.rows ?? [],
+      activeMessages: this.drafts.get(params.sessionId)?.visibleRows ?? [],
       ...(unknownTurn !== undefined ? { unknownTurn } : {}),
       pinnedFocus: resolvedSession.pinnedFocus ?? [],
     });
   }
 
-  async sendMindMessage(params: MindSessionSendParams): Promise<MindSessionSendResult> {
+  private readonly answering = new Set<string>();
+
+  async sendMindMessage(
+    params: MindSessionSendParams,
+    clientActionId?: string,
+  ): Promise<MindSessionSendResult> {
+    const response = params.questionResponse;
+    if (!response) return this.submitMindMessage(params);
+    const key = JSON.stringify([params.sessionId, response.requestId]);
+    const timeline = this.store
+      .mindTimelines(params.sessionId)
+      .find(
+        (t) =>
+          !t.active && t.messages.some((m) => m.questionRequest?.requestId === response.requestId),
+      );
+    const request = timeline?.messages.find(
+      (m) => m.questionRequest?.requestId === response.requestId,
+    )?.questionRequest;
+    if (!timeline || !request || request.status !== "pending" || this.answering.has(key))
+      throw new KotoTransportError(
+        createKotoError("conflict", "这组问题已有人回答，请刷新会话。", false),
+      );
+    const text = mindAnswerText(request, response);
+    this.answering.add(key);
+    try {
+      return await this.submitMindMessage(
+        { sessionId: params.sessionId, text },
+        () => {
+          request.status = "resolved";
+          request.decision = response.decision;
+          request.responsePayload = response.responsePayload;
+          request.resolvedAt = new Date(this.now()).toISOString();
+          if (clientActionId) request.resolvedByClientActionId = clientActionId;
+          this.store.saveMindTimeline(
+            params.sessionId,
+            timeline.turnId,
+            false,
+            timeline.messages,
+            timeline.rowIds,
+          );
+        },
+        key,
+      );
+    } finally {
+      this.answering.delete(key);
+    }
+  }
+
+  private async submitMindMessage(
+    params: MindSessionSendParams,
+    onAccepted?: () => void,
+    submissionId?: string,
+  ): Promise<MindSessionSendResult> {
     const gw = this.supervisor.getGatewayClient();
     if (params.linkedTaskId !== undefined) {
       this.store.upsertMindTaskLink({
@@ -800,7 +858,8 @@ export class HermesSidecarService {
     const pinnedFocus = this.store.listMindSessionPins(params.sessionId);
     const resolvedContext = await resolveMindContextReferences({
       store: this.store,
-      text: params.text,
+      // Question wording comes from the assistant. Never expand its inline references.
+      text: submissionId ? "" : params.text,
       ...(params.references !== undefined ? { explicitReferences: params.references } : {}),
       pinnedFocus,
       getKanbanTask: async (taskId) => {
@@ -826,11 +885,12 @@ export class HermesSidecarService {
     const raw = await gw.call("prompt.submit", {
       session_id: liveSessionId,
       text: promptText,
-      submission_id: `sub-${randomUUID()}`,
+      submission_id: submissionId ?? `sub-${randomUUID()}`,
     });
     this.updateSessionMetaFromRaw(params.sessionId, raw);
 
     const status = normalizeMindTurnStatus(raw.status ?? "streaming");
+    if (mindSendAccepted(status)) onAccepted?.();
     const turnId =
       typeof raw.turn_id === "string" && raw.turn_id.length > 0
         ? raw.turn_id
@@ -1650,11 +1710,15 @@ export class HermesSidecarService {
         const draft = this.timeline(batch.sessionId, batch.turnId);
         draft.delta(new Date(this.now()).toISOString(), batch.delta, batch.segment, batch.offset);
         this.store.saveMindTimeline(batch.sessionId, draft.turnId, true, draft.rows);
+        const current =
+          draft.rows.findLast((m) => m.role === "assistant" && m.status === "streaming")?.text ??
+          "";
+        const hidden = current.length - visibleMindText(current).length;
         const parsed = mindMessageDeltaPayloadSchema.safeParse({
-          timeline: draft.rows,
+          timeline: draft.visibleRows,
           sessionId: batch.sessionId,
           ...(batch.turnId !== undefined ? { turnId: batch.turnId } : {}),
-          delta: batch.delta,
+          delta: batch.delta.slice(0, Math.max(0, batch.delta.length - hidden)),
           ...(batch.segment !== undefined ? { segment: batch.segment } : {}),
           ...(batch.offset !== undefined ? { offset: batch.offset } : {}),
         });
@@ -1795,7 +1859,7 @@ export class HermesSidecarService {
           sessionId,
           turnId: draft.turnId,
           delta: "",
-          timeline: draft.rows,
+          timeline: draft.visibleRows,
         } as unknown as JsonObject);
         return;
       }
@@ -1890,7 +1954,7 @@ export class HermesSidecarService {
           this.store.saveMindTimeline(sessionId, draft.turnId, true, draft.rows);
         }
         const parsedProgress = mindToolProgressPayloadSchema.safeParse({
-          timeline: draft.rows,
+          timeline: draft.visibleRows,
           sessionId,
           ...(typeof payload.turn_id === "string" && payload.turn_id.length > 0
             ? { turnId: payload.turn_id }
@@ -1957,6 +2021,7 @@ export class HermesSidecarService {
         }
 
         const draft = this.timeline(sessionId, turnId);
+        projectQuestion(parsedMessage.data, draft.turnId);
         const timeline = draft.finish(parsedMessage.data);
         const persisted = payload.persisted_turn;
         const rowIds =
@@ -1974,7 +2039,7 @@ export class HermesSidecarService {
           sessionId,
           ...(turnId !== undefined ? { turnId } : {}),
           status,
-          text,
+          text: parsedMessage.data.text,
           ...(reasoning !== undefined ? { reasoning } : {}),
           ...(error !== undefined ? { error } : {}),
           message: parsedMessage.data,
