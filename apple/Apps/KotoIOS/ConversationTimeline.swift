@@ -53,6 +53,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var openReview: (() -> Void)? = nil
     var openAttachment: ((Item, String) -> Void)? = nil
     var pagedHistory = false
+    var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
     let webRow: (Item) -> ReaderRow?
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
@@ -89,6 +90,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var bodyHeights: [Row: CGFloat] = [:]
     private var footerHeights: [Row: CGFloat] = [:]
     private var heights: [Row: CGFloat] = [:]
+    private var fallbackHeights: [Row: CGFloat] = [:]
     private var mounted: [Row: UIView] = [:]
     private var pending: [Row: CGFloat] = [:]
     private var textSize: DynamicTypeSize?
@@ -170,7 +172,11 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             let oldEntries = previous?.entries ?? []
             if next.pagedHistory && !next.entries.isEmpty {
                 if oldEntries.isEmpty {
-                    beginPage(anchor: nil)
+                    // Only mask initial mount or bulk history hydration; live first sends
+                    // on an already-open empty session measure smoothly without alpha-0 blink.
+                    if previous == nil || next.entries.count > 2 {
+                        beginPage(anchor: nil)
+                    }
                 } else if let anchor = oldEntries.first?.id, next.entries.first?.id != anchor,
                           next.entries.contains(where: { $0.id == anchor }) {
                     beginPage(anchor: anchor)
@@ -194,9 +200,21 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                     heights[key] = nil
                 }
             }
+            // Carry over the previous tail row's measured height when a transient tail
+            // (e.g. pending coding turn or Mind 3-dot waiting row) is swapped in place
+            // for the real turn/reply row so scroll offset stays stationary during measurement.
+            if let oldLast = oldEntries.last, let newLast = next.entries.last,
+               oldLast.id != newLast.id,
+               !valid.contains(.message(oldLast.id)),
+               indices[newLast.id] == nil,
+               let prevHeight = heights[.message(oldLast.id)] ?? fallbackHeights[.message(oldLast.id)] {
+                fallbackHeights[.message(newLast.id)] = prevHeight
+            }
             for key in mounted.keys where !valid.contains(key) { unmount(key) }
             webRows = webRows.filter { valid.contains($0.key) }
+            bodyHeights = bodyHeights.filter { valid.contains($0.key) }
             heights = heights.filter { valid.contains($0.key) }
+            fallbackHeights = fallbackHeights.filter { valid.contains($0.key) && heights[$0.key] == nil }
             needsRebuild = true
         }
         for key in [Row.header, .footer] where mounted[key] != nil {
@@ -335,6 +353,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             bodyHeights.removeAll()
             footerHeights.removeAll()
             heights.removeAll()
+            fallbackHeights.removeAll()
             needsRebuild = true
         }
         var correction: CGFloat = 0
@@ -349,11 +368,28 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 disclosureRow = nil
             }
             heights.merge(pending) { _, new in new }
+            for key in pending.keys { fallbackHeights[key] = nil }
             pending.removeAll(keepingCapacity: true)
             let oldOffset = contentOffset.y
+            let entriesById: [String: Item]? = source.spacingBetween == nil ? nil : Dictionary(
+                source.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            let customSpacing: ((Row, Row) -> CGFloat?)? = source.spacingBetween.map { resolver in
+                { prevRow, nextRow in
+                    guard case .message(let prevId) = prevRow,
+                          case .message(let nextId) = nextRow,
+                          let prevItem = entriesById?[prevId],
+                          let nextItem = entriesById?[nextId] else { return nil }
+                    return resolver(prevItem, nextItem)
+                }
+            }
+            let liveDefaultHeight: CGFloat = (source.pagedHistory && revealTask == nil) ? 0 : 180
             correction = timeline.update(
                 messageIDs: needsRebuild ? source.entries.map(\.id) : nil,
-                heights: heights, readingLine: oldOffset + inset.top, spacing: source.spacing, anchorID: pageAnchor
+                heights: heights, readingLine: oldOffset + inset.top, spacing: source.spacing, anchorID: pageAnchor,
+                spacingBetween: customSpacing,
+                defaultHeight: liveDefaultHeight,
+                fallbackHeights: fallbackHeights
             )
             needsRebuild = false
             contentSize = CGSize(width: bounds.width, height: timeline.height)
@@ -424,19 +460,41 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         let visible = Set(rows[first...last])
         for key in mounted.keys where !visible.contains(key) { unmount(key) }
         for key in webRows.keys where !visible.contains(key) { unmount(key) }
+        let hideUnmeasuredLiveRows = source?.pagedHistory == true && revealTask == nil
         for i in first...last {
             let key = rows[i]
             if mounted[key] == nil && webRows[key] == nil { configure(key, at: i) }
             if let row = webRows[key] {
-                placements.append(.init(row: row, top: timeline.tops[i] - origin))
+                let isHidden = hideUnmeasuredLiveRows && heights[key] == nil && fallbackHeights[key] == nil
+                placements.append(.init(row: row, top: timeline.tops[i] - origin, hidden: isHidden))
             }
             mounted[key]?.frame = CGRect(
                 x: (bounds.width - width) / 2, y: timeline.tops[i] + (bodyHeights[key] ?? 0),
                 width: width, height: max(1, footerHeights[key] ?? 1)
             )
         }
-        reader.view.frame = CGRect(x: (bounds.width - width) / 2, y: origin, width: width,
-            height: max(viewport, timeline.tops[last] - origin + (heights[rows[last]] ?? 180)))
+        // Keep WKWebView frame height quantized in 512pt buckets so routine sends,
+        // working-state swaps, and streaming deltas do not resize WKWebView's viewport
+        // and trigger full-screen tile re-compositing flashes on iOS.
+        let lastKey = rows[last]
+        let lastHeight = heights[lastKey] ?? fallbackHeights[lastKey] ?? 0
+        let neededHeight = max(viewport, timeline.tops[last] - origin + max(lastHeight, 240))
+        let bucket: CGFloat = 512
+        let targetX = (bounds.width - width) / 2
+        let currentFrame = reader.view.frame
+        let targetHeight: CGFloat
+        if currentFrame.width == width,
+           currentFrame.origin.y == origin,
+           currentFrame.height >= neededHeight,
+           currentFrame.height <= neededHeight + bucket * 2 {
+            targetHeight = currentFrame.height
+        } else {
+            targetHeight = ceil(neededHeight / bucket) * bucket
+        }
+        let targetFrame = CGRect(x: targetX, y: origin, width: width, height: targetHeight)
+        if currentFrame != targetFrame {
+            reader.view.frame = targetFrame
+        }
         reader.update(placements, dark: traitCollection.userInterfaceStyle == .dark,
                       scale: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17)
     }
@@ -445,6 +503,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
 struct ReaderRow: Encodable, Equatable {
     enum Mode: String, Codable { case coding, assistant, preview }
+    enum Waiting: String, Codable { case working }
 
     struct Item: Encodable, Equatable {
         enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion }
@@ -476,7 +535,16 @@ struct ReaderRow: Encodable, Equatable {
     var items: [Item] = []
     var text: String?
     var user = false
+    var steered: Bool? = nil
     var running = false
+    var stopping: Bool? = nil
+    var reconnecting: Bool? = nil
+    var startingLabel: String? = nil
+    var pendingApprovalTitle: String? = nil
+    var pendingQuestionTitle: String? = nil
+    var waiting: Waiting? = nil
+    var contPrev: Bool? = nil
+    var contNext: Bool? = nil
     var stopped: Bool? = nil
     var errorMessage: String? = nil
     var timestamp: Double?
@@ -542,6 +610,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     struct Placement: Encodable, Equatable {
         let row: ReaderRow
         let top: CGFloat
+        var hidden: Bool = false
     }
 
     let view: WKWebView
@@ -603,12 +672,18 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         struct Patch: Encodable {
             let id: String
             let top: CGFloat
+            let hidden: Bool?
             let row: ReaderRow?
         }
         guard loaded else { return }
         let patches = placements.map { placement in
             let row = placement.row
-            return Patch(id: row.id, top: placement.top, row: displayed[row.id] == row ? nil : row)
+            return Patch(
+                id: row.id,
+                top: placement.top,
+                hidden: placement.hidden ? true : nil,
+                row: displayed[row.id] == row ? nil : row
+            )
         }
         guard let bytes = try? JSONEncoder().encode(patches),
               let rows = try? JSONSerialization.jsonObject(with: bytes) else { return }
@@ -690,4 +765,75 @@ func messageGalleryIDs(selected: String, text: String, images: [String]) -> [Str
         return nil
     }
     return AttachmentPreview.gallery(selected: selected, imageIDs: images, inlineIDs: inline)
+}
+
+// MARK: - Shared Delivery Recovery Helpers (Coding & Mind)
+
+enum KotoIOSCodingDeliveryFooterMode: Equatable {
+    case failed(message: String)
+    case unknown(message: String)
+}
+
+struct KotoIOSCodingDeliveryFooter: View {
+    let mode: KotoIOSCodingDeliveryFooterMode
+    let canRetry: Bool
+    let canCheckOutcome: Bool
+    let isReconciling: Bool
+    let onRetry: () -> Void
+    let onEditFailed: () -> Void
+    let onCheckOutcome: () -> Void
+    let onRequestReturnUnknown: () -> Void
+
+    var body: some View {
+        switch mode {
+        case .failed(let message):
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    .multilineTextAlignment(.trailing)
+                HStack(spacing: 12) {
+                    if canRetry {
+                        Button("重试", action: onRetry)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.accentColor)
+                    }
+                    Button("退回编辑", action: onEditFailed)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+            }
+        case .unknown(let message):
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    .multilineTextAlignment(.trailing)
+                HStack(spacing: 12) {
+                    Button(isReconciling ? "正在核对…" : "核对发送结果", action: onCheckOutcome)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                        .disabled(!canCheckOutcome)
+
+                    Button("退回编辑", action: onRequestReturnUnknown)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func kotoConfirmReturnUnknownAlert(
+        isPresented: Binding<Bool>,
+        onConfirm: @escaping () -> Void
+    ) -> some View {
+        alert("确认退回编辑？", isPresented: isPresented) {
+            Button("取消", role: .cancel) {}
+            Button("确认退回编辑", role: .destructive, action: onConfirm)
+        } message: {
+            Text("如果原消息已在后台执行，再次发送可能导致重复执行。")
+        }
+    }
 }

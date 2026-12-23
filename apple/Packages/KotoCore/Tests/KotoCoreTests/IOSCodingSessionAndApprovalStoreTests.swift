@@ -297,11 +297,23 @@ struct IOSCodingSessionAndApprovalStoreTests {
         #expect(resumed.pendingID == draft.pendingID)
         #expect(await resumed.confirm(using: store) == (accepted ? .accepted("created") : .retry("created")))
         #expect(store.sessions.map(\.sessionId) == ["created"])
-        #expect(store.composerDraft(for: "created") == (accepted ? "" : attachmentOnly ? "later" : "hello\n\nlater"))
+        // Never auto-refill the composer on partial failure; keep existing composer draft untouched
+        // and record an inline `.failed` user message bubble instead (ADR 0027).
+        #expect(store.composerDraft(for: "created") == (accepted ? "" : "later"))
         #expect(recorder.proxiedMethods.map(\.machineId) == ["b", "b"])
         #expect(recorder.proxiedMethods.map(\.method) == ["session.create", "session.creation.get"])
         let reopened = NewCodingDraft(directory: directory)
-        #expect(store.sessionDetailsById["created"]?.transcript.count ?? 0 == (accepted ? 1 : 0))
+        #expect(store.sessionDetailsById["created"]?.transcript.count ?? 0 == 1)
+        if !accepted {
+            let failedEntry = try #require(store.sessionDetailsById["created"]?.transcript.first)
+            if case .userMessage(let text, let atts, _, .failed(let err), _) = failedEntry.kind {
+                #expect(text == (attachmentOnly ? "请查看附件。" : "hello"))
+                #expect(atts.count == (attachmentOnly ? 1 : 0))
+                #expect(err.message == "会话已创建，但消息未发送，请重试或退回编辑")
+            } else {
+                Issue.record("Expected inline .failed userMessage on partial failure, got \(failedEntry.kind)")
+            }
+        }
         if accepted {
             let id = try #require(draft.pendingID)
             let payload = KotoSessionUserMessagePayload(sessionId: "created", turnId: "turn-1",

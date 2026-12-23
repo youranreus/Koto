@@ -1141,7 +1141,7 @@ struct MultiMachineMindKanbanStoreTests {
 
         // Immediately promoted to .confirmed(seq: 7) (NEVER stuck in .pending!)
         let promoted = try #require(store.sessionDetailsById["s-remote"]?.transcript.first { $0.id == "action:act-rem-1" })
-        if case .userMessage(let text, _, let aid, let deliveryState) = promoted.kind {
+        if case .userMessage(let text, _, let aid, let deliveryState, _) = promoted.kind {
             #expect(text == "Run remote tests")
             #expect(aid == "act-rem-1")
             #expect(deliveryState == .confirmed(seq: 7))
@@ -1894,5 +1894,271 @@ extension MultiMachineMindKanbanStoreTests {
         directory(running, 1, epoch: "replacement")
         #expect(store.sessionsById["s"]?.status == .running)
         #expect(store.lastHubSeq == 1)
+    }
+
+    @Test @MainActor func mindSendTimeoutDisconnectReconcileRemoveAndOptimisticSeed() async throws {
+        let credStore = InMemoryHubCredentialStore(initialCredential: makeHubCredential())
+        let db = try KotoCacheDatabase(inMemory: true)
+
+        enum SendMode {
+            case succeed
+            case timeout
+            case wireError(KotoError)
+        }
+        enum ReceiptMode {
+            case confirmed(turnId: String, status: KotoMindTurnStatus)
+            case notConfirmed
+            case legacyNotFound
+            case rejected
+        }
+        final class Box: @unchecked Sendable {
+            private let lock = NSLock()
+            var sendMode: SendMode = .succeed
+            var receiptMode: ReceiptMode = .notConfirmed
+            var lastReceiptActionId: String?
+            var sentActionIds: [String] = []
+            var persistedMessages: [KotoMindMessage] = []
+
+            func nextSendMode() -> SendMode { lock.withLock { sendMode } }
+            func setSendMode(_ mode: SendMode) { lock.withLock { sendMode = mode } }
+            func nextReceiptMode() -> ReceiptMode { lock.withLock { receiptMode } }
+            func setReceiptMode(_ mode: ReceiptMode) { lock.withLock { receiptMode = mode } }
+            func recordReceipt(_ id: String) { lock.withLock { lastReceiptActionId = id } }
+            func readLastReceiptActionId() -> String? { lock.withLock { lastReceiptActionId } }
+            func recordSentActionId(_ id: String) { lock.withLock { sentActionIds.append(id) } }
+            func readSentActionIds() -> [String] { lock.withLock { sentActionIds } }
+            func setPersistedMessages(_ messages: [KotoMindMessage]) { lock.withLock { persistedMessages = messages } }
+            func readPersistedMessages() -> [KotoMindMessage] { lock.withLock { persistedMessages } }
+        }
+        let box = Box()
+
+        let hubDialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, c in
+                switch frame {
+                case .hello:
+                    c.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub,
+                        capabilities: ["stream-mux", "hub-events", "mind-sessions"],
+                        epochId: "hub-ep-1"
+                    )))
+                case .sub(let sub):
+                    if sub.channel == "events" {
+                        let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "hub-ep-1", hubSeq: 1)
+                        c.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: try! KotoJSONCodec.encodeToValue(ack))))
+                    } else {
+                        c.pushServerFrame(.res(KotoResFrame(id: sub.id, ok: true, result: .object(["status": .string("subscribed")]))))
+                    }
+                case .req(let req):
+                    switch req.method {
+                    case "hub.directory.snapshot":
+                        let snap = KotoHubDirectorySnapshot(
+                            epochId: "hub-ep-1", hubSeq: 1,
+                            hub: KotoHubState(
+                                hubId: "hub-1", status: .ok, epochId: "hub-ep-1", hubSeq: 1,
+                                protocolVersion: KotoProtocolMetadata.protocolVersion,
+                                connectedMachineCount: 0, connectedClientCount: 1,
+                                startedAt: "2026-12-11T08:00:00Z"
+                            ),
+                            machines: [], projects: [], sessions: [],
+                            generatedAt: "2026-12-11T08:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(snap))))
+                    case "mind.session.list":
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionListResult(sessions: [], epochId: "hub-ep-1", hubSeq: 1)))))
+                    case "kanban.board.get":
+                        let board = KotoKanbanBoardSnapshot(
+                            boardId: "primary", columns: [], tasks: [], latestKanbanEventId: 0, unreadCount: 0,
+                            epochId: "hub-ep-1", hubSeq: 1, updatedAt: "2026-12-11T08:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoKanbanBoardGetResult(board: board)))))
+                    case "mind.settings.get":
+                        let settings = KotoMindSettings(
+                            model: "claude-sonnet-4-5", provider: "anthropic",
+                            apiKeyConfigured: true, apiKeySource: .user,
+                            providerKeys: [],
+                            soulMarkdown: "", managedProfile: "primary", managedLockedKeys: [],
+                            updatedAt: "2026-12-11T08:00:00Z"
+                        )
+                        let res = KotoMindSettingsGetResult(settings: settings, sidecar: KotoMindSidecarHealth(status: .ready, restartCount: 0))
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                    case "mind.session.create":
+                        let s = KotoMindSession(
+                            sessionId: "mind-new", title: "新会话", status: .idle, messageCount: 0,
+                            linkedTaskIds: [], pinnedFocus: [],
+                            createdAt: "2026-12-11T10:00:00Z", updatedAt: "2026-12-11T10:00:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionCreateResult(session: s, messages: [])))))
+                    case "mind.session.get":
+                        let msgs = box.readPersistedMessages()
+                        let s = KotoMindSession(
+                            sessionId: "mind-new", title: "新会话", status: msgs.isEmpty ? .idle : .running,
+                            messageCount: msgs.count, linkedTaskIds: [], pinnedFocus: [],
+                            createdAt: "2026-12-11T10:00:00Z", updatedAt: "2026-12-11T10:01:00Z"
+                        )
+                        c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionGetResult(session: s, messages: msgs, pinnedFocus: [])))))
+                    case "mind.session.send":
+                        if let actionId = req.clientActionId {
+                            box.recordSentActionId(actionId)
+                        }
+                        switch box.nextSendMode() {
+                        case .succeed:
+                            let res = KotoMindSessionSendResult(sessionId: "mind-new", turnId: "t-1", admissionId: "a-1", status: .streaming)
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                        case .timeout:
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false, error: KotoError(code: .timeout, message: "Request timed out", retryable: true))))
+                        case .wireError(let err):
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false, error: err)))
+                        }
+                    case "mind.session.receipt":
+                        let params = try! KotoJSONCodec.decode(KotoMindSessionReceiptParams.self, from: req.params ?? [:])
+                        box.recordReceipt(params.clientActionId)
+                        switch box.nextReceiptMode() {
+                        case .confirmed(let turnId, let status):
+                            let res = KotoMindSessionReceiptResult(
+                                sessionId: params.sessionId,
+                                clientActionId: params.clientActionId,
+                                confirmed: true,
+                                status: status,
+                                turnId: turnId
+                            )
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                        case .notConfirmed:
+                            let res = KotoMindSessionReceiptResult(
+                                sessionId: params.sessionId,
+                                clientActionId: params.clientActionId,
+                                confirmed: false
+                            )
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                        case .legacyNotFound:
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false, error: KotoError(code: .notFound, message: "Unknown method", retryable: false))))
+                        case .rejected:
+                            let res = KotoMindSessionReceiptResult(
+                                sessionId: params.sessionId,
+                                clientActionId: params.clientActionId,
+                                confirmed: false,
+                                status: .error
+                            )
+                            c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                        }
+                    default:
+                        break
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        let hubRouter = HubConnectionRouter(credentialStore: credStore, dialer: hubDialer)
+        let store = KotoStore(hubRouter: hubRouter, credentialStore: credStore, cache: db, ephemeralFlushInterval: .zero)
+        store.start()
+        defer { Task { await store.stop() } }
+        #expect(await waitUntilMain { store.isHubConnected })
+
+        // 1. Seed optimistic entry seamlessly into newly created session before sendMindMessage
+        let created = try await store.createMindSession()
+        let sid = created.session.sessionId
+        let seedEntry = MindTranscriptEntry(
+            id: "action:act-seed-1",
+            timestamp: "2026-12-11T10:00:00Z",
+            kind: .userMessage(text: "你好助理", references: [], resolvedReferences: [], clientActionId: "act-seed-1", deliveryState: .pending)
+        )
+        store.seedOptimisticMindUserMessage(sessionId: sid, entry: seedEntry)
+        try await store.subscribeMindSession(sid)
+        #expect(store.mindSessionDetailsById[sid]?.isSubscribed == true)
+        #expect(store.mindSessionDetailsById[sid]?.transcript.map(\.id) == ["action:act-seed-1"])
+
+        _ = try await store.sendMindMessage(sessionId: sid, text: "你好助理", clientActionId: "act-seed-1", clearDraft: false)
+        // Must promote in-place without duplicating
+        #expect(store.mindSessionDetailsById[sid]?.transcript.map(\.id) == ["action:act-seed-1"])
+        if case .userMessage(_, _, _, _, .confirmed) = store.mindSessionDetailsById[sid]?.transcript.first?.kind {} else {
+            Issue.record("Expected seeded entry promoted in-place to confirmed")
+        }
+
+        // 2. Timeout -> unknown outcome -> reconcile notConfirmed (and legacy notFound), then confirmed
+        box.setSendMode(.timeout)
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendMindMessage(sessionId: sid, text: "超时消息", clientActionId: "act-timeout-1", clearDraft: false)
+        }
+        let timedOutEntry = try #require(store.mindSessionDetailsById[sid]?.transcript.first { $0.id == "action:act-timeout-1" })
+        if case .userMessage(_, _, _, _, .failed(let err)) = timedOutEntry.kind {
+            #expect(err.code == .timeout)
+        } else {
+            Issue.record("Expected .failed(.timeout) on timeout")
+        }
+
+        box.setReceiptMode(.notConfirmed)
+        let firstCheck = try await store.reconcileUnknownMindUserMessage(sessionId: sid, entryId: "action:act-timeout-1")
+        #expect(firstCheck == .notConfirmed)
+        #expect(box.readLastReceiptActionId() == "act-timeout-1")
+        #expect(store.mindSessionDetailsById[sid]?.transcript.contains(where: { $0.id == "action:act-timeout-1" }) == true)
+
+        box.setReceiptMode(.legacyNotFound)
+        let legacyCheck = try await store.reconcileUnknownMindUserMessage(sessionId: sid, entryId: "action:act-timeout-1")
+        #expect(legacyCheck == .notConfirmed)
+
+        box.setPersistedMessages([
+            KotoMindMessage(messageId: "m-persisted-1", sessionId: sid, role: .user, text: "超时消息", status: .complete, turnId: "t-reconciled", createdAt: "2026-12-11T10:01:00Z")
+        ])
+        box.setReceiptMode(.confirmed(turnId: "t-reconciled", status: .streaming))
+        let confirmedCheck = try await store.reconcileUnknownMindUserMessage(sessionId: sid, entryId: "action:act-timeout-1")
+        #expect(confirmedCheck == .confirmed(turnId: "t-reconciled"))
+        #expect(store.mindSessionsById[sid]?.status == .running)
+        #expect(store.mindSessionDetailsById[sid]?.transcript.contains(where: { $0.id == "action:act-timeout-1" }) == false)
+        #expect(store.mindSessionDetailsById[sid]?.transcript.contains(where: { $0.id == "msg:m-persisted-1" }) == true)
+
+        // 3. Explicit failure -> removeFailedMindUserMessage pops it cleanly without modifying composer draft
+        store.setComposerDraft("保留新输入", for: "mind:\(sid)")
+        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true)))
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendMindMessage(sessionId: sid, text: "失败消息", clientActionId: "act-fail-pop", clearDraft: false)
+        }
+        let popped = store.removeFailedMindUserMessage(sessionId: sid, entryId: "action:act-fail-pop")
+        #expect(popped?.id == "action:act-fail-pop")
+        #expect(store.mindSessionDetailsById[sid]?.transcript.contains(where: { $0.id == "action:act-fail-pop" }) == false)
+        #expect(store.composerDraft(for: "mind:\(sid)") == "保留新输入")
+
+        // 4. Unknown outcome -> reconcile notConfirmed -> retry MUST preserve original clientActionId (ADR 0008),
+        //    whereas explicit failure mints a fresh clientActionId.
+        box.setSendMode(.timeout)
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendMindMessage(sessionId: sid, text: "超时后重发", clientActionId: "act-mind-idemp", clearDraft: false)
+        }
+        box.setReceiptMode(.notConfirmed)
+        let unchecked = try await store.reconcileUnknownMindUserMessage(
+            sessionId: sid,
+            entryId: KotoStore.actionEntryId("act-mind-idemp")
+        )
+        #expect(unchecked == .notConfirmed)
+        box.setSendMode(.succeed)
+        _ = try await store.retryFailedMindUserMessage(
+            sessionId: sid,
+            entryId: KotoStore.actionEntryId("act-mind-idemp"),
+            clientActionId: "act-should-not-replace"
+        )
+        #expect(box.readSentActionIds().suffix(2) == ["act-mind-idemp", "act-mind-idemp"])
+
+        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true)))
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendMindMessage(sessionId: sid, text: "显式失败后重试", clientActionId: "act-mind-explicit", clearDraft: false)
+        }
+        box.setSendMode(.succeed)
+        _ = try await store.retryFailedMindUserMessage(
+            sessionId: sid,
+            entryId: KotoStore.actionEntryId("act-mind-explicit"),
+            clientActionId: "act-mind-fresh"
+        )
+        #expect(box.readSentActionIds().suffix(2) == ["act-mind-explicit", "act-mind-fresh"])
+
+        // 5. Error mapping helper maps timeout/transportClosed without leaking English
+        let mappedTimeout = KotoStore.mindDeliveryError(from: KotoCoreError.timeout("RPC timeout 15s"))
+        #expect(mappedTimeout.code == .timeout)
+        #expect(!mappedTimeout.message.contains("RPC"))
+        let mappedClosed = KotoStore.mindDeliveryError(from: KotoCoreError.transportClosed("Socket closed"))
+        #expect(mappedClosed.code == .machineDisconnected)
+        #expect(!mappedClosed.message.contains("Socket"))
+
+        await store.stop()
     }
 }

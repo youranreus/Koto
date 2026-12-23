@@ -347,7 +347,7 @@ struct KotoStoreTests {
 
         let promoted = await waitUntilMain {
             guard let entry = store.sessionDetailsById["sess-1"]?.transcript.first(where: { $0.id == "action:\(actionId1)" }),
-                  case .userMessage(_, _, _, .confirmed(let seq)) = entry.kind else {
+                  case .userMessage(_, _, _, .confirmed(let seq), _) = entry.kind else {
                 return false
             }
             return seq == 7
@@ -364,7 +364,7 @@ struct KotoStoreTests {
             _ = try await store.sendPrompt(sessionId: "sess-1", prompt: "Will fail", clientActionId: actionId2)
         }
         let failedEntry = store.sessionDetailsById["sess-1"]?.transcript.first { $0.id == "action:\(actionId2)" }
-        if case .userMessage(let text, _, let cid, .failed(let err)) = failedEntry?.kind {
+        if case .userMessage(let text, _, let cid, .failed(let err), _) = failedEntry?.kind {
             #expect(text == "Will fail")
             #expect(cid == actionId2)
             #expect(err.code == .conflict)
@@ -382,7 +382,7 @@ struct KotoStoreTests {
             let transcript = store.sessionDetailsById["sess-1"]?.transcript ?? []
             let oldStillPresent = transcript.contains { $0.id == "action:\(actionId2)" }
             let confirmedRetry = transcript.contains { entry in
-                if case .userMessage(let text, _, _, .confirmed) = entry.kind {
+                if case .userMessage(let text, _, _, .confirmed, _) = entry.kind {
                     return text == "Will fail"
                 }
                 return false

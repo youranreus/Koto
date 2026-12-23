@@ -572,9 +572,9 @@ export class LocalClient {
         if (selected?.sessionId === id && next.sessionSeq >= selected.sessionSeq) {
           selected.title = next.title;
           selected.updatedAt = next.updatedAt;
+          selected.harnessLoaded = next.harnessLoaded;
           if (!next.activeTurnId && !selected.activeTurnId) {
             selected.status = next.status;
-            selected.harnessLoaded = next.harnessLoaded;
           }
         }
         this.publish();
@@ -1833,17 +1833,15 @@ export class LocalClient {
   editFailed(clientActionId: string) {
     const record = this.record;
     const failed = record?.failed;
+    const sessionId = record?.session?.sessionId;
     if (
       !failed ||
       failed.clientActionId !== clientActionId ||
-      failed.sessionId ||
       failed.unconfirmed ||
-      record.session ||
-      record.pending
+      record.pending ||
+      (sessionId && failed.sessionId !== sessionId)
     )
       throw Error("wrong_failed_target");
-    const drafts = otherDrafts(record);
-    if (drafts.length !== (record.drafts?.length ?? 0)) throw Error("draft_in_use");
     const { attachmentIds, ...input } = failed.input;
     const { attachments, references, pastedTexts } = failed;
     if (
@@ -1851,17 +1849,42 @@ export class LocalClient {
       attachmentIds.length !== (attachments?.length ?? 0) + (pastedTexts?.length ?? 0)
     )
       throw Error("missing_attachment");
+    let base = record;
+    let targetSessionId = sessionId;
+    if (!sessionId && failed.sessionId) {
+      const session = this.feed?.session;
+      if (!session || session.sessionId !== failed.sessionId || this.detail !== "ready")
+        throw Error("wrong_session");
+      base = this.confirmed(record, session);
+      targetSessionId = session.sessionId;
+    }
+    const existing = base.drafts?.find(
+      ({ value, rootPath }) =>
+        value.projectId === base.project.projectId &&
+        rootPath === base.project.rootPath &&
+        value.sessionId === targetSessionId,
+    )?.value;
+    if (
+      existing &&
+      (existing.prompt.trim() ||
+        existing.attachments?.length ||
+        existing.references?.length ||
+        existing.pastedTexts?.length)
+    )
+      throw Error("draft_in_use");
+    const drafts = otherDrafts(base);
     drafts.push({
-      rootPath: record.project.rootPath,
+      rootPath: base.project.rootPath,
       value: {
-        projectId: record.project.projectId,
+        projectId: base.project.projectId,
+        ...(targetSessionId ? { sessionId: targetSessionId } : {}),
         ...input,
         attachments,
         references,
         pastedTexts,
       },
     });
-    this.save({ ...record, drafts, failed: undefined });
+    this.save({ ...base, drafts, failed: undefined });
   }
   discardFailed(clientActionId: string) {
     const record = this.record;
@@ -1982,26 +2005,6 @@ export class LocalClient {
         item.pending?.clientActionId === pending.clientActionId;
       const update = (item: LocalRecord): LocalRecord => {
         if ("session" in result) return this.confirmed(item, result.session);
-        if (
-          deliveryMode === "steer" &&
-          !failed &&
-          followUp &&
-          otherDrafts(item).length === (item.drafts?.length ?? 0)
-        ) {
-          const drafts = otherDrafts(item);
-          drafts.push({
-            rootPath: record.project.rootPath,
-            value: {
-              projectId: record.project.projectId,
-              sessionId: followUp,
-              prompt: input.prompt,
-              attachments,
-              references,
-              pastedTexts: pending.pastedTexts,
-            },
-          });
-          return { ...item, drafts, pending: undefined };
-        }
         return { ...item, pending: undefined, failed: result.failed };
       };
       if (matches(current)) {
@@ -2078,7 +2081,7 @@ export class LocalClient {
           sessionId &&
           (rejected || error.code === "internal_error")
         ) {
-          await settle({ failed: { ...pending, sessionId } });
+          await settle({ failed: { ...pending, sessionId, errorCode: error.code } });
         } else if (
           rejected ||
           (!retry &&
@@ -2086,7 +2089,7 @@ export class LocalClient {
             input.createWorktree &&
             worktreeCreationFailed(error, record.project.projectId, input.createWorktree.branch))
         ) {
-          await settle({ failed: pending });
+          await settle({ failed: { ...pending, errorCode: error.code } });
         }
       }
       throw error;

@@ -202,6 +202,7 @@ export interface LocalView {
     | {
         title: string;
         cwd: string;
+        harnessLoaded?: boolean | undefined;
         branch?: string | undefined;
         worktreeId?: string | undefined;
         handoffFromSessionId?: string | undefined;
@@ -274,6 +275,7 @@ export interface LocalView {
         model?: string;
         created: boolean;
         unconfirmed?: boolean | undefined;
+        errorMessage?: string | undefined;
         pastedTexts?: string[] | undefined;
       }
     | undefined;

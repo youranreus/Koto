@@ -1,6 +1,12 @@
 import Foundation
 import KotoProtocol
 
+public enum KotoMindMessageReconcileOutcome: Sendable, Equatable {
+    case confirmed(turnId: String?)
+    case rejected
+    case notConfirmed
+}
+
 extension KotoStore {
     // MARK: - Mind Session RPC Actions
 
@@ -51,6 +57,179 @@ extension KotoStore {
             return detail
         }
         return mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+    }
+
+    public func subscribeMindSession(_ sessionId: String) async throws {
+        activeSubscribedMindSessionIds.insert(sessionId)
+        if mindSessionDetailsById[sessionId] == nil {
+            mindSessionDetailsById[sessionId] = MindSessionDetailState(sessionId: sessionId)
+        }
+        guard hubConnectionState.isConnected, let hubRouter else { return }
+        try await hubRouter.subscribeMindSession(sessionId: sessionId)
+        if var detail = mindSessionDetailsById[sessionId] {
+            detail.isSubscribed = true
+            mindSessionDetailsById[sessionId] = detail
+        }
+    }
+
+    public func seedOptimisticMindUserMessage(
+        sessionId: String,
+        entry: MindTranscriptEntry
+    ) {
+        var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+        guard !detail.transcript.contains(where: { $0.id == entry.id }) else { return }
+        detail.transcript.append(entry)
+        mindSessionDetailsById[sessionId] = detail
+    }
+
+    @discardableResult
+    public func removeFailedMindUserMessage(
+        sessionId: String,
+        entryId: String
+    ) -> MindTranscriptEntry? {
+        guard var detail = mindSessionDetailsById[sessionId],
+              let index = detail.transcript.firstIndex(where: { $0.id == entryId }),
+              case .userMessage(_, _, _, _, .failed) = detail.transcript[index].kind else {
+            return nil
+        }
+        let removed = detail.transcript.remove(at: index)
+        mindSessionDetailsById[sessionId] = detail
+        return removed
+    }
+
+    /// Resolves the `clientActionId` to use when retrying a failed Mind user message.
+    /// Preserves the original `clientActionId` whenever the failure originated from an
+    /// unknown send outcome (ADR 0008 idempotency); otherwise falls back to a fresh ID.
+    public static func retryClientActionId(
+        for entry: MindTranscriptEntry?,
+        fallback: String = UUID().uuidString
+    ) -> String {
+        if let entry,
+           case .userMessage(_, _, _, let previousID, .failed(let failure)) = entry.kind,
+           failure.shouldPreserveClientActionIdOnRetry,
+           let previousID, !previousID.isEmpty {
+            return previousID
+        }
+        return fallback
+    }
+
+    /// Retries a failed Mind user message directly, preserving the original `clientActionId`
+    /// when the failure originated from an unknown send outcome (ADR 0008).
+    @discardableResult
+    public func retryFailedMindUserMessage(
+        sessionId: String,
+        entryId: String,
+        attachmentIds: [String]? = nil,
+        linkedTaskId: String? = nil,
+        references: [KotoMindContextReferenceInput]? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionSendResult {
+        guard let removed = removeFailedMindUserMessage(sessionId: sessionId, entryId: entryId),
+              case .userMessage(let text, let entryRefs, _, _, _) = removed.kind else {
+            throw KotoCoreError.wire(
+                KotoError(code: .notFound, message: "未找到可重试的失败消息", retryable: false)
+            )
+        }
+        let resolvedActionId = Self.retryClientActionId(for: removed, fallback: clientActionId)
+        let effectiveRefs = references ?? (entryRefs.isEmpty ? nil : entryRefs)
+        return try await sendMindMessage(
+            sessionId: sessionId,
+            text: text,
+            attachmentIds: attachmentIds,
+            linkedTaskId: linkedTaskId,
+            references: effectiveRefs,
+            clientActionId: resolvedActionId,
+            clearDraft: false
+        )
+    }
+
+    public static func mindDeliveryError(from error: Error) -> KotoError {
+        if case KotoCoreError.timeout = error {
+            return KotoError(code: .timeout, message: "发送超时，结果暂未确认", retryable: true)
+        }
+        if case KotoCoreError.transportClosed = error {
+            return KotoError(code: .machineDisconnected, message: "连接已断开，结果暂未确认", retryable: true)
+        }
+        if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
+            return wireErr
+        }
+        return KotoError(
+            code: .internalError,
+            message: "发送失败，请稍后重试",
+            retryable: true
+        )
+    }
+
+    public func reconcileUnknownMindUserMessage(
+        sessionId: String,
+        entryId: String
+    ) async throws -> KotoMindMessageReconcileOutcome {
+        let hub = try requireConnectedHubRouter()
+        guard let detail = mindSessionDetailsById[sessionId],
+              let entry = detail.transcript.first(where: { $0.id == entryId }),
+              case .userMessage(let text, let refs, let resolved, let clientActionId, .failed) = entry.kind,
+              let actionId = clientActionId, !actionId.isEmpty else {
+            return .notConfirmed
+        }
+
+        let receipt: KotoMindSessionReceiptResult?
+        do {
+            let result: KotoMindSessionReceiptResult = try await hub.sendRequest(
+                method: "mind.session.receipt",
+                params: KotoMindSessionReceiptParams(
+                    sessionId: sessionId,
+                    clientActionId: actionId
+                )
+            )
+            receipt = (result.sessionId == sessionId && result.clientActionId == actionId) ? result : nil
+        } catch let coreError as KotoCoreError where coreError.kotoError?.code == .notFound {
+            // Older Hubs expose history without action receipts; never infer delivery by matching text.
+            receipt = nil
+        }
+
+        if let receipt {
+            if receipt.status == .error {
+                if var latestDetail = mindSessionDetailsById[sessionId],
+                   let index = latestDetail.transcript.firstIndex(where: { $0.id == entryId }) {
+                    latestDetail.transcript[index].kind = .userMessage(
+                        text: text,
+                        references: refs,
+                        resolvedReferences: resolved,
+                        clientActionId: actionId,
+                        deliveryState: .failed(
+                            KotoError(code: .internalError, message: "发送失败，请稍后重试", retryable: true)
+                        )
+                    )
+                    mindSessionDetailsById[sessionId] = latestDetail
+                }
+                return .rejected
+            }
+
+            let isAccepted = receipt.confirmed || {
+                switch receipt.status {
+                case .streaming, .queued, .steered, .complete, .interrupted:
+                    return true
+                default:
+                    return false
+                }
+            }()
+            if isAccepted {
+                promotePendingMindUserMessage(
+                    sessionId: sessionId,
+                    clientActionId: actionId,
+                    turnId: receipt.turnId,
+                    resolvedReferences: resolved
+                )
+                if receipt.status == .streaming || receipt.status == .queued || receipt.status == .steered {
+                    updateMindSessionStatusLocally(sessionId: sessionId, status: .running)
+                }
+                _ = try? await openMindSession(sessionId)
+                return .confirmed(turnId: receipt.turnId)
+            }
+        }
+
+        _ = try? await openMindSession(sessionId)
+        return .notConfirmed
     }
 
     public func closeMindSession(_ sessionId: String) async {
@@ -173,16 +352,7 @@ extension KotoStore {
             }
             return result
         } catch {
-            let kotoError: KotoError
-            if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
-                kotoError = wireErr
-            } else {
-                kotoError = KotoError(
-                    code: .internalError,
-                    message: error.localizedDescription,
-                    retryable: true
-                )
-            }
+            let kotoError = Self.mindDeliveryError(from: error)
             markPendingMindUserMessageFailed(
                 sessionId: sessionId,
                 clientActionId: clientActionId,

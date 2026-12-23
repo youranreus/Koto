@@ -2154,6 +2154,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                               onOpenSource={connected?.onOpenSource}
                               resolveSourceLabel={connected?.resolveSourceLabel}
                               onRetry={live ? undefined : retryLatestTurn}
+                              onRetryFailed={connected?.onRetryAssistantFailed}
+                              onEditFailed={connected?.onEditAssistantFailed}
                             />
                           )}
                           {connected?.assistantBottomSlot}
@@ -2215,6 +2217,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                                   : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
                               }
                               onRetry={live ? undefined : retryLatestTurn}
+                              onRetryFailed={connected?.onRetryFailed}
+                              onEditFailed={connected?.onEditFailed}
                               onQuoteMessage={connected?.quoteMessage}
                               isLatestTurn={idx === w.codingTurns.length - 1}
                               animateEnter={animatedTurnIdsRef.current.ids.has(turn.id)}

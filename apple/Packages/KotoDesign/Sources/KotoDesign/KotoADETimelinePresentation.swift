@@ -547,6 +547,90 @@ public struct KotoADEAssistantTurn: Sendable, Equatable, Identifiable {
     }
 }
 
+/// Tail status inputs forwarded to the shared Web `CodingTurnView` (`computeTailStatus`).
+public struct KotoCodingWorkingStateContext: Sendable, Equatable, Hashable {
+    public let startingLabel: String?
+    public let isStopping: Bool
+    public let isReconnecting: Bool
+    public let pendingApprovalTitle: String?
+    public let pendingQuestionTitle: String?
+
+    public static let idle = KotoCodingWorkingStateContext(
+        startingLabel: nil,
+        isStopping: false,
+        isReconnecting: false,
+        pendingApprovalTitle: nil,
+        pendingQuestionTitle: nil
+    )
+
+    public init(
+        startingLabel: String?,
+        isStopping: Bool,
+        isReconnecting: Bool,
+        pendingApprovalTitle: String?,
+        pendingQuestionTitle: String?
+    ) {
+        self.startingLabel = startingLabel
+        self.isStopping = isStopping
+        self.isReconnecting = isReconnecting
+        self.pendingApprovalTitle = pendingApprovalTitle
+        self.pendingQuestionTitle = pendingQuestionTitle
+    }
+
+    public static func resolve(
+        for turn: KotoADEAssistantTurn,
+        in segments: [KotoADETimelineSegment],
+        session: KotoCodingSession?,
+        harnessDisplayName: String? = nil,
+        isStopping: Bool,
+        isHubConnected: Bool,
+        isTargetMachineOnline: Bool,
+        pendingRuntimeRequests: [KotoRuntimeRequest]
+    ) -> KotoCodingWorkingStateContext {
+        guard turn.isRunning else { return .idle }
+
+        let hasEarlierContentInSameTurn: Bool
+        if let turnId = turn.turnId {
+            hasEarlierContentInSameTurn = segments.contains { segment in
+                guard case .assistantTurn(let other) = segment,
+                      other.id != turn.id,
+                      other.turnId == turnId else {
+                    return false
+                }
+                return other.hasWorkContent || !other.markdownSegments.isEmpty
+            }
+        } else {
+            hasEarlierContentInSameTurn = false
+        }
+
+        let hasAnyContentInTurn = turn.hasWorkContent
+            || !turn.markdownSegments.isEmpty
+            || hasEarlierContentInSameTurn
+
+        let startingLabel: String?
+        if session?.harnessLoaded == false && !hasAnyContentInTurn {
+            startingLabel = KotoHarnessDescriptor.formatStartingLabel(
+                for: session?.harnessId,
+                catalogDisplayName: harnessDisplayName
+            )
+        } else {
+            startingLabel = nil
+        }
+
+        let activeRequests = pendingRuntimeRequests.filter { $0.status == .pending }
+        let approvalTitle = activeRequests.first(where: { $0.kind == .permission })?.title
+        let questionTitle = activeRequests.first(where: { $0.kind == .elicitation })?.title
+
+        return KotoCodingWorkingStateContext(
+            startingLabel: startingLabel,
+            isStopping: isStopping,
+            isReconnecting: !isHubConnected || !isTargetMachineOnline,
+            pendingApprovalTitle: approvalTitle,
+            pendingQuestionTitle: questionTitle
+        )
+    }
+}
+
 public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
     case userMessage(TranscriptEntry)
     case assistantTurn(KotoADEAssistantTurn)

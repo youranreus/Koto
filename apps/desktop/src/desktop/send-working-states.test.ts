@@ -1,0 +1,771 @@
+// @vitest-environment jsdom
+
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DesktopBridge, Intent, View } from "../access.ts";
+import { editDraft } from "../editor-fixture.ts";
+import Desktop from "./desktop.tsx";
+
+const claudeHarness = {
+  id: "claude",
+  name: "Claude",
+  enabled: true,
+  status: "ready" as const,
+  defaultModel: "sonnet",
+  capabilities: { steerTurn: true, planStream: false, diffStream: false },
+  models: [{ id: "sonnet", name: "Claude Sonnet", levels: [] }],
+};
+
+const codexHarness = {
+  id: "codex",
+  name: "Codex",
+  enabled: true,
+  status: "ready" as const,
+  defaultModel: "gpt-5",
+  capabilities: { steerTurn: true, planStream: true, diffStream: false },
+  models: [{ id: "gpt-5", name: "GPT-5", levels: [] }],
+};
+
+function makeBaseView(overrides: Partial<View> = {}): View {
+  return {
+    revision: 1,
+    machineId: "m-local",
+    targetKey: "target-1",
+    mode: "embedded",
+    hubStatus: "connected",
+    machines: [{ machineId: "m-local", name: "本机", local: true, connected: true }],
+    connected: true,
+    projectId: "p-1",
+    projects: [{ id: "p-1", name: "Koto", path: "/tmp/koto" }],
+    harnesses: [claudeHarness, codexHarness],
+    rows: [],
+    detail: "idle",
+    pending: false,
+    assistantName: "助理",
+    assistant: {
+      connected: true,
+      busy: false,
+      checked: false,
+      status: "idle",
+      sessionId: undefined,
+      draft: { text: "", references: [], attachments: [] },
+      pending: undefined,
+      failed: undefined,
+      pinnedFocus: [],
+      groups: [],
+      stream: undefined,
+      unknown: undefined,
+      tasks: { scope: "hub-1", connected: true, busy: false, stale: false, tasks: [] },
+      dispatch: {
+        token: "tok-1",
+        connected: true,
+        pending: [],
+        notice: "",
+        machines: [],
+        globalLocked: false,
+        links: [],
+        proposals: [],
+      },
+    },
+    ...overrides,
+  } as View;
+}
+
+function mountWorkspace(
+  initial: View,
+  handler?: (intent: Intent, current: View) => Promise<View> | View,
+) {
+  let current = initial;
+  const calls: Intent[] = [];
+  let emit: (view: View) => void = () => {};
+  const bridge: DesktopBridge = {
+    readStatus: vi.fn(),
+    settings: vi.fn(async () => ({ update: { ok: true, message: "" } })),
+    projects: vi.fn(async () => undefined),
+    listen: (next) => {
+      emit = (view) => {
+        current = view;
+        next(view);
+      };
+      return () => {};
+    },
+    local: async (intent) => {
+      calls.push(intent);
+      if (intent.kind === "read") return current;
+      if (handler) {
+        const next = await handler(intent, current);
+        current = next;
+        return next;
+      }
+      return current;
+    },
+  };
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  return {
+    calls,
+    emit: (view: View) => act(() => emit(view)),
+    render: () =>
+      act(async () => root.render(createElement(Desktop, { bridge, runtime: "production" }))),
+    unmount: () => {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+function requireEditor(): Element {
+  const editor = document.querySelector("[data-lexical-editor]");
+  if (!editor) throw Error("missing composer");
+  return editor;
+}
+
+function findButton(label: string) {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+    (b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label,
+  );
+}
+
+describe("Mac Coding & Mind unified send working states and failure recovery (ADR 0027)", () => {
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    if (typeof Range !== "undefined" && !Range.prototype.getBoundingClientRect) {
+      Range.prototype.getBoundingClientRect = () => new DOMRect();
+    }
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows 正在启动 <Harness> from the exact click instant on new Coding session without flashing 正在规划下一步", async () => {
+    const sendGate = Promise.withResolvers<View>();
+    const initial = makeBaseView({
+      composer: { projectId: "p-1", prompt: "", harnessId: "claude", model: "sonnet" },
+    });
+    const app = mountWorkspace(initial, async (intent, curr) => {
+      if (intent.kind === "send") return sendGate.promise;
+      return curr;
+    });
+    try {
+      await app.render();
+      const input = document.querySelector("[data-lexical-editor]");
+      if (!input) throw Error("missing composer");
+      act(() => {
+        editDraft(input, "帮我看看这个项目");
+      });
+
+      const sendBtn = findButton("发送");
+      if (!sendBtn) throw Error("missing send button");
+      act(() => {
+        sendBtn.click();
+      });
+
+      // Micro-gap check: BEFORE send IPC resolves or view.pending arrives
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
+      expect(document.querySelector(".draftControls")).toBeNull();
+      expect(document.querySelector(".userBubbleBody")?.textContent).toContain("帮我看看这个项目");
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+        "正在启动 Claude",
+      );
+
+      // Pending arrives while session.create is still running
+      app.emit({
+        ...initial,
+        revision: 2,
+        pending: true,
+        rows: [{ id: "pending", kind: "user", text: "帮我看看这个项目", timestamp: Date.now() }],
+      });
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+        "正在启动 Claude",
+      );
+
+      // Creation completes with harnessLoaded: true -> transitions cleanly to 正在规划下一步
+      const createdView: View = {
+        ...initial,
+        revision: 3,
+        pending: false,
+        detail: "ready",
+        sessionId: "s-1",
+        turnActive: true,
+        strategy: {
+          harnessId: "claude",
+          model: "sonnet",
+          runtimeMode: "approval-required",
+          levels: [],
+          settled: false,
+          capabilities: { steerTurn: true },
+        },
+        session: { title: "新会话", cwd: "/tmp/koto", harnessLoaded: true },
+        rows: [{ id: "1", kind: "user", text: "帮我看看这个项目", seq: 1, timestamp: Date.now() }],
+      };
+      await act(async () => {
+        sendGate.resolve(createdView);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(
+        document.querySelector('[data-reading-session="s-1"] .tailStatusRow .shimmerText')
+          ?.textContent,
+      ).toBe("正在规划下一步");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("shows 正在启动 <Harness> when resuming an idle-unloaded session and transitions smoothly on harnessLoaded or first activity; warm session goes straight to 正在规划下一步", async () => {
+    const promptGate = Promise.withResolvers<View>();
+    const unloadedView = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: false,
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "旧会话", cwd: "/tmp/koto", harnessLoaded: false },
+      rows: [
+        { id: "1", kind: "user", text: "第一轮", seq: 1, timestamp: 1000 },
+        { id: "2", kind: "assistant", text: "已完成", seq: 2, timestamp: 2000 },
+      ],
+    });
+    const app = mountWorkspace(unloadedView, async (intent, curr) => {
+      if (intent.kind === "prompt") return promptGate.promise;
+      return curr;
+    });
+    try {
+      await app.render();
+      const input = document.querySelector("[data-lexical-editor]");
+      if (!input) throw Error("missing composer");
+      act(() => {
+        editDraft(input, "继续排查");
+      });
+      act(() => {
+        findButton("发送")?.click();
+      });
+
+      // Immediately shows starting label while harnessLoaded === false
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+        "正在启动 Codex",
+      );
+
+      // Still unloaded after turn starts
+      await act(async () => {
+        promptGate.resolve({
+          ...unloadedView,
+          revision: 2,
+          turnActive: true,
+          rows: [
+            ...unloadedView.rows,
+            { id: "3", kind: "user", text: "继续排查", seq: 3, timestamp: 3000 },
+          ],
+        });
+      });
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+        "正在启动 Codex",
+      );
+
+      // First content/activity event while harnessLoaded is still false transitions immediately to activity state
+      app.emit({
+        ...unloadedView,
+        revision: 3,
+        turnActive: true,
+        session: { title: "旧会话", cwd: "/tmp/koto", harnessLoaded: false },
+        rows: [
+          ...unloadedView.rows,
+          { id: "3", kind: "user", text: "继续排查", seq: 3, timestamp: 3000 },
+          {
+            id: "t-1",
+            kind: "step",
+            text: "读取文件",
+            toolTitle: "读取文件",
+            toolKind: "read",
+            toolStatus: "completed",
+            status: "success",
+            timestamp: 3100,
+          },
+          {
+            id: "th-1",
+            kind: "step",
+            title: "思考过程",
+            text: "分析日志",
+            status: "running",
+            timestamp: 3200,
+          },
+        ],
+      });
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe("思考中");
+
+      // harnessLoaded flips true with no reply items yet -> transitions to 正在规划下一步
+      app.emit({
+        ...unloadedView,
+        revision: 4,
+        turnActive: true,
+        session: { title: "旧会话", cwd: "/tmp/koto", harnessLoaded: true },
+        rows: [
+          ...unloadedView.rows,
+          { id: "3", kind: "user", text: "继续排查", seq: 3, timestamp: 3000 },
+        ],
+      });
+      expect(
+        document.querySelector('[data-reading-session="s-1"] .tailStatusRow .shimmerText')
+          ?.textContent,
+      ).toBe("正在规划下一步");
+
+      // Warm session (harnessLoaded: true) goes straight to 正在规划下一步
+      app.emit({
+        ...unloadedView,
+        revision: 5,
+        turnActive: false,
+        session: { title: "旧会话", cwd: "/tmp/koto", harnessLoaded: true },
+        rows: [
+          ...unloadedView.rows,
+          { id: "3", kind: "user", text: "继续排查", seq: 3, timestamp: 3000 },
+          { id: "4", kind: "assistant", text: "查完了", seq: 4, timestamp: 4000 },
+        ],
+      });
+      act(() => {
+        editDraft(requireEditor(), "热会话追问");
+      });
+      act(() => {
+        findButton("发送")?.click();
+      });
+      expect(
+        document.querySelector('[data-reading-session="s-1"] .tailStatusRow .shimmerText')
+          ?.textContent,
+      ).toBe("正在规划下一步");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("shows optimistic user bubble immediately on mid-turn Steer without duplicate tail status and adds 引导 badge after confirmation", async () => {
+    const steerGate = Promise.withResolvers<View>();
+    const runningView = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: true,
+      stopTarget: { sessionId: "s-1", turnId: "t-1" },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "运行中会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [
+        { id: "1", kind: "user", text: "重构模块", seq: 1, timestamp: 1000 },
+        {
+          id: "2",
+          kind: "step",
+          text: "读取文件",
+          toolTitle: "读取文件",
+          toolKind: "read",
+          toolStatus: "in_progress",
+          status: "running",
+          timestamp: 1500,
+        },
+      ],
+    });
+    const app = mountWorkspace(runningView, async (intent, curr) => {
+      if (intent.kind === "prompt") return steerGate.promise;
+      return curr;
+    });
+    try {
+      await app.render();
+      act(() => {
+        editDraft(requireEditor(), "顺便补上单测");
+      });
+      act(() => {
+        findButton("发送")?.click();
+      });
+
+      // Optimistic user bubble appears immediately with cleared composer,
+      // does NOT steal isGenerating from the active turn, and does NOT spawn "正在规划下一步" under Steer.
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
+      const userBodies = Array.from(document.querySelectorAll(".userBubbleBody")).map((el) =>
+        el.textContent?.trim(),
+      );
+      expect(userBodies).toContain("顺便补上单测");
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
+      expect(
+        document.querySelector('[data-coding-turn="pending"]')?.getAttribute("data-generating"),
+      ).toBe("false");
+      expect(document.querySelector('[data-coding-turn="pending"] .tailStatusRow')).toBeNull();
+      expect(document.body.textContent).not.toContain("正在规划下一步");
+      expect(document.querySelectorAll(".tailStatusRow").length).toBeLessThanOrEqual(1);
+      expect(document.querySelector(".steerBadge")).toBeNull();
+
+      // Confirmed steered message adds 引导 badge while keeping active turn generating intact
+      await act(async () => {
+        steerGate.resolve({
+          ...runningView,
+          revision: 2,
+          rows: [
+            ...runningView.rows,
+            { id: "3", kind: "user", text: "顺便补上单测", seq: 3, steered: true, timestamp: 2000 },
+          ],
+        });
+      });
+      expect(document.querySelector(".steerBadge")?.textContent).toBe("引导");
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
+      expect(
+        document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating"),
+      ).toBe("false");
+      expect(document.querySelector('[data-coding-turn="3"] .tailStatusRow')).toBeNull();
+      expect(document.body.textContent).not.toContain("正在规划下一步");
+      expect(document.querySelectorAll(".tailStatusRow").length).toBeLessThanOrEqual(1);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("keeps active turn streaming prose generating when mid-turn Steer is sent and persisted", async () => {
+    const steerGate = Promise.withResolvers<View>();
+    const streamingView = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: true,
+      stopTarget: { sessionId: "s-1", turnId: "t-1" },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "流式回复会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [
+        { id: "1", kind: "user", text: "解释一下架构", seq: 1, timestamp: 1000 },
+        {
+          id: "2",
+          kind: "assistant",
+          text: "正在分步骤说明核心模块……",
+          status: "running",
+          seq: 2,
+          timestamp: 1500,
+        },
+      ],
+    });
+    const app = mountWorkspace(streamingView, async (intent, curr) => {
+      if (intent.kind === "prompt") return steerGate.promise;
+      return curr;
+    });
+    try {
+      await app.render();
+      act(() => {
+        editDraft(requireEditor(), "重点讲下状态同步");
+      });
+      act(() => {
+        findButton("发送")?.click();
+      });
+
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
+      expect(document.querySelector('[data-coding-turn="1"] .turnFooter')).toBeNull();
+      expect(
+        document.querySelector('[data-coding-turn="pending"]')?.getAttribute("data-generating"),
+      ).toBe("false");
+      expect(document.querySelector(".tailStatusRow")).toBeNull();
+
+      await act(async () => {
+        steerGate.resolve({
+          ...streamingView,
+          revision: 2,
+          rows: [
+            ...streamingView.rows,
+            {
+              id: "3",
+              kind: "user",
+              text: "重点讲下状态同步",
+              seq: 3,
+              steered: true,
+              timestamp: 2000,
+            },
+          ],
+        });
+      });
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
+      expect(document.querySelector('[data-coding-turn="1"] .turnFooter')).toBeNull();
+      expect(
+        document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating"),
+      ).toBe("false");
+      expect(document.querySelector(".steerBadge")?.textContent).toBe("引导");
+      expect(document.body.textContent).not.toContain("正在规划下一步");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("retains failed Coding user bubble with inline Chinese error and 重试/退回编辑 (no composer auto-refill), and removes working state on unknown outcome", async () => {
+    const initial = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: false,
+      strategy: {
+        harnessId: "claude",
+        model: "sonnet",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "测试会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [{ id: "1", kind: "user", text: "历史消息", seq: 1, timestamp: 1000 }],
+    });
+    const app = mountWorkspace(initial, async (intent, curr) => {
+      if (intent.kind === "prompt") {
+        return {
+          ...curr,
+          revision: curr.revision + 1,
+          pending: false,
+          turnActive: false,
+          failed: {
+            id: "fail-1",
+            created: true,
+            prompt: "这条会失败",
+            errorMessage: "权限不足，无法发送此消息",
+          },
+        };
+      }
+      if (intent.kind === "editFailed") {
+        return {
+          ...curr,
+          revision: curr.revision + 1,
+          failed: undefined,
+          composer: { projectId: "p-1", sessionId: "s-1", prompt: "这条会失败" },
+        };
+      }
+      return curr;
+    });
+    try {
+      await app.render();
+      act(() => {
+        editDraft(requireEditor(), "这条会失败");
+      });
+      await act(async () => {
+        findButton("发送")?.click();
+      });
+
+      // Explicit failure: no working shimmer, no composer auto-refill, inline failed bubble with 重试 & 退回编辑
+      expect(document.querySelector(".tailStatusRow")).toBeNull();
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
+      expect(document.querySelector('section[aria-label="上次发送"]')).toBeNull();
+      const failedBar = document.querySelector('[data-failed-delivery="fail-1"]');
+      expect(failedBar?.textContent).toContain("权限不足，无法发送此消息");
+      expect(failedBar?.textContent).toContain("重试");
+      expect(failedBar?.textContent).toContain("退回编辑");
+
+      // Clicking 重试 dispatches retryFailed
+      const retryBtn = Array.from(failedBar?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "重试",
+      );
+      await act(async () => {
+        retryBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "retryFailed",
+        projectId: "p-1",
+        sessionId: "s-1",
+        failedId: "fail-1",
+      });
+
+      // Clicking 退回编辑 refills composer
+      const editBtn = Array.from(failedBar?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      await act(async () => {
+        editBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "editFailed",
+        projectId: "p-1",
+        sessionId: "s-1",
+        failedId: "fail-1",
+      });
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("这条会失败");
+
+      // Unknown outcome (timeout/disconnect): removes shimmer and displays PendingReceiptBanner
+      app.emit({
+        ...initial,
+        revision: 10,
+        pending: true,
+        turnActive: false,
+        returnableId: "pending-op-1",
+        rows: [
+          ...initial.rows,
+          { id: "pending", kind: "user", text: "结果未知的消息", timestamp: 5000 },
+        ],
+      });
+      expect(document.querySelector(".tailStatusRow")).toBeNull();
+      const banner = document.querySelector('[data-pending-receipt="true"]');
+      expect(banner?.textContent).toContain("核对发送结果");
+      expect(banner?.textContent).toContain("退回编辑");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("shows optimistic bubble + 3 dots on Mind send, inline failure with 重试/退回编辑 without auto-refill, and removes 3 dots on unknown outcome", async () => {
+    const sendGate = Promise.withResolvers<View>();
+    const initial = makeBaseView();
+    const initialAssistant = initial.assistant;
+    if (!initialAssistant) throw Error("missing assistant fixture");
+    const app = mountWorkspace(initial, async (intent, curr) => {
+      if (intent.kind === "assistant" && intent.action.kind === "send") {
+        return sendGate.promise;
+      }
+      if (intent.kind === "assistant" && intent.action.kind === "editFailed") {
+        return {
+          ...curr,
+          revision: curr.revision + 1,
+          assistant: {
+            ...(curr.assistant ?? initialAssistant),
+            failed: undefined,
+            draft: { text: "帮我整理今天的工作", references: [], attachments: [] },
+          },
+        };
+      }
+      return curr;
+    });
+    try {
+      await app.render();
+      // Navigate to Mind (助理) surface
+      const mindNav = document.querySelector<HTMLButtonElement>("button.mind");
+      if (!mindNav) throw Error("missing mind nav button");
+      act(() => {
+        mindNav.click();
+      });
+
+      const input = document.querySelector("[data-lexical-editor]");
+      if (!input) throw Error("missing mind composer");
+      act(() => {
+        editDraft(input, "帮我整理今天的工作");
+      });
+      act(() => {
+        findButton("发送给助理")?.click();
+      });
+
+      // Immediately shows user bubble + 3-dot working bubble and cleared composer
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
+      expect(document.querySelector(".userBubbleBody")?.textContent).toContain(
+        "帮我整理今天的工作",
+      );
+      expect(document.querySelector(".assistantWaitingBubble .threeDots.working")).toBeTruthy();
+
+      // Explicit failure: drops 3-dot bubble, keeps failed bubble inline, does NOT auto-refill composer
+      await act(async () => {
+        sendGate.resolve({
+          ...initial,
+          revision: 2,
+          assistant: {
+            ...initialAssistant,
+            busy: false,
+            pending: undefined,
+            failed: {
+              clientActionId: "mind-fail-1",
+              errorMessage: "权限不足，无法发送此消息",
+              input: { text: "帮我整理今天的工作", references: [], attachments: [] },
+            },
+          },
+        });
+      });
+      expect(document.querySelector(".assistantWaitingBubble")).toBeNull();
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
+      expect(document.querySelector('[data-assistant-send-recovery="true"]')).toBeNull();
+      const failedBar = document.querySelector('[data-failed-delivery="mind-fail-1"]');
+      expect(failedBar?.textContent).toContain("权限不足，无法发送此消息");
+      expect(failedBar?.textContent).toContain("重试");
+      expect(failedBar?.textContent).toContain("退回编辑");
+
+      // Clicking 重试 dispatches assistant retry
+      const retryBtn = Array.from(failedBar?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "重试",
+      );
+      await act(async () => {
+        retryBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "assistant",
+        action: { kind: "retry", id: "mind-fail-1", confirmUnknown: false },
+      });
+
+      // Clicking 退回编辑 restores composer text
+      const editBtn = Array.from(failedBar?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      await act(async () => {
+        editBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "assistant",
+        action: { kind: "editFailed", id: "mind-fail-1", confirmUnknown: false },
+      });
+      expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe(
+        "帮我整理今天的工作",
+      );
+
+      // Unknown outcome (even BEFORE checked === true): removes 3-dot bubble and shows recovery banner
+      // with BOTH 核对发送结果 & 退回编辑 (with confirmation guard before dispatching editFailed).
+      app.emit({
+        ...initial,
+        revision: 4,
+        assistant: {
+          ...initialAssistant,
+          busy: false,
+          checked: false,
+          pending: {
+            clientActionId: "mind-pending-1",
+            input: { text: "超时消息", references: [], attachments: [] },
+          },
+          failed: undefined,
+        },
+      });
+      expect(document.querySelector(".assistantWaitingBubble")).toBeNull();
+      const recovery = document.querySelector('[data-assistant-send-recovery="true"]');
+      expect(recovery?.textContent).toContain("核对发送结果");
+      expect(recovery?.textContent).toContain("退回编辑");
+      expect(recovery?.textContent).not.toContain("重新发送");
+
+      const callsBeforeConfirm = app.calls.length;
+      const recoveryEditBtn = Array.from(recovery?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      act(() => {
+        recoveryEditBtn?.click();
+      });
+      // First click only opens inline confirmation guard without dispatching editFailed
+      expect(app.calls.length).toBe(callsBeforeConfirm);
+      expect(recovery?.textContent).toContain("确认退回编辑");
+      expect(recovery?.textContent).toContain("这条消息可能已送达，再次发送可能导致重复执行。");
+
+      const confirmEditBtn = Array.from(recovery?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "确认退回编辑",
+      );
+      await act(async () => {
+        confirmEditBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "assistant",
+        action: { kind: "editFailed", id: "mind-pending-1", confirmUnknown: true },
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+});

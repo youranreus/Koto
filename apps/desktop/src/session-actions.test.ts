@@ -22,6 +22,13 @@ test("session controls require a selected target, explicit confirmation and stru
     draft,
     deletion,
     { ...key, kind: "newSession" },
+    { ...key, kind: "editFailed", failedId: "f-1" },
+    { ...key, kind: "editFailed", sessionId: "s", failedId: "f-1" },
+    {
+      kind: "assistant",
+      targetKey: "active",
+      action: { kind: "editFailed", id: "op-1", confirmUnknown: false },
+    },
     { ...key, kind: "strategy", sessionId: "s", thinkingLevel: "high" },
   ])
     expect(parseIntent(intent)).toEqual(intent);

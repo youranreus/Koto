@@ -13,7 +13,26 @@ struct KotoIOSMindTabView: View {
     @State private var preview: MindAttachment?
     @State private var history = KotoIOSMessageHistory()
     @State private var historySession: String?
+    @State private var timelineIdentity: String
+    @State private var lastTimelineSessionId: String?
     @State private var scrollToBottomToken = 0
+    @State private var confirmReturnUnknownEntryId: String?
+
+    init(model: KotoIOSModel) {
+        self.model = model
+        let initialSession = model.activeMindSessionId
+        _timelineIdentity = State(initialValue: initialSession ?? "__new__")
+        _lastTimelineSessionId = State(initialValue: initialSession)
+        _historySession = State(initialValue: initialSession)
+    }
+
+    private struct MindTimelineRowContext: Hashable {
+        let isHubConnected: Bool
+        let isSubmitting: Bool
+        let reconcilingIds: Set<String>
+        let reconciledIds: Set<String>
+        let assistantDisplayName: String
+    }
 
     var body: some View {
         mindTimelineScrollView
@@ -23,26 +42,44 @@ struct KotoIOSMindTabView: View {
             .sheet(isPresented: $model.isReferencePickerPresented, onDismiss: model.referencePickerDidDismiss) {
                 KotoIOSReferencePickerSheet(model: model)
             }
+            .kotoConfirmReturnUnknownAlert(
+                isPresented: Binding(
+                    get: { confirmReturnUnknownEntryId != nil },
+                    set: { if !$0 { confirmReturnUnknownEntryId = nil } }
+                )
+            ) {
+                if let entryId = confirmReturnUnknownEntryId {
+                    confirmReturnUnknownEntryId = nil
+                    model.editFailedMindUserMessage(entryId: entryId)
+                }
+            }
     }
 
     private var mindTimelineScrollView: some View {
+        let session = model.activeMindSessionId
         let detail = model.activeMindSessionDetail
         let conversation = KotoIOSMindConversation(
-            transcript: detail?.transcript ?? [], draft: detail?.activeDraft
+            transcript: detail?.transcript ?? [],
+            draft: detail?.activeDraft,
+            pendingEntry: session == nil ? model.pendingNewMindEntry : nil
         )
-        let allEntries = conversation.messages + (conversation.streamingReply.map {
-            [MindTranscriptEntry(id: "live-reply", timestamp: "", kind: .assistantMessage(text: $0))]
-        } ?? [])
-        let ids = allEntries.map(\.id)
-        let session = model.activeMindSessionId
+        let isRunning = model.isActiveMindSessionRunning || model.isMindSubmitting
+        let allRows = conversation.timelineRows(isRunning: isRunning)
+        let ids = allRows.map(\.id)
         let page = historySession == session ? history : KotoIOSMessageHistory()
         let start = page.start(in: ids)
-        let entries = Array(allEntries.dropFirst(start))
-        let isRunning = model.isActiveMindSessionRunning || model.isMindSubmitting
+        let entries = Array(allRows.dropFirst(start))
         let unknownBanner = model.activeMindUnknownTurnPresentation
         let pendingProposals = model.activeMindSessionDispatchProposals.filter { $0.status == .pending }
+        let rowContext = MindTimelineRowContext(
+            isHubConnected: model.store.isHubConnected,
+            isSubmitting: model.isMindSubmitting,
+            reconcilingIds: model.reconcilingMindEntryIds,
+            reconciledIds: model.reconciledMindEntryIds,
+            assistantDisplayName: model.assistantDisplayName
+        )
 
-        let isEmpty = entries.isEmpty && pendingProposals.isEmpty && conversation.streamingReply == nil && !isRunning
+        let isEmpty = entries.isEmpty && pendingProposals.isEmpty
         return GeometryReader { geometry in
             ConversationTimeline(
                 insets: geometry.safeAreaInsets,
@@ -61,48 +98,70 @@ struct KotoIOSMindTabView: View {
                     if let error = model.mindInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
                 }),
                 footer: AnyView(VStack(alignment: .leading, spacing: 14) {
-                    if conversation.showsTypingIndicator(isRunning: isRunning) {
-                        MindTypingBubble()
-                    }
                     ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
                 }),
-                openAttachment: { entry, id in
-                    guard case .userMessage(let text, _, _, _, _) = entry.kind else { return }
-                    let row = ReaderRow.mindUser(id: entry.id, text: text, timestamp: nil)
-                    let images = row.attachments.filter {
+                rowContext: AnyHashable(rowContext),
+                openAttachment: { row, id in
+                    guard case .message(let entry) = row.kind,
+                          case .userMessage(let text, _, _, _, _) = entry.kind else { return }
+                    let readerRow = ReaderRow.mindUser(id: entry.id, text: text, timestamp: nil)
+                    let images = readerRow.attachments.filter {
                         $0.kind == "image" || UTType(filenameExtension: ($0.name as NSString).pathExtension)?.conforms(to: .image) == true
                     }
-                    preview = MindAttachment(id: id, files: row.attachments,
-                        ids: messageGalleryIDs(selected: id, text: row.text ?? "", images: images.map(\.id)))
+                    preview = MindAttachment(id: id, files: readerRow.attachments,
+                        ids: messageGalleryIDs(selected: id, text: readerRow.text ?? "", images: images.map(\.id)))
                 },
                 pagedHistory: true,
-                hasNativeFooter: { entry in
-                    guard case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
+                spacingBetween: { prev, next in
+                    (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14
+                },
+                hasNativeFooter: { row in
+                    guard case .message(let entry) = row.kind,
+                          case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
                     if case .failed = delivery { return true }
                     return !references.isEmpty
                 },
-                webRow: { entry in
-                    let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
-                    switch entry.kind {
-                    case .assistantMessage(let text, _, let status):
-                        let stopped = status == .interrupted
-                        let errorMessage: String? = switch status {
-                        case .unknownOutcome: "本次回复状态未知，请核对记录后决定下一步"
-                        case .error: "回复未完成，请稍后重试"
-                        default: nil
+                webRow: { row in
+                    switch row.kind {
+                    case .waiting:
+                        return ReaderRow(id: row.id, mode: .assistant, waiting: .working)
+                    case .message(let entry):
+                        let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
+                        switch entry.kind {
+                        case .assistantMessage(let text, _, let status):
+                            let stopped = status == .interrupted
+                            let errorMessage: String? = switch status {
+                            case .unknownOutcome: "本次回复状态未知，请核对记录后决定下一步"
+                            case .error: "回复未完成，请稍后重试"
+                            default: nil
+                            }
+                            return ReaderRow(id: entry.id, mode: .assistant, text: text,
+                                             running: isRunning && (entry.id == KotoIOSMindConversation.liveReplyEntryId || conversation.streamingEntryId == entry.id),
+                                             contPrev: row.groupedWithPrevious ? true : nil,
+                                             contNext: row.groupedWithNext ? true : nil,
+                                             stopped: stopped ? true : nil,
+                                             errorMessage: errorMessage,
+                                             timestamp: date)
+                        case .userMessage(let text, _, _, _, _):
+                            var userRow = ReaderRow.mindUser(id: entry.id, text: text, timestamp: date)
+                            userRow.contPrev = row.groupedWithPrevious ? true : nil
+                            userRow.contNext = row.groupedWithNext ? true : nil
+                            return userRow
+                        default: return nil
                         }
-                        return ReaderRow(id: entry.id, mode: .assistant, text: text,
-                                         running: isRunning && (entry.id == "live-reply" || conversation.streamingEntryId == entry.id),
-                                         stopped: stopped ? true : nil,
-                                         errorMessage: errorMessage,
-                                         timestamp: date)
-                    case .userMessage(let text, _, _, _, _):
-                        return .mindUser(id: entry.id, text: text, timestamp: date)
-                    default: return nil
                     }
                 },
                 row: { index, _ in
-                    AnyView(MindMessageActions(model: model, entry: entries[index]))
+                    if case .message(let entry) = entries[index].kind {
+                        return AnyView(MindMessageActions(model: model, entry: entry) { entryId, isUnknown in
+                            if isUnknown {
+                                confirmReturnUnknownEntryId = entryId
+                            } else {
+                                model.editFailedMindUserMessage(entryId: entryId)
+                            }
+                        })
+                    }
+                    return AnyView(EmptyView())
                 }
             )
             .environment(\.openURL, OpenURLAction { url in
@@ -111,13 +170,24 @@ struct KotoIOSMindTabView: View {
                 model.navigateToContextReference(target)
                 return .handled
             })
-            .id(session)
+            .id(timelineIdentity)
             .sheet(item: $preview) { item in
                 MessageGallery(selected: item.id, ids: item.ids) { id in
                     if let file = item.files.first(where: { $0.id == id }) {
                         MindAttachmentPreview(item: file, store: model.store)
                     }
                 }
+            }
+            .onChange(of: session, initial: true) { _, nextSession in
+                if lastTimelineSessionId == nil,
+                   let nextSession,
+                   model.seamlessNewMindSessionId == nextSession {
+                    historySession = nextSession
+                    model.seamlessNewMindSessionId = nil
+                } else if lastTimelineSessionId != nextSession {
+                    timelineIdentity = nextSession ?? "__new__"
+                }
+                lastTimelineSessionId = nextSession
             }
             .onChange(of: ids, initial: true) { _, ids in
                 if historySession != session {
@@ -295,11 +365,45 @@ private struct MindMessageActions: View {
     @Environment(\.conversationBubbleWidth) private var bubbleWidth
     let model: KotoIOSModel
     let entry: MindTranscriptEntry
+    let onRequestEditBack: (String, Bool) -> Void
 
     var body: some View {
         if case .userMessage(let text, let references, let resolved, _, let delivery) = entry.kind {
             userBubble(text: text, references: references, resolvedReferences: resolved, deliveryState: delivery)
         }
+    }
+
+    private func deliveryActionCapsuleButton(
+        title: String,
+        icon: KotoIconName,
+        isSecondary: Bool = false,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                KotoIcon(icon, size: 11)
+                Text(title)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSecondary ? KotoDesignTokens.Colors.textSecondary : KotoDesignTokens.Colors.textPrimary)
+        .background(
+            Capsule()
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    isSecondary ? KotoDesignTokens.Colors.borderTertiary : KotoDesignTokens.Colors.borderSecondary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+        )
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.45)
     }
 
     private func userBubble(
@@ -343,9 +447,65 @@ private struct MindMessageActions: View {
 
                 switch deliveryState {
                 case .failed(let err):
-                    Text("发送失败：\(err.message)")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    let failure = KotoMindDeliveryFailurePresentation.build(
+                        error: err,
+                        isReconciling: model.reconcilingMindEntryIds.contains(entry.id),
+                        hasReconciled: model.reconciledMindEntryIds.contains(entry.id),
+                        isHubConnected: model.store.isHubConnected,
+                        assistantDisplayName: model.assistantDisplayName
+                    )
+                    let tint = failure.isUnknownOutcome
+                        ? KotoDesignTokens.Colors.statusAttention
+                        : KotoDesignTokens.Colors.statusDanger
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 4) {
+                            KotoIcon(
+                                failure.isUnknownOutcome ? .triangleAlert : .circleAlert,
+                                size: KotoDesignTokens.Icon.Size.xs,
+                                variant: .fill,
+                                color: tint
+                            )
+                            Text(failure.message)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(tint)
+                                .multilineTextAlignment(.trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        HStack(spacing: 8) {
+                            if failure.showsReconcileAction {
+                                deliveryActionCapsuleButton(
+                                    title: failure.reconcileButtonTitle,
+                                    icon: .sync,
+                                    isEnabled: failure.canReconcile
+                                ) {
+                                    model.reconcileUnknownMindUserMessage(entryId: entry.id)
+                                }
+                            }
+
+                            if failure.showsRetryAction {
+                                deliveryActionCapsuleButton(
+                                    title: failure.retryButtonTitle,
+                                    icon: .rotateCw,
+                                    isEnabled: failure.canRetry && !model.isMindSubmitting
+                                ) {
+                                    model.retryFailedMindUserMessage(entryId: entry.id)
+                                }
+                            }
+
+                            if failure.showsEditBackAction {
+                                deliveryActionCapsuleButton(
+                                    title: failure.editBackButtonTitle,
+                                    icon: .pencil,
+                                    isSecondary: true,
+                                    isEnabled: failure.canEditBack
+                                ) {
+                                    onRequestEditBack(entry.id, failure.isUnknownOutcome)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
                 case .pending, .confirmed:
                     EmptyView()
                 }
@@ -647,31 +807,6 @@ struct KotoIOSReferencePickerSheet: View {
                 }
             }
         }
-    }
-}
-
-private struct MindTypingBubble: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.conversationBubbleWidth) private var width
-
-    var body: some View {
-        PhaseAnimator(reduceMotion ? [-1] : [0, 1, 2]) { phase in
-            HStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(KotoDesignTokens.Colors.textSecondary)
-                        .frame(width: 6, height: 6)
-                        .opacity(phase == -1 || phase == index ? 1 : 0.35)
-                }
-            }
-            .frame(minWidth: 28, minHeight: 22, alignment: .center)
-        } animation: { _ in
-            .easeInOut(duration: 0.32)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在回复")
-        .kotoAssistantBubble(insets: EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
-        .frame(width: width, alignment: .leading)
     }
 }
 

@@ -19,6 +19,7 @@ const operation = z.object({
   clientActionId: z.uuid(),
   input: draft,
   sessionId: z.string().min(1).optional(),
+  errorCode: z.string().min(1).optional(),
 });
 const record = z.object({
   draft,

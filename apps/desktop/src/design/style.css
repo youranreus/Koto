@@ -4264,6 +4264,45 @@ body {
   gap: 6px;
   color: var(--koto-text-tertiary);
 }
+.userDeliveryFailed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: var(--koto-font-size-xs);
+  line-height: 18px;
+}
+.userDeliveryFailedText {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--koto-status-danger-text);
+}
+.userDeliveryFailedActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.userDeliveryFailedBtn {
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-sm);
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-xs);
+  line-height: 18px;
+  padding: 1px 8px;
+  cursor: pointer;
+  transition: background var(--koto-motion-fast) ease-out;
+}
+.userDeliveryFailedBtn:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
+}
+.userDeliveryFailedBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .steerBadge {
   font-size: 12px;
   line-height: 18px;

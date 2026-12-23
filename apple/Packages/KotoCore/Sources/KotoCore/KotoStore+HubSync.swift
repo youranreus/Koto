@@ -1599,14 +1599,14 @@ extension KotoStore {
 
         let existingTranscript = sessionDetailsById[sessionId]?.transcript ?? []
         let existingPendingOrFailed: [TranscriptEntry] = existingTranscript.filter { entry in
-            if case .userMessage(_, _, _, let state) = entry.kind {
+            if case .userMessage(_, _, _, let state, _) = entry.kind {
                 if case .confirmed = state { return false }
                 return true
             }
             return false
         }
         let existingConfirmedNewer: [TranscriptEntry] = existingTranscript.filter { entry in
-            if case .userMessage(_, _, _, .confirmed(let seq)) = entry.kind {
+            if case .userMessage(_, _, _, .confirmed(let seq), _) = entry.kind {
                 return seq > maxIndexedSeq
             }
             return false

@@ -4,7 +4,7 @@ import { MobileRow, post, type ReaderRow } from "./mobile-reading.tsx";
 import "./style.css";
 import "./reader-ios.css";
 
-type Placement = { top: number } & ({ row: ReaderRow } | { id: string });
+type Placement = { top: number; hidden?: boolean } & ({ row: ReaderRow } | { id: string });
 let visible = new Map<string, ReaderRow>();
 const Row = memo(function Row({ row }: { row: ReaderRow }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -27,8 +27,13 @@ const Row = memo(function Row({ row }: { row: ReaderRow }) {
 const root = createRoot(document.querySelector("main") as HTMLElement);
 Object.assign(window, {
   renderRows(placements: Placement[], theme: string, scale: number) {
-    document.documentElement.dataset.theme = theme;
-    document.body.style.zoom = String(scale);
+    if (document.documentElement.dataset.theme !== theme) {
+      document.documentElement.dataset.theme = theme;
+    }
+    const zoom = String(scale);
+    if (document.body.style.zoom !== zoom) {
+      document.body.style.zoom = zoom;
+    }
     const next = new Map<string, ReaderRow>();
     root.render(
       placements.map((placement) => {
@@ -36,7 +41,14 @@ Object.assign(window, {
         if (!row) return null;
         next.set(row.id, row);
         return (
-          <div className="readerRow" key={row.id} style={{ top: placement.top / scale }}>
+          <div
+            className="readerRow"
+            key={row.id}
+            style={{
+              top: placement.top / scale,
+              visibility: placement.hidden ? "hidden" : undefined,
+            }}
+          >
             <Row row={row} />
           </div>
         );

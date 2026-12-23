@@ -1100,6 +1100,7 @@ export class LocalDesktop {
         ? {
             title: state.session.title,
             cwd: state.session.cwd,
+            harnessLoaded: state.session.harnessLoaded,
             ...(state.session.branch ? { branch: state.session.branch } : {}),
             ...(state.session.worktreeId ? { worktreeId: state.session.worktreeId } : {}),
             ...(state.session.handoffFromSessionId
@@ -1140,6 +1141,7 @@ export class LocalDesktop {
         references: state.failed.references,
         created: Boolean(state.failed.sessionId),
         unconfirmed: state.failed.unconfirmed,
+        errorMessage: describeCodingSendFailure(state.failed.errorCode),
         prompt: state.failed.input.prompt,
         ...(state.failed.input.harnessId ? { harnessId: state.failed.input.harnessId } : {}),
         ...(state.failed.input.model ? { model: state.failed.input.model } : {}),
@@ -1316,11 +1318,16 @@ export class LocalDesktop {
           await this.client.checkoutBranch(intent.sessionId, intent.branch);
           await this.loadWorkspaceOptions(intent.projectId);
           break;
-        case "editFailed":
-          if (this.client.snapshot().project?.projectId !== intent.projectId)
+        case "editFailed": {
+          const state = this.client.snapshot();
+          if (
+            state.project?.projectId !== intent.projectId ||
+            (intent.sessionId && state.session?.sessionId !== intent.sessionId)
+          )
             throw Error("wrong_draft");
           this.client.editFailed(intent.failedId);
           break;
+        }
         case "settleSession":
         case "reopenSession": {
           const state = this.client.snapshot();
@@ -1645,9 +1652,14 @@ export class LocalDesktop {
         if (cause.message === "invalid_worktree")
           return { ...view, error: "所选 Worktree 已失效，请刷新后重新选择。" };
         if (cause.message === "draft_in_use")
-          return { ...view, error: "已有新草稿，无法覆盖。请先保存或清空新稿。" };
+          return { ...view, error: "已有新草稿，无法覆盖。请先清空输入框后再退回编辑。" };
       }
-      if (intent.kind === "prompt" && intent.deliveryMode === "steer" && !view.pending)
+      if (
+        intent.kind === "prompt" &&
+        intent.deliveryMode === "steer" &&
+        !view.pending &&
+        !view.failed
+      )
         return { ...view, error: "未能补充消息，请检查输入内容或等本次回复结束后再发送。" };
       if (intent.kind === "strategy") return { ...view, error: "会话设置未保存，请重新选择。" };
       if (intent.kind === "draft") return { ...view, error: "草稿未保存，请检查可用空间后重试。" };
@@ -1660,13 +1672,30 @@ export class LocalDesktop {
           : intent.kind === "send"
             ? "无法发送，请检查项目和智能体后重试"
             : "操作未完成，请检查设备连接后重试";
-      return view.pending &&
+      return (view.pending || view.failed) &&
         (intent.kind === "send" || intent.kind === "prompt" || intent.kind === "retryFailed")
         ? view
         : { ...view, error };
     } finally {
       if (this.busy === intent) this.busy = previous;
     }
+  }
+}
+
+function describeCodingSendFailure(errorCode?: string): string {
+  switch (errorCode) {
+    case "forbidden":
+      return "权限不足，无法发送此消息";
+    case "unauthorized":
+      return "身份校验已失效，请重新连接后重试";
+    case "not_found":
+      return "目标会话或项目不存在，请刷新后重试";
+    case "conflict":
+      return "当前回复已结束或状态已变更，请重试";
+    case "invalid_request":
+      return "消息内容或参数无效，请检查后重试";
+    default:
+      return "消息发送失败，请重试";
   }
 }
 

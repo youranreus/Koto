@@ -493,11 +493,14 @@ export function AssistantRecoveryBanners({
 }) {
   const [resolveConfirm, setResolveConfirm] = useState<string>();
   const [retryConfirm, setRetryConfirm] = useState<string>();
+  const [editConfirm, setEditConfirm] = useState<string>();
   const disabled = !assistant.connected || assistant.busy;
   const unknown = assistant.unknown;
   const resolveAction = unknown && { kind: "resolveUnknown" as const, ...unknown };
-  const op = assistant.failed ?? assistant.pending;
-  const isUnknownSend = Boolean(assistant.pending);
+  // Explicit failures render inline directly beneath the failed user bubble;
+  // this banner only surfaces unknown-outcome pending deliveries for receipt reconciliation.
+  const op = assistant.pending;
+  const isUnknownSend = Boolean(op);
 
   return (
     <div className="m7RecoveryStack">
@@ -550,7 +553,7 @@ export function AssistantRecoveryBanners({
       {op && !assistant.busy && (
         <section className="m7RecoveryCard" role="status" data-assistant-send-recovery="true">
           <div className="m7RecoveryBody">
-            <strong>{isUnknownSend ? "发送结果未知，请先核对记录" : "发送失败"}</strong>
+            <strong>发送结果未知，请先核对发送结果</strong>
             {op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}
             {(op.input.references.length > 0 || op.input.attachments.length > 0) && (
               <div className="m7RecoveryMeta">
@@ -575,36 +578,58 @@ export function AssistantRecoveryBanners({
                 ))}
               </div>
             )}
-            {isUnknownSend && retryConfirm === op.clientActionId && (
-              <p className="m7RecoveryWarn">这条消息可能已送达，重发可能导致重复执行。</p>
+            {(retryConfirm === op.clientActionId || editConfirm === op.clientActionId) && (
+              <p className="m7RecoveryWarn">这条消息可能已送达，再次发送可能导致重复执行。</p>
             )}
           </div>
           {!assistant.busy && (
             <div className="m7RecoveryActions">
-              {isUnknownSend && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={!assistant.connected}
-                  onClick={() => onAssistant({ kind: "reconcile" })}
-                >
-                  核对记录
-                </Button>
-              )}
-              {(!isUnknownSend || assistant.checked) && (
-                <>
-                  {(() => {
-                    const retryAction = {
-                      kind: "retry",
-                      id: op.clientActionId,
-                      confirmUnknown: isUnknownSend,
-                    } as const;
-                    const discardAction = {
-                      kind: "discard",
-                      id: op.clientActionId,
-                      confirmUnknown: isUnknownSend,
-                    } as const;
-                    return (
+              {(() => {
+                const retryAction = {
+                  kind: "retry",
+                  id: op.clientActionId,
+                  confirmUnknown: isUnknownSend,
+                } as const;
+                const editAction = {
+                  kind: "editFailed",
+                  id: op.clientActionId,
+                  confirmUnknown: isUnknownSend,
+                } as const;
+                const discardAction = {
+                  kind: "discard",
+                  id: op.clientActionId,
+                  confirmUnknown: isUnknownSend,
+                } as const;
+                return (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!assistant.connected}
+                      onClick={() => onAssistant({ kind: "reconcile" })}
+                    >
+                      核对发送结果
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-collaboration-target={targetKey}
+                      data-assistant-action={
+                        editConfirm === op.clientActionId ? JSON.stringify(editAction) : undefined
+                      }
+                      onClick={() => {
+                        if (editConfirm !== op.clientActionId) {
+                          setRetryConfirm(undefined);
+                          setEditConfirm(op.clientActionId);
+                          return;
+                        }
+                        setEditConfirm(undefined);
+                        onAssistant(editAction);
+                      }}
+                    >
+                      {editConfirm === op.clientActionId ? "确认退回编辑" : "退回编辑"}
+                    </Button>
+                    {assistant.checked && (
                       <>
                         <Button
                           size="sm"
@@ -612,12 +637,13 @@ export function AssistantRecoveryBanners({
                           disabled={!assistant.connected}
                           data-collaboration-target={targetKey}
                           data-assistant-action={
-                            !isUnknownSend || retryConfirm === op.clientActionId
+                            retryConfirm === op.clientActionId
                               ? JSON.stringify(retryAction)
                               : undefined
                           }
                           onClick={() => {
-                            if (isUnknownSend && retryConfirm !== op.clientActionId) {
+                            if (retryConfirm !== op.clientActionId) {
+                              setEditConfirm(undefined);
                               setRetryConfirm(op.clientActionId);
                               return;
                             }
@@ -625,11 +651,7 @@ export function AssistantRecoveryBanners({
                             onAssistant(retryAction);
                           }}
                         >
-                          {isUnknownSend
-                            ? retryConfirm === op.clientActionId
-                              ? "确认重发"
-                              : "重新发送"
-                            : "重试"}
+                          {retryConfirm === op.clientActionId ? "确认重发" : "重新发送"}
                         </Button>
                         <Button
                           size="sm"
@@ -638,16 +660,17 @@ export function AssistantRecoveryBanners({
                           data-assistant-action={JSON.stringify(discardAction)}
                           onClick={() => {
                             setRetryConfirm(undefined);
+                            setEditConfirm(undefined);
                             onAssistant(discardAction);
                           }}
                         >
                           丢弃此消息
                         </Button>
                       </>
-                    );
-                  })()}
-                </>
-              )}
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
         </section>

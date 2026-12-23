@@ -91,6 +91,38 @@ extension KotoIOSModel {
         return false
     }
 
+    var activeCodingHarnessDisplayName: String? {
+        guard let session = activeCodingSession else { return nil }
+        return store.harnessEntry(for: session.harnessId, machineId: session.machineId)?.displayName
+    }
+
+    var isStoppingActiveCodingTurn: Bool {
+        guard let sessionId = activeCodingSessionId,
+              isActiveCodingTurnRunning,
+              let stoppingTurnId = stoppingCodingTurnIdBySessionId[sessionId] else {
+            return false
+        }
+        if let activeTurnId = activeCodingSessionDetail?.activeTurn?.turnId ?? activeCodingSession?.activeTurnId {
+            return activeTurnId == stoppingTurnId
+        }
+        return true
+    }
+
+    func syncStoppingCodingTurnState() {
+        guard let sessionId = activeCodingSessionId,
+              let stoppingTurnId = stoppingCodingTurnIdBySessionId[sessionId] else {
+            return
+        }
+        if !isActiveCodingTurnRunning {
+            stoppingCodingTurnIdBySessionId.removeValue(forKey: sessionId)
+            return
+        }
+        if let activeTurnId = activeCodingSessionDetail?.activeTurn?.turnId ?? activeCodingSession?.activeTurnId,
+           activeTurnId != stoppingTurnId {
+            stoppingCodingTurnIdBySessionId.removeValue(forKey: sessionId)
+        }
+    }
+
     var activeCodingTimeline: KotoTimelinePresentation {
         KotoTimelinePresentation.build(
             from: activeCodingSessionDetail,
@@ -218,20 +250,59 @@ extension KotoIOSModel {
 
     func restoreRetryAttachments(for id: String) {
         let current = codingPendingAttachmentsBySessionId[id] ?? []
+        registerRetryAttachmentDraftIDs(for: id)
+        codingPendingAttachmentsBySessionId[id] = newDraft.restoringAttachments(for: id, into: current)
+    }
+
+    private func registerRetryAttachmentDraftIDs(for id: String) {
         for file in newDraft.retryFiles(for: id) {
             if let metadata = file.metadata { draftIDs[metadata.attachmentId] = file.id }
         }
-        codingPendingAttachmentsBySessionId[id] = newDraft.restoringAttachments(for: id, into: current)
+    }
+
+    private func hydratePartialCreationFailureBubbleIfNeeded(for sessionId: String) {
+        guard let retryRawText = newDraft.retryText(for: sessionId) else { return }
+        registerRetryAttachmentDraftIDs(for: sessionId)
+        let retryAttachments = newDraft.retryFiles(for: sessionId).compactMap(\.metadata)
+        if let existingFailed = store.sessionDetailsById[sessionId]?.transcript.last(where: {
+            if case .userMessage(_, _, _, .failed, _) = $0.kind { return true }
+            return false
+        }) {
+            if failedCodingPayloadsByEntryId[existingFailed.id] == nil {
+                failedCodingPayloadsByEntryId[existingFailed.id] = FailedCodingPayload(
+                    rawText: retryRawText,
+                    attachments: retryAttachments
+                )
+            }
+            return
+        }
+        // Cold-restart recovery: keep composer untouched and surface an inline `.failed` bubble.
+        guard store.composerDraft(for: sessionId).isEmpty,
+              (codingPendingAttachmentsBySessionId[sessionId] ?? []).isEmpty,
+              let resolvedPrompt = newDraft.retryPrompt(for: sessionId) else {
+            return
+        }
+        let entryId = store.recordFailedUserMessage(
+            sessionId: sessionId,
+            text: resolvedPrompt,
+            attachments: retryAttachments,
+            error: KotoError(
+                code: .internalError,
+                message: "会话已创建，但消息未发送，请重试或退回编辑",
+                retryable: true
+            )
+        )
+        failedCodingPayloadsByEntryId[entryId] = FailedCodingPayload(
+            rawText: retryRawText,
+            attachments: retryAttachments
+        )
     }
 
     func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false, inPlace: Bool = false) {
         let previousId = activeCodingSessionId
         activeCodingSessionId = sessionId
         if !inPlace { codingPath = [sessionId] }
-        if let text = newDraft.retryText(for: sessionId) {
-            if store.composerDraft(for: sessionId).isEmpty { store.setComposerDraft(text, for: sessionId) }
-            restoreRetryAttachments(for: sessionId)
-        }
+        hydratePartialCreationFailureBubbleIfNeeded(for: sessionId)
         highlightedSessionId = sessionId
         selectedTab = .sessions
 
@@ -261,7 +332,7 @@ extension KotoIOSModel {
                 try await self.store.openSession(sessionId)
             } catch {
                 guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
-                self.codingInlineErrorMessage = error.localizedDescription
+                self.codingInlineErrorMessage = "暂时无法同步会话，请检查连接后重试"
             }
 
             guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
@@ -295,6 +366,7 @@ extension KotoIOSModel {
         diffFileErrorByPath.removeAll()
 
         if let closingId {
+            stoppingCodingTurnIdBySessionId.removeValue(forKey: closingId)
             store.retainRecentSession(closingId)
         }
     }
@@ -602,6 +674,9 @@ extension KotoIOSModel {
         }
 
         let sendingRetry = newDraft.retryText(for: sessionId) != nil
+        let actionId = UUID().uuidString
+        let entryId = KotoStore.actionEntryId(actionId)
+        failedCodingPayloadsByEntryId[entryId] = FailedCodingPayload(rawText: rawText, attachments: attachments)
         isCodingSubmitting = true
         codingInlineErrorMessage = nil
         store.setComposerDraft("", for: sessionId)
@@ -615,8 +690,10 @@ extension KotoIOSModel {
                     sessionId: sessionId,
                     prompt: draftPrompt(promptText, selected: attachments, refreshed: refreshed),
                     attachments: refreshed,
+                    clientActionId: actionId,
                     clearDraft: false
                 )
+                failedCodingPayloadsByEntryId.removeValue(forKey: entryId)
                 for file in attachments { draftIDs[file.attachmentId] = nil }
                 if sendingRetry { newDraft.clearRetry(for: sessionId) }
                 if result.steered == true {
@@ -625,14 +702,18 @@ extension KotoIOSModel {
                     showFeedback("已自动排队为下一轮发送")
                 }
             } catch {
-                let current = codingPendingAttachmentsBySessionId[sessionId] ?? []
-                let existing = Set(current.map(\.attachmentId))
-                if store.composerDraft(for: sessionId).isEmpty {
-                    store.setComposerDraft(rawText, for: sessionId)
+                // Keep composer cleared on failure; failed user bubble stays in timeline
+                // with localized Chinese error + 重试 / 退回编辑 (ADR 0027).
+                let hasEntry = store.sessionDetailsById[sessionId]?.transcript.contains(where: { $0.id == entryId }) == true
+                if !hasEntry {
+                    store.recordFailedUserMessage(
+                        sessionId: sessionId,
+                        text: promptText,
+                        attachments: attachments,
+                        clientActionId: actionId,
+                        error: KotoStore.localizedCodingSendError(from: error)
+                    )
                 }
-                restoreTags(in: sessionId, attachments: attachments)
-                codingPendingAttachmentsBySessionId[sessionId] = attachments.filter { !existing.contains($0.attachmentId) } + current
-                codingInlineErrorMessage = error.localizedDescription
             }
         }
     }
@@ -644,6 +725,7 @@ extension KotoIOSModel {
               let activeTurnId = activeCodingSessionDetail?.activeTurn?.turnId ?? activeCodingSession?.activeTurnId else {
             return
         }
+        stoppingCodingTurnIdBySessionId[sessionId] = activeTurnId
         isCodingSubmitting = true
         codingInlineErrorMessage = nil
 
@@ -653,7 +735,8 @@ extension KotoIOSModel {
                 _ = try await store.cancelTurn(sessionId: sessionId, turnId: activeTurnId)
                 showFeedback("已发送中断请求")
             } catch {
-                codingInlineErrorMessage = error.localizedDescription
+                stoppingCodingTurnIdBySessionId.removeValue(forKey: sessionId)
+                codingInlineErrorMessage = "停止生成失败，请稍后重试"
             }
         }
     }
@@ -661,11 +744,105 @@ extension KotoIOSModel {
     func retryFailedCodingUserMessage(entryId: String) {
         guard let sessionId = activeCodingSessionId, isActiveCodingSessionWritable else { return }
         codingInlineErrorMessage = nil
+        let savedPayload = failedCodingPayloadsByEntryId.removeValue(forKey: entryId)
+        let previousRetryActionId: String?
+        if let entry = store.sessionDetailsById[sessionId]?.transcript.first(where: { $0.id == entryId }),
+           case .userMessage(_, _, let prevId, .failed(let failure), _) = entry.kind,
+           failure.shouldPreserveClientActionIdOnRetry {
+            previousRetryActionId = prevId
+        } else {
+            previousRetryActionId = nil
+        }
+        let nextActionId = previousRetryActionId ?? UUID().uuidString
+        let nextEntryId = KotoStore.actionEntryId(nextActionId)
+        if let savedPayload {
+            failedCodingPayloadsByEntryId[nextEntryId] = savedPayload
+        }
+        let hasCreationRetry = newDraft.retryText(for: sessionId) != nil || !newDraft.retryFiles(for: sessionId).isEmpty
         Task {
             do {
-                _ = try await store.retryFailedUserMessage(sessionId: sessionId, entryId: entryId)
+                if hasCreationRetry, let taken = store.takeFailedUserMessage(sessionId: sessionId, entryId: entryId) {
+                    let attachments = savedPayload?.attachments ?? taken.attachments
+                    let rawText = savedPayload?.rawText ?? newDraft.retryText(for: sessionId) ?? taken.text
+                    let refreshed = try await newDraft.retryAttachments(for: sessionId, selected: attachments, using: store)
+                    let outboundPrompt = rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !refreshed.isEmpty
+                        ? "请查看附件。"
+                        : draftPrompt(rawText, selected: attachments, refreshed: refreshed)
+                    _ = try await store.sendPrompt(
+                        sessionId: sessionId,
+                        prompt: outboundPrompt,
+                        attachments: refreshed,
+                        clientActionId: nextActionId,
+                        clearDraft: false
+                    )
+                    for file in attachments { draftIDs[file.attachmentId] = nil }
+                    newDraft.clearRetry(for: sessionId)
+                } else {
+                    _ = try await store.retryFailedUserMessage(
+                        sessionId: sessionId,
+                        entryId: entryId,
+                        clientActionId: nextActionId
+                    )
+                }
+                failedCodingPayloadsByEntryId.removeValue(forKey: nextEntryId)
             } catch {
-                codingInlineErrorMessage = error.localizedDescription
+                // Failed bubble stays in timeline with localized Chinese error from KotoStore.
+                let hasEntry = store.sessionDetailsById[sessionId]?.transcript.contains(where: { $0.id == nextEntryId }) == true
+                if !hasEntry, let savedPayload {
+                    store.recordFailedUserMessage(
+                        sessionId: sessionId,
+                        text: newDraft.retryPrompt(for: sessionId) ?? savedPayload.rawText,
+                        attachments: savedPayload.attachments,
+                        clientActionId: nextActionId,
+                        error: KotoStore.localizedCodingSendError(from: error)
+                    )
+                }
+            }
+        }
+    }
+
+    func editFailedCodingUserMessage(entryId: String) {
+        guard let sessionId = activeCodingSessionId,
+              let taken = store.takeFailedUserMessage(sessionId: sessionId, entryId: entryId) else {
+            return
+        }
+        registerRetryAttachmentDraftIDs(for: sessionId)
+        let saved = failedCodingPayloadsByEntryId.removeValue(forKey: entryId)
+        let restoreText = saved?.rawText ?? newDraft.retryText(for: sessionId) ?? taken.text
+        let restoreAttachments = saved?.attachments ?? taken.attachments
+
+        let existingDraft = store.composerDraft(for: sessionId)
+        if existingDraft.isEmpty {
+            store.setComposerDraft(restoreText, for: sessionId)
+        } else if !restoreText.isEmpty {
+            store.setComposerDraft(restoreText + "\n\n" + existingDraft, for: sessionId)
+        }
+        if !restoreAttachments.isEmpty {
+            let current = codingPendingAttachmentsBySessionId[sessionId] ?? []
+            let existingIds = Set(current.map(\.attachmentId))
+            codingPendingAttachmentsBySessionId[sessionId] = restoreAttachments.filter { !existingIds.contains($0.attachmentId) } + current
+            restoreTags(in: sessionId, attachments: restoreAttachments)
+        }
+        codingInlineErrorMessage = nil
+    }
+
+    func reconcileUnknownCodingUserMessage(entryId: String) {
+        guard let sessionId = activeCodingSessionId,
+              !reconcilingCodingEntryIds.contains(entryId) else {
+            return
+        }
+        reconcilingCodingEntryIds.insert(entryId)
+        codingInlineErrorMessage = nil
+        Task {
+            defer { reconcilingCodingEntryIds.remove(entryId) }
+            do {
+                let confirmed = try await store.reconcileUnknownUserMessage(sessionId: sessionId, entryId: entryId)
+                if confirmed {
+                    failedCodingPayloadsByEntryId.removeValue(forKey: entryId)
+                    showFeedback("已确认消息已送达")
+                }
+            } catch {
+                showFeedback("暂时无法核对发送结果，请稍后再试")
             }
         }
     }
@@ -698,7 +875,7 @@ extension KotoIOSModel {
             } catch let error as KotoCoreError where error.kotoError?.code == .machineDisconnected {
                 // Fall back to Hub indexed summary below
             } catch {
-                codingDiffErrorMessage = error.localizedDescription
+                codingDiffErrorMessage = "暂时无法读取工作区变更，请稍后重试"
                 return
             }
         }
