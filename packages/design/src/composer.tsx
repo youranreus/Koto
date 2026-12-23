@@ -71,6 +71,7 @@ type Props = {
   insertReferenceRef?: React.Ref<(token: string) => void> | undefined;
   disabled?: boolean;
   inline?: boolean;
+  autoFocus?: boolean;
   modEnter?: boolean;
   panel?: boolean | undefined;
   onChange: (value: string) => void;
@@ -728,7 +729,10 @@ export function ComposerEditor(props: Props) {
         onError(error) {
           throw error;
         },
-        editorState: () => $load(props.value, props.skillNames, props.inlineSkills),
+        editorState: () => {
+          $load(props.value, props.skillNames, props.inlineSkills);
+          if (props.autoFocus === false) $setSelection(null);
+        },
       }}
     >
       <Editor {...props} />

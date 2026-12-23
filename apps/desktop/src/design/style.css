@@ -2557,6 +2557,23 @@ body {
   opacity: 0.72;
   letter-spacing: -0.02em;
 }
+[data-pending-question] {
+  margin: 0 0 8px;
+  border-radius: var(--koto-radius-composer);
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 2px 10px var(--koto-elevation-inline-key);
+}
+[data-pending-question] .tCardContent {
+  padding: 10px 12px 6px;
+}
+[data-pending-question] .tCardFooter {
+  padding: 2px 12px 10px;
+}
+[data-pending-question] .tCardFooterRight button {
+  height: 28px;
+  border-radius: var(--koto-radius-pill);
+  padding-inline: 12px;
+}
 .questionToggle {
   width: 100%;
   cursor: pointer;
@@ -2590,6 +2607,8 @@ body {
   border-radius: var(--koto-radius-sm);
 }
 .tCardOptionRow .tCardBtnKbd {
+  flex: none;
+  white-space: nowrap;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   color: var(--koto-text-tertiary);
@@ -2613,7 +2632,7 @@ body {
   gap: 8px;
   width: 100%;
   padding: 6px 8px;
-  border-radius: var(--koto-radius-md);
+  border-radius: var(--koto-radius-menu-row);
   border: 1px solid transparent;
   background: transparent;
   text-align: left;
@@ -2667,6 +2686,9 @@ body {
 .tCardOptionDesc {
   font-size: var(--koto-font-size-xs);
   color: var(--koto-text-tertiary);
+}
+.questionInput [data-inline-editor] [role="textbox"] {
+  max-height: 14vh;
 }
 .questionInput {
   padding: 6px 12px;
