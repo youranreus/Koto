@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { jsonObjectSchema } from "./json.ts";
+import { runtimeRequestSchema } from "./session.ts";
 
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
@@ -135,6 +137,7 @@ export const mindMessageSchema = z.object({
   messageId: nonEmptyString,
   sessionId: nonEmptyString,
   role: mindMessageRoleSchema,
+  questionRequest: runtimeRequestSchema.optional(),
   text: z.string(),
   reasoning: z.string().optional(),
   toolName: nonEmptyString.optional(),
@@ -237,7 +240,14 @@ export const mindSessionReceiptResultSchema = mindSessionReceiptParamsSchema.ext
 });
 export type MindSessionReceiptResult = z.infer<typeof mindSessionReceiptResultSchema>;
 
+export const mindQuestionDecisionSchema = z.enum(["accept", "decline"]);
+export const mindQuestionResponseSchema = z.object({
+  requestId: nonEmptyString,
+  responsePayload: jsonObjectSchema,
+  decision: mindQuestionDecisionSchema,
+});
 export const mindSessionSendParamsSchema = z.object({
+  questionResponse: mindQuestionResponseSchema.optional(),
   sessionId: nonEmptyString,
   text: nonEmptyString,
   attachmentIds: z.array(nonEmptyString).optional(),
