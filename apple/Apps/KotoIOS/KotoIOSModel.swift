@@ -185,6 +185,16 @@ final class KotoIOSModel {
     var isExecutingHandoff: Bool = false
     var handoffErrorMessage: String?
 
+    var questionCards: [QuestionKey: QuestionCardState] = [:]
+    // Only an authoritative detail can retire a draft. During resync the pending
+    // list can temporarily be empty, even if the question is still open.
+    var retiredQuestions: Set<QuestionKey> {
+        Set(questionCards.keys.filter { key in
+            guard let detail = store.sessionDetailsById[key.sessionId], !detail.isStale else { return false }
+            return !detail.pendingRuntimeRequests.contains { $0.requestId == key.requestId && $0.status == .pending }
+        })
+    }
+
     var inFlightRuntimeRequestIds: Set<String> = []
     var runtimeRequestErrorById: [String: String] = [:]
     var isHydratingApprovals: Bool = false
@@ -783,6 +793,7 @@ final class KotoIOSModel {
         isLoadingHandoffPreview = false
         isExecutingHandoff = false
         handoffErrorMessage = nil
+        questionCards.removeAll()
         inFlightRuntimeRequestIds.removeAll()
         runtimeRequestErrorById.removeAll()
         isHydratingApprovals = false

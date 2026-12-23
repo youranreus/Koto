@@ -1170,6 +1170,19 @@ extension KotoIOSModel {
             return
         }
 
+        let key = QuestionKey(request)
+        let structured = request.questionGroup != nil
+        var actionId = UUID().uuidString
+        if structured {
+            var card = questionCards[key] ?? QuestionCardState()
+            if card.lastDecision == decision, card.lastPayload == responsePayload {
+                actionId = card.actionId
+            }
+            card.actionId = actionId
+            card.lastDecision = decision
+            card.lastPayload = responsePayload
+            questionCards[key] = card
+        }
         inFlightRuntimeRequestIds.insert(requestId)
         runtimeRequestErrorById.removeValue(forKey: requestId)
         let previousNoticeId = store.lastNotice?.id
@@ -1182,11 +1195,17 @@ extension KotoIOSModel {
                     requestId: requestId,
                     decision: decision,
                     selectedOptionId: selectedOptionId,
-                    responsePayload: responsePayload
+                    responsePayload: responsePayload,
+                    clientActionId: actionId
                 )
+                questionCards.removeValue(forKey: key)
                 let emittedNewNotice = store.lastNotice?.id != previousNoticeId
                 let resolvedElsewhere = store.lastNotice == .alreadyResolvedOnAnotherDevice(requestId: requestId)
                 if !emittedNewNotice && !resolvedElsewhere {
+                    if structured {
+                        showFeedback(decision == .decline ? "已跳过" : "已提交回答")
+                        return
+                    }
                     switch decision {
                     case .accept:
                         showFeedback("已允许本次执行")
@@ -1201,7 +1220,7 @@ extension KotoIOSModel {
                     }
                 }
             } catch {
-                runtimeRequestErrorById[requestId] = error.localizedDescription
+                runtimeRequestErrorById[requestId] = structured ? "提交失败，请重试" : error.localizedDescription
             }
         }
     }
