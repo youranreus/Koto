@@ -40,6 +40,7 @@ import {
   toolCallSummarySchema,
 } from "@koto/protocol";
 import { isLocalTool } from "../mcp/catalog.ts";
+import { questionsFrom } from "../questions.ts";
 import {
   type HarnessAdapter,
   type HarnessCreateSessionInput,
@@ -1767,64 +1768,19 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
       let request: HarnessPermissionRequest;
       if (isAskUserQuestion && Array.isArray(toolInput.questions)) {
-        const questions = toolInput.questions
-          .map((rawQ, idx) => {
-            const q = asRecord(rawQ);
-            if (!q) return null;
-            const questionText =
-              typeof q.question === "string" && q.question.trim().length > 0
-                ? q.question.trim()
-                : undefined;
-            if (!questionText) return null;
-            const id =
-              typeof q.id === "string" && q.id.trim().length > 0
-                ? q.id.trim()
-                : typeof q.header === "string" && q.header.trim().length > 0
-                  ? q.header.trim()
-                  : `q_${idx + 1}`;
-            const rawOpts = Array.isArray(q.options) ? q.options : [];
-            const opts = rawOpts.flatMap((rawOpt, optIdx) => {
-              const opt = asRecord(rawOpt);
-              if (!opt) return [];
-              const label =
-                typeof opt.label === "string" && opt.label.trim().length > 0
-                  ? opt.label.trim()
-                  : undefined;
-              if (!label) return [];
-              return [
-                {
-                  id:
-                    typeof opt.id === "string" && opt.id.trim().length > 0
-                      ? opt.id.trim()
-                      : `opt_${optIdx + 1}`,
-                  label,
-                  ...(typeof opt.description === "string" && opt.description.trim().length > 0
-                    ? { description: opt.description.trim() }
-                    : {}),
-                },
-              ];
-            });
-            return {
-              id,
-              ...(typeof q.header === "string" && q.header.trim().length > 0
-                ? { header: q.header.trim() }
-                : {}),
-              question: questionText,
-              ...(opts.length > 0 ? { options: opts } : {}),
-            };
-          })
-          .filter((q): q is NonNullable<typeof q> => q !== null);
+        const questions = questionsFrom(toolInput.questions);
         const firstQuestion = questions[0];
         request = {
           harnessSessionId: current.harnessSessionId,
           kind: "elicitation",
-          title: firstQuestion?.header ?? "Input required",
+          title: firstQuestion?.header || "补充提问",
           ...(firstQuestion?.question ? { message: firstQuestion.question } : {}),
           toolCall,
           options: [],
           requestedSchema: {
             type: "object",
-            questions: questions as unknown as JsonValue,
+            questions,
+            dismissible: toolInput.dismissible === true,
           },
         };
       } else {
@@ -1859,7 +1815,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         };
         signal.addEventListener("abort", onAbort, { once: true });
 
-        handler(request).then(
+        handler({ ...request, signal }).then(
           (res) => {
             if (!settled) {
               settled = true;
@@ -1896,20 +1852,13 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         const mappedAnswers: Record<string, string> = {};
         if (answersPayload !== null) {
           const rawAnswers = asRecord(answersPayload.answers) ?? answersPayload;
-          const questionList = Array.isArray(toolInput.questions) ? toolInput.questions : [];
-          for (let i = 0; i < questionList.length; i += 1) {
-            const q = asRecord(questionList[i]);
-            if (!q || typeof q.question !== "string") continue;
-            const qId =
-              typeof q.id === "string" && q.id.trim().length > 0
-                ? q.id.trim()
-                : typeof q.header === "string" && q.header.trim().length > 0
-                  ? q.header.trim()
-                  : `q_${i + 1}`;
-            const rawVal = rawAnswers[qId] ?? rawAnswers[q.question];
+          for (const q of questionsFrom(toolInput.questions)) {
+            const rawVal = rawAnswers[q.id] ?? rawAnswers[q.question];
             const valRec = asRecord(rawVal);
             if (typeof rawVal === "string" && rawVal.length > 0) {
               mappedAnswers[q.question] = rawVal;
+            } else if (Array.isArray(rawVal)) {
+              mappedAnswers[q.question] = rawVal.join(", ");
             } else if (valRec !== null && Array.isArray(valRec.answers)) {
               const joined = valRec.answers
                 .filter((a): a is string => typeof a === "string" && a.length > 0)

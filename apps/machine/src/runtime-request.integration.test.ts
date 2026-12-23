@@ -1269,3 +1269,190 @@ describe("Runtime Request suspension, atomic CAS approval, and policy ceiling (#
     await client2.conn.close();
   });
 });
+
+async function questionSession(prompt: string, harnessId = "codex") {
+  const baseDir = makeTempDir("koto-question-");
+  const projectDir = makeTempDir("koto-project-");
+  async function start() {
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      acpOptions: { command: process.execPath, args: [FAKE_ACP_SCRIPT] },
+      codexOptions: {
+        command: process.execPath,
+        args: [resolve(dirname(FAKE_ACP_SCRIPT), "fake-codex-server.mjs")],
+      },
+      shellCapturer: async () => ({}),
+    });
+    daemons.push(daemon);
+    const d = await daemon.start();
+    const connect = () => connectClient(d.wsUrl, d.loopbackToken);
+    return { daemon, d, connect, client: await connect() };
+  }
+  const machine = await start();
+  const { client, d } = machine;
+  const { project } = (await client.mux.request("project.register", {
+    rootPath: projectDir,
+    name: "Question",
+  })) as { project: { projectId: string } };
+  const {
+    session: { sessionId },
+  } = (await client.mux.request(
+    "session.create",
+    { projectId: project.projectId, harnessId },
+    { clientActionId: "create" },
+  )) as SessionCreateResult;
+  const events: EventFrame[] = [];
+  client.mux.onEvent((e) => {
+    events.push(e);
+  });
+  await client.mux.subscribe({
+    id: "question",
+    channel: sessionChannel(sessionId),
+    epochId: d.epochId,
+    afterSeq: 0,
+  });
+  await client.mux.request("session.prompt", { sessionId, prompt }, { clientActionId: "prompt" });
+  return { ...machine, start, sessionId, events };
+}
+
+it("keeps one Codex question after completion and restart and sends one follow-up across clients", async () => {
+  const { daemon, start, events, sessionId, client } = await questionSession("ASYNC_QUESTION");
+  await waitFor(() => events.some((e) => e.event === "session.turn.completed"));
+  expect(events.filter((e) => e.event === "session.runtime_request.created")).toHaveLength(1);
+  await client.conn.close();
+  await daemon.shutdown({ drainTimeoutMs: 2000 });
+  daemons.pop();
+  const { client: a, connect } = await start();
+  const b = await connect();
+  const snapshot = async (mux: StreamMux) =>
+    (await mux.request("session.snapshot", { sessionId })) as SessionSnapshot;
+  const before = await snapshot(a.mux);
+  expect(before.pendingRuntimeRequests).toHaveLength(1);
+  const req = before.pendingRuntimeRequests[0];
+  if (!req) throw new Error("Missing question");
+  expect(req.requestedSchema?.questions).toMatchObject([
+    { id: "env", options: [{ value: "test" }, { value: "preview" }, { value: "prod" }] },
+  ]);
+  const answer = (mux: StreamMux, clientActionId: string, env: string) =>
+    mux.request(
+      "session.runtime_request.respond",
+      { sessionId, requestId: req.requestId, decision: "accept", responsePayload: { env } },
+      { clientActionId },
+    );
+  await expect(answer(a.mux, "invalid", "unknown")).rejects.toBeDefined();
+  const results = await Promise.allSettled([
+    answer(a.mux, "a", "test"),
+    answer(b.mux, "b", "prod"),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  const first = results[0]?.status === "fulfilled";
+  const retry = await answer(b.mux, first ? "a" : "b", first ? "test" : "prod");
+  expect(results[first ? 0 : 1]).toMatchObject({ value: retry });
+  const after = await snapshot(b.mux);
+  expect(after.pendingRuntimeRequests).toEqual([]);
+  const messages = after.recentEvents.filter((e) => e.event === "session.user_message");
+  expect(messages).toHaveLength(2);
+  expect(JSON.stringify(messages[1])).toContain("部署到哪里？");
+  expect(JSON.stringify(messages[1])).toContain(first ? "test" : "prod");
+});
+
+it("resumes synchronous Codex questions with independent answers and explicit constraints", async () => {
+  const { client, events, sessionId } = await questionSession("MULTI_INPUT");
+  await waitFor(() => events.some((e) => e.event === "session.runtime_request.created"));
+  const req = events.find((e) => e.event === "session.runtime_request.created")?.payload
+    .request as RuntimeRequest;
+  expect(req.requestedSchema).toMatchObject({
+    questions: [
+      { id: "env", required: true, options: [{ value: "staging" }, { value: "production" }] },
+      { id: "reason", allowCustom: true },
+    ],
+  });
+  const answer = (responsePayload: Record<string, string>, clientActionId: string) =>
+    client.mux.request(
+      "session.runtime_request.respond",
+      { sessionId, requestId: req.requestId, decision: "accept", responsePayload },
+      { clientActionId },
+    );
+  await expect(answer({ env: "production" }, "partial")).rejects.toBeDefined();
+  await answer({ env: "production", reason: "发布" }, "submit");
+  await waitFor(() => events.some((e) => e.event === "session.turn.completed"));
+  expect(events.find((e) => e.event === "session.assistant_message")?.payload.text).toBe(
+    '{"env":{"answers":["production"]},"reason":{"answers":["发布"]}}',
+  );
+});
+
+it("binds fallback MCP questions to the calling session and returns multiple values", async () => {
+  const { client, events, sessionId } = await questionSession("MCP_ASK", "antigravity");
+  await waitFor(() =>
+    events.some(
+      (e) => e.event === "session.runtime_request.created" || e.event === "session.turn.completed",
+    ),
+  );
+  const req = events.find((e) => e.event === "session.runtime_request.created")?.payload
+    .request as RuntimeRequest;
+  expect(req).toMatchObject({
+    sessionId,
+    kind: "elicitation",
+    requestedSchema: { dismissible: true },
+  });
+  await client.mux.request(
+    "session.runtime_request.respond",
+    {
+      sessionId,
+      requestId: req.requestId,
+      decision: "accept",
+      responsePayload: { items: ["web", "api"] },
+    },
+    { clientActionId: "mcp-answer" },
+  );
+  await waitFor(() => events.some((e) => e.event === "session.turn.completed"));
+  expect(events.find((e) => e.event === "session.assistant_message")?.payload.text).toBe(
+    '{"listed":true,"rejected":true,"response":{"action":"accept","content":{"items":["web","api"]}}}',
+  );
+});
+
+it("withdraws a disconnected MCP call before its turn finishes", async () => {
+  const { events } = await questionSession("MCP_ASK_CANCEL", "antigravity");
+  await waitFor(() => events.some((e) => e.event === "session.runtime_request.resolved"));
+  expect(
+    events.find((e) => e.event === "session.runtime_request.resolved")?.payload.request,
+  ).toMatchObject({ status: "cancelled", resolutionReason: "call_cancelled" });
+  expect(events.some((e) => e.event === "session.turn.completed")).toBe(false);
+});
+
+it("routes Codex async titles and string choices into the active turn while preserving plain lists", async () => {
+  const { events, client, sessionId } = await questionSession("NATIVE_ASYNC");
+  await waitFor(() =>
+    events.some(
+      (e) => e.event === "session.runtime_request.created" || e.event === "session.turn.completed",
+    ),
+  );
+  const req = events.find((e) => e.event === "session.runtime_request.created")?.payload
+    .request as RuntimeRequest;
+  expect(req?.requestedSchema?.questions).toMatchObject([
+    {
+      id: "0",
+      question: "哪种颜色？",
+      options: [{ value: "红" }, { value: "蓝" }, { value: "绿" }],
+    },
+  ]);
+  await client.mux.request(
+    "session.runtime_request.respond",
+    { sessionId, requestId: req.requestId, decision: "accept", responsePayload: { "0": "蓝" } },
+    { clientActionId: "live" },
+  );
+  await waitFor(() => events.some((e) => e.event === "session.turn.completed"));
+  expect(events.filter((e) => e.event === "session.runtime_request.created")).toHaveLength(1);
+  expect(
+    events.filter((e) => e.event === "session.assistant_message").map((e) => e.payload.text),
+  ).toEqual(["建议：\n1. 开发\n2. 测试", JSON.stringify(["哪种颜色？\n蓝"])]);
+});
+
+it("withdraws native requests when Codex resolves them externally", async () => {
+  const { events } = await questionSession("WITHDRAW_INPUT");
+  await waitFor(() => events.some((e) => e.event === "session.runtime_request.resolved"));
+  expect(
+    events.find((e) => e.event === "session.runtime_request.resolved")?.payload.request,
+  ).toMatchObject({ status: "cancelled", resolutionReason: "call_cancelled" });
+});

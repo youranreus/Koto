@@ -79,6 +79,8 @@ export interface HarnessPermissionRequest {
   readonly toolCall?: ToolCallSummary;
   readonly options: readonly HarnessPermissionOption[];
   readonly requestedSchema?: JsonObject;
+  readonly asyncSourceId?: string;
+  readonly signal?: AbortSignal;
 }
 
 export type HarnessPermissionDecision =
