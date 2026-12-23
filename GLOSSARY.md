@@ -53,7 +53,7 @@ _Avoid_: Thread, Chat, Conversation
 由 **Coding Session** 内的主 Agent 直接或间接委派、独立执行部分工作的智能体。它在执行中产生的消息和工具调用属于它自身，主 Agent 采纳结果后撰写的回复属于主 Agent。
 
 **Session Timeline**（会话时间线）:
-**Session** 内的有序记录，涵盖消息、思考过程、工具调用和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）及必要的异常/中断状态，不展示思考过程、工具调用和系统消息。
+**Session** 内的有序记录，涵盖消息、思考过程、工具调用和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）、**Structured Question** 及必要的异常/中断状态，不展示思考过程、工具调用和系统消息。
 
 **Timeline Item**（时间线条目）:
 **Session Timeline** 中具有独立身份和展示位置的一条记录。同一轮可以包含多条正文，正文续写和工具状态变化都属于各自原有的条目。
@@ -87,8 +87,11 @@ _Avoid_: Migration, Transfer, Sync Session
 当 **Mind** 请求向目标 **Machine** 的 **Project** 发起、续写、**Handoff** 或中断 **Coding Session** 且受策略约束需人工审批时，由 **Hub** 持久化生成的带时效异步授权单，供用户在 **Client** 上审阅、微调参数并批准或拒绝。
 _Avoid_: Approval Ticket, Action Request, Pending Command
 
+**Structured Question**（结构化提问）:
+**Coding Session** 或 **Mind Session** 中由 Agent 明确发起、可逐题作答的一组问题。同步提问挂起当前调用等待用户回应，异步提问允许 Agent 继续工作，发起轮次结束后用户仍可作答。
+
 **Runtime Request**:
-当某条 **Coding Session** 内的 **Harness** 尝试执行受策略限制的工具调用、高危命令或发起结构化追问时，由所属 **Machine** 实时挂起并推送至各在线 **Client** 的会话内交互审批单（独立于跨机派发层的 **Dispatch Proposal**）。
+当某条 **Coding Session** 内的 **Harness** 尝试执行受策略限制的工具调用、高危命令或发起同步的 **Structured Question** 时，由所属 **Machine** 实时挂起并推送至各在线 **Client** 的会话内交互请求（独立于跨机派发层的 **Dispatch Proposal**）。
 _Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
 
 **Skill**:
