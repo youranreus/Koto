@@ -381,3 +381,51 @@ test("移动端助理行支持直接渲染共享三点加载气泡", () => {
   expect(el.querySelectorAll(".assistantWaitingBubble .dot")).toHaveLength(3);
   expect(el.querySelector(".assistantBubble")).toBeNull();
 });
+
+test("移动端助理行透传连续气泡贴合圆角（含紧贴三点等待气泡前的助手气泡）", () => {
+  const beforeWaiting = document.createElement("div");
+  beforeWaiting.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "a1",
+        mode: "assistant",
+        text: "先查一下看板",
+        contNext: true,
+      },
+    }),
+  );
+  const bubbleRow = beforeWaiting.querySelector("[data-assistant-bubble]");
+  expect(bubbleRow?.getAttribute("data-cont-prev")).toBe("false");
+  expect(bubbleRow?.getAttribute("data-cont-next")).toBe("true");
+  expect(beforeWaiting.querySelector(".assistantBubble.contNext")).toBeTruthy();
+  expect(beforeWaiting.querySelector(".assistantBubble.contPrev")).toBeNull();
+
+  const middleBubble = document.createElement("div");
+  middleBubble.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "a2",
+        mode: "assistant",
+        text: "继续整理中",
+        contPrev: true,
+        contNext: true,
+      },
+    }),
+  );
+  expect(middleBubble.querySelector(".assistantBubble.contPrev.contNext")).toBeTruthy();
+
+  const userGrouped = document.createElement("div");
+  userGrouped.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "u2",
+        mode: "assistant",
+        user: true,
+        text: "再补一条",
+        contPrev: true,
+      },
+    }),
+  );
+  expect(userGrouped.querySelector(".userBubble.contPrev")).toBeTruthy();
+  expect(userGrouped.querySelector(".userBubble.contNext")).toBeNull();
+});

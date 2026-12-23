@@ -151,24 +151,16 @@ struct KotoIOSCodingSessionDetailView: View {
         .onChange(of: model.activeCodingSessionDetail?.activeTurn?.turnId) { _, _ in
             model.syncStoppingCodingTurnState()
         }
-        .alert(
-            "确认退回编辑？",
+        .kotoConfirmReturnUnknownAlert(
             isPresented: Binding(
                 get: { confirmReturnUnknownEntryId != nil },
                 set: { if !$0 { confirmReturnUnknownEntryId = nil } }
             )
         ) {
-            Button("取消", role: .cancel) {
+            if let entryId = confirmReturnUnknownEntryId {
                 confirmReturnUnknownEntryId = nil
+                model.editFailedCodingUserMessage(entryId: entryId)
             }
-            Button("确认退回编辑", role: .destructive) {
-                if let entryId = confirmReturnUnknownEntryId {
-                    confirmReturnUnknownEntryId = nil
-                    model.editFailedCodingUserMessage(entryId: entryId)
-                }
-            }
-        } message: {
-            Text("如果原消息已在后台执行，再次发送可能导致重复执行。")
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isCodingDiffViewActive)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
@@ -310,18 +302,12 @@ struct KotoIOSCodingSessionDetailView: View {
         let start = history.start(in: ids, session: sessionID)
         let segments = Array(all.dropFirst(start))
         let isTargetMachineOnline = model.activeCodingMachine?.status == .online
-        let activeWorkingContext: KotoCodingWorkingStateContext = {
-            guard let runningTurn = segments.last(where: {
-                if case .assistantTurn(let turn) = $0 { return turn.isRunning }
-                return false
-            }).flatMap({ segment -> KotoADEAssistantTurn? in
-                if case .assistantTurn(let turn) = segment { return turn }
-                return nil
-            }) else {
-                return .idle
-            }
-            return KotoCodingWorkingStateContext.resolve(
-                for: runningTurn,
+        var workingContextByTurnId: [String: KotoCodingWorkingStateContext] = [:]
+        var activeWorkingContext = KotoCodingWorkingStateContext.idle
+        for segment in segments {
+            guard case .assistantTurn(let turn) = segment, turn.isRunning else { continue }
+            let ctx = KotoCodingWorkingStateContext.resolve(
+                for: turn,
                 in: segments,
                 session: session,
                 harnessDisplayName: model.activeCodingHarnessDisplayName,
@@ -330,7 +316,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 isTargetMachineOnline: isTargetMachineOnline,
                 pendingRuntimeRequests: timeline.pendingRuntimeRequests
             )
-        }()
+            workingContextByTurnId[turn.id] = ctx
+            activeWorkingContext = ctx
+        }
         let rowContext = CodingRowContext(
             skills: skillNames,
             workingContext: activeWorkingContext,
@@ -405,17 +393,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     switch segment {
                     case .assistantTurn(let turn):
                         var row = ReaderRow.coding(turn)
-                        if turn.isRunning {
-                            let ctx = KotoCodingWorkingStateContext.resolve(
-                                for: turn,
-                                in: segments,
-                                session: session,
-                                harnessDisplayName: model.activeCodingHarnessDisplayName,
-                                isStopping: model.isStoppingActiveCodingTurn,
-                                isHubConnected: model.store.isHubConnected,
-                                isTargetMachineOnline: isTargetMachineOnline,
-                                pendingRuntimeRequests: timeline.pendingRuntimeRequests
-                            )
+                        if let ctx = workingContextByTurnId[turn.id] {
                             row.startingLabel = ctx.startingLabel
                             row.stopping = ctx.isStopping ? true : nil
                             row.reconnecting = ctx.isReconnecting ? true : nil
@@ -534,49 +512,17 @@ struct KotoIOSCodingSessionDetailView: View {
 
                 switch deliveryState {
                 case .failed(let error):
-                    if error.isUnknownSendOutcome {
-                        VStack(alignment: .trailing, spacing: 6) {
-                            Text(error.message)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                                .multilineTextAlignment(.trailing)
-                            HStack(spacing: 12) {
-                                Button(model.reconcilingCodingEntryIds.contains(entryId) ? "核对中…" : "核对发送结果") {
-                                    model.reconcileUnknownCodingUserMessage(entryId: entryId)
-                                }
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
-                                .disabled(!model.isActiveCodingSessionWritable || model.reconcilingCodingEntryIds.contains(entryId))
-
-                                Button("退回编辑") {
-                                    confirmReturnUnknownEntryId = entryId
-                                }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            }
-                        }
-                    } else {
-                        VStack(alignment: .trailing, spacing: 6) {
-                            Text(error.message)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                                .multilineTextAlignment(.trailing)
-                            HStack(spacing: 12) {
-                                if model.isActiveCodingSessionWritable {
-                                    Button("重试") {
-                                        model.retryFailedCodingUserMessage(entryId: entryId)
-                                    }
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(KotoDesignTokens.accentColor)
-                                }
-                                Button("退回编辑") {
-                                    model.editFailedCodingUserMessage(entryId: entryId)
-                                }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                            }
-                        }
-                    }
+                    let isReconciling = model.reconcilingCodingEntryIds.contains(entryId)
+                    KotoIOSCodingDeliveryFooter(
+                        mode: error.isUnknownSendOutcome ? .unknown(message: error.message) : .failed(message: error.message),
+                        canRetry: model.isActiveCodingSessionWritable,
+                        canCheckOutcome: model.isActiveCodingSessionWritable && !isReconciling,
+                        isReconciling: isReconciling,
+                        onRetry: { model.retryFailedCodingUserMessage(entryId: entryId) },
+                        onEditFailed: { model.editFailedCodingUserMessage(entryId: entryId) },
+                        onCheckOutcome: { model.reconcileUnknownCodingUserMessage(entryId: entryId) },
+                        onRequestReturnUnknown: { confirmReturnUnknownEntryId = entryId }
+                    )
                 case .pending, .confirmed:
                     EmptyView()
                 }

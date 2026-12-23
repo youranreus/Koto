@@ -1652,7 +1652,7 @@ export class LocalDesktop {
         if (cause.message === "invalid_worktree")
           return { ...view, error: "所选 Worktree 已失效，请刷新后重新选择。" };
         if (cause.message === "draft_in_use")
-          return { ...view, error: "已有新草稿，无法覆盖。请先保存或清空新稿。" };
+          return { ...view, error: "已有新草稿，无法覆盖。请先清空输入框后再退回编辑。" };
       }
       if (
         intent.kind === "prompt" &&

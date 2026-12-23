@@ -648,8 +648,8 @@ export function AssistantTranscriptView({
                 references={msg.references}
                 failedDelivery={msg.failedDelivery}
                 compactCorners={{
-                  prev: Boolean(meta?.isContinuedFromPrev),
-                  next: Boolean(meta?.isContinuedToNext),
+                  prev: msg.contPrev ?? Boolean(meta?.isContinuedFromPrev),
+                  next: msg.contNext ?? Boolean(meta?.isContinuedToNext),
                 }}
                 extraTopMarginPx={meta?.extraTopMarginPx ?? 0}
                 onCopyRecord={callbacks.onCopyRecord}
@@ -680,9 +680,9 @@ export function AssistantTranscriptView({
         }
 
         const isMediaOnly = Boolean(msg.mediaOnly);
-        const cornerClasses = `${meta?.isContinuedFromPrev ? "contPrev" : ""} ${
-          meta?.isContinuedToNext ? "contNext" : ""
-        }`;
+        const isContPrev = msg.contPrev ?? Boolean(meta?.isContinuedFromPrev);
+        const isContNext = msg.contNext ?? Boolean(meta?.isContinuedToNext);
+        const cornerClasses = `${isContPrev ? "contPrev" : ""} ${isContNext ? "contNext" : ""}`;
 
         return (
           <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
@@ -697,8 +697,8 @@ export function AssistantTranscriptView({
                 meta?.extraTopMarginPx ? { marginTop: `${meta.extraTopMarginPx}px` } : undefined
               }
               data-assistant-bubble="true"
-              data-cont-prev={meta?.isContinuedFromPrev ? "true" : "false"}
-              data-cont-next={meta?.isContinuedToNext ? "true" : "false"}
+              data-cont-prev={isContPrev ? "true" : "false"}
+              data-cont-next={isContNext ? "true" : "false"}
               data-media-only={isMediaOnly ? "true" : "false"}
             >
               {isMediaOnly ? (

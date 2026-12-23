@@ -473,10 +473,14 @@ export class MindClient {
       throw Error("unresolved_message");
     this.commit({ pending: undefined, failed: undefined });
   }
-  editFailed(clientActionId: string) {
+  editFailed(clientActionId: string, confirmUnknown = false) {
     const { draft, pending, failed } = this.store.state;
     const target = pending ?? failed;
-    if (this.busy || target?.clientActionId !== clientActionId || (pending && !this.checked))
+    if (
+      this.busy ||
+      target?.clientActionId !== clientActionId ||
+      (pending && !this.checked && !confirmUnknown)
+    )
       throw Error("unresolved_message");
     if (draft.text.trim() || draft.references.length || draft.attachments.length)
       throw Error("draft_in_use");

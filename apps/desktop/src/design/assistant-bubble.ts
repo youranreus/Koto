@@ -24,6 +24,8 @@ export interface AssistantMessage {
   attachments?: readonly import("./attachment-image.tsx").BubbleAttachment[] | undefined;
   references?: readonly string[] | undefined;
   systemNote?: boolean | undefined;
+  contPrev?: boolean | undefined;
+  contNext?: boolean | undefined;
 }
 
 export interface AssistantBubbleLayoutItem {

@@ -105,13 +105,23 @@ test("MindClient keeps pending on timeout (unknown outcome) and only allows edit
     expect(client.snapshot().failed).toBeUndefined();
     expect(client.snapshot().draft.text).toBe("");
 
-    // Cannot edit before reconcile confirms receipt status
+    // Cannot edit unconfirmed pending send without explicit confirmation or reconcile
     expect(() => client.editFailed(pendingId)).toThrow("unresolved_message");
 
     await client.reconcile();
     expect(client.snapshot().checked).toBe(true);
 
     client.editFailed(pendingId);
+    expect(client.snapshot().pending).toBeUndefined();
+    expect(client.snapshot().draft.text).toBe("核对发布清单");
+
+    // Re-send and timeout again: explicit confirmUnknown=true allows returning to draft before reconcile
+    await expect(client.send()).rejects.toThrow();
+    const secondPendingId = client.snapshot().pending?.clientActionId;
+    if (!secondPendingId) throw Error("expected second pending clientActionId");
+    expect(client.snapshot().checked).toBe(false);
+    expect(() => client.editFailed(secondPendingId)).toThrow("unresolved_message");
+    client.editFailed(secondPendingId, true);
     expect(client.snapshot().pending).toBeUndefined();
     expect(client.snapshot().draft.text).toBe("核对发布清单");
   } finally {

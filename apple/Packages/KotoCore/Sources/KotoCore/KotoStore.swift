@@ -1599,7 +1599,8 @@ public final class KotoStore {
                     KotoError(
                         code: .internalError,
                         message: "已核对，消息未送达，可重试或退回编辑",
-                        retryable: true
+                        retryable: true,
+                        details: ["reconciledUnknownOutcome": .bool(true)]
                     )
                 ),
                 steered: steered
@@ -1636,7 +1637,7 @@ public final class KotoStore {
             sessionId: sessionId,
             prompt: text,
             attachments: attachments,
-            clientActionId: failure.isUnknownSendOutcome ? previousID ?? clientActionId : clientActionId,
+            clientActionId: failure.shouldPreserveClientActionIdOnRetry ? (previousID ?? clientActionId) : clientActionId,
             clearDraft: false
         )
     }

@@ -387,16 +387,27 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         findButton("发送")?.click();
       });
 
-      // Optimistic user bubble appears immediately with cleared composer and no duplicate tail status
+      // Optimistic user bubble appears immediately with cleared composer,
+      // does NOT steal isGenerating from the active turn, and does NOT spawn "正在规划下一步" under Steer.
       expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("");
       const userBodies = Array.from(document.querySelectorAll(".userBubbleBody")).map((el) =>
         el.textContent?.trim(),
       );
       expect(userBodies).toContain("顺便补上单测");
+      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
+        "true",
+      );
+      expect(
+        document.querySelector('[data-coding-turn="pending"]')?.getAttribute("data-generating"),
+      ).toBe("false");
+      expect(
+        document.querySelector('[data-coding-turn="pending"] .tailStatusRow'),
+      ).toBeNull();
+      expect(document.body.textContent).not.toContain("正在规划下一步");
       expect(document.querySelectorAll(".tailStatusRow").length).toBeLessThanOrEqual(1);
       expect(document.querySelector(".steerBadge")).toBeNull();
 
-      // Confirmed steered message adds 引导 badge
+      // Confirmed steered message adds 引导 badge while keeping active turn generating intact
       await act(async () => {
         steerGate.resolve({
           ...runningView,
@@ -408,7 +419,96 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         });
       });
       expect(document.querySelector(".steerBadge")?.textContent).toBe("引导");
+      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
+        "true",
+      );
+      expect(document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating")).toBe(
+        "false",
+      );
+      expect(document.querySelector('[data-coding-turn="3"] .tailStatusRow')).toBeNull();
+      expect(document.body.textContent).not.toContain("正在规划下一步");
       expect(document.querySelectorAll(".tailStatusRow").length).toBeLessThanOrEqual(1);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("keeps active turn streaming prose generating when mid-turn Steer is sent and persisted", async () => {
+    const steerGate = Promise.withResolvers<View>();
+    const streamingView = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: true,
+      stopTarget: { sessionId: "s-1", turnId: "t-1" },
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "流式回复会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [
+        { id: "1", kind: "user", text: "解释一下架构", seq: 1, timestamp: 1000 },
+        {
+          id: "2",
+          kind: "assistant",
+          text: "正在分步骤说明核心模块……",
+          status: "running",
+          seq: 2,
+          timestamp: 1500,
+        },
+      ],
+    });
+    const app = mountWorkspace(streamingView, async (intent, curr) => {
+      if (intent.kind === "prompt") return steerGate.promise;
+      return curr;
+    });
+    try {
+      await app.render();
+      act(() => {
+        editDraft(requireEditor(), "重点讲下状态同步");
+      });
+      act(() => {
+        findButton("发送")?.click();
+      });
+
+      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
+        "true",
+      );
+      expect(document.querySelector('[data-coding-turn="1"] .turnFooter')).toBeNull();
+      expect(
+        document.querySelector('[data-coding-turn="pending"]')?.getAttribute("data-generating"),
+      ).toBe("false");
+      expect(document.querySelector(".tailStatusRow")).toBeNull();
+
+      await act(async () => {
+        steerGate.resolve({
+          ...streamingView,
+          revision: 2,
+          rows: [
+            ...streamingView.rows,
+            {
+              id: "3",
+              kind: "user",
+              text: "重点讲下状态同步",
+              seq: 3,
+              steered: true,
+              timestamp: 2000,
+            },
+          ],
+        });
+      });
+      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
+        "true",
+      );
+      expect(document.querySelector('[data-coding-turn="1"] .turnFooter')).toBeNull();
+      expect(document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating")).toBe(
+        "false",
+      );
+      expect(document.querySelector(".steerBadge")?.textContent).toBe("引导");
+      expect(document.body.textContent).not.toContain("正在规划下一步");
     } finally {
       app.unmount();
     }
@@ -622,14 +722,15 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         "帮我整理今天的工作",
       );
 
-      // Unknown outcome: removes 3-dot bubble and shows recovery banner with 核对发送结果 & 退回编辑
+      // Unknown outcome (even BEFORE checked === true): removes 3-dot bubble and shows recovery banner
+      // with BOTH 核对发送结果 & 退回编辑 (with confirmation guard before dispatching editFailed).
       app.emit({
         ...initial,
         revision: 4,
         assistant: {
           ...initialAssistant,
           busy: false,
-          checked: true,
+          checked: false,
           pending: {
             clientActionId: "mind-pending-1",
             input: { text: "超时消息", references: [], attachments: [] },
@@ -641,6 +742,30 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       const recovery = document.querySelector('[data-assistant-send-recovery="true"]');
       expect(recovery?.textContent).toContain("核对发送结果");
       expect(recovery?.textContent).toContain("退回编辑");
+      expect(recovery?.textContent).not.toContain("重新发送");
+
+      const callsBeforeConfirm = app.calls.length;
+      const recoveryEditBtn = Array.from(recovery?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      act(() => {
+        recoveryEditBtn?.click();
+      });
+      // First click only opens inline confirmation guard without dispatching editFailed
+      expect(app.calls.length).toBe(callsBeforeConfirm);
+      expect(recovery?.textContent).toContain("确认退回编辑");
+      expect(recovery?.textContent).toContain("这条消息可能已送达，再次发送可能导致重复执行。");
+
+      const confirmEditBtn = Array.from(recovery?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "确认退回编辑",
+      );
+      await act(async () => {
+        confirmEditBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "assistant",
+        action: { kind: "editFailed", id: "mind-pending-1", confirmUnknown: true },
+      });
     } finally {
       app.unmount();
     }

@@ -382,24 +382,52 @@ extension NewCodingDraft {
 
     private func transfer(to id: String, accepted: Bool, store: KotoStore) -> Result {
         let previous = state
+        let resolvedPrompt = prompt
+        let uploadedAttachments = previous.files.compactMap(\.metadata)
+        let failedActionId = previous.action ?? UUID().uuidString
         var next = Manifest(lastMachine: state.lastMachine, choices: state.choices,
                             retries: state.retries, retryText: state.retryText)
         if accepted, let target {
             next.lastMachine = target.machine
             next.choices[target.machine] = target
         } else {
-            next.retries[id] = files
-            let combined = [text, store.composerDraft(for: id)].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            next.retryText[id] = combined
-            store.setComposerDraft(combined, for: id)
+            next.retries[id] = previous.files
+            next.retryText[id] = previous.text
         }
         state = next
-        if accepted { erase(previous.files) }
+        if accepted {
+            erase(previous.files)
+        } else {
+            // Do not auto-refill the composer; keep the failed message inline as a `.failed` bubble
+            // with concise Chinese error and preserved attachments for explicit 重试 / 退回编辑 (ADR 0027).
+            store.recordFailedUserMessage(
+                sessionId: id,
+                text: resolvedPrompt,
+                attachments: uploadedAttachments,
+                clientActionId: failedActionId,
+                error: KotoError(
+                    code: .internalError,
+                    message: "会话已创建，但消息未发送，请重试或退回编辑",
+                    retryable: true
+                )
+            )
+        }
         return accepted ? .accepted(id) : .retry(id)
     }
 
     public func retryText(for id: String) -> String? { state.retryText[id] }
     public func retryFiles(for id: String) -> [File] { state.retries[id] ?? [] }
+
+    public func retryPrompt(for id: String) -> String? {
+        guard let rawText = state.retryText[id] else { return nil }
+        let savedFiles = state.retries[id] ?? []
+        if rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !savedFiles.isEmpty {
+            return "请查看附件。"
+        }
+        var receipts: [UUID: String] = [:]
+        for file in savedFiles { receipts[file.id] = file.metadata?.attachmentId }
+        return DraftAttachmentToken.resolved(rawText, receipts: receipts)
+    }
 
     public func restoringAttachments(for id: String, into current: [KotoAttachmentMetadata]) -> [KotoAttachmentMetadata] {
         let existing = Set(current.map(\.attachmentId))

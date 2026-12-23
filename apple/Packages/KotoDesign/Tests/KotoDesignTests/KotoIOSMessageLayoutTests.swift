@@ -82,6 +82,28 @@ struct KotoIOSMessageLayoutTests {
         #expect(delta == 114)
     }
 
+    @Test func customSpacingBetweenGroupedRowsTightensConsecutiveGap() {
+        var layout = KotoIOSMessageLayout()
+        let sizes: [KotoIOSMessageLayout.Row: CGFloat] = [
+            .message("u1"): 40,
+            .message("a1"): 44,
+            .message("mind-waiting"): 36,
+        ]
+        _ = layout.update(
+            messageIDs: ["u1", "a1", "mind-waiting"],
+            heights: sizes,
+            readingLine: 0,
+            spacing: 14,
+            spacingBetween: { prev, next in
+                prev == .message("a1") && next == .message("mind-waiting") ? 2 : 14
+            }
+        )
+        // tops: [.header=6, u1=6, a1=6+40+14=60, mind-waiting=60+44+2=106, .footer=106+36+14=156]
+        #expect(layout.tops[1] == 6)
+        #expect(layout.tops[2] == 60)
+        #expect(layout.tops[3] == 106)
+    }
+
     @Test func cachedRichTextKeepsMarkdownStructure() throws {
         let cache = KotoBubbleMarkdownCache()
         let text = "**hello**\n\n| Title | Value |\n| --- | --- |\n| name | 1 |"

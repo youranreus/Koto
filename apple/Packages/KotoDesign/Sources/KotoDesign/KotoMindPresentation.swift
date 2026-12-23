@@ -1909,10 +1909,6 @@ public struct KotoMindDeliveryFailurePresentation: Sendable, Equatable {
         self.canEditBack = canEditBack
     }
 
-    public static func isUnknownOutcomeCode(_ code: KotoErrorCode) -> Bool {
-        code == .timeout || code == .machineDisconnected
-    }
-
     public static func build(
         error: KotoError,
         isReconciling: Bool,
@@ -1920,7 +1916,7 @@ public struct KotoMindDeliveryFailurePresentation: Sendable, Equatable {
         isHubConnected: Bool,
         assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
     ) -> KotoMindDeliveryFailurePresentation {
-        let isUnknown = isUnknownOutcomeCode(error.code)
+        let isUnknown = error.isUnknownSendOutcome
         let message = localizedMessage(
             for: error,
             hasReconciled: hasReconciled,

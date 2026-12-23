@@ -131,11 +131,12 @@ extension KotoIOSModel {
             if visible { newCreationFailureMessage = message } else { showFeedback(message) }
         case .accepted(let id), .retry(let id):
             newCreationFailureMessage = nil
-            if visible { openCodingSession(id, refreshDirectoryIfMissing: true, inPlace: true) }
+            if visible {
+                openCodingSession(id, refreshDirectoryIfMissing: true, inPlace: true)
+            } else if case .retry = result {
+                showFeedback("会话已创建，但消息未发送，请在会话中重试")
+            }
             if case .retry = result {
-                let message = "会话已创建，消息未发送，请在原会话中重试"
-                if visible { codingInlineErrorMessage = message } else { showFeedback(message) }
-                restoreRetryAttachments(for: id)
                 if store.sessionsById[id] == nil { Task { await store.refreshDirectoryNow(includingSessionId: id) } }
             }
         }
@@ -389,9 +390,35 @@ struct NewCodingPage: View {
     }
 
     private struct RowContext: Hashable {
+        let skills: Set<String>
         let canRetry: Bool
         let canCheckOutcome: Bool
         let isReconciling: Bool
+    }
+
+    private struct SkillSource: Equatable {
+        let machine: String
+        let harness: KotoHarnessId
+        let cwd: String
+        let online: Bool
+    }
+
+    private var skillSource: SkillSource? {
+        guard let target = draft.target,
+              let project = store.projectsById[target.project] else { return nil }
+        return SkillSource(
+            machine: target.machine,
+            harness: target.harness,
+            cwd: project.rootPath,
+            online: store.isMachineWritable(target.machine)
+        )
+    }
+
+    private var skillNames: Set<String> {
+        guard let source = skillSource else { return [] }
+        return Set(store.cachedHarnessSkills(
+            machineId: source.machine, harnessId: source.harness, cwd: source.cwd
+        ).map(\.name))
     }
 
     private var draft: NewCodingDraft { model.newDraft }
@@ -461,7 +488,9 @@ struct NewCodingPage: View {
 
     var body: some View {
         let rows = timelineRows
+        let currentSkills = skillNames
         let rowContext = RowContext(
+            skills: currentSkills,
             canRetry: draft.canSend(using: store),
             canCheckOutcome: canCheckPendingOutcome,
             isReconciling: model.isReconcilingNewCreation
@@ -497,6 +526,7 @@ struct NewCodingPage: View {
                                 text: text,
                                 user: true,
                                 timestamp: timestampMs,
+                                skills: currentSkills.sorted(),
                                 attachments: attachments
                             )
                         case .working(let id, let label):
@@ -566,19 +596,20 @@ struct NewCodingPage: View {
             }
             .padding(.top, 6)
         }
-        .alert("确认退回编辑？", isPresented: $confirmReturnUnknown) {
-            Button("取消", role: .cancel) {}
-            Button("确认退回编辑", role: .destructive) {
-                model.returnPendingCreationToDraft()
-            }
-        } message: {
-            Text("如果原消息已在后台执行，再次发送可能导致重复执行。")
+        .kotoConfirmReturnUnknownAlert(isPresented: $confirmReturnUnknown) {
+            model.returnPendingCreationToDraft()
         }
         .onChange(of: model.creating) { _, isCreating in
             if isCreating {
                 sentTimestampMs = Date().timeIntervalSince1970 * 1000
                 scrollToBottomToken += 1
             }
+        }
+        .task(id: skillSource) {
+            guard let source = skillSource, source.online else { return }
+            _ = await store.fetchHarnessSkills(
+                machineId: source.machine, harnessId: source.harness, cwd: source.cwd
+            )
         }
         .task(id: onlineMachine) {
             if let id = onlineMachine { _ = try? await store.fetchHarnessCatalog(machineId: id) }
@@ -641,7 +672,7 @@ struct NewCodingPage: View {
             if uploadFailed { Button("附件上传失败，点按重试") { retry += 1 }.font(.footnote) }
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(model: model, destination: .newCoding, focus: $focus, selection: selection,
-                                     skills: nil, placeholder: "发送消息", readOnly: false,
+                                     skills: skillNames, placeholder: "发送消息", readOnly: false,
                                      newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
                                         Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil }))
                 Button { model.sendFirstMessage() } label: { KotoIOSComposerIcon(.arrowUp) }
@@ -676,39 +707,27 @@ private struct NewCodingBubbleFooter: View {
             Group {
                 switch outcome {
                 case .failed(let message):
-                    VStack(alignment: .trailing, spacing: 6) {
-                        Text(message)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                            .multilineTextAlignment(.trailing)
-                        HStack(spacing: 12) {
-                            if canRetry {
-                                Button("重试", action: onRetry)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(KotoDesignTokens.accentColor)
-                            }
-                            Button("退回编辑", action: onEditFailed)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        }
-                    }
+                    KotoIOSCodingDeliveryFooter(
+                        mode: .failed(message: message),
+                        canRetry: canRetry,
+                        canCheckOutcome: canCheckOutcome,
+                        isReconciling: isReconciling,
+                        onRetry: onRetry,
+                        onEditFailed: onEditFailed,
+                        onCheckOutcome: onCheckOutcome,
+                        onRequestReturnUnknown: onRequestReturnUnknown
+                    )
                 case .unknown(let message):
-                    VStack(alignment: .trailing, spacing: 6) {
-                        Text(message)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                            .multilineTextAlignment(.trailing)
-                        HStack(spacing: 12) {
-                            Button(isReconciling ? "核对中…" : "核对发送结果", action: onCheckOutcome)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(KotoDesignTokens.accentColor)
-                                .disabled(!canCheckOutcome)
-
-                            Button("退回编辑", action: onRequestReturnUnknown)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        }
-                    }
+                    KotoIOSCodingDeliveryFooter(
+                        mode: .unknown(message: message),
+                        canRetry: canRetry,
+                        canCheckOutcome: canCheckOutcome,
+                        isReconciling: isReconciling,
+                        onRetry: onRetry,
+                        onEditFailed: onEditFailed,
+                        onCheckOutcome: onCheckOutcome,
+                        onRequestReturnUnknown: onRequestReturnUnknown
+                    )
                 case .sending:
                     EmptyView()
                 }

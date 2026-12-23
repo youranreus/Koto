@@ -16,6 +16,7 @@ struct KotoIOSMindTabView: View {
     @State private var timelineIdentity: String = "__new__"
     @State private var lastTimelineSessionId: String?
     @State private var scrollToBottomToken = 0
+    @State private var confirmReturnUnknownEntryId: String?
 
     private struct MindTimelineRowContext: Hashable {
         let isHubConnected: Bool
@@ -32,6 +33,17 @@ struct KotoIOSMindTabView: View {
             }
             .sheet(isPresented: $model.isReferencePickerPresented, onDismiss: model.referencePickerDidDismiss) {
                 KotoIOSReferencePickerSheet(model: model)
+            }
+            .kotoConfirmReturnUnknownAlert(
+                isPresented: Binding(
+                    get: { confirmReturnUnknownEntryId != nil },
+                    set: { if !$0 { confirmReturnUnknownEntryId = nil } }
+                )
+            ) {
+                if let entryId = confirmReturnUnknownEntryId {
+                    confirmReturnUnknownEntryId = nil
+                    model.editFailedMindUserMessage(entryId: entryId)
+                }
             }
     }
 
@@ -92,6 +104,9 @@ struct KotoIOSMindTabView: View {
                         ids: messageGalleryIDs(selected: id, text: readerRow.text ?? "", images: images.map(\.id)))
                 },
                 pagedHistory: true,
+                spacingBetween: { prev, next in
+                    (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14
+                },
                 hasNativeFooter: { row in
                     guard case .message(let entry) = row.kind,
                           case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
@@ -114,18 +129,29 @@ struct KotoIOSMindTabView: View {
                             }
                             return ReaderRow(id: entry.id, mode: .assistant, text: text,
                                              running: isRunning && (entry.id == KotoIOSMindConversation.liveReplyEntryId || conversation.streamingEntryId == entry.id),
+                                             contPrev: row.groupedWithPrevious ? true : nil,
+                                             contNext: row.groupedWithNext ? true : nil,
                                              stopped: stopped ? true : nil,
                                              errorMessage: errorMessage,
                                              timestamp: date)
                         case .userMessage(let text, _, _, _, _):
-                            return .mindUser(id: entry.id, text: text, timestamp: date)
+                            var userRow = ReaderRow.mindUser(id: entry.id, text: text, timestamp: date)
+                            userRow.contPrev = row.groupedWithPrevious ? true : nil
+                            userRow.contNext = row.groupedWithNext ? true : nil
+                            return userRow
                         default: return nil
                         }
                     }
                 },
                 row: { index, _ in
                     if case .message(let entry) = entries[index].kind {
-                        return AnyView(MindMessageActions(model: model, entry: entry))
+                        return AnyView(MindMessageActions(model: model, entry: entry) { entryId, isUnknown in
+                            if isUnknown {
+                                confirmReturnUnknownEntryId = entryId
+                            } else {
+                                model.editFailedMindUserMessage(entryId: entryId)
+                            }
+                        })
                     }
                     return AnyView(EmptyView())
                 }
@@ -331,11 +357,45 @@ private struct MindMessageActions: View {
     @Environment(\.conversationBubbleWidth) private var bubbleWidth
     let model: KotoIOSModel
     let entry: MindTranscriptEntry
+    let onRequestEditBack: (String, Bool) -> Void
 
     var body: some View {
         if case .userMessage(let text, let references, let resolved, _, let delivery) = entry.kind {
             userBubble(text: text, references: references, resolvedReferences: resolved, deliveryState: delivery)
         }
+    }
+
+    private func deliveryActionCapsuleButton(
+        title: String,
+        icon: KotoIconName,
+        isSecondary: Bool = false,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                KotoIcon(icon, size: 11)
+                Text(title)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isSecondary ? KotoDesignTokens.Colors.textSecondary : KotoDesignTokens.Colors.textPrimary)
+        .background(
+            Capsule()
+                .fill(KotoDesignTokens.Colors.surfaceElevated)
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    isSecondary ? KotoDesignTokens.Colors.borderTertiary : KotoDesignTokens.Colors.borderSecondary,
+                    lineWidth: KotoDesignTokens.hairlineWidth
+                )
+        )
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.45)
     }
 
     private func userBubble(
@@ -406,81 +466,34 @@ private struct MindMessageActions: View {
 
                         HStack(spacing: 8) {
                             if failure.showsReconcileAction {
-                                Button {
+                                deliveryActionCapsuleButton(
+                                    title: failure.reconcileButtonTitle,
+                                    icon: .sync,
+                                    isEnabled: failure.canReconcile
+                                ) {
                                     model.reconcileUnknownMindUserMessage(entryId: entry.id)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        KotoIcon(.sync, size: 11)
-                                        Text(failure.reconcileButtonTitle)
-                                    }
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
                                 }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.surfaceElevated)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
-                                )
-                                .disabled(!failure.canReconcile)
-                                .opacity(failure.canReconcile ? 1 : 0.45)
                             }
 
                             if failure.showsRetryAction {
-                                Button {
+                                deliveryActionCapsuleButton(
+                                    title: failure.retryButtonTitle,
+                                    icon: .rotateCw,
+                                    isEnabled: failure.canRetry && !model.isMindSubmitting
+                                ) {
                                     model.retryFailedMindUserMessage(entryId: entry.id)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        KotoIcon(.rotateCw, size: 11)
-                                        Text(failure.retryButtonTitle)
-                                    }
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
                                 }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.surfaceElevated)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: KotoDesignTokens.hairlineWidth)
-                                )
-                                .disabled(!failure.canRetry || model.isMindSubmitting)
-                                .opacity((failure.canRetry && !model.isMindSubmitting) ? 1 : 0.45)
                             }
 
                             if failure.showsEditBackAction {
-                                Button {
-                                    model.editFailedMindUserMessage(entryId: entry.id)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        KotoIcon(.pencil, size: 11)
-                                        Text(failure.editBackButtonTitle)
-                                    }
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
+                                deliveryActionCapsuleButton(
+                                    title: failure.editBackButtonTitle,
+                                    icon: .pencil,
+                                    isSecondary: true,
+                                    isEnabled: failure.canEditBack
+                                ) {
+                                    onRequestEditBack(entry.id, failure.isUnknownOutcome)
                                 }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                .background(
-                                    Capsule()
-                                        .fill(KotoDesignTokens.Colors.surfaceElevated)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(KotoDesignTokens.Colors.borderTertiary, lineWidth: KotoDesignTokens.hairlineWidth)
-                                )
-                                .disabled(!failure.canEditBack)
-                                .opacity(failure.canEditBack ? 1 : 0.45)
                             }
                         }
                     }

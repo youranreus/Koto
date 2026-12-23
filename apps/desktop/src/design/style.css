@@ -4288,7 +4288,7 @@ body {
 .userDeliveryFailedBtn {
   border: 1px solid var(--koto-border-secondary);
   border-radius: var(--koto-radius-sm);
-  background: var(--koto-bg-surface);
+  background: var(--koto-bg-elevated);
   color: var(--koto-text-primary);
   font-size: var(--koto-font-size-xs);
   line-height: 18px;

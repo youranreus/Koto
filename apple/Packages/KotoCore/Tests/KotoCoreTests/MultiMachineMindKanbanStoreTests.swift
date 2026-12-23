@@ -1916,6 +1916,7 @@ extension MultiMachineMindKanbanStoreTests {
             var sendMode: SendMode = .succeed
             var receiptMode: ReceiptMode = .notConfirmed
             var lastReceiptActionId: String?
+            var sentActionIds: [String] = []
             var persistedMessages: [KotoMindMessage] = []
 
             func nextSendMode() -> SendMode { lock.withLock { sendMode } }
@@ -1924,6 +1925,8 @@ extension MultiMachineMindKanbanStoreTests {
             func setReceiptMode(_ mode: ReceiptMode) { lock.withLock { receiptMode = mode } }
             func recordReceipt(_ id: String) { lock.withLock { lastReceiptActionId = id } }
             func readLastReceiptActionId() -> String? { lock.withLock { lastReceiptActionId } }
+            func recordSentActionId(_ id: String) { lock.withLock { sentActionIds.append(id) } }
+            func readSentActionIds() -> [String] { lock.withLock { sentActionIds } }
             func setPersistedMessages(_ messages: [KotoMindMessage]) { lock.withLock { persistedMessages = messages } }
             func readPersistedMessages() -> [KotoMindMessage] { lock.withLock { persistedMessages } }
         }
@@ -1995,6 +1998,9 @@ extension MultiMachineMindKanbanStoreTests {
                         )
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionGetResult(session: s, messages: msgs, pinnedFocus: [])))))
                     case "mind.session.send":
+                        if let actionId = req.clientActionId {
+                            box.recordSentActionId(actionId)
+                        }
                         switch box.nextSendMode() {
                         case .succeed:
                             let res = KotoMindSessionSendResult(sessionId: "mind-new", turnId: "t-1", admissionId: "a-1", status: .streaming)
@@ -2113,7 +2119,39 @@ extension MultiMachineMindKanbanStoreTests {
         #expect(store.mindSessionDetailsById[sid]?.transcript.contains(where: { $0.id == "action:act-fail-pop" }) == false)
         #expect(store.composerDraft(for: "mind:\(sid)") == "保留新输入")
 
-        // 4. Error mapping helper maps timeout/transportClosed without leaking English
+        // 4. Unknown outcome -> reconcile notConfirmed -> retry MUST preserve original clientActionId (ADR 0008),
+        //    whereas explicit failure mints a fresh clientActionId.
+        box.setSendMode(.timeout)
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendMindMessage(sessionId: sid, text: "超时后重发", clientActionId: "act-mind-idemp", clearDraft: false)
+        }
+        box.setReceiptMode(.notConfirmed)
+        let unchecked = try await store.reconcileUnknownMindUserMessage(
+            sessionId: sid,
+            entryId: KotoStore.actionEntryId("act-mind-idemp")
+        )
+        #expect(unchecked == .notConfirmed)
+        box.setSendMode(.succeed)
+        _ = try await store.retryFailedMindUserMessage(
+            sessionId: sid,
+            entryId: KotoStore.actionEntryId("act-mind-idemp"),
+            clientActionId: "act-should-not-replace"
+        )
+        #expect(box.readSentActionIds().suffix(2) == ["act-mind-idemp", "act-mind-idemp"])
+
+        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true)))
+        await #expect(throws: KotoCoreError.self) {
+            _ = try await store.sendMindMessage(sessionId: sid, text: "显式失败后重试", clientActionId: "act-mind-explicit", clearDraft: false)
+        }
+        box.setSendMode(.succeed)
+        _ = try await store.retryFailedMindUserMessage(
+            sessionId: sid,
+            entryId: KotoStore.actionEntryId("act-mind-explicit"),
+            clientActionId: "act-mind-fresh"
+        )
+        #expect(box.readSentActionIds().suffix(2) == ["act-mind-explicit", "act-mind-fresh"])
+
+        // 5. Error mapping helper maps timeout/transportClosed without leaking English
         let mappedTimeout = KotoStore.mindDeliveryError(from: KotoCoreError.timeout("RPC timeout 15s"))
         #expect(mappedTimeout.code == .timeout)
         #expect(!mappedTimeout.message.contains("RPC"))

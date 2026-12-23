@@ -45,7 +45,12 @@ public struct KotoIOSMessageLayout {
     /// Preserve the row crossing the reading line, including the part already
     /// scrolled offscreen. Simultaneous changes below that row do not contribute.
     public mutating func update(
-        messageIDs: [String]?, heights: [Row: CGFloat], readingLine: CGFloat, spacing: CGFloat = 14, anchorID: String? = nil
+        messageIDs: [String]?,
+        heights: [Row: CGFloat],
+        readingLine: CGFloat,
+        spacing: CGFloat = 14,
+        anchorID: String? = nil,
+        spacingBetween: ((Row, Row) -> CGFloat?)? = nil
     ) -> CGFloat {
         // During a pull past the top the reading line can be above the first
         // message. A header is not a stable anchor for a prepend below it.
@@ -59,11 +64,15 @@ public struct KotoIOSMessageLayout {
         var correction: CGFloat = 0
         var y: CGFloat = 6
         tops.removeAll(keepingCapacity: true)
-        for key in rows {
+        for (index, key) in rows.enumerated() {
             if key == anchor { correction = y - oldTop }
             tops.append(y)
             let h = heights[key] ?? (key == .header || key == .footer ? 0 : 180)
-            if h > 0 { y += h + spacing }
+            if h > 0 {
+                let nextKey = index + 1 < rows.count ? rows[index + 1] : nil
+                let gap = nextKey.flatMap { spacingBetween?(key, $0) } ?? spacing
+                y += h + gap
+            }
         }
         height = y + 16
         return correction

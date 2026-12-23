@@ -960,6 +960,7 @@ function turns(
     isStopping: boolean;
     startingLabel?: string | undefined;
     isSendingPending: boolean;
+    optimisticSteerRowId?: string | undefined;
     busy: boolean;
   },
 ) {
@@ -1166,7 +1167,24 @@ function turns(
     });
   }
 
-  const latest = result.at(-1);
+  let latest = result.at(-1);
+  if (view.turnActive && result.length > 1) {
+    // Mid-turn Steer bubbles (optimistic or persisted) with no continuation items yet
+    // must keep the active turn's live generating/tail status intact rather than
+    // stealing isGenerating and spawning "正在规划下一步" under the Steer bubble.
+    for (let i = result.length - 1; i >= 0; i--) {
+      const candidate = result[i];
+      if (!candidate) continue;
+      const isEmptySteer =
+        candidate.items.length === 0 &&
+        (candidate.steered ||
+          (opts.optimisticSteerRowId !== undefined && candidate.id === opts.optimisticSteerRowId));
+      if (!isEmptySteer) {
+        latest = candidate;
+        break;
+      }
+    }
+  }
   if (latest) {
     latest.isGenerating = !!(view.turnActive || opts.isSendingPending);
     latest.isStopping = opts.isStopping && latest.isGenerating;
@@ -2424,6 +2442,7 @@ function ConnectedWindow({
       isStopping,
       startingLabel,
       isSendingPending,
+      optimisticSteerRowId: preview && submission?.steered ? preview.id : undefined,
       busy,
     }),
     assistantMessages: assistantTranscript.messages,

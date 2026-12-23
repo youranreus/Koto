@@ -438,4 +438,234 @@ struct CodingSendStatesTests {
             Issue.record("Expected confirmed entry, got \(String(describing: afterCommitted.kind))")
         }
     }
+
+    @Test func retryAfterReconcilingUnknownCodingMessagePreservesClientActionIdWhileExplicitFailureMintsFresh() async throws {
+        final class PromptRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _actionIds: [String] = []
+            func record(_ id: String) { lock.withLock { _actionIds.append(id) } }
+            var actionIds: [String] { lock.withLock { _actionIds } }
+        }
+        let recorder = PromptRecorder()
+        let session = TestFixtures.makeSession(sessionId: "sess-idemp", machineId: "mac-1", status: .idle, sessionSeq: 1)
+        let credential = HubCredential(
+            hubId: "hub", deviceId: "ios", role: .client, credential: "token",
+            hubUrl: "https://hub.koto.test", wsUrl: "wss://hub.koto.test/ws",
+            epochId: "epoch", enrolledAt: "2026-12-23T09:00:00.000Z"
+        )
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(.init(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub, capabilities: ["stream-mux"], epochId: "epoch"
+                    )))
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "epoch", hubSeq: 0)
+                    if let obj = try? KotoJSONCodec.encodeToObject(ack) {
+                        conn.pushServerFrame(.res(.init(id: sub.id, ok: true, result: .object(obj))))
+                    }
+                case .req(let req):
+                    guard req.method == "hub.machine.proxy",
+                          case .string(let method) = req.params?["method"] else {
+                        conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([:]))))
+                        return
+                    }
+                    if method == "session.snapshot" {
+                        let snap = KotoSessionSnapshot(
+                            epochId: "epoch",
+                            sessionSeq: 1,
+                            session: session,
+                            activeTurn: nil,
+                            queuedTurns: [],
+                            pendingRuntimeRequests: [],
+                            recentEvents: [],
+                            draftSnapshot: nil,
+                            generatedAt: "2026-12-23T09:05:00.000Z"
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(snap) {
+                            conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    } else if method == "session.prompt" {
+                        let sentActionId: String?
+                        if case .string(let actionId) = req.params?["clientActionId"] {
+                            sentActionId = actionId
+                            recorder.record(actionId)
+                        } else if let actionId = req.clientActionId {
+                            sentActionId = actionId
+                            recorder.record(actionId)
+                        } else {
+                            sentActionId = nil
+                        }
+                        let turn = KotoSessionTurn(
+                            turnId: "turn-retry",
+                            sessionId: "sess-idemp",
+                            status: .running,
+                            prompt: "retry",
+                            runtimeMode: .approvalRequired,
+                            interactionMode: .`default`,
+                            clientActionId: sentActionId,
+                            createdAt: "2026-12-23T09:05:00.000Z"
+                        )
+                        let result = KotoSessionPromptResult(
+                            sessionId: "sess-idemp",
+                            turn: turn,
+                            queued: false,
+                            steered: false,
+                            epochId: "epoch",
+                            sessionSeq: 2
+                        )
+                        if let obj = try? KotoJSONCodec.encodeToObject(result) {
+                            conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object(obj))))
+                        }
+                    } else {
+                        conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([:]))))
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        let router = HubConnectionRouter(credentialStore: InMemoryHubCredentialStore(initialCredential: credential), dialer: dialer)
+        let store = KotoStore(hubRouter: router)
+        store.start()
+        defer { Task { await store.stop() } }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        while !store.isHubConnected && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        store.machinesById["mac-1"] = KotoMachineState(
+            machineId: "mac-1", name: "Mac", platform: "darwin", arch: "arm64", status: .online,
+            epochId: "epoch", machineSeq: 1, localCeiling: .approveRequired,
+            maxRuntimeMode: .autoAcceptEdits, mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false, startedAt: "2026-12-23T09:00:00.000Z"
+        )
+        store.sessionsById["sess-idemp"] = session
+
+        // 1. Unknown outcome -> reconcile absent -> retry MUST preserve original clientActionId
+        let unknownEntryId = store.recordFailedUserMessage(
+            sessionId: "sess-idemp",
+            text: "幂等重试测试",
+            clientActionId: "act-orig-unknown",
+            error: KotoError(code: .timeout, message: "连接中断或回执延迟，发送结果尚未确认", retryable: true)
+        )
+        let confirmed = try await store.reconcileUnknownUserMessage(sessionId: "sess-idemp", entryId: unknownEntryId)
+        #expect(confirmed == false)
+        let reconciled = try #require(store.sessionDetailsById["sess-idemp"]?.transcript.first(where: { $0.id == unknownEntryId }))
+        if case .userMessage(_, _, _, .failed(let err), _) = reconciled.kind {
+            #expect(!err.isUnknownSendOutcome)
+            #expect(err.shouldPreserveClientActionIdOnRetry)
+        } else {
+            Issue.record("Expected reconciled failed entry")
+        }
+
+        _ = try await store.retryFailedUserMessage(
+            sessionId: "sess-idemp",
+            entryId: unknownEntryId,
+            clientActionId: "act-should-not-replace"
+        )
+        #expect(recorder.actionIds == ["act-orig-unknown"])
+
+        // 2. Explicit failure -> retry uses the new clientActionId
+        let explicitEntryId = store.recordFailedUserMessage(
+            sessionId: "sess-idemp",
+            text: "显式失败重试",
+            clientActionId: "act-orig-explicit",
+            error: KotoError(code: .forbidden, message: "权限不足，无法发送此消息", retryable: false)
+        )
+        _ = try await store.retryFailedUserMessage(
+            sessionId: "sess-idemp",
+            entryId: explicitEntryId,
+            clientActionId: "act-fresh-retry"
+        )
+        #expect(recorder.actionIds == ["act-orig-unknown", "act-fresh-retry"])
+    }
+
+    @Test func newCodingPartialFailureRecordsInlineFailedBubbleWithoutRefillingComposer() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let createdSession = TestFixtures.makeSession(
+            sessionId: "sess-partial",
+            projectId: "proj-1",
+            machineId: "mac-1",
+            status: .idle,
+            sessionSeq: 1
+        )
+        let credential = HubCredential(
+            hubId: "hub", deviceId: "ios", role: .client, credential: "token",
+            hubUrl: "https://hub.koto.test", wsUrl: "wss://hub.koto.test/ws",
+            epochId: "epoch", enrolledAt: "2026-12-23T09:00:00.000Z"
+        )
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello:
+                    conn.pushServerFrame(.helloAck(.init(
+                        protocolVersion: KotoProtocolMetadata.protocolVersion,
+                        role: .hub, capabilities: ["stream-mux"], epochId: "epoch"
+                    )))
+                case .sub(let sub):
+                    let ack = KotoHubSubscribeAckResult(status: "subscribed", mode: .upToDate, epochId: "epoch", hubSeq: 0)
+                    if let obj = try? KotoJSONCodec.encodeToObject(ack) {
+                        conn.pushServerFrame(.res(.init(id: sub.id, ok: true, result: .object(obj))))
+                    }
+                case .req(let req):
+                    conn.pushServerFrame(.res(.init(
+                        id: req.id, ok: false,
+                        error: .init(
+                            code: .internalError,
+                            message: "first turn rejected",
+                            retryable: true,
+                            details: [
+                                "sessionId": .string("sess-partial"),
+                                "firstTurnAccepted": .bool(false),
+                            ]
+                        )
+                    )))
+                default:
+                    break
+                }
+            }
+        }
+        let router = HubConnectionRouter(credentialStore: InMemoryHubCredentialStore(initialCredential: credential), dialer: dialer)
+        let store = KotoStore(hubRouter: router)
+        store.start()
+        defer { Task { await store.stop() } }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
+        while !store.isHubConnected && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        store.machinesById["mac-1"] = KotoMachineState(
+            machineId: "mac-1", name: "Mac", platform: "darwin", arch: "arm64", status: .online,
+            epochId: "epoch", machineSeq: 1, localCeiling: .approveRequired,
+            maxRuntimeMode: .autoAcceptEdits, mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false, startedAt: "2026-12-23T09:00:00.000Z"
+        )
+        store.projectsById["proj-1"] = TestFixtures.makeProject(projectId: "proj-1", machineId: "mac-1")
+        store.sessionsById["sess-partial"] = createdSession
+        store.harnessCatalogsByMachineId["mac-1"] = .init(
+            harnesses: [.init(harnessId: .claude, displayName: "Claude", enabled: true, status: .ready, models: [], capabilities: TestFixtures.makeCapabilities())],
+            updatedAt: "2026-12-23T09:00:00.000Z"
+        )
+
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "mac-1", project: "proj-1", harness: .claude)
+        draft.text = "首轮失败不要自动回填输入框"
+
+        let result = await draft.send(using: store)
+        #expect(result == .retry("sess-partial"))
+        // Composer MUST remain empty (no auto-refill)
+        #expect(store.composerDraft(for: "sess-partial").isEmpty)
+        // Inline `.failed` user message bubble MUST be recorded in the new session transcript
+        let failedEntry = try #require(store.sessionDetailsById["sess-partial"]?.transcript.first)
+        if case .userMessage(let text, _, _, .failed(let err), _) = failedEntry.kind {
+            #expect(text == "首轮失败不要自动回填输入框")
+            #expect(err.message == "会话已创建，但消息未发送，请重试或退回编辑")
+        } else {
+            Issue.record("Expected inline .failed user message, got \(failedEntry.kind)")
+        }
+    }
 }

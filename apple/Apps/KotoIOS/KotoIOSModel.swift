@@ -971,7 +971,7 @@ final class KotoIOSModel {
 
         let resolvedText = draftPrompt(outboundText, selected: pendingAttachments, refreshed: pendingAttachments)
         let clientActionId = UUID().uuidString
-        let entryId = "action:\(clientActionId)"
+        let entryId = KotoStore.actionEntryId(clientActionId)
         let linkedTaskId: String? = stagedRefs.compactMap { ref in
             if case .kanbanTask(let taskId) = KotoMindReferenceParser.parse(uri: ref.uri) {
                 return taskId
@@ -1024,8 +1024,8 @@ final class KotoIOSModel {
             targetSessionId = nil
         }
 
-        let nextActionId = UUID().uuidString
-        let nextEntryId = "action:\(nextActionId)"
+        let nextActionId = KotoStore.retryClientActionId(for: removedEntry)
+        let nextEntryId = KotoStore.actionEntryId(nextActionId)
         if let saved {
             let nextPayload = MindSubmissionPayload(
                 entryId: nextEntryId,
@@ -1090,7 +1090,7 @@ final class KotoIOSModel {
                         for file in saved.pendingAttachments { draftIDs[file.attachmentId] = nil }
                     }
                     reconciledMindEntryIds.remove(entryId)
-                    showFeedback("已确认消息发送成功")
+                    showFeedback("已确认消息已送达")
                 case .rejected:
                     reconciledMindEntryIds.remove(entryId)
                 case .notConfirmed:
@@ -1273,7 +1273,7 @@ final class KotoIOSModel {
 
     private static func mindSessionCreateError(from error: Error) -> KotoError {
         if let coreError = error as? KotoCoreError, let wireError = coreError.kotoError,
-           !KotoMindDeliveryFailurePresentation.isUnknownOutcomeCode(wireError.code) {
+           !wireError.isUnknownSendOutcome {
             return wireError
         }
         return KotoError(code: .internalError, message: "创建会话失败，请稍后重试", retryable: true)

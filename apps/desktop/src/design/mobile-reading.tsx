@@ -38,7 +38,9 @@ export type ReaderRow = {
   startingLabel?: string;
   pendingApprovalTitle?: string;
   pendingQuestionTitle?: string;
-  waiting?: "working" | "typing";
+  waiting?: "working";
+  contPrev?: boolean;
+  contNext?: boolean;
   stopped?: boolean;
   errorMessage?: string;
   timestamp?: number;
@@ -119,6 +121,8 @@ export function MobileRow({ row }: { row: ReaderRow }) {
                   timestampMs,
                   attachments,
                   streaming: row.running,
+                  ...(row.contPrev ? { contPrev: true } : {}),
+                  ...(row.contNext ? { contNext: true } : {}),
                   ...(row.stopped ? { stopped: true } : {}),
                   ...(row.errorMessage
                     ? { errorKind: "technical" as const, errorMessage: row.errorMessage }

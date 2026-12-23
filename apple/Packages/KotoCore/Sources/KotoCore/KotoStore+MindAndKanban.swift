@@ -97,6 +97,52 @@ extension KotoStore {
         return removed
     }
 
+    /// Resolves the `clientActionId` to use when retrying a failed Mind user message.
+    /// Preserves the original `clientActionId` whenever the failure originated from an
+    /// unknown send outcome (ADR 0008 idempotency); otherwise falls back to a fresh ID.
+    public static func retryClientActionId(
+        for entry: MindTranscriptEntry?,
+        fallback: String = UUID().uuidString
+    ) -> String {
+        if let entry,
+           case .userMessage(_, _, _, let previousID, .failed(let failure)) = entry.kind,
+           failure.shouldPreserveClientActionIdOnRetry,
+           let previousID, !previousID.isEmpty {
+            return previousID
+        }
+        return fallback
+    }
+
+    /// Retries a failed Mind user message directly, preserving the original `clientActionId`
+    /// when the failure originated from an unknown send outcome (ADR 0008).
+    @discardableResult
+    public func retryFailedMindUserMessage(
+        sessionId: String,
+        entryId: String,
+        attachmentIds: [String]? = nil,
+        linkedTaskId: String? = nil,
+        references: [KotoMindContextReferenceInput]? = nil,
+        clientActionId: String = UUID().uuidString
+    ) async throws -> KotoMindSessionSendResult {
+        guard let removed = removeFailedMindUserMessage(sessionId: sessionId, entryId: entryId),
+              case .userMessage(let text, let entryRefs, _, _, _) = removed.kind else {
+            throw KotoCoreError.wire(
+                KotoError(code: .notFound, message: "未找到可重试的失败消息", retryable: false)
+            )
+        }
+        let resolvedActionId = Self.retryClientActionId(for: removed, fallback: clientActionId)
+        let effectiveRefs = references ?? (entryRefs.isEmpty ? nil : entryRefs)
+        return try await sendMindMessage(
+            sessionId: sessionId,
+            text: text,
+            attachmentIds: attachmentIds,
+            linkedTaskId: linkedTaskId,
+            references: effectiveRefs,
+            clientActionId: resolvedActionId,
+            clearDraft: false
+        )
+    }
+
     public static func mindDeliveryError(from error: Error) -> KotoError {
         if case KotoCoreError.timeout = error {
             return KotoError(code: .timeout, message: "发送超时，结果暂未确认", retryable: true)

@@ -584,55 +584,53 @@ export function AssistantRecoveryBanners({
           </div>
           {!assistant.busy && (
             <div className="m7RecoveryActions">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!assistant.connected}
-                onClick={() => onAssistant({ kind: "reconcile" })}
-              >
-                核对发送结果
-              </Button>
-              {assistant.checked && (
-                <>
-                  {(() => {
-                    const retryAction = {
-                      kind: "retry",
-                      id: op.clientActionId,
-                      confirmUnknown: isUnknownSend,
-                    } as const;
-                    const editAction = {
-                      kind: "editFailed",
-                      id: op.clientActionId,
-                      confirmUnknown: isUnknownSend,
-                    } as const;
-                    const discardAction = {
-                      kind: "discard",
-                      id: op.clientActionId,
-                      confirmUnknown: isUnknownSend,
-                    } as const;
-                    return (
+              {(() => {
+                const retryAction = {
+                  kind: "retry",
+                  id: op.clientActionId,
+                  confirmUnknown: isUnknownSend,
+                } as const;
+                const editAction = {
+                  kind: "editFailed",
+                  id: op.clientActionId,
+                  confirmUnknown: isUnknownSend,
+                } as const;
+                const discardAction = {
+                  kind: "discard",
+                  id: op.clientActionId,
+                  confirmUnknown: isUnknownSend,
+                } as const;
+                return (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!assistant.connected}
+                      onClick={() => onAssistant({ kind: "reconcile" })}
+                    >
+                      核对发送结果
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      data-collaboration-target={targetKey}
+                      data-assistant-action={
+                        editConfirm === op.clientActionId ? JSON.stringify(editAction) : undefined
+                      }
+                      onClick={() => {
+                        if (editConfirm !== op.clientActionId) {
+                          setRetryConfirm(undefined);
+                          setEditConfirm(op.clientActionId);
+                          return;
+                        }
+                        setEditConfirm(undefined);
+                        onAssistant(editAction);
+                      }}
+                    >
+                      {editConfirm === op.clientActionId ? "确认退回编辑" : "退回编辑"}
+                    </Button>
+                    {assistant.checked && (
                       <>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          data-collaboration-target={targetKey}
-                          data-assistant-action={
-                            editConfirm === op.clientActionId
-                              ? JSON.stringify(editAction)
-                              : undefined
-                          }
-                          onClick={() => {
-                            if (editConfirm !== op.clientActionId) {
-                              setRetryConfirm(undefined);
-                              setEditConfirm(op.clientActionId);
-                              return;
-                            }
-                            setEditConfirm(undefined);
-                            onAssistant(editAction);
-                          }}
-                        >
-                          {editConfirm === op.clientActionId ? "确认退回编辑" : "退回编辑"}
-                        </Button>
                         <Button
                           size="sm"
                           variant="primary"
@@ -669,10 +667,10 @@ export function AssistantRecoveryBanners({
                           丢弃此消息
                         </Button>
                       </>
-                    );
-                  })()}
-                </>
-              )}
+                    )}
+                  </>
+                );
+              })()}
             </div>
           )}
         </section>

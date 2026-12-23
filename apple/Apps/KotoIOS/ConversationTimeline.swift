@@ -53,6 +53,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var openReview: (() -> Void)? = nil
     var openAttachment: ((Item, String) -> Void)? = nil
     var pagedHistory = false
+    var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
     let webRow: (Item) -> ReaderRow?
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
@@ -351,9 +352,22 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             heights.merge(pending) { _, new in new }
             pending.removeAll(keepingCapacity: true)
             let oldOffset = contentOffset.y
+            let entriesById: [String: Item]? = source.spacingBetween == nil ? nil : Dictionary(
+                source.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            let customSpacing: ((Row, Row) -> CGFloat?)? = source.spacingBetween.map { resolver in
+                { prevRow, nextRow in
+                    guard case .message(let prevId) = prevRow,
+                          case .message(let nextId) = nextRow,
+                          let prevItem = entriesById?[prevId],
+                          let nextItem = entriesById?[nextId] else { return nil }
+                    return resolver(prevItem, nextItem)
+                }
+            }
             correction = timeline.update(
                 messageIDs: needsRebuild ? source.entries.map(\.id) : nil,
-                heights: heights, readingLine: oldOffset + inset.top, spacing: source.spacing, anchorID: pageAnchor
+                heights: heights, readingLine: oldOffset + inset.top, spacing: source.spacing, anchorID: pageAnchor,
+                spacingBetween: customSpacing
             )
             needsRebuild = false
             contentSize = CGSize(width: bounds.width, height: timeline.height)
@@ -445,7 +459,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
 struct ReaderRow: Encodable, Equatable {
     enum Mode: String, Codable { case coding, assistant, preview }
-    enum Waiting: String, Codable { case working, typing }
+    enum Waiting: String, Codable { case working }
 
     struct Item: Encodable, Equatable {
         enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion }
@@ -485,6 +499,8 @@ struct ReaderRow: Encodable, Equatable {
     var pendingApprovalTitle: String? = nil
     var pendingQuestionTitle: String? = nil
     var waiting: Waiting? = nil
+    var contPrev: Bool? = nil
+    var contNext: Bool? = nil
     var stopped: Bool? = nil
     var errorMessage: String? = nil
     var timestamp: Double?
@@ -698,4 +714,75 @@ func messageGalleryIDs(selected: String, text: String, images: [String]) -> [Str
         return nil
     }
     return AttachmentPreview.gallery(selected: selected, imageIDs: images, inlineIDs: inline)
+}
+
+// MARK: - Shared Delivery Recovery Helpers (Coding & Mind)
+
+enum KotoIOSCodingDeliveryFooterMode: Equatable {
+    case failed(message: String)
+    case unknown(message: String)
+}
+
+struct KotoIOSCodingDeliveryFooter: View {
+    let mode: KotoIOSCodingDeliveryFooterMode
+    let canRetry: Bool
+    let canCheckOutcome: Bool
+    let isReconciling: Bool
+    let onRetry: () -> Void
+    let onEditFailed: () -> Void
+    let onCheckOutcome: () -> Void
+    let onRequestReturnUnknown: () -> Void
+
+    var body: some View {
+        switch mode {
+        case .failed(let message):
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                    .multilineTextAlignment(.trailing)
+                HStack(spacing: 12) {
+                    if canRetry {
+                        Button("重试", action: onRetry)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(KotoDesignTokens.accentColor)
+                    }
+                    Button("退回编辑", action: onEditFailed)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+            }
+        case .unknown(let message):
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                    .multilineTextAlignment(.trailing)
+                HStack(spacing: 12) {
+                    Button(isReconciling ? "正在核对…" : "核对发送结果", action: onCheckOutcome)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(KotoDesignTokens.accentColor)
+                        .disabled(!canCheckOutcome)
+
+                    Button("退回编辑", action: onRequestReturnUnknown)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func kotoConfirmReturnUnknownAlert(
+        isPresented: Binding<Bool>,
+        onConfirm: @escaping () -> Void
+    ) -> some View {
+        alert("确认退回编辑？", isPresented: isPresented) {
+            Button("取消", role: .cancel) {}
+            Button("确认退回编辑", role: .destructive, action: onConfirm)
+        } message: {
+            Text("如果原消息已在后台执行，再次发送可能导致重复执行。")
+        }
+    }
 }

@@ -140,13 +140,42 @@ struct KotoIOSPresentationTests {
         let streaming = KotoIOSMindConversation(transcript: [optimistic], draft: draft)
         #expect(streaming.timelineRows(isRunning: true).map(\.id) == ["action:new-1", "msg:a1"])
 
-        // 4. Hidden tool gap after interim reply brings waiting row back
+        // 4. Hidden tool gap after interim reply brings waiting row back AND connects consecutive corners
         draft.timeline = [
             .init(messageId: "a1", sessionId: "mind-1", role: .assistant, text: "先查一下看板", status: .complete, createdAt: ""),
             .init(messageId: "t1", sessionId: "mind-1", role: .tool, text: "kanban_list", status: .streaming, createdAt: "")
         ]
         let toolGap = KotoIOSMindConversation(transcript: [optimistic], draft: draft)
-        #expect(toolGap.timelineRows(isRunning: true).map(\.id) == ["action:new-1", "msg:a1", KotoIOSMindConversation.waitingIndicatorEntryId])
+        let toolGapRows = toolGap.timelineRows(isRunning: true)
+        #expect(toolGapRows.map(\.id) == ["action:new-1", "msg:a1", KotoIOSMindConversation.waitingIndicatorEntryId])
+        #expect(toolGapRows[0].groupedWithPrevious == false)
+        #expect(toolGapRows[0].groupedWithNext == false)
+        #expect(toolGapRows[1].groupedWithPrevious == false)
+        #expect(toolGapRows[1].groupedWithNext == true)
+        #expect(toolGapRows[2].groupedWithPrevious == true)
+        #expect(toolGapRows[2].groupedWithNext == false)
+
+        // 4b. Multiple consecutive assistant prose bubbles connect both ways and into trailing waiting row
+        draft.timeline = [
+            .init(messageId: "a1", sessionId: "mind-1", role: .assistant, text: "第一段", status: .complete, createdAt: ""),
+            .init(messageId: "a2", sessionId: "mind-1", role: .assistant, text: "第二段", status: .complete, createdAt: ""),
+            .init(messageId: "t2", sessionId: "mind-1", role: .tool, text: "web_search", status: .streaming, createdAt: "")
+        ]
+        let multiRows = KotoIOSMindConversation(transcript: [optimistic], draft: draft).timelineRows(isRunning: true)
+        #expect(multiRows.map(\.id) == ["action:new-1", "msg:a1", "msg:a2", KotoIOSMindConversation.waitingIndicatorEntryId])
+        #expect(multiRows[1].groupedWithPrevious == false && multiRows[1].groupedWithNext == true)
+        #expect(multiRows[2].groupedWithPrevious == true && multiRows[2].groupedWithNext == true)
+        #expect(multiRows[3].groupedWithPrevious == true && multiRows[3].groupedWithNext == false)
+
+        // 4c. Error assistant bubble does NOT connect into waiting row
+        let erroredReply = MindTranscriptEntry(
+            id: "msg:err-1",
+            timestamp: "2026-12-23T10:01:00Z",
+            kind: .assistantMessage(text: "", status: .error)
+        )
+        let errRows = KotoIOSMindConversation(transcript: [optimistic, erroredReply], draft: nil).timelineRows(isRunning: true)
+        #expect(errRows[1].groupedWithNext == false)
+        #expect(errRows[2].groupedWithPrevious == false)
 
         // 5. Explicit failure or unknown outcome drops waiting row while retaining failed user bubble
         let failed = MindTranscriptEntry(

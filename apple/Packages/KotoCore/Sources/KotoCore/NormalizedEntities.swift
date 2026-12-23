@@ -13,6 +13,13 @@ extension KotoError {
     public var isUnknownSendOutcome: Bool {
         code == .timeout || code == .machineDisconnected
     }
+
+    /// True when this failure originated from an unknown send outcome (either before
+    /// or after receipt reconciliation confirmed absence), so any retry must preserve
+    /// the original `clientActionId` for server-side idempotency (ADR 0008).
+    public var shouldPreserveClientActionIdOnRetry: Bool {
+        isUnknownSendOutcome || details?["reconciledUnknownOutcome"] == .bool(true)
+    }
 }
 
 public enum TranscriptEntryKind: Codable, Sendable, Equatable {

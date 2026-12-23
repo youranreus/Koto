@@ -23,7 +23,7 @@ function describeMindSendFailure(errorCode?: string): string {
     case "unauthorized":
       return "配对状态已失效，请检查 Hub 连接";
     case "not_found":
-      return "助理会话不存在，请刷新后重试";
+      return "未找到对应会话，请退回编辑后重试";
     case "conflict":
       return "当前状态已变更，请重试";
     case "invalid_request":
@@ -304,7 +304,7 @@ export class AssistantDesktop {
         return mind.discard(a.id);
       case "editFailed":
         if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
-        return mind.editFailed(a.id);
+        return mind.editFailed(a.id, a.confirmUnknown);
       case "resolveUnknown":
         return mind.resolveUnknown(a.admissionId, a.executionGeneration);
       case "reconcile":
