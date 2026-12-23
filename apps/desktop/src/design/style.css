@@ -2566,6 +2566,20 @@ body {
 [data-pending-question] .tCardContent {
   padding: 10px 12px 6px;
 }
+[data-pending-question]:has(.questionToggle[aria-expanded="false"]) {
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  box-shadow: none;
+}
+[data-pending-question] .tCardContent:has(.questionToggle[aria-expanded="false"]) {
+  padding: 0;
+}
+.questionToggle[aria-expanded="false"] {
+  border: 1px solid var(--koto-border-primary);
+  border-radius: var(--koto-radius-menu-row);
+  background: var(--koto-bg-elevated);
+}
 [data-pending-question] .tCardFooter {
   padding: 2px 12px 10px;
 }
@@ -2628,7 +2642,7 @@ body {
 }
 .tCardOptionRow {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
   padding: 6px 8px;
@@ -2655,7 +2669,6 @@ body {
 .tCardRadioDot {
   width: 14px;
   height: 14px;
-  margin-top: 2px;
   border-radius: var(--koto-radius-full);
   border: 1.5px solid var(--koto-border-primary);
   display: inline-flex;
@@ -2687,12 +2700,16 @@ body {
   font-size: var(--koto-font-size-xs);
   color: var(--koto-text-tertiary);
 }
+.questionInput [data-inline-editor] {
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-lg);
+}
 .questionInput [data-inline-editor] [role="textbox"] {
   max-height: 14vh;
 }
 .questionInput {
-  padding: 6px 12px;
-  border-radius: var(--koto-radius-composer);
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-menu-row);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-canvas);
 }
