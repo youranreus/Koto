@@ -6046,7 +6046,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   // Recovery banner: 2-step confirm for unknown pending send with trusted gesture attrs
   const recovery = page.locator("[data-assistant-send-recovery='true']");
   await expect(recovery).toContainText("发送结果未知");
-  await recovery.getByRole("button", { name: "核对记录" }).click();
+  await recovery.getByRole("button", { name: "核对发送结果" }).click();
   await recovery.getByRole("button", { name: "重新发送" }).click();
   const confirmRetry = recovery.getByRole("button", { name: "确认重发" });
   await expect(confirmRetry).toHaveAttribute("data-collaboration-target", "tk-m7-1");

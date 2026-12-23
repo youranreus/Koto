@@ -2180,6 +2180,19 @@ extension MultiMachineMindKanbanStoreTests {
         #expect(store.mindSessionDetailsById[sid]?.pendingQuestions.isEmpty == true)
         #expect(store.composerDraft(for: "mind:\(sid)") == "新消息")
 
+        // A second device answers while this session remains open.
+        box.setPersistedMessages([question(.pending)])
+        _ = try await store.openMindSession(sid)
+        box.setPersistedMessages([question(.resolved)])
+        let update = KotoMindSessionUpdatedPayload(session: makeMindSession(sessionId: sid))
+        let epoch = try #require(store.hubEpochId)
+        store.applyHubEvent(KotoEventFrame(
+            channel: "events", event: "mind.session.updated", seq: store.lastHubSeq + 1,
+            epochId: epoch, timestamp: "2026-12-23T12:00:00Z", payload: try KotoJSONCodec.encodeToObject(update)
+        ))
+        #expect(await waitUntilMain { store.mindSessionDetailsById[sid]?.pendingQuestions.isEmpty == true })
+        #expect(store.mindSessionDetailsById[sid]?.transcript.first?.questionHistory?.responsePayload?["a"] == .string("甲"))
+
         await store.stop()
     }
 }

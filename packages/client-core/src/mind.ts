@@ -278,6 +278,18 @@ export class MindClient {
       result.messages.some((m) => m.sessionId !== sessionId)
     )
       throw Error("wrong_session");
+    if (this.questionAttempts.size) {
+      const pending = new Set(
+        result.messages.flatMap(({ questionRequest: request }) =>
+          request?.status === "pending"
+            ? [JSON.stringify([sessionId, request.turnId, request.requestId])]
+            : [],
+        ),
+      );
+      for (const key of this.questionAttempts.keys()) {
+        if (!pending.has(key)) this.questionAttempts.delete(key);
+      }
+    }
     if (before === this.activeMessages || result.session.status !== "running")
       this.activeMessages = result.activeMessages ?? [];
     this.store.update({
@@ -442,8 +454,9 @@ export class MindClient {
     const answer = answerSchema.parse(input);
     const { sessionId, turnId, requestId, decision } = answer;
     const hub = this.current();
-    const request = this.snapshot().messages.find(
+    const request = this.messages.find(
       (m) =>
+        m.role === "assistant" &&
         m.sessionId === sessionId &&
         m.questionRequest?.turnId === turnId &&
         m.questionRequest.requestId === requestId,

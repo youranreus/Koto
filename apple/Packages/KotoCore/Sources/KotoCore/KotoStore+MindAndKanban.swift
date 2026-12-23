@@ -288,9 +288,6 @@ extension KotoStore {
         return result
     }
 
-    /// Sends a message to a Mind Session with `clientActionId` pending user bubble in-place promotion
-    /// and `@koto://` reference extraction / attachment.
-    @discardableResult
     public func answerMindQuestion(
         _ request: KotoRuntimeRequest,
         decision: KotoMindQuestionDecision,
@@ -342,6 +339,9 @@ extension KotoStore {
         try? cache?.saveMindSessionDetail(detail)
     }
 
+    /// Sends a message to a Mind Session with `clientActionId` pending user bubble in-place promotion
+    /// and `@koto://` reference extraction / attachment.
+    @discardableResult
     public func sendMindMessage(
         sessionId: String,
         text: String,
