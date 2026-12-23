@@ -41,26 +41,49 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
 public struct KotoIOSMindConversation: Sendable {
     public let messages: [MindTranscriptEntry]
     public let streamingReply: String?
-    private let hasLiveReply: Bool
+    public let streamingEntryId: String?
+    private let activelyStreamingProse: Bool
 
     public func showsTypingIndicator(isRunning: Bool) -> Bool {
-        isRunning && !hasLiveReply && streamingReply == nil
+        isRunning && !activelyStreamingProse && streamingReply == nil
     }
 
     public init(transcript: [MindTranscriptEntry], draft: MindActiveTurnDraft?) {
         let ids = Set(transcript.map(\.id))
-        hasLiveReply = draft?.timeline?.contains {
-            $0.role == .assistant && Self.hasText($0.text)
-        } ?? false
+        var isStreamingProse = false
+        var activeEntryId: String?
+        for row in draft?.timeline ?? [] {
+            switch row.role {
+            case .assistant:
+                guard Self.hasText(row.text) else { continue }
+                if row.status == .streaming || row.status == nil {
+                    isStreamingProse = true
+                    activeEntryId = "msg:\(row.messageId)"
+                } else {
+                    isStreamingProse = false
+                    activeEntryId = nil
+                }
+            case .tool:
+                if row.status == .streaming || row.status == nil {
+                    isStreamingProse = false
+                    activeEntryId = nil
+                }
+            case .user, .system, .unknown:
+                break
+            }
+        }
+        activelyStreamingProse = isStreamingProse
+        streamingEntryId = activeEntryId
         let live = (draft?.timeline ?? []).map(MindTranscriptEntry.init(from:)).filter { !ids.contains($0.id) }
         messages = (transcript + live).compactMap { entry in
             switch entry.kind {
             case .userMessage:
                 return entry
-            case .assistantMessage(let text, _, _):
-                guard Self.hasText(text) else { return nil }
+            case .assistantMessage(let text, _, let status):
+                let isTerminalIssue = status == .error || status == .interrupted || status == .unknownOutcome
+                guard Self.hasText(text) || isTerminalIssue else { return nil }
                 var reply = entry
-                reply.kind = .assistantMessage(text: text)
+                reply.kind = .assistantMessage(text: text, status: isTerminalIssue ? status : nil)
                 return reply
             case .toolMessage, .systemMessage:
                 return nil

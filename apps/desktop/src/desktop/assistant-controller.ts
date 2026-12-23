@@ -153,9 +153,11 @@ export function mapAssistantTranscript(
   waitingVariant: AssistantWaitingVariant;
 } {
   const messages: AssistantMessage[] = [];
+  let activelyStreamingProse = false;
 
   for (const group of assistant.groups) {
     if (group.role === "user") {
+      activelyStreamingProse = false;
       for (const message of group.messages) {
         const ts = Date.parse(message.createdAt) || Date.now();
         const mappedAttachments = mapMindAttachments(message.messageId, message.attachments)?.map(
@@ -195,17 +197,6 @@ export function mapAssistantTranscript(
     }
 
     if (group.role === "system") {
-      for (const message of group.messages) {
-        const ts = Date.parse(message.createdAt) || Date.now();
-        messages.push({
-          id: `sys:${message.messageId}`,
-          role: "assistant",
-          text: message.text,
-          timestampMs: ts,
-          systemNote: true,
-          ...(message.references.length > 0 ? { references: message.references } : {}),
-        });
-      }
       continue;
     }
 
@@ -215,12 +206,27 @@ export function mapAssistantTranscript(
       const ts = Date.parse(message.createdAt) || lastTimestampMs;
       lastTimestampMs = ts;
 
+      if (message.role === "tool") {
+        if (message.status === "streaming") {
+          activelyStreamingProse = false;
+        }
+        continue;
+      }
+      if (message.role !== "assistant") {
+        continue;
+      }
+
       const isFailed = message.status === "error" || message.status === "unknown_outcome";
       const isStopped = message.status === "interrupted";
       const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
+      const hasText = Boolean(message.text.trim());
+
+      if (hasText) {
+        activelyStreamingProse = message.status === "streaming";
+      }
 
       if (
-        !message.text.trim() &&
+        !hasText &&
         !mappedAttachments &&
         message.references.length === 0 &&
         !isStopped &&
@@ -232,7 +238,6 @@ export function mapAssistantTranscript(
       messages.push({
         id: `msg:${message.messageId}`,
         role: "assistant",
-        ...(message.role === "tool" ? { systemNote: true } : {}),
         text: message.text,
         timestampMs: ts,
         streaming: message.status === "streaming",
@@ -252,7 +257,12 @@ export function mapAssistantTranscript(
     }
   }
 
-  if (assistant.busy && assistant.pending && !assistant.stream) {
+  const isSendingPending = Boolean(assistant.busy && assistant.pending);
+  if (
+    isSendingPending &&
+    assistant.pending &&
+    !messages.some((msg) => msg.id === `msg:pending:${assistant.pending?.clientActionId}`)
+  ) {
     const { input, clientActionId } = assistant.pending;
     messages.push({
       id: clientActionId,
@@ -266,7 +276,7 @@ export function mapAssistantTranscript(
         kind: isImageMimeOrName(undefined, file.filename) ? "image" : "file",
       })),
     });
-    return { messages, waitingVariant: "working" };
+    activelyStreamingProse = false;
   }
   const stream = assistant.stream;
   const hasStreamText = Boolean(stream?.text?.trim());
@@ -280,10 +290,12 @@ export function mapAssistantTranscript(
       timestampMs: Date.now(),
       streaming: true,
     });
+    activelyStreamingProse = true;
   }
 
-  const isRunning = assistant.status === "running" || Boolean(stream);
-  const waitingVariant: AssistantWaitingVariant = !isRunning || hasStreamText ? "none" : "working";
+  const isRunning = assistant.status === "running" || Boolean(stream) || isSendingPending;
+  const waitingVariant: AssistantWaitingVariant =
+    !isRunning || activelyStreamingProse ? "none" : "working";
 
   return { messages, waitingVariant };
 }

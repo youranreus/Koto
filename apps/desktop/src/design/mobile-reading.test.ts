@@ -239,3 +239,31 @@ test("同一段里的两个技能保留独立标签，代码和变量保持原�
   expect(root.textContent).toContain("$PATH");
   expect(root.querySelector("code")?.textContent).toBe("$to-spec");
 });
+
+test("个人助手离线阅读行支持展示无正文时的停止与失败状态", () => {
+  const stoppedRoot = document.createElement("div");
+  stoppedRoot.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "stopped",
+        mode: "assistant",
+        text: "",
+        stopped: true,
+      },
+    }),
+  );
+  expect(stoppedRoot.textContent).toContain("已停止生成");
+
+  const errorRoot = document.createElement("div");
+  errorRoot.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "errored",
+        mode: "assistant",
+        text: "",
+        errorMessage: "回复未完成，请稍后重试",
+      },
+    }),
+  );
+  expect(errorRoot.textContent).toContain("回复未完成，请稍后重试");
+});

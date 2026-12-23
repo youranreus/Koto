@@ -58,7 +58,11 @@ export class MindTimeline {
   finish(message: MindMessage) {
     const key = `text:${this.segment}`;
     const previous = this.rows.find((m) => m.messageId === `${this.turnId}:${key}`);
-    if (message.text || previous || !this.rows.length)
+    const terminalIssue =
+      message.status === "error" ||
+      message.status === "interrupted" ||
+      message.status === "unknown_outcome";
+    if (message.text || previous || !this.rows.length || terminalIssue)
       this.put(key, message.createdAt, { ...message, text: message.text || previous?.text || "" });
     for (const row of this.rows) if (row.status === "streaming") row.status = message.status;
     return this.rows;

@@ -477,6 +477,8 @@ struct ReaderRow: Encodable, Equatable {
     var text: String?
     var user = false
     var running = false
+    var stopped: Bool? = nil
+    var errorMessage: String? = nil
     var timestamp: Double?
     var skills: [String] = []
     struct Attachment: Encodable, Equatable {

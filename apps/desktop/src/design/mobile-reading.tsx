@@ -32,6 +32,8 @@ export type ReaderRow = {
   text?: string;
   user?: boolean;
   running?: boolean;
+  stopped?: boolean;
+  errorMessage?: string;
   timestamp?: number;
   skills?: string[];
   attachments?: { id: string; name: string; kind: "image" | "file" }[];
@@ -100,6 +102,10 @@ export function MobileRow({ row }: { row: ReaderRow }) {
             timestampMs,
             attachments,
             streaming: row.running,
+            ...(row.stopped ? { stopped: true } : {}),
+            ...(row.errorMessage
+              ? { errorKind: "technical" as const, errorMessage: row.errorMessage }
+              : {}),
           },
         ]}
         waitingVariant="none"

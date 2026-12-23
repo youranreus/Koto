@@ -84,9 +84,18 @@ struct KotoIOSMindTabView: View {
                 webRow: { entry in
                     let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
                     switch entry.kind {
-                    case .assistantMessage(let text, _, _):
+                    case .assistantMessage(let text, _, let status):
+                        let stopped = status == .interrupted
+                        let errorMessage: String? = switch status {
+                        case .unknownOutcome: "本次回复状态未知，请核对记录后决定下一步"
+                        case .error: "回复未完成，请稍后重试"
+                        default: nil
+                        }
                         return ReaderRow(id: entry.id, mode: .assistant, text: text,
-                                         running: isRunning && entry.id == entries.last?.id, timestamp: date)
+                                         running: isRunning && (entry.id == "live-reply" || conversation.streamingEntryId == entry.id),
+                                         stopped: stopped ? true : nil,
+                                         errorMessage: errorMessage,
+                                         timestamp: date)
                     case .userMessage(let text, _, _, _, _):
                         return .mindUser(id: entry.id, text: text, timestamp: date)
                     default: return nil
@@ -643,6 +652,7 @@ struct KotoIOSReferencePickerSheet: View {
 
 private struct MindTypingBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.conversationBubbleWidth) private var width
 
     var body: some View {
         PhaseAnimator(reduceMotion ? [-1] : [0, 1, 2]) { phase in
@@ -654,20 +664,14 @@ private struct MindTypingBubble: View {
                         .opacity(phase == -1 || phase == index ? 1 : 0.35)
                 }
             }
+            .frame(minWidth: 28, minHeight: 22, alignment: .center)
         } animation: { _ in
             .easeInOut(duration: 0.32)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在回复")
-        .modifier(MindAssistantBubble())
-    }
-}
-
-private struct MindAssistantBubble: ViewModifier {
-    @Environment(\.conversationBubbleWidth) var width
-
-    func body(content: Content) -> some View {
-        content.kotoAssistantBubble().frame(width: width, alignment: .leading)
+        .kotoAssistantBubble(insets: EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
+        .frame(width: width, alignment: .leading)
     }
 }
 

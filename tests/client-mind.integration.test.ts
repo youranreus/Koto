@@ -376,3 +376,43 @@ it("助理发送图文列表时按正文位置使用上传后的附件 ID", asyn
     `1. 前[only.txt](koto-attachment://file/${Array.isArray(sent?.attachmentIds) && sent.attachmentIds[0]})后`,
   );
 });
+
+it("keeps the accepted user message visible before history persists it and deduplicates once synced", async () => {
+  const { open, create } = await setup();
+  const mind = create();
+  const hub = await open();
+  await mind.connect(hub);
+  const rawRequest = hub.request.bind(hub);
+  let hideNewUserInHistory = true;
+  vi.spyOn(hub, "request").mockImplementation(async (method, params, id) => {
+    const result = await rawRequest(method, params, id);
+    if (method === "mind.session.get" && hideNewUserInHistory) {
+      const typed = result as { messages?: { role?: string }[]; [key: string]: unknown };
+      return {
+        ...typed,
+        messages: (typed.messages ?? []).filter((m) => m.role !== "user"),
+      };
+    }
+    return result;
+  });
+
+  mind.saveDraft("请帮我查一下");
+  await mind.send();
+  expect(mind.snapshot().pending).toBeUndefined();
+  expect(
+    mind
+      .snapshot()
+      .messages.filter((m) => m.role === "user")
+      .map((m) => m.text),
+  ).toEqual(["请帮我查一下"]);
+  expect(mind.snapshot().groups[0]?.role).toBe("user");
+
+  hideNewUserInHistory = false;
+  await mind.refresh();
+  expect(
+    mind
+      .snapshot()
+      .messages.filter((m) => m.role === "user")
+      .map((m) => m.text),
+  ).toEqual(["请帮我查一下"]);
+});

@@ -746,7 +746,8 @@ public extension View {
     /// translucent neutral fill, top specular glaze, and `0.5pt` quaternary inner stroke).
     func kotoAssistantBubble(
         continuedFromPrevious: Bool = false,
-        continuedToNext: Bool = false
+        continuedToNext: Bool = false,
+        insets: EdgeInsets = EdgeInsets(top: 12, leading: 16, bottom: 16, trailing: 16)
     ) -> some View {
         let shape = UnevenRoundedRectangle(
             cornerRadii: KotoBubbleCornerRadii.radii(
@@ -760,9 +761,7 @@ public extension View {
             .font(.body)
             .lineSpacing(KotoDesignTokens.Typography.LineSpacing.body)
             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 16)
+            .padding(insets)
             .background {
                 ZStack {
                     shape.fill(KotoDesignTokens.Colors.bubbleAgent)

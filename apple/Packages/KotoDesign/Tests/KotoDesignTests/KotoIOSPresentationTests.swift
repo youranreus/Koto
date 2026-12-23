@@ -66,14 +66,43 @@ struct KotoIOSPresentationTests {
         #expect(!waiting.showsTypingIndicator(isRunning: false))
         #expect(conversation.showsTypingIndicator(isRunning: true))
         draft.timeline = [
-            .init(messageId: "A", sessionId: "s", role: .assistant, text: "适配器", createdAt: ""),
-            .init(messageId: "B", sessionId: "s", role: .tool, text: "B", createdAt: ""),
-            .init(messageId: "C", sessionId: "s", role: .assistant, text: "总结", createdAt: "")
+            .init(messageId: "A", sessionId: "s", role: .assistant, text: "先查一下", status: .complete, createdAt: ""),
+            .init(messageId: "B", sessionId: "s", role: .tool, text: "web_search", status: .streaming, createdAt: "")
+        ]
+        let interimToolWait = KotoIOSMindConversation(transcript: [], draft: draft)
+        #expect(interimToolWait.messages.map(\.id) == ["msg:A"])
+        #expect(interimToolWait.streamingEntryId == nil)
+        #expect(interimToolWait.showsTypingIndicator(isRunning: true))
+
+        draft.timeline = [
+            .init(messageId: "A", sessionId: "s", role: .assistant, text: "适配", status: .streaming, createdAt: ""),
+            .init(messageId: "B", sessionId: "s", role: .tool, text: "web_search", status: .streaming, createdAt: "")
+        ]
+        let midSegmentPause = KotoIOSMindConversation(transcript: [], draft: draft)
+        #expect(midSegmentPause.messages.map(\.id) == ["msg:A"])
+        #expect(midSegmentPause.showsTypingIndicator(isRunning: true))
+
+        draft.timeline = [
+            .init(messageId: "A", sessionId: "s", role: .assistant, text: "适配器", status: .complete, createdAt: ""),
+            .init(messageId: "B", sessionId: "s", role: .tool, text: "B", status: .complete, createdAt: ""),
+            .init(messageId: "C", sessionId: "s", role: .assistant, text: "总结", status: .streaming, createdAt: "")
         ]
         let live = KotoIOSMindConversation(transcript: [], draft: draft)
         #expect(live.messages.map(\.id) == ["msg:A", "msg:C"])
+        #expect(live.streamingEntryId == "msg:C")
         #expect(live.streamingReply == nil)
         #expect(!live.showsTypingIndicator(isRunning: true))
+
+        let failedTranscript: [MindTranscriptEntry] = [
+            .init(id: "tool", timestamp: "", kind: .toolMessage(toolName: "web_search", text: "web_search")),
+            .init(id: "err", timestamp: "", kind: .assistantMessage(text: "", status: .error)),
+            .init(id: "stop", timestamp: "", kind: .assistantMessage(text: "", status: .interrupted))
+        ]
+        let failedConversation = KotoIOSMindConversation(transcript: failedTranscript, draft: nil)
+        #expect(failedConversation.messages.map(\.id) == ["err", "stop"])
+        #expect(failedConversation.messages[0].kind == .assistantMessage(text: "", status: .error))
+        #expect(failedConversation.messages[1].kind == .assistantMessage(text: "", status: .interrupted))
+
         draft.timeline = nil
         draft.text = "正在回复"
         #expect(KotoIOSMindConversation(transcript: [], draft: draft).streamingReply == "正在回复")

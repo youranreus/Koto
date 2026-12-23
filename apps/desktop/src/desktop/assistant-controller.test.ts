@@ -200,10 +200,32 @@ describe("mapAssistantTranscript", () => {
     expect(sending.messages).toMatchObject([
       { role: "user", text: "看看截图", attachments: [{ name: "shot.png", kind: "image" }] },
     ]);
+    // Even if reasoning/stream arrives before send settles, user message still renders before waiting dots
+    const sendingWithReasoning = mapAssistantTranscript(
+      makeAssistant({
+        busy: true,
+        pending,
+        stream: { turnId: "t-early", reasoning: "正在思考", text: "" },
+      }),
+    );
+    expect(sendingWithReasoning.waitingVariant).toBe("working");
+    expect(sendingWithReasoning.messages).toMatchObject([{ role: "user", text: "看看截图" }]);
+    const sendingWithText = mapAssistantTranscript(
+      makeAssistant({
+        busy: true,
+        pending,
+        stream: { turnId: "t-early", reasoning: "", text: "收到，我来看一下" },
+      }),
+    );
+    expect(sendingWithText.waitingVariant).toBe("none");
+    expect(sendingWithText.messages).toMatchObject([
+      { role: "user", text: "看看截图" },
+      { role: "assistant", text: "收到，我来看一下", streaming: true },
+    ]);
     expect(mapAssistantTranscript(makeAssistant({ pending })).messages).toEqual([]);
   });
 
-  it("maps grouped Mind messages, reasoning/tool steps, and active stream", () => {
+  it("hides tool/system messages while preserving interim replies and active stream", () => {
     const assistant = makeAssistant({
       status: "running",
       groups: [
@@ -230,9 +252,35 @@ describe("mapAssistantTranscript", () => {
           ],
         },
         {
+          role: "system",
+          messages: [
+            {
+              messageId: "sys-1",
+              sessionId: "mind-1",
+              role: "system",
+              text: "内部系统提示",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:01.000Z",
+              references: [],
+              attachments: [],
+            },
+          ],
+        },
+        {
           role: "assistant",
           finalReplyId: "a-2",
           messages: [
+            {
+              messageId: "a-0",
+              sessionId: "mind-1",
+              turnId: "turn-1",
+              role: "assistant",
+              text: "我先核对一下仓库状态。",
+              status: "complete",
+              createdAt: "2026-12-19T01:00:03.000Z",
+              references: [],
+              attachments: [],
+            },
             {
               messageId: "a-1",
               sessionId: "mind-1",
@@ -269,7 +317,7 @@ describe("mapAssistantTranscript", () => {
     const mapped = mapAssistantTranscript(assistant);
     expect(mapped.waitingVariant).toBe("none");
     expect(mapped.messages).toHaveLength(4);
-    expect(mapped.messages[1]?.text).toBe("读取远程项目列表");
+    expect(mapped.messages.some((m) => m.systemNote)).toBe(false);
     expect(mapped.messages[0]).toMatchObject({
       role: "user",
       text: "帮我检查 API 仓库",
@@ -279,6 +327,10 @@ describe("mapAssistantTranscript", () => {
       id: "a-B_2",
       name: "log.txt",
       kind: "file",
+    });
+    expect(mapped.messages[1]).toMatchObject({
+      role: "assistant",
+      text: "我先核对一下仓库状态。",
     });
     expect(mapped.messages[2]).toMatchObject({
       role: "assistant",
@@ -303,6 +355,179 @@ describe("mapAssistantTranscript", () => {
     );
     expect(reasoningOnly.messages).toEqual([]);
     expect(reasoningOnly.waitingVariant).toBe("working");
+  });
+
+  it("shows working indicator during hidden tool gaps and hides it while prose streams", () => {
+    // 1. Interim reply complete, tools running in background
+    const interimToolGap = mapAssistantTranscript(
+      makeAssistant({
+        status: "running",
+        groups: [
+          {
+            role: "assistant",
+            messages: [
+              {
+                messageId: "m-1",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "assistant",
+                text: "我先查一下今年的铁道事故统计。",
+                status: "complete",
+                createdAt: "2026-12-23T02:29:00.000Z",
+                references: [],
+                attachments: [],
+              },
+              {
+                messageId: "m-2",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "tool",
+                text: "web_search",
+                status: "streaming",
+                createdAt: "2026-12-23T02:29:01.000Z",
+                references: [],
+                attachments: [],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(interimToolGap.messages.map((m) => m.text)).toEqual(["我先查一下今年的铁道事故统计。"]);
+    expect(interimToolGap.waitingVariant).toBe("working");
+
+    // 2. Mid-segment streaming paused for a running tool (no message.interim)
+    const midSegmentToolPause = mapAssistantTranscript(
+      makeAssistant({
+        status: "running",
+        groups: [
+          {
+            role: "assistant",
+            messages: [
+              {
+                messageId: "m-1",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "assistant",
+                text: "适配",
+                status: "streaming",
+                createdAt: "2026-12-23T02:29:00.000Z",
+                references: [],
+                attachments: [],
+              },
+              {
+                messageId: "m-2",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "tool",
+                text: "web_search",
+                status: "streaming",
+                createdAt: "2026-12-23T02:29:01.000Z",
+                references: [],
+                attachments: [],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(midSegmentToolPause.messages.map((m) => m.text)).toEqual(["适配"]);
+    expect(midSegmentToolPause.waitingVariant).toBe("working");
+
+    // 3. Final reply actively streaming after hidden tools -> hide waiting dots
+    const streamingAfterTools = mapAssistantTranscript(
+      makeAssistant({
+        status: "running",
+        groups: [
+          {
+            role: "assistant",
+            messages: [
+              {
+                messageId: "m-1",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "assistant",
+                text: "我先查一下。",
+                status: "complete",
+                createdAt: "2026-12-23T02:29:00.000Z",
+                references: [],
+                attachments: [],
+              },
+              {
+                messageId: "m-2",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "tool",
+                text: "web_search",
+                status: "complete",
+                createdAt: "2026-12-23T02:29:01.000Z",
+                references: [],
+                attachments: [],
+              },
+              {
+                messageId: "m-3",
+                sessionId: "mind-1",
+                turnId: "t-1",
+                role: "assistant",
+                text: "截至今天共有 10 起。",
+                status: "streaming",
+                createdAt: "2026-12-23T02:29:05.000Z",
+                references: [],
+                attachments: [],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(streamingAfterTools.messages.map((m) => m.text)).toEqual([
+      "我先查一下。",
+      "截至今天共有 10 起。",
+    ]);
+    expect(streamingAfterTools.waitingVariant).toBe("none");
+
+    // 4. Tool-only failed / interrupted turn still surfaces assistant status without tool names
+    const toolOnlyFailed = mapAssistantTranscript(
+      makeAssistant({
+        status: "idle",
+        groups: [
+          {
+            role: "assistant",
+            messages: [
+              {
+                messageId: "m-tool",
+                sessionId: "mind-1",
+                turnId: "t-2",
+                role: "tool",
+                text: "web_search",
+                status: "error",
+                createdAt: "2026-12-23T02:30:00.000Z",
+                references: [],
+                attachments: [],
+              },
+              {
+                messageId: "m-err",
+                sessionId: "mind-1",
+                turnId: "t-2",
+                role: "assistant",
+                text: "",
+                status: "error",
+                createdAt: "2026-12-23T02:30:02.000Z",
+                references: [],
+                attachments: [],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(toolOnlyFailed.messages).toHaveLength(1);
+    expect(toolOnlyFailed.messages[0]).toMatchObject({
+      role: "assistant",
+      text: "",
+      errorKind: "technical",
+      errorMessage: "回复未完成，请稍后重试",
+    });
   });
 
   it("shows working waiting indicator when Mind is running without streamed text yet", () => {

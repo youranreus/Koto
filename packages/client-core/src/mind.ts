@@ -45,6 +45,16 @@ export class MindClient {
     this.publish();
   }
   private activeMessages: MindMessage[] = [];
+  private optimisticUser:
+    | {
+        sessionId: string;
+        priorMessageIds: ReadonlySet<string>;
+        turnId?: string | undefined;
+        message: MindMessage;
+        references: string[];
+        attachments: { filename: string; sizeBytes: number; mimeType: string }[];
+      }
+    | undefined;
   private stream: { turnId?: string | undefined; text: string; reasoning: string } | undefined;
   private hub: HubServices | undefined;
   private listeners = new Set<() => void>();
@@ -71,12 +81,27 @@ export class MindClient {
     const { sources, ...state } = this.store.state;
     const byTurn = new Map(sources.map(({ turnId, uris }) => [turnId, uris]));
     const reply =
-      this.activeMessages.length === 1 && this.activeMessages[0]?.role === "assistant"
+      this.activeMessages.length === 1 &&
+      this.activeMessages[0]?.role === "assistant" &&
+      this.activeMessages[0]?.status === "streaming"
         ? this.activeMessages[0]
         : undefined;
-    const messages = [...this.messages, ...(reply ? [] : this.activeMessages)].map((m) =>
+    const persisted = this.messages.map((m) =>
       mindBubble(m, m.role === "user" && m.turnId ? (byTurn.get(m.turnId) ?? []) : []),
     );
+    const active = (reply ? [] : this.activeMessages).map((m) => mindBubble(m, []));
+    const messages = [...persisted, ...active];
+    if (this.optimisticUser && this.optimisticUser.sessionId === this.session?.sessionId) {
+      let insertAt = 0;
+      for (let i = 0; i < persisted.length; i++) {
+        const item = persisted[i];
+        if (item && this.optimisticUser.priorMessageIds.has(item.messageId)) insertAt = i + 1;
+      }
+      messages.splice(insertAt, 0, {
+        ...mindBubble(this.optimisticUser.message, this.optimisticUser.references),
+        attachments: this.optimisticUser.attachments,
+      });
+    }
     return structuredClone({
       ...state,
       messages,
@@ -106,6 +131,7 @@ export class MindClient {
     for (const off of this.off.splice(0)) off();
     this.stream = undefined;
     this.activeMessages = [];
+    this.optimisticUser = undefined;
     this.publish();
   }
   async connect(hub: HubServices) {
@@ -257,6 +283,18 @@ export class MindClient {
       messages: Array.from(new Map(result.messages.map((m) => [m.messageId, m])).values()),
     });
     if (
+      this.optimisticUser &&
+      (this.optimisticUser.sessionId !== sessionId ||
+        this.messages.some(
+          (m) =>
+            m.role === "user" &&
+            (!this.optimisticUser?.priorMessageIds.has(m.messageId) ||
+              (this.optimisticUser?.turnId !== undefined &&
+                m.turnId === this.optimisticUser.turnId)),
+        ))
+    )
+      this.optimisticUser = undefined;
+    if (
       result.session.status !== "running" ||
       this.messages.some(
         (m) => m.role === "assistant" && m.turnId && m.turnId === this.stream?.turnId,
@@ -268,14 +306,53 @@ export class MindClient {
   private settle(
     operation: NonNullable<MindRecord["pending"]>,
     result: Pick<MindSessionSendResult, "status" | "turnId">,
+    priorMessageIds?: ReadonlySet<string>,
   ) {
     if (result.status === "error") {
+      this.optimisticUser = undefined;
       this.commit({ pending: undefined, failed: operation });
       return;
     }
-    if (!mindSendAccepted(result.status)) return;
+    if (!mindSendAccepted(result.status)) {
+      this.optimisticUser = undefined;
+      return;
+    }
     const uris = operation.input.references.map((ref) => ref.uri);
     const sources = this.store.state.sources;
+    const sessionId = operation.sessionId ?? this.session?.sessionId;
+    if (
+      priorMessageIds &&
+      sessionId &&
+      !this.messages.some(
+        (m) =>
+          m.role === "user" &&
+          (!priorMessageIds.has(m.messageId) ||
+            (result.turnId !== undefined && m.turnId === result.turnId)),
+      )
+    ) {
+      this.optimisticUser = {
+        sessionId,
+        priorMessageIds,
+        turnId: result.turnId,
+        references: uris,
+        attachments: operation.input.attachments.map((file) => ({
+          filename: file.filename,
+          sizeBytes: file.sizeBytes,
+          mimeType: file.mimeType,
+        })),
+        message: {
+          messageId: `pending:${operation.clientActionId}`,
+          sessionId,
+          role: "user",
+          text: outbound(operation.input),
+          status: "complete",
+          ...(result.turnId !== undefined ? { turnId: result.turnId } : {}),
+          createdAt: this.optimisticUser?.message.createdAt ?? new Date().toISOString(),
+        },
+      };
+    } else {
+      this.optimisticUser = undefined;
+    }
     this.commit({
       pending: undefined,
       sources:
@@ -442,7 +519,26 @@ export class MindClient {
       let sent = false;
       try {
         const sessionId = await this.ensureSession(hub);
+        const priorMessageIds = new Set(this.messages.map((m) => m.messageId));
         operation.sessionId = sessionId;
+        this.optimisticUser = {
+          sessionId,
+          priorMessageIds,
+          references: input.references.map((ref) => ref.uri),
+          attachments: input.attachments.map((file) => ({
+            filename: file.filename,
+            sizeBytes: file.sizeBytes,
+            mimeType: file.mimeType,
+          })),
+          message: {
+            messageId: `pending:${operation.clientActionId}`,
+            sessionId,
+            role: "user",
+            text,
+            status: "complete",
+            createdAt: new Date().toISOString(),
+          },
+        };
         this.commit({ pending: operation });
         const valid = () =>
           this.hub === hub &&
@@ -465,8 +561,9 @@ export class MindClient {
         );
         this.current(hub);
         if (result.sessionId !== sessionId) throw Error("wrong_session");
-        this.settle(operation, result);
+        this.settle(operation, result, priorMessageIds);
       } catch (error) {
+        this.optimisticUser = undefined;
         if (
           this.hub === hub &&
           (!sent ||
@@ -476,6 +573,7 @@ export class MindClient {
               )))
         )
           this.commit({ pending: undefined, failed: operation });
+        else this.publish();
         throw error;
       }
       await this.refresh();
