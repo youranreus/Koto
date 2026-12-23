@@ -180,6 +180,7 @@ public struct KotoIOSMindConversation: Sendable {
             case .userMessage:
                 return entry
             case .assistantMessage(let text, _, let status):
+                if !Self.hasText(text), let answer = Self.clarificationReply(entry) { return answer }
                 let isTerminalIssue = status == .error || status == .interrupted || status == .unknownOutcome
                 guard Self.hasText(text) || isTerminalIssue || entry.questionHistory != nil else { return nil }
                 var reply = entry
@@ -190,6 +191,24 @@ public struct KotoIOSMindConversation: Sendable {
             }
         }
         streamingReply = draft?.timeline == nil ? draft.flatMap { Self.hasText($0.text) ? $0.text : nil } : nil
+    }
+
+    // Only native clarification lacks a separate user message in the timeline.
+    private static func clarificationReply(_ entry: MindTranscriptEntry) -> MindTranscriptEntry? {
+        guard let request = entry.questionRequest, request.status == .resolved,
+              request.decision == .accept, request.requestedSchema?["async"] == .bool(false),
+              let group = request.questionGroup, let payload = request.responsePayload else { return nil }
+        let answers = group.questions.compactMap { question -> String? in
+            guard let label = question.answerLabel(payload[question.id]), hasText(label) else { return nil }
+            return "\(question.text)\n\(label)"
+        }
+        guard !answers.isEmpty else { return nil }
+        var reply = entry
+        reply.questionRequest = nil
+        reply.timestamp = request.resolvedAt ?? entry.timestamp
+        reply.kind = .userMessage(text: answers.joined(separator: "\n\n"), references: [],
+                                  resolvedReferences: [], clientActionId: nil, deliveryState: .confirmed(seq: 0))
+        return reply
     }
 
     private static func hasText(_ text: String) -> Bool {

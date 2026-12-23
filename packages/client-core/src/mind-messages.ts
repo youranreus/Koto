@@ -1,4 +1,9 @@
-import { extractInlineKotoReferenceUris, type MindMessage } from "@koto/protocol";
+import {
+  extractInlineKotoReferenceUris,
+  formatQuestionAnswers,
+  type MindMessage,
+  mindQuestionGroupSchema,
+} from "@koto/protocol";
 
 type Attachment = { attachmentId?: string; filename: string; sizeBytes: number; mimeType: string };
 export type MindBubble = MindMessage & { attachments: Attachment[]; references: string[] };
@@ -23,9 +28,39 @@ export function mindBubble(message: MindMessage, sources: string[]): MindBubble 
     references: [...new Set([...sources, ...extractInlineKotoReferenceUris(body)])],
   };
 }
+
+// Native clarification resumes the same turn without a separate user message.
+function displayBubble(message: MindBubble): MindBubble {
+  const request = message.questionRequest;
+  if (
+    message.role !== "assistant" ||
+    message.text.trim() ||
+    request?.sessionId !== message.sessionId ||
+    request.kind !== "elicitation" ||
+    request.requestedSchema?.async !== false ||
+    request.status !== "resolved" ||
+    request.decision !== "accept" ||
+    !request.responsePayload ||
+    !Object.keys(request.responsePayload).length
+  )
+    return message;
+  const group = mindQuestionGroupSchema.safeParse(request.requestedSchema);
+  if (!group.success) return message;
+  try {
+    const text = formatQuestionAnswers(group.data.questions, request.responsePayload, () => {
+      throw Error("invalid_reply");
+    });
+    return { ...message, role: "user", text, createdAt: request.resolvedAt ?? message.createdAt };
+  } catch {
+    // Keep the original history available for incompatible older payloads.
+    return message;
+  }
+}
+
 export function groupMindMessages(messages: MindBubble[]) {
   const groups: { role: MindMessage["role"]; messages: MindBubble[]; finalReplyId?: string }[] = [];
-  for (const message of messages) {
+  for (const row of messages) {
+    const message = displayBubble(row);
     const assistant = message.role === "assistant" || message.role === "tool";
     const last = groups.at(-1);
     const group = assistant && last?.role === "assistant" ? last : undefined;

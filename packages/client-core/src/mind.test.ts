@@ -162,6 +162,11 @@ test.each([true, false])(
                     ...target,
                     kind: "elicitation",
                     status: ids.length === 2 ? "resolved" : "pending",
+                    ...(ids.length === 2 && {
+                      decision: "accept",
+                      responsePayload: { a: "one", b: "喜欢" },
+                      resolvedAt: "2026-12-23T15:40:00Z",
+                    }),
                     title: "选择",
                     options: [],
                     createdAt: now,
@@ -204,6 +209,18 @@ test.each([true, false])(
       expect(ids[1]).toBe(ids[0]);
       expect(client.snapshot().draft.text).toBe("稍后发送");
       expect(client.snapshot().messages[0]?.questionRequest?.status).toBe("resolved");
+      const groups = client.snapshot().groups;
+      expect(groups).toHaveLength(1);
+      expect(groups[0]?.role).toBe(asyncQuestion ? "assistant" : "user");
+      if (!asyncQuestion) {
+        expect(groups[0]?.messages).toMatchObject([
+          {
+            role: "user",
+            text: "选哪个？\n甲\n\n为什么？\n喜欢",
+            createdAt: "2026-12-23T15:40:00Z",
+          },
+        ]);
+      }
       await expect(client.answerQuestion(answer)).rejects.toThrow();
       expect(ids).toHaveLength(2);
     } finally {

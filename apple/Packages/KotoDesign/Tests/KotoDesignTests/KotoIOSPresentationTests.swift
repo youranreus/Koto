@@ -873,3 +873,32 @@ struct KotoIOSPresentationTests {
     let conversation = KotoIOSMindConversation(transcript: [.init(from: message)], draft: nil)
     #expect(conversation.messages.count == 1)
 }
+
+@Test func nativeMindAnswersUseOneUserBubbleDuringAndAfterTurn() {
+    let request = KotoRuntimeRequest(
+        requestId: "clarify:q", sessionId: "mind", turnId: "t", kind: .elicitation,
+        status: .resolved, title: "选择", options: [],
+        requestedSchema: ["async": .bool(false), "questions": .array([
+            .object(["id": .string("a"), "question": .string("选哪个？"), "multiSelect": .bool(true),
+                     "options": .array([.object(["value": .string("one"), "label": .string("甲")])])]),
+            .object(["id": .string("b"), "question": .string("为什么？")])
+        ])],
+        decision: .accept, responsePayload: ["a": .array([.string("one"), .string("乙")]), "b": .string("喜欢")],
+        createdAt: "2026-12-23T12:00:00Z", resolvedAt: "2026-12-23T12:01:00Z"
+    )
+    let message = KotoMindMessage(messageId: "m", sessionId: "mind", role: .assistant,
+                                  questionRequest: request, text: "", createdAt: request.createdAt)
+    var draft = MindActiveTurnDraft(sessionId: "mind", turnId: "t")
+    draft.timeline = [message]
+    let live = KotoIOSMindConversation(transcript: [], draft: draft)
+    let saved = KotoIOSMindConversation(transcript: [.init(from: message)], draft: nil)
+    #expect(live.messages == saved.messages)
+    #expect(saved.messages.count == 1)
+    #expect(saved.messages.first?.questionHistory == nil)
+    #expect(saved.messages.first?.timestamp == request.resolvedAt)
+    guard case .userMessage(let text, _, _, _, _) = saved.messages.first?.kind else {
+        Issue.record("Expected a user reply")
+        return
+    }
+    #expect(text == "选哪个？\n甲、乙\n\n为什么？\n喜欢")
+}
