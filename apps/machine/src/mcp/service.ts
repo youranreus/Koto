@@ -4,9 +4,10 @@ import type { CodingSession } from "@koto/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { KotoMcp } from "../harness/adapter.ts";
+import type { HarnessPermissionHandler, KotoMcp } from "../harness/adapter.ts";
+import { questionsFrom } from "../questions.ts";
 import type { MachineStore } from "../store.ts";
-import { capabilities, catalog, type Mode, proxy, search } from "./catalog.ts";
+import { askUser, capabilities, catalog, type Mode, proxy, search } from "./catalog.ts";
 import { canReadAllProjects, queryTools, runQuery } from "./queries.ts";
 
 interface Binding {
@@ -89,6 +90,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 export class LocalMcpService {
+  private readonly ask: ((sessionId: string) => HarnessPermissionHandler) | undefined;
   private readonly store: MachineStore;
   private readonly getMachineName: (() => string | undefined) | undefined;
   private readonly projectOnly: (id: string) => boolean;
@@ -102,7 +104,9 @@ export class LocalMcpService {
     store: MachineStore,
     getMachineName?: () => string | undefined,
     projectOnly: (id: string) => boolean = () => false,
+    ask?: (sessionId: string) => HarnessPermissionHandler,
   ) {
+    this.ask = ask;
     this.store = store;
     this.getMachineName = getMachineName;
     this.projectOnly = projectOnly;
@@ -204,7 +208,9 @@ export class LocalMcpService {
       },
     );
     const transport = new StdioServerTransport(socket, socket, { maxBufferSize: 1024 * 1024 });
+    const connection = new AbortController();
     socket.on("close", () => {
+      connection.abort();
       binding.ready.delete(socket);
       binding.sockets.delete(socket);
       void transport.close();
@@ -231,12 +237,25 @@ export class LocalMcpService {
       authenticatedCaller();
       const tools = catalog(binding.mode, visible);
       binding.ready.add(socket);
-      return { tools: tools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })) };
+      return {
+        tools: [
+          ...tools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })),
+          ...(this.ask ? [askUser] : []),
+        ],
+      };
     });
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
       try {
         const before = visible.size;
-        const result = this.call(authenticatedCaller(), params, binding.mode, visible);
+        const caller = authenticatedCaller();
+        const result =
+          params.name === askUser.name
+            ? await this.askUser(
+                caller,
+                params.arguments,
+                AbortSignal.any([connection.signal, signal]),
+              )
+            : this.call(caller, params, binding.mode, visible);
         if (!object(result)) throw new Error();
         if (visible.size !== before) await server.sendToolListChanged();
         return {
@@ -252,6 +271,34 @@ export class LocalMcpService {
     });
     await server.connect(transport);
     socket.resume();
+  }
+
+  private async askUser(caller: CodingSession, args: unknown, signal: AbortSignal) {
+    if (
+      !this.ask ||
+      !caller.activeTurnId ||
+      !object(args) ||
+      Object.keys(args).some((k) => !["questions", "dismissible"].includes(k))
+    )
+      throw new Error();
+    const questions = questionsFrom(args.questions);
+    if (
+      !Array.isArray(args.questions) ||
+      !questions.length ||
+      questions.length !== args.questions.length ||
+      questions.some((q, i) => q.id !== (args.questions as Record<string, unknown>[])[i]?.id)
+    )
+      throw new Error();
+    const decision = await this.ask(caller.sessionId)({
+      signal,
+      harnessSessionId: caller.harnessSessionId ?? caller.sessionId,
+      kind: "elicitation",
+      title: "补充提问",
+      options: [],
+      requestedSchema: { type: "object", questions, dismissible: args.dismissible === true },
+    });
+    if (decision.outcome !== "elicitation_response") throw new Error();
+    return { action: decision.action, ...(decision.content ? { content: decision.content } : {}) };
   }
 
   private call(

@@ -424,6 +424,84 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       return;
     }
 
+    if (promptText.includes("NATIVE_ASYNC")) {
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          type: "agentMessage",
+          id: "notice",
+          delivery: "async",
+          text: "建议：\n1. 开发\n2. 测试",
+        },
+      });
+      notify("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          type: "agentMessage",
+          id: "native",
+          delivery: "async",
+          text: "哪种颜色？",
+          questions: [{ title: "哪种颜色？", options: ["红", "蓝", "绿"] }],
+        },
+      });
+      for (let i = 0; i < 100 && !turnState.steeredInputs.length; i++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      notify("item/agentMessage/delta", {
+        threadId,
+        turnId,
+        itemId: "echo",
+        delta: JSON.stringify(turnState.steeredInputs),
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+    if (promptText.includes("ASYNC_QUESTION")) {
+      const item = {
+        type: "agentMessage",
+        id: "choice",
+        delivery: "async",
+        text: "请选环境",
+        questions: [
+          {
+            id: "env",
+            question: "部署到哪里？",
+            allowCustom: false,
+            options: [
+              { label: "测试", value: "test" },
+              { label: "预览", value: "preview" },
+              { label: "生产", value: "prod" },
+            ],
+          },
+        ],
+      };
+      for (let i = 0; i < 2; i++) notify("item/completed", { threadId, turnId, item });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+    if (promptText.includes("WITHDRAW_INPUT")) {
+      const requestId = nextServerReqId;
+      void requestClient("item/tool/requestUserInput", {
+        threadId,
+        turnId,
+        itemId: "withdraw",
+        questions: [{ id: "target", question: "目标？" }],
+      });
+      notify("serverRequest/resolved", { threadId, requestId });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
     if (promptText.includes("MULTI_INPUT")) {
       const result = await requestClient("item/tool/requestUserInput", {
         threadId,
