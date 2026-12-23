@@ -1,4 +1,5 @@
 import {
+  formatQuestionAnswers,
   type MindMessage,
   type MindSessionSendParams,
   mindQuestionGroupSchema,
@@ -54,23 +55,5 @@ export function mindAnswerText(
     if (!dismissible || Object.keys(content).length) invalid();
     return `已跳过提问\n${questions.map((q) => q.question).join("\n")}`;
   }
-  if (Object.keys(content).some((id) => !questions.some((q) => q.id === id))) invalid();
-  const lines = questions.flatMap((q) => {
-    const value = Object.hasOwn(content, q.id) ? content[q.id] : undefined;
-    if (value === undefined && !q.required) return [];
-    const values = Array.isArray(value) ? value : [value];
-    const choices = new Map(q.options.map((o) => [o.value ?? o.label, o.label]));
-    if (!values.length || new Set(values).size !== values.length) invalid();
-    let custom = 0;
-    const labels = values.map((v) => {
-      if (typeof v !== "string" || !v.trim()) invalid();
-      const label = choices.get(v);
-      if (!label && (!q.allowCustom || ++custom > 1)) invalid();
-      return label && label !== v ? `${label}（${v}）` : v;
-    });
-    if (!q.multiSelect && values.length - custom > 1) invalid();
-    return [`${q.question}\n${labels.join("、")}`];
-  });
-  if (!lines.length) invalid();
-  return lines.join("\n\n");
+  return formatQuestionAnswers(questions, content, invalid);
 }

@@ -194,7 +194,7 @@ test("a pending asynchronous question survives turn changes until the other clie
   const question = {
     sessionId: session.sessionId,
     turnId: replay.timedOutApproval.turnId,
-    requestId: "async:1",
+    requestId: "question-1",
     kind: "elicitation",
     title: "选择",
     options: [],
@@ -208,7 +208,7 @@ test("a pending asynchronous question survives turn changes until the other clie
   });
   for (const name of ["thinking", "reply", "ended", "nextTurn"])
     deliver(eventFrameSchema.parse(replay.frames[name]));
-  expect(client.snapshot().runtimeRequests.map((r) => r.requestId)).toEqual(["async:1"]);
+  expect(client.snapshot().runtimeRequests.map((r) => r.requestId)).toEqual(["question-1"]);
   deliver({
     ...resolved,
     seq: 10,

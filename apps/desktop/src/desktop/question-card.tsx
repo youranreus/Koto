@@ -75,8 +75,7 @@ export function ElicitationCard({
   });
   const valid = (q: RuntimeQuestion) => q.required === false || answers.some((a) => a.id === q.id);
   const last = index === questions.length - 1;
-  const canAdvance =
-    current && valid(current) && (!last || (answers.length > 0 && questions.every(valid)));
+  const canAdvance = current && valid(current) && (!last || questions.every(valid));
   function update(patch: Partial<Draft>) {
     setEditorMode("idle");
     setAuto(undefined);

@@ -286,6 +286,7 @@ export class LocalMcpService {
       !Array.isArray(args.questions) ||
       !questions.length ||
       questions.length !== args.questions.length ||
+      questions.some((q) => new Set(q.options.map((o) => o.value)).size !== q.options.length) ||
       questions.some((q, i) => q.id !== (args.questions as Record<string, unknown>[])[i]?.id)
     )
       throw new Error();

@@ -31,6 +31,7 @@ import {
   harnessThinkingOptionSchema,
   type InteractionMode,
   type JsonValue,
+  questionTitles,
   type RuntimeMode,
   type SessionPlanStep,
   type SessionTokenUsage,
@@ -1849,21 +1850,29 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         decision.action === "accept"
       ) {
         const answersPayload = asRecord(decision.content);
-        const mappedAnswers: Record<string, string> = {};
+        const mappedAnswers: Record<string, string> = Object.create(null);
+        // Claude keys answers by question text. Give repeated prompts distinct keys
+        // in both halves of updatedInput, preserving each original option list.
+        const questions = questionsFrom(toolInput.questions);
+        const titles = questionTitles(questions);
+        const updatedQuestions = Array.isArray(toolInput.questions)
+          ? toolInput.questions.map((raw, i) => ({ ...asRecord(raw), question: titles[i] }))
+          : toolInput.questions;
         if (answersPayload !== null) {
           const rawAnswers = asRecord(answersPayload.answers) ?? answersPayload;
-          for (const q of questionsFrom(toolInput.questions)) {
-            const rawVal = rawAnswers[q.id] ?? rawAnswers[q.question];
+          for (const [i, q] of questions.entries()) {
+            const title = titles[i] ?? q.question;
+            const rawVal = rawAnswers[q.id] ?? rawAnswers[title];
             const valRec = asRecord(rawVal);
             if (typeof rawVal === "string" && rawVal.length > 0) {
-              mappedAnswers[q.question] = rawVal;
+              mappedAnswers[title] = rawVal;
             } else if (Array.isArray(rawVal)) {
-              mappedAnswers[q.question] = rawVal.join(", ");
+              mappedAnswers[title] = rawVal.join(", ");
             } else if (valRec !== null && Array.isArray(valRec.answers)) {
               const joined = valRec.answers
                 .filter((a): a is string => typeof a === "string" && a.length > 0)
                 .join(", ");
-              if (joined.length > 0) mappedAnswers[q.question] = joined;
+              if (joined.length > 0) mappedAnswers[title] = joined;
             }
           }
           if (Object.keys(mappedAnswers).length === 0) {
@@ -1874,7 +1883,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         }
         return {
           behavior: "allow",
-          updatedInput: { ...toolInput, answers: mappedAnswers },
+          updatedInput: { ...toolInput, questions: updatedQuestions, answers: mappedAnswers },
           ...(toolOptions.toolUseID !== undefined ? { toolUseID: toolOptions.toolUseID } : {}),
         };
       }

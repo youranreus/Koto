@@ -1332,6 +1332,7 @@ it("keeps one Codex question after completion and restart and sends one follow-u
   const req = before.pendingRuntimeRequests[0];
   if (!req) throw new Error("Missing question");
   expect(req.requestedSchema?.questions).toMatchObject([
+    { id: "previous" },
     { id: "env", options: [{ value: "test" }, { value: "preview" }, { value: "prod" }] },
   ]);
   const answer = (mux: StreamMux, clientActionId: string, env: string) =>
@@ -1353,8 +1354,9 @@ it("keeps one Codex question after completion and restart and sends one follow-u
   expect(after.pendingRuntimeRequests).toEqual([]);
   const messages = after.recentEvents.filter((e) => e.event === "session.user_message");
   expect(messages).toHaveLength(2);
-  expect(JSON.stringify(messages[1])).toContain("部署到哪里？");
-  expect(JSON.stringify(messages[1])).toContain(first ? "test" : "prod");
+  expect(messages[1]?.payload.text).toBe(
+    `第 2 题 · 服务端：部署到哪里？\n${first ? "测试" : "生产"}`,
+  );
 });
 
 it("resumes synchronous Codex questions with independent answers and explicit constraints", async () => {
@@ -1394,7 +1396,7 @@ it("binds fallback MCP questions to the calling session and returns multiple val
   expect(req).toMatchObject({
     sessionId,
     kind: "elicitation",
-    requestedSchema: { dismissible: true },
+    requestedSchema: { dismissible: true, questions: [{ id: "items" }] },
   });
   await client.mux.request(
     "session.runtime_request.respond",
@@ -1408,7 +1410,7 @@ it("binds fallback MCP questions to the calling session and returns multiple val
   );
   await waitFor(() => events.some((e) => e.event === "session.turn.completed"));
   expect(events.find((e) => e.event === "session.assistant_message")?.payload.text).toBe(
-    '{"listed":true,"rejected":true,"response":{"action":"accept","content":{"items":["web","api"]}}}',
+    '{"listed":true,"rejected":true,"duplicate":true,"response":{"action":"accept","content":{"items":["web","api"]}}}',
   );
 });
 

@@ -1289,7 +1289,7 @@ function runGatewayServer() {
             });
             const fullText =
               text === "[QUESTION_MIND]"
-                ? '准备出发\n<koto-question>{"questions":[{"id":"route","question":"路线","multiSelect":true,"allowCustom":false,"options":[{"label":"海边","value":"a"},{"label":"山区","value":"b"}]},{"id":"notes","question":"时间"}]}</koto-question>'
+                ? '准备出发\n<koto-question>{"questions":[{"id":"first","question":"路线","required":false},{"id":"route","header":"返程","question":"路线","multiSelect":true,"allowCustom":false,"options":[{"label":"海边","value":"a"},{"label":"山区","value":"b"}]},{"id":"notes","question":"时间"}]}</koto-question>'
                 : `Mind reply: ${text}`;
             broadcastInteractiveEvent("message.delta", liveId, {
               turn_id: turnId,
