@@ -110,6 +110,12 @@ struct KotoIOSApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                     model.store.releaseRecentSessions()
                 }
+                .onChange(of: model.retiredQuestions) { _, retired in
+                    for key in retired {
+                        model.questionCards.removeValue(forKey: key)
+                        model.runtimeRequestErrorById.removeValue(forKey: key.requestId)
+                    }
+                }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .background { model.store.releaseRecentSessions() }
                     model.handleScenePhaseChange(Self.mapScenePhase(newPhase))
