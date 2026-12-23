@@ -6986,6 +6986,9 @@ test("回合结束后逐题选择，收起保留进度，自由回答不覆盖�
   );
   const card = page.getByRole("region", { name: "补充提问" });
   await expect(card.getByText("跳过")).toHaveCount(0);
+  await card.getByRole("button", { name: "填写回答" }).click();
+  await expect(card.getByRole("textbox", { name: "回答" })).toBeFocused();
+  await expect(message).toBeHidden();
   await card.getByRole("button", { name: /苹果/ }).click();
   await expect(card).toContainText("2 / 2");
   await expect(card.getByRole("button", { name: "提交回答" })).toBeDisabled();

@@ -37,9 +37,9 @@ export function ElicitationCard({
     () => drafts.get(draftKey) ?? { index: 0, collapsed: false, inputs: new Map() },
   );
   // Keep a live message draft editable until the user switches to answering.
-  const [writingMessage, setWritingMessage] = useState(() => {
+  const [editorMode, setEditorMode] = useState<"message" | "answer" | "idle">(() => {
     const active = document.activeElement;
-    return Boolean(active?.matches('.composer [role="textbox"]') && active.textContent);
+    return active?.matches('.composer [role="textbox"]') && active.textContent ? "message" : "idle";
   });
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -78,7 +78,7 @@ export function ElicitationCard({
   const canAdvance =
     current && valid(current) && (!last || (answers.length > 0 && questions.every(valid)));
   function update(patch: Partial<Draft>) {
-    setWritingMessage(false);
+    setEditorMode("idle");
     setAuto(undefined);
     setFailed(false);
     const next = { ...draft, ...patch };
@@ -264,10 +264,10 @@ export function ElicitationCard({
           ) : (
             <p className="tCardStatusNote">暂不支持此提问格式。</p>
           ))}
-        {!collapsed && current && current.allowCustom !== false && !writingMessage && (
+        {!collapsed && current && current.allowCustom !== false && editorMode !== "message" && (
           <div key={`answer:${current.id}`} className="questionInput">
             <ComposerEditor
-              autoFocus={false}
+              autoFocus={editorMode === "answer"}
               inline
               label="回答"
               context={draftKey + current.id}
@@ -294,12 +294,12 @@ export function ElicitationCard({
                     : ""}
           </span>
           <div className="tCardFooterRight">
-            {current && current.allowCustom !== false && writingMessage && (
+            {current && current.allowCustom !== false && editorMode === "message" && (
               <button
                 type="button"
                 className="tCardBtnSecondary"
                 disabled={locked}
-                onClick={() => setWritingMessage(false)}
+                onClick={() => setEditorMode("answer")}
               >
                 填写回答
               </button>
