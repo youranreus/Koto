@@ -417,7 +417,7 @@ struct KotoIOSQuestionCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(state.collapsed ? "展开问题" : "收起问题")
+            .accessibilityHint(state.collapsed ? "展开提问" : "收起提问")
 
             if !state.collapsed {
                 ScrollViewReader { proxy in
@@ -476,7 +476,7 @@ struct KotoIOSQuestionCard: View {
                 Text("第 \(number) 题").monospacedDigit()
                 if let header = question.header { Text(header) }
                 Spacer()
-                if question.multiSelect { Text("多选") }
+                if question.multiSelect { Text("可多选") }
                 if !question.required { Text("选填") }
             }
             .font(.caption).foregroundStyle(Colors.textSecondary)

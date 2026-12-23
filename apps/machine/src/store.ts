@@ -224,6 +224,9 @@ export interface CreateAttachmentRecordInput {
   readonly hubBackedUpAt?: string;
 }
 
+const synchronousRequest =
+  "(kind <> 'elicitation' OR json_type(requested_schema_json, '$.async') IS NOT 'true')";
+
 interface RuntimeRequestRow {
   request_id: string;
   session_id: string;
@@ -3141,7 +3144,7 @@ export class MachineStore {
       const pendingRows = this.db
         .prepare(
           `SELECT * FROM runtime_requests
-           WHERE session_id = ? AND status = 'pending' AND request_id NOT LIKE 'async:%'
+           WHERE session_id = ? AND status = 'pending' AND ${synchronousRequest}
              AND (? IS NULL OR request_id = ?)
            ORDER BY created_at ASC, request_id ASC`,
         )
@@ -3343,13 +3346,12 @@ export class MachineStore {
       const orphanedRequests = this.db
         .prepare(
           `SELECT * FROM runtime_requests
-           WHERE status = 'pending'
+           WHERE status = 'pending' AND ${synchronousRequest}
            ORDER BY created_at ASC, request_id ASC`,
         )
         .all() as unknown as RuntimeRequestRow[];
 
       for (const reqRow of orphanedRequests) {
-        if (reqRow.request_id.startsWith("async:")) continue;
         this.db
           .prepare(
             `UPDATE runtime_requests
@@ -3651,7 +3653,7 @@ export class MachineStore {
       pendingCount > 0 &&
       this.db
         .prepare(
-          "SELECT 1 FROM runtime_requests WHERE session_id = ? AND status='pending' AND request_id NOT LIKE 'async:%'",
+          `SELECT 1 FROM runtime_requests WHERE session_id = ? AND status='pending' AND ${synchronousRequest}`,
         )
         .get(sessionId)
         ? "awaiting_approval"

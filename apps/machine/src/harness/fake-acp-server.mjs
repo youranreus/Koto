@@ -465,6 +465,18 @@ async function handlePrompt(id, params) {
       };
       const call = async (input) => client.callTool({ name: "koto_ask_user", arguments: input });
       const rejected = await call({ ...args, sessionId: "someone-else" });
+      const duplicate = await call({
+        questions: [
+          {
+            id: "duplicate",
+            question: "重复",
+            options: [
+              { label: "甲", value: "x" },
+              { label: "乙", value: "x" },
+            ],
+          },
+        ],
+      });
       const task = call(args);
       if (promptText.includes("CANCEL")) {
         setTimeout(() => client.close(), 200);
@@ -478,6 +490,7 @@ async function handlePrompt(id, params) {
           text: JSON.stringify({
             listed: tools.some((t) => t.name === "koto_ask_user"),
             rejected: rejected.isError,
+            duplicate: duplicate.isError,
             response: result.structuredContent,
           }),
         },

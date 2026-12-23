@@ -19,7 +19,7 @@ const questionAnswer = z.strictObject({
   text: z.string().trim().min(1).optional(),
 });
 export const answerSchema = targetSchema.extend({
-  answers: z.array(questionAnswer).nonempty().optional(),
+  answers: z.array(questionAnswer).optional(),
   requestId: z.string().min(1),
   decision: runtimeRequestDecisionSchema,
   selectedOptionId: z.string().min(1).optional(),
@@ -93,11 +93,7 @@ const questionsSchema = z
 export type RuntimeQuestion = z.infer<typeof questionsSchema>[number];
 
 export function isAsyncQuestion(request: RuntimeRequest) {
-  return (
-    request.kind === "elicitation" &&
-    request.requestedSchema?.async === true &&
-    request.requestId.startsWith("async:")
-  );
+  return request.kind === "elicitation" && request.requestedSchema?.async === true;
 }
 
 export function runtimeQuestions(request: RuntimeRequest) {

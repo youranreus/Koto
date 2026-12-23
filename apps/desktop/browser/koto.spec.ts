@@ -7226,3 +7226,35 @@ test("小窗口长提问从题首显示，滚动选项时仍可输入和提交",
     .poll(() => calls.at(-1))
     .toMatchObject({ kind: "answer", answers: [{ id: "one", text: "其他版本" }] });
 });
+
+test("所有问题选填时可以直接提交空回答", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "optional",
+              kind: "elicitation",
+              async: true,
+              title: "补充提问",
+              choices: [],
+              questions: [{ id: "note", question: "备注", required: false }],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  const submit = page.getByRole("button", { name: "提交回答" });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect
+    .poll(() => calls.filter((c) => c.kind === "answer"))
+    .toMatchObject([{ decision: "accept", answers: [] }]);
+});

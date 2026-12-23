@@ -312,6 +312,7 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       ).messages;
     await mux.request("mind.session.send", { sessionId, text: "[QUESTION_MIND]" });
     await waitFor(() => events.some((e) => e.event === "mind.turn.completed"), 3000, "question");
+    await waitFor(() => live.some((e) => e.event === "mind.message.delta"), 3000, "question delta");
     expect(JSON.stringify([live, events])).not.toContain("<koto-question>");
     expect(live.find((e) => e.event === "mind.message.delta")?.payload.delta).toBe("准备出发");
     const original = (await read()).at(-1);
@@ -319,7 +320,10 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       text: "准备出发",
       questionRequest: {
         status: "pending",
-        requestedSchema: { async: true, questions: [{ id: "route" }, { id: "notes" }] },
+        requestedSchema: {
+          async: true,
+          questions: [{ id: "first" }, { id: "route" }, { id: "notes" }],
+        },
       },
     });
     const requestId = original?.questionRequest?.requestId;
@@ -362,7 +366,7 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
       status: "resolved",
       responsePayload: params.questionResponse.responsePayload,
     });
-    expect(history.at(-1)?.text).toContain("路线\n海边（a）、山区（b）");
+    expect(history.at(-1)?.text).toContain("第 2 题 · 返程：路线\n海边、山区");
     expect(history.at(-1)?.text).toContain("早上");
   });
 

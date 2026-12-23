@@ -2756,7 +2756,7 @@ export class SessionManager {
           if (this.answering.has(request.requestId)) {
             throw new KotoTransportError(createKotoError("conflict", "正在提交回答。", true));
           }
-          if (request.requestId.startsWith("async:") && prompt) {
+          if (request.requestedSchema?.async === true && prompt) {
             this.answering.add(request.requestId);
             try {
               await this.promptSession({ sessionId: params.sessionId, prompt }, request.requestId);
@@ -2903,6 +2903,12 @@ export class SessionManager {
       : undefined;
     if (requestId && this.store.getRuntimeRequest(requestId))
       return Promise.resolve({ outcome: "cancelled" });
+    // Only adapter-owned source identity can mark a request asynchronous.
+    const requestedSchema = req.requestedSchema && { ...req.requestedSchema };
+    if (requestedSchema) {
+      if (requestId) requestedSchema.async = true;
+      else delete requestedSchema.async;
+    }
     const created = this.store.createRuntimeRequest({
       ...(requestId ? { requestId } : {}),
       sessionId,
@@ -2912,7 +2918,7 @@ export class SessionManager {
       ...(req.message !== undefined ? { message: req.message } : {}),
       ...(req.toolCall !== undefined ? { toolCall: req.toolCall } : {}),
       options,
-      ...(req.requestedSchema !== undefined ? { requestedSchema: req.requestedSchema } : {}),
+      ...(requestedSchema ? { requestedSchema } : {}),
     });
 
     this.onSessionEvent(sessionId, created.sessionEvent);

@@ -353,3 +353,13 @@ it("delivers multi-select values and custom answers by question id, omitting opt
     .poll(() => decisions[0])
     .toMatchObject({ content: { tools: ["a", "b"], why: "42" } });
 });
+
+it("accepts an empty group when every question is optional", async () => {
+  const { client, target, decisions } = await pending({
+    kind: "elicitation",
+    options: [],
+    requestedSchema: { questions: [{ id: "note", question: "备注", required: false }] },
+  });
+  await client.respondRuntime({ ...target, decision: "accept", answers: [] });
+  await expect.poll(() => decisions[0]).toMatchObject({ action: "accept", content: {} });
+});

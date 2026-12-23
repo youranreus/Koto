@@ -3,6 +3,7 @@ import type {
   RuntimeRequest,
   SessionRuntimeRequestRespondParams,
 } from "@koto/protocol";
+import { formatQuestionAnswers } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 
 function object(value: unknown): JsonObject {
@@ -53,37 +54,12 @@ export function answerText(request: RuntimeRequest, params: SessionRuntimeReques
   }
   if (params.decision === "decline" && schema?.dismissible === true) return "";
   if (params.decision !== "accept") invalid();
-  const content = params.responsePayload ?? {};
-  if (
-    Object.keys(content).some(
-      (k) => !["text", "selectedOptionId"].includes(k) && !questions.some((q) => q.id === k),
-    )
-  )
-    invalid();
-  return (
-    questions
-      .flatMap((q) => {
-        const answer = Object.hasOwn(content, q.id) ? content[q.id] : undefined;
-        if (answer === undefined && !q.required) return [];
-        const values = Array.isArray(answer) ? answer : [answer];
-        if (
-          (q.required && !values.length) ||
-          (!q.multiSelect &&
-            Array.isArray(answer) &&
-            !(
-              q.allowCustom &&
-              values.length === 2 &&
-              q.options.some((o) => o.value === values[0]) &&
-              !q.options.some((o) => o.value === values[1])
-            )) ||
-          new Set(values).size !== values.length ||
-          values.some((v) => !text(v) || (!q.allowCustom && !q.options.some((o) => o.value === v)))
-        )
-          invalid();
-        return [`${q.question}\n${values.join("、")}`];
-      })
-      .join("\n\n") || "已跳过所有可选问题"
-  );
+  const content = { ...params.responsePayload };
+  // Older single-answer clients include these aliases alongside the field ID.
+  for (const alias of ["text", "selectedOptionId"]) {
+    if (!questions.some((q) => q.id === alias)) delete content[alias];
+  }
+  return formatQuestionAnswers(questions, content, invalid);
 }
 
 // Native MCP and ACP form requests use a JSON Schema object. Keep the original

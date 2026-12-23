@@ -468,7 +468,13 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
         text: "请选环境",
         questions: [
           {
+            id: "previous",
+            required: false,
+            question: "部署到哪里？",
+          },
+          {
             id: "env",
+            header: "服务端",
             question: "部署到哪里？",
             allowCustom: false,
             options: [

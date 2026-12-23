@@ -2080,7 +2080,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         harnessSessionId: proc.harnessSessionId,
         kind: "elicitation",
         signal,
-        title: req.serverName ? `${req.serverName}: Input required` : "Input required",
+        title: "补充提问",
         ...(typeof req.message === "string" ? { message: req.message } : {}),
         options: [],
         ...(req.requestedSchema !== undefined

@@ -780,6 +780,7 @@ export {
   ptySpawnParamsSchema,
   ptySpawnResultSchema,
 } from "./pty.ts";
+export { formatQuestionAnswers, questionTitles } from "./questions.ts";
 export { buildProtocolJsonSchema } from "./schema.ts";
 export {
   antigravityPlanSteps,
