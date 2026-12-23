@@ -36,6 +36,11 @@ export function ElicitationCard({
   const [draft, setDraft] = useState<Draft>(
     () => drafts.get(draftKey) ?? { index: 0, collapsed: false, inputs: new Map() },
   );
+  // Keep a live message draft editable until the user switches to answering.
+  const [editorMode, setEditorMode] = useState<"message" | "answer" | "idle">(() => {
+    const active = document.activeElement;
+    return active?.matches('.composer [role="textbox"]') && active.textContent ? "message" : "idle";
+  });
   const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
   const [auto, setAuto] = useState<string>();
@@ -73,6 +78,7 @@ export function ElicitationCard({
   const canAdvance =
     current && valid(current) && (!last || (answers.length > 0 && questions.every(valid)));
   function update(patch: Partial<Draft>) {
+    setEditorMode("idle");
     setAuto(undefined);
     setFailed(false);
     const next = { ...draft, ...patch };
@@ -201,7 +207,7 @@ export function ElicitationCard({
         </button>
         {!collapsed &&
           (current ? (
-            <div key={current.id} className="tCardQuestionBlock koto-scroll-area">
+            <div key={`question:${current.id}`} className="tCardQuestionBlock koto-scroll-area">
               {request.message &&
                 request.message !== request.title &&
                 !questions.some((q) => q.question === request.message) && (
@@ -254,26 +260,25 @@ export function ElicitationCard({
                   })}
                 </fieldset>
               )}
-              {current.allowCustom !== false && (
-                <div className="questionInput">
-                  <ComposerEditor
-                    inline
-                    label="回答"
-                    context={draftKey + current.id}
-                    value={input.text}
-                    disabled={locked}
-                    placeholder="输入回答…"
-                    onSubmit={advance}
-                    onChange={(text) =>
-                      edit({ text, choices: current.multiSelect ? input.choices : [] })
-                    }
-                  />
-                </div>
-              )}
             </div>
           ) : (
             <p className="tCardStatusNote">暂不支持此提问格式。</p>
           ))}
+        {!collapsed && current && current.allowCustom !== false && editorMode !== "message" && (
+          <div key={`answer:${current.id}`} className="questionInput">
+            <ComposerEditor
+              autoFocus={editorMode === "answer"}
+              inline
+              label="回答"
+              context={draftKey + current.id}
+              value={input.text}
+              disabled={locked}
+              placeholder="输入回答…"
+              onSubmit={advance}
+              onChange={(text) => edit({ text, choices: current.multiSelect ? input.choices : [] })}
+            />
+          </div>
+        )}
       </div>
       {!collapsed && (
         <div className="tCardFooter">
@@ -289,6 +294,16 @@ export function ElicitationCard({
                     : ""}
           </span>
           <div className="tCardFooterRight">
+            {current && current.allowCustom !== false && editorMode === "message" && (
+              <button
+                type="button"
+                className="tCardBtnSecondary"
+                disabled={locked}
+                onClick={() => setEditorMode("answer")}
+              >
+                填写回答
+              </button>
+            )}
             {request.dismissible && (
               <button
                 type="button"
