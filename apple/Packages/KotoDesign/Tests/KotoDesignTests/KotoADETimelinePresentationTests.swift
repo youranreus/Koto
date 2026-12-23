@@ -374,4 +374,62 @@ struct KotoADETimelinePresentationTests {
         #expect(ctx.pendingApprovalTitle == "运行 swift test")
         #expect(ctx.pendingQuestionTitle == nil)
     }
+
+    @Test func runningSessionWithoutHydratedActiveTurnStillProjectsWorkingTurn() throws {
+        let runningSession = KotoCodingSession(
+            sessionId: "s-gap",
+            projectId: "p-1",
+            machineId: "m-1",
+            harnessId: .claude,
+            title: "Gap session",
+            cwd: "/repo",
+            status: .running,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .user,
+            capabilities: KotoHarnessCapabilities(
+                resumeSession: true,
+                loadSession: true,
+                listSessions: true,
+                cancelTurn: true,
+                steerTurn: true,
+                requestPermission: true,
+                thinkingStream: true,
+                planStream: false,
+                diffStream: false,
+                imageInput: true,
+                embeddedContext: true,
+                rewindCheckpoint: false
+            ),
+            sessionSeq: 2,
+            activeTurnId: nil,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: true,
+            createdAt: "2026-12-23T09:00:00Z",
+            updatedAt: "2026-12-23T09:00:01Z",
+            lastActivityAt: "2026-12-23T09:00:01Z"
+        )
+        let detail = SessionDetailState(
+            sessionId: "s-gap",
+            activeTurn: nil,
+            transcript: [
+                TranscriptEntry(
+                    id: "action:a1",
+                    seq: 2,
+                    turnId: "turn-9",
+                    timestamp: "2026-12-23T09:00:01Z",
+                    kind: .userMessage(text: "hello", attachments: [], clientActionId: "a1", deliveryState: .confirmed(seq: 2))
+                )
+            ]
+        )
+
+        let timeline = KotoTimelinePresentation.build(from: detail, session: runningSession)
+        let runningTurns = timeline.adeSegments.compactMap { segment -> KotoADEAssistantTurn? in
+            if case .assistantTurn(let turn) = segment, turn.isRunning { return turn }
+            return nil
+        }
+        #expect(runningTurns.count == 1)
+        #expect(runningTurns.first?.turnId == "turn-9")
+    }
 }

@@ -50,7 +50,9 @@ public struct KotoIOSMessageLayout {
         readingLine: CGFloat,
         spacing: CGFloat = 14,
         anchorID: String? = nil,
-        spacingBetween: ((Row, Row) -> CGFloat?)? = nil
+        spacingBetween: ((Row, Row) -> CGFloat?)? = nil,
+        defaultHeight: CGFloat = 180,
+        fallbackHeights: [Row: CGFloat] = [:]
     ) -> CGFloat {
         // During a pull past the top the reading line can be above the first
         // message. A header is not a stable anchor for a prepend below it.
@@ -67,7 +69,7 @@ public struct KotoIOSMessageLayout {
         for (index, key) in rows.enumerated() {
             if key == anchor { correction = y - oldTop }
             tops.append(y)
-            let h = heights[key] ?? (key == .header || key == .footer ? 0 : 180)
+            let h = heights[key] ?? (key == .header || key == .footer ? 0 : (fallbackHeights[key] ?? defaultHeight))
             if h > 0 {
                 let nextKey = index + 1 < rows.count ? rows[index + 1] : nil
                 let gap = nextKey.flatMap { spacingBetween?(key, $0) } ?? spacing

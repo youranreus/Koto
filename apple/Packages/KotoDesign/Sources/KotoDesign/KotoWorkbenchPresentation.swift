@@ -752,7 +752,22 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
                 isRunning: isTurnRunning
             )
             activeStream = stream.hasContent ? stream : nil
-        } else if isTurnRunning, let turnId = detail.activeTurn?.turnId ?? session?.activeTurnId {
+        } else if isTurnRunning {
+            let trailingUserEntry = entries.last(where: { entry in
+                switch entry.kind {
+                case .strategyUpdated, .harnessLifecycle:
+                    return false
+                default:
+                    return true
+                }
+            })
+            let fallbackTurnId: String = {
+                if let entry = trailingUserEntry, case .userMessage = entry.kind {
+                    return entry.turnId ?? "pending:\(entry.id)"
+                }
+                return "running:\(detail.sessionId)"
+            }()
+            let turnId = detail.activeTurn?.turnId ?? session?.activeTurnId ?? fallbackTurnId
             activeStream = KotoActiveStreamPresentation(
                 turnId: turnId,
                 thinking: "",

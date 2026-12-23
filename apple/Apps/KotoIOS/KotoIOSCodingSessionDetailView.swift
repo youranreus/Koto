@@ -8,9 +8,23 @@ struct KotoIOSCodingSessionDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var model: KotoIOSModel
+    var routeId: String = ""
+
+    private var isNewSessionMode: Bool {
+        routeId == KotoIOSModel.newRoute && model.activeCodingSessionId == nil
+    }
+
+    private var timelineIdentity: String {
+        routeId == KotoIOSModel.newRoute ? KotoIOSModel.newRoute : (model.activeCodingSessionId ?? routeId)
+    }
+
+    private var canCheckNewCreationOutcome: Bool {
+        guard model.store.isHubConnected, let machine = model.newDraft.target?.machine else { return false }
+        return model.store.machinesById[machine]?.status == .online && !model.isReconcilingNewCreation
+    }
 
     private var readTarget: VisibleReadTarget? {
-        guard scenePhase == .active, !model.isCodingDiffViewActive, model.selectedTab == .sessions,
+        guard scenePhase == .active, !isNewSessionMode, !model.isCodingDiffViewActive, model.selectedTab == .sessions,
               !model.isSessionSettingsSheetPresented, !model.isApprovalSheetPresented,
               !model.isHandoffSheetPresented, fileReference == nil,
               let id = model.activeCodingSessionId else { return nil }
@@ -32,12 +46,17 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var reopening = false
     @State private var fileReference: FileReference?
     @State private var confirmReturnUnknownEntryId: String?
+    @State private var newCreationSentISO = ISO8601DateFormatter().string(from: Date())
 
     private struct CodingRowContext: Hashable {
         let skills: Set<String>
         let workingContext: KotoCodingWorkingStateContext
         let reconcilingEntryIds: Set<String>
         let isWritable: Bool
+        let isNewSessionMode: Bool
+        let canRetryNewCreation: Bool
+        let canCheckNewCreationOutcome: Bool
+        let isReconcilingNewCreation: Bool
     }
 
     private struct FileReference: Identifiable {
@@ -60,6 +79,16 @@ struct KotoIOSCodingSessionDetailView: View {
     }
 
     private var skillSource: SkillSource? {
+        if isNewSessionMode {
+            guard let target = model.newDraft.target,
+                  let project = model.store.projectsById[target.project] else { return nil }
+            return SkillSource(
+                machine: target.machine,
+                harness: target.harness,
+                cwd: project.rootPath,
+                online: model.store.isMachineWritable(target.machine)
+            )
+        }
         guard let session = model.activeCodingSession else { return nil }
         return SkillSource(machine: session.machineId, harness: session.harnessId,
                            cwd: session.cwd, online: model.store.isMachineWritable(session.machineId))
@@ -102,10 +131,20 @@ struct KotoIOSCodingSessionDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { sessionTitle }
-                .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .topBarTrailing) { diffToggle }
-                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .principal) {
+                if isNewSessionMode {
+                    NewCodingHeaderTitle(model: model)
+                } else {
+                    sessionTitle
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .topBarTrailing) {
+                if !isNewSessionMode {
+                    diffToggle
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             Color.clear.frame(height: 16)
@@ -115,7 +154,12 @@ struct KotoIOSCodingSessionDetailView: View {
         .scrollEdgeEffectHidden(false, for: .vertical)
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !model.isCodingDiffViewActive {
+            if isNewSessionMode {
+                NewCodingComposerInset(model: model, skills: skillNames) {
+                    newCreationSentISO = ISO8601DateFormatter().string(from: Date())
+                    scrollToBottomToken += 1
+                }
+            } else if !model.isCodingDiffViewActive {
                 bottomComposerInset
             }
         }
@@ -159,7 +203,11 @@ struct KotoIOSCodingSessionDetailView: View {
         ) {
             if let entryId = confirmReturnUnknownEntryId {
                 confirmReturnUnknownEntryId = nil
-                model.editFailedCodingUserMessage(entryId: entryId)
+                if isNewSessionMode {
+                    model.returnPendingCreationToDraft()
+                } else {
+                    model.editFailedCodingUserMessage(entryId: entryId)
+                }
             }
         }
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.isCodingDiffViewActive)
@@ -286,8 +334,10 @@ struct KotoIOSCodingSessionDetailView: View {
     // MARK: - Session Timeline (Solid Opaque Content Surface)
 
     private var sessionTimelineView: some View {
-        let session = model.activeCodingSession
-        let timeline = model.activeCodingTimeline
+        let session = isNewSessionMode ? nil : model.activeCodingSession
+        let timeline = isNewSessionMode
+            ? KotoTimelinePresentation.build(from: nil, session: nil)
+            : model.activeCodingTimeline
         let isMindOrigin = (session?.origin == .mind)
         let firstUserEntryId: String? = timeline.items.first(where: { item in
             if case .entry(let entry) = item, case .userMessage = entry.kind {
@@ -296,53 +346,64 @@ struct KotoIOSCodingSessionDetailView: View {
             return false
         })?.id
 
-        let all = timeline.adeSegments
+        let newProjection = isNewSessionMode
+            ? NewCodingTimelineProjection.build(model: model, sentTimestampISO: newCreationSentISO)
+            : nil
+        let all = newProjection?.segments ?? timeline.adeSegments
         let ids = all.map(\.id)
         let sessionID = model.activeCodingSessionId
-        let start = history.start(in: ids, session: sessionID)
+        let start = isNewSessionMode ? 0 : history.start(in: ids, session: sessionID)
         let segments = Array(all.dropFirst(start))
         let isTargetMachineOnline = model.activeCodingMachine?.status == .online
-        var workingContextByTurnId: [String: KotoCodingWorkingStateContext] = [:]
-        var activeWorkingContext = KotoCodingWorkingStateContext.idle
-        for segment in segments {
-            guard case .assistantTurn(let turn) = segment, turn.isRunning else { continue }
-            let ctx = KotoCodingWorkingStateContext.resolve(
-                for: turn,
-                in: segments,
-                session: session,
-                harnessDisplayName: model.activeCodingHarnessDisplayName,
-                isStopping: model.isStoppingActiveCodingTurn,
-                isHubConnected: model.store.isHubConnected,
-                isTargetMachineOnline: isTargetMachineOnline,
-                pendingRuntimeRequests: timeline.pendingRuntimeRequests
-            )
-            workingContextByTurnId[turn.id] = ctx
-            activeWorkingContext = ctx
+        var workingContextByTurnId: [String: KotoCodingWorkingStateContext] = newProjection?.workingContextByTurnId ?? [:]
+        var activeWorkingContext = newProjection?.activeWorkingContext ?? KotoCodingWorkingStateContext.idle
+        if !isNewSessionMode {
+            for segment in segments {
+                guard case .assistantTurn(let turn) = segment, turn.isRunning else { continue }
+                let ctx = KotoCodingWorkingStateContext.resolve(
+                    for: turn,
+                    in: segments,
+                    session: session,
+                    harnessDisplayName: model.activeCodingHarnessDisplayName,
+                    isStopping: model.isStoppingActiveCodingTurn,
+                    isHubConnected: model.store.isHubConnected,
+                    isTargetMachineOnline: isTargetMachineOnline,
+                    pendingRuntimeRequests: timeline.pendingRuntimeRequests
+                )
+                workingContextByTurnId[turn.id] = ctx
+                activeWorkingContext = ctx
+            }
         }
         let rowContext = CodingRowContext(
             skills: skillNames,
             workingContext: activeWorkingContext,
             reconcilingEntryIds: model.reconcilingCodingEntryIds,
-            isWritable: model.isActiveCodingSessionWritable
+            isWritable: model.isActiveCodingSessionWritable,
+            isNewSessionMode: isNewSessionMode,
+            canRetryNewCreation: model.newDraft.canSend(using: model.store),
+            canCheckNewCreationOutcome: canCheckNewCreationOutcome,
+            isReconcilingNewCreation: model.isReconcilingNewCreation
         )
         return GeometryReader { geometry in
             ConversationTimeline(
                 insets: geometry.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
                 entries: segments, bottomToken: scrollToBottomToken, controls: scrollControls,
                 header: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
-                    if start > 0 {
-                        Button("加载更早的消息") {
-                            history.update(ids, session: sessionID, earlier: true)
+                    if !isNewSessionMode {
+                        if start > 0 {
+                            Button("加载更早的消息") {
+                                history.update(ids, session: sessionID, earlier: true)
+                            }
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    if let error = model.codingInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
-                    if let session, let sourceID = session.handoffFromSessionId {
-                        handoffLineageBanner(session: session, sourceSessionId: sourceID)
-                    }
-                    if segments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
-                        emptySessionTimelinePlaceholder(session: session)
+                        if let error = model.codingInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
+                        if let session, let sourceID = session.handoffFromSessionId {
+                            handoffLineageBanner(session: session, sourceSessionId: sourceID)
+                        }
+                        if segments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
+                            emptySessionTimelinePlaceholder(session: session)
+                        }
                     }
                 }),
                 footer: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
@@ -421,9 +482,11 @@ struct KotoIOSCodingSessionDetailView: View {
                     ))
                 }
             )
-            .id(sessionID)
+            .id(timelineIdentity)
             .onChange(of: ids, initial: true) { _, ids in
-                history.update(ids, session: sessionID)
+                if !isNewSessionMode {
+                    history.update(ids, session: sessionID)
+                }
             }
             .sheet(item: $selected) { item in
                 MessageGallery(selected: item.id, ids: item.ids) { id in
@@ -512,17 +575,30 @@ struct KotoIOSCodingSessionDetailView: View {
 
                 switch deliveryState {
                 case .failed(let error):
-                    let isReconciling = model.reconcilingCodingEntryIds.contains(entryId)
-                    KotoIOSCodingDeliveryFooter(
-                        mode: error.isUnknownSendOutcome ? .unknown(message: error.message) : .failed(message: error.message),
-                        canRetry: model.isActiveCodingSessionWritable,
-                        canCheckOutcome: model.isActiveCodingSessionWritable && !isReconciling,
-                        isReconciling: isReconciling,
-                        onRetry: { model.retryFailedCodingUserMessage(entryId: entryId) },
-                        onEditFailed: { model.editFailedCodingUserMessage(entryId: entryId) },
-                        onCheckOutcome: { model.reconcileUnknownCodingUserMessage(entryId: entryId) },
-                        onRequestReturnUnknown: { confirmReturnUnknownEntryId = entryId }
-                    )
+                    if isNewSessionMode {
+                        KotoIOSCodingDeliveryFooter(
+                            mode: error.isUnknownSendOutcome ? .unknown(message: error.message) : .failed(message: error.message),
+                            canRetry: model.newDraft.canSend(using: model.store),
+                            canCheckOutcome: canCheckNewCreationOutcome,
+                            isReconciling: model.isReconcilingNewCreation,
+                            onRetry: { model.sendFirstMessage() },
+                            onEditFailed: { model.editFailedNewCreation() },
+                            onCheckOutcome: { model.checkPendingCreationResult() },
+                            onRequestReturnUnknown: { confirmReturnUnknownEntryId = entryId }
+                        )
+                    } else {
+                        let isReconciling = model.reconcilingCodingEntryIds.contains(entryId)
+                        KotoIOSCodingDeliveryFooter(
+                            mode: error.isUnknownSendOutcome ? .unknown(message: error.message) : .failed(message: error.message),
+                            canRetry: model.isActiveCodingSessionWritable,
+                            canCheckOutcome: model.isActiveCodingSessionWritable && !isReconciling,
+                            isReconciling: isReconciling,
+                            onRetry: { model.retryFailedCodingUserMessage(entryId: entryId) },
+                            onEditFailed: { model.editFailedCodingUserMessage(entryId: entryId) },
+                            onCheckOutcome: { model.reconcileUnknownCodingUserMessage(entryId: entryId) },
+                            onRequestReturnUnknown: { confirmReturnUnknownEntryId = entryId }
+                        )
+                    }
                 case .pending, .confirmed:
                     EmptyView()
                 }

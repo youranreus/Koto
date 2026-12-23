@@ -277,11 +277,11 @@ extension NewCodingDraft {
             files.allSatisfy(\.ready)
     }
 
-    public func send(using store: KotoStore) async -> Result {
+    public func send(using store: KotoStore, clientActionId: String? = nil) async -> Result {
         guard pendingID == nil else { return .pending }
         rejection = nil
         guard canSend(using: store), let target else { return .rejected }
-        let id = UUID().uuidString
+        let id = clientActionId ?? UUID().uuidString
         state.action = id
         guard !saveFailed else {
             state.action = nil

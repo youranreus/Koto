@@ -2353,6 +2353,7 @@ public final class KotoStore {
         detail.isStale = false
 
         // Re-attach any pending/failed or ahead-of-snapshot confirmed bubbles not yet in snapshot
+        let previousDetail = sessionDetailsById[sessionId]
         for newer in existingConfirmedNewer {
             if !detail.transcript.contains(where: { $0.id == newer.id || ($0.seq != nil && $0.seq == newer.seq) }) {
                 detail.transcript.append(newer)
@@ -2360,6 +2361,14 @@ public final class KotoStore {
                     detail.lastSessionSeq = max(detail.lastSessionSeq, seq)
                 }
             }
+        }
+        if detail.activeTurn == nil,
+           let previousDetail,
+           previousDetail.epochId == snapshot.epochId,
+           let previousActiveTurn = previousDetail.activeTurn,
+           existingConfirmedNewer.contains(where: { $0.turnId == previousActiveTurn.turnId }),
+           detail.finalizedReplyTurnId != previousActiveTurn.turnId {
+            detail.activeTurn = previousActiveTurn
         }
         for pending in existingPendingOrFailed {
             if !detail.transcript.contains(where: { $0.id == pending.id }) {
@@ -2769,6 +2778,32 @@ public final class KotoStore {
             let attachments = payload.attachments ?? []
             let steered = payload.steered == true
             let actionId = payload.clientActionId ?? frame.clientActionId
+            // Live `session.user_message` (seq N) arrives one frame before `session.turn.started`
+            // (seq N+1). Seed `activeTurn` immediately when idle so promoting the pending bubble
+            // never drops the working state row for a frame between the two events.
+            func seedActiveTurnIfStarting() {
+                let turnId = payload.turnId
+                guard emitNotices, !steered, detail.activeTurn == nil,
+                      !turnId.isEmpty,
+                      detail.finalizedReplyTurnId != turnId else {
+                    return
+                }
+                let existingSession = sessionsById[detail.sessionId]
+                detail.activeTurn = KotoSessionTurn(
+                    turnId: turnId,
+                    sessionId: detail.sessionId,
+                    status: .running,
+                    prompt: payload.text,
+                    runtimeMode: existingSession?.runtimeMode ?? .approvalRequired,
+                    interactionMode: existingSession?.interactionMode ?? .default,
+                    clientActionId: actionId,
+                    stopReason: nil,
+                    errorMessage: nil,
+                    createdAt: frame.timestamp,
+                    startedAt: frame.timestamp,
+                    completedAt: nil
+                )
+            }
             if let actionId {
                 let targetId = Self.actionEntryId(actionId)
                 if let existingIndex = detail.transcript.firstIndex(where: { $0.id == targetId }) {
@@ -2783,6 +2818,7 @@ public final class KotoStore {
                         deliveryState: .confirmed(seq: frame.seq),
                         steered: steered
                     )
+                    seedActiveTurnIfStarting()
                     return
                 }
             }
@@ -2802,6 +2838,7 @@ public final class KotoStore {
                     )
                 )
             )
+            seedActiveTurnIfStarting()
 
         case .sessionAssistantMessage:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionAssistantMessagePayload.self, from: frame.payload) else {

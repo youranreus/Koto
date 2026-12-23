@@ -26,15 +26,9 @@ struct KotoIOSRootView: View {
                     mainShell
                         .toolbar(.hidden, for: .navigationBar)
                         .navigationDestination(for: String.self) { sessionId in
-                            Group {
-                                if sessionId == KotoIOSModel.newRoute && model.activeCodingSessionId == nil {
-                                    NewCodingPage(model: model)
-                                } else {
-                                    KotoIOSCodingSessionDetailView(model: model)
-                                }
-                            }
-                            .id(sessionId)
-                            .onDisappear {
+                            KotoIOSCodingSessionDetailView(model: model, routeId: sessionId)
+                                .id(sessionId)
+                                .onDisappear {
                                 if sessionId == KotoIOSModel.newRoute {
                                     guard model.codingPath.isEmpty else { return }
                                     if !model.newDraft.hasContent { model.newDraft.discard() }

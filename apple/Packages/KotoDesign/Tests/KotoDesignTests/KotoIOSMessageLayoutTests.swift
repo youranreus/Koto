@@ -104,6 +104,44 @@ struct KotoIOSMessageLayoutTests {
         #expect(layout.tops[3] == 106)
     }
 
+    @Test func liveAppendWithZeroDefaultHeightDoesNotOvershootBeforeMeasurement() {
+        var layout = KotoIOSMessageLayout()
+        let sizes: [KotoIOSMessageLayout.Row: CGFloat] = [
+            .message("u1"): 50,
+            .message("a1"): 80,
+        ]
+        _ = layout.update(messageIDs: ["u1", "a1"], heights: sizes, readingLine: 0)
+        let beforeHeight = layout.height
+
+        _ = layout.update(
+            messageIDs: ["u1", "a1", "u2", "mind-waiting"],
+            heights: sizes,
+            readingLine: 0,
+            defaultHeight: 0
+        )
+        #expect(layout.height == beforeHeight)
+    }
+
+    @Test func tailReplacementFallbackHeightKeepsHeightStableAcrossIdSwap() {
+        var layout = KotoIOSMessageLayout()
+        var sizes: [KotoIOSMessageLayout.Row: CGFloat] = [
+            .message("u1"): 50,
+            .message("ade-turn-pending:u1"): 26,
+        ]
+        _ = layout.update(messageIDs: ["u1", "ade-turn-pending:u1"], heights: sizes, readingLine: 0)
+        let beforeHeight = layout.height
+
+        sizes[.message("ade-turn-pending:u1")] = nil
+        _ = layout.update(
+            messageIDs: ["u1", "ade-turn-real-1"],
+            heights: sizes,
+            readingLine: 0,
+            defaultHeight: 0,
+            fallbackHeights: [.message("ade-turn-real-1"): 26]
+        )
+        #expect(layout.height == beforeHeight)
+    }
+
     @Test func cachedRichTextKeepsMarkdownStructure() throws {
         let cache = KotoBubbleMarkdownCache()
         let text = "**hello**\n\n| Title | Value |\n| --- | --- |\n| name | 1 |"

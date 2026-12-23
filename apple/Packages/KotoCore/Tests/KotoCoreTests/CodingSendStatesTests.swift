@@ -668,4 +668,55 @@ struct CodingSendStatesTests {
             Issue.record("Expected inline .failed user message, got \(failedEntry.kind)")
         }
     }
+
+    @Test func liveUserMessageSeedsActiveTurnBeforeTurnStartedArrives() {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession(sessionId: "sess-live-gap", status: .idle)
+        store.sessionsById["sess-live-gap"] = session
+        store.sessionDetailsById["sess-live-gap"] = SessionDetailState(
+            sessionId: "sess-live-gap",
+            epochId: "epoch-1",
+            lastSessionSeq: 1,
+            transcript: [
+                TranscriptEntry(
+                    id: KotoStore.actionEntryId("act-1"),
+                    seq: nil,
+                    turnId: nil,
+                    timestamp: "2026-12-23T12:00:00Z",
+                    kind: .userMessage(
+                        text: "hello",
+                        attachments: [],
+                        clientActionId: "act-1",
+                        deliveryState: .pending
+                    )
+                )
+            ]
+        )
+
+        let userEvent = KotoEventFrame(
+            type: "event",
+            channel: "session:sess-live-gap",
+            event: "session.user_message",
+            seq: 2,
+            epochId: "epoch-1",
+            timestamp: "2026-12-23T12:00:01Z",
+            payload: [
+                "sessionId": .string("sess-live-gap"),
+                "turnId": .string("turn-2"),
+                "text": .string("hello"),
+                "clientActionId": .string("act-1"),
+            ],
+            clientActionId: "act-1"
+        )
+        store.applySessionEvent(userEvent)
+
+        let detail = store.sessionDetailsById["sess-live-gap"]
+        #expect(detail?.activeTurn?.turnId == "turn-2")
+        #expect(detail?.activeTurn?.status == .running)
+        if case .userMessage(_, _, _, .confirmed(let seq), _) = detail?.transcript.first?.kind {
+            #expect(seq == 2)
+        } else {
+            Issue.record("Expected pending user message to promote to .confirmed(seq: 2)")
+        }
+    }
 }

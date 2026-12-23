@@ -60,11 +60,13 @@ extension KotoIOSModel {
 
     func sendFirstMessage() {
         guard !creating, newDraft.canSend(using: store) else { return }
+        let actionId = UUID().uuidString
+        activeNewCreationActionId = actionId
         creating = true
         draftError = nil
         newCreationFailureMessage = nil
         Task {
-            let result = await newDraft.send(using: store)
+            let result = await newDraft.send(using: store, clientActionId: actionId)
             creating = false
             handleCreation(result)
         }
@@ -73,12 +75,14 @@ extension KotoIOSModel {
     func editFailedNewCreation() {
         newCreationFailureMessage = nil
         draftError = nil
+        activeNewCreationActionId = nil
         newDraft.clearRejection()
     }
 
     func returnPendingCreationToDraft() {
         newCreationFailureMessage = nil
         draftError = nil
+        activeNewCreationActionId = nil
         newDraft.returnPendingToDraft()
     }
 
@@ -123,13 +127,16 @@ extension KotoIOSModel {
         switch result {
         case .pending: break
         case .deleted:
+            activeNewCreationActionId = nil
             newCreationFailureMessage = nil
             if visible { codingPath = [] }
             showFeedback(newDraft.rejection ?? "会话已删除")
         case .rejected:
+            activeNewCreationActionId = nil
             let message = newDraft.rejection ?? "未能新建会话，请检查项目和智能体后重试"
             if visible { newCreationFailureMessage = message } else { showFeedback(message) }
         case .accepted(let id), .retry(let id):
+            activeNewCreationActionId = nil
             newCreationFailureMessage = nil
             if visible {
                 openCodingSession(id, refreshDirectoryIfMissing: true, inPlace: true)
@@ -360,83 +367,98 @@ struct NewCodingTargetSheet: View {
     }
 }
 
-struct NewCodingPage: View {
-    @Bindable var model: KotoIOSModel
-    @State private var focus = false
-    @State private var selection = ComposerSelection()
-    @State private var scrollControls = ConversationScrollControls()
-    @State private var scrollToBottomToken = 0
-    @State private var sentTimestampMs = Date().timeIntervalSince1970 * 1000
-    @State private var confirmReturnUnknown = false
-    @State private var retry = 0
-    @State private var uploadFailed = false
-
-    fileprivate enum TimelineRow: Identifiable, Equatable {
-        enum DeliveryOutcome: Equatable {
-            case sending
-            case failed(String)
-            case unknown(String)
+enum NewCodingTimelineProjection {
+    @MainActor
+    static func build(
+        model: KotoIOSModel,
+        sentTimestampISO: String
+    ) -> (
+        segments: [KotoADETimelineSegment],
+        workingContextByTurnId: [String: KotoCodingWorkingStateContext],
+        activeWorkingContext: KotoCodingWorkingStateContext
+    ) {
+        let draft = model.newDraft
+        let isUnknownOutcome = !model.creating && draft.pendingID != nil
+        let isExplicitFailure = !model.creating && draft.pendingID == nil && model.newCreationFailureMessage != nil
+        guard model.creating || isUnknownOutcome || isExplicitFailure else {
+            return ([], [:], .idle)
         }
+        let actionId = draft.pendingID ?? model.activeNewCreationActionId ?? "new-coding"
+        let userEntryId = KotoStore.actionEntryId(actionId)
+        let attachments = draft.files.compactMap(\.metadata)
 
-        case user(id: String, text: String, timestampMs: Double, attachments: [ReaderRow.Attachment], outcome: DeliveryOutcome)
-        case working(id: String, startingLabel: String)
-
-        var id: String {
-            switch self {
-            case .user(let id, _, _, _, _), .working(let id, _):
-                return id
+        if model.creating {
+            let userEntry = TranscriptEntry(
+                id: userEntryId,
+                seq: nil,
+                turnId: nil,
+                timestamp: sentTimestampISO,
+                kind: .userMessage(
+                    text: draft.prompt,
+                    attachments: attachments,
+                    clientActionId: actionId,
+                    deliveryState: .pending
+                )
+            )
+            let syntheticDetail = SessionDetailState(
+                sessionId: KotoIOSModel.newRoute,
+                transcript: [userEntry]
+            )
+            let segments = KotoTimelinePresentation.build(from: syntheticDetail, session: nil).adeSegments
+            let startingLabel = KotoHarnessDescriptor.formatStartingLabel(
+                for: draft.target?.harness,
+                catalogDisplayName: model.draftAgent?.displayName
+            )
+            let ctx = KotoCodingWorkingStateContext(
+                startingLabel: startingLabel,
+                isStopping: false,
+                isReconnecting: false,
+                pendingApprovalTitle: nil,
+                pendingQuestionTitle: nil
+            )
+            var workingByTurn: [String: KotoCodingWorkingStateContext] = [:]
+            for segment in segments {
+                if case .assistantTurn(let turn) = segment, turn.isRunning {
+                    workingByTurn[turn.id] = ctx
+                }
             }
+            return (segments, workingByTurn, ctx)
         }
-    }
 
-    private struct RowContext: Hashable {
-        let skills: Set<String>
-        let canRetry: Bool
-        let canCheckOutcome: Bool
-        let isReconciling: Bool
-    }
-
-    private struct SkillSource: Equatable {
-        let machine: String
-        let harness: KotoHarnessId
-        let cwd: String
-        let online: Bool
-    }
-
-    private var skillSource: SkillSource? {
-        guard let target = draft.target,
-              let project = store.projectsById[target.project] else { return nil }
-        return SkillSource(
-            machine: target.machine,
-            harness: target.harness,
-            cwd: project.rootPath,
-            online: store.isMachineWritable(target.machine)
+        let failureError: KotoError
+        if isUnknownOutcome {
+            let message = draft.rejection ?? "连接中断或回执延迟，发送结果尚未确认。为避免重复发送，请先核对发送结果。"
+            failureError = KotoError(code: .timeout, message: message, retryable: true)
+        } else {
+            failureError = KotoError(
+                code: .internalError,
+                message: model.newCreationFailureMessage ?? "未能新建会话，请检查项目和智能体后重试",
+                retryable: true
+            )
+        }
+        let failedEntry = TranscriptEntry(
+            id: userEntryId,
+            seq: nil,
+            turnId: nil,
+            timestamp: sentTimestampISO,
+            kind: .userMessage(
+                text: draft.prompt,
+                attachments: attachments,
+                clientActionId: actionId,
+                deliveryState: .failed(failureError)
+            )
         )
+        return ([.userMessage(failedEntry)], [:], .idle)
     }
+}
 
-    private var skillNames: Set<String> {
-        guard let source = skillSource else { return [] }
-        return Set(store.cachedHarnessSkills(
-            machineId: source.machine, harnessId: source.harness, cwd: source.cwd
-        ).map(\.name))
-    }
+struct NewCodingHeaderTitle: View {
+    @Bindable var model: KotoIOSModel
 
     private var draft: NewCodingDraft { model.newDraft }
     private var store: KotoStore { model.store }
-    private var isUnknownOutcome: Bool { !model.creating && draft.pendingID != nil }
-    private var isExplicitFailure: Bool { !model.creating && draft.pendingID == nil && model.newCreationFailureMessage != nil }
-    private var isComposerLocked: Bool { model.creating || isUnknownOutcome || isExplicitFailure }
-
-    private var startingLabel: String {
-        KotoHarnessDescriptor.formatStartingLabel(
-            for: draft.target?.harness,
-            catalogDisplayName: model.draftAgent?.displayName
-        )
-    }
-
-    private var canCheckPendingOutcome: Bool {
-        guard store.isHubConnected, let machine = draft.target?.machine else { return false }
-        return store.machinesById[machine]?.status == .online && !model.isReconcilingNewCreation
+    private var isLocked: Bool {
+        model.creating || draft.pendingID != nil || model.newCreationFailureMessage != nil
     }
 
     private var subtitle: String {
@@ -444,6 +466,36 @@ struct NewCodingPage: View {
         return [store.machinesById[target.machine]?.name ?? "设备已失效",
                 store.projectsById[target.project]?.name ?? "项目已失效",
                 model.draftAgent?.displayName ?? "智能体不可用"].joined(separator: " · ")
+    }
+
+    var body: some View {
+        Button { model.choosingTarget = true } label: {
+            VStack(spacing: 1) {
+                Text("新建会话").font(.subheadline.weight(.semibold))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .kotoFloatingControlGlass(interactive: true)
+        }
+        .buttonStyle(.plain)
+        .disabled(isLocked || draft.importingPhoto)
+    }
+}
+
+struct NewCodingComposerInset: View {
+    @Bindable var model: KotoIOSModel
+    let skills: Set<String>
+    let onDidStartCreating: () -> Void
+
+    @State private var focus = false
+    @State private var selection = ComposerSelection()
+    @State private var retry = 0
+    @State private var uploadFailed = false
+
+    private var draft: NewCodingDraft { model.newDraft }
+    private var store: KotoStore { model.store }
+    private var isComposerLocked: Bool {
+        model.creating || draft.pendingID != nil || model.newCreationFailureMessage != nil
     }
 
     private struct UploadKey: Equatable {
@@ -458,158 +510,35 @@ struct NewCodingPage: View {
         return id
     }
 
-    private var timelineRows: [TimelineRow] {
-        let attachments = draft.files.map { file in
-            ReaderRow.Attachment(
-                id: file.metadata?.attachmentId ?? file.id.uuidString,
-                name: file.filename,
-                kind: file.mime.hasPrefix("image/") ? "image" : "file"
-            )
-        }
-        if model.creating {
-            return [
-                .user(id: "new-coding-user", text: draft.prompt, timestampMs: sentTimestampMs, attachments: attachments, outcome: .sending),
-                .working(id: "new-coding-working", startingLabel: startingLabel),
-            ]
-        }
-        if isUnknownOutcome {
-            let message = draft.rejection ?? "连接中断或回执延迟，发送结果尚未确认。为避免重复发送，请先核对发送结果。"
-            return [
-                .user(id: "new-coding-user", text: draft.prompt, timestampMs: sentTimestampMs, attachments: attachments, outcome: .unknown(message)),
-            ]
-        }
-        if isExplicitFailure, let message = model.newCreationFailureMessage {
-            return [
-                .user(id: "new-coding-user", text: draft.prompt, timestampMs: sentTimestampMs, attachments: attachments, outcome: .failed(message)),
-            ]
-        }
-        return []
-    }
-
     var body: some View {
-        let rows = timelineRows
-        let currentSkills = skillNames
-        let rowContext = RowContext(
-            skills: currentSkills,
-            canRetry: draft.canSend(using: store),
-            canCheckOutcome: canCheckPendingOutcome,
-            isReconciling: model.isReconcilingNewCreation
-        )
-        ZStack(alignment: .top) {
-            KotoDesignTokens.Colors.canvasBackground
-                .ignoresSafeArea()
-
-            GeometryReader { geometry in
-                ConversationTimeline(
-                    insets: geometry.safeAreaInsets,
-                    horizontalInset: 16,
-                    spacing: KotoDesignTokens.ADE.rowGap,
-                    entries: rows,
-                    bottomToken: scrollToBottomToken,
-                    controls: scrollControls,
-                    header: AnyView(EmptyView()),
-                    footer: AnyView(EmptyView()),
-                    rowContext: rowContext,
-                    hasNativeFooter: { item in
-                        guard case .user(_, _, _, _, let outcome) = item else { return false }
-                        switch outcome {
-                        case .failed, .unknown: return true
-                        case .sending: return false
-                        }
-                    },
-                    webRow: { item in
-                        switch item {
-                        case .user(let id, let text, let timestampMs, let attachments, _):
-                            return ReaderRow(
-                                id: id,
-                                mode: .coding,
-                                text: text,
-                                user: true,
-                                timestamp: timestampMs,
-                                skills: currentSkills.sorted(),
-                                attachments: attachments
-                            )
-                        case .working(let id, let label):
-                            return ReaderRow(
-                                id: id,
-                                mode: .coding,
-                                running: true,
-                                startingLabel: label
-                            )
-                        }
-                    },
-                    row: { index, _ in
-                        AnyView(nativeFooter(for: rows[index]))
-                    }
-                )
-                .ignoresSafeArea(.all, edges: .vertical)
-            }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Button { model.choosingTarget = true } label: {
-                    VStack(spacing: 1) {
-                        Text("新建会话").font(.subheadline.weight(.semibold))
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 44)
-                    .kotoFloatingControlGlass(interactive: true)
+        VStack(spacing: 8) {
+            if let feedback = model.transientFeedback {
+                HStack(spacing: 6) {
+                    KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
+                    Text(feedback)
+                        .font(KotoDesignTokens.Typography.caption)
+                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain).disabled(isComposerLocked || draft.importingPhoto)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .kotoFloatingControlGlass(interactive: false)
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .sharedBackgroundVisibility(.hidden)
-        }
-        .safeAreaBar(edge: .top, spacing: 0) {
-            Color.clear.frame(height: 16)
-                .background { ConversationEdgeBackdrop().padding(.top, -44) }
-                .allowsHitTesting(false)
-        }
-        .scrollEdgeEffectHidden(false, for: .vertical)
-        .scrollEdgeEffectStyle(.soft, for: .vertical)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let feedback = model.transientFeedback {
-                    HStack(spacing: 6) {
-                        KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
-                        Text(feedback)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .kotoFloatingControlGlass(interactive: false)
-                    .padding(.horizontal, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            Group {
+                if isComposerLocked {
+                    disabledBlankComposer
+                } else {
+                    composer
                 }
-                Group {
-                    if isComposerLocked {
-                        disabledBlankComposer
-                    } else {
-                        composer
-                    }
-                }
-                .padding(.horizontal, 19)
-                .padding(.bottom, 6)
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 19)
+            .padding(.bottom, 6)
         }
-        .kotoConfirmReturnUnknownAlert(isPresented: $confirmReturnUnknown) {
-            model.returnPendingCreationToDraft()
-        }
+        .padding(.top, 6)
         .onChange(of: model.creating) { _, isCreating in
-            if isCreating {
-                sentTimestampMs = Date().timeIntervalSince1970 * 1000
-                scrollToBottomToken += 1
-            }
-        }
-        .task(id: skillSource) {
-            guard let source = skillSource, source.online else { return }
-            _ = await store.fetchHarnessSkills(
-                machineId: source.machine, harnessId: source.harness, cwd: source.cwd
-            )
+            if isCreating { onDidStartCreating() }
         }
         .task(id: onlineMachine) {
             if let id = onlineMachine { _ = try? await store.fetchHarnessCatalog(machineId: id) }
@@ -628,22 +557,6 @@ struct NewCodingPage: View {
                     try await Task.sleep(for: .seconds(expiry.timeIntervalSinceNow))
                 }
             } catch { if !Task.isCancelled { uploadFailed = true } }
-        }
-    }
-
-    @ViewBuilder
-    private func nativeFooter(for item: TimelineRow) -> some View {
-        if case .user(_, _, _, _, let outcome) = item {
-            NewCodingBubbleFooter(
-                outcome: outcome,
-                canRetry: draft.canSend(using: store),
-                canCheckOutcome: canCheckPendingOutcome,
-                isReconciling: model.isReconcilingNewCreation,
-                onRetry: { model.sendFirstMessage() },
-                onEditFailed: { model.editFailedNewCreation() },
-                onCheckOutcome: { model.checkPendingCreationResult() },
-                onRequestReturnUnknown: { confirmReturnUnknown = true }
-            )
         }
     }
 
@@ -672,10 +585,13 @@ struct NewCodingPage: View {
             if uploadFailed { Button("附件上传失败，点按重试") { retry += 1 }.font(.footnote) }
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(model: model, destination: .newCoding, focus: $focus, selection: selection,
-                                     skills: skillNames, placeholder: "发送消息", readOnly: false,
+                                     skills: skills, placeholder: "发送消息", readOnly: false,
                                      newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
                                         Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil }))
-                Button { model.sendFirstMessage() } label: { KotoIOSComposerIcon(.arrowUp) }
+                Button {
+                    onDidStartCreating()
+                    model.sendFirstMessage()
+                } label: { KotoIOSComposerIcon(.arrowUp) }
                     .accessibilityLabel("发送")
                     .disabled(!draft.canSend(using: store))
             }
@@ -685,54 +601,6 @@ struct NewCodingPage: View {
                 try? await Task.sleep(for: .milliseconds(350))
                 if !Task.isCancelled && !isComposerLocked { selection.editor?.becomeFirstResponder() }
             }
-        }
-    }
-
-}
-
-private struct NewCodingBubbleFooter: View {
-    @Environment(\.conversationBubbleWidth) private var width
-    let outcome: NewCodingPage.TimelineRow.DeliveryOutcome
-    let canRetry: Bool
-    let canCheckOutcome: Bool
-    let isReconciling: Bool
-    let onRetry: () -> Void
-    let onEditFailed: () -> Void
-    let onCheckOutcome: () -> Void
-    let onRequestReturnUnknown: () -> Void
-
-    var body: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Group {
-                switch outcome {
-                case .failed(let message):
-                    KotoIOSCodingDeliveryFooter(
-                        mode: .failed(message: message),
-                        canRetry: canRetry,
-                        canCheckOutcome: canCheckOutcome,
-                        isReconciling: isReconciling,
-                        onRetry: onRetry,
-                        onEditFailed: onEditFailed,
-                        onCheckOutcome: onCheckOutcome,
-                        onRequestReturnUnknown: onRequestReturnUnknown
-                    )
-                case .unknown(let message):
-                    KotoIOSCodingDeliveryFooter(
-                        mode: .unknown(message: message),
-                        canRetry: canRetry,
-                        canCheckOutcome: canCheckOutcome,
-                        isReconciling: isReconciling,
-                        onRetry: onRetry,
-                        onEditFailed: onEditFailed,
-                        onCheckOutcome: onCheckOutcome,
-                        onRequestReturnUnknown: onRequestReturnUnknown
-                    )
-                case .sending:
-                    EmptyView()
-                }
-            }
-            .frame(width: width, alignment: .trailing)
         }
     }
 }

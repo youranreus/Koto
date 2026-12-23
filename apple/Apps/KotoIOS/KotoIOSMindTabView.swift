@@ -13,10 +13,18 @@ struct KotoIOSMindTabView: View {
     @State private var preview: MindAttachment?
     @State private var history = KotoIOSMessageHistory()
     @State private var historySession: String?
-    @State private var timelineIdentity: String = "__new__"
+    @State private var timelineIdentity: String
     @State private var lastTimelineSessionId: String?
     @State private var scrollToBottomToken = 0
     @State private var confirmReturnUnknownEntryId: String?
+
+    init(model: KotoIOSModel) {
+        self.model = model
+        let initialSession = model.activeMindSessionId
+        _timelineIdentity = State(initialValue: initialSession ?? "__new__")
+        _lastTimelineSessionId = State(initialValue: initialSession)
+        _historySession = State(initialValue: initialSession)
+    }
 
     private struct MindTimelineRowContext: Hashable {
         let isHubConnected: Bool

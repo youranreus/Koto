@@ -130,6 +130,7 @@ final class KotoIOSModel {
     let newDraft = NewCodingDraft()
     var choosingTarget = false
     var creating = false
+    var activeNewCreationActionId: String?
     var draftError: String?
     var newCreationFailureMessage: String?
     var isReconcilingNewCreation: Bool = false
@@ -726,6 +727,7 @@ final class KotoIOSModel {
     private func resetLocalStateAfterUnpair() {
         newDraft.reset()
         choosingTarget = false
+        activeNewCreationActionId = nil
         mindSessionOpenTask?.cancel()
         mindSessionOpenTask = nil
         mindRefreshTask?.cancel()
