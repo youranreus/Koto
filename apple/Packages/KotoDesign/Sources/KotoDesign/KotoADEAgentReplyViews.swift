@@ -1,4 +1,5 @@
 import Foundation
+import KotoCore
 import KotoProtocol
 import SwiftUI
 
@@ -196,14 +197,37 @@ public struct KotoADEWorkItemView: View {
             KotoADEStepRowView(step: .toolCall(id: summary.toolCallId, summary: summary))
 
         case .requestHistory(let request):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(request.title).font(.subheadline.weight(.medium))
-                if let message = request.message, message != request.title {
-                    Text(message).font(.footnote).textSelection(.enabled)
+            if let group = request.questionGroup {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
+                        ForEach(group.questions, id: \.id) { question in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(question.text).font(.subheadline.weight(.medium))
+                                if let answer = question.answerLabel(request.responsePayload?[question.id]) {
+                                    Text(answer).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    HStack {
+                        Text(request.title)
+                        Text(request.decision == .decline ? "已跳过" : requestOutcome(request))
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
                 }
-                Text(requestOutcome(request)).font(.caption)
+                .font(.footnote)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(request.title).font(.subheadline.weight(.medium))
+                    if let message = request.message, message != request.title {
+                        Text(message).font(.footnote).textSelection(.enabled)
+                    }
+                    Text(requestOutcome(request)).font(.caption)
+                }
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
             }
-            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
 
         case .intermediateMarkdown(_, let text):
             KotoStreamingMarkdownView(markdown: text, isStreaming: false, sessionCwd: sessionCwd)

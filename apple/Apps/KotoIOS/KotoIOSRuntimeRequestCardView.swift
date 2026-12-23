@@ -364,3 +364,163 @@ struct KotoIOSRuntimeRequestCardView: View {
         }
     }
 }
+
+struct QuestionKey: Hashable {
+    let sessionId: String
+    let requestId: String
+
+    init(_ request: KotoRuntimeRequest) {
+        sessionId = request.sessionId
+        requestId = request.requestId
+    }
+}
+
+struct QuestionCardState {
+    var draft = QuestionDraft()
+    var collapsed = false
+    var actionId = UUID().uuidString
+    var lastDecision: KotoRuntimeRequestDecision?
+    var lastPayload: [String: KotoJSONValue]?
+}
+
+struct KotoIOSQuestionCard: View {
+    let request: KotoRuntimeRequest
+    let group: QuestionGroup
+    @Binding var state: QuestionCardState
+    let writable: Bool
+    let submitting: Bool
+    let error: String?
+    let respond: (KotoRuntimeRequestDecision, [String: KotoJSONValue]?) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focused: String?
+    private typealias Colors = KotoDesignTokens.Colors
+    private typealias Space = KotoDesignTokens.Spacing
+
+    var body: some View {
+        VStack(spacing: Space.sm) {
+            Button {
+                focused = nil
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    state.collapsed.toggle()
+                }
+            } label: {
+                HStack {
+                    KotoIcon(.messageCircleQuestion, size: KotoDesignTokens.Icon.Size.sm, color: Colors.statusAttention)
+                    Text(request.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Spacer()
+                    let completed = group.questions.filter { !state.draft.values(for: $0).isEmpty }.count
+                    Text("\(completed)/\(group.questions.count)")
+                        .monospacedDigit().foregroundStyle(Colors.textSecondary)
+                    KotoIcon(state.collapsed ? .chevronRight : .chevronDown, size: KotoDesignTokens.Icon.Size.xs)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(state.collapsed ? "展开提问" : "收起提问")
+
+            if !state.collapsed {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Space.md) {
+                            if let message = request.message, message != request.title,
+                               !group.questions.contains(where: { $0.text == message }) {
+                                Text(message).foregroundStyle(Colors.textSecondary)
+                            }
+                            ForEach(Array(group.questions.enumerated()), id: \.element.id) { index, question in
+                                questionRow(question, number: index + 1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .disabled(submitting)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .frame(maxHeight: focused == nil ? 240 : 136)
+                    .onChange(of: focused) { _, id in
+                        if let id { proxy.scrollTo(id, anchor: .bottom) }
+                    }
+                }
+                if let error {
+                    Text(error).foregroundStyle(Colors.statusDanger).font(.caption)
+                } else if !writable {
+                    Text("连接恢复后即可提交").foregroundStyle(Colors.textSecondary).font(.caption)
+                }
+                HStack {
+                    if group.dismissible {
+                        Button("跳过") { respond(.decline, nil) }
+                            .buttonStyle(KotoCapsuleButtonStyle())
+                    }
+                    Spacer()
+                    if submitting { ProgressView().controlSize(.small) }
+                    let answers = state.draft.answers(for: group)
+                    Button("提交回答") {
+                        if let answers { respond(.accept, answers) }
+                    }
+                    .buttonStyle(KotoCapsuleButtonStyle(variant: .primary))
+                    .disabled(answers == nil)
+                }
+                .disabled(!writable || submitting)
+            }
+        }
+        .font(KotoDesignTokens.Typography.bodyCompact)
+        .foregroundStyle(Colors.textPrimary)
+        .padding(Space.md)
+        .background(Colors.surfaceElevated, in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl))
+        .overlay(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl)
+            .strokeBorder(Colors.borderSubtle, lineWidth: KotoDesignTokens.hairlineWidth))
+    }
+
+    private func questionRow(_ question: QuestionGroup.Question, number: Int) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack {
+                Text("第 \(number) 题").monospacedDigit()
+                if let header = question.header { Text(header) }
+                Spacer()
+                if question.multiSelect { Text("可多选") }
+                if !question.required { Text("选填") }
+            }
+            .font(.caption).foregroundStyle(Colors.textSecondary)
+            Text(question.text).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+            ForEach(question.options, id: \.value) { option in
+                let selected = state.draft.selections[question.id]?.contains(option.value) == true
+                Button {
+                    focused = nil
+                    state.draft.toggle(option.value, for: question)
+                } label: {
+                    HStack(alignment: .top, spacing: Space.sm) {
+                        let shape = RoundedRectangle(cornerRadius: question.multiSelect ? 4 : 9)
+                        shape.strokeBorder(selected ? KotoDesignTokens.accentColor : Colors.textSecondary)
+                            .overlay { if selected { shape.fill(KotoDesignTokens.accentColor).padding(3) } }
+                            .frame(width: 18, height: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.label)
+                            if let detail = option.description, !detail.isEmpty {
+                                Text(detail).font(.caption).foregroundStyle(Colors.textSecondary)
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(Space.sm)
+                    .background(selected ? KotoDesignTokens.accentColor.opacity(0.12) : Colors.surfaceSubtle,
+                                in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.md))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            if question.allowsCustom {
+                TextField(question.options.isEmpty ? "输入回答" : "其他回答", text: Binding(
+                    get: { state.draft.text[question.id] ?? "" },
+                    set: { state.draft.write($0, for: question) }
+                ), axis: .vertical)
+                .lineLimit(1...3)
+                .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
+                .background(Colors.canvasBackground, in: Capsule())
+                .focused($focused, equals: question.id)
+                .accessibilityLabel(question.text)
+                .id(question.id)
+            }
+        }
+    }
+}

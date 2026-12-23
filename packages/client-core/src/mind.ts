@@ -26,6 +26,7 @@ import type { HubServices } from "./hub-services.ts";
 import { groupMindMessages, mindBubble } from "./mind-messages.ts";
 import { emptyDraft, type MindDraft, type MindRecord, MindStore, outbound } from "./mind-record.ts";
 import { wireAttachmentLinks } from "./record.ts";
+import { answerSchema, prepareAnswer, type RuntimeAnswer, runtimeQuestions } from "./runtime.ts";
 
 export { groupMindMessages, type MindBubble } from "./mind-messages.ts";
 export class MindClient {
@@ -83,6 +84,7 @@ export class MindClient {
     const reply =
       this.activeMessages.length === 1 &&
       this.activeMessages[0]?.role === "assistant" &&
+      !this.activeMessages[0]?.questionRequest &&
       this.activeMessages[0]?.status === "streaming"
         ? this.activeMessages[0]
         : undefined;
@@ -276,6 +278,18 @@ export class MindClient {
       result.messages.some((m) => m.sessionId !== sessionId)
     )
       throw Error("wrong_session");
+    if (this.questionAttempts.size) {
+      const pending = new Set(
+        result.messages.flatMap(({ questionRequest: request }) =>
+          request?.status === "pending"
+            ? [JSON.stringify([sessionId, request.turnId, request.requestId])]
+            : [],
+        ),
+      );
+      for (const key of this.questionAttempts.keys()) {
+        if (!pending.has(key)) this.questionAttempts.delete(key);
+      }
+    }
     if (before === this.activeMessages || result.session.status !== "running")
       this.activeMessages = result.activeMessages ?? [];
     this.store.update({
@@ -434,6 +448,55 @@ export class MindClient {
   }
   removeAttachment(id: string) {
     this.edit({ attachments: this.store.state.draft.attachments.filter((ref) => ref.id !== id) });
+  }
+  private questionAttempts = new Map<string, { payload: string; actionId: string }>();
+  async answerQuestion(input: RuntimeAnswer) {
+    const answer = answerSchema.parse(input);
+    const { sessionId, turnId, requestId, decision } = answer;
+    const hub = this.current();
+    const request = this.messages.find(
+      (m) =>
+        m.role === "assistant" &&
+        m.sessionId === sessionId &&
+        m.questionRequest?.turnId === turnId &&
+        m.questionRequest.requestId === requestId,
+    )?.questionRequest;
+    if (
+      sessionId !== this.session?.sessionId ||
+      request?.sessionId !== sessionId ||
+      request.kind !== "elicitation" ||
+      request.status !== "pending" ||
+      !runtimeQuestions(request)?.length ||
+      (decision === "decline" && request.requestedSchema?.dismissible !== true)
+    )
+      throw Error("expired_question");
+    const prepared = prepareAnswer(request, answer);
+    const responsePayload = "responsePayload" in prepared ? prepared.responsePayload : {};
+    const questionResponse = { requestId, decision, responsePayload };
+    const payload = JSON.stringify(questionResponse);
+    const key = JSON.stringify([sessionId, turnId, requestId]);
+    const prior = this.questionAttempts.get(key);
+    const actionId = prior?.payload === payload ? prior.actionId : randomUUID();
+    this.questionAttempts.set(key, { payload, actionId });
+    try {
+      const result = mindSessionSendResultSchema.parse(
+        await hub.request(
+          "mind.session.send",
+          {
+            sessionId,
+            text: decision === "decline" ? "跳过提问" : "提交回答",
+            questionResponse,
+          },
+          actionId,
+        ),
+      );
+      this.current(hub);
+      if (result.sessionId !== sessionId || !mindSendAccepted(result.status))
+        throw Error("invalid_question_receipt");
+      this.questionAttempts.delete(key);
+    } finally {
+      if (this.hub === hub) await this.refresh().catch(() => {});
+    }
   }
   async send() {
     const { draft, pending, failed } = this.store.state;

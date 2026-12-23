@@ -143,11 +143,20 @@ function validAnswers(value: unknown): value is NonNullable<RuntimeAnswer["answe
         !!item &&
         typeof item === "object" &&
         !Array.isArray(item) &&
-        Object.keys(item).every((key) => ["id", "selectedOptionId", "text"].includes(key)) &&
+        Object.keys(item).every((key) =>
+          ["id", "selectedOptionId", "selectedOptionIds", "text"].includes(key),
+        ) &&
         nonempty(item.id) &&
         (item.selectedOptionId === undefined || nonempty(item.selectedOptionId)) &&
         (item.text === undefined || nonempty(item.text)) &&
-        (item.selectedOptionId !== undefined || item.text !== undefined),
+        (item.selectedOptionIds === undefined ||
+          (Array.isArray(item.selectedOptionIds) &&
+            item.selectedOptionIds.length > 0 &&
+            item.selectedOptionIds.every(nonempty) &&
+            item.selectedOptionId === undefined)) &&
+        (item.selectedOptionId !== undefined ||
+          item.selectedOptionIds !== undefined ||
+          item.text !== undefined),
     )
   );
 }
@@ -233,6 +242,20 @@ function parsePayload(request: Record<string, unknown>): Intent {
         return kind === "task"
           ? { kind, action: data as import("@koto/client-core").TaskAction }
           : { kind, action: data as import("@koto/client-core").DispatchAction };
+      }
+      if (
+        "kind" in data &&
+        data.kind === "answerQuestion" &&
+        "answer" in data &&
+        Object.keys(data).length === 2 &&
+        data.answer &&
+        typeof data.answer === "object" &&
+        !Array.isArray(data.answer)
+      ) {
+        const parsed = parsePayload({ ...data.answer, kind: "answer" });
+        if (parsed.kind !== "answer") break;
+        const { kind: _kind, ...answer } = parsed;
+        return { kind, action: { kind: "answerQuestion", answer } };
       }
       const action = assistantAction(data as Record<string, unknown>);
       if (action) return { kind, action };

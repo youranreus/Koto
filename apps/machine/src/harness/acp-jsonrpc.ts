@@ -38,7 +38,7 @@ export interface AcpJsonRpcClientOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly requestTimeoutMs?: number;
   readonly onNotification?: (method: string, params: unknown) => void;
-  readonly onRequest?: (method: string, params: unknown) => Promise<unknown>;
+  readonly onRequest?: (method: string, params: unknown, signal: AbortSignal) => Promise<unknown>;
   readonly onUnexpectedExit?: (error: AcpProcessCrashError) => void;
 }
 
@@ -55,7 +55,10 @@ export class AcpJsonRpcClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly requestTimeoutMs: number;
   private readonly onNotification: ((method: string, params: unknown) => void) | undefined;
-  private readonly onRequest: ((method: string, params: unknown) => Promise<unknown>) | undefined;
+  private readonly incoming = new Map<unknown, AbortController>();
+  private readonly onRequest:
+    | ((method: string, params: unknown, signal: AbortSignal) => Promise<unknown>)
+    | undefined;
   private readonly onUnexpectedExit: ((error: AcpProcessCrashError) => void) | undefined;
 
   private readonly pending = new Map<number, PendingRequest>();
@@ -342,7 +345,10 @@ export class AcpJsonRpcClient {
         });
         return;
       }
-      void this.onRequest(method, params)
+      const controller = new AbortController();
+      this.incoming.set(reqId, controller);
+      void this.onRequest(method, params, controller.signal)
+        .finally(() => this.incoming.delete(reqId))
         .then((result) => {
           this.writeLine({ jsonrpc: "2.0", id: reqId, result });
         })
@@ -361,6 +367,14 @@ export class AcpJsonRpcClient {
 
     // Incoming notification (e.g. session/update)
     if (!hasId && hasMethod) {
+      if (
+        msg.method === "serverRequest/resolved" ||
+        msg.method === "$/cancelRequest" ||
+        msg.method === "notifications/cancelled"
+      ) {
+        const params = msg.params as { id?: unknown; requestId?: unknown } | undefined;
+        this.incoming.get(params?.requestId ?? params?.id)?.abort();
+      }
       this.onNotification?.(msg.method as string, msg.params);
     }
   }

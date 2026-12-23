@@ -128,3 +128,78 @@ test("MindClient keeps pending on timeout (unknown outcome) and only allows edit
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("answering a Mind question retries with one action ID and keeps the ordinary draft", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-question-"));
+  try {
+    const client = new MindClient(dir, "hub-1", "dev-1");
+    const ids: (string | undefined)[] = [];
+    const target = { sessionId: "mind-1", turnId: "turn", requestId: "async:q" };
+    await client.connect(
+      makeHub(async (method, params, id) => {
+        if (method === "mind.session.list")
+          return { epochId: "epoch-1", hubSeq: 1, sessions: [mindSession] };
+        if (method === "mind.session.get")
+          return {
+            epochId: "epoch-1",
+            hubSeq: 1,
+            session: mindSession,
+            messages: [
+              {
+                messageId: "q",
+                sessionId: "mind-1",
+                role: "assistant",
+                text: "",
+                createdAt: now,
+                questionRequest: {
+                  ...target,
+                  kind: "elicitation",
+                  status: ids.length === 2 ? "resolved" : "pending",
+                  title: "选择",
+                  options: [],
+                  createdAt: now,
+                  requestedSchema: {
+                    async: true,
+                    questions: [
+                      { id: "a", question: "选哪个？", options: [{ label: "甲", value: "one" }] },
+                      { id: "b", question: "为什么？" },
+                    ],
+                  },
+                },
+              },
+            ],
+          };
+        if (method === "mind.session.send") {
+          ids.push(id);
+          expect(params.questionResponse).toEqual({
+            requestId: "async:q",
+            decision: "accept",
+            responsePayload: { a: "one", b: "喜欢" },
+          });
+          if (ids.length === 1) throw Error("timeout");
+          return { sessionId: "mind-1", status: "queued" };
+        }
+        throw Error(method);
+      }),
+    );
+    client.saveDraft("稍后发送");
+    const answer = {
+      ...target,
+      decision: "accept" as const,
+      answers: [
+        { id: "a", selectedOptionId: "one" },
+        { id: "b", text: "喜欢" },
+      ],
+    };
+    await expect(client.answerQuestion(answer)).rejects.toThrow("timeout");
+    await client.answerQuestion(answer);
+    expect(ids[0]).toBeTruthy();
+    expect(ids[1]).toBe(ids[0]);
+    expect(client.snapshot().draft.text).toBe("稍后发送");
+    expect(client.snapshot().messages[0]?.questionRequest?.status).toBe("resolved");
+    await expect(client.answerQuestion(answer)).rejects.toThrow();
+    expect(ids).toHaveLength(2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

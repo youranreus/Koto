@@ -224,6 +224,9 @@ export interface CreateAttachmentRecordInput {
   readonly hubBackedUpAt?: string;
 }
 
+const synchronousRequest =
+  "(kind <> 'elicitation' OR json_type(requested_schema_json, '$.async') IS NOT 'true')";
+
 interface RuntimeRequestRow {
   request_id: string;
   session_id: string;
@@ -2697,7 +2700,9 @@ export class MachineStore {
     images?: ReadonlyMap<string, import("./reply-images.ts").ReplyImages>,
   ) {
     const messages = this.db
-      .prepare("SELECT * FROM streaming_messages WHERE turn_id=? ORDER BY first_chunk")
+      .prepare(
+        "SELECT * FROM streaming_messages WHERE turn_id=? AND body <> '' ORDER BY first_chunk",
+      )
       .all(turnId);
     const frames = messages.map((m) =>
       this.insertSessionEventInTx(
@@ -3130,6 +3135,7 @@ export class MachineStore {
     sessionId: string,
     reason: string,
     nowMs: number = Date.now(),
+    requestId?: string,
   ): CancelPendingRuntimeRequestsOutcome {
     this.assertOpen();
     const nowIso = new Date(nowMs).toISOString();
@@ -3138,10 +3144,11 @@ export class MachineStore {
       const pendingRows = this.db
         .prepare(
           `SELECT * FROM runtime_requests
-           WHERE session_id = ? AND status = 'pending'
+           WHERE session_id = ? AND status = 'pending' AND ${synchronousRequest}
+             AND (? IS NULL OR request_id = ?)
            ORDER BY created_at ASC, request_id ASC`,
         )
-        .all(sessionId) as unknown as RuntimeRequestRow[];
+        .all(sessionId, requestId ?? null, requestId ?? null) as unknown as RuntimeRequestRow[];
 
       if (pendingRows.length === 0) {
         return { cancelledRequests: [], sessionEvents: [] } as CancelPendingRuntimeRequestsOutcome;
@@ -3339,7 +3346,7 @@ export class MachineStore {
       const orphanedRequests = this.db
         .prepare(
           `SELECT * FROM runtime_requests
-           WHERE status = 'pending'
+           WHERE status = 'pending' AND ${synchronousRequest}
            ORDER BY created_at ASC, request_id ASC`,
         )
         .all() as unknown as RuntimeRequestRow[];
@@ -3409,7 +3416,7 @@ export class MachineStore {
                status = CASE WHEN status IN ('running', 'awaiting_approval') THEN 'interrupted' ELSE status END,
                active_turn_id = NULL,
                queued_turn_count = 0,
-               pending_runtime_request_count = 0,
+               pending_runtime_request_count = (SELECT COUNT(*) FROM runtime_requests WHERE session_id = coding_sessions.session_id AND status='pending'),
                updated_at = ?
            WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval') OR pending_runtime_request_count > 0 OR queued_turn_count > 0`,
         )
@@ -3643,7 +3650,12 @@ export class MachineStore {
 
     const pendingCount = this.countPendingRuntimeRequestsInTx(sessionId);
     const nextStatus: CodingSessionStatus =
-      pendingCount > 0
+      pendingCount > 0 &&
+      this.db
+        .prepare(
+          `SELECT 1 FROM runtime_requests WHERE session_id = ? AND status='pending' AND ${synchronousRequest}`,
+        )
+        .get(sessionId)
         ? "awaiting_approval"
         : sessionRow.status === "awaiting_approval"
           ? sessionRow.active_turn_id !== null

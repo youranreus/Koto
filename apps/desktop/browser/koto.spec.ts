@@ -1771,16 +1771,13 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   const askCard = page.locator("[data-pending-question='current']");
   await expect(askCard).toBeVisible();
   await askCard.getByRole("button", { name: /debug/ }).click();
-  await askCard.getByLabel("回答").fill("同时写入文件");
-  await askCard.getByRole("button", { name: /^提交/ }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
       kind: "answer",
       requestId: "req-ask-1",
       decision: "accept",
-      selectedOptionId: "debug",
-      text: "同时写入文件",
+      answers: [{ id: "q1", selectedOptionId: "debug" }],
     });
 
   // Offline disables pending actions cleanly
@@ -1837,7 +1834,7 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await input.fill("继续排查刚才失败的用例");
   await input.press("Enter");
   await expect
-    .poll(() => calls.at(-1))
+    .poll(() => calls.findLast((call) => call.kind === "prompt"))
     .toMatchObject({ kind: "prompt", sessionId: "s1", prompt: "继续排查刚才失败的用例" });
 });
 
@@ -5614,6 +5611,21 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
       checked: true,
       status: "idle",
       sessionId: "mind-primary",
+      questions: [
+        {
+          kind: "elicitation",
+          async: true,
+          requestId: "async:mind:turn-1",
+          sessionId: "mind-primary",
+          turnId: "turn-1",
+          title: "补充提问",
+          choices: [],
+          questions: [
+            { id: "platform", question: "目标平台", options: [{ label: "手机端", value: "ios" }] },
+          ],
+        },
+      ],
+      questionHistory: {} as Record<string, string>,
       draft: {
         text: "",
         references: [{ uri: "koto://machine/m-remote/project/p-remote" }],
@@ -5840,6 +5852,10 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
             window as unknown as { recordM7Intent: (i: unknown) => Promise<void> }
           ).recordM7Intent(intent);
           if (intent.kind === "assistant" && intent.action) {
+            if (intent.action.kind === "answerQuestion") {
+              assistant.questions = [];
+              assistant.questionHistory["m-a-2"] = "目标平台\n手机端";
+            }
             if (intent.action.kind === "draft" && typeof intent.action.text === "string") {
               assistant.draft.text = intent.action.text;
             }
@@ -5990,6 +6006,28 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     "已整理排查步骤并提交派发请求",
   );
 
+  const question = page.getByRole("region", { name: "补充提问" });
+  await question.getByRole("button", { name: /手机端/ }).click();
+  await expect(question).toHaveCount(0);
+  expect(intents).toContainEqual(
+    expect.objectContaining({
+      kind: "assistant",
+      action: {
+        kind: "answerQuestion",
+        answer: {
+          requestId: "async:mind:turn-1",
+          sessionId: "mind-primary",
+          turnId: "turn-1",
+          decision: "accept",
+          answers: [{ id: "platform", selectedOptionId: "ios" }],
+        },
+      },
+    }),
+  );
+  const history = page.locator("[data-transcript-kind='assistant'] details");
+  await history.locator("summary").click();
+  await expect(history.getByText(/目标平台/)).toBeVisible();
+
   // Assistant thinking/reasoning/processing steps must NEVER be displayed anywhere
   await expect(page.locator("[data-assistant-steps='true']")).toHaveCount(0);
   await expect(page.locator("[data-transcript-kind='assistant']")).not.toContainText("处理步骤");
@@ -6008,7 +6046,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   // Recovery banner: 2-step confirm for unknown pending send with trusted gesture attrs
   const recovery = page.locator("[data-assistant-send-recovery='true']");
   await expect(recovery).toContainText("发送结果未知");
-  await recovery.getByRole("button", { name: "核对记录" }).click();
+  await recovery.getByRole("button", { name: "核对发送结果" }).click();
   await recovery.getByRole("button", { name: "重新发送" }).click();
   const confirmRetry = recovery.getByRole("button", { name: "确认重发" });
   await expect(confirmRetry).toHaveAttribute("data-collaboration-target", "tk-m7-1");
@@ -6949,4 +6987,274 @@ test("远程回复的本地路径图片通过附件加载、放大和保存", as
       { kind: "attachmentImage", thumbnail: false, sessionId: "session" },
       { kind: "saveAttachment", sessionId: "session" },
     ]);
+});
+
+test("回合结束后逐题选择，收起保留进度，自由回答不覆盖消息草稿", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await message.fill("原草稿");
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "async:ask",
+              kind: "elicitation",
+              async: true,
+              title: "补充提问",
+              choices: [],
+              questions: [
+                { id: "one", question: "系统", options: [{ label: "苹果", value: "mac" }] },
+                {
+                  id: "two",
+                  question: "工具",
+                  multiSelect: true,
+                  options: [
+                    { label: "甲", value: "a" },
+                    { label: "乙", value: "b" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  const card = page.getByRole("region", { name: "补充提问" });
+  await expect(card.getByText("跳过")).toHaveCount(0);
+  await card.getByRole("button", { name: "填写回答" }).click();
+  await expect(card.getByRole("textbox", { name: "回答" })).toBeFocused();
+  await expect(message).toBeHidden();
+  await card.getByRole("button", { name: /苹果/ }).click();
+  await expect(card).toContainText("2 / 2");
+  await expect(card.getByRole("button", { name: "提交回答" })).toBeDisabled();
+  await card.getByRole("button", { name: "上一题" }).click();
+  await expect(card.getByRole("button", { name: /苹果/ })).toHaveAttribute("aria-pressed", "true");
+  await card.getByRole("button", { name: "下一题" }).click();
+  const field = card.getByRole("textbox", { name: "回答" });
+  await field.click();
+  await page.keyboard.type("12");
+  await page.keyboard.press("Alt+1");
+  await expect(field).toHaveText("12");
+  await card.getByRole("button", { name: "收起提问" }).click();
+  await expect(message).toContainText("原草稿");
+  await card.getByRole("button", { name: "展开提问" }).click();
+  await expect(field).toHaveText("12");
+  await card.getByRole("button", { name: /乙/ }).click();
+  await card.getByRole("button", { name: "提交回答" }).click();
+  await expect
+    .poll(() => calls.filter((c) => c.kind === "answer"))
+    .toMatchObject([
+      {
+        requestId: "async:ask",
+        answers: [
+          { id: "one", selectedOptionId: "mac" },
+          { id: "two", selectedOptionIds: ["a", "b"], text: "12" },
+        ],
+      },
+    ]);
+});
+
+test("提问按会话隔离草稿，允许跳过，并能展开另一端的回答", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  const select = (sessionId: string) =>
+    page.evaluate((sessionId) => {
+      window.dispatchEvent(
+        new CustomEvent("m2-update", {
+          detail: {
+            sessionId,
+            requests: [
+              {
+                sessionId,
+                turnId: "t1",
+                requestId: "shared-id",
+                kind: "elicitation",
+                dismissible: true,
+                choices: [],
+                title: "问题",
+                questions: [{ id: "why", question: "选择原因" }],
+              },
+              {
+                sessionId,
+                turnId: "t1",
+                requestId: "next",
+                kind: "elicitation",
+                choices: [],
+                title: "下组问题",
+                questions: [{ id: "next", question: "下一步" }],
+              },
+            ],
+          },
+        }),
+      );
+    }, sessionId);
+  await expect(page.getByRole("textbox", { name: "消息" })).toBeVisible();
+  await select("s1");
+  const card = page.getByRole("region", { name: "补充提问" });
+  const field = card.getByRole("textbox", { name: "回答" });
+  await expect(card).toContainText("还有 1 项");
+  await field.fill("会话一的草稿");
+  await select("s2");
+  await expect(field).toHaveText("");
+  await field.fill("会话二的草稿");
+  await select("s1");
+  await expect(field).toHaveText("会话一的草稿");
+  await card.getByRole("button", { name: "跳过" }).click();
+  await expect
+    .poll(() => calls.filter((c) => c.kind === "answer"))
+    .toMatchObject([{ sessionId: "s1", requestId: "shared-id", decision: "decline" }]);
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          requests: [],
+          turnActive: false,
+          rows: [
+            { id: "u1", kind: "user", text: "开始" },
+            {
+              id: "r",
+              kind: "step",
+              eventKind: "request_resolved",
+              text: "补充提问已回答",
+              requestResolution: {
+                requestId: "next",
+                kind: "elicitation",
+                status: "resolved",
+                decision: "accept",
+                title: "下一步",
+                detail: "下一步\n运行检查",
+              },
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: /已回答.*下一步/ }).click();
+  await expect(page.getByText(/运行检查/)).toBeVisible();
+});
+
+test("异步提问到达时继续输入的文字和回车仍属于消息", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await message.click();
+  await page.keyboard.type("abcdef");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "ask",
+              kind: "elicitation",
+              async: true,
+              title: "发布目标",
+              choices: [],
+              questions: [{ id: "one", question: "你想先发布哪个版本？" }],
+            },
+          ],
+        },
+      }),
+    );
+  });
+  await expect(page.getByRole("region", { name: "补充提问" })).toBeVisible();
+  await page.keyboard.type("ghi");
+  await expect(message).toBeFocused();
+  await expect(page.getByRole("button", { name: "填写回答" })).toBeVisible();
+  await expect(message).toHaveText("abcdefghi");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => calls.at(-1)).toMatchObject({ kind: "prompt", prompt: "abcdefghi" });
+  expect(calls.some((c) => c.kind === "answer")).toBe(false);
+});
+
+test("小窗口长提问从题首显示，滚动选项时仍可输入和提交", async ({ page }) => {
+  await page.setViewportSize({ width: 920, height: 640 });
+  const calls = await openRunningTools(page);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  await expect(message).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "long",
+              kind: "elicitation",
+              async: true,
+              title: "发布目标",
+              choices: [],
+              questions: [
+                {
+                  id: "one",
+                  question: "你想先发布哪个版本？".repeat(16),
+                  options: Array.from({ length: 10 }, (_, i) => ({
+                    label: "选项" + i,
+                    description: "很长的描述".repeat(18),
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+  });
+  const card = page.getByRole("region", { name: "补充提问" });
+  const submit = card.getByRole("button", { name: "提交回答" });
+  const answer = card.getByRole("textbox", { name: "回答" });
+  await expect(card.getByText(/^你想先/)).toBeInViewport({ ratio: 1 });
+  await expect(message).toBeHidden();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  await card.getByRole("button", { name: /选项9/ }).scrollIntoViewIfNeeded();
+  await expect(answer).toBeInViewport({ ratio: 1 });
+  await answer.fill("其他版本");
+  await submit.click();
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ kind: "answer", answers: [{ id: "one", text: "其他版本" }] });
+});
+
+test("所有问题选填时可以直接提交空回答", async ({ page }) => {
+  const calls = await openRunningTools(page);
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("m2-update", {
+        detail: {
+          turnActive: false,
+          requests: [
+            {
+              sessionId: "s1",
+              turnId: "t1",
+              requestId: "optional",
+              kind: "elicitation",
+              async: true,
+              title: "补充提问",
+              choices: [],
+              questions: [{ id: "note", question: "备注", required: false }],
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  const submit = page.getByRole("button", { name: "提交回答" });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect
+    .poll(() => calls.filter((c) => c.kind === "answer"))
+    .toMatchObject([{ decision: "accept", answers: [] }]);
 });

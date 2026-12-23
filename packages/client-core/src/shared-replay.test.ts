@@ -162,3 +162,66 @@ test("a mismatched major closes the connection without issuing an RPC", async ()
   expect(left.state).toBe("closed");
   expect(frames).toEqual(["hello"]);
 });
+
+test("a pending asynchronous question survives turn changes until the other client answers", async () => {
+  const initial = vectors.sessionSnapshots.find((entry) => entry.name === replay.initial)?.snapshot;
+  if (!initial) throw Error("missing snapshot");
+  const { session, epochId } = initial;
+  const project = vectors.machineDirectorySnapshots
+    .flatMap((entry) => entry.snapshot.projects)
+    .find((p) => p.projectId === session.projectId && p.machineId === session.machineId);
+  if (!project) throw Error("missing project");
+  const client = new LocalClient({
+    storage: { load: () => ({ version: 1, epochId, project, session }), save: () => {} },
+  });
+  let deliver: Parameters<LocalConnection["subscribe"]>[1] = () => {
+    throw Error("not subscribed");
+  };
+  await client.connect({
+    machineId: session.machineId,
+    epochId,
+    connected: true,
+    request: async () => ({ epochId, machineSeq: 1, projects: [project] }),
+    subscribe: async (_id, receive, snapshot) => {
+      deliver = receive;
+      snapshot(initial);
+      return () => {};
+    },
+    onClose: () => () => {},
+    close: () => {},
+  });
+  const resolved = eventFrameSchema.parse(replay.frames.resolved);
+  const question = {
+    sessionId: session.sessionId,
+    turnId: replay.timedOutApproval.turnId,
+    requestId: "question-1",
+    kind: "elicitation",
+    title: "选择",
+    options: [],
+    createdAt: resolved.timestamp,
+    requestedSchema: { async: true, questions: [{ id: "day", question: "哪天？" }] },
+  };
+  deliver({
+    ...resolved,
+    event: "session.runtime_request.created",
+    payload: { ...resolved.payload, request: { ...question, status: "pending" } },
+  });
+  for (const name of ["thinking", "reply", "ended", "nextTurn"])
+    deliver(eventFrameSchema.parse(replay.frames[name]));
+  expect(client.snapshot().runtimeRequests.map((r) => r.requestId)).toEqual(["question-1"]);
+  deliver({
+    ...resolved,
+    seq: 10,
+    payload: {
+      ...resolved.payload,
+      request: {
+        ...question,
+        status: "resolved",
+        decision: "accept",
+        responsePayload: { day: "今天" },
+      },
+    },
+  });
+  expect(client.snapshot().runtimeRequests).toEqual([]);
+  expect(client.snapshot().session?.status).toBe("running");
+});

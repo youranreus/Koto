@@ -407,7 +407,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     }
                 }),
                 footer: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
-                    ForEach(timeline.pendingRuntimeRequests, id: \.requestId) { request in
+                    ForEach(timeline.pendingRuntimeRequests.filter { $0.questionGroup == nil }, id: \.requestId) { request in
                         KotoIOSRuntimeRequestCardView(
                             request: request,
                             contextTitle: nil,
@@ -1039,6 +1039,27 @@ struct KotoIOSCodingSessionDetailView: View {
 
     private var bottomComposerInset: some View {
         VStack(spacing: 8) {
+            if let request = model.activeCodingSessionDetail?.pendingRuntimeRequests.first(where: {
+                $0.status == .pending && $0.questionGroup != nil
+            }), let group = request.questionGroup {
+                let key = QuestionKey(request)
+                KotoIOSQuestionCard(
+                    request: request, group: group,
+                    state: Binding(
+                        get: { model.questionCards[key] ?? QuestionCardState() },
+                        set: { model.questionCards[key] = $0 }
+                    ),
+                    writable: model.isActiveCodingSessionWritable && model.store.isHubConnected
+                        && model.activeCodingSessionDetail?.isStale == false,
+                    submitting: model.inFlightRuntimeRequestIds.contains(request.requestId),
+                    error: model.runtimeRequestErrorById[request.requestId]
+                ) { decision, payload in
+                    model.respondToRuntimeRequest(request, decision: decision,
+                                                  selectedOptionId: nil, responsePayload: payload)
+                }
+                .id(key)
+                .padding(.horizontal, 16)
+            }
             if let notice = model.store.lastNotice {
                 KotoTransientNoticeToastView(notice: notice) {
                     if model.store.lastNotice == notice {

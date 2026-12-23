@@ -3102,10 +3102,10 @@ export class MachineDaemon {
               createKotoError("invalid_request", parsed.error.message, false),
             );
           }
-          return this.sessions.respondRuntimeRequest(
+          return (await this.sessions.respondRuntimeRequest(
             parsed.data,
             clientActionId,
-          ) as unknown as JsonObject;
+          )) as unknown as JsonObject;
         }
 
         case "session.runtime_request.list": {

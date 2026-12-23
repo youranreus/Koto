@@ -2557,21 +2557,82 @@ body {
   opacity: 0.72;
   letter-spacing: -0.02em;
 }
-.tCardQuestions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+[data-pending-question] {
+  margin: 0 0 8px;
+  border-radius: var(--koto-radius-composer);
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 2px 10px var(--koto-elevation-inline-key);
+}
+[data-pending-question] .tCardContent {
+  padding: 10px 12px 6px;
+}
+[data-pending-question]:has(.questionToggle[aria-expanded="false"]) {
+  border: 0;
+  border-radius: var(--koto-radius-menu-row);
+  background: transparent;
+  box-shadow: none;
+}
+[data-pending-question] .tCardContent:has(.questionToggle[aria-expanded="false"]) {
+  padding: 0;
+}
+.questionToggle[aria-expanded="false"] {
+  border: 1px solid var(--koto-border-primary);
+  border-radius: var(--koto-radius-menu-row);
+  background: var(--koto-bg-elevated);
+}
+[data-pending-question] .tCardFooter {
+  padding: 2px 12px 10px;
+}
+[data-pending-question] .tCardFooterRight button {
+  height: 28px;
+  border-radius: var(--koto-radius-pill);
+  padding-inline: 12px;
+}
+.questionToggle {
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.questionToggle .tCardSummaryStrong {
+  flex: 1;
 }
 .tCardQuestionBlock {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: min(42vh, 420px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tCardQuestionBlock {
+    animation: questionFade var(--koto-motion-fast) ease-out;
+  }
+}
+@keyframes questionFade {
+  from {
+    opacity: 0;
+  }
+}
+.tCardRadioDot[data-multiple="true"],
+.tCardRadioDot[data-multiple="true"] .tCardRadioInner {
+  border-radius: var(--koto-radius-sm);
+}
+.tCardOptionRow .tCardBtnKbd {
+  flex: none;
+  white-space: nowrap;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--koto-text-tertiary);
 }
 .tCardQuestionText {
   font-size: var(--koto-font-size-sm);
   color: var(--koto-text-primary);
 }
 .tCardOptionList {
+  min-width: 0;
   border: 0;
   margin: 0;
   padding: 0;
@@ -2581,11 +2642,11 @@ body {
 }
 .tCardOptionRow {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
   padding: 6px 8px;
-  border-radius: var(--koto-radius-md);
+  border-radius: var(--koto-radius-menu-row);
   border: 1px solid transparent;
   background: transparent;
   text-align: left;
@@ -2608,7 +2669,6 @@ body {
 .tCardRadioDot {
   width: 14px;
   height: 14px;
-  margin-top: 2px;
   border-radius: var(--koto-radius-full);
   border: 1.5px solid var(--koto-border-primary);
   display: inline-flex;
@@ -2640,22 +2700,24 @@ body {
   font-size: var(--koto-font-size-xs);
   color: var(--koto-text-tertiary);
 }
-.tCardFreeformInput {
-  width: 100%;
-  min-height: 30px;
-  padding: 5px 8px;
-  border-radius: var(--koto-radius-md);
+.questionInput [data-inline-editor] {
+  font-size: var(--koto-font-size-sm);
+  line-height: var(--koto-line-height-lg);
+}
+.questionInput [data-inline-editor] [role="textbox"] {
+  max-height: 14vh;
+}
+.questionInput {
+  padding: 2px 8px;
+  border-radius: var(--koto-radius-menu-row);
   border: 1px solid var(--koto-border-secondary);
   background: var(--koto-bg-canvas);
-  color: var(--koto-text-primary);
-  font-family: inherit;
-  font-size: var(--koto-font-size-xs);
-  line-height: 18px;
-  resize: vertical;
 }
-.tCardFreeformInput:focus {
-  outline: none;
+.questionInput:focus-within {
   border-color: var(--koto-border-focus);
+}
+.composerAnchor:has(.questionInput) > .composer {
+  display: none;
 }
 
 .stepDetail {

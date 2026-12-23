@@ -170,6 +170,17 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
                   { id: "prod", label: "生产环境" },
                 ],
               },
+              {
+                header: "组件",
+                question: "部署哪些组件？",
+                multiSelect: true,
+                options: [
+                  { label: "前端", value: "web", description: "网页" },
+                  { label: "接口", value: "api" },
+                ],
+              },
+              { question: "原因？" },
+              { question: "原因？", header: "复核" },
             ],
           },
           {
@@ -293,7 +304,7 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
           return {
             outcome: "elicitation_response",
             action: "accept",
-            content: { answers: { q1: { answers: ["预发环境"] } } },
+            content: { q1: "staging", 组件: ["web", "api"], q_3: "验证", 复核: "发布" },
           };
         },
       },
@@ -338,11 +349,34 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
       kind: "elicitation",
       title: "部署目标",
       message: "要部署到哪个环境？",
+      requestedSchema: {
+        questions: [
+          { id: "q1" },
+          {
+            id: "组件",
+            multiSelect: true,
+            options: [{ value: "web", description: "网页" }, { value: "api" }],
+          },
+          { id: "q_3" },
+          { id: "复核" },
+        ],
+      },
     });
     expect(askUpdatedInput).toMatchObject({
-      answers: { "要部署到哪个环境？": "预发环境" },
+      answers: {
+        "要部署到哪个环境？": "staging",
+        "部署哪些组件？": "web, api",
+        "第 3 题：原因？": "验证",
+        "第 4 题 · 复核：原因？": "发布",
+      },
     });
 
+    expect(askUpdatedInput?.questions).toMatchObject([
+      {},
+      {},
+      { question: "第 3 题：原因？" },
+      { question: "第 4 题 · 复核：原因？" },
+    ]);
     expect(telemetries).toHaveLength(2);
     expect(telemetries[0]?.quota?.primary).toMatchObject({
       usedPercent: 32,

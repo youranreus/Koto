@@ -286,6 +286,122 @@ describe("Managed Hermes Sidecar, Mind Session & Primary Task Board integration 
     expect(isPidAlive(newPid)).toBe(false);
   });
 
+  it("keeps an explicit Mind question after completion and accepts only one device's answer", async () => {
+    const { hub, httpUrl, wsUrl } = await startHubWithHermes();
+    const { mux } = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac");
+    const phone = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "phone");
+    const {
+      session: { sessionId },
+    } = (await mux.request("mind.session.create", {})) as unknown as MindSessionCreateResult;
+    const events: EventFrame[] = [];
+    mux.onEvent((e) => events.push(e));
+    await mux.subscribe({
+      id: "hub",
+      channel: EVENTS_CHANNEL,
+      epochId: hub.getEpochId(),
+      afterSeq: 0,
+    });
+    const live: EphemeralFrame[] = [];
+    mux.onEphemeral((e) => live.push(e));
+    await mux.subscribe({ id: "live", channel: sessionChannel(sessionId) });
+    const read = async () =>
+      (
+        (await phone.mux.request("mind.session.get", {
+          sessionId,
+        })) as unknown as MindSessionGetResult
+      ).messages;
+    await mux.request("mind.session.send", { sessionId, text: "[QUESTION_MIND]" });
+    await waitFor(() => events.some((e) => e.event === "mind.turn.completed"), 3000, "question");
+    await waitFor(() => live.some((e) => e.event === "mind.message.delta"), 3000, "question delta");
+    expect(JSON.stringify([live, events])).not.toContain("<koto-question>");
+    expect(live.find((e) => e.event === "mind.message.delta")?.payload.delta).toBe("准备出发");
+    const original = (await read()).at(-1);
+    expect(original).toMatchObject({
+      text: "准备出发",
+      questionRequest: {
+        status: "pending",
+        requestedSchema: {
+          async: true,
+          questions: [{ id: "first" }, { id: "route" }, { id: "notes" }],
+        },
+      },
+    });
+    const requestId = original?.questionRequest?.requestId;
+    if (!requestId) throw Error("missing question");
+    const params = {
+      sessionId,
+      text: "answer",
+      questionResponse: {
+        requestId,
+        decision: "accept",
+        responsePayload: { route: ["a", "b"], notes: "早上" },
+      },
+    };
+    const send = () => mux.request("mind.session.send", params, { clientActionId: "mac-answer" });
+    for (const questionResponse of [
+      { requestId, decision: "decline", responsePayload: {} },
+      { requestId, decision: "accept", responsePayload: { route: ["a"] } },
+      { requestId, decision: "accept", responsePayload: { route: ["c"], notes: "早上" } },
+    ])
+      await expect(
+        phone.mux.request("mind.session.send", { ...params, questionResponse }),
+      ).rejects.toThrow();
+    const other = () =>
+      phone.mux.request("mind.session.send", params, { clientActionId: "phone-answer" });
+    const results = await Promise.allSettled([send(), other()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const winning = results.find((r) => r.status === "fulfilled");
+    expect(await (results[0]?.status === "fulfilled" ? send() : other())).toEqual(winning?.value);
+    await expect(
+      mux.request("mind.session.send", params, { clientActionId: "late-answer" }),
+    ).rejects.toThrow();
+    await waitFor(
+      () => events.filter((e) => e.event === "mind.turn.completed").length === 2,
+      3000,
+      "reply",
+    );
+    const history = await read();
+    expect(history.filter((m) => m.role === "user")).toHaveLength(2);
+    expect(history[1]?.questionRequest).toMatchObject({
+      status: "resolved",
+      responsePayload: params.questionResponse.responsePayload,
+    });
+    expect(history.at(-1)?.text).toContain("第 2 题 · 返程：路线\n海边、山区");
+    expect(history.at(-1)?.text).toContain("早上");
+  });
+
+  it("retains pending Mind questions outside the recent history limit without interpreting ordinary lists", async () => {
+    const { hub, httpUrl, wsUrl } = await startHubWithHermes();
+    const { mux } = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mac");
+    const {
+      session: { sessionId },
+    } = (await mux.request("mind.session.create", {})) as unknown as MindSessionCreateResult;
+    const events: EventFrame[] = [];
+    mux.onEvent((e) => events.push(e));
+    await mux.subscribe({
+      id: "hub",
+      channel: EVENTS_CHANNEL,
+      epochId: hub.getEpochId(),
+      afterSeq: 0,
+    });
+    for (const text of ["[QUESTION_MIND]", "去哪？\n- 海边\n- 山区"]) {
+      events.length = 0;
+      await mux.request("mind.session.send", { sessionId, text });
+      await waitFor(
+        () => events.some((e) => e.event === "mind.turn.completed"),
+        3000,
+        "completion",
+      );
+    }
+    const { messages } = (await mux.request("mind.session.get", {
+      sessionId,
+      limit: 1,
+    })) as unknown as MindSessionGetResult;
+    expect(messages.at(-1)?.text).toBe("Mind reply: 去哪？\n- 海边\n- 山区");
+    expect(messages.at(-1)?.questionRequest).toBeUndefined();
+    expect(messages.filter((m) => m.questionRequest?.status === "pending")).toHaveLength(1);
+  });
+
   it("restores ordered Mind segments and tools on join, completion and limited history", async () => {
     const { hub, httpUrl, wsUrl } = await startHubWithHermes();
     const { mux } = await enrollAndConnect(hub, httpUrl, wsUrl, "client", "mind");

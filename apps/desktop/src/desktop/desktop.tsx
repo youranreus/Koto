@@ -108,6 +108,7 @@ import {
 import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
 import { OnboardingModal } from "./onboarding-modal.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
+import { useQuestionDrafts } from "./question-card.tsx";
 import { revealWorkspacePath } from "./reveal-file.ts";
 import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
@@ -858,6 +859,7 @@ export interface ConnectedDesktop {
   composer: NonNullable<ComposerPanelProps["connected"]>;
   notice: ReactNode;
   requests: ReactNode;
+  question?: ReactNode;
   loading: ReactNode;
   change: (patch: Partial<Workspace>) => void;
   create: () => void;
@@ -1118,7 +1120,7 @@ function turns(
 
     if (row.eventKind === "request_resolved") {
       const res = row.requestResolution;
-      if (res?.toolCallId) {
+      if (res?.toolCallId && !res.detail) {
         const matched = turn.items.find(
           (item) => item.kind !== "markdown" && item.toolCallId === res.toolCallId,
         );
@@ -1138,6 +1140,7 @@ function turns(
           kind: res.kind === "elicitation" ? "askQuestion" : "approval",
           label: res.title ?? row.text,
           approvalTitle: res.title,
+          detail: res.detail,
           approvalDecision: res.status === "cancelled" ? "cancelled" : res.decision,
           status:
             res.status === "cancelled"
@@ -1191,8 +1194,10 @@ function turns(
     latest.isStopping = opts.isStopping && latest.isGenerating;
     latest.isReconnecting = !view.connected && latest.isGenerating;
     latest.startingLabel = latest.isGenerating ? opts.startingLabel : undefined;
-    latest.awaitingInput = !!view.requests?.length || !view.connected;
-    const activeRequest = view.requests?.[0];
+    const activeRequest = view.requests?.find(
+      (request) => request.kind !== "elicitation" || !request.async,
+    );
+    latest.awaitingInput = !!activeRequest || !view.connected;
     if (activeRequest && activeRequest.kind === "permission") {
       latest.pendingApprovalTitle = activeRequest.title;
     } else if (activeRequest && activeRequest.kind === "elicitation") {
@@ -3027,6 +3032,33 @@ function ConnectedWindow({
       </div>
     ) : null;
 
+  const mindQuestions = view.assistant?.questions ?? [];
+  const mindDrafts = useQuestionDrafts(
+    JSON.stringify(["mind", view.assistant?.tasks.scope, view.assistant?.sessionId]),
+    mindQuestions,
+    !!view.assistant?.connected,
+  );
+  const questionDrafts = useQuestionDrafts(
+    composerKey,
+    view.requests,
+    view.connected && view.detail === "ready",
+  );
+  const pendingRequest = view.requests?.[0];
+  const pendingCard = view.requests && view.requests.length > 0 && (
+    <HoistedRequests
+      questionDrafts={questionDrafts}
+      requests={view.requests}
+      disabled={busy || isStopping || !view.connected || view.detail !== "ready"}
+      offline={!view.connected}
+      expired={
+        !(pendingRequest?.kind === "elicitation" && pendingRequest.async) &&
+        (isStopping ||
+          !view.turnActive ||
+          Boolean(view.stopTarget && pendingRequest?.turnId !== view.stopTarget.turnId))
+      }
+      onAnswer={(answer) => run({ kind: "answer", ...answer })}
+    />
+  );
   const requests = (
     <>
       {showPendingReceiptBanner && (
@@ -3042,19 +3074,7 @@ function ConnectedWindow({
           onSessionAction={run}
         />
       )}
-      {view.requests && view.requests.length > 0 && (
-        <HoistedRequests
-          requests={view.requests}
-          disabled={busy || isStopping || !view.connected || view.detail !== "ready"}
-          offline={!view.connected}
-          expired={
-            isStopping ||
-            !view.turnActive ||
-            Boolean(view.stopTarget && view.requests[0]?.turnId !== view.stopTarget.turnId)
-          }
-          onAnswer={(answer) => run({ kind: "answer", ...answer })}
-        />
-      )}
+      {pendingRequest?.kind !== "elicitation" && pendingCard}
       {view.strategy?.settled && sessionId && (
         <div className="settledSessionBanner" role="status" data-settled-banner="true">
           <span className="settledSessionBannerText">
@@ -3590,15 +3610,31 @@ function ConnectedWindow({
           assistantRunning,
           assistantDisabled: assistantComposerDisabled,
           assistantAboveComposer: view.assistant ? (
-            <AssistantPinnedFocusBar
-              assistant={view.assistant}
-              sources={collaborationSources}
-              disabled={!view.assistant.connected || view.assistant.busy}
-              onOpenSource={openCollaborationSource}
-              onUnpin={(uri) =>
-                void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
-              }
-            />
+            <>
+              {mindQuestions.length > 0 && (
+                <HoistedRequests
+                  requests={mindQuestions}
+                  questionDrafts={mindDrafts}
+                  disabled={view.assistant.busy}
+                  offline={!view.assistant.connected}
+                  onAnswer={(answer) =>
+                    runCollaboration({
+                      kind: "assistant",
+                      action: { kind: "answerQuestion", answer },
+                    })
+                  }
+                />
+              )}
+              <AssistantPinnedFocusBar
+                assistant={view.assistant}
+                sources={collaborationSources}
+                disabled={!view.assistant.connected || view.assistant.busy}
+                onOpenSource={openCollaborationSource}
+                onUnpin={(uri) =>
+                  void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
+                }
+              />
+            </>
           ) : null,
           assistantComposer: assistantComposerConfig,
           onAssistantDraftChange: handleAssistantDraftChange,
@@ -3885,6 +3921,7 @@ function ConnectedWindow({
           sessionInfoExtra,
           historyNotice,
           requests,
+          question: pendingRequest?.kind === "elicitation" && pendingCard,
           loading,
           send,
           quoteMessage: (seq) => {

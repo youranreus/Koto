@@ -860,3 +860,16 @@ struct KotoIOSPresentationTests {
         #expect(offlinePres.isOfflineIndexOnly == true)
     }
 }
+
+@Test func mindQuestionHistorySurvivesEmptyProse() {
+    let request = KotoRuntimeRequest(
+        requestId: "q", sessionId: "mind", turnId: "t", kind: .elicitation,
+        status: .resolved, title: "选择", options: [],
+        requestedSchema: ["questions": .array([.object(["id": .string("a"), "question": .string("选哪个？")])])],
+        responsePayload: ["a": .string("甲")], createdAt: "2026-12-23T12:00:00Z"
+    )
+    let message = KotoMindMessage(messageId: "m", sessionId: "mind", role: .assistant,
+                                  questionRequest: request, text: "", createdAt: request.createdAt)
+    let conversation = KotoIOSMindConversation(transcript: [.init(from: message)], draft: nil)
+    #expect(conversation.messages.count == 1)
+}

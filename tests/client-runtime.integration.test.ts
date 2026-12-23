@@ -323,3 +323,43 @@ it("round trips each answer and choice note through Machine and the Codex adapte
       }),
     );
 });
+
+it("delivers multi-select values and custom answers by question id, omitting optional blanks", async () => {
+  const { client, target, decisions } = await pending({
+    kind: "elicitation",
+    options: [],
+    requestedSchema: {
+      questions: [
+        {
+          id: "tools",
+          question: "工具",
+          multiSelect: true,
+          allowCustom: false,
+          options: [
+            { label: "甲", value: "a" },
+            { label: "乙", value: "b" },
+          ],
+        },
+        { id: "why", question: "原因" },
+        { id: "note", question: "备注", required: false },
+      ],
+    },
+  });
+  const answer = { ...target, decision: "accept" as const };
+  const tools = { id: "tools", selectedOptionIds: ["a", "b"] };
+  await expect(client.respondRuntime({ ...answer, answers: [tools] })).rejects.toThrow();
+  await client.respondRuntime({ ...answer, answers: [tools, { id: "why", text: " 42 " }] });
+  await expect
+    .poll(() => decisions[0])
+    .toMatchObject({ content: { tools: ["a", "b"], why: "42" } });
+});
+
+it("accepts an empty group when every question is optional", async () => {
+  const { client, target, decisions } = await pending({
+    kind: "elicitation",
+    options: [],
+    requestedSchema: { questions: [{ id: "note", question: "备注", required: false }] },
+  });
+  await client.respondRuntime({ ...target, decision: "accept", answers: [] });
+  await expect.poll(() => decisions[0]).toMatchObject({ action: "accept", content: {} });
+});

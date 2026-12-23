@@ -773,3 +773,28 @@ it("routes historical images through the assistant session even without a coding
     image: { target: { targetKey: "target", sessionId: "mind-1", scope: "assistant" } },
   });
 });
+
+it("keeps completed Mind questions with no prose in the visible conversation", () => {
+  const assistant = makeAssistant({
+    questionHistory: { q: "选哪个？\n甲" },
+    groups: [
+      {
+        role: "assistant",
+        messages: [
+          {
+            messageId: "q",
+            sessionId: "mind-1",
+            role: "assistant",
+            text: "",
+            createdAt: "2026-12-23T12:00:00Z",
+            attachments: [],
+            references: [],
+          },
+        ],
+      },
+    ],
+  });
+  expect(mapAssistantTranscript(assistant).messages).toMatchObject([
+    { questionHistory: "选哪个？\n甲" },
+  ]);
+});

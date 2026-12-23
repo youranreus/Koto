@@ -31,25 +31,39 @@ it("applies full access only for the selected turn and never grants a persistent
         },
       );
     }
-    const questions: string[] = [];
+    const questions: unknown[] = [];
     await adapter.prompt(
       { ...input, harnessSessionId, runtimeMode: "full-access", prompt: "ELICITATION" },
       {
-        onTextDelta: () => {},
+        onTextDelta: (text) => outcomes.push(text),
         onThinkingDelta: () => {},
         onToolCall: () => {},
         onToolCallUpdate: () => {},
         onPermissionRequest: async (request) => {
-          questions.push(request.kind ?? "");
-          return { outcome: "cancelled" };
+          questions.push(request.requestedSchema?.questions);
+          return {
+            outcome: "elicitation_response",
+            action: "accept",
+            content: { env: "production" },
+          };
         },
       },
     );
-    expect(questions).toEqual(["elicitation"]);
+    expect(questions).toMatchObject([
+      [
+        {
+          id: "env",
+          required: true,
+          allowCustom: false,
+          options: [{ value: "staging", label: "Staging" }, { value: "production" }],
+        },
+      ],
+    ]);
     expect(outcomes).toEqual([
       "PERMISSION_OUTCOME=cancelled",
       "PERMISSION_OUTCOME=selected:allow_once",
       "PERMISSION_OUTCOME=cancelled",
+      'ELICITATION_OUTCOME={"action":"accept","content":{"env":"production"}}',
     ]);
   } finally {
     await adapter.dispose();

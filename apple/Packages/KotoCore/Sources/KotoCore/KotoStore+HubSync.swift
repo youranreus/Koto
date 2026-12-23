@@ -1206,6 +1206,7 @@ extension KotoStore {
             // Re-subscribe all open Mind sessions for live ephemeral streaming
             for mindSessionId in activeSubscribedMindSessionIds {
                 try? await hubRouter.subscribeMindSession(sessionId: mindSessionId)
+                try? await refreshMindQuestions(mindSessionId)
                 if var detail = mindSessionDetailsById[mindSessionId] {
                     detail.isSubscribed = true
                     mindSessionDetailsById[mindSessionId] = detail

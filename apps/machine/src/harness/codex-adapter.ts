@@ -20,6 +20,7 @@ import {
   type ToolCallSummary,
   toolCallSummarySchema,
 } from "@koto/protocol";
+import { formSchema, questionsFrom } from "../questions.ts";
 import { AcpJsonRpcClient, AcpJsonRpcError, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
 import {
   type HarnessAdapter,
@@ -1446,11 +1447,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           this.handleNotification(procRef, method, params);
         }
       },
-      onRequest: (method, params) => {
+      onRequest: (method, params, signal) => {
         if (procRef === null) {
           return Promise.reject(new Error("Codex process not initialized"));
         }
-        return this.handleServerRequest(procRef, method, params);
+        return this.handleServerRequest(procRef, method, params, signal);
       },
       onUnexpectedExit: (err: AcpProcessCrashError) => {
         const current = this.processes.get(input.sessionId);
@@ -1629,6 +1630,35 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       typeof nativeItem.id === "string" &&
       (method === "item/started" || method === "item/completed")
     ) {
+      const questions =
+        nativeItem.delivery === "async" && Array.isArray(nativeItem.questions)
+          ? questionsFrom(
+              nativeItem.questions.map((raw, i) => {
+                const q = asRecord(raw);
+                return { ...q, id: q?.id ?? String(i), question: q?.question ?? q?.title };
+              }),
+            )
+          : [];
+      const first = questions[0];
+      if (first && method === "item/completed" && nativeItem.id) {
+        const body = typeof nativeItem.text === "string" ? nativeItem.text : "";
+        const independent = questions.some((q) => q.question === body.trim()) ? "" : body;
+        proc.activeCallbacks?.onTextDelta(independent, { itemId: nativeItem.id, replace: true });
+        void proc.activeCallbacks?.onPermissionRequest?.({
+          harnessSessionId: proc.harnessSessionId,
+          kind: "elicitation",
+          asyncSourceId: nativeItem.id,
+          title: first.header || "补充提问",
+          options: [],
+          requestedSchema: {
+            type: "object",
+            questions,
+            async: true,
+            dismissible: nativeItem.dismissible === true,
+          },
+        });
+        return;
+      }
       if (typeof nativeItem.text === "string" || method === "item/started")
         proc.activeCallbacks?.onTextDelta(
           typeof nativeItem.text === "string" ? nativeItem.text : "",
@@ -1926,6 +1956,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     proc: ActiveCodexProcess,
     method: string,
     params: unknown,
+    signal: AbortSignal,
   ): Promise<unknown> {
     const rec = asRecord(params) ?? {};
     const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
@@ -2000,25 +2031,25 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     if (method === "item/tool/requestUserInput") {
       const req = rec as unknown as CodexToolRequestUserInputParams;
-      const questions = Array.isArray(req.questions) ? req.questions : [];
+      const questions = questionsFrom(req.questions);
       const firstQuestion = questions[0];
-      const options: HarnessPermissionOption[] = (firstQuestion?.options ?? []).map(
-        (opt: { readonly label: string; readonly description?: string }) => ({
-          optionId: opt.label,
-          name: opt.label,
-          kind: "choice",
-        }),
-      );
+      const options: HarnessPermissionOption[] = (firstQuestion?.options ?? []).map((opt) => ({
+        optionId: opt.value,
+        name: opt.label,
+        kind: "choice",
+      }));
 
       const permissionRequest: HarnessPermissionRequest = {
         harnessSessionId: proc.harnessSessionId,
         kind: "elicitation",
-        title: firstQuestion?.header || firstQuestion?.question || "Input required",
+        signal,
+        title: firstQuestion?.header || "补充提问",
         ...(firstQuestion?.question !== undefined ? { message: firstQuestion.question } : {}),
         options,
         requestedSchema: {
           type: "object",
-          questions: questions as unknown as JsonValue,
+          questions,
+          dismissible: rec.dismissible === true,
         } as JsonObject,
       };
 
@@ -2030,7 +2061,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (decision.outcome === "elicitation_response" && decision.action === "accept") {
         const content = decision.content ?? {};
         for (const q of questions) {
-          const val = content[q.id] ?? content.selectedOptionId;
+          const val =
+            content[q.id] ?? (questions.length === 1 ? content.selectedOptionId : undefined);
           if (typeof val === "string") {
             answers[q.id] = { answers: [val] };
           } else if (Array.isArray(val)) {
@@ -2047,11 +2079,12 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       const permissionRequest: HarnessPermissionRequest = {
         harnessSessionId: proc.harnessSessionId,
         kind: "elicitation",
-        title: req.serverName ? `${req.serverName}: Input required` : "Input required",
+        signal,
+        title: "补充提问",
         ...(typeof req.message === "string" ? { message: req.message } : {}),
         options: [],
         ...(req.requestedSchema !== undefined
-          ? { requestedSchema: req.requestedSchema as JsonObject }
+          ? { requestedSchema: formSchema(req.requestedSchema, req.message) }
           : {}),
       };
 

@@ -1452,3 +1452,51 @@ test("LocalDesktop exposes session.harnessLoaded, localized failed.errorMessage 
   expect(editedView.error).toBeUndefined();
   desktop.close();
 });
+
+test("resolved questions preserve the prompt and readable labels for history", () => {
+  const timestamp = "2026-12-23T00:00:00.000Z";
+  const rows = transcript({
+    draft: undefined,
+    pending: undefined,
+    events: [
+      {
+        type: "event",
+        epochId: "e",
+        channel: "session:s",
+        timestamp,
+        seq: 1,
+        event: "session.runtime_request.resolved",
+        payload: {
+          sessionId: "s",
+          turnId: "t",
+          request: {
+            sessionId: "s",
+            turnId: "t",
+            requestId: "r",
+            kind: "elicitation",
+            status: "resolved",
+            title: "补充提问",
+            options: [],
+            createdAt: timestamp,
+            decision: "accept",
+            requestedSchema: {
+              questions: [
+                {
+                  id: "tools",
+                  question: "工具",
+                  multiSelect: true,
+                  options: [{ label: "甲", value: "a" }],
+                },
+                { id: "why", question: "原因" },
+              ],
+            },
+            responsePayload: { tools: ["a", "其他"], why: "便于使用" },
+          },
+        },
+      },
+    ],
+  });
+  expect(rows).toMatchObject([
+    { requestResolution: { detail: "工具\n甲、其他\n\n原因\n便于使用" } },
+  ]);
+});

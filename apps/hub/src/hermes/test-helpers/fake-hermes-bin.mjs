@@ -1287,19 +1287,22 @@ function runGatewayServer() {
               turn_id: turnId,
               text: "Thinking about your request...",
             });
+            const fullText =
+              text === "[QUESTION_MIND]"
+                ? '准备出发\n<koto-question>{"questions":[{"id":"first","question":"路线","required":false},{"id":"route","header":"返程","question":"路线","multiSelect":true,"allowCustom":false,"options":[{"label":"海边","value":"a"},{"label":"山区","value":"b"}]},{"id":"notes","question":"时间"}]}</koto-question>'
+                : `Mind reply: ${text}`;
             broadcastInteractiveEvent("message.delta", liveId, {
               turn_id: turnId,
-              text: "Mind reply: ",
+              text: fullText.slice(0, 12),
               segment: 0,
               offset: 0,
             });
             broadcastInteractiveEvent("message.delta", liveId, {
               turn_id: turnId,
-              text: text,
+              text: fullText.slice(12),
               segment: 0,
               offset: 12,
             });
-            const fullText = `Mind reply: ${text}`;
             s.messages.push({
               id: `msg-a-${randomBytes(4).toString("hex")}`,
               role: "assistant",

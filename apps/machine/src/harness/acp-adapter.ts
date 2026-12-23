@@ -23,6 +23,7 @@ import {
   toolCallSummarySchema,
 } from "@koto/protocol";
 import { isLocalTool } from "../mcp/catalog.ts";
+import { formSchema } from "../questions.ts";
 import { AcpJsonRpcClient, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
 import {
   type HarnessAdapter,
@@ -1634,11 +1635,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           this.handleNotification(procRef, method, notifParams);
         }
       },
-      onRequest: async (method, reqParams) => {
+      onRequest: async (method, reqParams, signal) => {
         if (procRef === null) {
           return { outcome: { outcome: "cancelled" } };
         }
-        return this.handleIncomingRequest(procRef, method, reqParams);
+        return this.handleIncomingRequest(procRef, method, reqParams, signal);
       },
       onUnexpectedExit: (err: AcpProcessCrashError) => {
         if (procRef !== null && this.processes.get(params.sessionId) === procRef) {
@@ -1823,6 +1824,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     proc: ActiveAcpProcess,
     method: string,
     params: unknown,
+    signal: AbortSignal,
   ): Promise<unknown> {
     if (method === "session/request_permission") {
       return this.handlePermissionRequest(proc, params);
@@ -1833,7 +1835,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       method === "session/request_elicitation" ||
       method === "session/elicitation"
     ) {
-      return this.handleElicitationRequest(proc, params);
+      return this.handleElicitationRequest(proc, params, signal);
     }
 
     throw new Error(`Unsupported ACP client request method "${method}"`);
@@ -1914,6 +1916,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
   private async handleElicitationRequest(
     proc: ActiveAcpProcess,
     params: unknown,
+    signal: AbortSignal,
   ): Promise<unknown> {
     const root = asRecord(params) ?? {};
     const message = typeof root.message === "string" ? root.message : undefined;
@@ -1941,10 +1944,19 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     const request: HarnessPermissionRequest = {
       harnessSessionId: typeof root.sessionId === "string" ? root.sessionId : proc.harnessSessionId,
       kind: "elicitation",
+      signal,
       title,
       ...(message !== undefined ? { message } : {}),
       options,
-      ...(requestedSchema !== null ? { requestedSchema } : {}),
+      requestedSchema: formSchema(
+        {
+          ...requestedSchema,
+          ...(Array.isArray(root.questions) ? { questions: root.questions } : {}),
+          ...(root.dismissible === true ? { dismissible: true } : {}),
+        },
+        message ?? title,
+        options,
+      ),
     };
 
     const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
