@@ -394,15 +394,13 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         el.textContent?.trim(),
       );
       expect(userBodies).toContain("顺便补上单测");
-      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
-        "true",
-      );
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
       expect(
         document.querySelector('[data-coding-turn="pending"]')?.getAttribute("data-generating"),
       ).toBe("false");
-      expect(
-        document.querySelector('[data-coding-turn="pending"] .tailStatusRow'),
-      ).toBeNull();
+      expect(document.querySelector('[data-coding-turn="pending"] .tailStatusRow')).toBeNull();
       expect(document.body.textContent).not.toContain("正在规划下一步");
       expect(document.querySelectorAll(".tailStatusRow").length).toBeLessThanOrEqual(1);
       expect(document.querySelector(".steerBadge")).toBeNull();
@@ -419,12 +417,12 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         });
       });
       expect(document.querySelector(".steerBadge")?.textContent).toBe("引导");
-      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
-        "true",
-      );
-      expect(document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating")).toBe(
-        "false",
-      );
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
+      expect(
+        document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating"),
+      ).toBe("false");
       expect(document.querySelector('[data-coding-turn="3"] .tailStatusRow')).toBeNull();
       expect(document.body.textContent).not.toContain("正在规划下一步");
       expect(document.querySelectorAll(".tailStatusRow").length).toBeLessThanOrEqual(1);
@@ -474,9 +472,9 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         findButton("发送")?.click();
       });
 
-      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
-        "true",
-      );
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
       expect(document.querySelector('[data-coding-turn="1"] .turnFooter')).toBeNull();
       expect(
         document.querySelector('[data-coding-turn="pending"]')?.getAttribute("data-generating"),
@@ -500,13 +498,13 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
           ],
         });
       });
-      expect(document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating")).toBe(
-        "true",
-      );
+      expect(
+        document.querySelector('[data-coding-turn="1"]')?.getAttribute("data-generating"),
+      ).toBe("true");
       expect(document.querySelector('[data-coding-turn="1"] .turnFooter')).toBeNull();
-      expect(document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating")).toBe(
-        "false",
-      );
+      expect(
+        document.querySelector('[data-coding-turn="3"]')?.getAttribute("data-generating"),
+      ).toBe("false");
       expect(document.querySelector(".steerBadge")?.textContent).toBe("引导");
       expect(document.body.textContent).not.toContain("正在规划下一步");
     } finally {
