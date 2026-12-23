@@ -9,9 +9,11 @@ import {
   stripShellWrapper,
 } from "../design/shell-highlight.tsx";
 import type { RequestCard } from "../onboarding-types.ts";
+import { ElicitationCard, type useQuestionDrafts } from "./question-card.tsx";
 
 export interface HoistedRequestsProps {
   requests: readonly RequestCard[];
+  questionDrafts: ReturnType<typeof useQuestionDrafts>;
   disabled: boolean;
   offline: boolean;
   expired?: boolean | undefined;
@@ -345,213 +347,9 @@ function PermissionCard({
   );
 }
 
-function ElicitationCard({
-  request,
-  queuedBehind,
-  disabled,
-  offline,
-  expired,
-  onAnswer,
-}: {
-  request: Extract<RequestCard, { kind: "elicitation" }>;
-  queuedBehind: number;
-  disabled: boolean;
-  offline: boolean;
-  expired: boolean;
-  onAnswer: (answer: RuntimeAnswer) => Promise<unknown>;
-}) {
-  const [submitting, setSubmitting] = useState(false);
-  const [inputs, setInputs] = useState(new Map<string, { choice: string; text: string }>());
-  const locked = disabled || submitting || expired;
-
-  const questions = request.questions ?? [
-    {
-      id: "",
-      question: "",
-      options: request.choices.map((item) => ({ label: item.id, description: item.name })),
-    },
-  ];
-
-  const answers = questions.map(({ id }) => {
-    const input = inputs.get(id);
-    return {
-      id,
-      ...(input?.choice ? { selectedOptionId: input.choice } : {}),
-      ...(input?.text.trim() ? { text: input.text.trim() } : {}),
-    };
-  });
-  const [first] = answers;
-  const canSubmit =
-    !locked &&
-    questions.length > 0 &&
-    Boolean(first) &&
-    !answers.some((a) => !a.selectedOptionId && !a.text);
-
-  async function submitAccept() {
-    if (!canSubmit) return;
-    setSubmitting(true);
-    try {
-      await onAnswer({
-        sessionId: request.sessionId,
-        turnId: request.turnId,
-        requestId: request.requestId,
-        decision: "accept",
-        ...(answers.length > 1
-          ? { answers }
-          : {
-              ...(first?.selectedOptionId ? { selectedOptionId: first.selectedOptionId } : {}),
-              ...(first?.text ? { text: first.text } : {}),
-            }),
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitDecline() {
-    if (locked) return;
-    setSubmitting(true);
-    try {
-      await onAnswer({
-        sessionId: request.sessionId,
-        turnId: request.turnId,
-        requestId: request.requestId,
-        decision: "decline",
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  const statusNote = offline
-    ? "连接已断开，重连后可继续回答。"
-    : expired
-      ? "此提问已失效或正在停止，无法继续回答。"
-      : submitting
-        ? "正在提交回答…"
-        : undefined;
-
-  return (
-    <section
-      className="tCard tCardPending"
-      data-pending-approval="current"
-      data-pending-question="current"
-      data-approval-kind="elicitation"
-      data-request-id={request.requestId}
-      aria-label="补充提问"
-    >
-      <div className="tCardContent">
-        <div className="tCardSummaryRow">
-          <span className="tCardHeaderIcon" aria-hidden="true">
-            <Icon name="message-circle-question" size="sm" />
-          </span>
-          <span className="tCardSummaryStrong">{request.title}</span>
-          {queuedBehind > 0 && <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>}
-        </div>
-        {request.message && request.message !== request.questions?.[0]?.question && (
-          <p className="tCardReasonInline">{request.message}</p>
-        )}
-
-        {questions.length === 0 ? (
-          <p className="tCardStatusNote">暂不支持此提问格式，请跳过或停止当前任务。</p>
-        ) : (
-          <div className="tCardQuestions">
-            {questions.map(({ id, question, options }, idx) => {
-              const current = inputs.get(id) ?? { choice: "", text: "" };
-              const update = (patch: Partial<typeof current>) =>
-                setInputs((prev) => new Map(prev).set(id, { ...current, ...patch }));
-              return (
-                <div key={id || idx} className="tCardQuestionBlock">
-                  {question && question !== request.title && (
-                    <div className="tCardQuestionText">{question}</div>
-                  )}
-                  {!!options?.length && (
-                    <fieldset
-                      className="tCardOptionList"
-                      aria-label={questions.length === 1 ? "选择答案" : question}
-                    >
-                      {options.map((opt) => {
-                        const selected = current.choice === opt.label;
-                        const labelText = request.questions
-                          ? opt.label
-                          : opt.description || opt.label;
-                        const descText =
-                          request.questions && opt.description && opt.description !== opt.label
-                            ? opt.description
-                            : undefined;
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            aria-pressed={selected}
-                            disabled={locked}
-                            className={`tCardOptionRow ${selected ? "selected" : ""}`}
-                            onClick={() => update({ choice: selected ? "" : opt.label })}
-                          >
-                            <span
-                              className={`tCardRadioDot ${selected ? "selected" : ""}`}
-                              aria-hidden="true"
-                            >
-                              {selected && <span className="tCardRadioInner" />}
-                            </span>
-                            <span className="tCardOptionCopy">
-                              <span className="tCardOptionLabel">{labelText}</span>
-                              {descText && <span className="tCardOptionDesc">{descText}</span>}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </fieldset>
-                  )}
-                  <textarea
-                    rows={1}
-                    className="tCardFreeformInput"
-                    disabled={locked}
-                    value={current.text}
-                    aria-label={questions.length === 1 ? "回答" : question || `回答 ${idx + 1}`}
-                    placeholder={current.choice ? "补充说明（选填）" : "或者输入自由回答…"}
-                    onChange={(event) => update({ text: event.currentTarget.value })}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      <div className="tCardFooter tCardFooterEnd">
-        {statusNote ? (
-          <span className="tCardStatusNote">{statusNote}</span>
-        ) : (
-          <div className="tCardFooterRight">
-            <button
-              type="button"
-              className="tCardBtnSkip"
-              disabled={locked}
-              onClick={() => void submitDecline()}
-            >
-              跳过
-            </button>
-            <button
-              type="button"
-              className="tCardBtnPrimary"
-              disabled={!canSubmit}
-              onClick={() => void submitAccept()}
-            >
-              <span>提交</span>
-              <span className="tCardBtnKbd" aria-hidden="true">
-                ⏎
-              </span>
-            </button>
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
 export function HoistedRequests({
   requests,
+  questionDrafts,
   disabled,
   offline,
   expired = false,
@@ -595,7 +393,8 @@ export function HoistedRequests({
 
   return (
     <ElicitationCard
-      key={key}
+      questionDrafts={questionDrafts}
+      key={questionDrafts.scope + key}
       request={current}
       queuedBehind={queuedBehind}
       disabled={disabled}

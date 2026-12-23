@@ -157,28 +157,43 @@ struct KotoIOSApprovalSheetView: View {
                                             if isFocused {
                                                 focusedBadgeStrip(title: "通知定位")
                                             }
-                                            KotoIOSRuntimeRequestCardView(
-                                                request: item.request,
-                                                contextTitle: item.sessionTitle,
-                                                contextSubtitle: "\(item.projectName) · \(item.machineName)",
-                                                harnessId: item.harnessId,
-                                                isTargetMachineOnline: phase1MachineOnline,
-                                                isHubConnected: model.store.isHubConnected,
-                                                isSubmitting: model.inFlightRuntimeRequestIds.contains(item.request.requestId),
-                                                isFocused: isFocused,
-                                                errorMessage: model.runtimeRequestErrorById[item.request.requestId],
-                                                onRespond: { decision, optionId, payload in
-                                                    model.respondToRuntimeRequest(
-                                                        item.request,
-                                                        decision: decision,
-                                                        selectedOptionId: optionId,
-                                                        responsePayload: payload
-                                                    )
-                                                },
-                                                onJumpToSession: {
+                                            if item.request.questionGroup != nil {
+                                                Button {
                                                     model.jumpToCodingSession(item.request.sessionId)
+                                                } label: {
+                                                    VStack(alignment: .leading) {
+                                                        Text(item.sessionTitle).font(.caption)
+                                                        Text(item.request.title)
+                                                        Text("前往会话回答").foregroundStyle(KotoDesignTokens.accentColor)
+                                                    }
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .padding(KotoDesignTokens.Spacing.md)
                                                 }
-                                            )
+                                                .buttonStyle(.plain)
+                                            } else {
+                                                KotoIOSRuntimeRequestCardView(
+                                                    request: item.request,
+                                                    contextTitle: item.sessionTitle,
+                                                    contextSubtitle: "\(item.projectName) · \(item.machineName)",
+                                                    harnessId: item.harnessId,
+                                                    isTargetMachineOnline: phase1MachineOnline,
+                                                    isHubConnected: model.store.isHubConnected,
+                                                    isSubmitting: model.inFlightRuntimeRequestIds.contains(item.request.requestId),
+                                                    isFocused: isFocused,
+                                                    errorMessage: model.runtimeRequestErrorById[item.request.requestId],
+                                                    onRespond: { decision, optionId, payload in
+                                                        model.respondToRuntimeRequest(
+                                                            item.request,
+                                                            decision: decision,
+                                                            selectedOptionId: optionId,
+                                                            responsePayload: payload
+                                                        )
+                                                    },
+                                                    onJumpToSession: {
+                                                        model.jumpToCodingSession(item.request.sessionId)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
 

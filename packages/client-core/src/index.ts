@@ -93,6 +93,7 @@ import {
 
 export type { RuntimeRequest } from "@koto/protocol";
 export {
+  isAsyncQuestion,
   permissionDecisions,
   type RuntimeAnswer,
   type RuntimeQuestion,

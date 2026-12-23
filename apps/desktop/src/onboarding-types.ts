@@ -60,6 +60,8 @@ export type RequestCard = TurnTarget & {
       }
     | {
         kind: "elicitation";
+        async?: boolean;
+        dismissible?: boolean;
         questions?: readonly RuntimeQuestion[] | undefined;
         choices: readonly { id: string; name: string }[];
       }
@@ -243,6 +245,7 @@ export interface LocalView {
     eventKind?: "turn_cancelled" | "turn_interrupted" | "turn_failed" | "request_resolved" | "diff";
     errorMessage?: string;
     requestResolution?: {
+      detail?: string;
       requestId: string;
       kind: "permission" | "elicitation";
       status: "resolved" | "cancelled";
