@@ -177,6 +177,25 @@ struct KotoIOSRootView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if tab == .mind {
+                    if let detail = model.activeMindSessionDetail,
+                       let request = detail.pendingQuestions.first, let group = request.questionGroup {
+                        let key = QuestionKey(request)
+                        KotoIOSQuestionCard(
+                            request: request, group: group,
+                            state: Binding(
+                                get: { model.questionCards[key] ?? QuestionCardState() },
+                                set: { model.questionCards[key] = $0 }
+                            ),
+                            writable: model.store.isHubConnected && detail.isSubscribed && !detail.isStale
+                                && !model.mindComposerGate.isReadOnly,
+                            submitting: model.inFlightRuntimeRequestIds.contains(request.requestId),
+                            error: model.runtimeRequestErrorById[request.requestId]
+                        ) { decision, payload in
+                            model.respondToMindQuestion(request, decision: decision, payload: payload)
+                        }
+                        .id(key)
+                        .padding(.horizontal, 19)
+                    }
                     KotoIOSMindFloatingComposer(model: model, focus: $composing)
                         .padding(.horizontal, 19)
                         .padding(.vertical, 6)

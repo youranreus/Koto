@@ -181,7 +181,7 @@ public struct KotoIOSMindConversation: Sendable {
                 return entry
             case .assistantMessage(let text, _, let status):
                 let isTerminalIssue = status == .error || status == .interrupted || status == .unknownOutcome
-                guard Self.hasText(text) || isTerminalIssue else { return nil }
+                guard Self.hasText(text) || isTerminalIssue || entry.questionHistory != nil else { return nil }
                 var reply = entry
                 reply.kind = .assistantMessage(text: text, status: isTerminalIssue ? status : nil)
                 return reply

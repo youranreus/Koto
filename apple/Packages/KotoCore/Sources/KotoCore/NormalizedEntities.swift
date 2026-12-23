@@ -363,6 +363,13 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     public var turnId: String?
     public var timestamp: String
     public var kind: MindTranscriptEntryKind
+    public var questionRequest: KotoRuntimeRequest?
+
+    public var questionHistory: KotoRuntimeRequest? {
+        guard let questionRequest, questionRequest.status != .pending,
+              questionRequest.questionGroup != nil else { return nil }
+        return questionRequest
+    }
 
     public init(
         id: String,
@@ -383,6 +390,9 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
         self.messageId = message.messageId
         self.turnId = message.turnId
         self.timestamp = message.createdAt
+        if message.role == .assistant, message.questionRequest?.sessionId == message.sessionId {
+            self.questionRequest = message.questionRequest
+        }
         switch message.role {
         case .user:
             let inlineUris = KotoURIParser.extractInlineContextReferenceURIs(from: message.text)
@@ -476,6 +486,14 @@ public struct MindActiveTurnDraft: Codable, Sendable, Equatable {
 
 public struct MindSessionDetailState: Codable, Sendable, Equatable {
     public let sessionId: String
+    public var pendingQuestions: [KotoRuntimeRequest] {
+        transcript.compactMap { entry in
+            guard let request = entry.questionRequest, request.status == .pending,
+                  request.sessionId == sessionId, request.questionGroup != nil else { return nil }
+            return request
+        }
+    }
+
     public var messages: [KotoMindMessage]
     public var transcript: [MindTranscriptEntry]
     public var pinnedFocus: [KotoMindPinnedFocusItem]

@@ -5611,6 +5611,21 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
       checked: true,
       status: "idle",
       sessionId: "mind-primary",
+      questions: [
+        {
+          kind: "elicitation",
+          async: true,
+          requestId: "async:mind:turn-1",
+          sessionId: "mind-primary",
+          turnId: "turn-1",
+          title: "补充提问",
+          choices: [],
+          questions: [
+            { id: "platform", question: "目标平台", options: [{ label: "手机端", value: "ios" }] },
+          ],
+        },
+      ],
+      questionHistory: {} as Record<string, string>,
       draft: {
         text: "",
         references: [{ uri: "koto://machine/m-remote/project/p-remote" }],
@@ -5837,6 +5852,10 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
             window as unknown as { recordM7Intent: (i: unknown) => Promise<void> }
           ).recordM7Intent(intent);
           if (intent.kind === "assistant" && intent.action) {
+            if (intent.action.kind === "answerQuestion") {
+              assistant.questions = [];
+              assistant.questionHistory["m-a-2"] = "目标平台\n手机端";
+            }
             if (intent.action.kind === "draft" && typeof intent.action.text === "string") {
               assistant.draft.text = intent.action.text;
             }
@@ -5987,6 +6006,28 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     "已整理排查步骤并提交派发请求",
   );
 
+  const question = page.getByRole("region", { name: "补充提问" });
+  await question.getByRole("button", { name: /手机端/ }).click();
+  await expect(question).toHaveCount(0);
+  expect(intents).toContainEqual(
+    expect.objectContaining({
+      kind: "assistant",
+      action: {
+        kind: "answerQuestion",
+        answer: {
+          requestId: "async:mind:turn-1",
+          sessionId: "mind-primary",
+          turnId: "turn-1",
+          decision: "accept",
+          answers: [{ id: "platform", selectedOptionId: "ios" }],
+        },
+      },
+    }),
+  );
+  const history = page.locator("[data-transcript-kind='assistant'] details");
+  await history.locator("summary").click();
+  await expect(history.getByText(/目标平台/)).toBeVisible();
+
   // Assistant thinking/reasoning/processing steps must NEVER be displayed anywhere
   await expect(page.locator("[data-assistant-steps='true']")).toHaveCount(0);
   await expect(page.locator("[data-transcript-kind='assistant']")).not.toContainText("处理步骤");
@@ -6005,7 +6046,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   // Recovery banner: 2-step confirm for unknown pending send with trusted gesture attrs
   const recovery = page.locator("[data-assistant-send-recovery='true']");
   await expect(recovery).toContainText("发送结果未知");
-  await recovery.getByRole("button", { name: "核对记录" }).click();
+  await recovery.getByRole("button", { name: "核对发送结果" }).click();
   await recovery.getByRole("button", { name: "重新发送" }).click();
   const confirmRetry = recovery.getByRole("button", { name: "确认重发" });
   await expect(confirmRetry).toHaveAttribute("data-collaboration-target", "tk-m7-1");

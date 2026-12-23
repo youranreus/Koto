@@ -3032,6 +3032,12 @@ function ConnectedWindow({
       </div>
     ) : null;
 
+  const mindQuestions = view.assistant?.questions ?? [];
+  const mindDrafts = useQuestionDrafts(
+    JSON.stringify(["mind", view.assistant?.tasks.scope, view.assistant?.sessionId]),
+    mindQuestions,
+    !!view.assistant?.connected,
+  );
   const questionDrafts = useQuestionDrafts(
     composerKey,
     view.requests,
@@ -3604,15 +3610,31 @@ function ConnectedWindow({
           assistantRunning,
           assistantDisabled: assistantComposerDisabled,
           assistantAboveComposer: view.assistant ? (
-            <AssistantPinnedFocusBar
-              assistant={view.assistant}
-              sources={collaborationSources}
-              disabled={!view.assistant.connected || view.assistant.busy}
-              onOpenSource={openCollaborationSource}
-              onUnpin={(uri) =>
-                void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
-              }
-            />
+            <>
+              {mindQuestions.length > 0 && (
+                <HoistedRequests
+                  requests={mindQuestions}
+                  questionDrafts={mindDrafts}
+                  disabled={view.assistant.busy}
+                  offline={!view.assistant.connected}
+                  onAnswer={(answer) =>
+                    runCollaboration({
+                      kind: "assistant",
+                      action: { kind: "answerQuestion", answer },
+                    })
+                  }
+                />
+              )}
+              <AssistantPinnedFocusBar
+                assistant={view.assistant}
+                sources={collaborationSources}
+                disabled={!view.assistant.connected || view.assistant.busy}
+                onOpenSource={openCollaborationSource}
+                onUnpin={(uri) =>
+                  void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
+                }
+              />
+            </>
           ) : null,
           assistantComposer: assistantComposerConfig,
           onAssistantDraftChange: handleAssistantDraftChange,

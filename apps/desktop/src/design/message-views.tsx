@@ -717,6 +717,12 @@ export function AssistantTranscriptView({
                   {msg.text.trim() && (
                     <RichMarkdown text={msg.text} streaming={msg.streaming} callbacks={callbacks} />
                   )}
+                  {msg.questionHistory && (
+                    <details>
+                      <summary>补充提问</summary>
+                      <div style={{ whiteSpace: "pre-wrap" }}>{msg.questionHistory}</div>
+                    </details>
+                  )}
                   {msg.attachments && msg.attachments.length > 0 && (
                     <div className="m7MessageAttachments">
                       {msg.attachments.map((att) => (
