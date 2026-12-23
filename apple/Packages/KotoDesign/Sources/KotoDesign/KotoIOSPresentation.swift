@@ -37,8 +37,26 @@ public enum KotoIOSTab: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum KotoIOSMindTimelineRowKind: Sendable, Equatable {
+    case message(MindTranscriptEntry)
+    case waiting
+}
+
+public struct KotoIOSMindTimelineRow: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let kind: KotoIOSMindTimelineRowKind
+
+    public init(id: String, kind: KotoIOSMindTimelineRowKind) {
+        self.id = id
+        self.kind = kind
+    }
+}
+
 /// Project the conversation before grouping timestamps or deciding whether to follow the last row.
 public struct KotoIOSMindConversation: Sendable {
+    public static let liveReplyEntryId = "live-reply"
+    public static let waitingIndicatorEntryId = "mind-waiting"
+
     public let messages: [MindTranscriptEntry]
     public let streamingReply: String?
     public let streamingEntryId: String?
@@ -48,8 +66,32 @@ public struct KotoIOSMindConversation: Sendable {
         isRunning && !activelyStreamingProse && streamingReply == nil
     }
 
-    public init(transcript: [MindTranscriptEntry], draft: MindActiveTurnDraft?) {
-        let ids = Set(transcript.map(\.id))
+    public func timelineRows(isRunning: Bool) -> [KotoIOSMindTimelineRow] {
+        var rows = messages.map { KotoIOSMindTimelineRow(id: $0.id, kind: .message($0)) }
+        if let streamingReply {
+            let liveEntry = MindTranscriptEntry(
+                id: Self.liveReplyEntryId,
+                timestamp: "",
+                kind: .assistantMessage(text: streamingReply)
+            )
+            rows.append(KotoIOSMindTimelineRow(id: liveEntry.id, kind: .message(liveEntry)))
+        }
+        if showsTypingIndicator(isRunning: isRunning) {
+            rows.append(KotoIOSMindTimelineRow(id: Self.waitingIndicatorEntryId, kind: .waiting))
+        }
+        return rows
+    }
+
+    public init(
+        transcript: [MindTranscriptEntry],
+        draft: MindActiveTurnDraft?,
+        pendingEntry: MindTranscriptEntry? = nil
+    ) {
+        var baseTranscript = transcript
+        if let pendingEntry, !baseTranscript.contains(where: { $0.id == pendingEntry.id }) {
+            baseTranscript.append(pendingEntry)
+        }
+        let ids = Set(baseTranscript.map(\.id))
         var isStreamingProse = false
         var activeEntryId: String?
         for row in draft?.timeline ?? [] {
@@ -75,7 +117,7 @@ public struct KotoIOSMindConversation: Sendable {
         activelyStreamingProse = isStreamingProse
         streamingEntryId = activeEntryId
         let live = (draft?.timeline ?? []).map(MindTranscriptEntry.init(from:)).filter { !ids.contains($0.id) }
-        messages = (transcript + live).compactMap { entry in
+        messages = (baseTranscript + live).compactMap { entry in
             switch entry.kind {
             case .userMessage:
                 return entry

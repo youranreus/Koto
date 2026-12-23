@@ -1867,3 +1867,146 @@ public enum KotoMindPresentation: Sendable {
         return remaining.isEmpty ? text : remaining
     }
 }
+
+// MARK: - Mind Message Delivery Failure & Unknown Outcome Presentation (ADR 0027)
+
+public struct KotoMindDeliveryFailurePresentation: Sendable, Equatable {
+    public let isUnknownOutcome: Bool
+    public let message: String
+    public let showsReconcileAction: Bool
+    public let reconcileButtonTitle: String
+    public let canReconcile: Bool
+    public let showsRetryAction: Bool
+    public let retryButtonTitle: String
+    public let canRetry: Bool
+    public let showsEditBackAction: Bool
+    public let editBackButtonTitle: String
+    public let canEditBack: Bool
+
+    public init(
+        isUnknownOutcome: Bool,
+        message: String,
+        showsReconcileAction: Bool,
+        reconcileButtonTitle: String,
+        canReconcile: Bool,
+        showsRetryAction: Bool,
+        retryButtonTitle: String,
+        canRetry: Bool,
+        showsEditBackAction: Bool,
+        editBackButtonTitle: String,
+        canEditBack: Bool
+    ) {
+        self.isUnknownOutcome = isUnknownOutcome
+        self.message = message
+        self.showsReconcileAction = showsReconcileAction
+        self.reconcileButtonTitle = reconcileButtonTitle
+        self.canReconcile = canReconcile
+        self.showsRetryAction = showsRetryAction
+        self.retryButtonTitle = retryButtonTitle
+        self.canRetry = canRetry
+        self.showsEditBackAction = showsEditBackAction
+        self.editBackButtonTitle = editBackButtonTitle
+        self.canEditBack = canEditBack
+    }
+
+    public static func isUnknownOutcomeCode(_ code: KotoErrorCode) -> Bool {
+        code == .timeout || code == .machineDisconnected
+    }
+
+    public static func build(
+        error: KotoError,
+        isReconciling: Bool,
+        hasReconciled: Bool,
+        isHubConnected: Bool,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
+    ) -> KotoMindDeliveryFailurePresentation {
+        let isUnknown = isUnknownOutcomeCode(error.code)
+        let message = localizedMessage(
+            for: error,
+            hasReconciled: hasReconciled,
+            assistantDisplayName: assistantDisplayName
+        )
+        let showsReconcile = isUnknown
+        let showsRetry = !isUnknown || hasReconciled
+        return KotoMindDeliveryFailurePresentation(
+            isUnknownOutcome: isUnknown,
+            message: message,
+            showsReconcileAction: showsReconcile,
+            reconcileButtonTitle: isReconciling ? "正在核对…" : "核对发送结果",
+            canReconcile: showsReconcile && isHubConnected && !isReconciling,
+            showsRetryAction: showsRetry,
+            retryButtonTitle: isUnknown ? "重新发送" : "重试",
+            canRetry: showsRetry && isHubConnected && !isReconciling,
+            showsEditBackAction: true,
+            editBackButtonTitle: "退回编辑",
+            canEditBack: !isReconciling
+        )
+    }
+
+    public static func localizedMessage(
+        for error: KotoError,
+        hasReconciled: Bool = false,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
+    ) -> String {
+        switch error.code {
+        case .timeout:
+            return hasReconciled
+                ? "未确认到发送记录，请检查会话后再决定是否重发"
+                : "发送超时，结果暂未确认"
+        case .machineDisconnected:
+            return hasReconciled
+                ? "未确认到发送记录，请检查会话后再决定是否重发"
+                : "连接已断开，结果暂未确认"
+        case .rateLimited:
+            return "请求过于频繁，请稍后重试"
+        case .unauthorized:
+            return "Hub 凭证已失效，请前往设置重新配对"
+        case .forbidden:
+            return "当前没有权限发送消息"
+        case .notFound:
+            return "未找到对应会话，请退回编辑后重试"
+        case .invalidRequest:
+            return "消息内容无效，请退回编辑后重试"
+        case .conflict:
+            return "当前会话状态冲突，请稍后重试"
+        case .protocolIncompatible:
+            return "客户端与 Hub 协议不兼容，请更新后重试"
+        case .slowConsumer, .resyncRequired:
+            return "会话正在同步，请稍后重试"
+        case .internalError, .protocolError, .alreadyResolved, .unknown:
+            let lower = error.message.lowercased()
+            if lower.contains("sidecar") || lower.contains("hermes") || lower.contains("unavailable") {
+                return "\(assistantDisplayName)服务暂时不可用，请稍后重试"
+            }
+            if lower.contains("disconnect") || lower.contains("offline") {
+                return "当前未连接 Hub，请检查网络后重试"
+            }
+            return "发送失败，请稍后重试"
+        }
+    }
+
+    public static func localizedMessage(
+        for error: Error,
+        assistantDisplayName: String = KotoStore.defaultAssistantDisplayName
+    ) -> String {
+        if let coreError = error as? KotoCoreError {
+            switch coreError {
+            case .readOnlyDisconnected:
+                return "当前未连接 Hub，请检查网络后重试"
+            case .timeout:
+                return "操作超时，请稍后重试"
+            case .transportClosed:
+                return "连接已断开，请检查网络后重试"
+            case .hubUnauthorized:
+                return "Hub 凭证已失效，请前往设置重新配对"
+            case .protocolIncompatible:
+                return "客户端与 Hub 协议不兼容，请更新后重试"
+            case .wire(let wireError):
+                return localizedMessage(for: wireError, assistantDisplayName: assistantDisplayName)
+            default:
+                return "操作失败，请稍后重试"
+            }
+        }
+        return "操作失败，请稍后重试"
+    }
+}

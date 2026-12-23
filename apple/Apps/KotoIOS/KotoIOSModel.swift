@@ -62,7 +62,25 @@ final class KotoIOSModel {
 
     // MARK: - Mind Session State
 
+    struct MindSubmissionPayload {
+        let entryId: String
+        let clientActionId: String
+        let draftKey: String
+        let draftText: String
+        let outboundText: String
+        let resolvedText: String
+        let stagedReferences: [KotoMindContextReferenceInput]
+        let pendingAttachments: [KotoAttachmentMetadata]
+        let linkedTaskId: String?
+        var sessionId: String?
+    }
+
     var selectedMindSessionId: String?
+    var pendingNewMindEntry: MindTranscriptEntry?
+    var seamlessNewMindSessionId: String?
+    var mindFailedSubmissionsByEntryId: [String: MindSubmissionPayload] = [:]
+    var reconcilingMindEntryIds: Set<String> = []
+    var reconciledMindEntryIds: Set<String> = []
     let mindSelection = ComposerSelection()
     var draftIDs: [String: UUID] = [:]
     var mindStagedReferencesByKey: [String: [KotoMindContextReferenceInput]] = [:]
@@ -713,6 +731,11 @@ final class KotoIOSModel {
         mindRefreshTask?.cancel()
         mindRefreshTask = nil
         selectedMindSessionId = nil
+        pendingNewMindEntry = nil
+        seamlessNewMindSessionId = nil
+        mindFailedSubmissionsByEntryId.removeAll()
+        reconcilingMindEntryIds.removeAll()
+        reconciledMindEntryIds.removeAll()
         selectedTab = .mind
         approvalAfterReferenceDismiss = false
         isReferencePickerPresented = false
@@ -775,7 +798,7 @@ final class KotoIOSModel {
             _ = try? await self.store.refreshMindSessions()
             guard !Task.isCancelled else { return }
 
-            if self.selectedMindSessionId == nil || self.store.mindSessionsById[self.selectedMindSessionId ?? ""] == nil {
+            if self.pendingNewMindEntry == nil && (self.selectedMindSessionId == nil || self.store.mindSessionsById[self.selectedMindSessionId ?? ""] == nil) {
                 if let first = self.store.mindSessions.first {
                     self.selectedMindSessionId = first.sessionId
                     self.openMindSessionSerialized(first.sessionId)
@@ -819,7 +842,10 @@ final class KotoIOSModel {
                 _ = try await self.store.openMindSession(sessionId)
             } catch {
                 guard !Task.isCancelled, self.selectedMindSessionId == sessionId else { return }
-                self.mindInlineErrorMessage = error.localizedDescription
+                self.mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: self.assistantDisplayName
+                )
             }
         }
     }
@@ -839,7 +865,10 @@ final class KotoIOSModel {
                 openMindSessionSerialized(result.session.sessionId, closingPreviousId: previousId)
                 showFeedback("已新建会话")
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }
@@ -863,7 +892,10 @@ final class KotoIOSModel {
                 _ = try await store.renameMindSession(sessionId: session.sessionId, title: trimmed)
                 showFeedback("已重命名会话")
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }
@@ -887,7 +919,10 @@ final class KotoIOSModel {
                 }
                 showFeedback("已删除会话")
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }
@@ -911,7 +946,10 @@ final class KotoIOSModel {
                 )
                 showFeedback("已确认恢复中断回合状态")
             } catch {
-                mindUnknownTurnErrorMessage = error.localizedDescription
+                mindUnknownTurnErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }
@@ -931,13 +969,9 @@ final class KotoIOSModel {
             return
         }
 
-        mindInlineErrorMessage = nil
-        isMindSubmitting = true
-        store.setComposerDraft("", for: draftKey)
-        mindStagedReferencesByKey[draftKey] = []
-        mindPendingAttachmentsByKey[draftKey] = []
-        let attachmentIds = pendingAttachments.isEmpty ? nil : pendingAttachments.map(\.attachmentId)
-        let referencesParam = stagedRefs.isEmpty ? nil : stagedRefs
+        let resolvedText = draftPrompt(outboundText, selected: pendingAttachments, refreshed: pendingAttachments)
+        let clientActionId = UUID().uuidString
+        let entryId = "action:\(clientActionId)"
         let linkedTaskId: String? = stagedRefs.compactMap { ref in
             if case .kanbanTask(let taskId) = KotoMindReferenceParser.parse(uri: ref.uri) {
                 return taskId
@@ -945,48 +979,324 @@ final class KotoIOSModel {
             return nil
         }.first
 
+        let payload = MindSubmissionPayload(
+            entryId: entryId,
+            clientActionId: clientActionId,
+            draftKey: draftKey,
+            draftText: draftText,
+            outboundText: outboundText,
+            resolvedText: resolvedText,
+            stagedReferences: stagedRefs,
+            pendingAttachments: pendingAttachments,
+            linkedTaskId: linkedTaskId,
+            sessionId: activeMindSessionId
+        )
+
+        // Clear composer immediately with zero delay; never auto-refill on error.
+        mindInlineErrorMessage = nil
+        store.setComposerDraft("", for: draftKey)
+        mindStagedReferencesByKey[draftKey] = []
+        mindPendingAttachmentsByKey[draftKey] = []
+
+        submitMindPayload(payload)
+    }
+
+    func retryFailedMindUserMessage(entryId: String) {
+        guard store.isHubConnected, !isMindSubmitting, !reconcilingMindEntryIds.contains(entryId) else {
+            return
+        }
+        mindInlineErrorMessage = nil
+
+        let saved = mindFailedSubmissionsByEntryId.removeValue(forKey: entryId)
+        reconciledMindEntryIds.remove(entryId)
+
+        let removedEntry: MindTranscriptEntry?
+        let targetSessionId: String?
+        if pendingNewMindEntry?.id == entryId {
+            removedEntry = pendingNewMindEntry
+            pendingNewMindEntry = nil
+            targetSessionId = activeMindSessionId
+        } else if let sessionId = activeMindSessionId {
+            removedEntry = store.removeFailedMindUserMessage(sessionId: sessionId, entryId: entryId)
+            targetSessionId = sessionId
+        } else {
+            removedEntry = nil
+            targetSessionId = nil
+        }
+
+        let nextActionId = UUID().uuidString
+        let nextEntryId = "action:\(nextActionId)"
+        if let saved {
+            let nextPayload = MindSubmissionPayload(
+                entryId: nextEntryId,
+                clientActionId: nextActionId,
+                draftKey: targetSessionId.map { "mind:\($0)" } ?? Self.newMindDraftKey,
+                draftText: saved.draftText,
+                outboundText: saved.outboundText,
+                resolvedText: saved.resolvedText,
+                stagedReferences: saved.stagedReferences,
+                pendingAttachments: saved.pendingAttachments,
+                linkedTaskId: saved.linkedTaskId,
+                sessionId: targetSessionId
+            )
+            submitMindPayload(nextPayload)
+            return
+        }
+
+        guard let removedEntry,
+              case .userMessage(let text, let refs, _, _, _) = removedEntry.kind else {
+            return
+        }
+        let linkedTaskId: String? = refs.compactMap { ref in
+            if case .kanbanTask(let taskId) = KotoMindReferenceParser.parse(uri: ref.uri) {
+                return taskId
+            }
+            return nil
+        }.first
+        let fallbackPayload = MindSubmissionPayload(
+            entryId: nextEntryId,
+            clientActionId: nextActionId,
+            draftKey: targetSessionId.map { "mind:\($0)" } ?? Self.newMindDraftKey,
+            draftText: text,
+            outboundText: text,
+            resolvedText: text,
+            stagedReferences: refs,
+            pendingAttachments: [],
+            linkedTaskId: linkedTaskId,
+            sessionId: targetSessionId
+        )
+        submitMindPayload(fallbackPayload)
+    }
+
+    func reconcileUnknownMindUserMessage(entryId: String) {
+        guard store.isHubConnected,
+              let sessionId = activeMindSessionId,
+              !reconcilingMindEntryIds.contains(entryId) else {
+            return
+        }
+        mindInlineErrorMessage = nil
+        reconcilingMindEntryIds.insert(entryId)
+
+        Task {
+            defer { reconcilingMindEntryIds.remove(entryId) }
+            do {
+                let outcome = try await store.reconcileUnknownMindUserMessage(
+                    sessionId: sessionId,
+                    entryId: entryId
+                )
+                switch outcome {
+                case .confirmed:
+                    if let saved = mindFailedSubmissionsByEntryId.removeValue(forKey: entryId) {
+                        for file in saved.pendingAttachments { draftIDs[file.attachmentId] = nil }
+                    }
+                    reconciledMindEntryIds.remove(entryId)
+                    showFeedback("已确认消息发送成功")
+                case .rejected:
+                    reconciledMindEntryIds.remove(entryId)
+                case .notConfirmed:
+                    reconciledMindEntryIds.insert(entryId)
+                    showFeedback("未确认到发送记录，请检查会话后再决定是否重发")
+                }
+            } catch {
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
+            }
+        }
+    }
+
+    func editFailedMindUserMessage(entryId: String) {
+        guard !reconcilingMindEntryIds.contains(entryId) else { return }
+        mindInlineErrorMessage = nil
+        reconciledMindEntryIds.remove(entryId)
+
+        let removedEntry: MindTranscriptEntry?
+        if pendingNewMindEntry?.id == entryId {
+            removedEntry = pendingNewMindEntry
+            pendingNewMindEntry = nil
+        } else if let sessionId = activeMindSessionId {
+            removedEntry = store.removeFailedMindUserMessage(sessionId: sessionId, entryId: entryId)
+        } else {
+            removedEntry = nil
+        }
+
+        let targetKey = activeMindDraftKey
+        if let saved = mindFailedSubmissionsByEntryId.removeValue(forKey: entryId) {
+            let existingDraft = store.composerDraft(for: targetKey)
+            if existingDraft.isEmpty {
+                store.setComposerDraft(saved.draftText, for: targetKey)
+            } else if !saved.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.setComposerDraft("\(saved.draftText)\n\(existingDraft)", for: targetKey)
+            }
+
+            let otherRefs = mindStagedReferencesByKey[targetKey] ?? []
+            mindStagedReferencesByKey[targetKey] = saved.stagedReferences + otherRefs.filter { ref in
+                !saved.stagedReferences.contains { $0.uri == ref.uri }
+            }
+
+            let otherFiles = mindPendingAttachmentsByKey[targetKey] ?? []
+            mindPendingAttachmentsByKey[targetKey] = saved.pendingAttachments + otherFiles.filter { file in
+                !saved.pendingAttachments.contains { $0.attachmentId == file.attachmentId }
+            }
+
+            restoreTags(in: targetKey, attachments: saved.pendingAttachments, references: saved.stagedReferences)
+            return
+        }
+
+        if let removedEntry,
+           case .userMessage(let text, let refs, _, _, _) = removedEntry.kind {
+            let existingDraft = store.composerDraft(for: targetKey)
+            if existingDraft.isEmpty {
+                store.setComposerDraft(text, for: targetKey)
+            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.setComposerDraft("\(text)\n\(existingDraft)", for: targetKey)
+            }
+            let otherRefs = mindStagedReferencesByKey[targetKey] ?? []
+            mindStagedReferencesByKey[targetKey] = refs + otherRefs.filter { ref in
+                !refs.contains { $0.uri == ref.uri }
+            }
+            restoreTags(in: targetKey, attachments: [], references: refs)
+        }
+    }
+
+    private func submitMindPayload(_ initialPayload: MindSubmissionPayload) {
+        let now = ISO8601DateFormatter().string(from: Date())
+        let mergedRefs = Self.mergedMindReferences(
+            explicit: initialPayload.stagedReferences,
+            inlineText: initialPayload.resolvedText
+        )
+        let optimisticEntry = MindTranscriptEntry(
+            id: initialPayload.entryId,
+            messageId: nil,
+            turnId: nil,
+            timestamp: now,
+            kind: .userMessage(
+                text: initialPayload.resolvedText,
+                references: mergedRefs,
+                resolvedReferences: [],
+                clientActionId: initialPayload.clientActionId,
+                deliveryState: .pending
+            )
+        )
+
+        mindFailedSubmissionsByEntryId[initialPayload.entryId] = initialPayload
+        reconciledMindEntryIds.remove(initialPayload.entryId)
+        reconcilingMindEntryIds.remove(initialPayload.entryId)
+        isMindSubmitting = true
+
+        if let existingSessionId = initialPayload.sessionId {
+            store.seedOptimisticMindUserMessage(sessionId: existingSessionId, entry: optimisticEntry)
+        } else {
+            pendingNewMindEntry = optimisticEntry
+        }
+
         Task {
             defer { isMindSubmitting = false }
-            do {
-                let targetSessionId: String
-                if let existingId = activeMindSessionId {
-                    targetSessionId = existingId
-                } else {
+            var payload = initialPayload
+            let attachmentIds = payload.pendingAttachments.isEmpty ? nil : payload.pendingAttachments.map(\.attachmentId)
+            let referencesParam = payload.stagedReferences.isEmpty ? nil : payload.stagedReferences
+
+            let targetSessionId: String
+            if let existingId = payload.sessionId {
+                targetSessionId = existingId
+            } else {
+                do {
                     let created = try await store.createMindSession(
-                        linkedTaskId: linkedTaskId,
+                        linkedTaskId: payload.linkedTaskId,
                         references: referencesParam
                     )
                     targetSessionId = created.session.sessionId
-                    selectedMindSessionId = targetSessionId
-                    _ = try? await store.openMindSession(targetSessionId)
-                }
+                    payload.sessionId = targetSessionId
+                    mindFailedSubmissionsByEntryId[payload.entryId] = payload
 
+                    // Seed the exact same optimistic entry into the newly created session before switching IDs.
+                    store.seedOptimisticMindUserMessage(sessionId: targetSessionId, entry: optimisticEntry)
+                    seamlessNewMindSessionId = targetSessionId
+                    selectedMindSessionId = targetSessionId
+                    pendingNewMindEntry = nil
+                    try? await store.subscribeMindSession(targetSessionId)
+                } catch {
+                    // createMindSession failed before sendMindMessage was ever called -> explicit failure.
+                    let createError = Self.mindSessionCreateError(from: error)
+                    if pendingNewMindEntry?.id == payload.entryId {
+                        pendingNewMindEntry?.kind = .userMessage(
+                            text: payload.resolvedText,
+                            references: mergedRefs,
+                            resolvedReferences: [],
+                            clientActionId: payload.clientActionId,
+                            deliveryState: .failed(createError)
+                        )
+                    }
+                    return
+                }
+            }
+
+            do {
                 _ = try await store.sendMindMessage(
                     sessionId: targetSessionId,
-                    text: draftPrompt(outboundText, selected: pendingAttachments, refreshed: pendingAttachments),
+                    text: payload.resolvedText,
                     attachmentIds: attachmentIds,
-                    linkedTaskId: linkedTaskId,
+                    linkedTaskId: payload.linkedTaskId,
                     references: referencesParam,
+                    clientActionId: payload.clientActionId,
                     clearDraft: false
                 )
-                for file in pendingAttachments { draftIDs[file.attachmentId] = nil }
+                mindFailedSubmissionsByEntryId.removeValue(forKey: payload.entryId)
+                reconciledMindEntryIds.remove(payload.entryId)
+                for file in payload.pendingAttachments { draftIDs[file.attachmentId] = nil }
             } catch {
-                if store.composerDraft(for: draftKey).isEmpty {
-                    store.setComposerDraft(draftText, for: draftKey)
+                // Ensure the bubble is marked failed even if sendMindMessage rejected before RPC (e.g. offline).
+                let alreadyFailed = store.mindSessionDetailsById[targetSessionId]?.transcript.contains(where: { entry in
+                    guard entry.id == payload.entryId,
+                          case .userMessage(_, _, _, _, .failed) = entry.kind else {
+                        return false
+                    }
+                    return true
+                }) ?? false
+                if !alreadyFailed {
+                    let deliveryError: KotoError
+                    if case KotoCoreError.readOnlyDisconnected = error {
+                        deliveryError = KotoError(code: .internalError, message: "当前未连接 Hub，请检查网络后重试", retryable: true)
+                    } else {
+                        deliveryError = KotoStore.mindDeliveryError(from: error)
+                    }
+                    store.markPendingMindUserMessageFailed(
+                        sessionId: targetSessionId,
+                        clientActionId: payload.clientActionId,
+                        error: deliveryError
+                    )
                 }
-                // Restore staged refs/attachments on failure so user loses nothing
-                let otherRefs = mindStagedReferencesByKey[draftKey] ?? []
-                let otherFiles = mindPendingAttachmentsByKey[draftKey] ?? []
-                mindStagedReferencesByKey[draftKey] = stagedRefs + otherRefs.filter { ref in
-                    !stagedRefs.contains { $0.uri == ref.uri }
-                }
-                mindPendingAttachmentsByKey[draftKey] = pendingAttachments + otherFiles.filter { file in
-                    !pendingAttachments.contains { $0.attachmentId == file.attachmentId }
-                }
-                restoreTags(in: draftKey, attachments: pendingAttachments, references: stagedRefs)
-                mindInlineErrorMessage = error.localizedDescription
             }
         }
+    }
+
+    private static func mindSessionCreateError(from error: Error) -> KotoError {
+        if let coreError = error as? KotoCoreError, let wireError = coreError.kotoError,
+           !KotoMindDeliveryFailurePresentation.isUnknownOutcomeCode(wireError.code) {
+            return wireError
+        }
+        return KotoError(code: .internalError, message: "创建会话失败，请稍后重试", retryable: true)
+    }
+
+    private static func mergedMindReferences(
+        explicit: [KotoMindContextReferenceInput],
+        inlineText: String
+    ) -> [KotoMindContextReferenceInput] {
+        var seen = Set<String>()
+        var result: [KotoMindContextReferenceInput] = []
+        for item in explicit {
+            let canonical = KotoURIParser.canonicalizeContextReferenceURI(item.uri) ?? item.uri
+            if seen.insert(canonical).inserted {
+                result.append(KotoMindContextReferenceInput(uri: canonical, label: item.label))
+            }
+        }
+        for uri in KotoURIParser.extractInlineContextReferenceURIs(from: inlineText) {
+            if seen.insert(uri).inserted {
+                result.append(KotoMindContextReferenceInput(uri: uri))
+            }
+        }
+        return result
     }
 
     func interruptActiveMindSession() {
@@ -996,7 +1306,10 @@ final class KotoIOSModel {
                 _ = try await store.interruptMindSession(sessionId: sessionId)
                 showFeedback("已停止\(assistantDisplayName)回复")
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }
@@ -1034,7 +1347,10 @@ final class KotoIOSModel {
                 _ = try await store.addMindSessionPin(sessionId: sessionId, uri: uri, label: label)
                 showFeedback("已固定至当前会话")
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }
@@ -1045,7 +1361,10 @@ final class KotoIOSModel {
             do {
                 _ = try await store.removeMindSessionPin(sessionId: sessionId, uri: uri)
             } catch {
-                mindInlineErrorMessage = error.localizedDescription
+                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
+                    for: error,
+                    assistantDisplayName: assistantDisplayName
+                )
             }
         }
     }

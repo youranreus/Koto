@@ -975,3 +975,89 @@ private func makeMindSettings(
         .reference(uri: "koto://kanban/t", label: nil)
     ])
 }
+
+@Test func mindDeliveryFailurePresentationUsesChineseCopyAndDistinguishesExplicitVsUnknownOutcome() {
+    // Explicit failure: rate limited with raw English backend message -> localized Chinese + 重试 / 退回编辑
+    let explicit = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true),
+        isReconciling: false,
+        hasReconciled: false,
+        isHubConnected: true,
+        assistantDisplayName: "小K"
+    )
+    #expect(!explicit.isUnknownOutcome)
+    #expect(!explicit.message.contains("Sidecar"))
+    #expect(!explicit.message.contains("busy"))
+    #expect(!explicit.showsReconcileAction)
+    #expect(explicit.showsRetryAction)
+    #expect(explicit.retryButtonTitle == "重试")
+    #expect(explicit.canRetry)
+    #expect(explicit.showsEditBackAction)
+    #expect(explicit.editBackButtonTitle == "退回编辑")
+    #expect(explicit.canEditBack)
+
+    // Explicit failure: sidecar internal error uses dynamic assistant display name without leaking English
+    let sidecarErr = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .internalError, message: "Hermes sidecar crashed: ECONNREFUSED", retryable: true),
+        isReconciling: false,
+        hasReconciled: false,
+        isHubConnected: true,
+        assistantDisplayName: "小K"
+    )
+    #expect(!sidecarErr.isUnknownOutcome)
+    #expect(sidecarErr.message.contains("小K"))
+    #expect(!sidecarErr.message.contains("Hermes"))
+    #expect(!sidecarErr.message.contains("ECONNREFUSED"))
+
+    // Unknown outcome (timeout): before reconcile -> only 核对发送结果 / 退回编辑 (no direct retry)
+    let timeoutUnchecked = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .timeout, message: "Request timed out after 15s", retryable: true),
+        isReconciling: false,
+        hasReconciled: false,
+        isHubConnected: true
+    )
+    #expect(timeoutUnchecked.isUnknownOutcome)
+    #expect(!timeoutUnchecked.message.contains("Request"))
+    #expect(timeoutUnchecked.showsReconcileAction)
+    #expect(timeoutUnchecked.reconcileButtonTitle == "核对发送结果")
+    #expect(timeoutUnchecked.canReconcile)
+    #expect(!timeoutUnchecked.showsRetryAction)
+    #expect(timeoutUnchecked.showsEditBackAction)
+
+    // Unknown outcome while reconciling
+    let reconciling = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .machineDisconnected, message: "Socket closed", retryable: true),
+        isReconciling: true,
+        hasReconciled: false,
+        isHubConnected: true
+    )
+    #expect(reconciling.isUnknownOutcome)
+    #expect(reconciling.reconcileButtonTitle == "正在核对…")
+    #expect(!reconciling.canReconcile)
+    #expect(!reconciling.canEditBack)
+
+    // Unknown outcome after reconcile found no receipt -> allows 重新发送 + 退回编辑
+    let timeoutChecked = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .timeout, message: "timeout", retryable: true),
+        isReconciling: false,
+        hasReconciled: true,
+        isHubConnected: true
+    )
+    #expect(timeoutChecked.isUnknownOutcome)
+    #expect(timeoutChecked.showsReconcileAction)
+    #expect(timeoutChecked.showsRetryAction)
+    #expect(timeoutChecked.retryButtonTitle == "重新发送")
+    #expect(timeoutChecked.canRetry)
+
+    // Offline Hub disables network actions but keeps 退回编辑 enabled
+    let offline = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .internalError, message: "Client is disconnected", retryable: true),
+        isReconciling: false,
+        hasReconciled: false,
+        isHubConnected: false
+    )
+    #expect(!offline.canRetry)
+    #expect(!offline.canReconcile)
+    #expect(offline.canEditBack)
+    #expect(!offline.message.contains("Client"))
+}
