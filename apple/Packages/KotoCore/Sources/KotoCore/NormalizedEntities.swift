@@ -7,12 +7,21 @@ public enum TranscriptDeliveryState: Codable, Sendable, Equatable {
     case failed(KotoError)
 }
 
+extension KotoError {
+    /// Timeout and mid-flight disconnect leave server commitment unknown; the UI must
+    /// offer receipt reconciliation rather than blind retry or fake loading.
+    public var isUnknownSendOutcome: Bool {
+        code == .timeout || code == .machineDisconnected
+    }
+}
+
 public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     case userMessage(
         text: String,
         attachments: [KotoAttachmentMetadata] = [],
         clientActionId: String?,
-        deliveryState: TranscriptDeliveryState
+        deliveryState: TranscriptDeliveryState,
+        steered: Bool = false
     )
     case assistantMessage(text: String)
     case thinking(text: String)
@@ -27,6 +36,136 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     )
     case handoffReceived(KotoHandoffBrief)
     case harnessLifecycle(event: KotoSessionEventType, harnessId: KotoHarnessId, reason: String?)
+
+    private enum CaseKey: String, CodingKey {
+        case userMessage
+        case assistantMessage
+        case thinking
+        case toolCall
+        case runtimeRequest
+        case turnStatus
+        case strategyUpdated
+        case handoffReceived
+        case harnessLifecycle
+    }
+
+    private enum UserMessageKeys: String, CodingKey {
+        case text, attachments, clientActionId, deliveryState, steered
+    }
+
+    private enum TextKeys: String, CodingKey { case text }
+    private enum SingleValueKeys: String, CodingKey { case _0 }
+    private enum TurnStatusKeys: String, CodingKey { case status, stopReason, errorMessage }
+    private enum StrategyKeys: String, CodingKey { case runtimeMode, interactionMode, model, thinkingLevel }
+    private enum HarnessLifecycleKeys: String, CodingKey { case event, harnessId, reason }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CaseKey.self)
+        guard let key = container.allKeys.first else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Empty TranscriptEntryKind")
+            )
+        }
+        switch key {
+        case .userMessage:
+            let nested = try container.nestedContainer(keyedBy: UserMessageKeys.self, forKey: .userMessage)
+            let text = try nested.decode(String.self, forKey: .text)
+            let attachments = try nested.decodeIfPresent([KotoAttachmentMetadata].self, forKey: .attachments) ?? []
+            let clientActionId = try nested.decodeIfPresent(String.self, forKey: .clientActionId)
+            let deliveryState = try nested.decode(TranscriptDeliveryState.self, forKey: .deliveryState)
+            let steered = try nested.decodeIfPresent(Bool.self, forKey: .steered) ?? false
+            self = .userMessage(
+                text: text,
+                attachments: attachments,
+                clientActionId: clientActionId,
+                deliveryState: deliveryState,
+                steered: steered
+            )
+        case .assistantMessage:
+            let nested = try container.nestedContainer(keyedBy: TextKeys.self, forKey: .assistantMessage)
+            self = .assistantMessage(text: try nested.decode(String.self, forKey: .text))
+        case .thinking:
+            let nested = try container.nestedContainer(keyedBy: TextKeys.self, forKey: .thinking)
+            self = .thinking(text: try nested.decode(String.self, forKey: .text))
+        case .toolCall:
+            let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .toolCall)
+            self = .toolCall(try nested.decode(KotoToolCallSummary.self, forKey: ._0))
+        case .runtimeRequest:
+            let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .runtimeRequest)
+            self = .runtimeRequest(try nested.decode(KotoRuntimeRequest.self, forKey: ._0))
+        case .turnStatus:
+            let nested = try container.nestedContainer(keyedBy: TurnStatusKeys.self, forKey: .turnStatus)
+            self = .turnStatus(
+                status: try nested.decode(KotoTurnStatus.self, forKey: .status),
+                stopReason: try nested.decodeIfPresent(String.self, forKey: .stopReason),
+                errorMessage: try nested.decodeIfPresent(String.self, forKey: .errorMessage)
+            )
+        case .strategyUpdated:
+            let nested = try container.nestedContainer(keyedBy: StrategyKeys.self, forKey: .strategyUpdated)
+            self = .strategyUpdated(
+                runtimeMode: try nested.decode(KotoRuntimeMode.self, forKey: .runtimeMode),
+                interactionMode: try nested.decode(KotoInteractionMode.self, forKey: .interactionMode),
+                model: try nested.decodeIfPresent(String.self, forKey: .model),
+                thinkingLevel: try nested.decodeIfPresent(String.self, forKey: .thinkingLevel)
+            )
+        case .handoffReceived:
+            let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .handoffReceived)
+            self = .handoffReceived(try nested.decode(KotoHandoffBrief.self, forKey: ._0))
+        case .harnessLifecycle:
+            let nested = try container.nestedContainer(keyedBy: HarnessLifecycleKeys.self, forKey: .harnessLifecycle)
+            self = .harnessLifecycle(
+                event: try nested.decode(KotoSessionEventType.self, forKey: .event),
+                harnessId: try nested.decode(KotoHarnessId.self, forKey: .harnessId),
+                reason: try nested.decodeIfPresent(String.self, forKey: .reason)
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CaseKey.self)
+        switch self {
+        case .userMessage(let text, let attachments, let clientActionId, let deliveryState, let steered):
+            var nested = container.nestedContainer(keyedBy: UserMessageKeys.self, forKey: .userMessage)
+            try nested.encode(text, forKey: .text)
+            try nested.encode(attachments, forKey: .attachments)
+            try nested.encodeIfPresent(clientActionId, forKey: .clientActionId)
+            try nested.encode(deliveryState, forKey: .deliveryState)
+            if steered {
+                try nested.encode(steered, forKey: .steered)
+            }
+        case .assistantMessage(let text):
+            var nested = container.nestedContainer(keyedBy: TextKeys.self, forKey: .assistantMessage)
+            try nested.encode(text, forKey: .text)
+        case .thinking(let text):
+            var nested = container.nestedContainer(keyedBy: TextKeys.self, forKey: .thinking)
+            try nested.encode(text, forKey: .text)
+        case .toolCall(let summary):
+            var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .toolCall)
+            try nested.encode(summary, forKey: ._0)
+        case .runtimeRequest(let request):
+            var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .runtimeRequest)
+            try nested.encode(request, forKey: ._0)
+        case .turnStatus(let status, let stopReason, let errorMessage):
+            var nested = container.nestedContainer(keyedBy: TurnStatusKeys.self, forKey: .turnStatus)
+            try nested.encode(status, forKey: .status)
+            try nested.encodeIfPresent(stopReason, forKey: .stopReason)
+            try nested.encodeIfPresent(errorMessage, forKey: .errorMessage)
+        case .strategyUpdated(let runtimeMode, let interactionMode, let model, let thinkingLevel):
+            var nested = container.nestedContainer(keyedBy: StrategyKeys.self, forKey: .strategyUpdated)
+            try nested.encode(runtimeMode, forKey: .runtimeMode)
+            try nested.encode(interactionMode, forKey: .interactionMode)
+            try nested.encodeIfPresent(model, forKey: .model)
+            try nested.encodeIfPresent(thinkingLevel, forKey: .thinkingLevel)
+        case .handoffReceived(let brief):
+            var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .handoffReceived)
+            try nested.encode(brief, forKey: ._0)
+        case .harnessLifecycle(let event, let harnessId, let reason):
+            var nested = container.nestedContainer(keyedBy: HarnessLifecycleKeys.self, forKey: .harnessLifecycle)
+            try nested.encode(event, forKey: .event)
+            try nested.encode(harnessId, forKey: .harnessId)
+            try nested.encodeIfPresent(reason, forKey: .reason)
+        }
+    }
 }
 
 public struct TranscriptEntry: Codable, Sendable, Equatable, Identifiable {

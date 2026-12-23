@@ -97,6 +97,7 @@ enum TestFixtures {
         title: String = "Implement KotoCore",
         status: KotoCodingSessionStatus = .idle,
         sessionSeq: Int = 0,
+        harnessLoaded: Bool = true,
         lastActivityAt: String = "2026-12-10T10:02:00Z",
         cwd: String = "/Users/dev/Koto"
     ) -> KotoCodingSession {
@@ -118,7 +119,7 @@ enum TestFixtures {
             activeTurnId: nil,
             queuedTurnCount: 0,
             pendingRuntimeRequestCount: 0,
-            harnessLoaded: true,
+            harnessLoaded: harnessLoaded,
             createdAt: "2026-12-10T10:00:00Z",
             updatedAt: lastActivityAt,
             lastActivityAt: lastActivityAt

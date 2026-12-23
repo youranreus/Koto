@@ -730,6 +730,8 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             )
         }
 
+        let entries = detail.orderedTranscript
+
         let isTurnRunning = detail.activeTurn != nil || session?.status == .running
         let activeStream: KotoActiveStreamPresentation?
 
@@ -758,11 +760,27 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
                 markdown: "",
                 isRunning: true
             )
+        } else if let pendingUserEntry = entries.last(where: { entry in
+            switch entry.kind {
+            case .strategyUpdated, .harnessLifecycle:
+                return false
+            default:
+                return true
+            }
+        }), case .userMessage(_, _, _, .pending, _) = pendingUserEntry.kind {
+            // Zero-latency working state while awaiting first-turn / idle-session prompt confirmation.
+            // Mid-turn steer/queue already has `isTurnRunning == true`, so no duplicate tail is created.
+            activeStream = KotoActiveStreamPresentation(
+                turnId: "pending:\(pendingUserEntry.id)",
+                thinking: "",
+                toolCalls: [],
+                markdown: "",
+                isRunning: true
+            )
         } else {
             activeStream = nil
         }
 
-        let entries = detail.orderedTranscript
         let groupedItems = Self.groupTimelineItems(from: entries)
         let adeSegments = KotoADETimelineBuilder.build(
             entries: entries,

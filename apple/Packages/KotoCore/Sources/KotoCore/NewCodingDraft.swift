@@ -20,7 +20,7 @@ public final class NewCodingDraft {
     public struct File: Codable, Identifiable, Sendable {
         public let id: UUID
         public let filename: String
-        let mime: String
+        public let mime: String
         let source: KotoAttachmentSource
         public fileprivate(set) var metadata: KotoAttachmentMetadata?
 
@@ -440,6 +440,17 @@ extension NewCodingDraft {
         let removed = state.retries.removeValue(forKey: id) ?? []
         state.retryText.removeValue(forKey: id)
         erase(removed)
+    }
+
+    public func clearRejection() {
+        rejection = nil
+    }
+
+    public func returnPendingToDraft() {
+        rejection = nil
+        if state.action != nil {
+            state.action = nil
+        }
     }
 
     public func reset() {

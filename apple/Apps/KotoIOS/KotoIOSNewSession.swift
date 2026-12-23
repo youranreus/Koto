@@ -6,10 +6,11 @@ import SwiftUI
 extension KotoIOSModel {
     func beginNewSession() {
         draftError = nil
-        if newDraft.hasContent || newDraft.pendingID != nil {
+        if newDraft.hasContent || newDraft.pendingID != nil || newCreationFailureMessage != nil {
             codingPath = [Self.newRoute]
         } else {
             newDraft.discard()
+            newCreationFailureMessage = nil
             choosingTarget = true
         }
     }
@@ -61,9 +62,40 @@ extension KotoIOSModel {
         guard !creating, newDraft.canSend(using: store) else { return }
         creating = true
         draftError = nil
+        newCreationFailureMessage = nil
         Task {
             let result = await newDraft.send(using: store)
             creating = false
+            handleCreation(result)
+        }
+    }
+
+    func editFailedNewCreation() {
+        newCreationFailureMessage = nil
+        draftError = nil
+        newDraft.clearRejection()
+    }
+
+    func returnPendingCreationToDraft() {
+        newCreationFailureMessage = nil
+        draftError = nil
+        newDraft.returnPendingToDraft()
+    }
+
+    func checkPendingCreationResult() {
+        guard !creating, !isReconcilingNewCreation, newDraft.pendingID != nil else { return }
+        guard store.isHubConnected, let machine = newDraft.target?.machine,
+              store.machinesById[machine]?.status == .online else {
+            showFeedback("当前设备未连接，请恢复连接后再核对")
+            return
+        }
+        isReconcilingNewCreation = true
+        Task {
+            defer { isReconcilingNewCreation = false }
+            let result = await newDraft.confirm(using: store)
+            if result == .pending {
+                showFeedback(newDraft.rejection ?? "尚未收到确认结果，请稍后再核对")
+            }
             handleCreation(result)
         }
     }
@@ -91,12 +123,14 @@ extension KotoIOSModel {
         switch result {
         case .pending: break
         case .deleted:
+            newCreationFailureMessage = nil
             if visible { codingPath = [] }
             showFeedback(newDraft.rejection ?? "会话已删除")
         case .rejected:
             let message = newDraft.rejection ?? "未能新建会话，请检查项目和智能体后重试"
-            if visible { draftError = message } else { showFeedback(message) }
+            if visible { newCreationFailureMessage = message } else { showFeedback(message) }
         case .accepted(let id), .retry(let id):
+            newCreationFailureMessage = nil
             if visible { openCodingSession(id, refreshDirectoryIfMissing: true, inPlace: true) }
             if case .retry = result {
                 let message = "会话已创建，消息未发送，请在原会话中重试"
@@ -329,12 +363,55 @@ struct NewCodingPage: View {
     @Bindable var model: KotoIOSModel
     @State private var focus = false
     @State private var selection = ComposerSelection()
+    @State private var scrollControls = ConversationScrollControls()
+    @State private var scrollToBottomToken = 0
+    @State private var sentTimestampMs = Date().timeIntervalSince1970 * 1000
+    @State private var confirmReturnUnknown = false
     @State private var retry = 0
     @State private var uploadFailed = false
 
+    fileprivate enum TimelineRow: Identifiable, Equatable {
+        enum DeliveryOutcome: Equatable {
+            case sending
+            case failed(String)
+            case unknown(String)
+        }
+
+        case user(id: String, text: String, timestampMs: Double, attachments: [ReaderRow.Attachment], outcome: DeliveryOutcome)
+        case working(id: String, startingLabel: String)
+
+        var id: String {
+            switch self {
+            case .user(let id, _, _, _, _), .working(let id, _):
+                return id
+            }
+        }
+    }
+
+    private struct RowContext: Hashable {
+        let canRetry: Bool
+        let canCheckOutcome: Bool
+        let isReconciling: Bool
+    }
+
     private var draft: NewCodingDraft { model.newDraft }
     private var store: KotoStore { model.store }
-    private var waiting: Bool { model.creating || draft.pendingID != nil }
+    private var isUnknownOutcome: Bool { !model.creating && draft.pendingID != nil }
+    private var isExplicitFailure: Bool { !model.creating && draft.pendingID == nil && model.newCreationFailureMessage != nil }
+    private var isComposerLocked: Bool { model.creating || isUnknownOutcome || isExplicitFailure }
+
+    private var startingLabel: String {
+        KotoHarnessDescriptor.formatStartingLabel(
+            for: draft.target?.harness,
+            catalogDisplayName: model.draftAgent?.displayName
+        )
+    }
+
+    private var canCheckPendingOutcome: Bool {
+        guard store.isHubConnected, let machine = draft.target?.machine else { return false }
+        return store.machinesById[machine]?.status == .online && !model.isReconcilingNewCreation
+    }
+
     private var subtitle: String {
         guard let target = draft.target else { return "请选择目标" }
         return [store.machinesById[target.machine]?.name ?? "设备已失效",
@@ -349,33 +426,97 @@ struct NewCodingPage: View {
     }
 
     private var onlineMachine: String? {
-        guard let id = draft.target?.machine, !waiting, store.isHubConnected,
+        guard let id = draft.target?.machine, !model.creating, draft.pendingID == nil, store.isHubConnected,
               store.machinesById[id]?.status == .online else { return nil }
         return id
     }
 
+    private var timelineRows: [TimelineRow] {
+        let attachments = draft.files.map { file in
+            ReaderRow.Attachment(
+                id: file.metadata?.attachmentId ?? file.id.uuidString,
+                name: file.filename,
+                kind: file.mime.hasPrefix("image/") ? "image" : "file"
+            )
+        }
+        if model.creating {
+            return [
+                .user(id: "new-coding-user", text: draft.prompt, timestampMs: sentTimestampMs, attachments: attachments, outcome: .sending),
+                .working(id: "new-coding-working", startingLabel: startingLabel),
+            ]
+        }
+        if isUnknownOutcome {
+            let message = draft.rejection ?? "连接中断或回执延迟，发送结果尚未确认。为避免重复发送，请先核对发送结果。"
+            return [
+                .user(id: "new-coding-user", text: draft.prompt, timestampMs: sentTimestampMs, attachments: attachments, outcome: .unknown(message)),
+            ]
+        }
+        if isExplicitFailure, let message = model.newCreationFailureMessage {
+            return [
+                .user(id: "new-coding-user", text: draft.prompt, timestampMs: sentTimestampMs, attachments: attachments, outcome: .failed(message)),
+            ]
+        }
+        return []
+    }
+
     var body: some View {
-        ScrollView {
-            if waiting {
-                VStack(alignment: .trailing, spacing: 10) {
-                    VStack(alignment: .leading) {
-                        ForEach(draft.files) { file in Text(file.filename).font(.footnote) }
-                        Text(draft.prompt)
+        let rows = timelineRows
+        let rowContext = RowContext(
+            canRetry: draft.canSend(using: store),
+            canCheckOutcome: canCheckPendingOutcome,
+            isReconciling: model.isReconcilingNewCreation
+        )
+        ZStack(alignment: .top) {
+            KotoDesignTokens.Colors.canvasBackground
+                .ignoresSafeArea()
+
+            GeometryReader { geometry in
+                ConversationTimeline(
+                    insets: geometry.safeAreaInsets,
+                    horizontalInset: 16,
+                    spacing: KotoDesignTokens.ADE.rowGap,
+                    entries: rows,
+                    bottomToken: scrollToBottomToken,
+                    controls: scrollControls,
+                    header: AnyView(EmptyView()),
+                    footer: AnyView(EmptyView()),
+                    rowContext: rowContext,
+                    hasNativeFooter: { item in
+                        guard case .user(_, _, _, _, let outcome) = item else { return false }
+                        switch outcome {
+                        case .failed, .unknown: return true
+                        case .sending: return false
+                        }
+                    },
+                    webRow: { item in
+                        switch item {
+                        case .user(let id, let text, let timestampMs, let attachments, _):
+                            return ReaderRow(
+                                id: id,
+                                mode: .coding,
+                                text: text,
+                                user: true,
+                                timestamp: timestampMs,
+                                attachments: attachments
+                            )
+                        case .working(let id, let label):
+                            return ReaderRow(
+                                id: id,
+                                mode: .coding,
+                                running: true,
+                                startingLabel: label
+                            )
+                        }
+                    },
+                    row: { index, _ in
+                        AnyView(nativeFooter(for: rows[index]))
                     }
-                    .padding(12)
-                    .background(KotoDesignTokens.Colors.surfaceSubtle, in: RoundedRectangle(cornerRadius: 18))
-                    if let rejection = draft.rejection {
-                        Text(rejection).font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding()
+                )
+                .ignoresSafeArea(.all, edges: .vertical)
             }
         }
-        .background(KotoDesignTokens.Colors.canvasBackground)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button { model.choosingTarget = true } label: {
@@ -386,12 +527,58 @@ struct NewCodingPage: View {
                     .padding(.horizontal, 14).frame(minHeight: 44)
                     .kotoFloatingControlGlass(interactive: true)
                 }
-                .buttonStyle(.plain).disabled(waiting || draft.importingPhoto)
+                .buttonStyle(.plain).disabled(isComposerLocked || draft.importingPhoto)
             }
             .sharedBackgroundVisibility(.hidden)
         }
-        .safeAreaInset(edge: .bottom) {
-            if !waiting { composer.padding(.horizontal, 12).padding(.bottom, 6) }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 16)
+                .background { ConversationEdgeBackdrop().padding(.top, -44) }
+                .allowsHitTesting(false)
+        }
+        .scrollEdgeEffectHidden(false, for: .vertical)
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                if let feedback = model.transientFeedback {
+                    HStack(spacing: 6) {
+                        KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
+                        Text(feedback)
+                            .font(KotoDesignTokens.Typography.caption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .kotoFloatingControlGlass(interactive: false)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                Group {
+                    if isComposerLocked {
+                        disabledBlankComposer
+                    } else {
+                        composer
+                    }
+                }
+                .padding(.horizontal, 19)
+                .padding(.bottom, 6)
+            }
+            .padding(.top, 6)
+        }
+        .alert("确认退回编辑？", isPresented: $confirmReturnUnknown) {
+            Button("取消", role: .cancel) {}
+            Button("确认退回编辑", role: .destructive) {
+                model.returnPendingCreationToDraft()
+            }
+        } message: {
+            Text("如果原消息已在后台执行，再次发送可能导致重复执行。")
+        }
+        .onChange(of: model.creating) { _, isCreating in
+            if isCreating {
+                sentTimestampMs = Date().timeIntervalSince1970 * 1000
+                scrollToBottomToken += 1
+            }
         }
         .task(id: onlineMachine) {
             if let id = onlineMachine { _ = try? await store.fetchHarnessCatalog(machineId: id) }
@@ -413,6 +600,39 @@ struct NewCodingPage: View {
         }
     }
 
+    @ViewBuilder
+    private func nativeFooter(for item: TimelineRow) -> some View {
+        if case .user(_, _, _, _, let outcome) = item {
+            NewCodingBubbleFooter(
+                outcome: outcome,
+                canRetry: draft.canSend(using: store),
+                canCheckOutcome: canCheckPendingOutcome,
+                isReconciling: model.isReconcilingNewCreation,
+                onRetry: { model.sendFirstMessage() },
+                onEditFailed: { model.editFailedNewCreation() },
+                onCheckOutcome: { model.checkPendingCreationResult() },
+                onRequestReturnUnknown: { confirmReturnUnknown = true }
+            )
+        }
+    }
+
+    private var disabledBlankComposer: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            KotoIOSComposerIcon(.plus)
+                .opacity(0.45)
+            Text("发送消息")
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .center)
+            KotoIOSComposerIcon(.arrowUp)
+                .opacity(0.45)
+        }
+        .padding(3)
+        .kotoFloatingComposerGlass(cornerRadius: 23)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let notice = draft.notice(using: store) ?? model.draftError {
@@ -432,9 +652,68 @@ struct NewCodingPage: View {
             .kotoFloatingComposerGlass(cornerRadius: 23)
             .task {
                 try? await Task.sleep(for: .milliseconds(350))
-                if !Task.isCancelled { selection.editor?.becomeFirstResponder() }
+                if !Task.isCancelled && !isComposerLocked { selection.editor?.becomeFirstResponder() }
             }
         }
     }
 
+}
+
+private struct NewCodingBubbleFooter: View {
+    @Environment(\.conversationBubbleWidth) private var width
+    let outcome: NewCodingPage.TimelineRow.DeliveryOutcome
+    let canRetry: Bool
+    let canCheckOutcome: Bool
+    let isReconciling: Bool
+    let onRetry: () -> Void
+    let onEditFailed: () -> Void
+    let onCheckOutcome: () -> Void
+    let onRequestReturnUnknown: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Group {
+                switch outcome {
+                case .failed(let message):
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Text(message)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                            .multilineTextAlignment(.trailing)
+                        HStack(spacing: 12) {
+                            if canRetry {
+                                Button("重试", action: onRetry)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(KotoDesignTokens.accentColor)
+                            }
+                            Button("退回编辑", action: onEditFailed)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        }
+                    }
+                case .unknown(let message):
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Text(message)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                            .multilineTextAlignment(.trailing)
+                        HStack(spacing: 12) {
+                            Button(isReconciling ? "核对中…" : "核对发送结果", action: onCheckOutcome)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(KotoDesignTokens.accentColor)
+                                .disabled(!canCheckOutcome)
+
+                            Button("退回编辑", action: onRequestReturnUnknown)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                        }
+                    }
+                case .sending:
+                    EmptyView()
+                }
+            }
+            .frame(width: width, alignment: .trailing)
+        }
+    }
 }

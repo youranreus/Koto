@@ -622,7 +622,7 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
                     }
                 case .toolCall(let summary):
                     return "工具：\(summary.title)"
-                case .userMessage(let text, _, _, _):
+                case .userMessage(let text, _, _, _, _):
                     if let compact = compactSingleLine(text) {
                         return compact
                     }

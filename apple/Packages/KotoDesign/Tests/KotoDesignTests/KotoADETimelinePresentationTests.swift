@@ -156,4 +156,222 @@ struct KotoADETimelinePresentationTests {
             Issue.record("Expected segment[3] to be assistantTurn")
         }
     }
+
+    @Test func startingLabelMatchesMacFormattingRules() {
+        #expect(KotoHarnessDescriptor.formatStartingLabel(for: .claude) == "正在启动 Claude")
+        #expect(KotoHarnessDescriptor.formatStartingLabel(for: .codex) == "正在启动 Codex")
+        #expect(KotoHarnessDescriptor.formatStartingLabel(for: .claude, catalogDisplayName: "Claude Code") == "正在启动 Claude Code")
+        #expect(KotoHarnessDescriptor.formatStartingLabel(for: .unknown("本地智能体"), catalogDisplayName: "本地智能体") == "正在启动本地智能体")
+        #expect(KotoHarnessDescriptor.formatStartingLabel(for: nil, catalogDisplayName: "  ") == "正在启动智能体")
+    }
+
+    @Test func pendingUserMessageProjectsSingleRunningTurnAndStopsImmediatelyOnFailure() throws {
+        let coldSession = KotoCodingSession(
+            sessionId: "s-cold",
+            projectId: "p-1",
+            machineId: "m-1",
+            harnessId: .claude,
+            title: "Cold session",
+            cwd: "/repo",
+            status: .idle,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .user,
+            capabilities: KotoHarnessCapabilities(
+                resumeSession: true,
+                loadSession: true,
+                listSessions: true,
+                cancelTurn: true,
+                steerTurn: true,
+                requestPermission: true,
+                thinkingStream: true,
+                planStream: false,
+                diffStream: false,
+                imageInput: true,
+                embeddedContext: true,
+                rewindCheckpoint: false
+            ),
+            sessionSeq: 1,
+            activeTurnId: nil,
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: false,
+            createdAt: "2026-12-23T09:00:00Z",
+            updatedAt: "2026-12-23T09:00:00Z",
+            lastActivityAt: "2026-12-23T09:00:00Z"
+        )
+
+        // 1. Cold session with trailing pending user message -> emits single running turn with startingLabel
+        let pendingDetail = SessionDetailState(
+            sessionId: "s-cold",
+            transcript: [
+                TranscriptEntry(
+                    id: "action:a1",
+                    seq: nil,
+                    turnId: nil,
+                    timestamp: "2026-12-23T09:00:01Z",
+                    kind: .userMessage(text: "Hello", attachments: [], clientActionId: "a1", deliveryState: .pending)
+                )
+            ]
+        )
+        let pendingTimeline = KotoTimelinePresentation.build(from: pendingDetail, session: coldSession)
+        let runningTurns = pendingTimeline.adeSegments.compactMap { segment -> KotoADEAssistantTurn? in
+            if case .assistantTurn(let turn) = segment, turn.isRunning { return turn }
+            return nil
+        }
+        #expect(runningTurns.count == 1)
+        let coldTurn = try #require(runningTurns.first)
+        let coldCtx = KotoCodingWorkingStateContext.resolve(
+            for: coldTurn,
+            in: pendingTimeline.adeSegments,
+            session: coldSession,
+            isStopping: false,
+            isHubConnected: true,
+            isTargetMachineOnline: true,
+            pendingRuntimeRequests: []
+        )
+        #expect(coldCtx.startingLabel == "正在启动 Claude")
+        #expect(!coldCtx.isStopping)
+        #expect(!coldCtx.isReconnecting)
+
+        // 2. Once harnessLoaded flips to true (warm session), startingLabel clears -> computeTailStatus uses 正在规划下一步
+        let warmSession = KotoCodingSession(
+            sessionId: coldSession.sessionId,
+            projectId: coldSession.projectId,
+            machineId: coldSession.machineId,
+            harnessId: coldSession.harnessId,
+            title: coldSession.title,
+            cwd: coldSession.cwd,
+            status: .running,
+            runtimeMode: coldSession.runtimeMode,
+            interactionMode: coldSession.interactionMode,
+            origin: coldSession.origin,
+            capabilities: coldSession.capabilities,
+            sessionSeq: 2,
+            activeTurnId: "t1",
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 0,
+            harnessLoaded: true,
+            createdAt: coldSession.createdAt,
+            updatedAt: coldSession.updatedAt,
+            lastActivityAt: coldSession.lastActivityAt
+        )
+        let warmCtx = KotoCodingWorkingStateContext.resolve(
+            for: coldTurn,
+            in: pendingTimeline.adeSegments,
+            session: warmSession,
+            isStopping: true,
+            isHubConnected: false,
+            isTargetMachineOnline: true,
+            pendingRuntimeRequests: []
+        )
+        #expect(warmCtx.startingLabel == nil)
+        #expect(warmCtx.isStopping == true)
+        #expect(warmCtx.isReconnecting == true)
+
+        // 3. Explicit failure or timeout drops the running turn immediately
+        let failedDetail = SessionDetailState(
+            sessionId: "s-cold",
+            transcript: [
+                TranscriptEntry(
+                    id: "action:a1",
+                    seq: nil,
+                    turnId: nil,
+                    timestamp: "2026-12-23T09:00:01Z",
+                    kind: .userMessage(
+                        text: "Hello",
+                        attachments: [],
+                        clientActionId: "a1",
+                        deliveryState: .failed(KotoError(code: .timeout, message: "连接中断或回执延迟，发送结果尚未确认", retryable: true))
+                    )
+                )
+            ]
+        )
+        let failedTimeline = KotoTimelinePresentation.build(from: failedDetail, session: coldSession)
+        let failedRunningCount = failedTimeline.adeSegments.filter {
+            if case .assistantTurn(let turn) = $0 { return turn.isRunning }
+            return false
+        }.count
+        #expect(failedRunningCount == 0)
+    }
+
+    @Test func midTurnSteerOrQueueNeverDuplicatesRunningTurnAndPropagatesBlockingTitles() throws {
+        let runningSession = KotoCodingSession(
+            sessionId: "s-run",
+            projectId: "p-1",
+            machineId: "m-1",
+            harnessId: .codex,
+            title: "Running",
+            cwd: "/repo",
+            status: .running,
+            runtimeMode: .approvalRequired,
+            interactionMode: .default,
+            origin: .user,
+            capabilities: KotoHarnessCapabilities(
+                resumeSession: true, loadSession: true, listSessions: true,
+                cancelTurn: true, steerTurn: true, requestPermission: true,
+                thinkingStream: true, planStream: false, diffStream: false,
+                imageInput: true, embeddedContext: true, rewindCheckpoint: false
+            ),
+            sessionSeq: 4,
+            activeTurnId: "t1",
+            queuedTurnCount: 0,
+            pendingRuntimeRequestCount: 1,
+            harnessLoaded: false,
+            createdAt: "2026-12-23T09:00:00Z",
+            updatedAt: "2026-12-23T09:00:00Z",
+            lastActivityAt: "2026-12-23T09:00:00Z"
+        )
+        let approvalReq = KotoRuntimeRequest(
+            requestId: "rr-1",
+            sessionId: "s-run",
+            turnId: "t1",
+            kind: .permission,
+            status: .pending,
+            title: "运行 swift test",
+            options: [],
+            createdAt: "2026-12-23T09:00:05Z"
+        )
+        let detail = SessionDetailState(
+            sessionId: "s-run",
+            activeTurn: KotoSessionTurn(
+                turnId: "t1",
+                sessionId: "s-run",
+                status: .running,
+                prompt: "First",
+                runtimeMode: .approvalRequired,
+                interactionMode: .default,
+                createdAt: "2026-12-23T09:00:00Z"
+            ),
+            pendingRuntimeRequests: [approvalReq],
+            transcript: [
+                TranscriptEntry(id: "u1", seq: 1, turnId: "t1", timestamp: "2026-12-23T09:00:00Z", kind: .userMessage(text: "First", attachments: [], clientActionId: nil, deliveryState: .confirmed(seq: 1))),
+                TranscriptEntry(id: "tc1", seq: 2, turnId: "t1", timestamp: "2026-12-23T09:00:01Z", kind: .toolCall(KotoToolCallSummary(toolCallId: "tc1", title: "Read A", kind: "read", status: .completed))),
+                TranscriptEntry(id: "action:steer-1", seq: nil, turnId: nil, timestamp: "2026-12-23T09:00:02Z", kind: .userMessage(text: "Steer me", attachments: [], clientActionId: "steer-1", deliveryState: .pending))
+            ]
+        )
+
+        let timeline = KotoTimelinePresentation.build(from: detail, session: runningSession)
+        let runningTurns = timeline.adeSegments.compactMap { segment -> KotoADEAssistantTurn? in
+            if case .assistantTurn(let turn) = segment, turn.isRunning { return turn }
+            return nil
+        }
+        // Only ONE running turn (no duplicate working row)
+        #expect(runningTurns.count == 1)
+
+        // Because earlier block of t1 already had tc1, startingLabel must stay nil even if harnessLoaded were false
+        let activeTurn = try #require(runningTurns.first)
+        let ctx = KotoCodingWorkingStateContext.resolve(
+            for: activeTurn,
+            in: timeline.adeSegments,
+            session: runningSession,
+            isStopping: false,
+            isHubConnected: true,
+            isTargetMachineOnline: true,
+            pendingRuntimeRequests: detail.pendingRuntimeRequests
+        )
+        #expect(ctx.startingLabel == nil)
+        #expect(ctx.pendingApprovalTitle == "运行 swift test")
+        #expect(ctx.pendingQuestionTitle == nil)
+    }
 }

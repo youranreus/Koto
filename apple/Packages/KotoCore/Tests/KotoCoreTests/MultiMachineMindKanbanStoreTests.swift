@@ -1141,7 +1141,7 @@ struct MultiMachineMindKanbanStoreTests {
 
         // Immediately promoted to .confirmed(seq: 7) (NEVER stuck in .pending!)
         let promoted = try #require(store.sessionDetailsById["s-remote"]?.transcript.first { $0.id == "action:act-rem-1" })
-        if case .userMessage(let text, _, let aid, let deliveryState) = promoted.kind {
+        if case .userMessage(let text, _, let aid, let deliveryState, _) = promoted.kind {
             #expect(text == "Run remote tests")
             #expect(aid == "act-rem-1")
             #expect(deliveryState == .confirmed(seq: 7))

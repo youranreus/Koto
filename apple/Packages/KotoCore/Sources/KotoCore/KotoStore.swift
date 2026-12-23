@@ -1309,7 +1309,7 @@ public final class KotoStore {
         for (sessionId, var detail) in sessionDetailsById {
             var changed = false
             for idx in detail.transcript.indices {
-                if case .userMessage(let text, var atts, let actionId, let deliveryState) = detail.transcript[idx].kind {
+                if case .userMessage(let text, var atts, let actionId, let deliveryState, let steered) = detail.transcript[idx].kind {
                     var attChanged = false
                     for attIdx in atts.indices where atts[attIdx].attachmentId == attachmentId {
                         if let updatedMetadata {
@@ -1339,7 +1339,8 @@ public final class KotoStore {
                             text: text,
                             attachments: atts,
                             clientActionId: actionId,
-                            deliveryState: deliveryState
+                            deliveryState: deliveryState,
+                            steered: steered
                         )
                         changed = true
                     }
@@ -1444,7 +1445,8 @@ public final class KotoStore {
                     clientActionId: clientActionId,
                     turnId: result.turn.turnId,
                     sessionSeq: result.sessionSeq,
-                    epochId: result.epochId
+                    epochId: result.epochId,
+                    steered: result.steered == true
                 )
                 sessionDetailsById[sessionId] = updatedDetail
                 try? cache?.saveSessionDetail(updatedDetail, machineId: remoteMachineId)
@@ -1454,21 +1456,158 @@ public final class KotoStore {
             }
             return result
         } catch {
-            let kotoError: KotoError
-            if case KotoCoreError.timeout = error {
-                kotoError = KotoError(code: .timeout, message: "发送超时，请重试", retryable: true)
-            } else if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
-                kotoError = wireErr
-            } else {
-                kotoError = KotoError(
-                    code: .internalError,
-                    message: error.localizedDescription,
-                    retryable: true
-                )
-            }
+            let kotoError = Self.localizedCodingSendError(from: error)
             markPendingUserMessageFailed(sessionId: sessionId, clientActionId: clientActionId, error: kotoError)
             throw error
         }
+    }
+
+    /// Maps Coding Session send/cancel/retry errors to concise Chinese copy matching Mac,
+    /// distinguishing unknown outcomes (timeout/disconnect) from explicit rejections.
+    public static func localizedCodingSendError(from error: Error) -> KotoError {
+        if case KotoCoreError.timeout = error {
+            return KotoError(
+                code: .timeout,
+                message: "连接中断或回执延迟，发送结果尚未确认",
+                retryable: true
+            )
+        }
+        if case KotoCoreError.transportClosed = error {
+            return KotoError(
+                code: .machineDisconnected,
+                message: "连接中断或回执延迟，发送结果尚未确认",
+                retryable: true
+            )
+        }
+        if case KotoCoreError.readOnlyDisconnected = error {
+            return KotoError(
+                code: .machineDisconnected,
+                message: "连接已断开，请恢复连接后重试",
+                retryable: true
+            )
+        }
+        if let coreErr = error as? KotoCoreError, let wireErr = coreErr.kotoError {
+            let localized: String
+            switch wireErr.code {
+            case .timeout, .machineDisconnected:
+                localized = "连接中断或回执延迟，发送结果尚未确认"
+            case .forbidden:
+                localized = "权限不足，无法发送此消息"
+            case .unauthorized:
+                localized = "身份校验已失效，请重新连接后重试"
+            case .notFound:
+                localized = "目标会话或项目不存在，请刷新后重试"
+            case .conflict:
+                localized = "当前回复已结束或状态已变更，请重试"
+            case .invalidRequest:
+                localized = "消息内容或参数无效，请检查后重试"
+            case .rateLimited:
+                localized = "发送过于频繁，请稍后重试"
+            default:
+                localized = "消息发送失败，请重试"
+            }
+            return KotoError(
+                code: wireErr.code,
+                message: localized,
+                retryable: wireErr.retryable,
+                details: wireErr.details
+            )
+        }
+        return KotoError(
+            code: .internalError,
+            message: "消息发送失败，请重试",
+            retryable: true
+        )
+    }
+
+    /// Records a failed user message directly in the session transcript (used when a pre-flight
+    /// step such as attachment re-upload fails after the composer was already cleared).
+    @discardableResult
+    public func recordFailedUserMessage(
+        sessionId: String,
+        text: String,
+        attachments: [KotoAttachmentMetadata] = [],
+        clientActionId: String = UUID().uuidString,
+        error: KotoError
+    ) -> String {
+        let entryId = Self.actionEntryId(clientActionId)
+        var detail = sessionDetailsById[sessionId] ?? SessionDetailState(sessionId: sessionId)
+        let now = ISO8601DateFormatter().string(from: Date())
+        let kind: TranscriptEntryKind = .userMessage(
+            text: text,
+            attachments: attachments,
+            clientActionId: clientActionId,
+            deliveryState: .failed(error),
+            steered: false
+        )
+        if let index = detail.transcript.firstIndex(where: { $0.id == entryId }) {
+            detail.transcript[index].kind = kind
+        } else {
+            detail.transcript.append(
+                TranscriptEntry(
+                    id: entryId,
+                    seq: nil,
+                    turnId: nil,
+                    timestamp: now,
+                    kind: kind
+                )
+            )
+        }
+        sessionDetailsById[sessionId] = detail
+        return entryId
+    }
+
+    /// Removes a `.failed` user message from the transcript and returns its payload for edit-back.
+    @discardableResult
+    public func takeFailedUserMessage(
+        sessionId: String,
+        entryId: String
+    ) -> (text: String, attachments: [KotoAttachmentMetadata])? {
+        guard var detail = sessionDetailsById[sessionId],
+              let index = detail.transcript.firstIndex(where: { $0.id == entryId }),
+              case .userMessage(let text, let attachments, _, .failed, _) = detail.transcript[index].kind else {
+            return nil
+        }
+        detail.transcript.remove(at: index)
+        sessionDetailsById[sessionId] = detail
+        return (text, attachments)
+    }
+
+    /// Reconciles an unknown-outcome user message against the server's authoritative snapshot.
+    /// Returns `true` if the message was confirmed on the server; returns `false` if confirmed absent
+    /// (transitioning the bubble to an explicit retryable failure).
+    @discardableResult
+    public func reconcileUnknownUserMessage(
+        sessionId: String,
+        entryId: String
+    ) async throws -> Bool {
+        try await openSession(sessionId)
+        guard var detail = sessionDetailsById[sessionId],
+              let index = detail.transcript.firstIndex(where: { $0.id == entryId }) else {
+            return true
+        }
+        if case .userMessage(_, _, _, .confirmed, _) = detail.transcript[index].kind {
+            return true
+        }
+        if case .userMessage(let text, let attachments, let actionId, .failed(let err), let steered) = detail.transcript[index].kind,
+           err.isUnknownSendOutcome {
+            detail.transcript[index].kind = .userMessage(
+                text: text,
+                attachments: attachments,
+                clientActionId: actionId,
+                deliveryState: .failed(
+                    KotoError(
+                        code: .internalError,
+                        message: "已核对，消息未送达，可重试或退回编辑",
+                        retryable: true
+                    )
+                ),
+                steered: steered
+            )
+            sessionDetailsById[sessionId] = detail
+            return false
+        }
+        return false
     }
 
     /// A timed-out prompt might already be committed. Reconcile using its original ID
@@ -1484,7 +1623,7 @@ public final class KotoStore {
 
         guard var detail = sessionDetailsById[sessionId],
               let index = detail.transcript.firstIndex(where: { $0.id == entryId }),
-              case .userMessage(let text, let attachments, let previousID, .failed(let failure)) = detail.transcript[index].kind else {
+              case .userMessage(let text, let attachments, let previousID, .failed(let failure), _) = detail.transcript[index].kind else {
             throw KotoCoreError.wire(
                 KotoError(code: .notFound, message: "未找到可重试的失败消息", retryable: false)
             )
@@ -1497,7 +1636,7 @@ public final class KotoStore {
             sessionId: sessionId,
             prompt: text,
             attachments: attachments,
-            clientActionId: failure.code == .timeout ? previousID ?? clientActionId : clientActionId,
+            clientActionId: failure.isUnknownSendOutcome ? previousID ?? clientActionId : clientActionId,
             clearDraft: false
         )
     }
@@ -2149,14 +2288,14 @@ public final class KotoStore {
         // as well as any freshly confirmed remote user messages whose seq is ahead of a lagging snapshot.
         let existingTranscript = sessionDetailsById[sessionId]?.transcript ?? []
         let existingPendingOrFailed: [TranscriptEntry] = existingTranscript.filter { entry in
-            if case .userMessage(_, _, _, let state) = entry.kind {
+            if case .userMessage(_, _, _, let state, _) = entry.kind {
                 if case .confirmed = state { return false }
                 return true
             }
             return false
         }
         let existingConfirmedNewer: [TranscriptEntry] = existingTranscript.filter { entry in
-            if case .userMessage(_, _, _, .confirmed(let seq)) = entry.kind {
+            if case .userMessage(_, _, _, .confirmed(let seq), _) = entry.kind {
                 return seq > snapshot.sessionSeq
             }
             return false
@@ -2409,13 +2548,14 @@ public final class KotoStore {
         guard var detail = sessionDetailsById[sessionId] else { return }
         let targetId = Self.actionEntryId(clientActionId)
         guard let index = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
-        if case .userMessage(let text, let attachments, let actionId, let state) = detail.transcript[index].kind,
+        if case .userMessage(let text, let attachments, let actionId, let state, let steered) = detail.transcript[index].kind,
            case .pending = state {
             detail.transcript[index].kind = .userMessage(
                 text: text,
                 attachments: attachments,
                 clientActionId: actionId,
-                deliveryState: .failed(error)
+                deliveryState: .failed(error),
+                steered: steered
             )
             sessionDetailsById[sessionId] = detail
         }
@@ -2626,6 +2766,7 @@ public final class KotoStore {
                 return
             }
             let attachments = payload.attachments ?? []
+            let steered = payload.steered == true
             let actionId = payload.clientActionId ?? frame.clientActionId
             if let actionId {
                 let targetId = Self.actionEntryId(actionId)
@@ -2638,7 +2779,8 @@ public final class KotoStore {
                         text: payload.text,
                         attachments: attachments,
                         clientActionId: actionId,
-                        deliveryState: .confirmed(seq: frame.seq)
+                        deliveryState: .confirmed(seq: frame.seq),
+                        steered: steered
                     )
                     return
                 }
@@ -2654,7 +2796,8 @@ public final class KotoStore {
                         text: payload.text,
                         attachments: attachments,
                         clientActionId: actionId,
-                        deliveryState: .confirmed(seq: frame.seq)
+                        deliveryState: .confirmed(seq: frame.seq),
+                        steered: steered
                     )
                 )
             )
@@ -2983,6 +3126,42 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionHarnessLifecyclePayload.self, from: frame.payload) else {
                 return
             }
+            if let existing = sessionsById[detail.sessionId], frame.seq >= existing.sessionSeq {
+                let updatedSession = KotoCodingSession(
+                    sessionId: existing.sessionId,
+                    projectId: existing.projectId,
+                    machineId: existing.machineId,
+                    harnessId: existing.harnessId,
+                    harnessSessionId: existing.harnessSessionId,
+                    title: existing.title,
+                    cwd: existing.cwd,
+                    worktreeId: existing.worktreeId,
+                    worktreePath: existing.worktreePath,
+                    branch: existing.branch,
+                    status: existing.status,
+                    runtimeMode: existing.runtimeMode,
+                    interactionMode: existing.interactionMode,
+                    model: existing.model,
+                    thinkingLevel: existing.thinkingLevel,
+                    availableThinkingLevels: existing.availableThinkingLevels,
+                    origin: existing.origin,
+                    sourceMindSessionId: existing.sourceMindSessionId,
+                    sourceDispatchProposalId: existing.sourceDispatchProposalId,
+                    handoffFromSessionId: existing.handoffFromSessionId,
+                    handoffSource: existing.handoffSource,
+                    capabilities: existing.capabilities,
+                    sessionSeq: max(existing.sessionSeq, frame.seq),
+                    activeTurnId: existing.activeTurnId,
+                    queuedTurnCount: existing.queuedTurnCount,
+                    pendingRuntimeRequestCount: existing.pendingRuntimeRequestCount,
+                    harnessLoaded: eventType == .sessionHarnessResumed,
+                    createdAt: existing.createdAt,
+                    updatedAt: frame.timestamp,
+                    lastActivityAt: existing.lastActivityAt
+                )
+                sessionsById[detail.sessionId] = updatedSession
+                try? cache?.upsertSession(updatedSession)
+            }
             detail.transcript.append(
                 TranscriptEntry(
                     id: "seq:\(frame.seq)",
@@ -3184,20 +3363,22 @@ public final class KotoStore {
         clientActionId: String,
         turnId: String,
         sessionSeq: Int,
-        epochId: String
+        epochId: String,
+        steered: Bool = false
     ) {
         detail.epochId = epochId
         detail.lastSessionSeq = max(detail.lastSessionSeq, sessionSeq)
         let targetId = Self.actionEntryId(clientActionId)
         guard let index = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
-        if case .userMessage(let text, let attachments, let actionId, .pending) = detail.transcript[index].kind {
+        if case .userMessage(let text, let attachments, let actionId, .pending, _) = detail.transcript[index].kind {
             detail.transcript[index].seq = sessionSeq
             detail.transcript[index].turnId = turnId
             detail.transcript[index].kind = .userMessage(
                 text: text,
                 attachments: attachments,
                 clientActionId: actionId,
-                deliveryState: .confirmed(seq: sessionSeq)
+                deliveryState: .confirmed(seq: sessionSeq),
+                steered: steered
             )
         }
     }
@@ -3385,7 +3566,7 @@ public final class KotoStore {
             ?? (try! JSONDecoder().decode(T.self, from: Data("\"__unknown__\"".utf8)))
     }
 
-    internal static func actionEntryId(_ clientActionId: String) -> String {
+    public static func actionEntryId(_ clientActionId: String) -> String {
         "action:\(clientActionId)"
     }
 

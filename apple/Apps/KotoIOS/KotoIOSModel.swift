@@ -113,9 +113,19 @@ final class KotoIOSModel {
     var choosingTarget = false
     var creating = false
     var draftError: String?
+    var newCreationFailureMessage: String?
+    var isReconcilingNewCreation: Bool = false
     static let newRoute = "local:new-coding"
     var codingPath: [String] = []
     var activeCodingSessionId: String?
+
+    struct FailedCodingPayload {
+        let rawText: String
+        let attachments: [KotoAttachmentMetadata]
+    }
+    var stoppingCodingTurnIdBySessionId: [String: String] = [:]
+    var failedCodingPayloadsByEntryId: [String: FailedCodingPayload] = [:]
+    var reconcilingCodingEntryIds: Set<String> = []
 
     var isCodingDiffViewActive: Bool = false
     var isLoadingCodingDiffSummary: Bool = false

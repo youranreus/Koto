@@ -74,6 +74,30 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
         guard let assetName = descriptor(for: harnessId).brandAssetName else { return nil }
         return Bundle.module.url(forResource: assetName, withExtension: "png")
     }
+
+    /// Formats the unified cold-start shimmer label matching Mac (`formatStartingHarnessLabel`):
+    /// e.g. `"正在启动 Claude"`, `"正在启动 Codex"`, or `"正在启动智能体"`.
+    public static func formatStartingLabel(
+        for harnessId: KotoHarnessId?,
+        catalogDisplayName: String? = nil
+    ) -> String {
+        let candidate = catalogDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved: String
+        if let candidate, !candidate.isEmpty {
+            resolved = candidate
+        } else if let harnessId {
+            resolved = descriptor(for: harnessId).displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            resolved = ""
+        }
+        guard let first = resolved.unicodeScalars.first else {
+            return "正在启动智能体"
+        }
+        let isASCIIAlphanumeric = (first.value >= 0x30 && first.value <= 0x39)
+            || (first.value >= 0x41 && first.value <= 0x5A)
+            || (first.value >= 0x61 && first.value <= 0x7A)
+        return isASCIIAlphanumeric ? "正在启动 \(resolved)" : "正在启动\(resolved)"
+    }
 }
 
 /// Single-icon Harness badge (with optional compact label).
