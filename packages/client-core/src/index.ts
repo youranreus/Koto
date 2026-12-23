@@ -915,7 +915,7 @@ export class LocalClient {
       .map(({ name, description, scope, displayName }) => ({
         ...(displayName ? { displayName } : {}),
         label: name,
-        detail: input.kind === "catalog" ? "" : description.slice(0, 160),
+        detail: input.kind === "catalog" ? description : description.slice(0, 160),
         token: `$${name}`,
         kind: "skill" as const,
         prefix: input.kind === "slash" ? "/skill:" : "$",

@@ -127,14 +127,23 @@ extension KotoStore {
         harnessId: KotoHarnessId,
         cwd: String
     ) -> [KotoHarnessSkillEntry] {
+        harnessSkillCatalog(machineId: machineId, harnessId: harnessId, cwd: cwd) ?? []
+    }
+
+    /// nil until the first successful response, including when discovery failed.
+    public func harnessSkillCatalog(
+        machineId: String?,
+        harnessId: KotoHarnessId,
+        cwd: String
+    ) -> [KotoHarnessSkillEntry]? {
         let normalizedCwd = Self.normalizeComposerCwd(cwd)
-        guard !normalizedCwd.isEmpty else { return [] }
+        guard !normalizedCwd.isEmpty else { return nil }
         let key = HarnessSkillCacheKey(
             machineKey: composerMachineCacheKey(for: machineId),
             harnessId: harnessId,
             cwd: normalizedCwd
         )
-        return harnessSkillsCache[key]?.skills ?? []
+        return harnessSkillsCache[key]?.skills
     }
 
     /// Fetches discovered skills for `(machineId, harnessId, cwd)` via local loopback or remote Hub proxy.

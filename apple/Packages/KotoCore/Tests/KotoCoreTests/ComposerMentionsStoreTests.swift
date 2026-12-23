@@ -1115,6 +1115,7 @@ struct ComposerMentionsStoreTests {
             cwd: "/Users/dev/OtherRepo"
         )
         #expect(uncachedDegraded.isEmpty)
+        #expect(store.harnessSkillCatalog(machineId: nil, harnessId: .claude, cwd: "/Users/dev/OtherRepo") == nil)
     }
 
     @Test func retryReplacesAnEmptyStartupCatalogForTranscriptReaders() async throws {
@@ -1122,7 +1123,9 @@ struct ComposerMentionsStoreTests {
         let (store, cleanup) = try await makeDualStore(recorded: recorded)
         defer { Task { await cleanup() } }
         let cwd = "/Users/dev/Koto"
+        #expect(store.harnessSkillCatalog(machineId: nil, harnessId: .codex, cwd: cwd) == nil)
         #expect(await store.fetchHarnessSkills(machineId: nil, harnessId: .codex, cwd: cwd).isEmpty)
+        #expect(store.harnessSkillCatalog(machineId: nil, harnessId: .codex, cwd: cwd)?.isEmpty == true)
         let skill = KotoHarnessSkillEntry(
             name: "grill-with-docs", description: "Review the design", scope: .project,
             path: "\(cwd)/.agents/skills/grill-with-docs/SKILL.md", userInvocationOnly: false

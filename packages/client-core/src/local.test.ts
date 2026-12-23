@@ -2223,7 +2223,7 @@ test("composer completion derives the directory from the active project and with
   expect(slash[0]?.scope).toBe("project");
   expect(slash).toHaveLength(50);
   expect(await client.complete({ ...target, kind: "catalog", query: "" })).toEqual([
-    { label: "test", token: "$test", detail: "", kind: "skill", prefix: "$", scope: "project" },
+    { label: "test", token: "$test", detail: "运行", kind: "skill", prefix: "$", scope: "project" },
   ]);
   await expect(client.complete({ ...target, kind: "skill", query: "te" })).resolves.toEqual([
     { label: "test", detail: "运行", token: "$test", kind: "skill", prefix: "$", scope: "project" },

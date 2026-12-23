@@ -597,6 +597,13 @@ struct NewCodingComposerInset: View {
             }
             .padding(3)
             .kotoFloatingComposerGlass(cornerRadius: 23)
+            .overlay(alignment: .top) {
+                if let trigger = selection.trigger, trigger.kind != .file,
+                   let target = draft.target, let project = store.projectsById[target.project] {
+                    ProjectCompletions(model: model, machine: target.machine, harness: target.harness,
+                                       cwd: project.rootPath, trigger: trigger, selection: selection)
+                }
+            }
             .task {
                 try? await Task.sleep(for: .milliseconds(350))
                 if !Task.isCancelled && !isComposerLocked { selection.editor?.becomeFirstResponder() }

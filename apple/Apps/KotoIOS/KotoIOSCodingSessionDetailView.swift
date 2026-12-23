@@ -1174,7 +1174,8 @@ private struct KotoIOSCodingFloatingComposer: View {
         }
         .overlay(alignment: .top) {
             if let trigger = selection.trigger, let session = model.activeCodingSession, !gate.isReadOnly {
-                ProjectCompletions(model: model, session: session, trigger: trigger, selection: selection)
+                ProjectCompletions(model: model, machine: session.machineId, harness: session.harnessId,
+                                   cwd: session.cwd, trigger: trigger, selection: selection)
             }
         }
     }

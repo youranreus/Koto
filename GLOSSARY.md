@@ -95,6 +95,9 @@ _Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
 由特定 **Harness** 按其原生规则在用户级或 **Project** 级目录中发现的可复用能力说明包（含名称、描述与指令文档），在 **Coding Session** 中以规范化 `$skill-name` 语法显式唤起并由对应 **Harness** 适配执行。
 _Avoid_: Plugin, Preset, Prompt Template
 
+**Skill Catalog**:
+指定 **Machine** 上的 **Harness** 在给定工作目录中可用的全部 **Skill**，包括用户级和项目级技能。新建 **Coding Session** 时，选定目标后即可确定目录范围，无需先发送消息。
+
 **Session Workspace**:
 一条 **Coding Session** 在所属 **Machine** 上实际使用的工作目录，可以是 **Project** 根目录或该会话使用的 Git Worktree。
 

@@ -330,7 +330,9 @@ extension KotoProjectFileSearchEntry {
 
 struct ProjectCompletions: View {
     let model: KotoIOSModel
-    let session: KotoCodingSession
+    let machine: String
+    let harness: KotoHarnessId
+    let cwd: String
     let trigger: KotoComposerActiveTrigger
     let selection: ComposerSelection
 
@@ -344,15 +346,15 @@ struct ProjectCompletions: View {
     @State private var response: (Request, [KotoComposerPickerItem])?
 
     private var request: Request {
-        Request(machine: session.machineId, harness: session.harnessId, cwd: session.cwd,
+        Request(machine: machine, harness: harness, cwd: cwd,
                 fileQuery: trigger.kind == .file ? trigger.query : nil)
     }
 
-    private var items: [KotoComposerPickerItem] {
-        if trigger.kind == .file { return response?.0 == request ? response?.1 ?? [] : [] }
-        let skills = model.store.cachedHarnessSkills(
-            machineId: session.machineId, harnessId: session.harnessId, cwd: session.cwd
-        )
+    private var items: [KotoComposerPickerItem]? {
+        if trigger.kind == .file { return response?.0 == request ? response?.1 : nil }
+        guard let skills = model.store.harnessSkillCatalog(
+            machineId: machine, harnessId: harness, cwd: cwd
+        ) else { return nil }
         var names: [String: String] = [:]
         let choices = skills.filter { !$0.name.contains(where: \.isWhitespace) }.map { skill in
             let item = KotoComposerPickerItem.skill(
@@ -371,9 +373,9 @@ struct ProjectCompletions: View {
         let choices = items
         let key = request
         ComposerSuggestions(
-            items: choices,
-            loading: key.fileQuery != nil && response?.0 != key,
-            emptyLabel: key.fileQuery == nil ? nil : "没有找到文件"
+            items: choices ?? [],
+            loading: key.fileQuery != nil && choices == nil,
+            emptyLabel: key.fileQuery != nil ? "没有找到文件" : (choices == nil ? nil : "未找到技能")
         ) { choice in
             guard selection.trigger == trigger else { return }
             _ = selection.insert(choice.insertionToken + " ")

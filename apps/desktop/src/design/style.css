@@ -1226,10 +1226,13 @@ body {
   position: absolute;
   inset: 0;
 }
-.chatBar + .transcriptViewport {
+/* The floating info panel takes no layout space. In-flow notices still break the overlap. */
+.chatBar + .transcriptViewport,
+.chatBar + .sessionInfoPanel + .transcriptViewport {
   margin-top: -60px;
 }
-.chatBar + .transcriptViewport > .scroll {
+.chatBar + .transcriptViewport > .scroll,
+.chatBar + .sessionInfoPanel + .transcriptViewport > .scroll {
   padding-top: 60px;
   scroll-padding-top: 60px;
 }

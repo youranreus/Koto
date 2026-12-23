@@ -113,6 +113,7 @@ export interface ComposerPanelProps {
         removeAttachment: (id: string) => void;
         skillLabels: ReadonlyMap<string, string>;
         complete: Complete;
+        skillCatalog?: ComponentProps<typeof ComposerEditor>["skillCatalog"];
         completeEmptyMessages?:
           | { file?: string | undefined; skill?: string | undefined }
           | undefined;
@@ -1136,6 +1137,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     inlineSkills={connected.skillLabels}
                     skillNames={skillNames}
                     complete={connected.complete}
+                    skillCatalog={connected.skillCatalog}
                     completeEmptyMessages={connected.completeEmptyMessages}
                     {...(connected.onPaste ? { onPaste: connected.onPaste } : {})}
                     onChange={(value) => onChangeDraft(value, value.length, value.length)}

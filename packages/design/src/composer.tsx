@@ -30,6 +30,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -38,6 +39,7 @@ import { $blocks, $listKey, $markdown, registerComposerLists } from "./composer-
 import { FileIcon } from "./file-icon.tsx";
 import { MentionNode } from "./mention-node.tsx";
 import { kotoReferenceKind, skillDisplayName, skillMentions, workspacePath } from "./mentions.ts";
+import { filterSkills } from "./skill-search.ts";
 import { Icon } from "./widgets.tsx";
 
 export type Completion = {
@@ -78,6 +80,9 @@ type Props = {
     reserve: () => (files: readonly { label: string; token: string }[]) => boolean,
   ) => void;
   complete?: Complete | undefined;
+  skillCatalog?:
+    | { items: readonly Completion[] | undefined; refresh: () => void; failed: boolean }
+    | undefined;
   completeEmptyMessages?: { file?: string | undefined; skill?: string | undefined } | undefined;
   context?: string;
   skillNames?: readonly string[] | undefined;
@@ -222,6 +227,7 @@ function Editor({
   onPaste,
   onSubmit,
   complete,
+  skillCatalog,
   completeEmptyMessages,
   panel,
   disabled,
@@ -263,11 +269,21 @@ function Editor({
     items: Completion[];
   }>();
   const [index, setIndex] = useState(0);
-  const items =
-    trigger && results?.target === trigger && context === results.context && !panel && !disabled
-      ? results.items
-      : [];
+  const local = trigger && trigger.kind !== "file" ? skillCatalog : undefined;
+  const refresh = local?.refresh;
+  useEffect(() => refresh?.(), [refresh]);
+  const matches = useMemo(
+    () => (local?.items && trigger ? filterSkills(local.items, trigger.query) : undefined),
+    [local?.items, trigger],
+  );
+  const resolved = local
+    ? matches !== undefined
+    : !!trigger && results?.target === trigger && results.context === context;
+  const items = !panel && !disabled && resolved ? (matches ?? results?.items ?? []) : [];
   const selected = items[index];
+  useLayoutEffect(() => {
+    if (matches) setIndex(0);
+  }, [matches]);
   useLayoutEffect(() => {
     props.current = { onChange, complete };
   });
@@ -307,12 +323,15 @@ function Editor({
   useLayoutEffect(() => {
     editor.update(
       () => {
-        for (const node of $getRoot().getAllTextNodes())
+        const active = $trigger(inline);
+        for (const node of $getRoot().getAllTextNodes()) {
+          if (active?.kind === "skill" && active.key === node.getKey()) continue;
           $projectMentions(node, skillNames, inlineSkills);
+        }
       },
       { tag: SKIP_DOM_SELECTION_TAG },
     );
-  }, [editor, skillNames, inlineSkills]);
+  }, [editor, skillNames, inlineSkills, inline]);
   useLayoutEffect(
     () =>
       editor.registerUpdateListener(({ editorState }) => {
@@ -337,7 +356,7 @@ function Editor({
     [editor, inline, insertReferenceRef],
   );
   useEffect(() => {
-    if (!trigger || disabled || panel || !props.current.complete) return;
+    if (!trigger || refresh || disabled || panel || !props.current.complete) return;
     let valid = true;
     const timer = setTimeout(() => {
       const { kind, query } = trigger;
@@ -361,7 +380,7 @@ function Editor({
       valid = false;
       clearTimeout(timer);
     };
-  }, [trigger, context, disabled, panel]);
+  }, [trigger, context, disabled, panel, refresh]);
   function choose(option: Completion) {
     editor.update(
       () => {
@@ -548,12 +567,7 @@ function Editor({
           event.stopPropagation();
           if (event.repeat) return;
           if (selected) choose(selected);
-          else if (
-            !trigger ||
-            !complete ||
-            (results?.target === trigger && results.context === context)
-          )
-            onSubmit();
+          else if (!trigger || !complete || resolved || local?.failed) onSubmit();
           return;
         }
         if (key === "Enter" || key === "Tab" || key === "Backspace") {
@@ -589,17 +603,23 @@ function Editor({
         />
       </div>
       <HistoryPlugin />
-      {inline && complete && trigger && !disabled && !selected && (
-        <div className={styles.menu} role="status">
-          <span className={styles.empty}>
-            {results?.target !== trigger
-              ? "正在查找…"
-              : trigger.kind === "file"
-                ? (completeEmptyMessages?.file ?? "未找到文件或目录")
-                : (completeEmptyMessages?.skill ?? "未找到技能")}
-          </span>
-        </div>
-      )}
+      {inline &&
+        complete &&
+        trigger &&
+        !disabled &&
+        !panel &&
+        !selected &&
+        (!local || resolved) && (
+          <div className={styles.menu} role="status">
+            <span className={styles.empty}>
+              {!resolved
+                ? "正在查找…"
+                : trigger.kind === "file"
+                  ? (completeEmptyMessages?.file ?? "未找到文件或目录")
+                  : (completeEmptyMessages?.skill ?? "未找到技能")}
+            </span>
+          </div>
+        )}
       {selected && (
         <div className={styles.menu} id={id} role="listbox" aria-label="补全">
           {items.map((item, i) => (

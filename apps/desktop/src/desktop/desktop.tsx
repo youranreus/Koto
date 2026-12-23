@@ -1,6 +1,7 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
 import { copyFailure } from "../clipboard.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
+import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
 import "./desktop.css";
 import {
@@ -2141,7 +2142,6 @@ function ConnectedWindow({
       </button>
     ) : null;
 
-  const [skillLabels, setSkillLabels] = useState(new Map<string, string>());
   // Reset only session-local state before rendering a new target. The shell,
   // navigation history and preferences must survive the switch.
   if (previousComposer !== composerKey) {
@@ -2160,7 +2160,6 @@ function ConnectedWindow({
     });
     setNextStrategy(undefined);
     setWorkspaceSelection(undefined);
-    setSkillLabels(new Map());
   }
 
   // Hydrate composer prompt if saved draft arrives asynchronously from LocalClient (e.g. after editFailed or reload)
@@ -2175,61 +2174,34 @@ function ConnectedWindow({
   }, [view.composer, view.pending, projectId, sessionId, submitting]);
 
   const catalogReady = view.harnesses.some((h) => h.id === activeHarnessId && h.enabled !== false);
-  const skillWorktree = !sessionId ? view.composer?.worktreeId : undefined;
-  const hasSkills =
-    draft.prompt.includes("$") ||
-    !!view.composer?.prompt?.includes("$") ||
-    !!view.failed?.prompt?.includes("$") ||
-    view.rows.some((row) => row.kind === "user" && row.text.includes("$"));
-  useEffect(() => {
-    if (
-      !hasSkills ||
-      !complete ||
-      !view.connected ||
-      !view.targetKey ||
-      !catalogReady ||
-      (sessionId && view.detail !== "ready")
-    )
-      return;
-    let currentReq = true;
-    void complete({
-      targetKey: view.targetKey,
+  const skillWorktree =
+    !sessionId && workspaceChoice.kind === "existing" ? workspaceChoice.worktreeId : undefined;
+  const targetKey = view.targetKey ?? "";
+  const skillTarget = useMemo(
+    () => ({
+      targetKey,
       projectId,
       ...(sessionId ? { sessionId } : {}),
       ...(skillWorktree ? { worktreeId: skillWorktree } : {}),
       harnessId: activeHarnessId,
-      kind: "catalog",
+      kind: "catalog" as const,
       query: "",
-    }).then(
-      (items) => {
-        if (currentReq)
-          setSkillLabels(
-            new Map(
-              items.flatMap((item) =>
-                item.kind === "skill"
-                  ? [[item.label, item.displayName ?? skillDisplayName(item.label)] as const]
-                  : [],
-              ),
-            ),
-          );
-      },
-      () => {},
-    );
-    return () => {
-      currentReq = false;
-    };
-  }, [
+    }),
+    [targetKey, projectId, sessionId, skillWorktree, activeHarnessId],
+  );
+  const skillCatalog = useSkillCatalog(
     complete,
-    hasSkills,
-    catalogReady,
-    skillWorktree,
-    view.detail,
-    view.connected,
-    view.targetKey,
-    projectId,
-    sessionId,
-    activeHarnessId,
-  ]);
+    skillTarget,
+    effectivePath,
+    Boolean(
+      view.connected &&
+        targetKey &&
+        projectId &&
+        catalogReady &&
+        (sessionId ? view.detail === "ready" : view.composer?.worktreeId === skillWorktree),
+    ),
+  );
+  const skillLabels = skillCatalog.labels;
 
   const prompt = submitting || view.pending ? "" : draft.prompt;
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
@@ -4028,6 +4000,7 @@ function ConnectedWindow({
             projectId,
             sessionId,
             skillLabels,
+            skillCatalog,
             attach: () => {
               void run({ kind: "attachFile", ...target });
             },
