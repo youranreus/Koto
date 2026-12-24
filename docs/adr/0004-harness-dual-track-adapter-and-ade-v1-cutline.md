@@ -1,6 +1,6 @@
 # Harness 双轨适配架构、单会话绑定与 ADE v1 功能切线
 
-> [ADR-0012](0012-antigravity-harness-adapter.md) 已调整 Antigravity 的归属。它使用独立适配器，继续共享 ACP 底层。
+> [ADR-0012](0012-antigravity-harness-adapter.md) 已调整 Antigravity 的归属（独立适配器，继续共享 ACP 底层）；[ADR-0031](0031-grok-build-sdk-harness-adapter.md) 已调整 Grok Build（Cursor）的归属（改为基于 `@cursor/sdk` 的独立原生适配器）。
 
 Koto **Machine** 守护进程采用 TypeScript（Node.js / Bun）运行，并以「借鉴 T3 Code 核心契约 + Paseo 务实裁剪」的双轨架构屏蔽外部 **Harness** 差异：首批实现 Claude Code 原生适配器（`@anthropic-ai/claude-agent-sdk`）、Codex 原生适配器（`codex app-server`）与通用 ACP v1/v2 底座（统一覆盖 Cursor ACP、Antigravity、OpenCode 及自定义 ACP **Harness**）；每条 **Coding Session** 在整个生命周期内固定绑定单一 **Harness**（跨 **Harness** 接力统一走带血缘指针的 **Handoff**），Git Worktree 由 **Machine** 统一编排至受管目录，v1 彻底不做外部终端 CLI 历史会话的导入或只读镜像。
 

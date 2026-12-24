@@ -32,7 +32,7 @@ _Avoid_: Node, Host, Worker
 _Avoid_: App, Frontend, Terminal
 
 **Harness**:
-运行在 **Machine** 上的外部编码 Agent 执行器（如 Claude Code、Codex、Cursor ACP）。
+运行在 **Machine** 上的外部编码 Agent 执行器（如 Claude Code、Codex、Antigravity、Grok Build）。
 _Avoid_: Runner, Agent, Backend
 
 **Koto Runtime Context**（基础上下文）:
