@@ -242,8 +242,21 @@ export interface LocalView {
     toolStatus?: string;
     rawStatus?: string;
     toolData?: LocalToolData;
-    eventKind?: "turn_cancelled" | "turn_interrupted" | "turn_failed" | "request_resolved" | "diff";
+    eventKind?:
+      | "turn_cancelled"
+      | "turn_interrupted"
+      | "turn_failed"
+      | "request_resolved"
+      | "diff"
+      | "context_compaction";
     errorMessage?: string;
+    compaction?: {
+      status: import("@koto/protocol").ContextCompactionStatus;
+      trigger?: import("@koto/protocol").ContextCompactionTrigger | undefined;
+      beforeTokens?: number | undefined;
+      afterTokens?: number | undefined;
+      errorMessage?: string | undefined;
+    };
     requestResolution?: {
       detail?: string;
       requestId: string;

@@ -16,6 +16,7 @@ export type ActivityKind =
   | "plan"
   | "task"
   | "approval"
+  | "compaction"
   | "other";
 
 export type ActivityStatus = "running" | "done" | "error" | "aborted" | "skipped" | "pending";
@@ -63,6 +64,8 @@ export interface ActivityTurnItem {
   completedAtMs?: number | undefined;
   added?: number | undefined;
   removed?: number | undefined;
+  beforeTokens?: number | undefined;
+  afterTokens?: number | undefined;
   created?: boolean | undefined;
   deleted?: boolean | undefined;
   standalone?: boolean | undefined;
@@ -124,7 +127,8 @@ function isStandaloneBreaker(item: ActivityTurnItem): boolean {
     Boolean(item.standalone) ||
     item.kind === "askQuestion" ||
     item.kind === "task" ||
-    item.kind === "approval"
+    item.kind === "approval" ||
+    item.kind === "compaction"
   );
 }
 
@@ -845,6 +849,18 @@ export function getToolVerbAndTarget(item: ActivityTurnItem): ToolVerbAndTarget 
     case "thinking":
       return {
         verb: loading ? "思考中" : "思考了",
+        target: "",
+      };
+
+    case "compaction":
+      return {
+        verb: loading
+          ? "正在压缩上下文"
+          : item.status === "error"
+            ? "上下文压缩失败"
+            : item.status === "aborted"
+              ? "上下文压缩已中断"
+              : "已压缩上下文",
         target: "",
       };
 

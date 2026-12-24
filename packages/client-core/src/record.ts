@@ -5,6 +5,7 @@ import {
   eventFrameSchema,
   projectSchema,
   replyImageRefSchema,
+  sessionContextCompactionPayloadSchema,
   sessionCreateParamsSchema,
   sessionPlanUpdatedPayloadSchema,
 } from "@koto/protocol";
@@ -215,6 +216,8 @@ export function transcriptEvent(frame: EventFrame): EventFrame {
   const payload: EventFrame["payload"] = {};
   if (frame.event === "session.plan.updated")
     Object.assign(payload, sessionPlanUpdatedPayloadSchema.parse(frame.payload));
+  if (frame.event === "session.context_compaction")
+    Object.assign(payload, sessionContextCompactionPayloadSchema.parse(frame.payload));
   for (const key of ["itemId", "afterSeq", "firstChunk"]) {
     const value = frame.payload[key];
     if (typeof value === "string" || typeof value === "number") payload[key] = value;

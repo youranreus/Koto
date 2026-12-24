@@ -33,6 +33,8 @@ export function resolveSessionInfoMode(
 }
 
 export interface SessionInfoBridge {
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
   plan?: readonly import("@koto/protocol").SessionPlanStep[] | undefined;
   remote: boolean;
   connected: boolean;
@@ -162,6 +164,9 @@ export function SessionInfoPanel({
       if (panelRef.current?.contains(target)) return;
       if (target.closest("[data-session-info-trigger='true']")) return;
       if (target.closest("[data-session-info-editor-menu='true']")) return;
+      // Switching to another session/view from the sidebar should keep this session's
+      // persisted panel state intact instead of closing it right before navigation.
+      if (target.closest('nav[aria-label="会话导航"]')) return;
       onClose();
     };
     document.addEventListener("pointerdown", handlePointerDown, true);

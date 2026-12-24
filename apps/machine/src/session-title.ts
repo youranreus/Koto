@@ -84,6 +84,33 @@ export function firstQuestionTitle(prompt: string): string | undefined {
   return extractAutoSessionTitle(prompt);
 }
 
+function parseTitleJson(output: string): unknown {
+  const trimmed = output.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const fenced = /```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```/i.exec(trimmed);
+    if (fenced?.[1]) {
+      try {
+        return JSON.parse(fenced[1].trim());
+      } catch {
+        // Fall through to brace extraction.
+      }
+    }
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1));
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+}
+
 export async function generateSessionTitle(
   generate: (
     prompt: string,
@@ -109,7 +136,7 @@ export async function generateSessionTitle(
   try {
     const output = await generate(prompt, model, controller);
     if (controller.signal.aborted) return undefined;
-    const result: unknown = JSON.parse(output);
+    const result = parseTitleJson(output);
     if (!result || typeof result !== "object" || !("title" in result)) return undefined;
     const title = result.title;
     if (

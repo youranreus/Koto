@@ -82,6 +82,7 @@ export interface WorkspaceLayout {
   fileTree?: { pane: StoredPane; expanded: string[] };
   sidebar: StoredPane;
   right: StoredPane;
+  sessionInfoOpen?: boolean;
   pinned: readonly string[];
   selected: string | null;
   previousReviews?: NonNullable<WorkspaceLayout["review"]>[];
@@ -155,11 +156,13 @@ export function parseLayout(value: unknown): WorkspaceLayout {
         Number("fileTree" in state) +
         Number("files" in state) +
         Number("review" in state) +
-        Number("previousReviews" in state) ||
+        Number("previousReviews" in state) +
+        Number("sessionInfoOpen" in state) ||
     ("fileTree" in state &&
       (!state.fileTree ||
         Object.keys(state.fileTree).length !== 2 ||
         !treePane(state.fileTree.pane, state.fileTree.expanded))) ||
+    ("sessionInfoOpen" in state && typeof state.sessionInfoOpen !== "boolean") ||
     !pane(state.sidebar) ||
     state.sidebar.mode === "maximized" ||
     !pane(state.right) ||

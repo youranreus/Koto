@@ -1705,6 +1705,25 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     if (updateKind === "context_compacted") {
       // Replace the object so completion of an in-flight prompt cannot restore stale state.
       proc.runtime = {};
+      const meta = asRecord(update._meta);
+      const rawTrigger = update.trigger ?? meta?.trigger;
+      const trigger = rawTrigger === "auto" || rawTrigger === "manual" ? rawTrigger : undefined;
+      const rawBefore = update.beforeTokens ?? update.pre_tokens ?? meta?.beforeTokens;
+      const rawAfter = update.afterTokens ?? update.post_tokens ?? meta?.afterTokens;
+      const beforeTokens =
+        typeof rawBefore === "number" && Number.isFinite(rawBefore) && rawBefore >= 0
+          ? Math.round(rawBefore)
+          : undefined;
+      const afterTokens =
+        typeof rawAfter === "number" && Number.isFinite(rawAfter) && rawAfter >= 0
+          ? Math.round(rawAfter)
+          : undefined;
+      proc.activeCallbacks?.onContextCompaction?.({
+        status: "completed",
+        ...(trigger !== undefined ? { trigger } : {}),
+        ...(beforeTokens !== undefined ? { beforeTokens } : {}),
+        ...(afterTokens !== undefined ? { afterTokens } : {}),
+      });
       return;
     }
     if (updateKind === "config_option_update" || updateKind === "config_options_update") {

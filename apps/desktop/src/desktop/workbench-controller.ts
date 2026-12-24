@@ -107,6 +107,13 @@ export function setWorkbenchOpen(layout: WorkspaceLayout, open: boolean): Worksp
     : { ...layout, right: { ...layout.right, mode: "collapsed" } };
 }
 
+export function setSessionInfoOpen(layout: WorkspaceLayout, open: boolean): WorkspaceLayout {
+  if (Boolean(layout.sessionInfoOpen) === open) return layout;
+  if (open) return { ...layout, sessionInfoOpen: true };
+  const { sessionInfoOpen: _removed, ...rest } = layout;
+  return rest;
+}
+
 export function setWorkbenchMaximized(
   layout: WorkspaceLayout,
   maximized: boolean,

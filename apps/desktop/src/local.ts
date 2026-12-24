@@ -14,6 +14,7 @@ import {
 } from "@koto/client-core";
 import {
   runtimeRequestSchema,
+  sessionContextCompactionPayloadSchema,
   sessionHandoffReceivedPayloadSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionTelemetryUpdatedPayloadSchema,
@@ -564,6 +565,56 @@ export function transcript(
           undefined,
           { toolKind: "plan" },
         );
+        break;
+      }
+      case "session.context_compaction": {
+        const parsed = sessionContextCompactionPayloadSchema.safeParse(frame.payload);
+        if (!parsed.success) break;
+        const compaction = parsed.data;
+        const validTs = Number.isFinite(timestamp) ? timestamp : undefined;
+        const id = compaction.itemId;
+        const prev = rows.get(id);
+        const startedAtMs = prev?.startedAtMs ?? prev?.timestamp ?? validTs;
+        const isTerminal = compaction.status !== "running";
+        const completedAtMs = isTerminal ? (validTs ?? prev?.completedAtMs) : undefined;
+        const endKind = turnEndKind.get(turnId);
+        const cutOffByStop =
+          compaction.status === "running" && (endKind === "cancelled" || endKind === "interrupted");
+        const effectiveStatus = cutOffByStop ? "interrupted" : compaction.status;
+        rows.set(id, {
+          id,
+          kind: "step",
+          eventKind: "context_compaction",
+          text:
+            effectiveStatus === "running"
+              ? "正在压缩上下文"
+              : effectiveStatus === "failed"
+                ? "上下文压缩失败"
+                : effectiveStatus === "interrupted"
+                  ? "上下文压缩已中断"
+                  : "已压缩上下文",
+          status:
+            effectiveStatus === "running"
+              ? "running"
+              : effectiveStatus === "failed"
+                ? "failed"
+                : "success",
+          ...(startedAtMs !== undefined ? { startedAtMs, timestamp: startedAtMs } : {}),
+          ...(completedAtMs !== undefined ? { completedAtMs } : {}),
+          compaction: {
+            status: effectiveStatus,
+            ...(compaction.trigger !== undefined ? { trigger: compaction.trigger } : {}),
+            ...(compaction.beforeTokens !== undefined
+              ? { beforeTokens: compaction.beforeTokens }
+              : {}),
+            ...(compaction.afterTokens !== undefined
+              ? { afterTokens: compaction.afterTokens }
+              : {}),
+            ...(compaction.errorMessage !== undefined
+              ? { errorMessage: compaction.errorMessage }
+              : {}),
+          },
+        });
         break;
       }
       case "session.thinking": {

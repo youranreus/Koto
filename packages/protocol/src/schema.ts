@@ -352,6 +352,8 @@ import {
 import {
   codingSessionSchema,
   codingSessionStatusSchema,
+  contextCompactionStatusSchema,
+  contextCompactionTriggerSchema,
   diffFileStatusSchema,
   handoffBriefSchema,
   handoffSourceSummarySchema,
@@ -369,6 +371,7 @@ import {
   sessionAssistantMessagePayloadSchema,
   sessionCancelParamsSchema,
   sessionCancelResultSchema,
+  sessionContextCompactionPayloadSchema,
   sessionCreatedPayloadSchema,
   sessionCreateParamsSchema,
   sessionCreateResultSchema,
@@ -574,6 +577,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(runtimeRequestDecisionSchema, { id: "RuntimeRequestDecision" });
   registry.add(sessionEventTypeSchema, { id: "SessionEventType" });
   registry.add(planStepStatusSchema, { id: "PlanStepStatus" });
+  registry.add(contextCompactionStatusSchema, { id: "ContextCompactionStatus" });
+  registry.add(contextCompactionTriggerSchema, { id: "ContextCompactionTrigger" });
   registry.add(promptDeliveryModeSchema, { id: "PromptDeliveryMode" });
   registry.add(diffFileStatusSchema, { id: "DiffFileStatus" });
   registry.add(handoffTranscriptRoleSchema, { id: "HandoffTranscriptRole" });
@@ -602,6 +607,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionToolCallPayloadSchema, { id: "SessionToolCallPayload" });
   registry.add(sessionPlanStepSchema, { id: "SessionPlanStep" });
   registry.add(sessionPlanUpdatedPayloadSchema, { id: "SessionPlanUpdatedPayload" });
+  registry.add(sessionContextCompactionPayloadSchema, { id: "SessionContextCompactionPayload" });
   registry.add(sessionTokenUsageSchema, { id: "SessionTokenUsage" });
   registry.add(sessionRateLimitWindowSchema, { id: "SessionRateLimitWindow" });
   registry.add(sessionQuotaTelemetrySchema, { id: "SessionQuotaTelemetry" });

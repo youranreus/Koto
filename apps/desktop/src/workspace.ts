@@ -1392,9 +1392,30 @@ export class DesktopWorkspace {
           await this.link();
         } else await this.direct(action.kind);
         return this.view();
-      case "pick":
-        if (this.remote) throw new StatusDenied();
+      case "pick": {
+        if (this.mode === "remote") throw new StatusDenied();
+        if (this.machine) {
+          if (!this.local.snapshot().connected)
+            return { ...this.view(), error: "本机服务未连接。" };
+          const root = await this.io.pick();
+          if (this.closed || targetKey !== this.key) throw new StatusDenied();
+          if (root) {
+            try {
+              const project = await this.local.registerProject(root);
+              if (this.closed || targetKey !== this.key) throw new StatusDenied();
+              this.bind();
+              this.profile.save({ ...this.profile.current, selected: undefined });
+              await this.active.loadCatalog().catch(() => {});
+              await this.active.loadWorkspaceOptions(project.projectId).catch(() => {});
+            } catch (error) {
+              if (error instanceof StatusDenied) throw error;
+              return { ...this.view(), error: "当前无法添加项目，请稍后重试。" };
+            }
+          }
+          return this.view();
+        }
         break;
+      }
     }
     if (this.remote && !this.machine) throw new StatusDenied();
     const result = await this.active.run(action, dropped);

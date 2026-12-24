@@ -59,7 +59,10 @@ _Avoid_: Thread, Chat, Conversation
 由 **Coding Session** 内的主 Agent 直接或间接委派、独立执行部分工作的智能体。它在执行中产生的消息和工具调用属于它自身，主 Agent 采纳结果后撰写的回复属于主 Agent。
 
 **Session Timeline**（会话时间线）:
-**Session** 内的有序记录，涵盖消息、思考过程、工具调用和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）、**Structured Question** 及必要的异常/中断状态，不展示思考过程、工具调用和系统消息。
+**Session** 内的有序记录，涵盖消息、思考过程、工具调用、**Context Compaction** 和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）、**Structured Question** 及必要的异常/中断状态，不展示思考过程、工具调用、**Context Compaction** 和系统消息。
+
+**Context Compaction**（上下文压缩）:
+**Coding Session** 内 **Harness** 自动或经用户指令压缩历史上下文的事件记录，作为独立条目持久保存在 **Session Timeline** 中，记录进行中、完成、失败或中断状态以及可用的压缩前后 Token 数量，不折叠进工具调用分组。
 
 **Timeline Item**（时间线条目）:
 **Session Timeline** 中具有独立身份和展示位置的一条记录。同一轮可以包含多条正文，正文续写和工具状态变化都属于各自原有的条目。

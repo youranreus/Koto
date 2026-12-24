@@ -526,7 +526,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const [modal, show] = useState<
     "" | "搜索会话" | "会话导航" | "添加项目文件夹" | "重命名会话" | "删除会话" | "设置"
   >("");
-  const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
+  const [sessionInfoById, setSessionInfoById] = useState<Record<string, boolean>>({});
   const [chatWidth, setChatWidth] = useState(() => window.innerWidth);
   const chatRef = useRef<HTMLDivElement>(null);
   const [section, category] = useState("");
@@ -641,6 +641,20 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     : fresh?.id === active
       ? fresh
       : sessions.find((s) => s.id === active);
+  const controlledSessionInfo = connected?.sessionInfo?.onOpenChange;
+  const sessionInfoOpen =
+    controlledSessionInfo !== undefined
+      ? Boolean(connected?.sessionInfo?.open)
+      : Boolean(current?.id && sessionInfoById[current.id]);
+  const setSessionInfoOpen = (next: boolean) => {
+    if (controlledSessionInfo) {
+      controlledSessionInfo(next);
+      return;
+    }
+    const id = current?.id;
+    if (!id) return;
+    setSessionInfoById((prev) => (Boolean(prev[id]) === next ? prev : { ...prev, [id]: next }));
+  };
   const w = connected?.workspace ?? spaces[active] ?? workspace(active, current);
   const name = connected ? connected.assistantName?.trim() || "助理" : prefs.name.trim() || "助理";
   const p = prefs.local ?? prefs.shared;
@@ -1747,7 +1761,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       }
       if (connected.busy) return;
       if (command === "newSession") create();
-      if (command === "info") setSessionInfoOpen((v) => !v);
+      if (command === "info") setSessionInfoOpen(!sessionInfoOpen);
       if (command === "files") connected.workbench?.openFiles();
       if (command === "diff") connected.workbench?.openDiff();
       if (command === "terminal") connected.workbench?.openTerminal("menu");
@@ -1771,11 +1785,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-
-  useEffect(() => {
-    void current?.id;
-    setSessionInfoOpen(false);
-  }, [current?.id]);
 
   useEffect(() => {
     if (connected?.onboardingOpen && modal === "设置") {
@@ -2060,7 +2069,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                   aria-label="会话信息"
                   aria-pressed={sessionInfoOpen}
                   data-session-info-trigger="true"
-                  onClick={() => setSessionInfoOpen((v) => !v)}
+                  onClick={() => setSessionInfoOpen(!sessionInfoOpen)}
                 >
                   <Icon name="info" />
                 </Button>

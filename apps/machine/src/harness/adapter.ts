@@ -1,5 +1,7 @@
 import type {
   AttachmentKind,
+  ContextCompactionStatus,
+  ContextCompactionTrigger,
   HarnessAccountInfo,
   HarnessCapabilities,
   HarnessId,
@@ -237,6 +239,15 @@ export interface HarnessPlanUpdate {
   readonly steps: readonly SessionPlanStep[];
 }
 
+export interface HarnessContextCompactionUpdate {
+  readonly itemId?: string;
+  readonly status: ContextCompactionStatus;
+  readonly trigger?: ContextCompactionTrigger;
+  readonly beforeTokens?: number;
+  readonly afterTokens?: number;
+  readonly errorMessage?: string;
+}
+
 export interface HarnessDiffUpdate {
   readonly diffHash: string;
   readonly files: readonly SessionDiffFileSummary[];
@@ -260,6 +271,7 @@ export interface HarnessPromptCallbacks {
   readonly onToolCall: (toolCall: ToolCallSummary) => void;
   readonly onToolCallUpdate: (toolCallUpdate: HarnessToolCallUpdate) => void;
   readonly onPlanUpdate?: (update: HarnessPlanUpdate) => void;
+  readonly onContextCompaction?: (update: HarnessContextCompactionUpdate) => void;
   readonly onDiffUpdate?: (update: HarnessDiffUpdate) => void;
   readonly onTelemetryUpdate?: (update: HarnessTelemetryUpdate) => void;
   readonly onPermissionRequest?: HarnessPermissionHandler;

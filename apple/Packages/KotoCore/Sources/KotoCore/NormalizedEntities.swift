@@ -33,6 +33,7 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     case assistantMessage(text: String)
     case thinking(text: String)
     case toolCall(KotoToolCallSummary)
+    case contextCompaction(KotoSessionContextCompactionPayload)
     case runtimeRequest(KotoRuntimeRequest)
     case turnStatus(status: KotoTurnStatus, stopReason: String?, errorMessage: String?)
     case strategyUpdated(
@@ -49,6 +50,7 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
         case assistantMessage
         case thinking
         case toolCall
+        case contextCompaction
         case runtimeRequest
         case turnStatus
         case strategyUpdated
@@ -97,6 +99,9 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
         case .toolCall:
             let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .toolCall)
             self = .toolCall(try nested.decode(KotoToolCallSummary.self, forKey: ._0))
+        case .contextCompaction:
+            let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .contextCompaction)
+            self = .contextCompaction(try nested.decode(KotoSessionContextCompactionPayload.self, forKey: ._0))
         case .runtimeRequest:
             let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .runtimeRequest)
             self = .runtimeRequest(try nested.decode(KotoRuntimeRequest.self, forKey: ._0))
@@ -149,6 +154,9 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
         case .toolCall(let summary):
             var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .toolCall)
             try nested.encode(summary, forKey: ._0)
+        case .contextCompaction(let payload):
+            var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .contextCompaction)
+            try nested.encode(payload, forKey: ._0)
         case .runtimeRequest(let request):
             var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .runtimeRequest)
             try nested.encode(request, forKey: ._0)

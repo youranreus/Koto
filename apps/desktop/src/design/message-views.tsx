@@ -20,6 +20,7 @@ import {
   formatTimeHm,
 } from "./assistant-bubble.ts";
 import { AttachmentFile, AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
+import { formatCompactTokens } from "./composer-logic.ts";
 import {
   type ActivityTurnItem,
   aggregateFileChanges,
@@ -1043,6 +1044,61 @@ function EditDetailPanel({
   );
 }
 
+function ContextCompactionRow({
+  item,
+  agentFontSize,
+}: {
+  item: ActivityTurnItem;
+  agentFontSize: number;
+}) {
+  const isRunning = item.status === "running";
+  const isError = item.status === "error";
+  const isAborted = item.status === "aborted";
+  const label = isRunning
+    ? "正在压缩上下文"
+    : isError
+      ? "上下文压缩失败"
+      : isAborted
+        ? "上下文压缩已中断"
+        : "已压缩上下文";
+  const tokenDelta =
+    !isRunning &&
+    !isError &&
+    !isAborted &&
+    item.beforeTokens !== undefined &&
+    item.afterTokens !== undefined
+      ? `${formatCompactTokens(item.beforeTokens)} → ${formatCompactTokens(item.afterTokens)}`
+      : undefined;
+
+  return (
+    <div
+      className={`compactionRow ${isError ? "error" : ""} ${isAborted ? "aborted" : ""}`}
+      role={isError ? "alert" : "status"}
+      data-compaction-status={item.status}
+      style={{ fontSize: `${agentFontSize}px` }}
+    >
+      <span className="compactionIcon" aria-hidden="true">
+        <Icon name={isError ? "circle-alert" : "minimize"} size="sm" />
+      </span>
+      <span className={`compactionText ${isRunning ? "shimmerText" : ""}`}>
+        <span className="compactionLabel">{label}</span>
+        {tokenDelta && (
+          <span className="compactionTokens">
+            {" · "}
+            {tokenDelta}
+          </span>
+        )}
+        {isError && item.errorMessage && (
+          <span className="compactionError">
+            {" · "}
+            {item.errorMessage}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
 function ActivityStepRow({
   item,
   stepFoldKey,
@@ -1071,6 +1127,9 @@ function ActivityStepRow({
         agentFontSize={agentFontSize}
       />
     );
+  }
+  if (item.kind === "compaction") {
+    return <ContextCompactionRow item={item} agentFontSize={agentFontSize} />;
   }
 
   const isRunning = item.status === "running";

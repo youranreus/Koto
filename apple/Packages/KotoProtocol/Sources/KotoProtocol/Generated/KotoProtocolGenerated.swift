@@ -639,6 +639,78 @@ public enum KotoCodingSessionStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoContextCompactionStatus: Codable, Sendable, Equatable {
+    case running
+    case completed
+    case failed
+    case interrupted
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "running":
+            self = .running
+        case "completed":
+            self = .completed
+        case "failed":
+            self = .failed
+        case "interrupted":
+            self = .interrupted
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .running:
+            try container.encode("running")
+        case .completed:
+            try container.encode("completed")
+        case .failed:
+            try container.encode("failed")
+        case .interrupted:
+            try container.encode("interrupted")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoContextCompactionTrigger: Codable, Sendable, Equatable {
+    case auto
+    case manual
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "auto":
+            self = .auto
+        case "manual":
+            self = .manual
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .auto:
+            try container.encode("auto")
+        case .manual:
+            try container.encode("manual")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoDaemonManagedBy: Codable, Sendable, Equatable {
     case app
     case cli
@@ -3305,6 +3377,7 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
     case sessionToolCall
     case sessionToolCallUpdated
     case sessionPlanUpdated
+    case sessionContextCompaction
     case sessionTelemetryUpdated
     case sessionDiffUpdated
     case sessionRuntimeRequestCreated
@@ -3341,6 +3414,8 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
             self = .sessionToolCallUpdated
         case "session.plan.updated":
             self = .sessionPlanUpdated
+        case "session.context_compaction":
+            self = .sessionContextCompaction
         case "session.telemetry.updated":
             self = .sessionTelemetryUpdated
         case "session.diff.updated":
@@ -3391,6 +3466,8 @@ public enum KotoSessionEventType: Codable, Sendable, Equatable {
             try container.encode("session.tool_call.updated")
         case .sessionPlanUpdated:
             try container.encode("session.plan.updated")
+        case .sessionContextCompaction:
+            try container.encode("session.context_compaction")
         case .sessionTelemetryUpdated:
             try container.encode("session.telemetry.updated")
         case .sessionDiffUpdated:
@@ -9843,6 +9920,43 @@ public struct KotoSessionCancelResult: Codable, Sendable, Equatable {
         self.cancelled = cancelled
         self.epochId = epochId
         self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable {
+    public let itemId: String
+    public let afterSeq: Int?
+    public let sessionId: String
+    public let turnId: String
+    public let status: KotoContextCompactionStatus
+    public let trigger: KotoContextCompactionTrigger?
+    public let beforeTokens: Int?
+    public let afterTokens: Int?
+    public let errorMessage: String?
+    public let updatedAt: String
+
+    public init(
+        itemId: String,
+        afterSeq: Int? = nil,
+        sessionId: String,
+        turnId: String,
+        status: KotoContextCompactionStatus,
+        trigger: KotoContextCompactionTrigger? = nil,
+        beforeTokens: Int? = nil,
+        afterTokens: Int? = nil,
+        errorMessage: String? = nil,
+        updatedAt: String
+    ) {
+        self.itemId = itemId
+        self.afterSeq = afterSeq
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.status = status
+        self.trigger = trigger
+        self.beforeTokens = beforeTokens
+        self.afterTokens = afterTokens
+        self.errorMessage = errorMessage
+        self.updatedAt = updatedAt
     }
 }
 

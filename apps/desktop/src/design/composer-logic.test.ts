@@ -3,6 +3,7 @@ import {
   classifyComposerKey,
   computeContextUsage,
   evaluateComposerCompact,
+  formatCompactTokens,
 } from "./composer-logic.ts";
 
 describe("composer-logic: auto-expand shape boundaries (Appendix A)", () => {
@@ -146,31 +147,40 @@ describe("composer-logic: IME guard and send shortcut classifier", () => {
   });
 });
 
-describe("composer-logic: context usage calculation (Appendix A fsr)", () => {
-  test("matches Appendix A verified numbers (58427 categories, 256000 capacity, 58000/65000/50000)", () => {
-    const cats = [
-      { id: "system", label: "系统指令", tokens: 12000 },
-      { id: "history", label: "对话历史", tokens: 34427 },
-      { id: "tools", label: "工具输出", tokens: 12000 },
-      { id: "empty", label: "空分类", tokens: 0 },
-    ];
-    const r1 = computeContextUsage({ reportedTotal: 58000, capacity: 256000, categories: cats });
-    expect(r1).toMatchObject({ showRing: true, totalTokens: 58427, percent: 23 });
-    expect(r1.categories.find((c) => c.id === "uncategorized")).toBeUndefined();
-
-    const r2 = computeContextUsage({ reportedTotal: 65000, capacity: 256000, categories: cats });
-    expect(r2).toMatchObject({ showRing: true, totalTokens: 65000, percent: 25 });
-    expect(r2.categories.find((c) => c.id === "uncategorized")?.tokens).toBe(6573);
-
-    const r3 = computeContextUsage({ reportedTotal: 50000, capacity: 256000, categories: cats });
-    expect(r3).toMatchObject({ showRing: true, totalTokens: 58427, percent: 23 });
-
-    // Missing reliable capacity hides ring
-    const unavailable = computeContextUsage({
-      reportedTotal: 12000,
-      capacity: undefined,
-      categories: [],
+describe("composer-logic: context usage calculation & compact formatting", () => {
+  test("computes percent, threshold tones, and hides ring without capacity", () => {
+    expect(computeContextUsage({ reportedTotal: 58427, capacity: 256000 })).toEqual({
+      showRing: true,
+      totalTokens: 58427,
+      capacityTokens: 256000,
+      percent: 23,
+      tone: "neutral",
     });
-    expect(unavailable.showRing).toBe(false);
+
+    expect(computeContextUsage({ reportedTotal: 217600, capacity: 256000 })).toMatchObject({
+      showRing: true,
+      percent: 85,
+      tone: "attention",
+    });
+
+    expect(computeContextUsage({ reportedTotal: 243200, capacity: 256000 })).toMatchObject({
+      showRing: true,
+      percent: 95,
+      tone: "danger",
+    });
+
+    expect(computeContextUsage({ reportedTotal: 12000, capacity: undefined }).showRing).toBe(false);
+  });
+
+  test("formats compact K/M token counts cleanly", () => {
+    expect(formatCompactTokens(0)).toBe("0");
+    expect(formatCompactTokens(850)).toBe("850");
+    expect(formatCompactTokens(1_000)).toBe("1K");
+    expect(formatCompactTokens(140_327)).toBe("140.3K");
+    expect(formatCompactTokens(200_000)).toBe("200K");
+    expect(formatCompactTokens(279_497)).toBe("279.5K");
+    expect(formatCompactTokens(999_950)).toBe("1M");
+    expect(formatCompactTokens(1_048_576)).toBe("1M");
+    expect(formatCompactTokens(1_250_000)).toBe("1.3M");
   });
 });

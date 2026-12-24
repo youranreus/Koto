@@ -532,6 +532,12 @@ function extractTranscriptMetadata(frame: EventFrame): {
           : {}),
       };
     }
+    case "session.context_compaction": {
+      return {
+        ...(turnId !== undefined ? { turnId } : {}),
+        role: "system",
+      };
+    }
     case "session.handoff.received": {
       const brief =
         typeof payload.brief === "object" && payload.brief !== null && !Array.isArray(payload.brief)

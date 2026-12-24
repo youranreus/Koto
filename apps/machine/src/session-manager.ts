@@ -4,6 +4,8 @@ import {
   type AttachmentMetadata,
   antigravityPlanSteps,
   type CodingSession,
+  type ContextCompactionStatus,
+  type ContextCompactionTrigger,
   type EphemeralFrame,
   type EventFrame,
   ephemeralFrameSchema,
@@ -49,6 +51,7 @@ import {
   type SessionTurnUpdateParams,
   type SessionTurnUpdateResult,
   sessionCancelResultSchema,
+  sessionContextCompactionPayloadSchema,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
   sessionDiffUpdatedPayloadSchema,
@@ -74,6 +77,7 @@ import type { AttachmentManager, ResolvedTurnAttachment } from "./attachment-man
 import { buildHandoffBrief } from "./handoff-brief.ts";
 import {
   type HarnessAdapter,
+  type HarnessContextCompactionUpdate,
   type HarnessPermissionDecision,
   type HarnessPermissionHandler,
   type HarnessPermissionRequest,
@@ -134,6 +138,20 @@ interface ActiveTurnDraft {
   readonly cwd: string;
   readonly started: number;
   lastPlan?: string;
+  activeCompaction?: {
+    itemId: string;
+    afterSeq: number;
+    nativeId?: string;
+    trigger?: ContextCompactionTrigger;
+  };
+  lastCompletedCompaction?: {
+    itemId: string;
+    afterSeq: number;
+    nativeId?: string;
+    beforeTokens?: number;
+    afterTokens?: number;
+    atMs: number;
+  };
   messages: import("@koto/protocol").TimelineMessage[];
   target: string;
 
@@ -2583,8 +2601,14 @@ export class SessionManager {
         const updated = this.store.updateSession(sessionId, { title }, { emitMachineEvent: true });
         if (updated.machineEvent) this.onMachineEvent(updated.machineEvent);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // Title generation is best effort. Never fail the accepted turn.
+        if (!controller.signal.aborted) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn(
+            `[koto-machine] Auto title generation failed (${harnessId}, session=${sessionId}): ${message}`,
+          );
+        }
       })
       .finally(() => {
         if (this.titleRequests.get(sessionId) === controller) this.titleRequests.delete(sessionId);
@@ -3459,6 +3483,26 @@ export class SessionManager {
       if (tool.status === "pending" || tool.status === "in_progress")
         this.handleToolCallEvent(draft, { toolCallId: tool.toolCallId, status }, true);
     }
+    if (draft.activeCompaction !== undefined) {
+      const pending = draft.activeCompaction;
+      delete draft.activeCompaction;
+      const settledStatus: ContextCompactionStatus =
+        status === "cancelled" ? "interrupted" : status === "failed" ? "failed" : "completed";
+      this.emitValidatedSessionEvent(
+        sessionId,
+        "session.context_compaction",
+        sessionContextCompactionPayloadSchema,
+        {
+          itemId: pending.itemId,
+          afterSeq: pending.afterSeq,
+          sessionId,
+          turnId,
+          status: settledStatus,
+          ...(pending.trigger !== undefined ? { trigger: pending.trigger } : {}),
+          updatedAt: new Date().toISOString(),
+        },
+      );
+    }
     this.dispatchedTurns.delete(turnId);
     this.activeDrafts.delete(sessionId);
 
@@ -3571,6 +3615,103 @@ export class SessionManager {
           },
         );
       };
+      const onContextCompaction = (update: HarnessContextCompactionUpdate) => {
+        if (this.activeDrafts.get(session.sessionId) !== draft) return;
+        draft.throttler.flush();
+        const nowMs = Date.now();
+        const active = draft.activeCompaction;
+        const sameNative = (a?: string, b?: string) =>
+          a === undefined || b === undefined || a === b;
+
+        if (update.status === "running") {
+          if (active !== undefined && sameNative(active.nativeId, update.itemId)) return;
+          const afterSeq = this.store.getLatestSessionSeq(session.sessionId) + 1;
+          const itemId = update.itemId
+            ? `${turn.turnId}:compaction:${update.itemId}`
+            : `${turn.turnId}:compaction:${afterSeq}`;
+          draft.activeCompaction = {
+            itemId,
+            afterSeq,
+            ...(update.itemId !== undefined ? { nativeId: update.itemId } : {}),
+            ...(update.trigger !== undefined ? { trigger: update.trigger } : {}),
+          };
+          this.emitValidatedSessionEvent(
+            session.sessionId,
+            "session.context_compaction",
+            sessionContextCompactionPayloadSchema,
+            {
+              itemId,
+              afterSeq,
+              sessionId: session.sessionId,
+              turnId: turn.turnId,
+              status: "running",
+              ...(update.trigger !== undefined ? { trigger: update.trigger } : {}),
+              updatedAt: new Date(nowMs).toISOString(),
+            },
+          );
+          return;
+        }
+
+        let itemId: string;
+        let afterSeq: number;
+        let trigger = update.trigger;
+
+        if (active !== undefined && sameNative(active.nativeId, update.itemId)) {
+          itemId = active.itemId;
+          afterSeq = active.afterSeq;
+          trigger = trigger ?? active.trigger;
+          delete draft.activeCompaction;
+        } else if (
+          update.status === "completed" &&
+          draft.lastCompletedCompaction !== undefined &&
+          sameNative(draft.lastCompletedCompaction.nativeId, update.itemId) &&
+          nowMs - draft.lastCompletedCompaction.atMs < 5_000
+        ) {
+          // Deduplicate duplicate completion signals (e.g. Codex item/completed + thread/compacted)
+          // while still allowing richer token metadata to enrich the same entry.
+          const prev = draft.lastCompletedCompaction;
+          const hasNewTokens =
+            (update.beforeTokens !== undefined && prev.beforeTokens === undefined) ||
+            (update.afterTokens !== undefined && prev.afterTokens === undefined);
+          if (!hasNewTokens) return;
+          itemId = prev.itemId;
+          afterSeq = prev.afterSeq;
+        } else {
+          afterSeq = this.store.getLatestSessionSeq(session.sessionId) + 1;
+          itemId = update.itemId
+            ? `${turn.turnId}:compaction:${update.itemId}`
+            : `${turn.turnId}:compaction:${afterSeq}`;
+        }
+
+        if (update.status === "completed") {
+          draft.lastCompletedCompaction = {
+            itemId,
+            afterSeq,
+            ...(update.itemId !== undefined ? { nativeId: update.itemId } : {}),
+            ...(update.beforeTokens !== undefined ? { beforeTokens: update.beforeTokens } : {}),
+            ...(update.afterTokens !== undefined ? { afterTokens: update.afterTokens } : {}),
+            atMs: nowMs,
+          };
+        }
+
+        this.emitValidatedSessionEvent(
+          session.sessionId,
+          "session.context_compaction",
+          sessionContextCompactionPayloadSchema,
+          {
+            itemId,
+            afterSeq,
+            sessionId: session.sessionId,
+            turnId: turn.turnId,
+            status: update.status,
+            ...(trigger !== undefined ? { trigger } : {}),
+            ...(update.beforeTokens !== undefined ? { beforeTokens: update.beforeTokens } : {}),
+            ...(update.afterTokens !== undefined ? { afterTokens: update.afterTokens } : {}),
+            ...(update.errorMessage !== undefined ? { errorMessage: update.errorMessage } : {}),
+            updatedAt: new Date(nowMs).toISOString(),
+          },
+        );
+      };
       const onTool = (tool: ToolCallSummary | HarnessToolCallUpdate, isUpdate: boolean) => {
         if (this.activeDrafts.get(session.sessionId) !== draft) return;
         this.handleToolCallEvent(draft, tool, isUpdate);
@@ -3606,6 +3747,7 @@ export class SessionManager {
           onToolCall: (tool) => onTool(tool, false),
           onToolCallUpdate: (tool) => onTool(tool, true),
           onPlanUpdate,
+          onContextCompaction,
           onDiffUpdate: (update) => {
             if (this.activeDrafts.get(session.sessionId) !== draft) return;
             this.emitValidatedSessionEvent(

@@ -196,6 +196,32 @@ public struct KotoADEWorkItemView: View {
         case .standaloneTool(_, let summary):
             KotoADEStepRowView(step: .toolCall(id: summary.toolCallId, summary: summary))
 
+        case .contextCompaction(_, let payload):
+            HStack(spacing: 6) {
+                KotoIcon(
+                    payload.status == .failed ? .circleAlert : .minimize,
+                    size: KotoDesignTokens.Icon.Size.sm,
+                    color: payload.status == .failed
+                        ? KotoDesignTokens.Colors.statusDangerText
+                        : KotoDesignTokens.Colors.iconTertiary
+                )
+                Text(
+                    payload.status == .running
+                        ? "正在压缩上下文"
+                        : payload.status == .failed
+                            ? "上下文压缩失败"
+                            : payload.status == .interrupted
+                                ? "上下文压缩已中断"
+                                : "已压缩上下文"
+                )
+                .font(KotoDesignTokens.Typography.transcriptBody)
+                .foregroundStyle(
+                    payload.status == .failed
+                        ? KotoDesignTokens.Colors.statusDangerText
+                        : KotoDesignTokens.Colors.textSecondary
+                )
+            }
+
         case .requestHistory(let request):
             if let group = request.questionGroup {
                 DisclosureGroup {
@@ -837,7 +863,7 @@ private struct KotoMacTurnWorkView: View {
             case .singleStep(let step): return [step]
             case .standaloneTool(_, let summary):
                 return [.toolCall(id: summary.toolCallId, summary: summary)]
-            case .intermediateMarkdown, .requestHistory: return []
+            case .intermediateMarkdown, .requestHistory, .contextCompaction: return []
             }
         }
         let summary = KotoADEStepGroupAggregator.summarize(steps: steps, isStreaming: turn.isRunning)

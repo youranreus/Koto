@@ -14,12 +14,16 @@ import {
   $getSelection,
   $isParagraphNode,
   $isRangeSelection,
+  $isTextNode,
   type ElementNode,
   HISTORY_PUSH_TAG,
   type LexicalEditor,
   type LexicalNode,
   TextNode,
 } from "lexical";
+
+const LIVE_LIST_MARKER_RE = /^(\u200b*)([ \t]*)(\d{1,9}\.|[-*+]) /;
+const BLOCK_LIST_MARKER_RE = /^([ \t]*)(\d{1,9}\.|[-*+]) (.*)$/;
 
 export function $markdown() {
   const lines: string[] = [];
@@ -45,41 +49,83 @@ export function $markdown() {
   return lines.join("\n");
 }
 
+function $tryConvertListItem(first: TextNode): boolean {
+  const line = first.getParent();
+  if (!line || !first.is(line.getFirstChild())) return false;
+  const text = first.getTextContent();
+  const marker = LIVE_LIST_MARKER_RE.exec(text);
+  if (!marker) return false;
+  const prefixLength = marker[0].length;
+  const token = marker[3] ?? "-";
+  const kind = token.endsWith(".") ? "number" : "bullet";
+  const start = kind === "number" ? Number.parseInt(token, 10) : 1;
+
+  if ($isListItemNode(line)) {
+    const owner = line.getParent();
+    if (
+      $isListNode(owner) &&
+      owner.getChildrenSize() === 1 &&
+      owner.getListType() !== kind &&
+      text.length === prefixLength
+    ) {
+      owner.setListType(kind);
+      if (kind === "number") owner.setStart(start);
+      first.remove();
+      line.selectStart();
+      $addUpdateTag(HISTORY_PUSH_TAG);
+      return true;
+    }
+    return false;
+  }
+
+  if (
+    !$isParagraphNode(line) ||
+    inFence(line.getPreviousSiblings().map((node) => node.getTextContent()))
+  ) {
+    return false;
+  }
+
+  const selection = $getSelection();
+  const prevOffset =
+    $isRangeSelection(selection) && selection.isCollapsed() && selection.anchor.getNode().is(first)
+      ? Math.max(0, selection.anchor.offset - prefixLength)
+      : null;
+
+  const item = $createListItemNode();
+  const list = $createListNode(kind, start);
+  first.spliceText(0, prefixLength, "", true);
+  item.append(...line.getChildren());
+  line.replace(list.append(item));
+
+  if (prevOffset !== null && first.isAttached()) {
+    const clamped = Math.min(prevOffset, first.getTextContentSize());
+    first.select(clamped, clamped);
+  } else if (item.isEmpty()) {
+    item.selectStart();
+  } else {
+    item.selectEnd();
+  }
+
+  $addUpdateTag(HISTORY_PUSH_TAG);
+  return true;
+}
+
+export function $promoteListsInSelection(): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return false;
+  const anchor = selection.anchor.getNode();
+  const line = $isParagraphNode(anchor) || $isListItemNode(anchor) ? anchor : anchor.getParent();
+  if (!line) return false;
+  const first = line.getFirstChild();
+  if (!$isTextNode(first)) return false;
+  return $tryConvertListItem(first);
+}
+
 export function registerComposerLists(editor: LexicalEditor) {
   const cleanup = registerList(editor);
   const remove = editor.registerNodeTransform(TextNode, (first) => {
-    const line = first.getParent();
-    if (!line || !first.is(line.getFirstChild()) || editor.isComposing()) return;
-    const marker = /^(1\.|[-*]) /.exec(first.getTextContent());
-    if (!marker) return;
-    const kind = marker[1] === "1." ? "number" : "bullet";
-    if ($isListItemNode(line)) {
-      const owner = line.getParent();
-      if (
-        $isListNode(owner) &&
-        owner.getChildrenSize() === 1 &&
-        owner.getListType() !== kind &&
-        first.getTextContent() === marker[0]
-      ) {
-        owner.setListType(kind);
-        first.remove();
-        line.selectStart();
-        $addUpdateTag(HISTORY_PUSH_TAG);
-      }
-      return;
-    }
-    if (
-      !$isParagraphNode(line) ||
-      inFence(line.getPreviousSiblings().map((node) => node.getTextContent()))
-    )
-      return;
-    const item = $createListItemNode();
-    const list = $createListNode(kind);
-    first.spliceText(0, marker[0].length, "", true);
-    item.append(...line.getChildren());
-    line.replace(list.append(item));
-    item.selectEnd();
-    $addUpdateTag(HISTORY_PUSH_TAG);
+    if (editor.isComposing()) return;
+    $tryConvertListItem(first);
   });
   return () => {
     remove();
@@ -93,8 +139,20 @@ export function $listKey(key: string, shift: boolean) {
   const anchor = selection.anchor.getNode();
   const item = $isListItemNode(anchor) ? anchor : anchor.getParent();
   if (key === "Enter") {
-    if ($isListItemNode(item) && item.isEmpty()) item.collapseAtStart(selection);
-    else selection.insertParagraph();
+    if ($isListItemNode(item) && item.isEmpty()) {
+      item.collapseAtStart(selection);
+      return true;
+    }
+    if ($isParagraphNode(item)) {
+      const first = item.getFirstChild();
+      if ($isTextNode(first)) $tryConvertListItem(first);
+    }
+    const fresh = $getSelection();
+    if (!$isRangeSelection(fresh)) return true;
+    const nextAnchor = fresh.anchor.getNode();
+    const nextItem = $isListItemNode(nextAnchor) ? nextAnchor : nextAnchor.getParent();
+    if ($isListItemNode(nextItem) && nextItem.isEmpty()) nextItem.collapseAtStart(fresh);
+    else fresh.insertParagraph();
     return true;
   }
   if (!$isListItemNode(item)) return false;
@@ -136,10 +194,10 @@ export function $blocks(text: string, insertionLine?: LexicalNode | null) {
       .reduce(fenceAfter, "") ?? "";
   const lines = text.split(/\r?\n/);
   for (const [index, raw] of lines.entries()) {
-    if (stack.length && !raw.trim() && /^[ \t]+(?:\d{1,9}\.|[-*]) /.test(lines[index + 1] ?? ""))
+    if (stack.length && !raw.trim() && /^[ \t]+(?:\d{1,9}\.|[-*+]) /.test(lines[index + 1] ?? ""))
       continue;
     fence = fenceAfter(fence, raw);
-    const match = !fence && /^([ \t]*)(\d{1,9}\.|[-*]) (.*)$/.exec(raw);
+    const match = !fence && BLOCK_LIST_MARKER_RE.exec(raw);
     if (!match) {
       stack.length = 0;
       const line = $createParagraphNode();

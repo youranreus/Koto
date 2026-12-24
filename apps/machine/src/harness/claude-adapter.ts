@@ -2138,9 +2138,45 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       return;
     }
     if (msg.type === "system") {
+      if (msg.subtype === "status") {
+        if (rawMsg?.status === "compacting") {
+          session.activeTurn?.callbacks.onContextCompaction?.({ status: "running" });
+        } else if (rawMsg?.compact_result === "failed") {
+          const errorMessage =
+            typeof rawMsg.compact_error === "string" && rawMsg.compact_error.trim().length > 0
+              ? rawMsg.compact_error.trim()
+              : undefined;
+          session.activeTurn?.callbacks.onContextCompaction?.({
+            status: "failed",
+            ...(errorMessage !== undefined ? { errorMessage } : {}),
+          });
+        }
+        return;
+      }
       if (msg.subtype === "compact_boundary") {
         delete session.sentContext;
         if (session.activeTurn) session.activeTurn.compacted = true;
+        const meta = asRecord(rawMsg?.compact_metadata);
+        const trigger =
+          meta?.trigger === "auto" || meta?.trigger === "manual" ? meta.trigger : undefined;
+        const beforeTokens =
+          typeof meta?.pre_tokens === "number" &&
+          Number.isFinite(meta.pre_tokens) &&
+          meta.pre_tokens >= 0
+            ? Math.round(meta.pre_tokens)
+            : undefined;
+        const afterTokens =
+          typeof meta?.post_tokens === "number" &&
+          Number.isFinite(meta.post_tokens) &&
+          meta.post_tokens >= 0
+            ? Math.round(meta.post_tokens)
+            : undefined;
+        session.activeTurn?.callbacks.onContextCompaction?.({
+          status: "completed",
+          ...(trigger !== undefined ? { trigger } : {}),
+          ...(beforeTokens !== undefined ? { beforeTokens } : {}),
+          ...(afterTokens !== undefined ? { afterTokens } : {}),
+        });
         return;
       }
       if (msg.subtype === "init") {

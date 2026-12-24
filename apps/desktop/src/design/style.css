@@ -2087,6 +2087,46 @@ body {
   opacity: 0.58;
 }
 
+.compactionRow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--koto-text-secondary);
+  line-height: 1.5;
+}
+.compactionRow.error {
+  color: var(--koto-status-danger-text);
+}
+.compactionRow.aborted {
+  color: var(--koto-text-tertiary);
+}
+.compactionIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--koto-icon-tertiary);
+  transform: translateY(2px);
+}
+.compactionRow.error .compactionIcon {
+  color: var(--koto-status-danger-text);
+}
+.compactionText {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+}
+.compactionTokens {
+  color: var(--koto-text-tertiary);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+.compactionError {
+  opacity: 0.85;
+  user-select: text;
+}
+
 /* Grok Build 3.35.4 Compact Shell & MCP Accordion Body (`accordionBody` / `Sn`) */
 .stepAccordionBody {
   position: relative;
@@ -4250,11 +4290,18 @@ body {
 }
 .usageRingFill {
   fill: none;
-  stroke: var(--koto-accent-fill);
+  stroke: var(--koto-icon-secondary);
   stroke-width: 2;
   stroke-linecap: round;
   transform: rotate(-90deg);
   transform-origin: center;
+  transition: stroke 160ms ease;
+}
+.usageRingFill[data-tone="attention"] {
+  stroke: var(--koto-status-attention);
+}
+.usageRingFill[data-tone="danger"] {
+  stroke: var(--koto-status-danger);
 }
 .usageTextOnly {
   font-variant-numeric: tabular-nums;
@@ -4263,34 +4310,33 @@ body {
 .usagePopover {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 8px;
+  width: 100%;
   min-width: 220px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 12px;
+  text-align: left;
+  cursor: pointer;
 }
 .usageSummaryLine {
   margin: 0;
   color: var(--koto-text-secondary);
   font-variant-numeric: tabular-nums;
 }
-.usageBreakdown {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.usageBreakdown li,
 .usageCumulative {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.usageCumulative {
   padding-top: 6px;
   border-top: 1px solid var(--koto-border-tertiary);
   color: var(--koto-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .receiverMeta {

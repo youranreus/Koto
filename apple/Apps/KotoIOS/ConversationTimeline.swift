@@ -506,14 +506,17 @@ struct ReaderRow: Encodable, Equatable {
     enum Waiting: String, Codable { case working }
 
     struct Item: Encodable, Equatable {
-        enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion }
-        enum Status: String, Codable { case skipped, aborted }
+        enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion, compaction }
+        enum Status: String, Codable { case skipped, aborted, running, done, error }
 
         let id: String
         let kind: Kind
         var text: String?
         var tool: KotoToolCallSummary?
         var status: Status?
+        var beforeTokens: Int?
+        var afterTokens: Int?
+        var errorMessage: String?
 
         init(id: String, kind: Kind, text: String? = nil, tool: KotoToolCallSummary? = nil) {
             self.id = id
@@ -587,6 +590,18 @@ struct ReaderRow: Encodable, Equatable {
             case .singleStep(let step): row.items.append(Item(step))
             case .standaloneTool(let id, let summary):
                 row.items.append(Item(id: id, kind: .tool, tool: summary))
+            case .contextCompaction(let id, let payload):
+                var item = Item(id: id, kind: .compaction)
+                switch payload.status {
+                case .running: item.status = .running
+                case .failed: item.status = .error
+                case .interrupted: item.status = .aborted
+                case .completed, .unknown: item.status = .done
+                }
+                item.beforeTokens = payload.beforeTokens
+                item.afterTokens = payload.afterTokens
+                item.errorMessage = payload.errorMessage
+                row.items.append(item)
             case .requestHistory(let request):
                 var item = Item(id: work.id, kind: request.kind == .permission ? .approval : .askQuestion,
                                 text: [request.title, request.message].compactMap { $0 }.joined(separator: "\n"))

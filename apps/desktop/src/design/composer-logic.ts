@@ -97,45 +97,40 @@ export function classifyComposerKey(input: ComposerKeyInput): ComposerKeyIntent 
   return input.isRunning ? "steer" : "submit";
 }
 
-export interface ContextUsageCategory {
-  id: string;
-  label: string;
-  tokens: number;
-}
+export type ContextUsageTone = "neutral" | "attention" | "danger";
 
 export interface ContextUsageSummary {
   showRing: boolean;
   totalTokens: number;
   capacityTokens: number;
   percent: number;
-  categories: ContextUsageCategory[];
+  tone: ContextUsageTone;
+}
+
+export function formatCompactTokens(tokens: number): string {
+  const value = Math.max(0, Math.round(tokens));
+  if (value < 1_000) return String(value);
+  if (value < 999_950) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
 export function computeContextUsage(params: {
   reportedTotal?: number | undefined;
   capacity?: number | undefined;
-  categories: readonly ContextUsageCategory[];
 }): ContextUsageSummary {
-  const positive = params.categories.filter((c) => c.tokens > 0);
-  const categorySum = positive.reduce((sum, c) => sum + c.tokens, 0);
-  const reported = params.reportedTotal ?? 0;
-  const totalTokens = Math.max(reported, categorySum);
-
-  const capacityTokens = params.capacity ?? 0;
+  const totalTokens = Math.max(0, params.reportedTotal ?? 0);
+  const capacityTokens = Math.max(0, params.capacity ?? 0);
   const showRing = capacityTokens > 0 && totalTokens > 0;
   const percent = showRing ? Math.min(100, Math.round((totalTokens / capacityTokens) * 100)) : 0;
-
-  const categories = [...positive];
-  const uncategorized = totalTokens - categorySum;
-  if (uncategorized > 0) {
-    categories.push({ id: "uncategorized", label: "未分类", tokens: uncategorized });
-  }
+  const tone: ContextUsageTone = percent >= 95 ? "danger" : percent >= 85 ? "attention" : "neutral";
 
   return {
     showRing,
     totalTokens,
     capacityTokens,
     percent,
-    categories,
+    tone,
   };
 }

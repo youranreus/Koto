@@ -688,7 +688,7 @@ export function Navigation({
           <Button
             variant="ghost"
             shape="circle"
-            disabled={connected && (!connected.canAdd || connected.busy)}
+            disabled={connected && !connected.canAdd}
             aria-label="添加项目文件夹"
             title="添加项目文件夹"
             onClick={add}

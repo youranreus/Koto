@@ -893,6 +893,24 @@
       ],
       "type": "string"
     },
+    "ContextCompactionStatus": {
+      "$id": "#/$defs/ContextCompactionStatus",
+      "enum": [
+        "running",
+        "completed",
+        "failed",
+        "interrupted"
+      ],
+      "type": "string"
+    },
+    "ContextCompactionTrigger": {
+      "$id": "#/$defs/ContextCompactionTrigger",
+      "enum": [
+        "auto",
+        "manual"
+      ],
+      "type": "string"
+    },
     "DaemonDiscoveryInfo": {
       "$id": "#/$defs/DaemonDiscoveryInfo",
       "additionalProperties": false,
@@ -10077,6 +10095,61 @@
       ],
       "type": "object"
     },
+    "SessionContextCompactionPayload": {
+      "$id": "#/$defs/SessionContextCompactionPayload",
+      "additionalProperties": false,
+      "properties": {
+        "afterSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "afterTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "beforeTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "errorMessage": {
+          "type": "string"
+        },
+        "itemId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ContextCompactionStatus"
+        },
+        "trigger": {
+          "$ref": "#/$defs/ContextCompactionTrigger"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "sessionId",
+        "turnId",
+        "status",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "SessionCreateParams": {
       "$id": "#/$defs/SessionCreateParams",
       "additionalProperties": false,
@@ -10774,6 +10847,7 @@
         "session.tool_call",
         "session.tool_call.updated",
         "session.plan.updated",
+        "session.context_compaction",
         "session.telemetry.updated",
         "session.diff.updated",
         "session.runtime_request.created",

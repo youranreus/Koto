@@ -29,14 +29,15 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
     controller: AbortController,
   ): Promise<string> {
     if (this.args[0] !== "acp") return "";
-    return runTitleCommand(
+    const stdout = await runTitleCommand(
       this.command,
       [
-        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
         "--disable-slash-commands",
         "--sandbox",
-        "--mode",
-        "plan",
         "--effort",
         "low",
         "--print-timeout",
@@ -44,9 +45,28 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
         ...(model ? ["--model", model] : []),
       ],
       this.buildSpawnEnv(),
-      prompt,
+      `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
       controller.signal,
     );
+    for (const line of stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+      const record = asRecord(parsed);
+      if (record?.event !== "result") continue;
+      const result = asRecord(record.result);
+      if (result?.status !== "SUCCESS") return "";
+      if (result.structured_output !== undefined) {
+        return JSON.stringify(result.structured_output);
+      }
+      return typeof result.response === "string" ? result.response : "";
+    }
+    return "";
   }
 
   async readSubscriptionUsage(): Promise<SubscriptionWindow[] | null> {

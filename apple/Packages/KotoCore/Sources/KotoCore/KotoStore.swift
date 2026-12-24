@@ -2932,6 +2932,21 @@ public final class KotoStore {
             upsertTranscriptEntry(entry, into: &detail)
             detail.transcript.sort(by: SessionDetailState.precedes)
 
+        case .sessionContextCompaction:
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionContextCompactionPayload.self, from: frame.payload) else {
+                return
+            }
+            var entry = TranscriptEntry(
+                id: payload.itemId,
+                seq: frame.seq,
+                turnId: payload.turnId,
+                timestamp: frame.timestamp,
+                kind: .contextCompaction(payload)
+            )
+            entry.afterSeq = payload.afterSeq ?? frame.seq
+            upsertTranscriptEntry(entry, into: &detail)
+            detail.transcript.sort(by: SessionDetailState.precedes)
+
         case .sessionDiffUpdated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionDiffUpdatedPayload.self, from: frame.payload) else {
                 return

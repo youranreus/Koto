@@ -35,7 +35,13 @@ import {
   useState,
 } from "react";
 import styles from "./composer.module.css";
-import { $blocks, $listKey, $markdown, registerComposerLists } from "./composer-lists.ts";
+import {
+  $blocks,
+  $listKey,
+  $markdown,
+  $promoteListsInSelection,
+  registerComposerLists,
+} from "./composer-lists.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { MachineIcon } from "./machine-icon.tsx";
 import { MentionNode } from "./mention-node.tsx";
@@ -432,6 +438,19 @@ function Editor({
       }}
       onCompositionEndCapture={() => {
         composing.current = false;
+        // Re-check auto-list conversion after Lexical clears its internal composition state.
+        let attempts = 0;
+        const promote = () => {
+          if (composing.current) return;
+          if (editor.isComposing()) {
+            if (++attempts <= 2) requestAnimationFrame(promote);
+            return;
+          }
+          editor.update(() => {
+            $promoteListsInSelection();
+          });
+        };
+        queueMicrotask(promote);
       }}
       onPasteCapture={(event) => {
         const range = editor.read(() => {
@@ -481,7 +500,11 @@ function Editor({
           };
         });
         const text = event.clipboardData.getData("text/plain");
-        if (!event.defaultPrevented && range && /^([ \t]*)(\d{1,9}\.|[-*]) /m.test(text)) {
+        if (
+          !event.defaultPrevented &&
+          range &&
+          (/\r?\n/.test(text) || /^([ \t]*)(\d{1,9}\.|[-*+]) /m.test(text))
+        ) {
           event.preventDefault();
           editor.update(
             () => {

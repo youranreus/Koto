@@ -100,6 +100,7 @@ export const SESSION_EVENT_TYPES = [
   "session.tool_call",
   "session.tool_call.updated",
   "session.plan.updated",
+  "session.context_compaction",
   "session.telemetry.updated",
   "session.diff.updated",
   "session.runtime_request.created",
@@ -119,6 +120,19 @@ export type SessionEventType = z.infer<typeof sessionEventTypeSchema>;
 export const PLAN_STEP_STATUSES = ["pending", "in_progress", "completed"] as const;
 export const planStepStatusSchema = z.enum(PLAN_STEP_STATUSES);
 export type PlanStepStatus = z.infer<typeof planStepStatusSchema>;
+
+export const CONTEXT_COMPACTION_STATUSES = [
+  "running",
+  "completed",
+  "failed",
+  "interrupted",
+] as const;
+export const contextCompactionStatusSchema = z.enum(CONTEXT_COMPACTION_STATUSES);
+export type ContextCompactionStatus = z.infer<typeof contextCompactionStatusSchema>;
+
+export const CONTEXT_COMPACTION_TRIGGERS = ["auto", "manual"] as const;
+export const contextCompactionTriggerSchema = z.enum(CONTEXT_COMPACTION_TRIGGERS);
+export type ContextCompactionTrigger = z.infer<typeof contextCompactionTriggerSchema>;
 
 export const DIFF_FILE_STATUSES = ["added", "modified", "deleted", "renamed"] as const;
 export const diffFileStatusSchema = z.enum(DIFF_FILE_STATUSES);
@@ -410,6 +424,20 @@ export const sessionPlanUpdatedPayloadSchema = z.object({
   updatedAt: isoTimestamp,
 });
 export type SessionPlanUpdatedPayload = z.infer<typeof sessionPlanUpdatedPayloadSchema>;
+
+export const sessionContextCompactionPayloadSchema = z.object({
+  itemId: nonEmptyString,
+  afterSeq: nonNegativeInt.optional(),
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString,
+  status: contextCompactionStatusSchema,
+  trigger: contextCompactionTriggerSchema.optional(),
+  beforeTokens: nonNegativeInt.optional(),
+  afterTokens: nonNegativeInt.optional(),
+  errorMessage: z.string().optional(),
+  updatedAt: isoTimestamp,
+});
+export type SessionContextCompactionPayload = z.infer<typeof sessionContextCompactionPayloadSchema>;
 
 export const sessionTokenUsageSchema = z.object({
   contextTokens: nonNegativeInt.optional(),

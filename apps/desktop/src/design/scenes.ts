@@ -635,17 +635,11 @@ export function workspace(sessionId = "", sample?: Session): Workspace {
     assistantWaiting: "none",
     usage: isReliableUsage
       ? {
-          reportedTotal: 58000,
+          reportedTotal: 58427,
           capacity: 256000,
-          categories: [
-            { id: "system", label: "系统指令", tokens: 12000 },
-            { id: "history", label: "对话历史", tokens: 34427 },
-            { id: "tools", label: "工具输出", tokens: 12000 },
-          ],
           cumulativeTokens: 142800,
         }
       : {
-          categories: [],
           cumulativeTokens: isMind ? 28400 : 61200,
         },
     htmlPreviewTitle: "潮汐预报",

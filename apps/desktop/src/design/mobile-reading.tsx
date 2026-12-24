@@ -15,6 +15,14 @@ type Item =
     }
   | {
       id: string;
+      kind: "compaction";
+      status?: "running" | "done" | "error" | "aborted";
+      beforeTokens?: number;
+      afterTokens?: number;
+      errorMessage?: string;
+    }
+  | {
+      id: string;
       kind: "tool";
       tool: {
         title: string;
@@ -59,6 +67,17 @@ function activity(item: Item, running: boolean): TurnItem {
   const base = { id: item.id, startMs: 0 };
   if (item.kind === "markdown")
     return { ...base, kind: item.kind, text: item.text, streaming: running };
+  if (item.kind === "compaction")
+    return {
+      ...base,
+      kind: "compaction",
+      standalone: true,
+      label: "已压缩上下文",
+      status: item.status ?? "done",
+      ...(item.beforeTokens !== undefined ? { beforeTokens: item.beforeTokens } : {}),
+      ...(item.afterTokens !== undefined ? { afterTokens: item.afterTokens } : {}),
+      ...(item.errorMessage !== undefined ? { errorMessage: item.errorMessage } : {}),
+    };
   if (item.kind !== "tool")
     return {
       ...base,

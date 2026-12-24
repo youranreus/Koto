@@ -492,6 +492,7 @@ public enum KotoADEWorkItem: Sendable, Equatable, Identifiable {
     case stepGroup(id: String, steps: [KotoADEStepItem], isStreaming: Bool)
     case singleStep(KotoADEStepItem)
     case standaloneTool(id: String, summary: KotoToolCallSummary)
+    case contextCompaction(id: String, payload: KotoSessionContextCompactionPayload)
     case requestHistory(KotoRuntimeRequest)
     case intermediateMarkdown(id: String, text: String)
 
@@ -502,6 +503,8 @@ public enum KotoADEWorkItem: Sendable, Equatable, Identifiable {
         case .singleStep(let step):
             return step.id
         case .standaloneTool(let id, _):
+            return id
+        case .contextCompaction(let id, _):
             return id
         case .requestHistory(let request):
             return "req:\(request.requestId)"
@@ -712,7 +715,7 @@ public enum KotoADETimelineBuilder: Sendable {
                     rawSegments.append(.turnStatus(entry))
                 }
 
-            case .thinking, .toolCall, .assistantMessage, .runtimeRequest:
+            case .thinking, .toolCall, .contextCompaction, .assistantMessage, .runtimeRequest:
                 if let existing = currentBuffer {
                     // Start a new turn if both have explicit differing turnIds
                     if let existingTurnId = existing.turnId,
@@ -886,7 +889,7 @@ public enum KotoADETimelineBuilder: Sendable {
                         // Single standalone tool does not double-wrap in WorkGroup (oZe)
                         shouldWrapInWorkGroup = false
                     }
-                case .standaloneTool:
+                case .standaloneTool, .contextCompaction:
                     shouldWrapInWorkGroup = false
                 case .intermediateMarkdown, .requestHistory:
                     shouldWrapInWorkGroup = true
@@ -931,6 +934,9 @@ public enum KotoADETimelineBuilder: Sendable {
             case .runtimeRequest(let request):
                 flushPending()
                 result.append(.requestHistory(request))
+            case .contextCompaction(let payload):
+                flushPending()
+                result.append(.contextCompaction(id: entry.id, payload: payload))
             case .thinking(let text):
                 pendingSteps.append(.thinking(id: entry.id, text: text, isStreaming: false))
 

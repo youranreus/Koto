@@ -23,10 +23,10 @@ import {
 import { ComposerInput, useComposerDock } from "./composer-input.tsx";
 import {
   COMPOSER_DEFAULT_SINGLE_LINE_PX,
-  type ContextUsageCategory,
   classifyComposerKey,
   computeContextUsage,
   evaluateComposerCompact,
+  formatCompactTokens,
   type SendShortcutMode,
 } from "./composer-logic.ts";
 import type { ActivityTurnItem } from "./conversation-engine.ts";
@@ -42,7 +42,6 @@ export interface ComposerAttachment {
 export interface SessionUsageTelemetry {
   reportedTotal?: number | undefined;
   capacity?: number | undefined;
-  categories: ContextUsageCategory[];
   cumulativeTokens?: number | undefined;
 }
 
@@ -570,6 +569,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const composingRef = useRef(false);
   const restoringSelectionRef = useRef(false);
   const [boxWidth, setBoxWidth] = useState(0);
+  const [showExactUsage, setShowExactUsage] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepthRef = useRef(0);
   const attachSerial = useRef(0);
@@ -761,8 +761,9 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const usageSummary = computeContextUsage({
     reportedTotal: usage.reportedTotal,
     capacity: usage.capacity,
-    categories: usage.categories,
   });
+  const formatUsageTokens = (tokens: number) =>
+    showExactUsage ? tokens.toLocaleString() : formatCompactTokens(tokens);
 
   const applyMentionCandidate = (value: string) => {
     if (!mentionTrigger) return;
@@ -1207,7 +1208,11 @@ export function ComposerPanel(props: ComposerPanelProps) {
           {!connected?.hideUsage && (
             <div className="composerUsageArea">
               {usageSummary.showRing ? (
-                <Popover.Root>
+                <Popover.Root
+                  onOpenChange={(open) => {
+                    if (!open) setShowExactUsage(false);
+                  }}
+                >
                   <Popover.Trigger asChild>
                     <button
                       type="button"
@@ -1216,6 +1221,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                       title={`上下文用量 ${usageSummary.percent}%`}
                       data-usage-ring="true"
                       data-usage-percent={usageSummary.percent}
+                      data-usage-tone={usageSummary.tone}
                     >
                       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                         <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
@@ -1224,6 +1230,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                           cy="8"
                           r={ringRadius}
                           className="usageRingFill"
+                          data-tone={usageSummary.tone}
                           strokeDasharray={ringCirc}
                           strokeDashoffset={ringDash}
                         />
@@ -1231,33 +1238,32 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     </button>
                   </Popover.Trigger>
                   <Popover.Content align="end" side="top">
-                    <div className="usagePopover">
-                      <strong>上下文占用（只读）</strong>
-                      <p className="usageSummaryLine">
-                        {usageSummary.totalTokens.toLocaleString()} /{" "}
-                        {usageSummary.capacityTokens.toLocaleString()}（{usageSummary.percent}%）
-                      </p>
-                      <ul className="usageBreakdown">
-                        {usageSummary.categories.map((cat) => (
-                          <li key={cat.id}>
-                            <span>{cat.label}</span>
-                            <span>{cat.tokens.toLocaleString()}</span>
-                          </li>
-                        ))}
-                      </ul>
+                    <button
+                      type="button"
+                      className="usagePopover"
+                      data-usage-exact={showExactUsage ? "true" : "false"}
+                      aria-pressed={showExactUsage}
+                      title={showExactUsage ? "点击切换为简写单位" : "点击查看完整数值"}
+                      onClick={() => setShowExactUsage((prev) => !prev)}
+                    >
+                      <strong>上下文占用</strong>
+                      <span className="usageSummaryLine">
+                        {formatUsageTokens(usageSummary.totalTokens)} /{" "}
+                        {formatUsageTokens(usageSummary.capacityTokens)}（{usageSummary.percent}%）
+                      </span>
                       {usage.cumulativeTokens !== undefined && (
-                        <div className="usageCumulative">
+                        <span className="usageCumulative">
                           <span>本次会话累计用量</span>
-                          <span>{usage.cumulativeTokens.toLocaleString()}</span>
-                        </div>
+                          <span>{formatUsageTokens(usage.cumulativeTokens)}</span>
+                        </span>
                       )}
-                    </div>
+                    </button>
                   </Popover.Content>
                 </Popover.Root>
               ) : (
                 usage.cumulativeTokens !== undefined && (
                   <span className="usageTextOnly" data-usage-ring="false">
-                    累计用量 {usage.cumulativeTokens.toLocaleString()}
+                    累计用量 {formatCompactTokens(usage.cumulativeTokens)}
                   </span>
                 )
               )}

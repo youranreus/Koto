@@ -128,6 +128,7 @@ import {
   pinLiveTab,
   reorderLiveTabs,
   selectLiveTab,
+  setSessionInfoOpen,
   setWorkbenchMaximized,
   setWorkbenchOpen,
   setWorkbenchWidth,
@@ -1156,6 +1157,30 @@ function turns(
           completedAtMs: row.timestamp ?? time,
         });
       }
+      continue;
+    }
+
+    if (row.eventKind === "context_compaction" && row.compaction) {
+      const comp = row.compaction;
+      turn.items.push({
+        id: row.id,
+        kind: "compaction",
+        standalone: true,
+        label: row.text,
+        status:
+          comp.status === "running"
+            ? "running"
+            : comp.status === "failed"
+              ? "error"
+              : comp.status === "interrupted"
+                ? "aborted"
+                : "done",
+        ...(comp.beforeTokens !== undefined ? { beforeTokens: comp.beforeTokens } : {}),
+        ...(comp.afterTokens !== undefined ? { afterTokens: comp.afterTokens } : {}),
+        ...(comp.errorMessage !== undefined ? { errorMessage: comp.errorMessage } : {}),
+        startMs: time,
+        ...(row.completedAtMs !== undefined ? { completedAtMs: row.completedAtMs } : {}),
+      });
       continue;
     }
 
@@ -2429,7 +2454,6 @@ function ConnectedWindow({
     assistantMessages: assistantTranscript.messages,
     assistantWaiting: assistantTranscript.waitingVariant,
     usage: {
-      categories: [],
       reportedTotal: view.tokenUsage?.contextTokens,
       capacity: view.tokenUsage?.modelContextWindow,
       cumulativeTokens: view.tokenUsage?.totalTokens,
@@ -3857,11 +3881,26 @@ function ConnectedWindow({
           offline: !view.connected && !assistantSidebar.online,
           connectingLocal: view.connectingLocal,
           label: computeDeviceFooterLabel(view, mode),
-          canAdd: canAdd && !view.turnActive,
+          canAdd:
+            canAdd &&
+            !busy &&
+            !view.pending &&
+            mode !== "remote" &&
+            (view.remote
+              ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
+              : view.connected),
           disabled,
           notice,
           handoffBanner,
           sessionInfo: {
+            ...(workbenchTarget
+              ? {
+                  open: Boolean(effectiveLayout.sessionInfoOpen),
+                  onOpenChange: (nextOpen: boolean) => {
+                    persistLayout(setSessionInfoOpen(effectiveLayout, nextOpen), false);
+                  },
+                }
+              : {}),
             plan: view.plan,
             remote: Boolean(view.remote),
             connected: view.connected,

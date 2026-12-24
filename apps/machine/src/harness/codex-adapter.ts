@@ -327,6 +327,7 @@ function normalizeThreadItemToToolCall(
     itemType === "userMessage" ||
     itemType === "reasoning" ||
     itemType === "plan" ||
+    itemType === "contextCompaction" ||
     itemType.length === 0
   ) {
     return null;
@@ -1732,12 +1733,32 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       return;
     }
     const target = typeof rec.itemId === "string" ? { itemId: rec.itemId } : undefined;
+    const rawItem = asRecord(rec.item);
     if (
-      method === "thread/compacted" ||
-      (method === "item/completed" && asRecord(rec.item)?.type === "contextCompaction")
+      (method === "item/started" || method === "item/completed") &&
+      rawItem?.type === "contextCompaction"
     ) {
+      const itemId =
+        typeof rawItem.id === "string" && rawItem.id.length > 0 ? rawItem.id : undefined;
+      if (method === "item/started") {
+        proc.activeCallbacks?.onContextCompaction?.({
+          ...(itemId !== undefined ? { itemId } : {}),
+          status: "running",
+        });
+      } else {
+        delete proc.sentContext;
+        if (proc.pendingTurn) proc.pendingTurn.compacted = true;
+        proc.activeCallbacks?.onContextCompaction?.({
+          ...(itemId !== undefined ? { itemId } : {}),
+          status: "completed",
+        });
+      }
+      return;
+    }
+    if (method === "thread/compacted") {
       delete proc.sentContext;
       if (proc.pendingTurn) proc.pendingTurn.compacted = true;
+      proc.activeCallbacks?.onContextCompaction?.({ status: "completed" });
       return;
     }
     switch (method) {
