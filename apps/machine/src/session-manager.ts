@@ -606,6 +606,59 @@ export class SessionManager {
     }
   }
 
+  private resolveDefaultRuntimeMode(
+    harnessId: HarnessId,
+    adapter: HarnessAdapter,
+    origin: SessionOrigin,
+    projectId: string,
+    requestedMode: RuntimeMode | undefined,
+    inheritedMode?: RuntimeMode,
+  ): RuntimeMode {
+    if (requestedMode !== undefined) {
+      return requestedMode;
+    }
+    const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(origin, projectId);
+    const caps =
+      this.harnessCatalog?.getEntry(harnessId)?.capabilities ?? adapter.getDefaultCapabilities();
+    const fallbackCandidate = inheritedMode ?? "approval-required";
+    let candidate: RuntimeMode = fallbackCandidate;
+    if (adapter.supportsStrategy?.(caps, fallbackCandidate, "default") === false) {
+      const supported = caps.supportedRuntimeModes;
+      if (supported !== undefined && supported.length > 0) {
+        candidate =
+          [...supported].sort((a, b) => runtimeModeRank(a) - runtimeModeRank(b))[0] ?? "auto";
+      } else {
+        candidate = "auto";
+      }
+    }
+    return minRuntimeMode(candidate, effectiveCeiling);
+  }
+
+  private assertRuntimeModeSwitchAllowed(
+    session: Pick<CodingSession, "harnessId" | "runtimeMode" | "capabilities">,
+    requestedRuntimeMode: RuntimeMode | undefined,
+  ): void {
+    if (requestedRuntimeMode === undefined || requestedRuntimeMode === session.runtimeMode) {
+      return;
+    }
+    const adapter = this.getAdapterOrThrow(session.harnessId);
+    const canSwitch =
+      session.capabilities.canSwitchRuntimeMode ??
+      this.harnessCatalog?.getEntry(session.harnessId)?.capabilities.canSwitchRuntimeMode ??
+      adapter.getDefaultCapabilities().canSwitchRuntimeMode;
+    if (canSwitch === false) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          session.harnessId === "cursor"
+            ? "Grok Build 暂不支持中途切换执行权限，请交接或新建会话"
+            : "当前智能体暂不支持中途切换执行权限，请交接或新建会话",
+          false,
+        ),
+      );
+    }
+  }
+
   private assertSupportedStrategy(
     session: Pick<CodingSession, "harnessId" | "capabilities">,
     runtime: RuntimeMode,
@@ -619,7 +672,9 @@ export class SessionManager {
       throw new KotoTransportError(
         createKotoError(
           "invalid_request",
-          "当前版本不支持所选权限或交互模式，请更换选项或升级后重试",
+          session.harnessId === "cursor"
+            ? "Grok Build 仅支持「自动执行」和「完全访问」权限，当前权限或安全上限不满足要求，请调整权限上限或更换智能体"
+            : "当前版本不支持所选权限或交互模式，请更换选项或升级后重试",
           false,
         ),
       );
@@ -933,9 +988,15 @@ export class SessionManager {
     const harnessId: HarnessId = params.harnessId ?? this.defaultHarnessId;
     this.assertHarnessEnabled(harnessId);
     const adapter = this.getAdapterOrThrow(harnessId);
-    const runtimeMode: RuntimeMode = params.runtimeMode ?? "approval-required";
     const interactionMode: InteractionMode = "default";
     const origin: SessionOrigin = params.origin ?? "user";
+    const runtimeMode: RuntimeMode = this.resolveDefaultRuntimeMode(
+      harnessId,
+      adapter,
+      origin,
+      project.projectId,
+      params.runtimeMode,
+    );
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
     this.assertSupportedStrategy(
       { harnessId, capabilities: adapter.getDefaultCapabilities() },
@@ -1275,13 +1336,21 @@ export class SessionManager {
     const targetHarnessId: HarnessId = params.targetHarnessId;
     const adapter = this.getAdapterOrThrow(targetHarnessId);
     const origin: SessionOrigin = params.origin ?? "handoff";
-    const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(origin, project.projectId);
-    const runtimeMode: RuntimeMode =
-      params.runtimeMode !== undefined
-        ? params.runtimeMode
-        : minRuntimeMode(sourceSession.runtimeMode, effectiveCeiling);
+    const runtimeMode: RuntimeMode = this.resolveDefaultRuntimeMode(
+      targetHarnessId,
+      adapter,
+      origin,
+      project.projectId,
+      params.runtimeMode,
+      sourceSession.runtimeMode,
+    );
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
     const interactionMode: InteractionMode = "default";
+    this.assertSupportedStrategy(
+      { harnessId: targetHarnessId, capabilities: adapter.getDefaultCapabilities() },
+      runtimeMode,
+      interactionMode,
+    );
     const handoffModelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
       targetHarnessId,
       params.model,
@@ -1547,13 +1616,20 @@ export class SessionManager {
     this.assertHarnessEnabled(targetHarnessId);
     const adapter = this.getAdapterOrThrow(targetHarnessId);
     const origin: SessionOrigin = params.origin ?? "handoff";
-    const effectiveCeiling = this.getEffectiveRuntimeModeCeiling(origin, project.projectId);
-    const runtimeMode: RuntimeMode =
-      params.runtimeMode !== undefined
-        ? params.runtimeMode
-        : minRuntimeMode("approval-required", effectiveCeiling);
+    const runtimeMode: RuntimeMode = this.resolveDefaultRuntimeMode(
+      targetHarnessId,
+      adapter,
+      origin,
+      project.projectId,
+      params.runtimeMode,
+    );
     this.assertRuntimeModeAllowed(runtimeMode, origin, project.projectId);
     const interactionMode: InteractionMode = "default";
+    this.assertSupportedStrategy(
+      { harnessId: targetHarnessId, capabilities: adapter.getDefaultCapabilities() },
+      runtimeMode,
+      interactionMode,
+    );
     const handoffModelDefaults = this.harnessCatalog?.resolveSessionModelDefaults(
       targetHarnessId,
       params.model,
@@ -1791,6 +1867,7 @@ export class SessionManager {
     }
 
     const strictSteer = params.deliveryMode === "steer";
+    this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
     const interactionMode = "default";
     this.assertSupportedStrategy(session, runtimeMode, interactionMode);
@@ -2245,6 +2322,7 @@ export class SessionManager {
           );
         }
 
+        this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
         const nextRuntimeMode = params.runtimeMode ?? session.runtimeMode;
         const nextInteractionMode = "default";
         this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
@@ -3532,6 +3610,8 @@ export class SessionManager {
         session.projectId,
       );
       const effectiveRuntimeMode = minRuntimeMode(turn.runtimeMode, effectiveCeiling);
+      // Verify the clamped mode is still supported by the Harness (e.g. cursor rejects < auto).
+      this.assertSupportedStrategy(session, effectiveRuntimeMode, "default");
       if (effectiveRuntimeMode !== turn.runtimeMode || turn.interactionMode !== "default") {
         this.store.updateTurn(turn.turnId, {
           runtimeMode: effectiveRuntimeMode,

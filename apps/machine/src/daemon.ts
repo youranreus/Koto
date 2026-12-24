@@ -2763,6 +2763,7 @@ export class MachineDaemon {
               method: "session.create",
               action: "create_coding_session",
               projectId: parsed.data.projectId,
+              ...(parsed.data.harnessId !== undefined ? { harnessId: parsed.data.harnessId } : {}),
               ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
               ...(parsed.data.sourceMindSessionId !== undefined
                 ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
@@ -2850,6 +2851,7 @@ export class MachineDaemon {
               action: "handoff_coding_session",
               ...(targetProjectId !== undefined ? { projectId: targetProjectId } : {}),
               sessionId: parsed.data.sourceSessionId,
+              harnessId: parsed.data.targetHarnessId,
               ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
               ...(parsed.data.sourceMindSessionId !== undefined
                 ? { sourceMindSessionId: parsed.data.sourceMindSessionId }
@@ -2916,6 +2918,7 @@ export class MachineDaemon {
               method: "session.handoff.receive",
               action: "handoff_coding_session",
               projectId: parsed.data.targetProjectId,
+              harnessId: parsed.data.targetHarnessId,
               ...(parsed.data.origin !== undefined ? { origin: parsed.data.origin } : {}),
               ...(parsed.data.sourceMindSessionId !== undefined
                 ? { sourceMindSessionId: parsed.data.sourceMindSessionId }

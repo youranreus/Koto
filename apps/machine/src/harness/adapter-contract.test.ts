@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   type EventFrame,
   type HarnessId,
+  type RuntimeMode,
   sessionCancelResultSchema,
   sessionCreateResultSchema,
   sessionDiffUpdatedPayloadSchema,
@@ -36,6 +37,7 @@ import {
 } from "./claude-adapter.ts";
 import { CodexHarnessAdapter, DEFAULT_CODEX_ARGS, deriveCodexPolicy } from "./codex-adapter.ts";
 import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
+import { createFakeCursorSdk } from "./fake-cursor-sdk.ts";
 import { parseUnifiedDiffSummary } from "./unified-diff.ts";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -62,6 +64,9 @@ interface ContractTarget {
   readonly name: string;
   readonly harnessId: HarnessId;
   readonly supportsSteerTurn: boolean;
+  readonly requestPermission: boolean;
+  readonly canSwitchRuntimeMode: boolean;
+  readonly supportedRuntimeModes: readonly RuntimeMode[];
 }
 
 const CONTRACT_TARGETS: readonly ContractTarget[] = [
@@ -69,16 +74,33 @@ const CONTRACT_TARGETS: readonly ContractTarget[] = [
     name: "AcpHarnessAdapter (Fake ACP)",
     harnessId: "antigravity",
     supportsSteerTurn: false,
+    requestPermission: true,
+    canSwitchRuntimeMode: true,
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
   },
   {
     name: "CodexHarnessAdapter (Fake Codex app-server)",
     harnessId: "codex",
     supportsSteerTurn: true,
+    requestPermission: true,
+    canSwitchRuntimeMode: true,
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
   },
   {
     name: "ClaudeHarnessAdapter (Fake Claude Agent SDK)",
     harnessId: "claude",
     supportsSteerTurn: false,
+    requestPermission: true,
+    canSwitchRuntimeMode: true,
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
+  },
+  {
+    name: "CursorHarnessAdapter (Fake Cursor SDK)",
+    harnessId: "cursor",
+    supportsSteerTurn: true,
+    requestPermission: false,
+    canSwitchRuntimeMode: false,
+    supportedRuntimeModes: ["auto", "full-access"],
   },
 ];
 
@@ -118,6 +140,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     const { mkdirSync } = await import("node:fs");
     mkdirSync(projectDir, { recursive: true });
     const fakeClaude = createFakeClaudeSdk();
+    const fakeCursor = createFakeCursorSdk();
 
     const daemon = new MachineDaemon({
       baseDir,
@@ -135,6 +158,10 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       },
       claudeOptions: {
         queryFn: fakeClaude.queryFn,
+      },
+      cursorOptions: {
+        store: fakeCursor.store,
+        workerClient: fakeCursor.workerClient,
       },
     });
 
@@ -178,6 +205,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       daemon,
       discovery,
       fakeClaude,
+      fakeCursor,
       mux,
       projectId: projectRes.project.projectId,
       subscribeSession: (sessionId: string) =>
@@ -290,6 +318,83 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     });
 
     it("uses default interaction and enforces the maxRuntimeMode hard ceiling", async () => {
+      if (!target.canSwitchRuntimeMode) {
+        const { mux, projectId } = await bootTestEnv({
+          maxRuntimeMode: "full-access",
+          projectMaxRuntimeMode: "auto",
+        });
+
+        // Attempt to exceed project ceiling ("auto") must be forbidden
+        await expect(
+          mux.request(
+            "session.create",
+            {
+              projectId,
+              harnessId: target.harnessId,
+              runtimeMode: "full-access",
+            },
+            { clientActionId: `create-forbidden-${target.harnessId}` },
+          ),
+        ).rejects.toMatchObject({ code: "forbidden" });
+
+        // Unsupported mode ("approval-required") must be rejected
+        await expect(
+          mux.request(
+            "session.create",
+            {
+              projectId,
+              harnessId: target.harnessId,
+              runtimeMode: "approval-required",
+            },
+            { clientActionId: `create-unsupported-${target.harnessId}` },
+          ),
+        ).rejects.toMatchObject({ code: "invalid_request" });
+
+        // Creating within ceiling succeeds at "auto"
+        const created = sessionCreateResultSchema.parse(
+          await mux.request(
+            "session.create",
+            {
+              projectId,
+              harnessId: target.harnessId,
+              runtimeMode: "auto",
+              interactionMode: "default",
+            },
+            { clientActionId: `create-ok-${target.harnessId}` },
+          ),
+        );
+        expect(created.session.capabilities.canSwitchRuntimeMode).toBe(false);
+        expect(created.session.capabilities.supportedRuntimeModes).toEqual(
+          target.supportedRuntimeModes,
+        );
+
+        const updatedStrategy = sessionStrategyUpdateResultSchema.parse(
+          await mux.request(
+            "session.strategy.update",
+            {
+              sessionId: created.session.sessionId,
+              interactionMode: "plan",
+            },
+            { clientActionId: `strat-plan-${target.harnessId}` },
+          ),
+        );
+        expect(updatedStrategy.session.runtimeMode).toBe("auto");
+        expect(updatedStrategy.session.interactionMode).toBe("default");
+
+        // Mid-session runtimeMode switch must be rejected
+        await expect(
+          mux.request(
+            "session.strategy.update",
+            {
+              sessionId: created.session.sessionId,
+              runtimeMode: "full-access",
+            },
+            { clientActionId: `strat-exceed-${target.harnessId}` },
+          ),
+        ).rejects.toMatchObject({ code: "invalid_request" });
+        return;
+      }
+
       const { mux, projectId } = await bootTestEnv({
         maxRuntimeMode: "auto-accept-edits",
         projectMaxRuntimeMode: "approval-required",
@@ -365,6 +470,10 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
           { clientActionId: `create-cas-${target.harnessId}` },
         ),
       );
+      expect(created.session.capabilities.requestPermission).toBe(target.requestPermission);
+      if (!target.requestPermission) {
+        return;
+      }
       const sessionId = created.session.sessionId;
       const sessionEvents: EventFrame[] = [];
       mux.onEvent((ev) => {

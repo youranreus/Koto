@@ -17,6 +17,7 @@ import { EVENTS_CHANNEL, isKotoTransportError, LocalLoopbackAdapter } from "@kot
 import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon, type MachineDaemonOptions } from "./daemon.ts";
 import { AntigravityHarnessAdapter } from "./harness/antigravity-adapter.ts";
+import { createFakeCursorSdk } from "./harness/fake-cursor-sdk.ts";
 import type { PtyBackend, PtyProcess, PtyProcessExitInfo } from "./pty-manager.ts";
 import { extractAutoSessionTitle } from "./session-title.ts";
 
@@ -784,6 +785,79 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     expect(del2.removedWorktreeId).toBe(sharedWtId);
     expect(daemon.getStore().getWorktree(sharedWtId)).toBeUndefined();
     expect(existsSync(sharedWtPath)).toBe(false);
+
+    await client.conn.close();
+  });
+
+  it("manages Grok Build (cursor) session lifecycle: default auto, settle/reopen resume, and permission ceiling enforcement", async () => {
+    const fakeCursor = createFakeCursorSdk();
+    const { daemon, discovery, projectDir } = await startDaemon({
+      cursorOptions: {
+        store: fakeCursor.store,
+        workerClient: fakeCursor.workerClient,
+      },
+    });
+    const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+
+    const reg = (await client.mux.request(
+      "project.register",
+      { rootPath: projectDir, name: "Cursor Lifecycle Repo" },
+      { clientActionId: "act-cursor-reg" },
+    )) as { project: { projectId: string } };
+
+    // 1. Default runtimeMode converges to "auto"
+    const created = (await client.mux.request(
+      "session.create",
+      { projectId: reg.project.projectId, harnessId: "cursor" },
+      { clientActionId: "act-cursor-create" },
+    )) as SessionCreateResult;
+    expect(created.session.harnessId).toBe("cursor");
+    expect(created.session.runtimeMode).toBe("auto");
+    expect(created.session.harnessLoaded).toBe(true);
+
+    // 2. Settle unloads worker session; reopen + prompt transparently resumes
+    const settled = (await client.mux.request(
+      "session.settle",
+      { sessionId: created.session.sessionId },
+      { clientActionId: "act-cursor-settle" },
+    )) as SessionSettleResult;
+    expect(settled.session.status).toBe("settled");
+    expect(settled.session.harnessLoaded).toBe(false);
+    expect(fakeCursor.closeSessionCalls.length).toBeGreaterThanOrEqual(1);
+
+    const reopened = (await client.mux.request(
+      "session.reopen",
+      { sessionId: created.session.sessionId },
+      { clientActionId: "act-cursor-reopen" },
+    )) as SessionReopenResult;
+    expect(reopened.session.status).toBe("idle");
+
+    const promptRes = (await client.mux.request(
+      "session.prompt",
+      { sessionId: created.session.sessionId, prompt: "Resume after settle" },
+      { clientActionId: "act-cursor-prompt-after-reopen" },
+    )) as SessionPromptResult;
+    expect(promptRes.queued).toBe(false);
+
+    await waitFor(() => {
+      const s = daemon.getStore().getSession(created.session.sessionId);
+      return s?.status === "idle" && s.activeTurnId === undefined;
+    });
+    expect(fakeCursor.openCalls.some((c) => c.operation === "resume")).toBe(true);
+
+    // 3. Mid-session runtimeMode change is blocked even on active/reopened cursor session
+    await expect(
+      client.mux.request(
+        "session.strategy.update",
+        { sessionId: created.session.sessionId, runtimeMode: "full-access" },
+        { clientActionId: "act-cursor-lock-lifecycle" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "invalid_request" &&
+        err.kotoError.message.includes("Grok Build 暂不支持中途切换执行权限"),
+    );
 
     await client.conn.close();
   });

@@ -1117,4 +1117,251 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
     const coAudit = readAllAuditEntries(co.daemon.paths.auditDir);
     expect(coAudit.filter((e) => e.eventType === "source_read.denied")).toHaveLength(3);
   });
+
+  it("enforces Grok Build (cursor) auto default, ceiling floor, mid-session lock, and Mind dispatch bounds", async () => {
+    const createCursorStubAdapter = (): HarnessAdapter => {
+      const loaded = new Set<string>();
+      const promptCalls: Array<{ readonly runtimeMode: string }> = [];
+      return {
+        harnessId: "cursor",
+        getDefaultCapabilities: () => ({
+          resumeSession: true,
+          loadSession: true,
+          listSessions: false,
+          cancelTurn: true,
+          steerTurn: true,
+          requestPermission: false,
+          thinkingStream: true,
+          planStream: true,
+          diffStream: false,
+          imageInput: true,
+          embeddedContext: true,
+          rewindCheckpoint: false,
+          availableModes: ["auto", "full-access"],
+          supportedRuntimeModes: ["auto", "full-access"],
+          canSwitchRuntimeMode: false,
+          requiresCliPath: false,
+        }),
+        supportsStrategy: (_caps, runtime) => runtime === "auto" || runtime === "full-access",
+        async createSession(input) {
+          loaded.add(input.sessionId);
+          return {
+            harnessId: "cursor",
+            harnessSessionId: `cursor-${input.sessionId}`,
+            capabilities: this.getDefaultCapabilities(),
+            ...(input.model !== undefined ? { model: input.model } : {}),
+          };
+        },
+        async resumeSession(input) {
+          loaded.add(input.sessionId);
+          return {
+            harnessId: "cursor",
+            harnessSessionId: input.harnessSessionId,
+            capabilities: this.getDefaultCapabilities(),
+          };
+        },
+        async prompt(input, callbacks) {
+          promptCalls.push({ runtimeMode: input.runtimeMode });
+          callbacks.onTextDelta(`mode:${input.runtimeMode}`);
+          return { stopReason: "end_turn" };
+        },
+        async cancel() {},
+        async unloadSession(sessionId) {
+          loaded.delete(sessionId);
+        },
+        isSessionLoaded(sessionId) {
+          return loaded.has(sessionId);
+        },
+        async dispose() {
+          loaded.clear();
+        },
+      };
+    };
+
+    const withCursorAdapters = () =>
+      new Map<HarnessId, HarnessAdapter>([
+        ["codex", createPermissionTriggeringStubAdapter("codex")],
+        ["claude", createPermissionTriggeringStubAdapter("claude")],
+        ["antigravity", createPermissionTriggeringStubAdapter("antigravity")],
+        ["acp", createPermissionTriggeringStubAdapter("acp")],
+        ["cursor", createCursorStubAdapter()],
+      ]);
+
+    // 1. Mind ceiling = "auto": omitted runtimeMode for "cursor" converges to "auto"
+    const allowedEnv = await startMachineWithConfig(
+      {
+        localCeiling: "approve-required",
+        maxRuntimeMode: "full-access",
+        mindMaxRuntimeMode: "auto",
+      },
+      { harnessAdapters: withCursorAdapters() },
+    );
+
+    const mindCreated = sessionCreateResultSchema.parse(
+      await allowedEnv.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: allowedEnv.projectId,
+          harnessId: "cursor",
+          origin: "mind",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-cursor-1",
+            sourceDispatchProposalId: "prop-cursor-ok-1",
+            approvedByDeviceId: "dev-mac",
+            approvedAt: new Date().toISOString(),
+          },
+        },
+        { clientActionId: "act-cursor-mind-ok-1" },
+      ),
+    );
+    expect(mindCreated.session.runtimeMode).toBe("auto");
+
+    // 2. Mind ceiling = "auto": requesting "full-access" is forbidden
+    await expect(
+      allowedEnv.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: allowedEnv.projectId,
+          harnessId: "cursor",
+          origin: "mind",
+          runtimeMode: "full-access",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-cursor-1",
+            sourceDispatchProposalId: "prop-cursor-deny-full",
+            approvedByDeviceId: "dev-mac",
+            approvedAt: new Date().toISOString(),
+          },
+        },
+        { clientActionId: "act-cursor-mind-deny-full" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "forbidden",
+    );
+
+    // 3. Mid-session runtimeMode change is locked on cursor, while model update succeeds
+    await expect(
+      allowedEnv.localMux.request(
+        "session.strategy.update",
+        {
+          sessionId: mindCreated.session.sessionId,
+          runtimeMode: "full-access",
+        },
+        { clientActionId: "act-cursor-strat-lock" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "invalid_request" &&
+        err.kotoError.message.includes("Grok Build 暂不支持中途切换执行权限"),
+    );
+
+    await expect(
+      allowedEnv.localMux.request(
+        "session.prompt",
+        {
+          sessionId: mindCreated.session.sessionId,
+          prompt: "try switch",
+          runtimeMode: "full-access",
+        },
+        { clientActionId: "act-cursor-prompt-lock" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "invalid_request" &&
+        err.kotoError.message.includes("Grok Build 暂不支持中途切换执行权限"),
+    );
+
+    const modelUpdated = await allowedEnv.localMux.request(
+      "session.strategy.update",
+      {
+        sessionId: mindCreated.session.sessionId,
+        model: "grok-code",
+      },
+      { clientActionId: "act-cursor-model-ok" },
+    );
+    expect((modelUpdated as { session: { model?: string } }).session.model).toBe("grok-code");
+
+    // 4. Lowering project ceiling below "auto" causes next turn on cursor to fail explicitly (no silent downgrade)
+    await allowedEnv.localMux.request(
+      "project.update",
+      {
+        projectId: allowedEnv.projectId,
+        maxRuntimeMode: "approval-required",
+      },
+      { clientActionId: "act-cursor-tighten-proj" },
+    );
+
+    const userSession = sessionCreateResultSchema.parse(
+      await allowedEnv.localMux.request(
+        "session.create",
+        {
+          projectId: allowedEnv.projectId,
+          harnessId: "claude",
+          runtimeMode: "approval-required",
+        },
+        { clientActionId: "act-claude-for-handoff" },
+      ),
+    );
+    // Handoff to cursor when project ceiling < "auto" must fail explicitly
+    await expect(
+      allowedEnv.localMux.request(
+        "session.handoff",
+        {
+          sourceSessionId: userSession.session.sessionId,
+          targetHarnessId: "cursor",
+        },
+        { clientActionId: "act-cursor-handoff-low-ceiling" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => isKotoTransportError(err) && err.kotoError.code === "invalid_request",
+    );
+
+    // 5. Mind ceiling = "approval-required" (below "auto"): omitted runtimeMode for "cursor" is denied & audited
+    const tightEnv = await startMachineWithConfig(
+      {
+        localCeiling: "approve-required",
+        maxRuntimeMode: "full-access",
+        mindMaxRuntimeMode: "approval-required",
+      },
+      { harnessAdapters: withCursorAdapters() },
+    );
+
+    await expect(
+      tightEnv.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: tightEnv.projectId,
+          harnessId: "cursor",
+          origin: "mind",
+          mindDispatch: {
+            actor: "mind",
+            mode: "approved_proposal",
+            sourceMindSessionId: "mind-cursor-2",
+            sourceDispatchProposalId: "prop-cursor-low-ceiling",
+            approvedByDeviceId: "dev-mac",
+            approvedAt: new Date().toISOString(),
+          },
+        },
+        { clientActionId: "act-cursor-mind-low-ceiling" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "forbidden" &&
+        (err.kotoError.details as { reason?: string } | undefined)?.reason ===
+          "mind_max_runtime_mode_exceeded",
+    );
+
+    const tightAudit = readAllAuditEntries(tightEnv.daemon.paths.auditDir);
+    expect(
+      tightAudit.some(
+        (e) => e.eventType === "dispatch.denied" && e.reason === "mind_max_runtime_mode_exceeded",
+      ),
+    ).toBe(true);
+  });
 });
