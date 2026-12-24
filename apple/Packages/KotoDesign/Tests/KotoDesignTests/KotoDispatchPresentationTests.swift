@@ -51,6 +51,13 @@ import Testing
         KotoDispatchPolicyPresentation.allowedRuntimeModes(ceiling: .autoAcceptEdits)
             == [.approvalRequired, .autoAcceptEdits]
     )
+    #expect(
+        KotoDispatchPolicyPresentation.allowedRuntimeModes(for: .cursor, ceiling: .fullAccess)
+            == [.auto, .fullAccess]
+    )
+    #expect(
+        KotoDispatchPolicyPresentation.allowedRuntimeModes(for: .cursor, ceiling: .autoAcceptEdits).isEmpty
+    )
 
     let project = KotoProject(
         projectId: "proj-1",

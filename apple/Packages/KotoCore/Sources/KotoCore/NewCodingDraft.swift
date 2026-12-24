@@ -241,10 +241,11 @@ extension NewCodingDraft {
             machineMax: store.machinesById[target.machine]?.maxRuntimeMode,
             projectMax: store.projectsById[target.project]?.maxRuntimeMode
         )
-        return KotoStrategyPolicy.allRuntimeModes.filter {
-            KotoStrategyPolicy.isAllowed($0, ceiling: ceiling) &&
-            KotoStrategyPolicy.supports($0, availableModes: agent.capabilities.availableModes)
-        }
+        return KotoStrategyPolicy.allowedRuntimeModes(
+            for: target.harness,
+            capabilities: agent.capabilities,
+            ceiling: ceiling
+        )
     }
 
     public func notice(using store: KotoStore) -> String? {
@@ -259,7 +260,23 @@ extension NewCodingDraft {
         guard let agent = store.harnessEntry(for: target.harness, machineId: target.machine),
               agent.enabled, agent.status == .ready else { return "智能体不可用，点按标题重新选择" }
         if !store.isProjectWritable(target.project) { return "项目暂时不可写" }
-        if !Self.allowedModes(for: target, using: store).contains(mode) { return "请重新选择执行权限" }
+        let allowed = Self.allowedModes(for: target, using: store)
+        if allowed.isEmpty {
+            let minMode = KotoStrategyPolicy.minimumSupportedRuntimeMode(
+                for: target.harness,
+                capabilities: agent.capabilities
+            ) ?? .auto
+            let minLabel: String
+            switch minMode {
+            case .approvalRequired: minLabel = "需审批"
+            case .autoAcceptEdits: minLabel = "自动改文件"
+            case .auto: minLabel = "自动执行"
+            case .fullAccess: minLabel = "完全访问"
+            case .unknown(let raw): minLabel = raw
+            }
+            return "当前设备或项目权限上限低于「\(minLabel)」，无法使用 \(agent.displayName)"
+        }
+        if !allowed.contains(mode) { return "请重新选择执行权限" }
         if let id = model, !agent.models.isEmpty, !agent.models.contains(where: { $0.id == id }) {
             return "请重新选择模型"
         }

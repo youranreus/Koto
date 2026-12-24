@@ -94,6 +94,7 @@ public struct ConnectionRouterConfiguration: Sendable, Equatable {
             "acp",
             "codex",
             "claude",
+            "cursor",
             "harness-catalog",
             "handoff",
             "runtime-requests",

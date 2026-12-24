@@ -106,8 +106,11 @@ private func makeTestSession(
     #expect(KotoHarnessDescriptor.descriptor(for: .antigravity).displayName == "Antigravity")
     #expect(KotoHarnessDescriptor.descriptor(for: .codex).displayName == "Codex")
     #expect(KotoHarnessDescriptor.descriptor(for: .claude).displayName == "Claude")
+    #expect(KotoHarnessDescriptor.descriptor(for: .cursor).displayName == "Grok Build")
+    #expect(KotoHarnessDescriptor.descriptor(for: .cursor).icon == .cube)
     #expect(KotoHarnessDescriptor.descriptor(for: .acp).displayName == "ACP")
     #expect(KotoHarnessDescriptor.descriptor(for: .unknown("custom-acp")).displayName == "custom-acp")
+    #expect(KotoHarnessDescriptor.formatStartingLabel(for: .cursor) == "正在启动 Grok Build")
 }
 
 @Test func bundledHarnessBrandIconsExistAndLoad() throws {
@@ -115,6 +118,7 @@ private func makeTestSession(
         (.antigravity, "harness-antigravity", false),
         (.claude, "harness-claude", false),
         (.codex, "harness-codex", true),
+        (.cursor, "harness-cursor", true),
     ]
 
     for (harnessId, expectedAsset, expectedTemplate) in cases {

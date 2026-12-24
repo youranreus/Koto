@@ -1012,15 +1012,18 @@ extension KotoIOSModel {
     func applySessionSettings(
         model: String?,
         thinkingLevel: String?,
-        runtimeMode: KotoRuntimeMode,
+        runtimeMode: KotoRuntimeMode?,
         interactionMode: KotoInteractionMode,
         onSuccess: @escaping () -> Void
     ) {
         guard let session = activeCodingSession,
               isActiveCodingSessionWritable else { return }
+        let clampedRuntime = runtimeMode.map {
+            KotoStrategyPolicy.clamped($0, ceiling: activeSessionEffectiveMaxRuntimeMode)
+        }
         let save = store.stageStrategy(
             sessionId: session.sessionId,
-            runtimeMode: KotoStrategyPolicy.clamped(runtimeMode, ceiling: activeSessionEffectiveMaxRuntimeMode),
+            runtimeMode: clampedRuntime,
             interactionMode: interactionMode, model: model, thinkingLevel: thinkingLevel
         )
         onSuccess()

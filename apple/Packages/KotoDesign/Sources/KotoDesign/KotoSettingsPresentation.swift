@@ -85,6 +85,7 @@ public enum KotoHarnessSettingsPresentation: Sendable {
         .antigravity,
         .codex,
         .claude,
+        .cursor,
         .acp,
     ]
 
@@ -93,7 +94,7 @@ public enum KotoHarnessSettingsPresentation: Sendable {
         case .antigravity: return "agy acp"
         case .codex: return "codex app-server"
         case .claude: return "Agent SDK"
-        case .cursor: return "Cursor SDK"
+        case .cursor: return "Grok Build SDK"
         case .acp: return "通用 ACP CLI"
         case .unknown(let raw): return raw
         }
@@ -151,9 +152,93 @@ public enum KotoHarnessSettingsPresentation: Sendable {
                 diffStream: false,
                 imageInput: false,
                 embeddedContext: false,
-                rewindCheckpoint: false
+                rewindCheckpoint: false,
+                availableModes: harnessId == .cursor ? ["auto", "full-access"] : nil,
+                supportedRuntimeModes: harnessId == .cursor ? [.auto, .fullAccess] : nil,
+                canSwitchRuntimeMode: harnessId == .cursor ? false : nil,
+                requiresCliPath: harnessId == .cursor ? false : nil
             )
         )
+    }
+
+    public static func authStatusText(for entry: KotoHarnessCatalogEntry) -> String? {
+        switch entry.status {
+        case .ready:
+            switch entry.authSource {
+            case .apiKey:
+                return entry.harnessId == .cursor ? "已通过 CURSOR_API_KEY 认证" : "已通过 API Key 认证"
+            case .oauth:
+                if let email = entry.account?.email?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !email.isEmpty {
+                    return "已登录（\(email)）"
+                }
+                return "已通过浏览器登录"
+            case .cli:
+                return "已认证"
+            case .unknown(let raw):
+                return raw.isEmpty ? "已认证" : raw
+            case nil:
+                if let email = entry.account?.email?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !email.isEmpty {
+                    return "已登录（\(email)）"
+                }
+                return entry.harnessId == .cursor ? "已登录" : nil
+            }
+        case .notAuthenticated:
+            return "未登录"
+        case .notInstalled:
+            return "未安装"
+        case .error:
+            if let message = entry.statusMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !message.isEmpty {
+                return message
+            }
+            return "不可用"
+        case .unknown(let raw):
+            return raw.isEmpty ? nil : raw
+        }
+    }
+
+    /// Read-only guidance displayed on iOS (and read-only status surfaces) when a Harness needs desktop sign-in.
+    public static func readOnlyAuthGuidance(
+        for entry: KotoHarnessCatalogEntry,
+        machineName: String? = nil
+    ) -> String? {
+        guard entry.harnessId == .cursor else { return nil }
+        switch entry.status {
+        case .notAuthenticated:
+            let trimmedMachine = machineName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmedMachine, !trimmedMachine.isEmpty {
+                return "请在「\(trimmedMachine)」的桌面端完成 Grok Build 登录，或在智能体环境变量中配置 CURSOR_API_KEY"
+            }
+            return "请在对应设备的桌面端完成 Grok Build 登录，或在智能体环境变量中配置 CURSOR_API_KEY"
+        case .error:
+            if let message = entry.statusMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !message.isEmpty {
+                return message
+            }
+            return "请在对应设备的桌面端检查 Grok Build 登录状态或环境变量配置"
+        case .ready, .notInstalled, .unknown:
+            return nil
+        }
+    }
+
+    public static func runtimeModeLockedReason(for harnessId: KotoHarnessId) -> String {
+        let name = KotoHarnessDescriptor.descriptor(for: harnessId).displayName
+        return "\(name) 暂不支持中途切换执行权限，请交接或新建会话"
+    }
+
+    public static func ceilingTooLowMessage(
+        for harnessId: KotoHarnessId,
+        displayName: String? = nil,
+        minimumMode: KotoRuntimeMode = .auto
+    ) -> String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (trimmed?.isEmpty == false)
+            ? trimmed!
+            : KotoHarnessDescriptor.descriptor(for: harnessId).displayName
+        let minLabel = KotoStrategyPolicy.displayName(for: minimumMode)
+        return "当前设备或项目权限上限低于「\(minLabel)」，无法使用 \(resolvedName)"
     }
 
     public static func defaultCommandHint(
@@ -207,9 +292,11 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
         }
 
         let trimmedHint = installHint?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedCommand = (trimmedHint?.isEmpty == false)
+        let rawCommand = (trimmedHint?.isEmpty == false)
             ? trimmedHint!
             : KotoHarnessSettingsPresentation.defaultCommandHint(for: harnessId, status: status)
+        let resolvedCommand = rawCommand.isEmpty ? nil : rawCommand
+        let hasCommand = resolvedCommand != nil
 
         switch status {
         case .ready:
@@ -224,7 +311,7 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
             return KotoHarnessProbePresentation(
                 label: "未登录",
                 tint: KotoDesignTokens.Colors.statusAttention,
-                showsCommandHelper: true,
+                showsCommandHelper: hasCommand,
                 helperActionTitle: "复制登录命令",
                 recommendedCommand: resolvedCommand
             )
@@ -232,7 +319,7 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
             return KotoHarnessProbePresentation(
                 label: "未安装",
                 tint: KotoDesignTokens.Colors.statusOffline,
-                showsCommandHelper: true,
+                showsCommandHelper: hasCommand,
                 helperActionTitle: "复制安装命令",
                 recommendedCommand: resolvedCommand
             )
@@ -240,7 +327,7 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
             return KotoHarnessProbePresentation(
                 label: "不可用",
                 tint: KotoDesignTokens.Colors.statusDanger,
-                showsCommandHelper: true,
+                showsCommandHelper: hasCommand,
                 helperActionTitle: "复制排查命令",
                 recommendedCommand: resolvedCommand
             )
@@ -248,7 +335,7 @@ public struct KotoHarnessProbePresentation: Sendable, Equatable {
             return KotoHarnessProbePresentation(
                 label: raw,
                 tint: KotoDesignTokens.Colors.statusOffline,
-                showsCommandHelper: true,
+                showsCommandHelper: hasCommand,
                 helperActionTitle: "复制命令",
                 recommendedCommand: resolvedCommand
             )

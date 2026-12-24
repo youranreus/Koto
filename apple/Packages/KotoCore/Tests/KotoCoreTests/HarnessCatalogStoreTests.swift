@@ -465,4 +465,169 @@ struct HarnessCatalogStoreTests {
         #expect(saves.last?.params?["interactionMode"] == .string("plan"))
         #expect(store.displaySession(session.sessionId) == updatedSession)
     }
+
+    @Test func strategyPolicyRespectsCursorSupportedRuntimeModesCanSwitchAndDefaultFallback() {
+        let cursorCaps = KotoHarnessCapabilities(
+            resumeSession: true,
+            loadSession: false,
+            listSessions: false,
+            cancelTurn: true,
+            steerTurn: true,
+            requestPermission: false,
+            thinkingStream: true,
+            planStream: true,
+            diffStream: false,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false,
+            availableModes: ["auto", "full-access"],
+            supportedRuntimeModes: [.auto, .fullAccess],
+            canSwitchRuntimeMode: false,
+            requiresCliPath: false
+        )
+
+        // availableModes must not conflate .approvalRequired with .fullAccess
+        #expect(KotoStrategyPolicy.supports(.approvalRequired, availableModes: ["auto", "full-access"]) == false)
+        #expect(KotoStrategyPolicy.supports(.autoAcceptEdits, availableModes: ["auto", "full-access"]) == false)
+        #expect(KotoStrategyPolicy.supports(.auto, availableModes: ["auto", "full-access"]) == true)
+        #expect(KotoStrategyPolicy.supports(.fullAccess, availableModes: ["auto", "full-access"]) == true)
+        // Legacy ACP "default" still supports approvalRequired and fullAccess
+        #expect(KotoStrategyPolicy.supports(.approvalRequired, availableModes: ["default", "accept-edits"]) == true)
+        #expect(KotoStrategyPolicy.supports(.fullAccess, availableModes: ["default", "accept-edits"]) == true)
+
+        // Capability-aware checks respect supportedRuntimeModes and canSwitchRuntimeMode
+        #expect(KotoStrategyPolicy.supports(.approvalRequired, capabilities: cursorCaps) == false)
+        #expect(KotoStrategyPolicy.supports(.autoAcceptEdits, capabilities: cursorCaps) == false)
+        #expect(KotoStrategyPolicy.supports(.auto, capabilities: cursorCaps) == true)
+        #expect(KotoStrategyPolicy.supports(.fullAccess, capabilities: cursorCaps) == true)
+        #expect(KotoStrategyPolicy.canSwitchRuntimeMode(capabilities: cursorCaps) == false)
+        #expect(KotoStrategyPolicy.canSwitchRuntimeMode(capabilities: TestFixtures.makeCapabilities()) == true)
+        #expect(KotoStrategyPolicy.canSwitchRuntimeMode(for: .cursor, capabilities: nil) == false)
+
+        // Default runtime mode converges to .auto when ceiling >= .auto, and blocks (nil) when ceiling < .auto
+        #expect(
+            KotoStrategyPolicy.defaultRuntimeMode(
+                for: .cursor,
+                capabilities: cursorCaps,
+                ceiling: .fullAccess
+            ) == .auto
+        )
+        #expect(
+            KotoStrategyPolicy.defaultRuntimeMode(
+                for: .cursor,
+                capabilities: cursorCaps,
+                ceiling: .auto
+            ) == .auto
+        )
+        #expect(
+            KotoStrategyPolicy.defaultRuntimeMode(
+                for: .cursor,
+                capabilities: cursorCaps,
+                ceiling: .fullAccess,
+                preferred: .fullAccess
+            ) == .fullAccess
+        )
+        #expect(
+            KotoStrategyPolicy.defaultRuntimeMode(
+                for: .cursor,
+                capabilities: cursorCaps,
+                ceiling: .auto,
+                preferred: .fullAccess
+            ) == .auto
+        )
+        #expect(
+            KotoStrategyPolicy.defaultRuntimeMode(
+                for: .cursor,
+                capabilities: cursorCaps,
+                ceiling: .autoAcceptEdits
+            ) == nil
+        )
+        #expect(
+            KotoStrategyPolicy.defaultRuntimeMode(
+                for: .cursor,
+                capabilities: cursorCaps,
+                ceiling: .approvalRequired
+            ) == nil
+        )
+    }
+
+    @Test func cursorCatalogSkillsAndConnectionRouterCapabilitiesAreSupported() throws {
+        // ConnectionRouter advertises "cursor" capability by default
+        let config = ConnectionRouterConfiguration()
+        #expect(config.capabilities.contains("cursor"))
+
+        // HarnessSkillCacheKey normalizes .cursor distinctly from other harnesses
+        let cursorKey = HarnessSkillCacheKey(machineKey: "m1", harnessId: .cursor, cwd: "/repo")
+        let claudeKey = HarnessSkillCacheKey(machineKey: "m1", harnessId: .claude, cwd: "/repo")
+        #expect(cursorKey.harnessKey == "cursor")
+        #expect(cursorKey != claudeKey)
+
+        // Store persists and hydrates .cursor catalog entries with authSource and capabilities
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let store = KotoStore(cache: cache)
+        let cursorEntry = KotoHarnessCatalogEntry(
+            harnessId: .cursor,
+            displayName: "Grok Build",
+            enabled: true,
+            status: .ready,
+            version: "1.7.0",
+            authSource: .apiKey,
+            defaultModel: "grok-build-auto",
+            defaultThinkingLevel: "high",
+            models: [
+                KotoHarnessModelInfo(
+                    id: "grok-build-auto",
+                    name: "Grok Build Auto",
+                    isDefault: true,
+                    supportedThinkingLevels: [
+                        KotoHarnessThinkingOption(value: "medium", label: "中"),
+                        KotoHarnessThinkingOption(value: "high", label: "高"),
+                    ],
+                    defaultThinkingLevel: "high"
+                )
+            ],
+            capabilities: KotoHarnessCapabilities(
+                resumeSession: true,
+                loadSession: false,
+                listSessions: false,
+                cancelTurn: true,
+                steerTurn: true,
+                requestPermission: false,
+                thinkingStream: true,
+                planStream: true,
+                diffStream: false,
+                imageInput: true,
+                embeddedContext: true,
+                rewindCheckpoint: false,
+                availableModes: ["auto", "full-access"],
+                supportedRuntimeModes: [.auto, .fullAccess],
+                canSwitchRuntimeMode: false,
+                requiresCliPath: false
+            )
+        )
+        let catalog = KotoHarnessCatalogSnapshot(
+            harnesses: [cursorEntry],
+            updatedAt: "2026-12-24T10:00:00Z",
+            fromCache: false
+        )
+        store.applyDirectorySnapshot(
+            KotoMachineDirectorySnapshot(
+                epochId: "epoch-cursor",
+                machineSeq: 1,
+                machine: TestFixtures.makeMachineState(epochId: "epoch-cursor", machineSeq: 1),
+                projects: [TestFixtures.makeProject()],
+                sessions: [],
+                harnessCatalog: catalog,
+                generatedAt: "2026-12-24T10:00:00Z"
+            ),
+            markSessionDetailsStale: false
+        )
+
+        let entry = try #require(store.harnessEntry(for: .cursor))
+        #expect(entry.displayName == "Grok Build")
+        #expect(entry.authSource == .apiKey)
+        #expect(entry.capabilities.supportedRuntimeModes == [.auto, .fullAccess])
+        #expect(entry.capabilities.canSwitchRuntimeMode == false)
+        #expect(entry.capabilities.requiresCliPath == false)
+    }
 }

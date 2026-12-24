@@ -14,13 +14,99 @@ public enum KotoStrategyPolicy: Sendable {
     ]
 
     public static func supports(_ mode: KotoRuntimeMode, availableModes: [String]?) -> Bool {
+        if case .unknown = mode { return false }
         guard let availableModes else { return true }
         switch mode {
-        case .approvalRequired, .fullAccess: return availableModes.contains("default")
-        case .autoAcceptEdits: return availableModes.contains("accept-edits")
-        case .auto: return availableModes.contains("auto")
-        case .unknown: return false
+        case .approvalRequired:
+            return availableModes.contains("approval-required") || availableModes.contains("default")
+        case .autoAcceptEdits:
+            return availableModes.contains("auto-accept-edits") || availableModes.contains("accept-edits")
+        case .auto:
+            return availableModes.contains("auto")
+        case .fullAccess:
+            return availableModes.contains("full-access") || availableModes.contains("default")
+        case .unknown:
+            return false
         }
+    }
+
+    public static func supports(_ mode: KotoRuntimeMode, capabilities: KotoHarnessCapabilities?) -> Bool {
+        supports(mode, harnessId: nil, capabilities: capabilities, availableModes: nil)
+    }
+
+    public static func supports(
+        _ mode: KotoRuntimeMode,
+        harnessId: KotoHarnessId?,
+        capabilities: KotoHarnessCapabilities?,
+        availableModes: [String]? = nil
+    ) -> Bool {
+        if case .unknown = mode { return false }
+        if let supportedRuntimeModes = capabilities?.supportedRuntimeModes {
+            return supportedRuntimeModes.contains(mode)
+        }
+        if let declaredModes = capabilities?.availableModes ?? availableModes {
+            return supports(mode, availableModes: declaredModes)
+        }
+        if harnessId == .cursor {
+            return mode == .auto || mode == .fullAccess
+        }
+        return true
+    }
+
+    public static func canSwitchRuntimeMode(capabilities: KotoHarnessCapabilities?) -> Bool {
+        capabilities?.canSwitchRuntimeMode ?? true
+    }
+
+    public static func canSwitchRuntimeMode(
+        for harnessId: KotoHarnessId,
+        capabilities: KotoHarnessCapabilities?
+    ) -> Bool {
+        if let explicit = capabilities?.canSwitchRuntimeMode {
+            return explicit
+        }
+        return harnessId != .cursor
+    }
+
+    public static func minimumSupportedRuntimeMode(
+        for harnessId: KotoHarnessId? = nil,
+        capabilities: KotoHarnessCapabilities?
+    ) -> KotoRuntimeMode? {
+        allRuntimeModes.first {
+            supports($0, harnessId: harnessId, capabilities: capabilities)
+        }
+    }
+
+    public static func allowedRuntimeModes(
+        for harnessId: KotoHarnessId? = nil,
+        capabilities: KotoHarnessCapabilities?,
+        ceiling: KotoRuntimeMode
+    ) -> [KotoRuntimeMode] {
+        allRuntimeModes.filter {
+            isAllowed($0, ceiling: ceiling) && supports($0, harnessId: harnessId, capabilities: capabilities)
+        }
+    }
+
+    /// Resolves the default `KotoRuntimeMode` for a Harness under `ceiling`.
+    /// - Returns `preferred` when both supported and within `ceiling`.
+    /// - When `preferred` exceeds `ceiling`, picks the highest allowed mode at or below `ceiling`.
+    /// - When `preferred` is unsupported (e.g. `.approvalRequired` for `.cursor`), converges upward
+    ///   to the lowest supported mode within `ceiling` (e.g. `.auto`), or returns `nil` when `ceiling`
+    ///   is lower than every mode the Harness supports.
+    public static func defaultRuntimeMode(
+        for harnessId: KotoHarnessId? = nil,
+        capabilities: KotoHarnessCapabilities?,
+        ceiling: KotoRuntimeMode,
+        preferred: KotoRuntimeMode = .approvalRequired
+    ) -> KotoRuntimeMode? {
+        let allowed = allowedRuntimeModes(for: harnessId, capabilities: capabilities, ceiling: ceiling)
+        guard !allowed.isEmpty else { return nil }
+        if allowed.contains(preferred) {
+            return preferred
+        }
+        if let clampedPreferred = allowed.last(where: { rank(of: $0) <= rank(of: preferred) }) {
+            return clampedPreferred
+        }
+        return allowed.first
     }
 
     public static func supportsInteraction(_ mode: KotoInteractionMode, availableModes: [String]?) -> Bool {

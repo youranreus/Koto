@@ -56,6 +56,19 @@ public enum KotoDispatchPolicyPresentation: Sendable {
         }
     }
 
+    /// Returns `RuntimeMode` values allowed by both `ceiling` and the target Harness capabilities.
+    public static func allowedRuntimeModes(
+        for harnessId: KotoHarnessId?,
+        capabilities: KotoHarnessCapabilities? = nil,
+        ceiling: KotoRuntimeMode
+    ) -> [KotoRuntimeMode] {
+        KotoStrategyPolicy.allowedRuntimeModes(
+            for: harnessId,
+            capabilities: capabilities,
+            ceiling: ceiling
+        )
+    }
+
     public static func effectiveMachineAuthorizationLevel(
         for machine: KotoMachineState,
         isPanicLocked: Bool

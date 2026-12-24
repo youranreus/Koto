@@ -74,21 +74,90 @@ private func makeCatalogEntry(
     #expect(KotoSecurityCeilingPresentation.displayName(for: .autoDispatch) == "自动派发")
 }
 
-@Test func harnessSettingsOrdersCanonicalFourTracksAndFillsMissingFallbacks() {
+@Test func harnessSettingsOrdersCanonicalTracksAndFillsMissingFallbacks() {
     let codex = makeCatalogEntry(harnessId: .codex, status: .ready)
     let claude = makeCatalogEntry(harnessId: .claude, status: .notAuthenticated)
 
     let ordered = KotoHarnessSettingsPresentation.orderedEntries(from: [claude, codex])
 
-    #expect(ordered.map(\.harnessId) == [.antigravity, .codex, .claude, .acp])
+    #expect(ordered.map(\.harnessId) == [.antigravity, .codex, .claude, .cursor, .acp])
     #expect(ordered[0].status == .notInstalled)
     #expect(ordered[1].status == .ready)
     #expect(ordered[2].status == .notAuthenticated)
     #expect(ordered[3].status == .notInstalled)
+    #expect(ordered[3].enabled == true)
+    #expect(ordered[3].capabilities.supportedRuntimeModes == [.auto, .fullAccess])
+    #expect(ordered[3].capabilities.canSwitchRuntimeMode == false)
+    #expect(ordered[3].capabilities.requiresCliPath == false)
+    #expect(ordered[4].status == .notInstalled)
+    #expect(ordered[4].enabled == false)
     #expect(KotoHarnessSettingsPresentation.transportSubtitle(for: .antigravity) == "agy acp")
     #expect(KotoHarnessSettingsPresentation.transportSubtitle(for: .codex) == "codex app-server")
     #expect(KotoHarnessSettingsPresentation.transportSubtitle(for: .claude) == "Agent SDK")
+    #expect(KotoHarnessSettingsPresentation.transportSubtitle(for: .cursor) == "Grok Build SDK")
     #expect(KotoHarnessSettingsPresentation.transportSubtitle(for: .acp) == "通用 ACP CLI")
+    #expect(KotoHarnessSettingsPresentation.defaultCommandHint(for: .cursor, status: .notAuthenticated).isEmpty)
+}
+
+@Test func cursorSettingsPresentationProvidesReadOnlyAuthCopyAndRuntimeModeConstraints() {
+    let probeUnauth = KotoHarnessProbePresentation.make(
+        harnessId: .cursor,
+        status: .notAuthenticated,
+        installHint: nil,
+        isProbing: false
+    )
+    #expect(probeUnauth.label == "未登录")
+    #expect(probeUnauth.showsCommandHelper == false)
+    #expect(probeUnauth.recommendedCommand == nil)
+
+    let unauthEntry = KotoHarnessCatalogEntry(
+        harnessId: .cursor,
+        displayName: "Grok Build",
+        enabled: true,
+        status: .notAuthenticated,
+        models: [],
+        capabilities: makeSampleCapabilities()
+    )
+    #expect(KotoHarnessSettingsPresentation.authStatusText(for: unauthEntry) == "未登录")
+    let genericGuidance = KotoHarnessSettingsPresentation.readOnlyAuthGuidance(for: unauthEntry)
+    #expect(genericGuidance == "请在对应设备的桌面端完成 Grok Build 登录，或在智能体环境变量中配置 CURSOR_API_KEY")
+    let deviceGuidance = KotoHarnessSettingsPresentation.readOnlyAuthGuidance(for: unauthEntry, machineName: "Mac Studio")
+    #expect(deviceGuidance?.contains("Mac Studio") == true)
+    #expect(deviceGuidance?.contains("CURSOR_API_KEY") == true)
+
+    let apiKeyEntry = KotoHarnessCatalogEntry(
+        harnessId: .cursor,
+        displayName: "Grok Build",
+        enabled: true,
+        status: .ready,
+        authSource: .apiKey,
+        models: [],
+        capabilities: makeSampleCapabilities()
+    )
+    #expect(KotoHarnessSettingsPresentation.authStatusText(for: apiKeyEntry) == "已通过 CURSOR_API_KEY 认证")
+    #expect(KotoHarnessSettingsPresentation.readOnlyAuthGuidance(for: apiKeyEntry) == nil)
+
+    let oauthEntry = KotoHarnessCatalogEntry(
+        harnessId: .cursor,
+        displayName: "Grok Build",
+        enabled: true,
+        status: .ready,
+        authSource: .oauth,
+        account: KotoHarnessAccountInfo(email: "dev@example.com"),
+        models: [],
+        capabilities: makeSampleCapabilities()
+    )
+    #expect(KotoHarnessSettingsPresentation.authStatusText(for: oauthEntry) == "已登录（dev@example.com）")
+    #expect(KotoHarnessSettingsPresentation.readOnlyAuthGuidance(for: oauthEntry) == nil)
+
+    #expect(
+        KotoHarnessSettingsPresentation.runtimeModeLockedReason(for: .cursor)
+            == "Grok Build 暂不支持中途切换执行权限，请交接或新建会话"
+    )
+    #expect(
+        KotoHarnessSettingsPresentation.ceilingTooLowMessage(for: .cursor)
+            == "当前设备或项目权限上限低于「自动执行」，无法使用 Grok Build"
+    )
 }
 
 @Test func harnessProbePresentationMapsStatusesAndFallbackCommands() {

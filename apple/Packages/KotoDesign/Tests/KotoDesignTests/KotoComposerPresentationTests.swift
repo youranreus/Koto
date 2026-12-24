@@ -322,3 +322,49 @@ private func makeSession(
     #expect(picker.availableThinkingLevels.map(\.value) == ["low", "high", "xhigh"])
     #expect(picker.compactTriggerTitle == "GPT-5.4 · High")
 }
+
+@Test func modelPickerSupportsCursorAsFirstClassHarnessWhileKeepingAcpHidden() {
+    let catalog = [
+        makeCatalogEntry(
+            harnessId: .cursor,
+            displayName: "Grok Build",
+            enabled: true,
+            status: .ready,
+            defaultModel: "grok-build-auto",
+            defaultThinkingLevel: "high",
+            models: [
+                KotoHarnessModelInfo(
+                    id: "grok-build-auto",
+                    name: "Grok Build Auto",
+                    isDefault: true,
+                    supportedThinkingLevels: [
+                        KotoHarnessThinkingOption(value: "medium", label: "中"),
+                        KotoHarnessThinkingOption(value: "high", label: "高"),
+                    ],
+                    defaultThinkingLevel: "high"
+                ),
+            ]
+        ),
+        makeCatalogEntry(
+            harnessId: .acp,
+            displayName: "ACP",
+            enabled: false,
+            status: .ready,
+            models: []
+        ),
+    ]
+
+    let picker = KotoComposerModelPickerPresentation.buildForNewSession(
+        catalogEntries: catalog,
+        selectedHarnessId: .cursor,
+        selectedModelId: nil,
+        selectedThinkingLevel: nil
+    )
+    #expect(picker.activeHarnessId == .cursor)
+    #expect(picker.activeModelId == "grok-build-auto")
+    #expect(picker.activeThinkingLevel == "high")
+    #expect(picker.groups.map(\.harnessId) == [.cursor])
+    #expect(picker.groups[0].isSelectable == true)
+    #expect(picker.groups[0].displayName == "Grok Build")
+    #expect(KotoComposerModelPickerPresentation.preferredReadyHarnessId(in: catalog) == .cursor)
+}

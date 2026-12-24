@@ -55,7 +55,12 @@ struct KotoIOSDispatchProposalCardView: View {
         self.onReject = onReject
         self.onJumpToSession = onJumpToSession
 
-        let clampedInitialRuntime = KotoStrategyPolicy.clamped(
+        let clampedInitialRuntime = KotoStrategyPolicy.defaultRuntimeMode(
+            for: proposal.targetHarnessId,
+            capabilities: nil,
+            ceiling: proposal.mindMaxRuntimeMode,
+            preferred: proposal.approvedRuntimeMode ?? proposal.requestedRuntimeMode
+        ) ?? KotoStrategyPolicy.clamped(
             proposal.approvedRuntimeMode ?? proposal.requestedRuntimeMode,
             ceiling: proposal.mindMaxRuntimeMode
         )
@@ -64,7 +69,20 @@ struct KotoIOSDispatchProposalCardView: View {
     }
 
     private var allowedRuntimeModes: [KotoRuntimeMode] {
-        KotoDispatchPolicyPresentation.allowedRuntimeModes(ceiling: proposal.mindMaxRuntimeMode)
+        KotoDispatchPolicyPresentation.allowedRuntimeModes(
+            for: proposal.targetHarnessId,
+            ceiling: proposal.mindMaxRuntimeMode
+        )
+    }
+
+    private var ceilingTooLowForTargetHarness: String? {
+        guard let harnessId = proposal.targetHarnessId,
+              proposal.action != .interruptCodingSession,
+              allowedRuntimeModes.isEmpty else {
+            return nil
+        }
+        let minMode = KotoStrategyPolicy.minimumSupportedRuntimeMode(for: harnessId, capabilities: nil) ?? .auto
+        return KotoHarnessSettingsPresentation.ceilingTooLowMessage(for: harnessId, minimumMode: minMode)
     }
 
     private var canJumpToSession: Bool {
@@ -246,7 +264,7 @@ struct KotoIOSDispatchProposalCardView: View {
                                 RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
                                     .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
                             )
-                            .disabled(controlsDisabled)
+                            .disabled(controlsDisabled || allowedRuntimeModes.isEmpty)
                     }
 
                     // One-step RuntimeMode selectors capped by mindMaxRuntimeMode
@@ -293,7 +311,7 @@ struct KotoIOSDispatchProposalCardView: View {
                                         .fill(KotoDesignTokens.Colors.surfaceSubtle)
                                 )
                             }
-                            .disabled(controlsDisabled)
+                            .disabled(controlsDisabled || allowedRuntimeModes.isEmpty)
 
                             Spacer(minLength: 0)
                         }
@@ -311,7 +329,7 @@ struct KotoIOSDispatchProposalCardView: View {
                         isTargetMachineOnline: isTargetMachineOnline,
                         isTargetMachinePanicLocked: isTargetMachinePanicLocked,
                         isExpired: isExpiredNow
-                    )
+                    ) ?? ceilingTooLowForTargetHarness
                     let canApprove = (blockReason == nil) && !isSubmitting
                     let canReject = isHubConnected && !isExpiredNow && !isSubmitting
 

@@ -41,6 +41,8 @@ struct SessionPermissionPicker: View {
     @Binding var selection: KotoRuntimeMode
     let options: [KotoRuntimeMode]
     var availableModes: [String]? = nil
+    var harnessId: KotoHarnessId? = nil
+    var capabilities: KotoHarnessCapabilities? = nil
 
     var body: some View {
         Picker("执行权限", selection: Binding(
@@ -49,7 +51,12 @@ struct SessionPermissionPicker: View {
         )) {
             if !options.contains(selection) { Text("请选择").tag(-1).disabled(true) }
             ForEach(Array(options.enumerated()), id: \.offset) { index, mode in
-                let supported = KotoStrategyPolicy.supports(mode, availableModes: availableModes)
+                let supported = KotoStrategyPolicy.supports(
+                    mode,
+                    harnessId: harnessId,
+                    capabilities: capabilities,
+                    availableModes: availableModes
+                )
                 KotoIconLabel(
                     KotoStrategyPolicy.displayName(for: mode) + (supported ? "" : "（当前版本不支持）"),
                     icon: KotoStrategyPolicy.icon(for: mode),
@@ -100,19 +107,56 @@ struct KotoIOSSessionSettingsSheet: View {
         return pickerPresentation?.availableThinkingLevels ?? []
     }
 
-    private var availableModes: [String]? {
+    private var catalogEntry: KotoHarnessCatalogEntry? {
         guard let session else { return nil }
-        return session.capabilities.availableModes ?? model.store.harnessCatalogEntries(forMachineId: session.machineId)
-            .first { $0.harnessId == session.harnessId }?.capabilities.availableModes
+        return model.store.harnessCatalogEntries(forMachineId: session.machineId)
+            .first { $0.harnessId == session.harnessId }
+    }
+
+    private var effectiveCapabilities: KotoHarnessCapabilities? {
+        guard let session else { return nil }
+        if session.capabilities.supportedRuntimeModes != nil
+            || session.capabilities.canSwitchRuntimeMode != nil
+            || session.capabilities.availableModes != nil {
+            return session.capabilities
+        }
+        return catalogEntry?.capabilities ?? session.capabilities
+    }
+
+    private var availableModes: [String]? {
+        effectiveCapabilities?.availableModes
+    }
+
+    private var canSwitchRuntimeMode: Bool {
+        guard let session else { return false }
+        return KotoStrategyPolicy.canSwitchRuntimeMode(
+            for: session.harnessId,
+            capabilities: effectiveCapabilities
+        )
     }
 
     private var supportedSelection: Bool {
-        KotoStrategyPolicy.supports(selectedRuntimeMode, availableModes: availableModes)
+        guard let session else { return false }
+        return KotoStrategyPolicy.supports(
+            selectedRuntimeMode,
+            harnessId: session.harnessId,
+            capabilities: effectiveCapabilities,
+            availableModes: availableModes
+        )
     }
 
     private var allowedRuntimeModes: [KotoRuntimeMode] {
+        guard let session else { return [] }
         let ceiling = model.activeSessionEffectiveMaxRuntimeMode
-        return KotoStrategyPolicy.allRuntimeModes.filter { KotoStrategyPolicy.isAllowed($0, ceiling: ceiling) }
+        var modes = KotoStrategyPolicy.allowedRuntimeModes(
+            for: session.harnessId,
+            capabilities: effectiveCapabilities,
+            ceiling: ceiling
+        )
+        if !canSwitchRuntimeMode, !modes.contains(selectedRuntimeMode) {
+            modes.append(selectedRuntimeMode)
+        }
+        return modes
     }
 
     private var isReadOnly: Bool {
@@ -132,10 +176,32 @@ struct KotoIOSSessionSettingsSheet: View {
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
                         }
+                        if let entry = catalogEntry,
+                           entry.harnessId == .cursor,
+                           let authText = KotoHarnessSettingsPresentation.authStatusText(for: entry) {
+                            HStack {
+                                Text("认证状态")
+                                Spacer()
+                                Text(authText)
+                                    .foregroundStyle(
+                                        entry.status == .ready
+                                            ? KotoDesignTokens.Colors.textSecondary
+                                            : KotoDesignTokens.Colors.statusAttention
+                                    )
+                            }
+                        }
                     } header: {
                         Text("智能体")
                     } footer: {
-                        Text("每条会话固定绑定一个智能体；如需切换智能体或设备，请使用下方「交接会话」。")
+                        if let entry = catalogEntry,
+                           let guidance = KotoHarnessSettingsPresentation.readOnlyAuthGuidance(
+                               for: entry,
+                               machineName: model.store.machinesById[session.machineId]?.name
+                           ) {
+                            Text(guidance)
+                        } else {
+                            Text("每条会话固定绑定一个智能体；如需切换智能体或设备，请使用下方「交接会话」。")
+                        }
                     }
 
                     // Model & Thinking Level within bound Harness
@@ -184,16 +250,21 @@ struct KotoIOSSessionSettingsSheet: View {
                     // Execution permission
                     Section {
                         SessionPermissionPicker(
-                            selection: $selectedRuntimeMode, options: allowedRuntimeModes,
-                            availableModes: availableModes
+                            selection: $selectedRuntimeMode,
+                            options: allowedRuntimeModes,
+                            availableModes: availableModes,
+                            harnessId: session.harnessId,
+                            capabilities: effectiveCapabilities
                         )
-                        .disabled(isReadOnly)
+                        .disabled(isReadOnly || !canSwitchRuntimeMode)
 
                     } header: {
                         Text("执行策略")
                     } footer: {
                         let ceilingName = KotoStrategyPolicy.displayName(for: model.activeSessionEffectiveMaxRuntimeMode)
-                        if isReadOnly {
+                        if !canSwitchRuntimeMode {
+                            Text(KotoHarnessSettingsPresentation.runtimeModeLockedReason(for: session.harnessId))
+                        } else if isReadOnly {
                             Text("目标设备当前离线，策略与模型设置暂不可修改（上限：\(ceilingName)）。")
                         } else {
                             Text("\(KotoStrategyPolicy.shortDescription(for: selectedRuntimeMode)) · 上限：\(ceilingName)")
@@ -246,7 +317,7 @@ struct KotoIOSSessionSettingsSheet: View {
             .toolbar {
                 SessionFormToolbar(
                     confirmLabel: "应用会话设置",
-                    canConfirm: !isReadOnly && supportedSelection && session != nil,
+                    canConfirm: !isReadOnly && (supportedSelection || !canSwitchRuntimeMode) && session != nil,
                     cancel: { dismiss() },
                     confirm: { commitSettings() }
                 )
@@ -270,10 +341,14 @@ struct KotoIOSSessionSettingsSheet: View {
         let pres = pickerPresentation
         selectedModelId = pres?.activeModelId ?? session.model ?? availableModels.first?.id ?? ""
         selectedThinkingLevel = pres?.activeThinkingLevel ?? session.thinkingLevel ?? availableThinkingLevels.first?.value ?? ""
-        selectedRuntimeMode = KotoStrategyPolicy.clamped(
-            session.runtimeMode,
-            ceiling: model.activeSessionEffectiveMaxRuntimeMode
-        )
+        if canSwitchRuntimeMode {
+            selectedRuntimeMode = KotoStrategyPolicy.clamped(
+                session.runtimeMode,
+                ceiling: model.activeSessionEffectiveMaxRuntimeMode
+            )
+        } else {
+            selectedRuntimeMode = session.runtimeMode
+        }
     }
 
     /// Syncs `selectedModelId` and `selectedThinkingLevel` when the remote Harness catalog finishes
@@ -331,7 +406,7 @@ struct KotoIOSSessionSettingsSheet: View {
         model.applySessionSettings(
             model: modelValue.isEmpty ? nil : modelValue,
             thinkingLevel: thinkingValue.isEmpty ? nil : thinkingValue,
-            runtimeMode: selectedRuntimeMode,
+            runtimeMode: canSwitchRuntimeMode ? selectedRuntimeMode : nil,
             interactionMode: .default
         ) {
             dismiss()
@@ -371,7 +446,47 @@ struct KotoIOSHandoffSheet: View {
         return model.store.isMachineWritable(selectedProject.machineId)
     }
 
-    private let supportedHarnesses: [KotoHarnessId] = [.antigravity, .codex, .claude]
+    private let supportedHarnesses: [KotoHarnessId] = [.antigravity, .codex, .claude, .cursor]
+
+    private var targetHarnessEntry: KotoHarnessCatalogEntry? {
+        guard let selectedProject else { return nil }
+        return model.store.harnessEntry(for: selectedTargetHarnessId, machineId: selectedProject.machineId)
+    }
+
+    private var targetCeiling: KotoRuntimeMode? {
+        guard let selectedProject else { return nil }
+        return KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: model.store.machinesById[selectedProject.machineId]?.maxRuntimeMode,
+            projectMax: selectedProject.maxRuntimeMode
+        )
+    }
+
+    private var targetCeilingBlockMessage: String? {
+        guard let targetCeiling else { return nil }
+        let allowed = KotoStrategyPolicy.allowedRuntimeModes(
+            for: selectedTargetHarnessId,
+            capabilities: targetHarnessEntry?.capabilities,
+            ceiling: targetCeiling
+        )
+        guard allowed.isEmpty else { return nil }
+        let minMode = KotoStrategyPolicy.minimumSupportedRuntimeMode(
+            for: selectedTargetHarnessId,
+            capabilities: targetHarnessEntry?.capabilities
+        ) ?? .auto
+        return KotoHarnessSettingsPresentation.ceilingTooLowMessage(
+            for: selectedTargetHarnessId,
+            displayName: targetHarnessEntry?.displayName,
+            minimumMode: minMode
+        )
+    }
+
+    private var targetAuthGuidanceMessage: String? {
+        guard let selectedProject, let entry = targetHarnessEntry else { return nil }
+        return KotoHarnessSettingsPresentation.readOnlyAuthGuidance(
+            for: entry,
+            machineName: model.store.machinesById[selectedProject.machineId]?.name
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -441,6 +556,16 @@ struct KotoIOSHandoffSheet: View {
                                     .tag(idx)
                             }
                         }
+
+                        if let blockMessage = targetCeilingBlockMessage {
+                            Text(blockMessage)
+                                .font(.system(size: 12))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                        } else if let guidance = targetAuthGuidanceMessage {
+                            Text(guidance)
+                                .font(.system(size: 12))
+                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                        }
                     }
 
                     Section("工作区模式") {
@@ -495,11 +620,25 @@ struct KotoIOSHandoffSheet: View {
                                 .font(.system(size: 14, weight: .semibold))
                         }
                     }
-                    .disabled(!isTargetWritable || model.isExecutingHandoff || selectedProject == nil)
+                    .disabled(
+                        !isTargetWritable
+                            || model.isExecutingHandoff
+                            || selectedProject == nil
+                            || targetCeilingBlockMessage != nil
+                            || targetHarnessEntry?.status == .notAuthenticated
+                    )
                 }
             }
             .onAppear {
                 initializeDefaults()
+            }
+            .task(id: selectedProject?.machineId ?? "") {
+                if let machineId = selectedProject?.machineId,
+                   !machineId.isEmpty,
+                   model.store.isMachineWritable(machineId),
+                   model.store.harnessCatalog(forMachineId: machineId) == nil {
+                    _ = try? await model.store.fetchHarnessCatalog(machineId: machineId)
+                }
             }
         }
         .presentationDetents([.medium, .large])

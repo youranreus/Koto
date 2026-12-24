@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import KotoProtocol
-import KotoCore
+@testable import KotoCore
 
 @MainActor
 struct NewCodingDraftTests {
@@ -198,5 +198,120 @@ extension NewCodingDraftTests {
         draft.target = .init(machine: "other", project: "p", harness: .codex)
         try await outstanding.value
         #expect(draft.files.allSatisfy { $0.metadata == nil })
+    }
+
+    @Test func cursorDraftRestrictsModesToAutoAndFullAccessAndBlocksLowCeiling() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = KotoStore(router: nil, cache: nil)
+        store.hubConnectionState = .connected(HubConnectedInfo(
+            hubId: "hub-1",
+            deviceId: "ios-1",
+            epochId: "e1",
+            protocolVersion: 1,
+            peerRole: .hub,
+            negotiatedCapabilities: [],
+            hubUrl: "https://hub.example.com",
+            wsUrl: "wss://hub.example.com/ws"
+        ))
+
+        let cursorCapabilities = KotoHarnessCapabilities(
+            resumeSession: true,
+            loadSession: false,
+            listSessions: false,
+            cancelTurn: true,
+            steerTurn: true,
+            requestPermission: false,
+            thinkingStream: true,
+            planStream: true,
+            diffStream: false,
+            imageInput: true,
+            embeddedContext: true,
+            rewindCheckpoint: false,
+            availableModes: ["auto", "full-access"],
+            supportedRuntimeModes: [.auto, .fullAccess],
+            canSwitchRuntimeMode: false,
+            requiresCliPath: false
+        )
+        let cursorEntry = KotoHarnessCatalogEntry(
+            harnessId: .cursor,
+            displayName: "Grok Build",
+            enabled: true,
+            status: .ready,
+            models: [],
+            capabilities: cursorCapabilities
+        )
+        let catalog = KotoHarnessCatalogSnapshot(
+            harnesses: [cursorEntry],
+            updatedAt: "2026-12-24T10:00:00Z"
+        )
+
+        // Machine ceiling = .fullAccess -> allows only [.auto, .fullAccess]
+        let highMachine = KotoMachineState(
+            machineId: "mac-high",
+            name: "Mac High",
+            platform: "darwin",
+            arch: "arm64",
+            status: .online,
+            epochId: "e1",
+            machineSeq: 1,
+            localCeiling: .approveRequired,
+            maxRuntimeMode: .fullAccess,
+            mindMaxRuntimeMode: .auto,
+            allowRemoteTerminal: false,
+            startedAt: "2026-12-24T10:00:00Z"
+        )
+        let highProject = KotoProject(
+            projectId: "proj-high",
+            machineId: "mac-high",
+            rootPath: "/repo",
+            name: "Koto",
+            createdAt: "2026-12-24T10:00:00Z",
+            updatedAt: "2026-12-24T10:00:00Z"
+        )
+        store.machinesById["mac-high"] = highMachine
+        store.projectsById["proj-high"] = highProject
+        store.harnessCatalogsByMachineId["mac-high"] = catalog
+
+        let highTarget = NewCodingDraft.Target(machine: "mac-high", project: "proj-high", harness: .cursor)
+        #expect(NewCodingDraft.allowedModes(for: highTarget, using: store) == [.auto, .fullAccess])
+
+        // Machine ceiling = .autoAcceptEdits (below .auto) -> allowedModes is empty and notice explains ceiling block
+        let lowMachine = KotoMachineState(
+            machineId: "mac-low",
+            name: "Mac Low",
+            platform: "darwin",
+            arch: "arm64",
+            status: .online,
+            epochId: "e1",
+            machineSeq: 1,
+            localCeiling: .approveRequired,
+            maxRuntimeMode: .autoAcceptEdits,
+            mindMaxRuntimeMode: .approvalRequired,
+            allowRemoteTerminal: false,
+            startedAt: "2026-12-24T10:00:00Z"
+        )
+        let lowProject = KotoProject(
+            projectId: "proj-low",
+            machineId: "mac-low",
+            rootPath: "/repo",
+            name: "Koto",
+            createdAt: "2026-12-24T10:00:00Z",
+            updatedAt: "2026-12-24T10:00:00Z"
+        )
+        store.machinesById["mac-low"] = lowMachine
+        store.projectsById["proj-low"] = lowProject
+        store.harnessCatalogsByMachineId["mac-low"] = catalog
+
+        let lowTarget = NewCodingDraft.Target(machine: "mac-low", project: "proj-low", harness: .cursor)
+        #expect(NewCodingDraft.allowedModes(for: lowTarget, using: store).isEmpty)
+
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = lowTarget
+        draft.text = "hello"
+        let notice = try #require(draft.notice(using: store))
+        #expect(notice.contains("自动执行"))
+        #expect(notice.contains("Grok Build"))
+        #expect(draft.canSend(using: store) == false)
     }
 }

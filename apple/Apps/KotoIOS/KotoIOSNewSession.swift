@@ -16,7 +16,15 @@ extension KotoIOSModel {
     }
 
     func readyAgents(_ machine: String) -> [KotoHarnessCatalogEntry] {
-        store.harnessCatalogEntries(forMachineId: machine).filter { $0.enabled && $0.status == .ready }
+        KotoHarnessSettingsPresentation.orderedEntries(
+            from: store.harnessCatalogEntries(forMachineId: machine)
+        ).filter { $0.harnessId != .acp && $0.enabled && $0.status == .ready }
+    }
+
+    func unauthenticatedAgents(_ machine: String) -> [KotoHarnessCatalogEntry] {
+        KotoHarnessSettingsPresentation.orderedEntries(
+            from: store.harnessCatalogEntries(forMachineId: machine)
+        ).filter { $0.harnessId != .acp && $0.enabled && $0.status == .notAuthenticated }
     }
 
     var draftAgent: KotoHarnessCatalogEntry? {
@@ -168,6 +176,16 @@ struct NewCodingTargetSheet: View {
     private var draft: NewCodingDraft { model.newDraft }
     private var projects: [KotoProject] { store.projects(forMachineId: machine) }
     private var agents: [KotoHarnessCatalogEntry] { model.readyAgents(machine) }
+    private var unauthenticatedAgents: [KotoHarnessCatalogEntry] { model.unauthenticatedAgents(machine) }
+    private var selectedAgentEntry: KotoHarnessCatalogEntry? {
+        agents.first { $0.harnessId == agent }
+    }
+    private var effectiveCeiling: KotoRuntimeMode {
+        KotoStrategyPolicy.effectiveMaxRuntimeMode(
+            machineMax: store.machinesById[machine]?.maxRuntimeMode,
+            projectMax: store.projectsById[project]?.maxRuntimeMode
+        )
+    }
     private var online: Bool { store.isHubConnected && store.machinesById[machine]?.status == .online }
     private var ready: Bool { online && loaded == machine && !store.isMachinePanicLocked(machine) }
     private var target: NewCodingDraft.Target? {
@@ -251,6 +269,14 @@ struct NewCodingTargetSheet: View {
                         if store.isMachinePanicLocked(machine) { Text("紧急停止已生效") }
                         if projects.isEmpty { Text("该设备上还没有项目") }
                         if agents.isEmpty { Text("该设备上没有可用的智能体") }
+                        ForEach(Array(unauthenticatedAgents.enumerated()), id: \.offset) { _, entry in
+                            if let guidance = KotoHarnessSettingsPresentation.readOnlyAuthGuidance(
+                                for: entry,
+                                machineName: store.machinesById[machine]?.name
+                            ) {
+                                Text("\(entry.displayName) 未登录：\(guidance)")
+                            }
+                        }
                         if draft.hasContent && target == nil { Text("请重新选择有效的目标") }
                     }
                 }
@@ -285,6 +311,7 @@ struct NewCodingTargetSheet: View {
             }
             .onAppear { chooseMachine() }
             .onChange(of: store.machines) { _, _ in if machine.isEmpty { chooseMachine() } }
+            .onChange(of: project) { _, _ in convergeModeForCurrentSelection() }
             .task(id: online ? machine : "") { await load() }
         }
         .presentationDetents([.large])
@@ -316,10 +343,35 @@ struct NewCodingTargetSheet: View {
             }
             .disabled(levels.count <= 1)
         }
-        Section("执行策略") {
+        Section {
             let options = modes
-            SessionPermissionPicker(selection: $mode, options: options)
-                .disabled(options.isEmpty || (options.count == 1 && options.contains(mode)))
+            SessionPermissionPicker(
+                selection: $mode,
+                options: options,
+                harnessId: agent,
+                capabilities: selectedAgentEntry?.capabilities
+            )
+            .disabled(options.isEmpty || (options.count == 1 && options.contains(mode)))
+        } header: {
+            Text("执行策略")
+        } footer: {
+            if let target, modes.isEmpty {
+                let minMode = KotoStrategyPolicy.minimumSupportedRuntimeMode(
+                    for: target.harness,
+                    capabilities: selectedAgentEntry?.capabilities
+                ) ?? .auto
+                Text(
+                    KotoHarnessSettingsPresentation.ceilingTooLowMessage(
+                        for: target.harness,
+                        displayName: selectedAgentEntry?.displayName,
+                        minimumMode: minMode
+                    )
+                )
+                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+            } else if target != nil, modes.contains(mode) {
+                let ceilingName = KotoStrategyPolicy.displayName(for: effectiveCeiling)
+                Text("\(KotoStrategyPolicy.shortDescription(for: mode)) · 上限：\(ceilingName)")
+            }
         }
     }
 
@@ -328,7 +380,31 @@ struct NewCodingTargetSheet: View {
         let restoring = draft.target?.machine == machine && draft.target?.harness == id
         modelID = restoring ? draft.model : nil
         thinking = restoring ? draft.thinking : nil
-        mode = restoring ? draft.mode : .approvalRequired
+        let preferred = restoring ? draft.mode : .approvalRequired
+        let entry = agents.first { $0.harnessId == id }
+        if let resolved = KotoStrategyPolicy.defaultRuntimeMode(
+            for: id,
+            capabilities: entry?.capabilities,
+            ceiling: effectiveCeiling,
+            preferred: preferred
+        ) {
+            mode = resolved
+        } else {
+            mode = preferred
+        }
+    }
+
+    private func convergeModeForCurrentSelection() {
+        guard let id = agent else { return }
+        let entry = agents.first { $0.harnessId == id }
+        if let resolved = KotoStrategyPolicy.defaultRuntimeMode(
+            for: id,
+            capabilities: entry?.capabilities,
+            ceiling: effectiveCeiling,
+            preferred: mode
+        ) {
+            mode = resolved
+        }
     }
 
     private func chooseMachine() {

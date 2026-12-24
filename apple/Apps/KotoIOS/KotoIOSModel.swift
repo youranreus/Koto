@@ -6,7 +6,7 @@ import Observation
 import UIKit
 import UniformTypeIdentifiers
 
-enum SettingsPage: Hashable { case hub, pairing, notifications, assistant, diagnostics, appearance }
+enum SettingsPage: Hashable { case hub, pairing, notifications, assistant, harnesses, diagnostics, appearance }
 
 enum KotoIOSPairingInputMode: String, CaseIterable, Identifiable, Sendable {
     case manual
