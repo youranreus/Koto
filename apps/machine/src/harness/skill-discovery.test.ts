@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -447,5 +455,253 @@ describe("HarnessSkillDiscoveryService", () => {
     ]);
 
     vi.restoreAllMocks();
+  });
+
+  it("discovers Cursor skills across ancestor-to-git-root, user dirs, skills-cursor, and plugins with surfaces/frontmatter filtering and symlink safety", async () => {
+    const homeDir = realpathSync(makeTempDir("koto-cursor-skill-home-"));
+    const repoRoot = realpathSync(makeTempDir("koto-cursor-skill-repo-"));
+    const nestedCwd = join(repoRoot, "apps", "web");
+    mkdirSync(join(repoRoot, ".git"), { recursive: true });
+    mkdirSync(nestedCwd, { recursive: true });
+
+    // 1. Closest cwd wins over repoRoot, which wins over user & skills-cursor
+    const closestPath = writeSkill(
+      join(nestedCwd, ".cursor", "skills"),
+      "shared",
+      ["---", "name: Shared Closest", "description: Closest wins", "---", "# Body"].join("\n"),
+    );
+    writeSkill(
+      join(repoRoot, ".agents", "skills"),
+      "shared",
+      ["---", "description: Repo root duplicate loses", "---"].join("\n"),
+    );
+    const repoCodexPath = writeSkill(
+      join(repoRoot, ".codex", "skills"),
+      "repo-codex",
+      [
+        "---",
+        "description: Visible on CLI",
+        "metadata:",
+        "  surfaces:",
+        "    - cli",
+        "    - desktop",
+        "---",
+      ].join("\n"),
+    );
+    // Non-cli surface must be filtered out
+    writeSkill(
+      join(repoRoot, ".claude", "skills"),
+      "ide-only",
+      ["---", "description: Hidden from CLI", "metadata:", "  surfaces: [ide, web]", "---"].join(
+        "\n",
+      ),
+    );
+    // user-invocable: false must be filtered out
+    writeSkill(
+      join(repoRoot, ".cursor", "skills"),
+      "not-user-invocable",
+      ["---", "description: Hidden", "user-invocable: false", "---"].join("\n"),
+    );
+    // node_modules must be skipped
+    writeSkill(
+      join(repoRoot, ".cursor", "skills", "node_modules"),
+      "dep-skill",
+      ["---", "description: Inside node_modules", "---"].join("\n"),
+    );
+
+    // 2. User-level dirs & built-in skills-cursor
+    const userClaudePath = writeSkill(
+      join(homeDir, ".claude", "skills"),
+      "user-claude",
+      ["---", "description: User Claude skill", "disable-model-invocation: true", "---"].join("\n"),
+    );
+    const builtinPath = writeSkill(
+      join(homeDir, ".cursor", "skills-cursor"),
+      "builtin-sync",
+      ["---", "description: Built-in synced skill", "---"].join("\n"),
+    );
+    writeSkill(
+      join(homeDir, ".cursor", "skills-cursor"),
+      "shared",
+      ["---", "description: Built-in duplicate loses", "---"].join("\n"),
+    );
+
+    // 3. Symlink loop inside .cursor/skills must not hang; outside-root symlink exposes only its own SKILL.md
+    const outsideDir = realpathSync(makeTempDir("koto-cursor-outside-"));
+    const outsideSkillPath = join(outsideDir, "SKILL.md");
+    writeFileSync(
+      outsideSkillPath,
+      ["---", "description: Direct outside symlink skill", "---"].join("\n"),
+      "utf8",
+    );
+    writeSkill(
+      outsideDir,
+      "nested-outside-child",
+      ["---", "description: Must NOT be traversed", "---"].join("\n"),
+    );
+    const cursorSkillsDir = join(nestedCwd, ".cursor", "skills");
+    symlinkSync(cursorSkillsDir, join(cursorSkillsDir, "loop-back"));
+    symlinkSync(outsideDir, join(cursorSkillsDir, "linked-outside"));
+
+    // 4. Local plugin (.cursor-plugin/plugin.json) & cached enabled plugins (cursor-public vs third-party)
+    const localPluginDir = join(homeDir, ".cursor", "plugins", "local", "my-local-plug");
+    mkdirSync(join(localPluginDir, ".cursor-plugin"), { recursive: true });
+    writeFileSync(
+      join(localPluginDir, ".cursor-plugin", "plugin.json"),
+      JSON.stringify({ skills: ["custom-skills", "../escape-attempt"] }),
+      "utf8",
+    );
+    const localPluginSkill = writeSkill(
+      join(localPluginDir, "custom-skills"),
+      "plug-skill",
+      ["---", "name: Plug Skill", "description: Local plugin skill", "---"].join("\n"),
+    );
+
+    // Cached plugin: older complete v1, newer complete v2, newer INCOMPLETE v3 (no .cache-complete)
+    const cachedPluginBase = join(homeDir, ".cursor", "plugins", "cache", "acme-corp", "deploy");
+    const v1 = join(cachedPluginBase, "1.0.0");
+    const v2 = join(cachedPluginBase, "2.0.0");
+    const v3 = join(cachedPluginBase, "3.0.0");
+    mkdirSync(v1, { recursive: true });
+    mkdirSync(v2, { recursive: true });
+    mkdirSync(v3, { recursive: true });
+    writeFileSync(join(v1, ".cache-complete"), "", "utf8");
+    writeFileSync(join(v2, ".cache-complete"), "", "utf8");
+    utimesSync(
+      join(v1, ".cache-complete"),
+      new Date(1_700_000_000_000),
+      new Date(1_700_000_000_000),
+    );
+    utimesSync(
+      join(v2, ".cache-complete"),
+      new Date(1_700_000_010_000),
+      new Date(1_700_000_010_000),
+    );
+    writeSkill(join(v1, "skills"), "acme-deploy", ["---", "description: Old v1", "---"].join("\n"));
+    const v2Skill = writeSkill(
+      join(v2, "skills"),
+      "acme-deploy",
+      ["---", "description: Latest v2", "---"].join("\n"),
+    );
+    writeSkill(
+      join(v3, "skills"),
+      "acme-deploy",
+      ["---", "description: Incomplete v3", "---"].join("\n"),
+    );
+
+    // Public marketplace plugin should NOT force userInvocationOnly
+    const pubBase = join(
+      homeDir,
+      ".cursor",
+      "plugins",
+      "cache",
+      "cursor-public",
+      "pub-plug",
+      "1.0",
+    );
+    mkdirSync(pubBase, { recursive: true });
+    writeFileSync(join(pubBase, ".cache-complete"), "", "utf8");
+    writeFileSync(
+      join(pubBase, "SKILL.md"),
+      ["---", "description: Public single skill", "---"].join("\n"),
+      "utf8",
+    );
+
+    const service = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({}),
+      listCursorEnabledPlugins: async () => [
+        { name: "deploy", marketplace: "acme-corp" },
+        { name: "pub-plug", marketplace: "cursor-public" },
+      ],
+    });
+
+    const result = await service.listSkills({ harnessId: "cursor", cwd: nestedCwd });
+    const byName = new Map(result.skills.map((s) => [s.name, s]));
+
+    expect([...byName.keys()].sort()).toEqual([
+      "acme-deploy",
+      "builtin-sync",
+      "linked-outside",
+      "plug-skill",
+      "pub-plug",
+      "repo-codex",
+      "shared",
+      "user-claude",
+    ]);
+    expect(byName.get("shared")).toEqual({
+      name: "shared",
+      displayName: "Shared Closest",
+      description: "Closest wins",
+      scope: "project",
+      path: closestPath,
+      userInvocationOnly: false,
+    });
+    expect(byName.get("repo-codex")).toMatchObject({
+      scope: "project",
+      path: repoCodexPath,
+    });
+    expect(byName.get("user-claude")).toMatchObject({
+      scope: "user",
+      path: userClaudePath,
+      userInvocationOnly: true,
+    });
+    expect(byName.get("builtin-sync")).toMatchObject({
+      scope: "user",
+      path: builtinPath,
+    });
+    expect(byName.get("plug-skill")).toMatchObject({
+      name: "plug-skill",
+      displayName: "Plug Skill",
+      scope: "user",
+      path: localPluginSkill,
+      userInvocationOnly: false,
+    });
+    // Non-cursor-public plugin forces userInvocationOnly: true
+    expect(byName.get("acme-deploy")).toMatchObject({
+      description: "Latest v2",
+      scope: "user",
+      path: v2Skill,
+      userInvocationOnly: true,
+    });
+    // cursor-public plugin does not force userInvocationOnly
+    expect(byName.get("pub-plug")).toMatchObject({
+      description: "Public single skill",
+      scope: "user",
+      userInvocationOnly: false,
+    });
+    expect(byName.has("ide-only")).toBe(false);
+    expect(byName.has("not-user-invocable")).toBe(false);
+    expect(byName.has("dep-skill")).toBe(false);
+    expect(byName.has("nested-outside-child")).toBe(false);
+  });
+
+  it("keeps $HOME skills in user scope when $HOME itself is a dotfiles git repo", async () => {
+    const homeDir = realpathSync(makeTempDir("koto-cursor-dotfile-home-"));
+    mkdirSync(join(homeDir, ".git"), { recursive: true });
+    const projectDir = join(homeDir, "work", "app");
+    mkdirSync(projectDir, { recursive: true });
+
+    const homeSkillPath = writeSkill(
+      join(homeDir, ".cursor", "skills"),
+      "home-dotfile-skill",
+      ["---", "description: Home dotfiles skill", "---"].join("\n"),
+    );
+
+    const service = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({}),
+    });
+
+    const result = await service.listSkills({ harnessId: "cursor", cwd: projectDir });
+    expect(result.skills).toEqual([
+      {
+        name: "home-dotfile-skill",
+        description: "Home dotfiles skill",
+        scope: "user",
+        path: homeSkillPath,
+        userInvocationOnly: false,
+      },
+    ]);
   });
 });

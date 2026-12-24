@@ -1040,6 +1040,14 @@ export class MachineDaemon {
             ...this.options.cursorOptions,
             authPath: this.paths.cursorAuthPath,
             getEnv: () => this.getChildProcessEnv(),
+            ...(this.options.cursorOptions?.listSkills === undefined
+              ? {
+                  listSkills: async (cwd: string) =>
+                    this.skillDiscovery !== null
+                      ? (await this.skillDiscovery.listSkills({ harnessId: "cursor", cwd })).skills
+                      : [],
+                }
+              : {}),
             ...(this.options.cursorOptions?.onAuthChanged === undefined
               ? {
                   onAuthChanged: async () => {

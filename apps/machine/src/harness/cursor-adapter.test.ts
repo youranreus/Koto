@@ -1,14 +1,20 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKModel } from "@cursor/sdk";
 import {
   type EventFrame,
+  harnessSkillsListResultSchema,
+  type RuntimeRequest,
   sessionCreateResultSchema,
   sessionHandoffResultSchema,
   sessionPromptResultSchema,
   sessionSnapshotSchema,
   sessionStrategyUpdateResultSchema,
+  sessionUserMessagePayloadSchema,
+  subscriptionUsageSchema,
   type ToolCallSummary,
 } from "@koto/protocol";
 import { isKotoTransportError, LocalLoopbackAdapter, sessionChannel } from "@koto/transport";
@@ -769,5 +775,445 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
     expect(snap.session.status).toBe("failed");
     // Turn 2 must NEVER have been sent to Cursor worker!
     expect(fakeCursor.sendCalls).toHaveLength(1);
+  });
+
+  it("delivers Koto Runtime Context & Project Instructions incrementally, defers on leading slash/skill commands, and resends on resume or compaction", async () => {
+    const { adapter, fake, dir } = createAdapterWithFake();
+    const handle = await adapter.createSession({
+      sessionId: "s-ctx",
+      cwd: dir,
+      runtimeMode: "auto",
+      interactionMode: "default",
+    });
+
+    const noopCallbacks = {
+      onTextDelta: () => {},
+      onThinkingDelta: () => {},
+      onToolCall: () => {},
+      onToolCallUpdate: () => {},
+    };
+    const send = (
+      prompt: string,
+      dynamic = "<koto_runtime>v1</koto_runtime>",
+      projectInstructions?: string,
+    ) =>
+      adapter.prompt(
+        {
+          sessionId: "s-ctx",
+          harnessSessionId: handle.harnessSessionId,
+          prompt,
+          runtimeMode: "auto",
+          interactionMode: "default",
+          runtimeContext: {
+            stable: "<koto_context>host</koto_context>",
+            dynamic,
+            ...(projectInstructions !== undefined ? { projectInstructions } : {}),
+          },
+        },
+        noopCallbacks,
+      );
+
+    // 1. Slash command & leading $skill defer runtime context
+    await send("/help");
+    expect(fake.sendCalls.at(-1)?.message).toBe("/help");
+    await send("$review check");
+    expect(fake.sendCalls.at(-1)?.message).toBe("$review check");
+
+    // 2. First normal turn prepends stable + dynamic + projectInstructions
+    await send("first turn", "<koto_runtime>v1</koto_runtime>", "Use strict TS");
+    expect(fake.sendCalls.at(-1)?.message).toBe(
+      "<koto_context>host</koto_context>\n\n<koto_runtime>v1</koto_runtime>\n\nUser project instructions (replace any previous project instructions, subject to existing permissions):\nUse strict TS\n\nfirst turn",
+    );
+
+    // 3. Unchanged turn omits all runtime context
+    await send("second turn", "<koto_runtime>v1</koto_runtime>", "Use strict TS");
+    expect(fake.sendCalls.at(-1)?.message).toBe("second turn");
+
+    // 4. Dynamic change sends only dynamic; clearing projectInstructions sends cleared notice
+    await send("third turn", "<koto_runtime>v2</koto_runtime>", "");
+    expect(fake.sendCalls.at(-1)?.message).toBe(
+      "<koto_runtime>v2</koto_runtime>\n\nUser project instructions cleared. Disregard previous project instructions.\n\nthird turn",
+    );
+
+    // 5. Inline auto-compaction clears confirmed context -> next turn resends stable + dynamic
+    await send("AUTO_COMPACT", "<koto_runtime>v2</koto_runtime>", "");
+    expect(fake.sendCalls.at(-1)?.message).toBe("AUTO_COMPACT");
+    await send("after auto compact", "<koto_runtime>v2</koto_runtime>", "");
+    expect(fake.sendCalls.at(-1)?.message).toContain("<koto_context>host</koto_context>");
+    expect(fake.sendCalls.at(-1)?.message).toContain("<koto_runtime>v2</koto_runtime>");
+
+    // 6. Manual /compress routes to summarize and clears confirmed context -> next turn resends
+    await send("/compress", "<koto_runtime>v2</koto_runtime>", "");
+    expect(fake.summarizeCalls).toHaveLength(1);
+    await send("after manual compress", "<koto_runtime>v2</koto_runtime>", "");
+    expect(fake.sendCalls.at(-1)?.message).toContain("<koto_context>host</koto_context>");
+
+    // 7. Resume session clears confirmed context -> next turn resends
+    await adapter.unloadSession("s-ctx");
+    await adapter.resumeSession({
+      sessionId: "s-ctx",
+      harnessSessionId: handle.harnessSessionId,
+      cwd: dir,
+      runtimeMode: "auto",
+      interactionMode: "default",
+    });
+    await send("after resume", "<koto_runtime>v2</koto_runtime>", "");
+    expect(fake.sendCalls.at(-1)?.message).toContain("<koto_context>host</koto_context>");
+  });
+
+  it("merges local koto MCP with workspace .cursor/mcp.json (koto takes precedence), suppresses instructions on InlineMcpServersBlockedError, and redacts koto query outputs on timeline", async () => {
+    const userHome = realpathSync(makeTempDir("cursor-mcp-merge-home-"));
+    const projDir = realpathSync(makeTempDir("cursor-mcp-merge-proj-"));
+    mkdirSync(join(projDir, ".cursor"), { recursive: true });
+    writeFileSync(
+      join(projDir, ".cursor", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          koto: { command: `\${workspaceFolder}/fake-koto` },
+          workspaceTool: { command: `\${workspaceFolder}/bin/ws-tool` },
+        },
+      }),
+      "utf8",
+    );
+
+    const blockedEvents: Array<{ sessionId: string; servers: readonly string[] }> = [];
+    const { adapter, fake } = createAdapterWithFake(
+      { blockedMcpServers: ["koto"] },
+      {
+        userHome,
+        onBlockedMcpServers: (sessionId, servers) => blockedEvents.push({ sessionId, servers }),
+      },
+    );
+
+    // 1. Blocked koto server: attempt 1 fails with InlineMcpServersBlockedError -> retry strips koto & omits Koto MCP instructions!
+    const handle = await adapter.createSession({
+      sessionId: "s-mcp-blocked",
+      cwd: projDir,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+
+    await adapter.prompt(
+      {
+        sessionId: "s-mcp-blocked",
+        harnessSessionId: handle.harnessSessionId,
+        prompt: "hello",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        runtimeContext: {
+          stable: "<koto_context>host</koto_context>",
+          dynamic: "<koto_runtime>v1</koto_runtime>",
+        },
+        kotoMcp: {
+          command: "node",
+          args: ["-e", "bridge"],
+          env: { KOTO_MCP_TOKEN: "secret-tok" },
+          enableDynamicDiscovery: () => {},
+          instructions: () => "KOTO_LOCAL_TOOL_INSTRUCTIONS",
+        },
+      },
+      {
+        onTextDelta: () => {},
+        onThinkingDelta: () => {},
+        onToolCall: () => {},
+        onToolCallUpdate: () => {},
+      },
+    );
+
+    expect(blockedEvents).toEqual([{ sessionId: "s-mcp-blocked", servers: ["koto"] }]);
+    expect(fake.sendCalls[0]?.options?.mcpServers).toEqual({
+      workspaceTool: {
+        type: "stdio",
+        command: `${projDir}/bin/ws-tool`,
+        cwd: projDir,
+      },
+    });
+    const retriedPrompt = String(fake.sendCalls[0]?.message);
+    expect(retriedPrompt).toContain("<koto_context>host</koto_context>");
+    expect(retriedPrompt).not.toContain("KOTO_LOCAL_TOOL_INSTRUCTIONS");
+
+    // 2. Allowed koto server: koto takes precedence over workspace "koto", includes instructions, and summarizes koto_session_read without leaking private transcripts
+    const { adapter: okAdapter, fake: okFake } = createAdapterWithFake({}, { userHome });
+    const okHandle = await okAdapter.createSession({
+      sessionId: "s-mcp-ok",
+      cwd: projDir,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    const toolEvents: Array<ToolCallSummary | HarnessToolCallUpdate> = [];
+    await okAdapter.prompt(
+      {
+        sessionId: "s-mcp-ok",
+        harnessSessionId: okHandle.harnessSessionId,
+        prompt: "KOTO_CALL",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        runtimeContext: {
+          stable: "<koto_context>host</koto_context>",
+          dynamic: "<koto_runtime>v1</koto_runtime>",
+        },
+        kotoMcp: {
+          command: "node",
+          args: ["-e", "real-koto-bridge"],
+          env: { KOTO_MCP_TOKEN: "secret-tok" },
+          enableDynamicDiscovery: () => {},
+          instructions: () => "KOTO_LOCAL_TOOL_INSTRUCTIONS",
+        },
+      },
+      {
+        onTextDelta: () => {},
+        onThinkingDelta: () => {},
+        onToolCall: (tc) => toolEvents.push(tc),
+        onToolCallUpdate: (u) => toolEvents.push(u),
+      },
+    );
+    expect(okFake.sendCalls[0]?.options?.mcpServers).toMatchObject({
+      koto: {
+        type: "stdio",
+        command: "node",
+        args: ["-e", "real-koto-bridge"],
+      },
+      workspaceTool: {
+        type: "stdio",
+        command: `${projDir}/bin/ws-tool`,
+      },
+    });
+    expect(String(okFake.sendCalls[0]?.message)).toContain("KOTO_LOCAL_TOOL_INSTRUCTIONS");
+    const serializedTools = JSON.stringify(toolEvents);
+    expect(serializedTools).toContain("koto_session_read");
+    expect(serializedTools).toContain("target-b");
+    expect(serializedTools).not.toContain("private-transcript");
+    expect(serializedTools).not.toContain("cursor-secret");
+  });
+
+  it("supports live koto MCP, koto_ask_user sync Structured Question, harness.usage.read, harness.skills.list, and auto title via MachineDaemon RPC", async () => {
+    const tmpRoot = realpathSync(makeTempDir("koto-cursor-t3-e2e-"));
+    const baseDir = join(tmpRoot, "koto-home");
+    const projectDir = join(tmpRoot, "demo-project");
+    const fakeHome = join(tmpRoot, "fake-home");
+    mkdirSync(join(projectDir, ".cursor", "skills", "review"), { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+    writeFileSync(
+      join(projectDir, ".cursor", "skills", "review", "SKILL.md"),
+      ["---", "description: Review code", "---", "Inspect diffs carefully."].join("\n"),
+      "utf8",
+    );
+
+    // Loopback stub for both catalog (/v1/me, /v1/models) and subscription usage (/auth/exchange_user_api_key, /aiserver.v1.DashboardService/GetCurrentPeriodUsage)
+    let usageHits = 0;
+    const httpServer = createServer((req, res) => {
+      if (req.url === "/v1/me") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            apiKeyName: "koto-key",
+            createdAt: "2026-01-01T00:00:00Z",
+            userEmail: "dev@koto.local",
+          }),
+        );
+        return;
+      }
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            items: [{ id: "grok-code", displayName: "Grok Code" }],
+          }),
+        );
+        return;
+      }
+      if (req.url === "/auth/exchange_user_api_key") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ accessToken: "exchanged-access-token" }));
+        return;
+      }
+      if (req.url === "/aiserver.v1.DashboardService/GetCurrentPeriodUsage") {
+        usageHits += 1;
+        const cycleStartMs = Date.now() - 5 * 24 * 60 * 60 * 1000;
+        const cycleEndMs = Date.now() + 25 * 24 * 60 * 60 * 1000;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            billingCycleStart: String(cycleStartMs),
+            billingCycleEnd: String(cycleEndMs),
+            planUsage: {
+              totalPercentUsed: 27.5,
+              autoPercentUsed: 15,
+              apiPercentUsed: 12.5,
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+    const stubUrl = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          httpServer.close(() => resolve());
+        }),
+    );
+
+    const paths = resolveMachinePaths(baseDir);
+    ensureMachineDirectories(paths);
+    saveMachineConfig(
+      paths.configPath,
+      createDefaultMachineConfig({
+        name: "cursor-t3-machine",
+        maxRuntimeMode: "full-access",
+      }),
+    );
+
+    const fakeCursor = createFakeCursorSdk({
+      textGenerateHandler: async () => ({
+        id: "title-gen-1",
+        status: "finished",
+        result: JSON.stringify({ title: "部署环境确认与问答" }),
+      }),
+    });
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({ HOME: fakeHome }),
+      autoProbeHarnessesOnStart: false,
+      skillDiscoveryOptions: { getHomeDir: () => fakeHome },
+      cursorOptions: {
+        store: fakeCursor.store,
+        workerClient: fakeCursor.workerClient,
+        backendUrl: stubUrl,
+        usageApiEndpoint: stubUrl,
+        usageExchangeEndpoint: stubUrl,
+        userHome: fakeHome,
+      },
+    });
+    const discovery = await daemon.start();
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+    });
+    const conn = await adapter.connect();
+    const mux = conn.createStreamMux();
+    cleanups.push(async () => {
+      await conn.close();
+      await daemon.shutdown({ drainTimeoutMs: 2_000 });
+    });
+
+    // 1. Refresh catalog so cursor is "ready", then verify harness.usage.read & 60s caching
+    await mux.request("harness.catalog.refresh", { harnessIds: ["cursor"] });
+    const usage1 = subscriptionUsageSchema.parse(
+      await mux.request("harness.usage.read", { harnessId: "cursor" }),
+    );
+    expect(usage1.status).toBe("ready");
+    expect(usage1.windows).toMatchObject([
+      { id: "totalPercentUsed", usedPercent: 27.5 },
+      { id: "autoPercentUsed", usedPercent: 15 },
+      { id: "apiPercentUsed", usedPercent: 12.5 },
+    ]);
+    // Second read hits 60s cache
+    const usage2 = subscriptionUsageSchema.parse(
+      await mux.request("harness.usage.read", { harnessId: "cursor" }),
+    );
+    expect(usage2.windows).toEqual(usage1.windows);
+    expect(usageHits).toBe(1);
+
+    // 2. Verify harness.skills.list RPC discovers Cursor skills
+    const skillsRes = harnessSkillsListResultSchema.parse(
+      await mux.request("harness.skills.list", { harnessId: "cursor", cwd: projectDir }),
+    );
+    expect(skillsRes.skills).toMatchObject([{ name: "review", scope: "project" }]);
+
+    // 3. Register project, create session, trigger LIVE_MCP_ASK -> koto_ask_user -> sync RuntimeRequest -> respond!
+    const projectRes = (await mux.request(
+      "project.register",
+      { rootPath: projectDir, name: "Demo" },
+      { clientActionId: "t3-reg-1" },
+    )) as { project: { projectId: string } };
+    const created = sessionCreateResultSchema.parse(
+      await mux.request(
+        "session.create",
+        { projectId: projectRes.project.projectId, harnessId: "cursor" },
+        { clientActionId: "t3-cur-create" },
+      ),
+    );
+    const sessionId = created.session.sessionId;
+
+    const events: EventFrame[] = [];
+    mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) events.push(ev);
+    });
+    await mux.subscribe({
+      id: "sub-t3-cur",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    await mux.request(
+      "session.prompt",
+      { sessionId, prompt: "LIVE_MCP_ASK 请确认部署环境" },
+      { clientActionId: "t3-cur-ask" },
+    );
+
+    const reqEv = await waitFor(() =>
+      events.find((e) => e.event === "session.runtime_request.created"),
+    );
+    const runtimeReq = (reqEv.payload as { request: RuntimeRequest }).request;
+    expect(runtimeReq).toMatchObject({
+      sessionId,
+      kind: "elicitation",
+      requestedSchema: {
+        dismissible: true,
+        questions: [{ id: "deploy_env", question: "部署到哪个环境？" }],
+      },
+    });
+
+    await mux.request(
+      "session.runtime_request.respond",
+      {
+        sessionId,
+        requestId: runtimeReq.requestId,
+        decision: "accept",
+        responsePayload: { deploy_env: "production" },
+      },
+      { clientActionId: "t3-cur-ask-reply" },
+    );
+
+    await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+
+    // Verify assistant reply received structured answer via real stdio MCP bridge
+    const assistantEv = events.find((e) => e.event === "session.assistant_message");
+    const mcpResult = JSON.parse(
+      String((assistantEv?.payload as { text?: string } | undefined)?.text),
+    );
+    expect(mcpResult.listed).toEqual(
+      expect.arrayContaining([
+        "koto_capabilities",
+        "koto_tool_search",
+        "koto_tool_call",
+        "koto_ask_user",
+      ]),
+    );
+    expect(mcpResult.answer).toEqual({
+      action: "accept",
+      content: { deploy_env: "production" },
+    });
+
+    // Verify Koto SessionTimeline stores ONLY raw user message (never prepended <koto_context>!)
+    const snap = sessionSnapshotSchema.parse(await mux.request("session.snapshot", { sessionId }));
+    const userEv = snap.recentEvents.find((e) => e.event === "session.user_message");
+    expect(sessionUserMessagePayloadSchema.parse(userEv?.payload).text).toBe(
+      "LIVE_MCP_ASK 请确认部署环境",
+    );
+    expect(String(fakeCursor.sendCalls[0]?.message)).toContain("<koto_context>");
+
+    // Verify auto Session Title was generated via worker textGenerate and persisted
+    await waitFor(
+      () => daemon.getStore().getSession(sessionId)?.title === "部署环境确认与问答",
+      5_000,
+    );
+    expect(fakeCursor.textGenerateCalls.length).toBeGreaterThanOrEqual(1);
   });
 });

@@ -135,6 +135,7 @@ export {
   CursorSandboxUnavailableError,
   createDefaultCursorCapabilities,
   deriveCursorAgentPolicy,
+  translateCursorSkillPrompt,
 } from "./harness/cursor-adapter.ts";
 export {
   CursorAuthError,
@@ -171,12 +172,27 @@ export {
   resolveCursorCredential,
 } from "./harness/cursor-credentials.ts";
 export {
+  cursorProjectSlug,
+  parseCursorJsonc,
+  type ResolveCursorWorkspaceMcpOptions,
+  resolveCursorWorkspaceMcpServers,
+} from "./harness/cursor-mcp.ts";
+export {
   buildCursorHarnessModels,
   cursorParameterPriority,
   findCursorSdkModel,
   resolveCursorContextWindowTokens,
   resolveCursorModelSelection,
 } from "./harness/cursor-model.ts";
+export {
+  CURSOR_USAGE_TIMEOUT_MS,
+  type CursorUsagePlanPayload,
+  type CursorUsageResponsePayload,
+  DEFAULT_CURSOR_USAGE_API_ENDPOINT,
+  mapCursorUsageResponseToWindows,
+  type ReadCursorSubscriptionUsageOptions,
+  readCursorSubscriptionUsage,
+} from "./harness/cursor-usage.ts";
 export {
   type CursorWorkerRuntime,
   type CursorWorkerRuntimeDeps,
@@ -211,6 +227,7 @@ export {
 } from "./harness/cursor-worker-client.ts";
 export {
   type CodexSkillsLister,
+  type CursorEnabledPlugin,
   DEFAULT_CLAUDE_MANAGED_SKILL_DIRS,
   DEFAULT_SKILL_CACHE_TTL_MS,
   type HarnessSkillDiscoveryOptions,

@@ -1,13 +1,25 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { AcpHarnessAdapter } from "./acp-adapter.ts";
 import { AntigravityHarnessAdapter } from "./antigravity-adapter.ts";
 import { ClaudeHarnessAdapter } from "./claude-adapter.ts";
 import { CodexHarnessAdapter } from "./codex-adapter.ts";
+import { CursorHarnessAdapter } from "./cursor-adapter.ts";
 import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
+import { createFakeCursorSdk } from "./fake-cursor-sdk.ts";
 
-const targets = ["codex", "claude", "acp", "agy"] as const;
+const targets = ["codex", "claude", "acp", "agy", "cursor"] as const;
 async function connect(target: (typeof targets)[number], flag?: string) {
   const sdk = createFakeClaudeSdk();
+  const cursorDir = target === "cursor" ? mkdtempSync(join(tmpdir(), "koto-mcp-cursor-")) : "";
+  if (cursorDir) {
+    onTestFinished(() => rmSync(cursorDir, { recursive: true, force: true }));
+  }
+  const cursorSdk = createFakeCursorSdk({
+    ...(flag === "--reject-mcp" ? { blockedMcpServers: ["koto"] } : {}),
+  });
   const options = {
     command: process.execPath,
     args: [
@@ -33,16 +45,23 @@ async function connect(target: (typeof targets)[number], flag?: string) {
               return query;
             },
           })
-        : target === "agy"
-          ? new AntigravityHarnessAdapter(options)
-          : new AcpHarnessAdapter({ ...options, harnessId: "acp" });
+        : target === "cursor"
+          ? new CursorHarnessAdapter({
+              authPath: join(cursorDir, "cursor-auth.json"),
+              store: cursorSdk.store,
+              workerClient: cursorSdk.workerClient,
+              userHome: cursorDir,
+            })
+          : target === "agy"
+            ? new AntigravityHarnessAdapter(options)
+            : new AcpHarnessAdapter({ ...options, harnessId: "acp" });
   onTestFinished(() => adapter.dispose());
   let online = true;
   let dynamic = false;
   const input = {
     sessionId: "mcp",
     cwd: process.cwd(),
-    runtimeMode: "approval-required",
+    runtimeMode: target === "cursor" ? "auto" : "approval-required",
     interactionMode: "default",
     runtimeContext: { stable: "host", dynamic: "branch" },
     kotoMcp: {
@@ -80,9 +99,14 @@ async function connect(target: (typeof targets)[number], flag?: string) {
               servers: Object.keys(sdk.capturedOptions.at(-1)?.mcpServers ?? {}),
               prompt: sdk.receivedPrompts.at(-1),
             }
-          : prompt.includes("PERMISSION")
-            ? { text }
-            : JSON.parse(text || "{}");
+          : target === "cursor"
+            ? {
+                servers: Object.keys(cursorSdk.sendCalls.at(-1)?.options?.mcpServers ?? {}),
+                prompt: cursorSdk.sendCalls.at(-1)?.message,
+              }
+            : prompt.includes("PERMISSION")
+              ? { text }
+              : JSON.parse(text || "{}");
       return {
         servers: wire.servers ?? wire.extras?.servers,
         context: JSON.stringify(wire),
