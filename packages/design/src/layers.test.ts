@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import manifest from "../../design-tokens/icons-manifest.json" with { type: "json" };
 import { ControlsExample, ControlsShowcase } from "./examples.tsx";
 import { ICON_NAMES } from "./index.tsx";
 import {
@@ -103,7 +104,7 @@ describe("DesignProvider theme control", () => {
   });
 
   it("exports all manifest Kubai Line icon names", () => {
-    expect(ICON_NAMES.length).toBe(133);
+    expect([...ICON_NAMES].sort()).toEqual([...manifest.icons].sort());
     expect(ICON_NAMES).toContain("copy");
     expect(ICON_NAMES).toContain("check");
     expect(ICON_NAMES).toContain("search");
