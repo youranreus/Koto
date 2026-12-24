@@ -4,7 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { HARNESS_TERMINAL_ACTIONS } from "../desktop/system-controller.ts";
 import type { LocalView } from "../onboarding-types.ts";
 import { thinkingLevelName } from "../session-options.tsx";
-import { settingsGesture } from "../settings-access.ts";
+import {
+  type HarnessAuthSettingsRequest,
+  type SettingsResult,
+  settingsGesture,
+} from "../settings-access.ts";
 import type { SystemIntent } from "../system-types.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
 
@@ -178,16 +182,28 @@ function formatAccountSummary(h: HarnessCatalogViewItem): string | undefined {
   return h.account?.email ? `已认证身份：${parts.join(" · ")}` : `当前套餐：${parts.join(" · ")}`;
 }
 
+export type HarnessAuthAction =
+  | { readonly action: "start"; readonly harnessId: HarnessId }
+  | { readonly action: "poll"; readonly harnessId: HarnessId; readonly loginId: string }
+  | { readonly action: "cancel"; readonly harnessId: HarnessId; readonly loginId?: string }
+  | { readonly action: "logout"; readonly harnessId: HarnessId };
+
 export interface HarnessSettingsPanelProps {
   readonly harnesses: readonly HarnessCatalogViewItem[];
   readonly configs?: readonly HarnessConfigRecord[] | undefined;
   readonly targetKey?: string | undefined;
   readonly connected: boolean;
+  readonly remote?: boolean | undefined;
   readonly defaultHarnessId?: string | undefined;
   readonly onSelectDefaultHarness: (harnessId: string) => void;
   readonly onLoadConfigs?: () => Promise<void>;
   readonly onSaveTool: (patch: HarnessConfigPatch) => Promise<boolean>;
   readonly onProbe: () => Promise<boolean>;
+  readonly onHarnessAuth?:
+    | ((request: HarnessAuthAction) => Promise<SettingsResult | undefined>)
+    | undefined;
+  readonly onOpenAuthUrl?: ((url: string) => void) | undefined;
+  readonly onRefreshAfterAuth?: (() => void) | undefined;
   readonly onRunTerminalAction?:
     | ((intent: Extract<SystemIntent, { kind: "terminal" }>) => void)
     | undefined;
@@ -199,11 +215,15 @@ export function HarnessSettingsPanel({
   configs,
   targetKey,
   connected,
+  remote,
   defaultHarnessId,
   onSelectDefaultHarness,
   onLoadConfigs,
   onSaveTool,
   onProbe,
+  onHarnessAuth,
+  onOpenAuthUrl,
+  onRefreshAfterAuth,
   onRunTerminalAction,
   onToast,
 }: HarnessSettingsPanelProps) {
@@ -273,10 +293,14 @@ export function HarnessSettingsPanel({
         config={activeConfig}
         targetKey={targetKey}
         connected={connected}
+        remote={remote}
         isDefaultHarness={defaultHarnessId === active.id}
         onSelectDefaultHarness={onSelectDefaultHarness}
         onSaveTool={onSaveTool}
         onProbe={onProbe}
+        onHarnessAuth={onHarnessAuth}
+        onOpenAuthUrl={onOpenAuthUrl}
+        onRefreshAfterAuth={onRefreshAfterAuth}
         onRunTerminalAction={onRunTerminalAction}
         onToast={onToast}
       />
@@ -289,10 +313,16 @@ interface HarnessDetailSectionProps {
   readonly config?: HarnessConfigRecord | undefined;
   readonly targetKey?: string | undefined;
   readonly connected: boolean;
+  readonly remote?: boolean | undefined;
   readonly isDefaultHarness: boolean;
   readonly onSelectDefaultHarness: (harnessId: string) => void;
   readonly onSaveTool: (patch: HarnessConfigPatch) => Promise<boolean>;
   readonly onProbe: () => Promise<boolean>;
+  readonly onHarnessAuth?:
+    | ((request: HarnessAuthAction) => Promise<SettingsResult | undefined>)
+    | undefined;
+  readonly onOpenAuthUrl?: ((url: string) => void) | undefined;
+  readonly onRefreshAfterAuth?: (() => void) | undefined;
   readonly onRunTerminalAction?:
     | ((intent: Extract<SystemIntent, { kind: "terminal" }>) => void)
     | undefined;
@@ -304,15 +334,26 @@ function HarnessDetailSection({
   config,
   targetKey,
   connected,
+  remote,
   isDefaultHarness,
   onSelectDefaultHarness,
   onSaveTool,
   onProbe,
+  onHarnessAuth,
+  onOpenAuthUrl,
+  onRefreshAfterAuth,
   onRunTerminalAction,
   onToast,
 }: HarnessDetailSectionProps) {
   const harnessId = harness.id as HarnessId;
   const runtimeMeta = HARNESS_RUNTIME_META[harnessId] ?? HARNESS_RUNTIME_META.acp;
+  const requiresCliPath = harness.capabilities?.requiresCliPath !== false && harnessId !== "cursor";
+  const supportsBrowserOAuth = harnessId === "cursor";
+  const isApiKeyOverride = supportsBrowserOAuth && harness.authSource === "api_key";
+  const isOAuthAuthenticated =
+    supportsBrowserOAuth &&
+    !isApiKeyOverride &&
+    (harness.status === "ready" || harness.authSource === "oauth");
   const defaultDisplayName = harness.defaultDisplayName ?? harness.name;
   const versionBadge = formatVersionBadge(harness.version);
   const accountSummary = formatAccountSummary(harness);
@@ -335,6 +376,11 @@ function HarnessDetailSection({
   const [newModelId, setNewModelId] = useState("");
   const [newModelName, setNewModelName] = useState("");
   const [probing, setProbing] = useState(false);
+  const [authPending, setAuthPending] = useState(false);
+  const [authLogin, setAuthLogin] = useState<
+    { readonly loginId: string; readonly authorizationUrl?: string | undefined } | undefined
+  >(undefined);
+  const pollInflightRef = useRef(false);
 
   // Optimistic local state for instantaneous toggles & default selection without disabling controls.
   // Each override stores the server baseline it was applied against, so it expires automatically
@@ -412,11 +458,144 @@ function HarnessDetailSection({
   const totalHiddenCount = harness.models.filter((m) => hiddenSet.has(m.id)).length;
   const allHidden = totalModelsCount > 0 && totalHiddenCount >= totalModelsCount;
 
-  const disconnected = !connected;
+  const disconnected = !connected || Boolean(remote);
+  const authDisconnected = !connected;
   const toolGesture = targetKey
     ? settingsGesture({ kind: "tool", targetKey, patch: { harnessId, enabled: true } })
     : undefined;
   const probeGesture = targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined;
+  const authStartGesture = targetKey
+    ? settingsGesture({
+        kind: "harnessAuth",
+        targetKey,
+        action: "start",
+        harnessId,
+      } satisfies HarnessAuthSettingsRequest)
+    : undefined;
+  const authCancelGesture = targetKey
+    ? settingsGesture({
+        kind: "harnessAuth",
+        targetKey,
+        action: "cancel",
+        harnessId,
+      } satisfies HarnessAuthSettingsRequest)
+    : undefined;
+  const authLogoutGesture = targetKey
+    ? settingsGesture({
+        kind: "harnessAuth",
+        targetKey,
+        action: "logout",
+        harnessId,
+      } satisfies HarnessAuthSettingsRequest)
+    : undefined;
+
+  useEffect(() => {
+    if (!authLogin || !onHarnessAuth || !connected) return;
+    let active = true;
+    const poll = async () => {
+      if (!active || pollInflightRef.current) return;
+      pollInflightRef.current = true;
+      try {
+        const res = await onHarnessAuth({
+          action: "poll",
+          harnessId,
+          loginId: authLogin.loginId,
+        });
+        if (!active || !res || !("authPoll" in res)) return;
+        const { status } = res.authPoll;
+        if (status === "completed") {
+          setAuthLogin(undefined);
+          onRefreshAfterAuth?.();
+          onToast?.({ message: "已登录 Grok Build" });
+        } else if (status === "failed") {
+          setAuthLogin(undefined);
+          onToast?.({ message: "Grok Build 登录失败，请稍后重试", tone: "danger" });
+        } else if (status === "cancelled") {
+          setAuthLogin(undefined);
+          onToast?.({ message: "已取消登录" });
+        }
+      } catch {
+        // Keep polling while user completes browser login; explicit cancel stops it.
+      } finally {
+        pollInflightRef.current = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authLogin, connected, harnessId, onHarnessAuth, onRefreshAfterAuth, onToast]);
+
+  async function handleStartOAuth() {
+    if (authDisconnected || authPending || !onHarnessAuth || isApiKeyOverride) return;
+    setAuthPending(true);
+    try {
+      const res = await onHarnessAuth({ action: "start", harnessId });
+      if (!res || !("authStart" in res)) {
+        onToast?.({ message: "无法启动 Grok Build 登录，请稍后重试", tone: "danger" });
+        return;
+      }
+      const { loginId, status, authorizationUrl, browserOpened, browserWarning } = res.authStart;
+      if (status === "completed") {
+        setAuthLogin(undefined);
+        onRefreshAfterAuth?.();
+        onToast?.({ message: "已登录 Grok Build" });
+      } else if (status === "failed") {
+        setAuthLogin(undefined);
+        onToast?.({ message: "无法启动 Grok Build 登录，请稍后重试", tone: "danger" });
+      } else if (status === "cancelled") {
+        setAuthLogin(undefined);
+        onToast?.({ message: "已取消登录" });
+      } else {
+        setAuthLogin({ loginId, authorizationUrl });
+        if (browserWarning) {
+          onToast?.({ message: browserWarning });
+        } else if (browserOpened) {
+          onToast?.({ message: "已在浏览器中打开 Grok Build 登录页" });
+        } else if (authorizationUrl) {
+          onToast?.({ message: "请点击「打开登录页」完成浏览器授权" });
+        }
+      }
+    } catch {
+      onToast?.({ message: "无法启动 Grok Build 登录，请检查设备连接后重试", tone: "danger" });
+    } finally {
+      setAuthPending(false);
+    }
+  }
+
+  async function handleCancelOAuth() {
+    if (authDisconnected || !onHarnessAuth || !authLogin) return;
+    const loginId = authLogin.loginId;
+    setAuthLogin(undefined);
+    try {
+      await onHarnessAuth({ action: "cancel", harnessId, loginId });
+      onToast?.({ message: "已取消登录" });
+    } catch {
+      onToast?.({ message: "已停止等待登录" });
+    }
+  }
+
+  async function handleLogoutOAuth() {
+    if (authDisconnected || authPending || !onHarnessAuth || isApiKeyOverride) return;
+    setAuthPending(true);
+    try {
+      const res = await onHarnessAuth({ action: "logout", harnessId });
+      if (res && "authLogout" in res) {
+        setAuthLogin(undefined);
+        onRefreshAfterAuth?.();
+        onToast?.({ message: "已退出 Grok Build 登录" });
+      } else {
+        onToast?.({ message: "退出登录失败，请稍后重试", tone: "danger" });
+      }
+    } catch {
+      onToast?.({ message: "退出登录失败，请检查设备连接后重试", tone: "danger" });
+    } finally {
+      setAuthPending(false);
+    }
+  }
 
   async function commitPatch(
     patch: HarnessConfigPatch,
@@ -697,13 +876,96 @@ function HarnessDetailSection({
               harness.unavailable &&
               !harness.installHint &&
               harness.statusMessage && <small>{harness.statusMessage}</small>}
-            {effectiveEnabled && !harness.unavailable && !accountSummary && (
+            {effectiveEnabled && !harness.unavailable && !accountSummary && !isApiKeyOverride && (
               <small>已就绪，可用于新建或恢复会话</small>
+            )}
+            {isApiKeyOverride && (
+              <small data-cursor-api-key-override="true">
+                当前通过 <code>CURSOR_API_KEY</code> 认证，已覆盖浏览器登录
+              </small>
+            )}
+            {authLogin && (
+              <small role="status" data-cursor-auth-pending="true">
+                正在等待浏览器完成授权…
+              </small>
+            )}
+            {remote && (
+              <small>
+                当前正在查看远程设备，可在此管理 Grok Build 登录，其余配置请在对应本机修改
+              </small>
             )}
             {!effectiveEnabled && <small>已停用，启用后可用于新建或恢复会话</small>}
           </div>
           {effectiveEnabled && !harness.unavailable && (
             <span className="harnessMetaStat">{totalModelsCount} 个模型</span>
+          )}
+          {supportsBrowserOAuth && onHarnessAuth && (
+            <div className="dailySettingsActions" data-cursor-auth-controls="true">
+              {isApiKeyOverride ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  data-cursor-auth-action="start"
+                  disabled
+                  title="当前已配置 CURSOR_API_KEY，浏览器登录不可用"
+                >
+                  登录 Grok Build
+                </Button>
+              ) : authLogin ? (
+                <>
+                  {authLogin.authorizationUrl && onOpenAuthUrl && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        if (authLogin.authorizationUrl) {
+                          onOpenAuthUrl(authLogin.authorizationUrl);
+                        }
+                      }}
+                    >
+                      打开登录页
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-cursor-auth-action="cancel"
+                    data-settings-action={authCancelGesture}
+                    disabled={authDisconnected}
+                    onClick={() => void handleCancelOAuth()}
+                  >
+                    取消登录
+                  </Button>
+                </>
+              ) : isOAuthAuthenticated ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  data-cursor-auth-action="logout"
+                  data-settings-action={authLogoutGesture}
+                  disabled={authDisconnected || authPending}
+                  onClick={() => void handleLogoutOAuth()}
+                >
+                  退出登录
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  data-cursor-auth-action="start"
+                  data-settings-action={authStartGesture}
+                  disabled={authDisconnected || authPending}
+                  onClick={() => void handleStartOAuth()}
+                >
+                  登录 Grok Build
+                </Button>
+              )}
+            </div>
           )}
           {(() => {
             if (!onRunTerminalAction || !effectiveEnabled || !harness.unavailable) return null;
@@ -766,110 +1028,118 @@ function HarnessDetailSection({
         </div>
       </div>
 
-      <h4>运行环境</h4>
-      <div className="formGroup" data-setting-id="harness-runtime">
-        <div className="row harnessFieldRow">
-          <div className="harnessRowText">
-            <label htmlFor={`harness-cli-${harness.id}`}>可执行文件路径</label>
-            <small>
-              {harness.resolvedCliPath
-                ? `当前路径：${harness.resolvedCliPath}`
-                : "留空则自动从系统 PATH 中查找"}
-            </small>
-          </div>
-          <div className="harnessFieldControl">
-            <Input
-              id={`harness-cli-${harness.id}`}
-              data-settings-action={toolGesture}
-              data-escape-clears={cliPath !== persistedCliPath ? "true" : undefined}
-              placeholder={runtimeMeta.cliPlaceholder}
-              value={cliPath}
-              disabled={disconnected}
-              onChange={(e) => setCliPath(e.target.value)}
-              onBlur={() => void saveRuntime()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void saveRuntime();
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape" && cliPath !== persistedCliPath) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setCliPath(persistedCliPath);
-                }
-              }}
-            />
-          </div>
-        </div>
-
-        {runtimeMeta.home && (
-          <div className="row harnessFieldRow" data-harness-home-field="true">
-            <div className="harnessRowText">
-              <label htmlFor={`harness-home-${harness.id}`}>{runtimeMeta.home.label}</label>
-              <small>
-                {runtimeMeta.home.description}
-                {harness.detectedHomeDir ? ` · 当前：${harness.detectedHomeDir}` : ""}
-              </small>
+      {requiresCliPath && (
+        <>
+          <h4>运行环境</h4>
+          <div className="formGroup" data-setting-id="harness-runtime">
+            <div className="row harnessFieldRow">
+              <div className="harnessRowText">
+                <label htmlFor={`harness-cli-${harness.id}`}>可执行文件路径</label>
+                <small>
+                  {harness.resolvedCliPath
+                    ? `当前路径：${harness.resolvedCliPath}`
+                    : "留空则自动从系统 PATH 中查找"}
+                </small>
+              </div>
+              <div className="harnessFieldControl">
+                <Input
+                  id={`harness-cli-${harness.id}`}
+                  data-settings-action={toolGesture}
+                  data-escape-clears={cliPath !== persistedCliPath ? "true" : undefined}
+                  placeholder={runtimeMeta.cliPlaceholder}
+                  value={cliPath}
+                  disabled={disconnected}
+                  onChange={(e) => setCliPath(e.target.value)}
+                  onBlur={() => void saveRuntime()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void saveRuntime();
+                      e.currentTarget.blur();
+                    } else if (e.key === "Escape" && cliPath !== persistedCliPath) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCliPath(persistedCliPath);
+                    }
+                  }}
+                />
+              </div>
             </div>
-            <div className="harnessFieldControl">
-              <Input
-                id={`harness-home-${harness.id}`}
-                data-settings-action={toolGesture}
-                placeholder={runtimeMeta.home.placeholder}
-                value={homeDir}
-                disabled={disconnected}
-                onChange={(e) => setHomeDir(e.target.value)}
-                onBlur={() => void saveRuntime()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void saveRuntime();
-                    e.currentTarget.blur();
-                  } else if (e.key === "Escape") {
-                    setHomeDir(persistedHomeDir);
-                    e.currentTarget.blur();
-                  }
-                }}
-              />
+
+            {runtimeMeta.home && (
+              <div className="row harnessFieldRow" data-harness-home-field="true">
+                <div className="harnessRowText">
+                  <label htmlFor={`harness-home-${harness.id}`}>{runtimeMeta.home.label}</label>
+                  <small>
+                    {runtimeMeta.home.description}
+                    {harness.detectedHomeDir ? ` · 当前：${harness.detectedHomeDir}` : ""}
+                  </small>
+                </div>
+                <div className="harnessFieldControl">
+                  <Input
+                    id={`harness-home-${harness.id}`}
+                    data-settings-action={toolGesture}
+                    placeholder={runtimeMeta.home.placeholder}
+                    value={homeDir}
+                    disabled={disconnected}
+                    onChange={(e) => setHomeDir(e.target.value)}
+                    onBlur={() => void saveRuntime()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void saveRuntime();
+                        e.currentTarget.blur();
+                      } else if (e.key === "Escape") {
+                        setHomeDir(persistedHomeDir);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="row harnessFieldRow">
+              <div className="harnessRowText">
+                <label htmlFor={`harness-args-${harness.id}`}>启动参数</label>
+                <small>{runtimeMeta.argsDescription}</small>
+              </div>
+              <div className="harnessFieldControl">
+                <Input
+                  id={`harness-args-${harness.id}`}
+                  data-settings-action={toolGesture}
+                  placeholder={runtimeMeta.argsPlaceholder}
+                  value={cliArgs}
+                  disabled={disconnected}
+                  onChange={(e) => setCliArgs(e.target.value)}
+                  onBlur={() => void saveRuntime()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void saveRuntime();
+                      e.currentTarget.blur();
+                    } else if (e.key === "Escape") {
+                      setCliArgs(persistedCliArgs);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+              </div>
             </div>
           </div>
-        )}
-
-        <div className="row harnessFieldRow">
-          <div className="harnessRowText">
-            <label htmlFor={`harness-args-${harness.id}`}>启动参数</label>
-            <small>{runtimeMeta.argsDescription}</small>
-          </div>
-          <div className="harnessFieldControl">
-            <Input
-              id={`harness-args-${harness.id}`}
-              data-settings-action={toolGesture}
-              placeholder={runtimeMeta.argsPlaceholder}
-              value={cliArgs}
-              disabled={disconnected}
-              onChange={(e) => setCliArgs(e.target.value)}
-              onBlur={() => void saveRuntime()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void saveRuntime();
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape") {
-                  setCliArgs(persistedCliArgs);
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-          </div>
-        </div>
-      </div>
+        </>
+      )}
 
       <h4>环境变量</h4>
       <div className="formGroup" data-setting-id="harness-env">
         <div className="row harnessEnvHeaderRow">
           <div className="harnessRowText">
             <span>自定义变量</span>
-            <small>启动此智能体时注入的 API Key、基础 URL 与其他 CLI 环境变量</small>
+            <small>
+              {harnessId === "cursor"
+                ? "启动 Grok Build 时注入的环境变量（例如 CURSOR_API_KEY、CURSOR_API_ENDPOINT）"
+                : "启动此智能体时注入的 API Key、基础 URL 与其他 CLI 环境变量"}
+            </small>
           </div>
           <Button
             type="button"

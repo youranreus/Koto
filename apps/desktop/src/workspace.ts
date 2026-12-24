@@ -103,6 +103,7 @@ export class DesktopWorkspace {
   private lastTopology = "";
   private failure: string | undefined;
   private readonly machineCaches = new Map<string, LocalDesktopCache>();
+  private readonly connections = new Map<string, LocalConnection>();
   private connectingTarget: { machineId: string; key: string } | undefined;
   private pendingStartProject: { key: string; projectId: string } | undefined;
 
@@ -135,6 +136,7 @@ export class DesktopWorkspace {
     this.connectingTarget = undefined;
     this.pendingStartProject = undefined;
     this.machineCaches.clear();
+    this.connections.clear();
     this.localDelay = this.hubDelay = 1000;
     this.lastTopology = "";
     const { pairing, machines, mode, localId, selected } = this.profile.current;
@@ -241,6 +243,7 @@ export class DesktopWorkspace {
     clearTimeout(this.hubTimer);
     this.localTimer = this.hubTimer = undefined;
     this.active?.close();
+    this.connections.clear();
     this.dual?.disconnect();
   }
   private cacheFor(id?: string): LocalDesktopCache {
@@ -288,6 +291,7 @@ export class DesktopWorkspace {
       client,
       {
         localPaths: !this.remote,
+        connection: () => this.connections.get(id ?? "__local__"),
         attachment: async (kind, current) => {
           const active = () => !this.closed && this.key === key && current();
           if (!active()) return;
@@ -475,6 +479,12 @@ export class DesktopWorkspace {
         return;
       }
       this.localEnrolled = this.io.localEnrolled?.() ?? false;
+      this.connections.set("__local__", connection);
+      connection.onClose(() => {
+        if (this.connections.get("__local__") === connection) {
+          this.connections.delete("__local__");
+        }
+      });
       await dual.connectLocal(connection);
       if (dual !== this.dual || this.closed) return;
       if (!this.profile.current.mode || this.profile.current.servicePaused)
@@ -517,7 +527,22 @@ export class DesktopWorkspace {
     this.incompatibleHub = false;
     const task = async () => {
       if (!dual.snapshot().hubConnected)
-        await dual.connectHub(auth.hubId, (exclude) => this.io.open(auth, exclude));
+        await dual.connectHub(auth.hubId, async (exclude) => {
+          const hub = await this.io.open(auth, exclude);
+          return {
+            ...hub,
+            openMachine: async (machineId) => {
+              const conn = await hub.openMachine(machineId);
+              this.connections.set(machineId, conn);
+              conn.onClose(() => {
+                if (this.connections.get(machineId) === conn) {
+                  this.connections.delete(machineId);
+                }
+              });
+              return conn;
+            },
+          };
+        });
       if (dual !== this.dual || this.closed) return;
       const services = dual.services();
       if (services) this.readProgress.connect(services);
@@ -1001,6 +1026,12 @@ export class DesktopWorkspace {
       );
       if (!valid() || hub !== this.dual.services()) throw new StatusDenied();
       return { assistant };
+    }
+    if (input.kind === "harnessAuth") {
+      const active = this.active;
+      const result = await active.harnessAuth(input);
+      if (!valid() || active !== this.active) throw new StatusDenied();
+      return result;
     }
     if (this.remote) throw new StatusDenied();
     if (input.kind === "service") {

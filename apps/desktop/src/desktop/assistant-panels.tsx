@@ -15,6 +15,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
 import { machineIcon } from "../design/machine-icon.ts";
+import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, WorkspaceOptionsEditor } from "../session-options.tsx";
 import { type AssistantPreferences, settingsGesture } from "../settings-access.ts";
@@ -51,8 +52,15 @@ const DISPATCH_STATUS_LABELS = {
   pending: "待审批",
 } as const;
 
-const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
-const RUNTIME_ICONS: readonly IconName[] = ["shield", "pencil", "terminal", "laugh"];
+const RUNTIME_ICON_BY_MODE: Record<
+  "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+  IconName
+> = {
+  "approval-required": "shield",
+  "auto-accept-edits": "pencil",
+  auto: "terminal",
+  "full-access": "laugh",
+};
 
 const MIND_STATUS_LABELS = {
   ready: "就绪",
@@ -249,12 +257,17 @@ function DispatchProposalCard({
   run: (action: DispatchAction) => Promise<boolean>;
 }) {
   const [prompt, setPrompt] = useState(item.prompt);
-  const allowed = RUNTIME_MODES.slice(0, RUNTIME_MODES.indexOf(item.mindMaxRuntimeMode) + 1);
-  const [runtimeMode, setRuntimeMode] = useState(
-    allowed.includes(item.requestedRuntimeMode)
-      ? item.requestedRuntimeMode
-      : item.mindMaxRuntimeMode,
+  const permissionResolution = resolveRuntimeModeForHarness(
+    item.requestedRuntimeMode,
+    item.mindMaxRuntimeMode,
+    { harnessId: item.targetHarnessId },
   );
+  const allowed = permissionResolution.allowed;
+  const [runtimeMode, setRuntimeMode] = useState(
+    permissionResolution.mode ?? item.mindMaxRuntimeMode,
+  );
+  const permissionBlockedReason =
+    item.action !== "interrupt_coding_session" ? permissionResolution.blockedReason : undefined;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
@@ -321,7 +334,7 @@ function DispatchProposalCard({
             <span>执行权限</span>
             <Select.Root
               value={runtimeMode}
-              disabled={blocked}
+              disabled={blocked || Boolean(permissionBlockedReason)}
               onValueChange={(value) => {
                 const mode = allowed.find((v) => v === value);
                 if (mode) setRuntimeMode(mode);
@@ -332,15 +345,20 @@ function DispatchProposalCard({
                 <Select.Icon />
               </Select.Trigger>
               <Select.Content>
-                {allowed.map((mode, idx) => (
+                {allowed.map((mode) => (
                   <Select.Item key={mode} value={mode}>
-                    <Icon name={RUNTIME_ICONS[idx] ?? "shield"} size="sm" />
+                    <Icon name={RUNTIME_ICON_BY_MODE[mode]} size="sm" />
                     {runtimeNames[mode]}
                   </Select.Item>
                 ))}
               </Select.Content>
             </Select.Root>
           </div>
+          {permissionBlockedReason && (
+            <div className="m7InlineAlert" role="alert">
+              {permissionBlockedReason}
+            </div>
+          )}
         </div>
       )}
       {(!machine?.online || locked) && (
@@ -352,7 +370,13 @@ function DispatchProposalCard({
         <Button
           size="sm"
           variant="primary"
-          disabled={blocked || !machine?.online || locked || (!interrupt && !prompt.trim())}
+          disabled={
+            blocked ||
+            !machine?.online ||
+            locked ||
+            Boolean(permissionBlockedReason) ||
+            (!interrupt && !prompt.trim())
+          }
           data-collaboration-target={targetKey}
           data-dispatch-action={JSON.stringify(approve)}
           onClick={() => void run(approve)}

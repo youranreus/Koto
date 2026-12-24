@@ -2,6 +2,7 @@ import type { DispatchAction, DispatchView } from "@koto/client-core";
 import { Button, Dialog, Icon, type IconName, Select, TextArea } from "@koto/design";
 import { useEffect, useState } from "react";
 import styles from "./dispatch-panel.module.css";
+import { resolveRuntimeModeForHarness } from "./harness-permissions.ts";
 import { runtimeNames } from "./session-actions.ts";
 
 import { type Draft, WorkspaceOptionsEditor } from "./session-options.tsx";
@@ -35,8 +36,15 @@ const states = {
   expired: "已过期",
   pending: "待审批",
 };
-const modes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
-const icons = ["shield", "pencil", "terminal", "laugh"] satisfies IconName[];
+const modeIcons: Record<
+  "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+  IconName
+> = {
+  "approval-required": "shield",
+  "auto-accept-edits": "pencil",
+  auto: "terminal",
+  "full-access": "laugh",
+};
 
 function useRun(run: Props["run"]) {
   const [error, setError] = useState("");
@@ -68,12 +76,15 @@ function Request({
 }: Pick<Props, "view" | "run" | "targetKey"> & { item: Proposal; assistantName: string }) {
   const { execute, error } = useRun(run);
   const [prompt, setPrompt] = useState(item.prompt);
-  const allowed = modes.slice(0, modes.indexOf(item.mindMaxRuntimeMode) + 1);
-  const [runtimeMode, setMode] = useState(
-    allowed.includes(item.requestedRuntimeMode)
-      ? item.requestedRuntimeMode
-      : item.mindMaxRuntimeMode,
+  const permissionResolution = resolveRuntimeModeForHarness(
+    item.requestedRuntimeMode,
+    item.mindMaxRuntimeMode,
+    { harnessId: item.targetHarnessId },
   );
+  const allowed = permissionResolution.allowed;
+  const [runtimeMode, setMode] = useState(permissionResolution.mode ?? item.mindMaxRuntimeMode);
+  const permissionBlockedReason =
+    item.action !== "interrupt_coding_session" ? permissionResolution.blockedReason : undefined;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -121,7 +132,7 @@ function Request({
             执行权限
             <Select.Root
               value={runtimeMode}
-              disabled={blocked}
+              disabled={blocked || Boolean(permissionBlockedReason)}
               onValueChange={(value) => {
                 const mode = allowed.find((v) => v === value);
                 if (mode) setMode(mode);
@@ -132,15 +143,20 @@ function Request({
                 <Select.Icon />
               </Select.Trigger>
               <Select.Content>
-                {allowed.map((mode, i) => (
+                {allowed.map((mode) => (
                   <Select.Item key={mode} value={mode}>
-                    <Icon name={icons[i] ?? "shield"} size="sm" />
+                    <Icon name={modeIcons[mode]} size="sm" />
                     {runtimeNames[mode]}
                   </Select.Item>
                 ))}
               </Select.Content>
             </Select.Root>
           </div>
+          {permissionBlockedReason && (
+            <span className={styles.warning} role="alert">
+              {permissionBlockedReason}
+            </span>
+          )}
         </>
       )}
       {(!machine?.online || locked) && (
@@ -151,7 +167,13 @@ function Request({
       <div className={styles.actions}>
         <Button
           variant="primary"
-          disabled={blocked || !machine?.online || locked || (!interrupt && !prompt.trim())}
+          disabled={
+            blocked ||
+            !machine?.online ||
+            locked ||
+            Boolean(permissionBlockedReason) ||
+            (!interrupt && !prompt.trim())
+          }
           data-collaboration-target={targetKey}
           data-dispatch-action={JSON.stringify(approve)}
           onClick={() => void execute(approve)}

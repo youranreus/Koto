@@ -646,6 +646,11 @@ textarea:focus-visible,
 :root[data-theme="dark"] img.codexMark {
   filter: invert(1);
 }
+svg.cursorMark {
+  display: inline-block;
+  flex-shrink: 0;
+  color: var(--koto-text-primary);
+}
 :root[data-theme="dark"] {
   color-scheme: dark;
 }

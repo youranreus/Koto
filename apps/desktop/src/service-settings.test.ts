@@ -501,3 +501,17 @@ test("an interrupted login migration explains recovery without reporting an app 
   host.unregister.mockReturnValue(false);
   await expect(migrateLoginService(host)).rejects.toThrow(/迁移中断.*启用服务/);
 });
+
+test("dev reset cleans up Grok Build credentials under userdata/secrets/cursor-auth.json", async () => {
+  const { host, db } = running();
+  const secretsDir = join(dirname(db), "secrets");
+  mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
+  const cursorAuthPath = join(secretsDir, "cursor-auth.json");
+  writeFileSync(cursorAuthPath, JSON.stringify({ accessToken: "tok" }), { mode: 0o600 });
+  expect(existsSync(cursorAuthPath)).toBe(true);
+
+  const report = await manageSettings("reset", host);
+  expect(report.ok).toBe(true);
+  expect(existsSync(cursorAuthPath)).toBe(false);
+  expect(existsSync(secretsDir)).toBe(false);
+});

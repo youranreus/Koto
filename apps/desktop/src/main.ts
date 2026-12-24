@@ -484,7 +484,7 @@ function start() {
   });
   ipcMain.handle(settingsChannel, async (event, ...args: unknown[]) => {
     const owner = main;
-    if (sandboxCheck || !owner?.isFocused() || panels || !trusted(owner.webContents, event))
+    if (sandboxCheck || !owner || panels || !trusted(owner.webContents, event))
       throw new StatusDenied("拒绝访问");
     const pid = owner.webContents.getOSProcessId();
     const current = () =>
@@ -495,8 +495,10 @@ function start() {
       trusted(owner.webContents, event);
     try {
       const input = parseSettings(args);
+      const allowUnfocused = input.kind === "harnessAuth" && input.action === "poll";
+      if (!allowUnfocused && !owner.isFocused()) throw new StatusDenied("拒绝访问");
       if (updating && input.kind === "service" && input.action !== "inspect") throw Error();
-      return await activeWorkspace().settings(
+      const result = await activeWorkspace().settings(
         input,
         current,
         (action, active, prepareReset) => serviceAction(action, owner, active, prepareReset),
@@ -505,7 +507,7 @@ function start() {
           const controller = new AbortController();
           updating = controller;
           try {
-            const result = await manualUpdate(
+            const updateResult = await manualUpdate(
               action,
               owner,
               () => valid() && !controller.signal.aborted,
@@ -520,16 +522,37 @@ function start() {
                 return !canceled && filePaths.length === 1 ? filePaths[0] : undefined;
               },
             );
-            if (result.installed) {
+            if (updateResult.installed) {
               restarting = true;
               app.quit();
             }
-            return result;
+            return updateResult;
           } finally {
             updating = undefined;
           }
         },
       );
+      if (
+        input.kind === "harnessAuth" &&
+        input.action === "start" &&
+        "authStart" in result &&
+        result.authStart.authorizationUrl &&
+        current()
+      ) {
+        const opened = await tools.run({
+          kind: "web",
+          targetKey: input.targetKey,
+          url: result.authStart.authorizationUrl,
+        });
+        return {
+          authStart: {
+            ...result.authStart,
+            browserOpened: !opened.message,
+            ...(opened.message ? { browserWarning: opened.message } : {}),
+          },
+        };
+      }
+      return result;
     } catch {
       // Never expose a Hub validation message, service details or a submitted key.
       throw Error("无法完成设置，请检查连接后重试。");
