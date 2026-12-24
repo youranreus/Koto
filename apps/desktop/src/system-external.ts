@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { BlockList } from "node:net";
-import { resolve as absolute, isAbsolute, join, relative } from "node:path";
+import { homedir } from "node:os";
+import { resolve as absolute, isAbsolute, join } from "node:path";
 import { PrivateJsonFile } from "@koto/client-core";
 import { terminalCommands, validBrowser } from "./system-access.ts";
 import type { MachineMetricsSample, SystemIntent, SystemResult } from "./system-types.ts";
@@ -148,22 +149,22 @@ export class ExternalTools {
     if (root !== expected) throw Error();
     return root;
   }
-  private resolveScopedPath(
+  private resolveLocalPath(
     intent: { scope: string; targetKey: string; sessionId: string; path: string },
     cwd: string,
   ) {
     const root = this.resolveSessionRoot(intent, cwd);
-    const candidate = join(root, intent.path);
-    const path = realpathSync(candidate);
-    if (path !== candidate) throw Error();
-    const rel = relative(root, path);
-    if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw Error();
-    return path;
+    const expanded = intent.path.startsWith("~/")
+      ? join(homedir(), intent.path.slice(2))
+      : intent.path;
+    const candidate =
+      expanded === "." ? root : isAbsolute(expanded) ? absolute(expanded) : join(root, expanded);
+    return realpathSync(candidate);
   }
   private async file(intent: FileIntent) {
     const cwd = this.io.target()?.session?.cwd;
     if (!cwd || !isAbsolute(cwd)) throw Error();
-    const resolve = () => this.resolveScopedPath(intent, cwd);
+    const resolve = () => this.resolveLocalPath(intent, cwd);
     const path = resolve();
     const file = statSync(path);
     if (!file.isFile()) throw Error();
@@ -192,7 +193,7 @@ export class ExternalTools {
   private async reveal(intent: RevealIntent) {
     const cwd = this.io.target()?.session?.cwd;
     if (!cwd || !isAbsolute(cwd)) throw Error();
-    const path = this.resolveScopedPath(intent, cwd);
+    const path = this.resolveLocalPath(intent, cwd);
     const entry = statSync(path);
     if (!entry.isFile() && !entry.isDirectory()) throw Error();
     this.io.reveal(path);

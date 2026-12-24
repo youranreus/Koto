@@ -18,6 +18,7 @@ import {
   type FileResult,
   type FileTarget,
   fileLocation,
+  isOutsideWorkspacePath,
 } from "../file-access.ts";
 import {
   FileReaderPane,
@@ -85,6 +86,7 @@ function HighlightedName({ name, query }: { name: string; query: string }) {
 }
 
 function fullPath(directory: string, relativePath: string): string {
+  if (isOutsideWorkspacePath(relativePath)) return relativePath;
   const base = directory.replace(/\/+$/, "");
   return base ? `${base}/${relativePath}` : relativePath;
 }
@@ -619,7 +621,9 @@ export function LiveWorkbenchFiles({
           <div className="wbBreadcrumb" title={fullPath(directory, currentPath)}>
             {segments.map((seg, idx) => {
               const isLast = idx === segments.length - 1;
+              const outside = isOutsideWorkspacePath(currentPath);
               const segPath = segments.slice(0, idx + 1).join("/");
+              const label = idx === 0 && currentPath.startsWith("/") ? `/${seg}` : seg;
               return (
                 <Fragment key={segPath}>
                   {idx > 0 && (
@@ -628,7 +632,9 @@ export function LiveWorkbenchFiles({
                     </span>
                   )}
                   {isLast ? (
-                    <span className="wbBreadcrumbCurrent">{seg}</span>
+                    <span className="wbBreadcrumbCurrent">{label}</span>
+                  ) : outside ? (
+                    <span className="wbBreadcrumbParent">{label}</span>
                   ) : (
                     <button
                       type="button"
@@ -638,7 +644,7 @@ export function LiveWorkbenchFiles({
                         if (!treeOpen) onToggleTree();
                       }}
                     >
-                      {seg}
+                      {label}
                     </button>
                   )}
                 </Fragment>
@@ -737,13 +743,15 @@ export function LiveWorkbenchFiles({
               >
                 <span>复制路径</span>
               </DropdownMenu.Item>
-              <DropdownMenu.Item
-                onSelect={() => {
-                  if (currentPath) copyText(currentPath, `已复制相对路径：${currentPath}`);
-                }}
-              >
-                <span>复制相对路径</span>
-              </DropdownMenu.Item>
+              {currentPath && !isOutsideWorkspacePath(currentPath) && (
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    copyText(currentPath, `已复制相对路径：${currentPath}`);
+                  }}
+                >
+                  <span>复制相对路径</span>
+                </DropdownMenu.Item>
+              )}
               {!remote && loadedDoc && (
                 <>
                   <DropdownMenu.Separator />
@@ -1115,7 +1123,16 @@ export function LiveWorkbenchFiles({
                   const location = payload.href
                     ? fileLocation(payload.href, directory)
                     : { path: payload.path, line: payload.line ?? 1 };
-                  if (location) onOpenFile(location, { pin: false });
+                  if (!location) return;
+                  if (location.path.endsWith("/") && isOutsideWorkspacePath(location.path)) {
+                    if (!remote && bridge.system) {
+                      revealPath(location.path);
+                    } else {
+                      onNotify("远程会话暂不支持浏览项目目录外的文件夹。");
+                    }
+                    return;
+                  }
+                  onOpenFile(location, { pin: false });
                 },
                 onRevealFile:
                   !remote && bridge.system

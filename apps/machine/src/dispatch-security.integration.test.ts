@@ -365,6 +365,26 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
         data: "",
       });
     }
+    const outsideFile = join(repoDir, "..", "outside-preview.html");
+    writeFileSync(outsideFile, "<h1>preview</h1>");
+    // User workbench chunk/stat can read outside-workspace files on both local and remote connections,
+    // while Mind-attributed chunk/stat stays confined to the workspace.
+    for (const mux of [localMux, remoteHubMux]) {
+      const outsideRead = await mux.request("project.file.chunk", {
+        projectId,
+        sessionId: session.sessionId,
+        expectedCwd: session.cwd,
+        path: outsideFile,
+        offset: 0,
+      });
+      expect(outsideRead).toMatchObject({
+        path: outsideFile,
+        data: Buffer.from("<h1>preview</h1>").toString("base64"),
+      });
+      await expect(
+        mux.request("project.file.chunk", { ...range, path: outsideFile }),
+      ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
+    }
     writeFileSync(join(repoDir, "large.md"), "changed");
     expect(await remoteHubMux.request("project.file.stat", range)).toMatchObject({
       revision: expect.not.stringMatching(new RegExp(`^${revision}$`)),

@@ -55,7 +55,7 @@ import type { Project, Session, Workspace } from "../design/scenes.ts";
 import type { SessionInfoBridge } from "../design/session-info-popover.tsx";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
-import { type FileLocation, fileLocation } from "../file-access.ts";
+import { type FileLocation, fileLocation, isOutsideWorkspacePath } from "../file-access.ts";
 import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
 import { pasteSize, pasteThreshold } from "../paste.ts";
@@ -3736,6 +3736,23 @@ function ConnectedWindow({
               const targetHref = line ? `${rawPath}:${line}` : rawPath;
               const parsed = fileLocation(targetHref, path);
               if (parsed) {
+                if (parsed.path.endsWith("/") && isOutsideWorkspacePath(parsed.path)) {
+                  if (!view.remote && view.connected && workbenchTarget && bridge.system) {
+                    void revealWorkspacePath({
+                      system: bridge.system,
+                      target: workbenchTarget,
+                      cwd: path,
+                      rawPath: parsed.path,
+                      remote: view.remote,
+                      connected: view.connected,
+                      onNotify: (message, tone) =>
+                        pushToast(tone ? { message, tone } : { message }),
+                    });
+                  } else {
+                    pushToast({ message: "远程会话暂不支持浏览项目目录外的文件夹。" });
+                  }
+                  return;
+                }
                 openLiveFile(parsed, { pin: false });
               } else {
                 void openLink(targetHref).then((msg) => pushToast({ message: msg }));

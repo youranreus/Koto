@@ -547,11 +547,21 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
         kotoError: { code: "invalid_request", details: { previewTooLarge: true } },
       });
       for (const path of ["../image.png", "escape/README.md"]) {
-        await expect(chunk(createdSess1.session, path)).rejects.toMatchObject({
-          kotoError: { code: "forbidden" },
-        });
+        await expect(
+          client.mux.request("project.file.chunk", {
+            projectId,
+            sessionId: createdSess1.session.sessionId,
+            expectedCwd: createdSess1.session.cwd,
+            path,
+            offset: 0,
+            actor: "mind",
+          }),
+        ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
         await expect(preview(path)).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
       }
+      expect(await chunk(createdSess1.session, "escape/README.md")).toMatchObject({
+        path: "escape/README.md",
+      });
 
       rmSync(join(expectedWorktreePath, "image.png"));
       const search = {

@@ -25,23 +25,66 @@ function validPath(path: string) {
   );
 }
 
-// Only the requested format is eligible. Never infer active content from an
-// extension, or promote a mismatched response into a different preview type.
+function validReadablePath(path: string) {
+  if (!path.trim() || /[\\\0]/.test(path)) return false;
+  if (path.startsWith("/")) {
+    const rest = path.slice(1);
+    return !!rest && rest.split("/").every((part) => part && part !== "." && part !== "..");
+  }
+  if (path.startsWith("~/")) {
+    const rest = path.slice(2);
+    return !!rest && rest.split("/").every((part) => part && part !== "." && part !== "..");
+  }
+  return validPath(path);
+}
+
+// Only recognized safe preview formats are eligible. Never promote active
+// content (e.g. HTML/SVG) or mismatch PDF with images; raster images may sniff
+// across safe raster formats when a file's extension differs from its bytes.
 const tiff = (header: string) => header.startsWith("II*\0") || header.startsWith("MM\0*");
-const previews = new Map<string, [string, RegExp | ((header: string) => boolean)]>([
-  [".png", ["image/png", (header) => header.startsWith("\x89PNG\r\n\x1a\n")]],
-  [".jpg", ["image/jpeg", /^\xff\xd8\xff/]],
-  [".jpeg", ["image/jpeg", /^\xff\xd8\xff/]],
-  [".gif", ["image/gif", /^GIF8[79]a/]],
-  [".webp", ["image/webp", /^RIFF.{4}WEBP/s]],
-  [".tiff", ["image/tiff", tiff]],
-  [".tif", ["image/tiff", tiff]],
-  [".bmp", ["image/bmp", /^BM/]],
-  [".heic", ["image/heic", /^.{4}ftyp(?:heic|heix|hevc|hevx)/s]],
-  [".heif", ["image/heif", /^.{4}ftyp(?:heic|heix|hevc|hevx|mif1|msf1)/s]],
-  [".avif", ["image/avif", /^.{4}ftyp(?:avif|avis)/s]],
+type PreviewCheck = [string, RegExp | ((header: string) => boolean)];
+const pngPreview: PreviewCheck = ["image/png", (header) => header.startsWith("\x89PNG\r\n\x1a\n")];
+const jpegPreview: PreviewCheck = ["image/jpeg", /^\xff\xd8\xff/];
+const gifPreview: PreviewCheck = ["image/gif", /^GIF8[79]a/];
+const webpPreview: PreviewCheck = ["image/webp", /^RIFF.{4}WEBP/s];
+const tiffPreview: PreviewCheck = ["image/tiff", tiff];
+const bmpPreview: PreviewCheck = ["image/bmp", /^BM/];
+const heicPreview: PreviewCheck = ["image/heic", /^.{4}ftyp(?:heic|heix|hevc|hevx)/s];
+const heifPreview: PreviewCheck = ["image/heif", /^.{4}ftyp(?:heic|heix|hevc|hevx|mif1|msf1)/s];
+const avifPreview: PreviewCheck = ["image/avif", /^.{4}ftyp(?:avif|avis)/s];
+const rasterSignatures: readonly PreviewCheck[] = [
+  pngPreview,
+  jpegPreview,
+  gifPreview,
+  webpPreview,
+  tiffPreview,
+  bmpPreview,
+  heicPreview,
+  heifPreview,
+  avifPreview,
+];
+const previews = new Map<string, PreviewCheck>([
+  [".png", pngPreview],
+  [".jpg", jpegPreview],
+  [".jpeg", jpegPreview],
+  [".gif", gifPreview],
+  [".webp", webpPreview],
+  [".tiff", tiffPreview],
+  [".tif", tiffPreview],
+  [".bmp", bmpPreview],
+  [".heic", heicPreview],
+  [".heif", heifPreview],
+  [".avif", avifPreview],
   [".pdf", ["application/pdf", /^%PDF-\d\.\d/]],
 ]);
+function matchesPreview(signature: PreviewCheck[1], header: string) {
+  return typeof signature === "function" ? signature(header) : signature.test(header);
+}
+function sniffPreviewMime(expected: PreviewCheck, header: string): string | undefined {
+  if (matchesPreview(expected[1], header)) return expected[0];
+  if (expected[0] === "application/pdf") return undefined;
+  return rasterSignatures.find(([, sig]) => matchesPreview(sig, header))?.[0];
+}
 
 type ReadOptions = { revision?: string; signal?: AbortSignal };
 type DocumentInfo = { path: string; revision: string; byteLength: number } & (
@@ -104,8 +147,9 @@ export function workspaceFiles(
     options: ReadOptions,
     write: ChunkSink,
   ): Promise<DocumentInfo> {
-    if (!validPath(path)) throw Error("invalid_path");
+    if (!validReadablePath(path)) throw Error("invalid_path");
     const preview = previews.get(extname(path).toLowerCase());
+    let detectedMime: string | undefined;
     const decoder = new TextDecoder("utf-8", { fatal: true });
     let revision = options.revision;
     let offset = 0;
@@ -124,13 +168,11 @@ export function workspaceFiles(
       )
         throw Error("invalid_range");
       if (preview) {
-        const signature = preview[1];
-        const header = bytes.toString("latin1", 0, 12);
-        if (
-          !offset &&
-          !(typeof signature === "function" ? signature(header) : signature.test(header))
-        )
-          throw Error("invalid_preview");
+        if (!offset) {
+          const header = bytes.toString("latin1", 0, 12);
+          detectedMime = sniffPreviewMime(preview, header);
+          if (!detectedMime) throw Error("invalid_preview");
+        }
       } else {
         if (bytes.includes(0)) throw Error("unsupported_file");
         try {
@@ -145,8 +187,8 @@ export function workspaceFiles(
       offset += bytes.length;
     } while (offset < size);
     const info = { path, revision, byteLength: size };
-    return preview
-      ? { ...info, kind: preview[0] === "application/pdf" ? "pdf" : "image", mime: preview[0] }
+    return preview && detectedMime
+      ? { ...info, kind: detectedMime === "application/pdf" ? "pdf" : "image", mime: detectedMime }
       : { ...info, kind: "text" };
   }
   return {
@@ -156,11 +198,11 @@ export function workspaceFiles(
       assertCurrent();
     },
     async revision(path) {
-      if (!validPath(path)) throw Error("invalid_path");
+      if (!validReadablePath(path)) throw Error("invalid_path");
       return (await chunk(path, 0, undefined, true)).revision;
     },
     async verify(path, revision) {
-      if (!validPath(path) || !revision) throw Error("invalid_path");
+      if (!validReadablePath(path) || !revision) throw Error("invalid_path");
       await chunk(path, 0, revision);
     },
     async list(path = ".") {

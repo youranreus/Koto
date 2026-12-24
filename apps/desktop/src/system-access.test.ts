@@ -32,6 +32,19 @@ test("only the active document can request exact system actions", () => {
     path: "apps/desktop/dist/KotoMac.app",
   };
   expect(systemIntent(owner, event, [reveal])).toEqual(reveal);
+  const absReveal = { ...reveal, path: "/Users/me/.koto/tmp/icons.html" };
+  expect(systemIntent(owner, event, [absReveal])).toEqual(absReveal);
+  const homeReveal = { ...reveal, path: "~/Desktop/preview.png" };
+  expect(systemIntent(owner, event, [homeReveal])).toEqual(homeReveal);
+  const absFile = {
+    kind: "file",
+    scope: "a".repeat(64),
+    sessionId: "s",
+    targetKey: "a",
+    path: "/Users/me/.koto/tmp/icons.html",
+    editor: "cursor",
+  };
+  expect(systemIntent(owner, event, [absFile])).toEqual(absFile);
 });
 
 test("menu labels allow long Unicode names within the bounded system text channel", () => {

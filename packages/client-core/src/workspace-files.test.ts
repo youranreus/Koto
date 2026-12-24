@@ -33,6 +33,12 @@ test("only recognized file types with matching signatures leave the reader as pr
     mime: "image/png",
     base64: sample.toString("base64"),
   });
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  expect(await files(jpeg).read("rembg.png")).toMatchObject({
+    kind: "image",
+    mime: "image/jpeg",
+    base64: jpeg.toString("base64"),
+  });
   const pdf = Buffer.from("%PDF-1.7\n%%EOF");
   expect(await files(pdf).read("notes.pdf")).toMatchObject({
     kind: "pdf",
@@ -51,6 +57,19 @@ test("only recognized file types with matching signatures leave the reader as pr
     text: "",
     byteLength: 0,
   });
+  expect(
+    await files(Buffer.from("<h1>ok</h1>")).read("/Users/me/.koto/tmp/icons.html"),
+  ).toMatchObject({
+    kind: "text",
+    path: "/Users/me/.koto/tmp/icons.html",
+    text: "<h1>ok</h1>",
+  });
+  expect(await files(Buffer.from("note")).read("~/Desktop/note.md")).toMatchObject({
+    kind: "text",
+    path: "~/Desktop/note.md",
+    text: "note",
+  });
+  await expect(files(Buffer.from("x")).list("/Users/me/.koto/tmp")).rejects.toThrow("invalid_path");
 });
 
 test("a changed, incomplete, reordered or interrupted range cannot produce a document", async () => {

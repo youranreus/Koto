@@ -3,39 +3,65 @@ import { decodeSource, fileLocation, parseFileRequest } from "./file-access.ts";
 import { PreviewStore } from "./preview-store.ts";
 
 const target = { sessionId: "session", scope: "a".repeat(64), targetKey: "device" };
-it("only opens document links inside the active checkout and refuses forged requests", () => {
+it("resolves workspace and outside-workspace document links while refusing forged requests", () => {
   expect(fileLocation("/work/a/a%20b.ts#L412-L415", "/work/a")).toEqual({
     path: "a b.ts",
     line: 412,
   });
   expect(fileLocation("./src/test.ts:62", "/work/a")).toEqual({ path: "src/test.ts", line: 62 });
+  expect(fileLocation("/work/a-copy/x", "/work/a")).toEqual({ path: "/work/a-copy/x", line: 1 });
+  expect(fileLocation("file:///Users/me/.koto/tmp/icons.html", "/work/a")).toEqual({
+    path: "/Users/me/.koto/tmp/icons.html",
+    line: 1,
+  });
+  expect(fileLocation("~/Desktop/notes.md#L12", "/work/a")).toEqual({
+    path: "~/Desktop/notes.md",
+    line: 12,
+  });
+  expect(fileLocation("../outside.png", "/work/a")).toEqual({
+    path: "/work/outside.png",
+    line: 1,
+  });
+  expect(fileLocation("src/%2e%2e/x", "/work/a")).toEqual({ path: "x", line: 1 });
+  expect(fileLocation("/Users/me/.koto/tmp/icons/", "/work/a")).toEqual({
+    path: "/Users/me/.koto/tmp/icons/",
+    line: 1,
+  });
   for (const path of [
-    "/work/a-copy/x",
-    "/etc/passwd",
-    "../a",
-    "src/%2e%2e/x",
     "//evil/a",
     "file://host/path",
     "javascript:alert(1)",
     "a#L0",
     "test\\x",
+    "/",
+    "~/",
+    "~/../etc/passwd",
   ])
     expect(fileLocation(path, "/work/a")).toBeUndefined();
   expect(parseFileRequest([{ ...target, kind: "watch" }]).kind).toBe("watch");
   expect(() => parseFileRequest([{ ...target, kind: "watch", path: "." }])).toThrow();
   expect(parseFileRequest([{ ...target, kind: "stat", path: "src/main.ts" }]).kind).toBe("stat");
+  expect(parseFileRequest([{ ...target, kind: "stat", path: "/tmp/x" }]).kind).toBe("stat");
+  expect(parseFileRequest([{ ...target, kind: "stat", path: "~/Desktop/a.png" }]).kind).toBe(
+    "stat",
+  );
   expect(() => parseFileRequest([{ ...target, kind: "stat", path: "../secret" }])).toThrow();
+  expect(() => parseFileRequest([{ ...target, kind: "list", path: "/tmp" }])).toThrow();
   const readId = crypto.randomUUID();
   const cancel = { ...target, kind: "cancelRead", readId };
   expect(parseFileRequest([cancel])).toEqual(cancel);
   expect(() => parseFileRequest([{ ...cancel, path: "any" }])).toThrow();
   const request = { ...target, kind: "read", path: "src/ok.ts", readId };
   expect(parseFileRequest([request])).toEqual(request);
+  expect(parseFileRequest([{ ...request, path: "/tmp/x" }]).kind).toBe("read");
+  expect(parseFileRequest([{ ...request, path: "~/Desktop/a.md" }]).kind).toBe("read");
   for (const change of [
     { kind: "write" },
     { readId: undefined },
     { readId: "" },
-    { path: "/tmp/x" },
+    { path: "/" },
+    { path: "~/" },
+    { path: "/tmp/../etc/passwd" },
     { path: "foo/../bar" },
     { cwd: "/etc" },
     { scope: "" },

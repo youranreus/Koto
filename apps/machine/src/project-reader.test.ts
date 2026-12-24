@@ -370,7 +370,7 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
         }
       }
 
-      // 7. Directory symlink escaping project root rejected
+      // 7. Directory symlink escaping project root rejected for readProjectFile
       try {
         await reader.readProjectFile({
           projectId: project.projectId,
@@ -383,6 +383,30 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
           expect(err.kotoError.code).toBe("forbidden");
         }
       }
+
+      // 8. User workbench readFileChunk allows outside-workspace paths & symlinks when explicitly permitted,
+      // while default/Mind mode keeps them blocked.
+      const { sessionId } = createSession(store, project.projectId, projectDir);
+      const chunkTarget = { projectId: project.projectId, sessionId, expectedCwd: projectDir };
+      const outsideChunk = await reader.readFileChunk(
+        { ...chunkTarget, path: secretOutside, offset: 0 },
+        false,
+        { allowOutsideWorkspace: true },
+      );
+      expect(outsideChunk.path).toBe(secretOutside);
+      expect(Buffer.from(outsideChunk.data, "base64").toString("utf8")).toContain("TOP SECRET");
+      const symlinkChunk = await reader.readFileChunk(
+        { ...chunkTarget, path: "src/escape-file.txt", offset: 0 },
+        false,
+        { allowOutsideWorkspace: true },
+      );
+      expect(symlinkChunk.path).toBe("src/escape-file.txt");
+      expect(Buffer.from(symlinkChunk.data, "base64").toString("utf8")).toContain("TOP SECRET");
+      await expect(
+        reader.readFileChunk({ ...chunkTarget, path: secretOutside, offset: 0 }, false, {
+          allowOutsideWorkspace: false,
+        }),
+      ).rejects.toMatchObject({ kotoError: { code: "invalid_request" } });
     } finally {
       store.close();
     }

@@ -3462,10 +3462,9 @@ export class SessionManager {
     this.dispatchedTurns.delete(turnId);
     this.activeDrafts.delete(sessionId);
 
-    const images =
-      this.attachments && status === "completed"
-        ? captureReplyImages(this.attachments, draft.messages, draft.cwd, draft.started)
-        : undefined;
+    const images = this.attachments
+      ? captureReplyImages(this.attachments, draft.messages, draft.cwd, draft.started)
+      : undefined;
     for (const ev of this.store.finishMessages(sessionId, turnId, images)) {
       this.onSessionEvent(sessionId, ev);
     }

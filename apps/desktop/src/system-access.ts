@@ -33,19 +33,32 @@ export function systemIntent(
   if (!trusted(owner, event) || args.length !== 1) throw new StatusDenied("拒绝访问");
   return parseSystemIntent(args[0]);
 }
-const validScopedPath = (v: {
-  scope: unknown;
-  targetKey: unknown;
-  sessionId: unknown;
-  path: unknown;
-}) =>
+const validSessionFilePath = (value: unknown) => {
+  if (!validText(value) || value.includes("\\")) return false;
+  if (value.startsWith("/")) {
+    const rest = value.slice(1);
+    return !!rest && rest.split("/").every((p) => !!p && p !== ".." && p !== ".");
+  }
+  if (value.startsWith("~/")) {
+    const rest = value.slice(2);
+    return !!rest && rest.split("/").every((p) => !!p && p !== ".." && p !== ".");
+  }
+  return value.split("/").every((p) => !!p && p !== ".." && p !== ".");
+};
+const validScopedPath = (
+  v: {
+    scope: unknown;
+    targetKey: unknown;
+    sessionId: unknown;
+    path: unknown;
+  },
+  allowRoot = false,
+) =>
   validText(v.scope) &&
   /^[a-f0-9]{64}$/.test(v.scope) &&
   validText(v.targetKey) &&
   validText(v.sessionId) &&
-  validText(v.path) &&
-  !v.path.includes("\\") &&
-  (v.path === "." || v.path.split("/").every((p) => !!p && p !== ".." && p !== "."));
+  ((allowRoot && v.path === ".") || validSessionFilePath(v.path));
 
 export function parseSystemIntent(value: unknown): SystemIntent {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -101,7 +114,7 @@ export function parseSystemIntent(value: unknown): SystemIntent {
         return v;
       break;
     case "reveal":
-      if (size === 5 && validScopedPath(v)) return v;
+      if (size === 5 && validScopedPath(v, true)) return v;
       break;
     case "directory":
       if (

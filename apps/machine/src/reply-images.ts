@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ATTACHMENT_MAX_FILE_BYTES,
@@ -17,57 +17,61 @@ export interface ReplyImages {
   imageRefs: { offset: number; attachmentId: string }[];
 }
 
-const formats = new Map([
-  [".png", "png"],
-  [".jpg", "jpg"],
-  [".jpeg", "jpg"],
-  [".webp", "webp"],
-  [".gif", "gif"],
+const imageExtensions = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".heic",
+  ".heif",
+  ".bmp",
+  ".tif",
+  ".tiff",
 ]);
 
-function inside(root: string, path: string) {
-  const rel = relative(root, path);
-  return rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
-}
+const detectedMimeTypes = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["webp", "image/webp"],
+  ["gif", "image/gif"],
+  ["heif", "image/heif"],
+  ["bmp", "image/bmp"],
+  ["tiff", "image/tiff"],
+]);
 
-// Resolve paths only on the executing machine. Never open arbitrary host files
-// on behalf of the renderer. Temporary output must have been born this turn.
-function localImage(url: string, cwd: string, started: number, remaining: number) {
+// Resolve local image paths on the executing Machine (ADR 0030). Any readable
+// regular raster image is archived as an Attachment using its detected MIME type.
+function localImage(url: string, cwd: string, remaining: number) {
   if (/^(?!file:)[a-z][\w+.-]*:|^\/\//i.test(url)) return;
   const source = url.startsWith("file:") ? fileURLToPath(url) : decodeURIComponent(url);
-  if (source.split(sep).includes("..")) return;
-  const path = resolve(cwd, source);
-  const format = formats.get(extname(path).toLowerCase());
-  if (!format) return;
-  const workspace = inside(cwd, path);
-  const root = workspace
-    ? cwd
-    : [tmpdir(), "/tmp", "/private/tmp"].find((dir) => inside(dir, path));
-  if (!root) return;
-  const rel = relative(root, path);
-  if (rel.split(sep).some((part) => part.startsWith("."))) return;
-  const canonical = join(realpathSync(root), rel);
-  if (realpathSync(path) !== canonical) return;
+  if (!source.trim() || source.includes("\0") || source === "~") return;
+  const expanded = source.startsWith("~/") ? join(homedir(), source.slice(2)) : source;
+  const target = resolve(cwd, expanded);
+  const canonical = realpathSync(target);
+  if (
+    !imageExtensions.has(extname(canonical).toLowerCase()) &&
+    !imageExtensions.has(extname(target).toLowerCase())
+  )
+    return;
   const fd = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1 ||
-      stat.size < 1 ||
-      stat.size > remaining ||
-      (!workspace &&
-        (stat.uid !== process.getuid?.() || stat.birthtimeMs < started || stat.birthtimeMs <= 0))
-    )
-      return;
+    if (!stat.isFile() || stat.size < 1 || stat.size > remaining) return;
     const data = Buffer.alloc(stat.size);
-    if (readSync(fd, data, 0, data.length, 0) !== data.length) return;
-    const { type, width, height } = imageSize(data.subarray(0, 65536));
-    if (type !== format || !width || !height || width * height > 32_000_000) return;
+    let offset = 0;
+    while (offset < data.length) {
+      const bytesRead = readSync(fd, data, offset, data.length - offset, offset);
+      if (bytesRead <= 0) return;
+      offset += bytesRead;
+    }
+    const { type, width, height } = imageSize(data);
+    const mimeType = type ? detectedMimeTypes.get(type) : undefined;
+    if (!mimeType || !width || !height || width * height > 32_000_000) return;
     return {
       data,
-      filename: basename(path),
-      mimeType: format === "jpg" ? "image/jpeg" : "image/" + format,
+      filename: basename(target) || basename(canonical),
+      mimeType,
     };
   } finally {
     closeSync(fd);
@@ -78,7 +82,7 @@ export function captureReplyImages(
   manager: AttachmentManager,
   messages: TimelineMessage[],
   cwd: string,
-  started: number,
+  _started?: number,
 ) {
   const results = new Map<string, ReplyImages>();
   const saved = new Map<string, AttachmentMetadata>();
@@ -102,7 +106,7 @@ export function captureReplyImages(
         if (!file) {
           if (saved.size >= ATTACHMENT_MAX_PER_MESSAGE) continue;
           try {
-            const input = localImage(node.url, cwd, started, remaining);
+            const input = localImage(node.url, cwd, remaining);
             if (!input) continue;
             remaining -= input.data.length;
             file = manager.storeBlob(input);

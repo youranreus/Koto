@@ -1,5 +1,5 @@
 import type { GitFileScope } from "@koto/protocol";
-import { type FileLocation, workspacePath } from "./file-access.ts";
+import { type FileLocation, sessionFilePath, workspacePath } from "./file-access.ts";
 
 type Marker = { path: string; scope: GitFileScope; version: string };
 export type DiffLayoutMode = "auto" | "unified" | "split";
@@ -39,7 +39,7 @@ function validFileTabs(state: WorkspaceLayout) {
         tab.index < tab.history.length &&
         tab.history.every(
           (location: FileLocation) =>
-            workspacePath(location.path) &&
+            sessionFilePath(location.path) &&
             Number.isSafeInteger(location.line) &&
             location.line > 0 &&
             Object.keys(location).every((key) =>

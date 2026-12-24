@@ -4,7 +4,7 @@ import type { DesktopBridge, View } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
 import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
 import { basename } from "../design/workbench-state.ts";
-import type { FileLocation, FileTarget } from "../file-access.ts";
+import { type FileLocation, type FileTarget, isOutsideWorkspacePath } from "../file-access.ts";
 import { expandDirectory, type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
 import type { Editor } from "../settings-access.ts";
 import { terminalGesture } from "../terminal-access.ts";
@@ -257,7 +257,9 @@ export function LiveWorkbenchPanel({
                         className={`wbTab ${isActive ? "isActive" : ""} ${isPreview ? "isPreview" : ""} ${isDragging ? "isDragging" : ""} ${isDropTarget ? "isDropTarget" : ""}`}
                         title={
                           tab.kind === "file" && tab.path
-                            ? `${directory}/${tab.path}`
+                            ? isOutsideWorkspacePath(tab.path)
+                              ? tab.path
+                              : `${directory}/${tab.path}`
                             : labelInfo.primary
                         }
                         onClick={() => onSelectTab(tab.id)}

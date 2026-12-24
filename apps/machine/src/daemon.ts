@@ -142,7 +142,11 @@ import {
   type MachineConfig,
   toMachineConfigView,
 } from "./config.ts";
-import { MachineDispatchGuard, type MindWriteCheckInput } from "./dispatch-guard.ts";
+import {
+  hasMindAttribution,
+  MachineDispatchGuard,
+  type MindWriteCheckInput,
+} from "./dispatch-guard.ts";
 import { detectFormFactor } from "./form-factor.ts";
 import {
   assertSufficientDiskSpace,
@@ -2423,6 +2427,7 @@ export class MachineDaemon {
               createKotoError("invalid_request", "Invalid file range", false),
             );
           const { projectId, sessionId, path } = parsed.data;
+          const isMindRead = hasMindAttribution(rawParams);
           return await this.auditedSourceRead(
             {
               method: req.method,
@@ -2432,7 +2437,10 @@ export class MachineDaemon {
               rawParams,
               isLocal: connection.isLocal,
             },
-            () => reader.readFileChunk(parsed.data, req.method === "project.file.stat"),
+            () =>
+              reader.readFileChunk(parsed.data, req.method === "project.file.stat", {
+                allowOutsideWorkspace: !isMindRead,
+              }),
           );
         }
 

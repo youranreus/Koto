@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { constants, lstatSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   type ProjectDirectoryListParams,
@@ -334,24 +335,32 @@ export class ProjectReadManager {
   readFileChunk(
     params: ProjectFileChunkParams,
     metadataOnly = false,
+    options?: { allowOutsideWorkspace?: boolean },
   ): Promise<ProjectFileChunkResult> {
-    return this.withFile(params, async (file, path, machineId) => ({
-      projectId: params.projectId,
-      sessionId: params.sessionId,
-      machineId,
-      path,
-      ...(await readSourceChunk(file, params, metadataOnly)),
-    }));
+    return this.withFile(
+      params,
+      async (file, path, machineId) => ({
+        projectId: params.projectId,
+        sessionId: params.sessionId,
+        machineId,
+        path,
+        ...(await readSourceChunk(file, params, metadataOnly)),
+      }),
+      options,
+    );
   }
 
   readProjectFile(params: ProjectFileReadParams): Promise<ProjectFileReadResult> {
-    return this.withFile(params, async (file, path, machineId) =>
-      projectFileReadResultSchema.parse({
-        projectId: params.projectId,
-        machineId,
-        path,
-        ...(await readSourcePage(file, { ...params, path })),
-      }),
+    return this.withFile(
+      params,
+      async (file, path, machineId) =>
+        projectFileReadResultSchema.parse({
+          projectId: params.projectId,
+          machineId,
+          path,
+          ...(await readSourcePage(file, { ...params, path })),
+        }),
+      { allowOutsideWorkspace: false },
     );
   }
 
@@ -363,7 +372,9 @@ export class ProjectReadManager {
       expectedCwd?: string;
     },
     read: (file: FileHandle, path: string, machineId: string) => Promise<T>,
+    options?: { allowOutsideWorkspace?: boolean },
   ): Promise<T> {
+    const allowOutsideWorkspace = options?.allowOutsideWorkspace === true;
     const target = resolveTargetDirectory(
       this.store,
       params.projectId,
@@ -375,8 +386,8 @@ export class ProjectReadManager {
     if (
       rawPath.trim().length === 0 ||
       rawPath.includes("\0") ||
-      isAbsolute(rawPath) ||
-      rawPath.startsWith("~")
+      (!allowOutsideWorkspace && (isAbsolute(rawPath) || rawPath.startsWith("~"))) ||
+      (allowOutsideWorkspace && (rawPath === "~" || rawPath.includes("\\")))
     ) {
       throw new KotoTransportError(
         createKotoError("invalid_request", `Invalid relative file path "${params.path}"`, false, {
@@ -385,9 +396,13 @@ export class ProjectReadManager {
       );
     }
 
-    const normalizedInput = rawPath.replaceAll("\\", "/");
+    const normalizedInput = allowOutsideWorkspace
+      ? rawPath.startsWith("~/")
+        ? join(homedir(), rawPath.slice(2))
+        : rawPath
+      : rawPath.replaceAll("\\", "/");
     const candidatePath = resolve(target.cwd, normalizedInput);
-    if (isOutsideRoot(target.cwd, candidatePath)) {
+    if (!allowOutsideWorkspace && isOutsideRoot(target.cwd, candidatePath)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
@@ -398,9 +413,9 @@ export class ProjectReadManager {
       );
     }
 
-    // Resolve every symlink component and re-verify containment.
+    // Resolve every symlink component and re-verify containment when restricted.
     const realFilePath = withSourceFileErrors(() => realpathSync(candidatePath));
-    if (isOutsideRoot(target.cwd, realFilePath)) {
+    if (!allowOutsideWorkspace && isOutsideRoot(target.cwd, realFilePath)) {
       throw new KotoTransportError(
         createKotoError(
           "forbidden",
@@ -433,7 +448,11 @@ export class ProjectReadManager {
           createKotoError("conflict", "File changed while opening", false),
         );
       }
-      const path = relative(target.cwd, realFilePath).replaceAll("\\", "/");
+      const path =
+        allowOutsideWorkspace &&
+        (isAbsolute(rawPath) || rawPath.startsWith("~/") || isOutsideRoot(target.cwd, realFilePath))
+          ? rawPath
+          : relative(target.cwd, realFilePath).replaceAll("\\", "/");
       const result = await read(file, path, target.machineId);
       if (params.expectedCwd)
         resolveTargetDirectory(this.store, params.projectId, params.sessionId, params.expectedCwd);

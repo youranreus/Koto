@@ -1,7 +1,7 @@
 import { type FileTarget, fileLocation } from "../file-access.ts";
 import type { SystemBridge } from "../system-types.ts";
 
-/** Reveal a workspace-relative file or directory in Finder when the local session is active. */
+/** Reveal a local file or directory in Finder when the local session is active. */
 export async function revealWorkspacePath(options: {
   system: SystemBridge["system"] | undefined;
   target: FileTarget | undefined;
@@ -21,10 +21,10 @@ export async function revealWorkspacePath(options: {
   }
   const parsed = rawPath === "." ? { path: "." } : fileLocation(rawPath, cwd);
   if (!parsed) {
-    onNotify("无法用 Finder 打开此路径，请确认文件位于当前项目目录内。", "danger");
+    onNotify("无法用 Finder 打开此路径，请确认路径有效。", "danger");
     return;
   }
-  const cleanPath = parsed.path.replace(/\/+$/, "") || ".";
+  const cleanPath = parsed.path === "/" ? "/" : parsed.path.replace(/\/+$/, "") || ".";
   try {
     const result = await system({
       kind: "reveal",

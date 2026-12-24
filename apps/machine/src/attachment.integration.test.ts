@@ -277,7 +277,7 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
     }
   }
 
-  it("retains only authorized Markdown images in assistant messages after originals disappear", async () => {
+  it("retains valid Markdown images inside and outside the workspace after originals disappear", async () => {
     const { daemon, conn, discovery, httpBase, projectDir, baseDir, mux, sessionId } =
       await openImageSession();
     try {
@@ -285,23 +285,37 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
         "base64",
       );
+      // 1x1 JPEG bytes saved under a .png filename (common from web/rembg exports).
+      const jpegBytes = Buffer.from(
+        "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
+        "base64",
+      );
       const image = join(projectDir, "result 1.png");
-      const outside = join(baseDir, "outside.png");
+      const hiddenTmp = join(baseDir, ".koto", "tmp", "device-icons");
+      mkdirSync(hiddenTmp, { recursive: true });
+      const outside = join(hiddenTmp, "icons.png");
+      const mismatched = join(hiddenTmp, "rembg.png");
+      const relativeOutside = join(baseDir, "outside.png");
       writeFileSync(image, bytes);
       writeFileSync(outside, bytes);
+      writeFileSync(mismatched, jpegBytes);
+      writeFileSync(relativeOutside, bytes);
       writeFileSync(join(projectDir, "code.png"), bytes);
+      writeFileSync(join(projectDir, "vector.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
       const tempMessage = {
         kind: "text",
         itemId: "temp",
         afterSeq: 0,
         firstChunk: 1,
-        text: "![图](" + outside + ")",
+        text: "![图](" + outside + ") ![伪png](" + mismatched + ") ![矢量](vector.svg)",
       };
       const born = statSync(outside).birthtimeMs;
       const capture = (started: number) =>
         captureReplyImages(daemon.getAttachmentManager(), [tempMessage], projectDir, started);
-      expect(capture(born + 1).size).toBe(0);
-      expect(capture(born - 1).get("temp")?.attachments).toHaveLength(1);
+      // Outside-workspace images in hidden dirs & JPEG-in-PNG are captured regardless of birthtime; SVG stays excluded.
+      const capturedTemp = capture(born + 60_000).get("temp");
+      expect(capturedTemp?.attachments).toHaveLength(2);
+      expect(capturedTemp?.attachments[1]?.mimeType).toBe("image/jpeg");
       writeFileSync(join(projectDir, "fake.png"), "not a picture");
       symlinkSync(outside, join(projectDir, "link.png"));
       await mux.subscribe({ id: "image", channel: sessionChannel(sessionId) });
@@ -321,21 +335,23 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       );
       await done;
       rmSync(image);
+      rmSync(outside);
+      rmSync(relativeOutside);
       const snap = sessionSnapshotSchema.parse(
         await mux.request("session.snapshot", { sessionId }),
       );
       const payload = sessionAssistantMessagePayloadSchema.parse(
         snap.recentEvents.find((e) => e.event === "session.assistant_message")?.payload,
       );
-      expect(payload.attachments).toHaveLength(1);
-      const meta = payload.attachments?.[0];
-      expect(payload.imageRefs).toEqual(
-        ["![one]", "![repeat]"].map((label) => ({
-          offset: payload.text.indexOf(label),
-          attachmentId: meta?.attachmentId,
-        })),
-      );
-      const response = await fetch(httpBase + "/api/v1/attachments/" + meta?.attachmentId, {
+      expect(payload.attachments).toHaveLength(3);
+      const [first, linked, relOut] = payload.attachments ?? [];
+      expect(payload.imageRefs).toEqual([
+        { offset: payload.text.indexOf("![one]"), attachmentId: first?.attachmentId },
+        { offset: payload.text.indexOf("![repeat]"), attachmentId: first?.attachmentId },
+        { offset: payload.text.indexOf("![link]"), attachmentId: linked?.attachmentId },
+        { offset: payload.text.indexOf("![outside]"), attachmentId: relOut?.attachmentId },
+      ]);
+      const response = await fetch(httpBase + "/api/v1/attachments/" + first?.attachmentId, {
         headers: { Authorization: "Bearer " + discovery.loopbackToken },
       });
       expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
@@ -346,7 +362,7 @@ describe("koto-machine HTTP Blob attachments, 7-day TTL reclamation, and ACP pas
       expect(
         expired.recentEvents.find((e) => e.event === "session.assistant_message")?.payload
           .attachments,
-      ).toMatchObject([{ status: "expired" }]);
+      ).toMatchObject([{ status: "expired" }, { status: "expired" }, { status: "expired" }]);
     } finally {
       mux.close();
       conn.close();

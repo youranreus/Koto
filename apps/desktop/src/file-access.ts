@@ -69,6 +69,21 @@ export function workspacePath(value: unknown): value is string {
     value.split("/").every((p) => p !== "" && p !== "." && p !== "..")
   );
 }
+export function isOutsideWorkspacePath(path: string): boolean {
+  return path.startsWith("/") || path.startsWith("~/");
+}
+export function sessionFilePath(value: unknown): value is string {
+  if (!text(value) || value.includes("\\")) return false;
+  if (value.startsWith("/")) {
+    const rest = value.slice(1);
+    return !!rest && rest.split("/").every((p) => p !== "" && p !== "." && p !== "..");
+  }
+  if (value.startsWith("~/")) {
+    const rest = value.slice(2);
+    return !!rest && rest.split("/").every((p) => p !== "" && p !== "." && p !== "..");
+  }
+  return workspacePath(value);
+}
 
 export function parseFileRequest(args: unknown[]): FileRequest {
   const request = args[0] as FileRequest;
@@ -103,7 +118,7 @@ export function parseFileRequest(args: unknown[]): FileRequest {
         if (count === 4) return request;
         break;
       case "stat":
-        if (count === 5 && workspacePath(request.path)) return request;
+        if (count === 5 && sessionFilePath(request.path)) return request;
         break;
       case "list":
         if (count === 5 && (workspacePath(request.path) || request.path === ".")) return request;
@@ -122,7 +137,7 @@ export function parseFileRequest(args: unknown[]): FileRequest {
       case "read":
         if (
           text(request.readId, 64) &&
-          workspacePath(request.path) &&
+          sessionFilePath(request.path) &&
           ("revision" in request ? count === 7 && text(request.revision, 512) : count === 6)
         )
           return request;
@@ -141,6 +156,20 @@ export interface FileLocation {
   previewOffset?: number;
   mode?: "preview" | "source";
 }
+function normalizePosixAbsolute(value: string): string | undefined {
+  if (!value.startsWith("/") || value.includes("\\")) return;
+  const parts: string[] = [];
+  for (const part of value.slice(1).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return `/${parts.join("/")}`;
+}
+
 export function fileLocation(href: string, cwd: string): FileLocation | undefined {
   if (!text(href, 12288) || href.includes("?") || href.startsWith("//")) return;
   let path = href;
@@ -157,12 +186,44 @@ export function fileLocation(href: string, cwd: string): FileLocation | undefine
   } catch {
     return;
   }
-  if (path.startsWith("/")) {
-    const root = cwd.endsWith("/") ? cwd : `${cwd}/`;
-    if (!cwd.startsWith("/") || !path.startsWith(root)) return;
-    path = path.slice(root.length);
+  if (!text(path) || path.includes("\\")) return;
+  const isDir = !suffix && path.endsWith("/");
+  const trimmed = isDir ? path.replace(/\/+$/, "") : path;
+  if (!trimmed || trimmed === "~") return;
+  if (trimmed.startsWith("~/")) {
+    const rest = trimmed.slice(2);
+    if (!rest) return;
+    const parts = rest.split("/");
+    if (!parts.every((p) => p !== "" && p !== "." && p !== "..")) return;
+    return { path: isDir ? `~/${rest}/` : `~/${rest}`, line };
   }
-  path = path.replace(/^(?:\.\/)+/, "");
-  if (!suffix && path.endsWith("/") && workspacePath(path.slice(0, -1))) return { path, line };
-  if (workspacePath(path)) return { path, line };
+  const normalizedRoot = cwd.startsWith("/") ? normalizePosixAbsolute(cwd) : undefined;
+  const rootPrefix = normalizedRoot
+    ? normalizedRoot.endsWith("/")
+      ? normalizedRoot
+      : `${normalizedRoot}/`
+    : undefined;
+  if (trimmed.startsWith("/")) {
+    const normalized = normalizePosixAbsolute(trimmed);
+    if (!normalized || normalized === "/") return;
+    if (rootPrefix && normalized.startsWith(rootPrefix)) {
+      const rel = normalized.slice(rootPrefix.length);
+      if (workspacePath(rel)) return { path: isDir ? `${rel}/` : rel, line };
+    }
+    if (sessionFilePath(normalized)) return { path: isDir ? `${normalized}/` : normalized, line };
+    return;
+  }
+  const cleanRel = trimmed.replace(/^(?:\.\/)+/, "");
+  if (cleanRel.split("/").includes("..")) {
+    if (!normalizedRoot) return;
+    const normalized = normalizePosixAbsolute(`${normalizedRoot}/${cleanRel}`);
+    if (!normalized || normalized === "/") return;
+    if (rootPrefix && normalized.startsWith(rootPrefix)) {
+      const rel = normalized.slice(rootPrefix.length);
+      if (workspacePath(rel)) return { path: isDir ? `${rel}/` : rel, line };
+    }
+    if (sessionFilePath(normalized)) return { path: isDir ? `${normalized}/` : normalized, line };
+    return;
+  }
+  if (workspacePath(cleanRel)) return { path: isDir ? `${cleanRel}/` : cleanRel, line };
 }

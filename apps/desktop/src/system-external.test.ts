@@ -308,14 +308,18 @@ test("directory open targets verified local workspace root and metrics reports s
   expect((await toolsWithMetrics.run(dirIntent)).message).toBeTruthy();
 });
 
-test("reveal opens local files and app bundles in Finder while blocking remote or escaped paths", async ({
+test("reveal and file open local workspace and outside-workspace paths while blocking remote or missing paths", async ({
   onTestFinished,
 }) => {
   const { tools, root, view, io } = fixture(onTestFinished);
   view.remote = false;
   mkdirSync(join(root, "apps/desktop/dist/KotoMac.app/Contents"), { recursive: true });
   writeFileSync(join(root, "apps/desktop/dist/KotoMac-arm64.dmg"), "dmg");
-  symlinkSync(tmpdir(), join(root, "escape"));
+  const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "koto-outside-reveal-")));
+  onTestFinished(() => rmSync(outsideDir, { recursive: true, force: true }));
+  const outsideFile = join(outsideDir, "icons.html");
+  writeFileSync(outsideFile, "<h1>icons</h1>");
+  symlinkSync(outsideDir, join(root, "linked-outside"));
 
   const bundleReveal = {
     kind: "reveal" as const,
@@ -336,10 +340,40 @@ test("reveal opens local files and app bundles in Finder while blocking remote o
   expect(io.reveal).toHaveBeenLastCalledWith(join(root, "apps/desktop/dist/KotoMac-arm64.dmg"));
   expect(io.authorizeFile).not.toHaveBeenCalled();
 
+  const outsideReveal = { ...bundleReveal, path: outsideFile };
+  expect(parseSystemIntent(outsideReveal)).toEqual(outsideReveal);
+  expect(await tools.run(outsideReveal)).toEqual({});
+  expect(io.reveal).toHaveBeenLastCalledWith(outsideFile);
+
+  const outsideDirReveal = { ...bundleReveal, path: outsideDir };
+  expect(await tools.run(outsideDirReveal)).toEqual({});
+  expect(io.reveal).toHaveBeenLastCalledWith(outsideDir);
+
+  expect(await tools.run({ ...bundleReveal, path: "linked-outside" })).toEqual({});
+  expect(io.reveal).toHaveBeenLastCalledWith(outsideDir);
+
+  const outsideOpen = {
+    kind: "file" as const,
+    targetKey: "k",
+    sessionId: "s",
+    scope: view.workbench.scope,
+    path: outsideFile,
+    editor: "vscode" as const,
+  };
+  expect(await tools.run(outsideOpen)).toEqual({});
+  expect(io.authorizeFile).toHaveBeenCalledWith(outsideOpen);
+  expect(io.open).toHaveBeenLastCalledWith(outsideFile, "com.microsoft.VSCode");
+
   io.reveal.mockClear();
-  expect((await tools.run({ ...bundleReveal, path: "escape" })).message).toBeTruthy();
+  io.open.mockClear();
   expect((await tools.run({ ...bundleReveal, path: "missing.app" })).message).toBeTruthy();
+  expect(
+    (await tools.run({ ...bundleReveal, path: join(outsideDir, "missing.html") })).message,
+  ).toBeTruthy();
   view.remote = true;
   expect((await tools.run(bundleReveal)).message).toBeTruthy();
+  expect((await tools.run(outsideReveal)).message).toBeTruthy();
+  expect((await tools.run(outsideOpen)).message).toBeTruthy();
   expect(io.reveal).not.toHaveBeenCalled();
+  expect(io.open).not.toHaveBeenCalled();
 });
