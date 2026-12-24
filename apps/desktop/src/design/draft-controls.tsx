@@ -149,6 +149,7 @@ export function DraftControls({
               tool.options ?? [
                 { id: "codex", label: "Codex", tool: "Codex" as Tool },
                 { id: "claude", label: "Claude Code", tool: "Claude" as Tool },
+                { id: "cursor", label: "Grok Build", tool: "Grok Build" as Tool },
                 { id: "antigravity", label: "Antigravity", tool: "Antigravity" as Tool },
               ]
             ).map((opt) => (

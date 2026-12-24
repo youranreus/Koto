@@ -148,6 +148,8 @@ export interface LocalView {
           steerTurn?: boolean;
           planStream?: boolean;
           diffStream?: boolean;
+          supportedRuntimeModes?: readonly import("@koto/protocol").RuntimeMode[] | undefined;
+          canSwitchRuntimeMode?: boolean | undefined;
         };
       }
     | undefined;
@@ -174,6 +176,7 @@ export interface LocalView {
     version?: string | undefined;
     resolvedCliPath?: string | undefined;
     detectedHomeDir?: string | undefined;
+    authSource?: import("@koto/protocol").HarnessAuthSource | undefined;
     account?:
       | {
           email?: string | undefined;
@@ -192,6 +195,9 @@ export interface LocalView {
       planStream?: boolean;
       diffStream?: boolean;
       slashCommands?: readonly string[] | undefined;
+      supportedRuntimeModes?: readonly import("@koto/protocol").RuntimeMode[] | undefined;
+      canSwitchRuntimeMode?: boolean | undefined;
+      requiresCliPath?: boolean | undefined;
     };
     models: readonly {
       id: string;

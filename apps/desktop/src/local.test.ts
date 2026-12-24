@@ -1500,3 +1500,229 @@ test("resolved questions preserve the prompt and readable labels for history", (
     { requestResolution: { detail: "工具\n甲、其他\n\n原因\n便于使用" } },
   ]);
 });
+
+test("LocalDesktop projects Grok Build capabilities/authSource, converges draft runtimeMode, blocks low ceiling, and locks mid-session runtimeMode", async () => {
+  const createdAt = "2026-12-24T00:00:00.000Z";
+  const project = {
+    machineId: "m",
+    projectId: "p",
+    rootPath: "/repo",
+    name: "repo",
+    createdAt,
+    updatedAt: createdAt,
+  };
+  let machineMaxRuntimeMode: "approval-required" | "auto" | "full-access" = "full-access";
+  const createPayloads: unknown[] = [];
+  const strategyPayloads: unknown[] = [];
+  const cursorCaps = {
+    ...caps,
+    requestPermission: false,
+    steerTurn: true,
+    supportedRuntimeModes: ["auto", "full-access"] as ("auto" | "full-access")[],
+    canSwitchRuntimeMode: false,
+    requiresCliPath: false,
+  };
+  const activeSession = {
+    sessionId: "s-cursor",
+    machineId: "m",
+    projectId: "p",
+    harnessId: "cursor" as const,
+    title: "Grok Session",
+    cwd: "/repo",
+    status: "idle" as const,
+    origin: "user" as const,
+    runtimeMode: "auto" as const,
+    interactionMode: "default" as const,
+    model: "grok-fast",
+    thinkingLevel: "medium",
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    harnessLoaded: true,
+    capabilities: cursorCaps,
+    createdAt,
+    updatedAt: createdAt,
+    lastActivityAt: createdAt,
+    pendingRuntimeRequestCount: 0,
+  };
+
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const connection: LocalConnection = {
+    machineId: "m",
+    epochId: "e",
+    connected: true,
+    close() {},
+    onClose: () => () => {},
+    subscribe: async (_id, _seq, receive) => {
+      receive({
+        epochId: "e",
+        sessionSeq: 1,
+        session: activeSession,
+        queuedTurns: [],
+        pendingRuntimeRequests: [],
+        recentEvents: [],
+        generatedAt: createdAt,
+      });
+      return () => {};
+    },
+    request: async (method, params) => {
+      if (method === "project.list") {
+        return { projects: [project], epochId: "e", machineSeq: 1 };
+      }
+      if (method === "machine.config.get") {
+        return {
+          epochId: "e",
+          machineSeq: 1,
+          config: {
+            machineId: "m",
+            name: "Mac",
+            localCeiling: "auto-dispatch",
+            maxRuntimeMode: machineMaxRuntimeMode,
+            mindMaxRuntimeMode: machineMaxRuntimeMode,
+            allowRemoteTerminal: false,
+            harnesses: [],
+          },
+        };
+      }
+      if (method === "harness.catalog.get" || method === "harness.catalog.refresh") {
+        return {
+          epochId: "e",
+          machineSeq: 1,
+          catalog: {
+            updatedAt: createdAt,
+            harnesses: [
+              {
+                harnessId: "cursor",
+                displayName: "Grok Build",
+                enabled: true,
+                status: "ready",
+                authSource: "oauth",
+                capabilities: cursorCaps,
+                models: [
+                  {
+                    id: "grok-fast",
+                    name: "Grok Fast",
+                    supportedThinkingLevels: [
+                      { value: "low", label: "低" },
+                      { value: "medium", label: "中" },
+                      { value: "high", label: "高" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      if (method === "session.list") {
+        return { sessions: [activeSession], epochId: "e", machineSeq: 1 };
+      }
+      if (method === "session.create") {
+        createPayloads.push(params);
+        return {
+          epochId: "e",
+          machineSeq: 2,
+          sessionSeq: 1,
+          session: activeSession,
+          turn: {
+            turnId: "t-1",
+            sessionId: activeSession.sessionId,
+            prompt: "hi",
+            status: "running",
+            runtimeMode: "auto",
+            interactionMode: "default",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        };
+      }
+      if (method === "session.strategy.update") {
+        strategyPayloads.push(params);
+        return {
+          epochId: "e",
+          machineSeq: 3,
+          sessionSeq: 2,
+          session: { ...activeSession, sessionSeq: 2, thinkingLevel: "high" },
+        };
+      }
+      throw Error(`unexpected:${method}`);
+    },
+  };
+
+  const desktop = new LocalDesktop(
+    client,
+    { connect: async () => connection, enable: () => "blocked", pick: async () => undefined },
+    () => {},
+  );
+  const view = await desktop.run({ kind: "connect" });
+  expect(view.harnesses[0]).toMatchObject({
+    id: "cursor",
+    name: "Grok Build",
+    authSource: "oauth",
+    capabilities: {
+      supportedRuntimeModes: ["auto", "full-access"],
+      canSwitchRuntimeMode: false,
+      requiresCliPath: false,
+    },
+  });
+
+  // Draft with approval-required must converge to auto when ceiling permits auto
+  await desktop.run({ kind: "select", projectId: "p" });
+  await desktop.run({ kind: "newSession", projectId: "p" });
+  await desktop.run({
+    kind: "draft",
+    projectId: "p",
+    prompt: "hello",
+    harnessId: "cursor",
+    model: "grok-fast",
+    runtimeMode: "approval-required",
+  });
+  await desktop.run({
+    kind: "send",
+    projectId: "p",
+    harnessId: "cursor",
+    model: "grok-fast",
+    prompt: "hello",
+  });
+  expect(createPayloads[0]).toMatchObject({ harnessId: "cursor", runtimeMode: "auto" });
+  await vi.waitFor(() => expect(desktop.view().detail).toBe("ready"));
+
+  // Mid-session runtimeMode change on cursor must be rejected, while thinkingLevel change succeeds
+  const lockedRes = await desktop.run({
+    kind: "strategy",
+    projectId: "p",
+    sessionId: "s-cursor",
+    runtimeMode: "full-access",
+  });
+  expect(lockedRes.error).toContain("Grok Build 暂不支持中途切换执行权限");
+  expect(strategyPayloads).toHaveLength(0);
+
+  const thinkingRes = await desktop.run({
+    kind: "strategy",
+    projectId: "p",
+    sessionId: "s-cursor",
+    thinkingLevel: "high",
+  });
+  expect(thinkingRes.error).toBeUndefined();
+  expect(strategyPayloads).toHaveLength(1);
+
+  // When effective ceiling is below auto, starting a cursor session must fail with clear Chinese notice
+  machineMaxRuntimeMode = "approval-required";
+  await client.requestMachineConfig();
+  await desktop.run({ kind: "newSession", projectId: "p" });
+  await desktop.run({
+    kind: "draft",
+    projectId: "p",
+    prompt: "blocked",
+    harnessId: "cursor",
+    model: "grok-fast",
+  });
+  const blockedRes = await desktop.run({
+    kind: "send",
+    projectId: "p",
+    harnessId: "cursor",
+    model: "grok-fast",
+    prompt: "blocked",
+  });
+  expect(blockedRes.error).toContain("当前设备或项目的权限上限低于自动执行，无法使用 Grok Build");
+  desktop.close();
+});

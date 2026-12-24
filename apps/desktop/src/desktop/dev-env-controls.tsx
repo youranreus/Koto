@@ -10,6 +10,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { copyText } from "../clipboard.ts";
 import { HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
 import { Modal } from "../design/shared.tsx";
+import {
+  GROK_BUILD_MID_SESSION_LOCK_MESSAGE,
+  resolveRuntimeModeForHarness,
+  supportedRuntimeModesForHarness,
+} from "../harness-permissions.ts";
 import type { LocalView } from "../onboarding-types.ts";
 import { runtimeNames, type SessionOptions } from "../session-actions.ts";
 import { useCopyFeedback } from "../use-copy-feedback.ts";
@@ -78,19 +83,42 @@ export function clampRuntimeMode(mode: RuntimeMode, ceiling?: RuntimeMode): Runt
 export function PermissionPicker({
   value,
   ceiling,
+  supportedModes,
+  locked,
+  lockedReason,
+  blockedReason,
   disabled,
   side = "top",
   onChange,
 }: {
   value: RuntimeMode;
   ceiling?: RuntimeMode | undefined;
+  supportedModes?: readonly RuntimeMode[] | undefined;
+  locked?: boolean | undefined;
+  lockedReason?: string | undefined;
+  blockedReason?: string | undefined;
   disabled?: boolean | undefined;
   side?: "top" | "bottom";
   onChange: (mode: RuntimeMode) => void;
 }) {
-  const effective = clampRuntimeMode(value, ceiling);
-  const allowed = new Set(allowedRuntimeModes(ceiling));
+  const modes = supportedModes && supportedModes.length > 0 ? supportedModes : RUNTIME_MODES;
+  const resolution = resolveRuntimeModeForHarness(value, ceiling, {
+    supportedRuntimeModes: modes,
+  });
+  const effective = resolution.mode ?? value;
+  const allowed = new Set(resolution.allowed);
   const restricted = ceiling !== undefined && ceiling !== "full-access";
+  const isBlocked = Boolean(blockedReason || !resolution.mode);
+  const effectiveBlockedReason = blockedReason ?? resolution.blockedReason;
+  const isLocked = Boolean(locked);
+  const triggerDisabled = Boolean(disabled || isLocked || isBlocked);
+  const triggerTitle = isLocked
+    ? (lockedReason ?? GROK_BUILD_MID_SESSION_LOCK_MESSAGE)
+    : isBlocked
+      ? effectiveBlockedReason
+      : restricted
+        ? `当前权限：${runtimeNames[effective]}（权限上限：${runtimeNames[ceiling]}）`
+        : `当前权限：${runtimeNames[effective]}`;
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
@@ -100,16 +128,14 @@ export function PermissionPicker({
           data-permission-picker="true"
           data-runtime-mode={effective}
           data-runtime-ceiling={ceiling ?? "full-access"}
-          disabled={disabled}
-          aria-label={`执行权限：${runtimeNames[effective]}`}
-          title={
-            restricted
-              ? `当前权限：${runtimeNames[effective]}（权限上限：${runtimeNames[ceiling]}）`
-              : `当前权限：${runtimeNames[effective]}`
-          }
+          data-permission-locked={isLocked ? "true" : undefined}
+          data-permission-blocked={isBlocked ? "true" : undefined}
+          disabled={triggerDisabled}
+          aria-label={`执行权限：${isBlocked ? "权限上限不足" : runtimeNames[effective]}`}
+          title={triggerTitle}
         >
-          <Icon name="shield" size="xs" />
-          <span>{runtimeNames[effective]}</span>
+          <Icon name={isLocked ? "lock" : "shield"} size="xs" />
+          <span>{isBlocked ? "权限上限不足" : runtimeNames[effective]}</span>
           <Icon name="chevron-down" size="xs" />
         </button>
       </DropdownMenu.Trigger>
@@ -117,12 +143,12 @@ export function PermissionPicker({
         <DropdownMenu.Label>
           执行权限{restricted ? `（上限：${runtimeNames[ceiling]}）` : ""}
         </DropdownMenu.Label>
-        {RUNTIME_MODES.map((mode) => {
+        {modes.map((mode) => {
           const permitted = allowed.has(mode);
           return (
             <DropdownMenu.Item
               key={mode}
-              disabled={!permitted || disabled}
+              disabled={!permitted || triggerDisabled}
               onSelect={() => {
                 if (permitted) onChange(mode);
               }}
@@ -714,12 +740,40 @@ export function HarnessSwitchHandoffModal({
     (fallbackTarget?.id as HarnessId | undefined) ?? "codex",
   );
   const selectedHarness = readyHarnesses.find((h) => h.id === targetHarnessId);
+  const targetCaps = useMemo(
+    () => ({
+      harnessId: targetHarnessId,
+      supportedRuntimeModes: selectedHarness?.capabilities?.supportedRuntimeModes,
+      canSwitchRuntimeMode: selectedHarness?.capabilities?.canSwitchRuntimeMode,
+    }),
+    [
+      targetHarnessId,
+      selectedHarness?.capabilities?.supportedRuntimeModes,
+      selectedHarness?.capabilities?.canSwitchRuntimeMode,
+    ],
+  );
+  const supportedTargetModes = useMemo(
+    () => supportedRuntimeModesForHarness(targetCaps),
+    [targetCaps],
+  );
   const [modelId, setModelId] = useState<string>(
     initialModelId ?? selectedHarness?.defaultModel ?? selectedHarness?.models[0]?.id ?? "",
   );
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(() =>
-    clampRuntimeMode(defaultRuntimeMode, maxRuntimeMode),
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(() => {
+    const initial = resolveRuntimeModeForHarness(defaultRuntimeMode, maxRuntimeMode, targetCaps);
+    return initial.mode ?? clampRuntimeMode(defaultRuntimeMode, maxRuntimeMode);
+  });
+  const permissionResolution = useMemo(
+    () => resolveRuntimeModeForHarness(runtimeMode, maxRuntimeMode, targetCaps),
+    [runtimeMode, maxRuntimeMode, targetCaps],
   );
+  const effectiveRuntimeMode = permissionResolution.mode ?? runtimeMode;
+  const permissionBlockedReason = permissionResolution.blockedReason;
+  useEffect(() => {
+    if (permissionResolution.mode && permissionResolution.mode !== runtimeMode) {
+      setRuntimeMode(permissionResolution.mode);
+    }
+  }, [permissionResolution.mode, runtimeMode]);
   const [workspaceMode, setWorkspaceMode] = useState<"inherit" | "main" | "existing" | "new">(
     "inherit",
   );
@@ -862,14 +916,21 @@ export function HarnessSwitchHandoffModal({
               <div className="workspaceField">
                 <span>执行权限</span>
                 <PermissionPicker
-                  value={runtimeMode}
+                  value={effectiveRuntimeMode}
                   ceiling={maxRuntimeMode}
+                  supportedModes={supportedTargetModes}
+                  blockedReason={permissionBlockedReason}
                   disabled={busy}
                   side="bottom"
                   onChange={setRuntimeMode}
                 />
               </div>
             </div>
+            {permissionBlockedReason && (
+              <p className="warning" role="alert" data-handoff-ceiling-blocked="true">
+                {permissionBlockedReason}
+              </p>
+            )}
 
             {workspaceMode === "existing" && workspaceOptions?.worktrees.length ? (
               <label className="workspaceField">
@@ -984,6 +1045,12 @@ export function HarnessSwitchHandoffModal({
           </>
         )}
 
+        {mode === "blank" && permissionBlockedReason && (
+          <p className="warning" role="alert" data-handoff-ceiling-blocked="true">
+            {permissionBlockedReason}
+          </p>
+        )}
+
         <div className="dialogActions">
           <Button type="button" disabled={busy} onClick={onClose}>
             取消
@@ -992,7 +1059,7 @@ export function HarnessSwitchHandoffModal({
             <Button
               type="button"
               variant="primary"
-              disabled={busy || !selectedHarness}
+              disabled={busy || !selectedHarness || Boolean(permissionBlockedReason)}
               data-confirm-blank-switch="true"
               onClick={() => onCreateBlank(targetHarnessId, modelId || undefined)}
             >
@@ -1002,18 +1069,24 @@ export function HarnessSwitchHandoffModal({
             <Button
               type="button"
               variant="primary"
-              disabled={busy || !selectedHarness}
+              disabled={
+                busy ||
+                !selectedHarness ||
+                Boolean(permissionBlockedReason) ||
+                !permissionResolution.mode
+              }
               data-confirm-handoff="true"
-              onClick={() =>
+              onClick={() => {
+                if (!permissionResolution.mode) return;
                 onConfirmHandoff({
                   targetHarnessId,
                   ...(modelId ? { model: modelId } : {}),
-                  runtimeMode,
+                  runtimeMode: permissionResolution.mode,
                   ...workspaceSpec,
                   ...(note.trim() ? { note: note.trim() } : {}),
                   autoStartTurn,
-                })
-              }
+                });
+              }}
             >
               生成摘要并交接
             </Button>

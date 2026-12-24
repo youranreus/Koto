@@ -380,25 +380,29 @@ function ToolForm({
                 />
               </div>
             )}
-            <label htmlFor={`cli-${harnessId}`}>
-              CLI 路径
-              <Input
-                id={`cli-${harnessId}`}
-                value={draft.cliPath ?? ""}
-                placeholder="自动查找"
-                onChange={(e) => setDraft({ ...draft, cliPath: e.target.value })}
-              />
-            </label>
-            <label htmlFor={`args-${harnessId}`}>
-              启动参数
-              <TextArea
-                id={`args-${harnessId}`}
-                rows={2}
-                value={args}
-                placeholder="每行一个参数，留空清除"
-                onChange={(e) => setArgs(e.target.value)}
-              />
-            </label>
+            {harnessId !== "cursor" && tool?.capabilities?.requiresCliPath !== false && (
+              <>
+                <label htmlFor={`cli-${harnessId}`}>
+                  CLI 路径
+                  <Input
+                    id={`cli-${harnessId}`}
+                    value={draft.cliPath ?? ""}
+                    placeholder="自动查找"
+                    onChange={(e) => setDraft({ ...draft, cliPath: e.target.value })}
+                  />
+                </label>
+                <label htmlFor={`args-${harnessId}`}>
+                  启动参数
+                  <TextArea
+                    id={`args-${harnessId}`}
+                    rows={2}
+                    value={args}
+                    placeholder="每行一个参数，留空清除"
+                    onChange={(e) => setArgs(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
           </>
         )}
         <div className={styles.row}>

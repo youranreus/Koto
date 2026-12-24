@@ -20,7 +20,7 @@ export type Project = {
   root: string;
   formFactor?: import("@koto/protocol").MachineFormFactor;
 };
-export type Tool = "Codex" | "Claude" | "Antigravity" | "ACP";
+export type Tool = "Codex" | "Claude" | "Grok Build" | "Antigravity" | "ACP";
 
 export function session(
   project: Project,

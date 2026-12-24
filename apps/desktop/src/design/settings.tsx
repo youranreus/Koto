@@ -283,7 +283,7 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     tab: "编码工具",
     group: "新建会话",
     label: "默认工具",
-    keywords: "编码工具 默认工具 Codex Claude Antigravity",
+    keywords: "编码工具 默认工具 Codex Claude Grok Build Antigravity",
     previewOnly: true,
   },
   // 助理

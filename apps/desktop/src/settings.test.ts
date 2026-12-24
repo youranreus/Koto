@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { parseSettings } from "./settings-access.ts";
+import { parseSettings, settingsGesture } from "./settings-access.ts";
 import { assistantSettings } from "./settings-main.ts";
 
 test("Hub settings expose presence only, clear an explicit provider and never return stored key material", async () => {
@@ -95,5 +95,74 @@ test("the update control only accepts a local choice or a check with no supplied
       { action: "rollback" },
     ])
       expect(() => parseSettings([{ ...input, ...field }])).toThrow();
+  }
+});
+
+test("settings IPC accepts Grok Build (cursor) patches and harnessAuth lifecycle requests", () => {
+  const cursorPatch = {
+    kind: "tool" as const,
+    targetKey: "mac",
+    patch: {
+      harnessId: "cursor" as const,
+      enabled: true,
+      displayName: "我的 Grok Build",
+      env: { CURSOR_API_KEY: "key-test", CURSOR_API_ENDPOINT: "https://api.cursor.sh" },
+      defaultModel: "grok-code-fast",
+      defaultThinkingLevel: "high",
+    },
+  };
+  expect(parseSettings([cursorPatch])).toEqual(cursorPatch);
+
+  const authStart = {
+    kind: "harnessAuth" as const,
+    targetKey: "remote-1",
+    action: "start" as const,
+    harnessId: "cursor" as const,
+  };
+  const authPoll = {
+    kind: "harnessAuth" as const,
+    targetKey: "remote-1",
+    action: "poll" as const,
+    harnessId: "cursor" as const,
+    loginId: "login-123",
+  };
+  const authCancel = {
+    kind: "harnessAuth" as const,
+    targetKey: "remote-1",
+    action: "cancel" as const,
+    harnessId: "cursor" as const,
+    loginId: "login-123",
+  };
+  const authLogout = {
+    kind: "harnessAuth" as const,
+    targetKey: "remote-1",
+    action: "logout" as const,
+    harnessId: "cursor" as const,
+  };
+  expect(parseSettings([authStart])).toEqual(authStart);
+  expect(parseSettings([authPoll])).toEqual(authPoll);
+  expect(parseSettings([authCancel])).toEqual(authCancel);
+  expect(parseSettings([authLogout])).toEqual(authLogout);
+
+  // Poll must not require a synchronous click gesture so background polling works while browser is focused.
+  expect(settingsGesture(authPoll)).toBeUndefined();
+  expect(settingsGesture(authStart)).toBe(
+    JSON.stringify(["remote-1", "harnessAuth", "start", "cursor"]),
+  );
+  expect(settingsGesture(authCancel)).toBe(
+    JSON.stringify(["remote-1", "harnessAuth", "cancel", "cursor"]),
+  );
+  expect(settingsGesture(authLogout)).toBe(
+    JSON.stringify(["remote-1", "harnessAuth", "logout", "cursor"]),
+  );
+
+  for (const invalid of [
+    { kind: "harnessAuth", targetKey: "mac", action: "poll", harnessId: "cursor" },
+    { kind: "harnessAuth", targetKey: "mac", action: "poll", harnessId: "cursor", loginId: "   " },
+    { kind: "harnessAuth", targetKey: "mac", action: "start", harnessId: "unknown" },
+    { kind: "harnessAuth", targetKey: "mac", action: "start", harnessId: "cursor", extra: true },
+    { kind: "harnessAuth", targetKey: "mac", action: "logout", harnessId: "cursor", loginId: "x" },
+  ]) {
+    expect(() => parseSettings([invalid])).toThrow();
   }
 });

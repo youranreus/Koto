@@ -9,7 +9,11 @@ import {
   Input,
   Select,
 } from "@koto/design";
-import { RUNTIME_MODES } from "@koto/protocol";
+import {
+  canSwitchRuntimeModeForHarness,
+  GROK_BUILD_MID_SESSION_LOCK_MESSAGE,
+  resolveRuntimeModeForHarness,
+} from "./harness-permissions.ts";
 import styles from "./onboarding.module.css";
 import type { LocalView, OnboardingProps } from "./onboarding-types.ts";
 import { runtimeNames, type SessionOptions } from "./session-actions.ts";
@@ -92,10 +96,80 @@ export function RuntimeModeSelect({
   const strategy = sessionId ? view.strategy : undefined;
   const selected = strategy ?? draft;
   if (sessionId && !strategy) return null;
-  const mode = selected.runtimeMode ?? "approval-required";
-  const maxIdx = view.maxRuntimeMode ? RUNTIME_MODES.indexOf(view.maxRuntimeMode) : -1;
-  const allowedModes = maxIdx >= 0 ? RUNTIME_MODES.slice(0, maxIdx + 1) : RUNTIME_MODES;
-  const clampedMode = allowedModes.includes(mode) ? mode : (allowedModes.at(-1) ?? mode);
+  const activeHarnessId = strategy?.harnessId ?? draft.harnessId;
+  const catalogHarness = view.harnesses.find((h) => h.id === activeHarnessId);
+  const caps = {
+    harnessId: activeHarnessId,
+    supportedRuntimeModes:
+      strategy?.capabilities?.supportedRuntimeModes ??
+      catalogHarness?.capabilities?.supportedRuntimeModes,
+    canSwitchRuntimeMode:
+      strategy?.capabilities?.canSwitchRuntimeMode ??
+      catalogHarness?.capabilities?.canSwitchRuntimeMode,
+  };
+  const locked = Boolean(sessionId && !canSwitchRuntimeModeForHarness(caps));
+  const resolution = resolveRuntimeModeForHarness(
+    selected.runtimeMode ?? (activeHarnessId === "cursor" ? undefined : "approval-required"),
+    view.maxRuntimeMode,
+    caps,
+  );
+  const currentMode = selected.runtimeMode ?? resolution.mode ?? "approval-required";
+  if (locked) {
+    return (
+      <span
+        className={styles.compactSelect}
+        data-permission-locked="true"
+        title={GROK_BUILD_MID_SESSION_LOCK_MESSAGE}
+      >
+        <Choice
+          compact
+          label="执行权限"
+          disabled
+          value={currentMode}
+          items={[
+            {
+              id: currentMode,
+              name: runtimeNames[currentMode],
+              icon: runtimeIcons[currentMode],
+            },
+          ]}
+          onChange={() => {}}
+        />
+        <small className={styles.contextHint}>{GROK_BUILD_MID_SESSION_LOCK_MESSAGE}</small>
+      </span>
+    );
+  }
+  if (!resolution.mode) {
+    return (
+      <span
+        className={styles.compactSelect}
+        data-permission-blocked="true"
+        title={resolution.blockedReason}
+      >
+        <Choice
+          compact
+          label="执行权限"
+          disabled
+          value={currentMode}
+          items={[
+            {
+              id: currentMode,
+              name: runtimeNames[currentMode],
+              icon: runtimeIcons[currentMode],
+            },
+          ]}
+          onChange={() => {}}
+        />
+        {resolution.blockedReason && (
+          <small className={styles.contextHint} role="alert">
+            {resolution.blockedReason}
+          </small>
+        )}
+      </span>
+    );
+  }
+  const allowedModes = resolution.allowed;
+  const clampedMode = resolution.mode;
   return (
     <Choice
       compact
@@ -220,6 +294,18 @@ export function ModelCascadeSelector({
 
   const items: CascadeMenuItem[] = view.harnesses.map((h) => {
     const isHarness = h.id === selectedHarness?.id;
+    const resolvedMode = resolveRuntimeModeForHarness(draft.runtimeMode, view.maxRuntimeMode, {
+      harnessId: h.id,
+      supportedRuntimeModes: h.capabilities?.supportedRuntimeModes,
+      canSwitchRuntimeMode: h.capabilities?.canSwitchRuntimeMode,
+    }).mode;
+    const runtimeModePatch =
+      resolvedMode !== undefined &&
+      (draft.runtimeMode !== undefined
+        ? resolvedMode !== draft.runtimeMode
+        : resolvedMode !== "approval-required")
+        ? { runtimeMode: resolvedMode }
+        : {};
     const modelChildren: CascadeMenuItem[] | undefined =
       !h.unavailable && h.models.length
         ? [
@@ -232,6 +318,7 @@ export function ModelCascadeSelector({
                   ...draft,
                   pastedTexts,
                   harnessId: h.id,
+                  ...runtimeModePatch,
                   model: undefined,
                   thinkingLevel: undefined,
                 }),
@@ -250,6 +337,7 @@ export function ModelCascadeSelector({
                           ...draft,
                           pastedTexts,
                           harnessId: h.id,
+                          ...runtimeModePatch,
                           model: m.id,
                           thinkingLevel: undefined,
                         }),
@@ -266,6 +354,7 @@ export function ModelCascadeSelector({
                           ...draft,
                           pastedTexts,
                           harnessId: h.id,
+                          ...runtimeModePatch,
                           model: m.id,
                           thinkingLevel: level.value,
                         }),
@@ -281,6 +370,7 @@ export function ModelCascadeSelector({
                     ...draft,
                     pastedTexts,
                     harnessId: h.id,
+                    ...runtimeModePatch,
                     model: m.id,
                     thinkingLevel: undefined,
                   }),
@@ -302,6 +392,7 @@ export function ModelCascadeSelector({
               ...draft,
               pastedTexts,
               harnessId: h.id,
+              ...runtimeModePatch,
               model: undefined,
               thinkingLevel: undefined,
             }),

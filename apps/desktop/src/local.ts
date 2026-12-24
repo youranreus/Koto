@@ -13,6 +13,10 @@ import {
   runtimeQuestions,
 } from "@koto/client-core";
 import {
+  harnessAuthCancelResultSchema,
+  harnessAuthLogoutResultSchema,
+  harnessAuthPollResultSchema,
+  harnessAuthStartResultSchema,
   runtimeRequestSchema,
   sessionContextCompactionPayloadSchema,
   sessionHandoffReceivedPayloadSchema,
@@ -24,6 +28,12 @@ import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import { asPlainObject, extractToolData } from "./desktop/tool-data.ts";
 import {
+  canSwitchRuntimeModeForHarness,
+  GROK_BUILD_CEILING_BLOCK_MESSAGE,
+  GROK_BUILD_MID_SESSION_LOCK_MESSAGE,
+  resolveRuntimeModeForHarness,
+} from "./harness-permissions.ts";
+import {
   type ComposerAction,
   decisionLabels,
   type FirstMessage,
@@ -32,6 +42,7 @@ import {
   type RequestCard,
 } from "./onboarding-types.ts";
 import { completedStepCount, planStatusLabels } from "./session-plan-summary.ts";
+import type { HarnessAuthSettingsRequest, SettingsResult } from "./settings-access.ts";
 
 function isDirectoryPath(path: string): boolean {
   try {
@@ -64,6 +75,7 @@ function formatLocalPathToken(
 
 interface Services extends AttachmentServices {
   readonly localPaths?: boolean | undefined;
+  connection?(): LocalConnection | undefined;
   connect?(): Promise<LocalConnection>;
   enable?(): string;
   pick(): Promise<string | undefined>;
@@ -81,6 +93,7 @@ const DEFAULT_HARNESS_NAMES: Readonly<Record<string, string>> = {
   antigravity: "Antigravity",
   codex: "Codex",
   claude: "Claude Code",
+  cursor: "Grok Build",
   acp: "Custom ACP",
 };
 
@@ -115,6 +128,7 @@ function tools(catalog: Catalog) {
       ...(entry.version ? { version: entry.version } : {}),
       ...(entry.resolvedCliPath ? { resolvedCliPath: entry.resolvedCliPath } : {}),
       ...(entry.detectedHomeDir ? { detectedHomeDir: entry.detectedHomeDir } : {}),
+      ...(entry.authSource ? { authSource: entry.authSource } : {}),
       ...(entry.account ? { account: entry.account } : {}),
       defaultModel: effectiveDefaultModel,
       ...(entry.defaultModel ? { configuredDefaultModel: entry.defaultModel } : {}),
@@ -127,6 +141,15 @@ function tools(catalog: Catalog) {
         diffStream: entry.capabilities.diffStream,
         ...(entry.capabilities.slashCommands
           ? { slashCommands: entry.capabilities.slashCommands }
+          : {}),
+        ...(entry.capabilities.supportedRuntimeModes
+          ? { supportedRuntimeModes: entry.capabilities.supportedRuntimeModes }
+          : {}),
+        ...(entry.capabilities.canSwitchRuntimeMode !== undefined
+          ? { canSwitchRuntimeMode: entry.capabilities.canSwitchRuntimeMode }
+          : {}),
+        ...(entry.capabilities.requiresCliPath !== undefined
+          ? { requiresCliPath: entry.capabilities.requiresCliPath }
           : {}),
       },
       models: entry.models.map(({ id, name, supportedThinkingLevels }) => ({
@@ -966,6 +989,7 @@ export class LocalDesktop {
   private readonly workspaceOptionsInflight = new Map<string, Promise<void>>();
   private handoffPreview: LocalView["handoffPreview"];
   private catalog: Catalog = [];
+  private directConnection: LocalConnection | undefined;
   private busy: Intent | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly unsubscribe: () => void;
@@ -1008,6 +1032,7 @@ export class LocalDesktop {
   }
   close() {
     this.generation++;
+    this.directConnection = undefined;
     this.client.invalidateUploads();
     this.unsubscribe();
     clearTimeout(this.timer);
@@ -1102,6 +1127,49 @@ export class LocalDesktop {
     this.cache.catalog = this.catalog;
     this.publish(this.view());
   }
+  async harnessAuth(input: HarnessAuthSettingsRequest): Promise<SettingsResult> {
+    const conn = this.services.connection?.() ?? this.directConnection;
+    if (!conn || !conn.connected) throw Error("offline");
+    switch (input.action) {
+      case "start": {
+        const authStart = harnessAuthStartResultSchema.parse(
+          await conn.request("harness.auth.start", { harnessId: input.harnessId }),
+        );
+        if (authStart.status === "completed") {
+          await this.loadCatalog(true).catch(() => {});
+        }
+        return { authStart };
+      }
+      case "poll": {
+        const authPoll = harnessAuthPollResultSchema.parse(
+          await conn.request("harness.auth.poll", {
+            harnessId: input.harnessId,
+            loginId: input.loginId,
+          }),
+        );
+        if (authPoll.status === "completed") {
+          await this.loadCatalog(true).catch(() => {});
+        }
+        return { authPoll };
+      }
+      case "cancel": {
+        const authCancel = harnessAuthCancelResultSchema.parse(
+          await conn.request("harness.auth.cancel", {
+            harnessId: input.harnessId,
+            ...(input.loginId ? { loginId: input.loginId } : {}),
+          }),
+        );
+        return { authCancel };
+      }
+      case "logout": {
+        const authLogout = harnessAuthLogoutResultSchema.parse(
+          await conn.request("harness.auth.logout", { harnessId: input.harnessId }),
+        );
+        await this.loadCatalog(true).catch(() => {});
+        return { authLogout };
+      }
+    }
+  }
   view(state = this.client.snapshot()): View {
     const harnesses = tools(this.catalog);
     const handoffBrief = state.session
@@ -1141,22 +1209,32 @@ export class LocalDesktop {
         this.handoffPreview.sourceSessionId === state.session?.sessionId
           ? this.handoffPreview
           : undefined,
-      strategy: state.session && {
-        harnessId: state.session.harnessId,
-        model: state.session.model,
-        thinkingLevel: state.session.thinkingLevel,
-        runtimeMode: state.session.runtimeMode ?? "approval-required",
-        levels: strategyLevels(
-          state.session,
-          harnesses.find((h) => h.id === state.session?.harnessId),
-        ),
-        settled: state.session.status === "settled",
-        capabilities: {
-          steerTurn: state.session.capabilities.steerTurn,
-          planStream: state.session.capabilities.planStream,
-          diffStream: state.session.capabilities.diffStream,
-        },
-      },
+      strategy:
+        state.session &&
+        (() => {
+          const catalogHarness = harnesses.find((h) => h.id === state.session?.harnessId);
+          const supportedRuntimeModes =
+            state.session.capabilities.supportedRuntimeModes ??
+            catalogHarness?.capabilities?.supportedRuntimeModes;
+          const canSwitchRuntimeMode =
+            state.session.capabilities.canSwitchRuntimeMode ??
+            catalogHarness?.capabilities?.canSwitchRuntimeMode;
+          return {
+            harnessId: state.session.harnessId,
+            model: state.session.model,
+            thinkingLevel: state.session.thinkingLevel,
+            runtimeMode: state.session.runtimeMode ?? "approval-required",
+            levels: strategyLevels(state.session, catalogHarness),
+            settled: state.session.status === "settled",
+            capabilities: {
+              steerTurn: state.session.capabilities.steerTurn,
+              planStream: state.session.capabilities.planStream,
+              diffStream: state.session.capabilities.diffStream,
+              ...(supportedRuntimeModes ? { supportedRuntimeModes } : {}),
+              ...(canSwitchRuntimeMode !== undefined ? { canSwitchRuntimeMode } : {}),
+            },
+          };
+        })(),
       sessionId: state.session?.sessionId,
       turnActive: !!state.session?.activeTurnId,
       queuedTurns: state.queuedTurns.map((turn) => ({
@@ -1235,6 +1313,10 @@ export class LocalDesktop {
       );
       if (epochId !== connection.epochId) throw Error();
       this.catalog = catalog.harnesses;
+      this.directConnection = connection;
+      connection.onClose(() => {
+        if (this.directConnection === connection) this.directConnection = undefined;
+      });
       await this.client.connect(connection);
     } catch (error) {
       connection.close();
@@ -1264,12 +1346,24 @@ export class LocalDesktop {
       if (this.client.snapshot().composerTarget?.projectId !== input.projectId)
         throw Error("wrong_draft");
     }
+    const resolution = resolveRuntimeModeForHarness(
+      draft?.runtimeMode,
+      this.client.snapshot().maxRuntimeMode,
+      {
+        harnessId: tool.harnessId,
+        supportedRuntimeModes: tool.capabilities.supportedRuntimeModes,
+        canSwitchRuntimeMode: tool.capabilities.canSwitchRuntimeMode,
+      },
+    );
+    if (!resolution.mode) {
+      throw Error("cursor_ceiling_below_auto");
+    }
     await this.client.createSession(
       {
         prompt: input.prompt,
         harnessId: tool.harnessId,
-        runtimeMode: "approval-required",
         ...creationOptions(draft),
+        runtimeMode: resolution.mode,
         ...(input.model ? { model: input.model } : {}),
       },
       input.pastedTexts,
@@ -1451,6 +1545,18 @@ export class LocalDesktop {
           )
             throw Error("wrong_session");
           const tool = tools(this.catalog).find((t) => t.id === state.session?.harnessId);
+          if (
+            intent.runtimeMode !== undefined &&
+            intent.runtimeMode !== state.session.runtimeMode &&
+            !canSwitchRuntimeModeForHarness({
+              harnessId: state.session.harnessId,
+              canSwitchRuntimeMode:
+                state.session.capabilities.canSwitchRuntimeMode ??
+                tool?.capabilities?.canSwitchRuntimeMode,
+            })
+          ) {
+            throw Error("runtime_mode_locked");
+          }
           const needsModelValidation =
             intent.model !== undefined || intent.thinkingLevel !== undefined;
           const model = tool?.models.find(
@@ -1724,6 +1830,10 @@ export class LocalDesktop {
       if (intent.kind === "stop" && cause instanceof Error && cause.message === "expired_turn")
         return { ...view, error: "本次执行已结束或无法停止。" };
       if (cause instanceof Error) {
+        if (cause.message === "cursor_ceiling_below_auto")
+          return { ...view, error: GROK_BUILD_CEILING_BLOCK_MESSAGE };
+        if (cause.message === "runtime_mode_locked")
+          return { ...view, error: GROK_BUILD_MID_SESSION_LOCK_MESSAGE };
         if (cause.message === "invalid_strategy")
           return { ...view, error: "智能体不支持此模型或思考深度，请重新选择。" };
         if (cause.message === "invalid_worktree")

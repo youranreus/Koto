@@ -49,20 +49,25 @@ import {
   harnessIdForTool,
   toolForHarnessId,
 } from "../design/harness-meta.tsx";
-import { HarnessSettingsPanel, type HarnessToastMessage } from "../design/harness-settings.tsx";
+import {
+  type HarnessAuthAction,
+  HarnessSettingsPanel,
+  type HarnessToastMessage,
+} from "../design/harness-settings.tsx";
 import type { CodingTurn } from "../design/message-views.tsx";
 import type { Project, Session, Workspace } from "../design/scenes.ts";
 import type { SessionInfoBridge } from "../design/session-info-popover.tsx";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
 import { type FileLocation, fileLocation, isOutsideWorkspacePath } from "../file-access.ts";
+import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
 import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
 import { pasteSize, pasteThreshold } from "../paste.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
 import type { SessionItem } from "../session-search.ts";
-import { settingsGesture } from "../settings-access.ts";
+import { type SettingsResult, settingsGesture } from "../settings-access.ts";
 import type { DesktopCommand, SystemEvent, SystemIntent } from "../system-types.ts";
 import { type TerminalCommands, TerminalProvider } from "../terminal-dock.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
@@ -588,6 +593,42 @@ export default function Desktop({
     }
   }, [bridge, targetKey, refreshViewQuiet]);
 
+  const runHarnessAuth = useCallback(
+    async (request: HarnessAuthAction): Promise<SettingsResult | undefined> => {
+      if (!bridge.settings || !targetKey) return undefined;
+      const result = await bridge.settings({
+        kind: "harnessAuth",
+        targetKey,
+        ...request,
+      });
+      if (
+        result &&
+        (("authPoll" in result && result.authPoll.status === "completed") ||
+          ("authStart" in result && result.authStart.status === "completed") ||
+          "authLogout" in result)
+      ) {
+        refreshViewQuiet();
+      }
+      return result;
+    },
+    [bridge, targetKey, refreshViewQuiet],
+  );
+
+  const openAuthUrl = useCallback(
+    (url: string) => {
+      if (!bridge.system || !targetKey) return;
+      void bridge.system({ kind: "web", targetKey, url }).then(
+        (res) => {
+          if (res.message) pushToast({ message: res.message, tone: "danger" });
+        },
+        () => {
+          pushToast({ message: "无法打开登录页，请检查默认浏览器设置后重试。", tone: "danger" });
+        },
+      );
+    },
+    [bridge, targetKey, pushToast],
+  );
+
   const project = view?.projects.find((p) => p.id === view.projectId);
   const visibleHarnesses = (view?.harnesses ?? []).filter((h) => !HIDDEN_HARNESS_IDS.has(h.id));
   const readyHarnesses = visibleHarnesses.filter((h) => !h.unavailable && h.models.length > 0);
@@ -649,7 +690,8 @@ export default function Desktop({
         </div>
       ) : noReadyHarness ? (
         <div className="warning">
-          暂无可用编码智能体，请检查 Codex、Claude Code 或 Antigravity 的安装和登录状态。
+          暂无可用编码智能体，请检查 Codex、Claude Code、Grok Build 或 Antigravity
+          的安装和登录状态。
           <Button
             data-settings-action={
               targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined
@@ -720,6 +762,9 @@ export default function Desktop({
             saveDraftQuiet,
             refreshWorkspaceOptionsQuiet,
             probe,
+            runHarnessAuth: bridge.settings && targetKey ? runHarnessAuth : undefined,
+            openAuthUrl: bridge.system && targetKey ? openAuthUrl : undefined,
+            refreshViewQuiet,
             toolConfigs,
             loadToolConfigs,
             saveToolConfig,
@@ -1443,6 +1488,9 @@ function ConnectedWindow({
   saveDraftQuiet,
   refreshWorkspaceOptionsQuiet,
   probe,
+  runHarnessAuth,
+  openAuthUrl,
+  refreshViewQuiet,
   toolConfigs,
   loadToolConfigs,
   saveToolConfig,
@@ -1469,6 +1517,11 @@ function ConnectedWindow({
   saveDraftQuiet: (intent: Extract<Intent, { kind: "draft" }>) => void;
   refreshWorkspaceOptionsQuiet: (projectId: string) => void;
   probe: () => Promise<boolean>;
+  runHarnessAuth?:
+    | ((request: HarnessAuthAction) => Promise<SettingsResult | undefined>)
+    | undefined;
+  openAuthUrl?: ((url: string) => void) | undefined;
+  refreshViewQuiet: () => void;
   toolConfigs: HarnessConfigRecord[] | undefined;
   loadToolConfigs: () => Promise<void>;
   saveToolConfig: (patch: HarnessConfigPatch) => Promise<boolean>;
@@ -1756,6 +1809,19 @@ function ConnectedWindow({
   });
   const effectiveDraftPermission = clampRuntimeMode(permission, view.maxRuntimeMode);
   const allowedPermissions = allowedRuntimeModes(view.maxRuntimeMode);
+  const activeDraftPermissionResolution = resolveRuntimeModeForHarness(
+    draft.runtimeMode ?? permission,
+    view.maxRuntimeMode,
+    {
+      harnessId: activeHarnessId,
+      supportedRuntimeModes: tool?.capabilities?.supportedRuntimeModes,
+      canSwitchRuntimeMode: tool?.capabilities?.canSwitchRuntimeMode,
+    },
+  );
+  const draftPermissionBlockedReason = !sessionId
+    ? activeDraftPermissionResolution.blockedReason
+    : undefined;
+  const resolvedDraftRuntimeMode = activeDraftPermissionResolution.mode ?? effectiveDraftPermission;
 
   const options = view.workspaceOptions;
   const fetchedOptionsProjectRef = useRef<string | undefined>(undefined);
@@ -2466,6 +2532,10 @@ function ConnectedWindow({
       pushToast({ message: "暂时无法补充消息，请等本次回复结束后再发送。" });
       return;
     }
+    if (!sessionId && draftPermissionBlockedReason) {
+      pushToast({ message: draftPermissionBlockedReason, tone: "danger" });
+      return;
+    }
     const hasDraftPayload =
       Boolean(prompt.trim()) ||
       files.length > 0 ||
@@ -2529,7 +2599,7 @@ function ConnectedWindow({
           {
             kind: "draft",
             ...first,
-            runtimeMode: effectiveDraftPermission,
+            runtimeMode: resolvedDraftRuntimeMode,
             ...worktreePatch,
             ...(pastedTexts.length ? { pastedTexts } : {}),
             ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
@@ -3149,6 +3219,7 @@ function ConnectedWindow({
       configs={toolConfigs}
       targetKey={view.targetKey}
       connected={view.connected}
+      remote={Boolean(view.remote)}
       defaultHarnessId={defaultHarnessId ?? activeHarnessId}
       onSelectDefaultHarness={(nextId) => {
         if (!writeStoredDefaultHarness(nextId)) {
@@ -3157,9 +3228,20 @@ function ConnectedWindow({
         }
         setDefaultHarnessId(nextId);
         if (!sessionId) {
+          const nextTool = view.harnesses.find((h) => h.id === nextId);
+          const nextMode = resolveRuntimeModeForHarness(
+            draft.runtimeMode ?? permission,
+            view.maxRuntimeMode,
+            {
+              harnessId: nextId,
+              supportedRuntimeModes: nextTool?.capabilities?.supportedRuntimeModes,
+              canSwitchRuntimeMode: nextTool?.capabilities?.canSwitchRuntimeMode,
+            },
+          ).mode;
           const nextDraft: Draft = {
             ...draft,
             harnessId: nextId,
+            ...(nextMode ? { runtimeMode: nextMode } : {}),
             model: undefined,
             thinkingLevel: undefined,
           };
@@ -3170,6 +3252,9 @@ function ConnectedWindow({
       onLoadConfigs={loadToolConfigs}
       onSaveTool={saveToolConfig}
       onProbe={probe}
+      onHarnessAuth={runHarnessAuth}
+      onOpenAuthUrl={openAuthUrl}
+      onRefreshAfterAuth={refreshViewQuiet}
       onRunTerminalAction={bridge.system ? runTerminalAction : undefined}
       onToast={pushToast}
     />
@@ -3890,7 +3975,16 @@ function ConnectedWindow({
               ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
               : view.connected),
           disabled,
-          notice,
+          notice: (
+            <>
+              {notice}
+              {draftPermissionBlockedReason && (
+                <div className="warning" role="alert" data-draft-ceiling-blocked="true">
+                  {draftPermissionBlockedReason}
+                </div>
+              )}
+            </>
+          ),
           handoffBanner,
           sessionInfo: {
             ...(workbenchTarget
@@ -4124,6 +4218,7 @@ function ConnectedWindow({
             canSendOverride:
               uploadsBlocked ||
               isCatalogPending ||
+              draftPermissionBlockedReason ||
               !view.connected ||
               (sessionId && view.detail !== "ready")
                 ? false
@@ -4205,9 +4300,20 @@ function ConnectedWindow({
                         setDefaultHarnessId(pickedHarnessId);
                         writeStoredDefaultHarness(pickedHarnessId);
                       }
+                      const nextTool = view.harnesses.find((h) => h.id === nextHarness);
+                      const nextMode = resolveRuntimeModeForHarness(
+                        draft.runtimeMode ?? permission,
+                        view.maxRuntimeMode,
+                        {
+                          harnessId: nextHarness,
+                          supportedRuntimeModes: nextTool?.capabilities?.supportedRuntimeModes,
+                          canSwitchRuntimeMode: nextTool?.capabilities?.canSwitchRuntimeMode,
+                        },
+                      ).mode;
                       const nextDraft: Draft = {
                         ...draft,
                         harnessId: nextHarness,
+                        ...(nextMode ? { runtimeMode: nextMode } : {}),
                         model: nextModel,
                         thinkingLevel: undefined,
                       };

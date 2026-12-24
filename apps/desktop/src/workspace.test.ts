@@ -1938,3 +1938,190 @@ test("MindClient switches to the Hub's new primary session instead of staying of
   await vi.waitFor(() => expect(app2.currentView().assistant?.connected).toBe(true));
   expect(app2.currentView().assistant?.sessionId).toBe("main-2");
 });
+
+test("DesktopWorkspace routes Grok Build harnessAuth on both local and remote Machines while keeping remote tool edits blocked", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+
+  function authMachine(machineId: string) {
+    const calls: Array<{ method: string; params: unknown }> = [];
+    let loggedIn = false;
+    const base = machine(machineId);
+    const conn: LocalConnection = {
+      ...base,
+      request: async (method, params) => {
+        calls.push({ method, params });
+        if (method === "harness.auth.start") {
+          return {
+            loginId: `login-${machineId}`,
+            status: "pending",
+            authorizationUrl: `https://cursor.com/loginDeepControl?id=${machineId}`,
+          };
+        }
+        if (method === "harness.auth.poll") {
+          loggedIn = true;
+          return {
+            loginId: `login-${machineId}`,
+            status: "completed",
+            account: { email: `${machineId}@example.com`, authType: "oauth" },
+          };
+        }
+        if (method === "harness.auth.cancel") {
+          return { cancelled: true };
+        }
+        if (method === "harness.auth.logout") {
+          loggedIn = false;
+          return { loggedOut: true };
+        }
+        if (method === "harness.catalog.get" || method === "harness.catalog.refresh") {
+          return {
+            epochId: "e",
+            machineSeq: 1,
+            catalog: {
+              updatedAt: auth.enrolledAt,
+              harnesses: [
+                {
+                  harnessId: "cursor",
+                  displayName: "Grok Build",
+                  enabled: true,
+                  status: loggedIn ? "ready" : "not_authenticated",
+                  ...(loggedIn ? { authSource: "oauth" } : {}),
+                  capabilities: {
+                    resumeSession: true,
+                    loadSession: true,
+                    listSessions: false,
+                    cancelTurn: true,
+                    steerTurn: true,
+                    requestPermission: false,
+                    thinkingStream: true,
+                    planStream: true,
+                    diffStream: false,
+                    imageInput: true,
+                    embeddedContext: true,
+                    rewindCheckpoint: false,
+                    supportedRuntimeModes: ["auto", "full-access"],
+                    canSwitchRuntimeMode: false,
+                    requiresCliPath: false,
+                  },
+                  models: [],
+                },
+              ],
+            },
+          };
+        }
+        return base.request(method, params);
+      },
+    };
+    return { conn, calls };
+  }
+
+  const localM = authMachine("mac");
+  const remoteM = authMachine("other");
+  const io = services();
+  io.connect.mockResolvedValueOnce(localM.conn);
+  io.open.mockResolvedValueOnce({
+    ...hub(),
+    openMachine: async (id) => (id === "other" ? remoteM.conn : machine(id)),
+  });
+
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+
+  // 1. Local Machine OAuth start -> poll (refreshes catalog!) -> logout
+  const localView = await app.run({
+    kind: "connect",
+    targetKey: app.currentView().targetKey ?? "",
+  });
+  const localKey = localView.targetKey ?? "";
+  const localStart = await app.settings({
+    kind: "harnessAuth",
+    targetKey: localKey,
+    action: "start",
+    harnessId: "cursor",
+  });
+  expect(localStart).toEqual({
+    authStart: {
+      loginId: "login-mac",
+      status: "pending",
+      authorizationUrl: "https://cursor.com/loginDeepControl?id=mac",
+    },
+  });
+  const localPoll = await app.settings({
+    kind: "harnessAuth",
+    targetKey: localKey,
+    action: "poll",
+    harnessId: "cursor",
+    loginId: "login-mac",
+  });
+  expect(localPoll).toMatchObject({ authPoll: { status: "completed" } });
+  expect(app.currentView().harnesses[0]?.status).toBe("ready");
+
+  const localLogout = await app.settings({
+    kind: "harnessAuth",
+    targetKey: localKey,
+    action: "logout",
+    harnessId: "cursor",
+  });
+  expect(localLogout).toEqual({ authLogout: { loggedOut: true } });
+  expect(app.currentView().harnesses[0]?.status).toBe("not_authenticated");
+
+  // 2. Switch to Remote Machine: regular tool edit is STILL blocked, but harnessAuth works on remote!
+  await vi.waitFor(() =>
+    expect(app.currentView().machines?.some((m) => m.machineId === "other")).toBe(true),
+  );
+  const remoteView = await app.run({
+    kind: "switch",
+    machineId: "other",
+    targetKey: app.currentView().targetKey ?? "",
+  });
+  await vi.waitFor(() => expect(app.currentView().connected).toBe(true));
+  const remoteKey = app.currentView().targetKey ?? remoteView.targetKey ?? "";
+  expect(app.currentView().remote).toBe(true);
+
+  await expect(
+    app.settings({
+      kind: "tool",
+      targetKey: remoteKey,
+      patch: { harnessId: "cursor", enabled: true },
+    }),
+  ).rejects.toThrow();
+
+  const remoteStart = await app.settings({
+    kind: "harnessAuth",
+    targetKey: remoteKey,
+    action: "start",
+    harnessId: "cursor",
+  });
+  expect(remoteStart).toEqual({
+    authStart: {
+      loginId: "login-other",
+      status: "pending",
+      authorizationUrl: "https://cursor.com/loginDeepControl?id=other",
+    },
+  });
+  const remotePoll = await app.settings({
+    kind: "harnessAuth",
+    targetKey: remoteKey,
+    action: "poll",
+    harnessId: "cursor",
+    loginId: "login-other",
+  });
+  expect(remotePoll).toMatchObject({ authPoll: { status: "completed" } });
+  expect(app.currentView().harnesses[0]?.status).toBe("ready");
+
+  const remoteCancel = await app.settings({
+    kind: "harnessAuth",
+    targetKey: remoteKey,
+    action: "cancel",
+    harnessId: "cursor",
+    loginId: "login-other",
+  });
+  expect(remoteCancel).toEqual({ authCancel: { cancelled: true } });
+  expect(remoteM.calls.map((c) => c.method)).toContain("harness.auth.start");
+  expect(remoteM.calls.map((c) => c.method)).toContain("harness.auth.poll");
+  expect(remoteM.calls.map((c) => c.method)).toContain("harness.auth.cancel");
+});

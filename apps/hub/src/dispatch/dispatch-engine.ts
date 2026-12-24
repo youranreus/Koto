@@ -66,6 +66,14 @@ import type { HubStore } from "../store.ts";
 
 const DEFAULT_TTL_SWEEP_INTERVAL_MS = 10_000;
 const PANIC_MACHINE_RPC_TIMEOUT_MS = 5_000;
+const GROK_BUILD_CEILING_TOO_LOW_MESSAGE =
+  "当前设备或项目的权限上限低于自动执行，无法使用 Grok Build";
+const GROK_BUILD_UNSUPPORTED_MODE_MESSAGE =
+  "Grok Build 仅支持自动执行或完全访问，不支持所选执行权限";
+
+function isCursorSupportedRuntimeMode(mode: RuntimeMode): boolean {
+  return mode === "auto" || mode === "full-access";
+}
 
 export interface EffectiveHubTargetPolicy {
   readonly localCeiling: AuthorizationLevel;
@@ -943,8 +951,17 @@ export class DispatchEngine {
       ...(input.runtimeMode !== undefined ? { requestedRuntimeMode: input.runtimeMode } : {}),
     });
 
-    const requestedRuntimeMode =
-      input.runtimeMode ?? minRuntimeMode("approval-required", policy.effectiveMindMaxRuntimeMode);
+    const requestedRuntimeMode = this.resolveHarnessMindRuntimeMode({
+      harnessId: input.harnessId,
+      requestedRuntimeMode: input.runtimeMode,
+      defaultRuntimeMode: "approval-required",
+      effectiveMindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+      action: "create_coding_session",
+      machine,
+      project,
+      policy,
+      sourceMindSessionId: input.sourceMindSessionId,
+    });
     const requestedInteractionMode: InteractionMode = "default";
     const workspace = await this.buildWorkspaceSummary({
       machine,
@@ -1080,8 +1097,18 @@ export class DispatchEngine {
       ...(input.runtimeMode !== undefined ? { requestedRuntimeMode: input.runtimeMode } : {}),
     });
 
-    const requestedRuntimeMode =
-      input.runtimeMode ?? minRuntimeMode(session.runtimeMode, policy.effectiveMindMaxRuntimeMode);
+    const requestedRuntimeMode = this.resolveHarnessMindRuntimeMode({
+      harnessId: session.harnessId,
+      requestedRuntimeMode: input.runtimeMode,
+      defaultRuntimeMode: session.runtimeMode,
+      effectiveMindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+      action: "continue_coding_session",
+      machine,
+      project,
+      sessionId: session.sessionId,
+      policy,
+      sourceMindSessionId: input.sourceMindSessionId,
+    });
     const requestedInteractionMode: InteractionMode = "default";
     const workspace = await this.buildWorkspaceSummary({
       machine,
@@ -1210,8 +1237,18 @@ export class DispatchEngine {
       ...(input.runtimeMode !== undefined ? { requestedRuntimeMode: input.runtimeMode } : {}),
     });
 
-    const requestedRuntimeMode =
-      input.runtimeMode ?? minRuntimeMode("approval-required", policy.effectiveMindMaxRuntimeMode);
+    const requestedRuntimeMode = this.resolveHarnessMindRuntimeMode({
+      harnessId: input.targetHarnessId,
+      requestedRuntimeMode: input.runtimeMode,
+      defaultRuntimeMode: "approval-required",
+      effectiveMindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+      action: "handoff_coding_session",
+      machine: targetMachine,
+      project: targetProject,
+      sessionId: sourceSession.sessionId,
+      policy,
+      sourceMindSessionId: input.sourceMindSessionId,
+    });
     const requestedInteractionMode: InteractionMode = "default";
     const promptNote = input.note ?? input.prompt ?? "";
     const inheritedWorktreeId =
@@ -1632,6 +1669,43 @@ export class DispatchEngine {
         approvedRuntimeMode,
         livePolicy.effectiveMindMaxRuntimeMode,
       );
+
+      if (
+        current.targetHarnessId === "cursor" &&
+        !isCursorSupportedRuntimeMode(approvedRuntimeMode)
+      ) {
+        const ceilingTooLow = !isRuntimeModeAtMost("auto", livePolicy.effectiveMindMaxRuntimeMode);
+        this.audit.append({
+          eventType: "dispatch.denied",
+          outcome: "denied",
+          machineId: machine.machineId,
+          projectId: current.targetProjectId,
+          proposalId: current.proposalId,
+          sourceMindSessionId: current.sourceMindSessionId,
+          deviceId,
+          clientActionId,
+          action: current.action,
+          requestedRuntimeMode: approvedRuntimeMode,
+          effectiveAuthorizationLevel: livePolicy.effectiveAuthorizationLevel,
+          localCeiling: livePolicy.localCeiling,
+          reason: ceilingTooLow ? "cursor_ceiling_below_auto" : "cursor_unsupported_runtime_mode",
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError(
+            ceilingTooLow ? "forbidden" : "invalid_request",
+            ceilingTooLow
+              ? GROK_BUILD_CEILING_TOO_LOW_MESSAGE
+              : GROK_BUILD_UNSUPPORTED_MODE_MESSAGE,
+            false,
+            {
+              proposalId: current.proposalId,
+              requestedRuntimeMode: approvedRuntimeMode,
+              mindMaxRuntimeMode: livePolicy.effectiveMindMaxRuntimeMode,
+            },
+          ),
+        );
+      }
 
       // Target Machine MUST be online at the instant of approval — never silently queue!
       if (!this.isMachineOnline(machine.machineId)) {
@@ -2851,6 +2925,85 @@ export class DispatchEngine {
       );
     }
     return session;
+  }
+
+  private resolveHarnessMindRuntimeMode(input: {
+    readonly harnessId: HarnessId | undefined;
+    readonly requestedRuntimeMode: RuntimeMode | undefined;
+    readonly defaultRuntimeMode: RuntimeMode;
+    readonly effectiveMindMaxRuntimeMode: RuntimeMode;
+    readonly action: DispatchProposalAction;
+    readonly machine: MachineState;
+    readonly project: Project;
+    readonly sessionId?: string;
+    readonly policy: EffectiveHubTargetPolicy;
+    readonly sourceMindSessionId: string;
+  }): RuntimeMode {
+    if (input.harnessId !== "cursor") {
+      return (
+        input.requestedRuntimeMode ??
+        minRuntimeMode(input.defaultRuntimeMode, input.effectiveMindMaxRuntimeMode)
+      );
+    }
+
+    const nowMs = this.now();
+    if (!isRuntimeModeAtMost("auto", input.effectiveMindMaxRuntimeMode)) {
+      this.audit.append({
+        eventType: "dispatch.denied",
+        outcome: "denied",
+        machineId: input.machine.machineId,
+        projectId: input.project.projectId,
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        sourceMindSessionId: input.sourceMindSessionId,
+        actor: "mind",
+        action: input.action,
+        ...(input.requestedRuntimeMode !== undefined
+          ? { requestedRuntimeMode: input.requestedRuntimeMode }
+          : {}),
+        effectiveAuthorizationLevel: input.policy.effectiveAuthorizationLevel,
+        localCeiling: input.policy.localCeiling,
+        reason: "cursor_ceiling_below_auto",
+        nowMs,
+      });
+      throw new KotoTransportError(
+        createKotoError("forbidden", GROK_BUILD_CEILING_TOO_LOW_MESSAGE, false, {
+          harnessId: "cursor",
+          effectiveMindMaxRuntimeMode: input.effectiveMindMaxRuntimeMode,
+        }),
+      );
+    }
+
+    if (input.requestedRuntimeMode !== undefined) {
+      if (!isCursorSupportedRuntimeMode(input.requestedRuntimeMode)) {
+        this.audit.append({
+          eventType: "dispatch.denied",
+          outcome: "denied",
+          machineId: input.machine.machineId,
+          projectId: input.project.projectId,
+          ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+          sourceMindSessionId: input.sourceMindSessionId,
+          actor: "mind",
+          action: input.action,
+          requestedRuntimeMode: input.requestedRuntimeMode,
+          effectiveAuthorizationLevel: input.policy.effectiveAuthorizationLevel,
+          localCeiling: input.policy.localCeiling,
+          reason: "cursor_unsupported_runtime_mode",
+          nowMs,
+        });
+        throw new KotoTransportError(
+          createKotoError("invalid_request", GROK_BUILD_UNSUPPORTED_MODE_MESSAGE, false, {
+            harnessId: "cursor",
+            requestedRuntimeMode: input.requestedRuntimeMode,
+          }),
+        );
+      }
+      return input.requestedRuntimeMode;
+    }
+
+    const preferred = isCursorSupportedRuntimeMode(input.defaultRuntimeMode)
+      ? input.defaultRuntimeMode
+      : "auto";
+    return minRuntimeMode(preferred, input.effectiveMindMaxRuntimeMode);
   }
 
   private assertOnlineAndPolicyForMindWrite(input: {

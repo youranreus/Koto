@@ -1,9 +1,14 @@
 import type {
+  HarnessAuthCancelResult,
+  HarnessAuthLogoutResult,
+  HarnessAuthPollResult,
+  HarnessAuthStartResult,
   HarnessConfigPatch,
   HarnessConfigRecord,
+  HarnessId,
   MindSettingsUpdateParams,
 } from "@koto/protocol";
-import { mindKeyProvider } from "@koto/protocol";
+import { HARNESS_IDS, mindKeyProvider } from "@koto/protocol";
 
 export const editors = {
   system: "系统默认",
@@ -13,15 +18,24 @@ export const editors = {
   xcode: "Xcode",
 } as const;
 export type Editor = keyof typeof editors;
-export type SettingsRequest = { targetKey: string } & (
-  | { kind: "update"; action: "check" | "local" }
-  | { kind: "service"; action: import("./service-settings.ts").ServiceAction }
-  | { kind: "editor"; editor: Editor }
-  | { kind: "assistant" }
-  | { kind: "updateAssistant"; patch: MindSettingsUpdateParams }
-  | { kind: "tools" | "probe" }
-  | { kind: "tool"; patch: HarnessConfigPatch }
+export type HarnessAuthSettingsRequest = { targetKey: string; kind: "harnessAuth" } & (
+  | { action: "start"; harnessId: HarnessId }
+  | { action: "poll"; harnessId: HarnessId; loginId: string }
+  | { action: "cancel"; harnessId: HarnessId; loginId?: string }
+  | { action: "logout"; harnessId: HarnessId }
 );
+
+export type SettingsRequest =
+  | ({ targetKey: string } & (
+      | { kind: "update"; action: "check" | "local" }
+      | { kind: "service"; action: import("./service-settings.ts").ServiceAction }
+      | { kind: "editor"; editor: Editor }
+      | { kind: "assistant" }
+      | { kind: "updateAssistant"; patch: MindSettingsUpdateParams }
+      | { kind: "tools" | "probe" }
+      | { kind: "tool"; patch: HarnessConfigPatch }
+    ))
+  | HarnessAuthSettingsRequest;
 export type AssistantPreferences = Awaited<
   ReturnType<typeof import("./settings-main.ts").assistantSettings>
 >;
@@ -30,7 +44,16 @@ export type SettingsResult =
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
   | { assistant: AssistantPreferences }
-  | { tools: HarnessConfigRecord[]; catalogStale?: boolean };
+  | { tools: HarnessConfigRecord[]; catalogStale?: boolean }
+  | {
+      authStart: HarnessAuthStartResult & {
+        browserOpened?: boolean | undefined;
+        browserWarning?: string | undefined;
+      };
+    }
+  | { authPoll: HarnessAuthPollResult }
+  | { authCancel: HarnessAuthCancelResult }
+  | { authLogout: HarnessAuthLogoutResult };
 export const settingsChannel = "desktop:settings";
 function text(value: unknown, limit = 8192): value is string {
   return typeof value === "string" && value.length <= limit && !/[\p{Cc}]/u.test(value);
@@ -82,7 +105,7 @@ function tool(patch: HarnessConfigPatch) {
       "hiddenModels",
       "customModels",
     ]) &&
-    ["antigravity", "codex", "claude", "acp"].includes(patch.harnessId) &&
+    (HARNESS_IDS as readonly string[]).includes(patch.harnessId) &&
     Object.keys(patch).length > 1 &&
     Object.entries(patch).every(([key, v]) => {
       if (key === "enabled") return typeof v === "boolean";
@@ -176,6 +199,23 @@ export function parseSettings(args: unknown[]): SettingsRequest {
       case "updateAssistant":
         if (count === 3 && assistant(v.patch)) return v;
         break;
+      case "harnessAuth": {
+        const harnessValid =
+          typeof v.harnessId === "string" &&
+          (HARNESS_IDS as readonly string[]).includes(v.harnessId);
+        if (!harnessValid) break;
+        if ((v.action === "start" || v.action === "logout") && count === 4) return v;
+        if (v.action === "poll" && count === 5 && text(v.loginId, 256) && v.loginId.trim()) {
+          return v;
+        }
+        if (
+          v.action === "cancel" &&
+          (count === 4 || (count === 5 && text(v.loginId, 256) && v.loginId.trim()))
+        ) {
+          return v;
+        }
+        break;
+      }
     }
   }
   throw Error("拒绝访问");
@@ -184,9 +224,12 @@ export function settingsGesture(input: SettingsRequest) {
   if (
     input.kind === "assistant" ||
     input.kind === "tools" ||
-    (input.kind === "service" && input.action === "inspect")
+    (input.kind === "service" && input.action === "inspect") ||
+    (input.kind === "harnessAuth" && input.action === "poll")
   )
     return;
+  if (input.kind === "harnessAuth")
+    return JSON.stringify([input.targetKey, input.kind, input.action, input.harnessId]);
   if (input.kind === "update") return JSON.stringify([input.targetKey, input.kind, input.action]);
   const action =
     input.kind === "service"

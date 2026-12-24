@@ -31,16 +31,25 @@ const REMOTE_STEPS: readonly { readonly id: OnboardingStep; readonly label: stri
 ];
 
 function localizeHarnessSubtitle(
+  harnessId: string,
   status: string | undefined,
   statusMessage: string | undefined,
   defaultModel: string | undefined,
   isReady: boolean,
+  authSource?: string | undefined,
 ): string {
   if (isReady) {
+    if (harnessId === "cursor" && authSource === "api_key") {
+      return defaultModel
+        ? `默认模型：${defaultModel} · 通过 CURSOR_API_KEY 认证`
+        : "已就绪 · 通过 CURSOR_API_KEY 认证";
+    }
     return defaultModel ? `默认模型：${defaultModel}` : "已就绪";
   }
   if (status === "not_authenticated") {
-    return "请先登录，完成后点击右侧重试";
+    return harnessId === "cursor"
+      ? "请先登录 Grok Build 或配置 API Key，完成后点击右侧重试"
+      : "请先登录，完成后点击右侧重试";
   }
   if (status === "not_installed") {
     return "未检测到已安装的命令行工具，安装后可点击右侧重新探测";
@@ -112,6 +121,50 @@ export function OnboardingModal({
   const [permissions, setPermissions] = useState<Snapshot | null | undefined>(undefined);
   const [serviceReport, setServiceReport] = useState<ServiceReport | undefined>(undefined);
   const [togglingHarnessId, setTogglingHarnessId] = useState<string | null>(null);
+  const [cursorLogin, setCursorLogin] = useState<{ loginId: string } | undefined>(undefined);
+  const [cursorAuthBusy, setCursorAuthBusy] = useState(false);
+
+  const cursorPollInflightRef = useRef(false);
+  useEffect(() => {
+    if (!cursorLogin || !bridge.settings || !view.targetKey || !view.connected) return;
+    let active = true;
+    const poll = async () => {
+      if (!active || cursorPollInflightRef.current || !bridge.settings || !view.targetKey) return;
+      cursorPollInflightRef.current = true;
+      try {
+        const res = await bridge.settings({
+          kind: "harnessAuth",
+          targetKey: view.targetKey,
+          action: "poll",
+          harnessId: "cursor",
+          loginId: cursorLogin.loginId,
+        });
+        if (!active || !res || !("authPoll" in res)) return;
+        if (res.authPoll.status === "completed") {
+          setCursorLogin(undefined);
+          onToast({ message: "已登录 Grok Build" });
+          void onProbe();
+        } else if (res.authPoll.status === "failed") {
+          setCursorLogin(undefined);
+          onToast({ message: "Grok Build 登录失败，请重试", tone: "danger" });
+        } else if (res.authPoll.status === "cancelled") {
+          setCursorLogin(undefined);
+          onToast({ message: "已取消登录" });
+        }
+      } catch {
+        // Keep polling while browser login is pending.
+      } finally {
+        cursorPollInflightRef.current = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [cursorLogin, bridge, view.targetKey, view.connected, onProbe, onToast]);
 
   const composingRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -696,11 +749,31 @@ export function OnboardingModal({
                                   ? "未安装"
                                   : "探测异常";
                           const subtitle = localizeHarnessSubtitle(
+                            entry.id,
                             entry.status,
                             entry.statusMessage,
                             entry.defaultModel,
                             isReady,
+                            entry.authSource,
                           );
+                          const cursorStartGesture =
+                            harnessId === "cursor" && targetKey
+                              ? settingsGesture({
+                                  kind: "harnessAuth",
+                                  targetKey,
+                                  action: "start",
+                                  harnessId: "cursor",
+                                })
+                              : undefined;
+                          const cursorCancelGesture =
+                            harnessId === "cursor" && targetKey
+                              ? settingsGesture({
+                                  kind: "harnessAuth",
+                                  targetKey,
+                                  action: "cancel",
+                                  harnessId: "cursor",
+                                })
+                              : undefined;
 
                           return (
                             <div
@@ -732,6 +805,82 @@ export function OnboardingModal({
                                   <p>{subtitle}</p>
                                 </div>
                                 <div className="onboardingHarnessControls">
+                                  {harnessId === "cursor" &&
+                                    !isReady &&
+                                    entry.authSource !== "api_key" &&
+                                    bridge.settings &&
+                                    targetKey &&
+                                    (cursorLogin ? (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        data-settings-action={cursorCancelGesture}
+                                        disabled={busy || !view.connected}
+                                        onClick={() => {
+                                          const loginId = cursorLogin.loginId;
+                                          setCursorLogin(undefined);
+                                          void bridge
+                                            .settings?.({
+                                              kind: "harnessAuth",
+                                              targetKey,
+                                              action: "cancel",
+                                              harnessId: "cursor",
+                                              loginId,
+                                            })
+                                            .finally(() => onToast({ message: "已取消登录" }));
+                                        }}
+                                      >
+                                        取消登录
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        data-settings-action={cursorStartGesture}
+                                        disabled={busy || cursorAuthBusy || !view.connected}
+                                        onClick={() => {
+                                          setCursorAuthBusy(true);
+                                          void bridge
+                                            .settings?.({
+                                              kind: "harnessAuth",
+                                              targetKey,
+                                              action: "start",
+                                              harnessId: "cursor",
+                                            })
+                                            .then(
+                                              (res) => {
+                                                if (res && "authStart" in res) {
+                                                  if (res.authStart.status === "completed") {
+                                                    onToast({ message: "已登录 Grok Build" });
+                                                    void onProbe();
+                                                  } else if (res.authStart.status === "pending") {
+                                                    setCursorLogin({
+                                                      loginId: res.authStart.loginId,
+                                                    });
+                                                    onToast({
+                                                      message: "已在浏览器中打开 Grok Build 登录页",
+                                                    });
+                                                  } else {
+                                                    onToast({
+                                                      message: "无法启动 Grok Build 登录，请重试",
+                                                      tone: "danger",
+                                                    });
+                                                  }
+                                                }
+                                              },
+                                              () => {
+                                                onToast({
+                                                  message: "无法启动 Grok Build 登录，请重试",
+                                                  tone: "danger",
+                                                });
+                                              },
+                                            )
+                                            .finally(() => setCursorAuthBusy(false));
+                                        }}
+                                      >
+                                        登录
+                                      </Button>
+                                    ))}
                                   {!isReady && onRunTerminalAction && preferredAction && (
                                     <Button
                                       size="sm"
