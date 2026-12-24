@@ -1,6 +1,7 @@
 import {
   AUTO_DISPATCH_MAX_PER_MIND_TURN,
   type AuthorizationLevel,
+  type HarnessId,
   isAuthorizationLevelAtMost,
   isRuntimeModeAtMost,
   type JsonObject,
@@ -95,6 +96,7 @@ export interface MindWriteCheckInput {
   readonly action: string;
   readonly projectId?: string;
   readonly sessionId?: string;
+  readonly harnessId?: HarnessId;
   readonly actor?: RpcActorKind;
   readonly origin?: SessionOrigin;
   readonly targetSessionOrigin?: SessionOrigin;
@@ -761,15 +763,19 @@ export class MachineDispatchGuard {
     }
 
     // 3. Hard mindMaxRuntimeMode privilege escalation check
+    const effectiveRequestedRuntimeMode =
+      input.requestedRuntimeMode ?? (input.harnessId === "cursor" ? "auto" : undefined);
     if (
-      input.requestedRuntimeMode !== undefined &&
-      !isRuntimeModeAtMost(input.requestedRuntimeMode, policy.effectiveMindMaxRuntimeMode)
+      effectiveRequestedRuntimeMode !== undefined &&
+      !isRuntimeModeAtMost(effectiveRequestedRuntimeMode, policy.effectiveMindMaxRuntimeMode)
     ) {
       deny(
         "mind_max_runtime_mode_exceeded",
-        `Mind requested runtimeMode "${input.requestedRuntimeMode}" exceeds hard mindMaxRuntimeMode ceiling "${policy.effectiveMindMaxRuntimeMode}"`,
+        input.harnessId === "cursor" && input.requestedRuntimeMode === undefined
+          ? `Grok Build 至少需要「自动执行」权限，但当前助理权限上限为 "${policy.effectiveMindMaxRuntimeMode}"，无法派发`
+          : `Mind requested runtimeMode "${effectiveRequestedRuntimeMode}" exceeds hard mindMaxRuntimeMode ceiling "${policy.effectiveMindMaxRuntimeMode}"`,
         {
-          requestedRuntimeMode: input.requestedRuntimeMode,
+          requestedRuntimeMode: effectiveRequestedRuntimeMode,
           effectiveMindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
         },
       );

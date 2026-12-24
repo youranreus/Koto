@@ -127,9 +127,14 @@ export {
 } from "./harness/codex-adapter.ts";
 export {
   CURSOR_SUPPORTED_RUNTIME_MODES,
+  type CursorDerivedAgentPolicy,
+  type CursorExtraMcpResolveContext,
   CursorHarnessAdapter,
   type CursorHarnessAdapterOptions,
+  type CursorPromptTransformContext,
+  CursorSandboxUnavailableError,
   createDefaultCursorCapabilities,
+  deriveCursorAgentPolicy,
 } from "./harness/cursor-adapter.ts";
 export {
   CursorAuthError,
@@ -172,6 +177,38 @@ export {
   resolveCursorContextWindowTokens,
   resolveCursorModelSelection,
 } from "./harness/cursor-model.ts";
+export {
+  type CursorWorkerRuntime,
+  type CursorWorkerRuntimeDeps,
+  createCursorWorkerRuntime,
+  installCursorUnhandledRejectionGuard,
+  isKnownCursorUnhandledRejection,
+  readCursorCliUseHttp1ForAgent,
+  scrubCursorWorkerEnvironment,
+} from "./harness/cursor-worker.ts";
+export {
+  type CursorWorkerAgentOptions,
+  type CursorWorkerClient,
+  type CursorWorkerContextUsage,
+  type CursorWorkerMessage,
+  type CursorWorkerOpenInput,
+  type CursorWorkerRequest,
+  type CursorWorkerRunHandle,
+  type CursorWorkerSendInput,
+  type CursorWorkerSendOptions,
+  type CursorWorkerSteerOutcome,
+  type CursorWorkerTextGenerateInput,
+  deserializeCursorWorkerError,
+  extractBlockedInlineMcpServers,
+  isCursorCancellationError,
+  isCursorModelUnavailableError,
+  isCursorSandboxUnsupportedError,
+  isCursorUsageLimitError,
+  ProcessCursorWorkerClient,
+  type ProcessCursorWorkerClientOptions,
+  type SerializedWorkerError,
+  serializeCursorWorkerError,
+} from "./harness/cursor-worker-client.ts";
 export {
   type CodexSkillsLister,
   DEFAULT_CLAUDE_MANAGED_SKILL_DIRS,
