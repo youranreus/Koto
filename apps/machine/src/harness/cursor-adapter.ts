@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type {
   InteractionUpdate,
   McpServerConfig,
@@ -12,16 +13,19 @@ import type {
   ToolCall,
 } from "@cursor/sdk";
 import type {
+  HarnessAccountInfo,
   HarnessAuthCancelResult,
   HarnessAuthLogoutResult,
   HarnessAuthPollResult,
   HarnessAuthStartResult,
   HarnessCapabilities,
+  HarnessSkillEntry,
   InteractionMode,
   JsonValue,
   RuntimeMode,
   SessionPlanStep,
   SessionTokenUsage,
+  SubscriptionWindow,
   ToolCallStatus,
   ToolCallSummary,
 } from "@koto/protocol";
@@ -55,7 +59,9 @@ import {
   hasCursorApiKeyOverride,
   resolveCursorCredential,
 } from "./cursor-credentials.ts";
+import { resolveCursorWorkspaceMcpServers } from "./cursor-mcp.ts";
 import { resolveCursorContextWindowTokens, resolveCursorModelSelection } from "./cursor-model.ts";
+import { readCursorSubscriptionUsage } from "./cursor-usage.ts";
 import {
   type CursorWorkerClient,
   type CursorWorkerRunHandle,
@@ -65,6 +71,13 @@ import {
   isCursorSandboxUnsupportedError,
   ProcessCursorWorkerClient,
 } from "./cursor-worker-client.ts";
+import { stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
+import {
+  type ConfirmedRuntimeContext,
+  canAttachRuntime,
+  prepareRuntimeParts,
+  reportRuntimeContext,
+} from "./runtime-context.ts";
 import {
   asRecord,
   EMBEDDED_ATTACHMENT_BUDGET,
@@ -87,6 +100,86 @@ const FULL_ACCESS_SETTING_SOURCES: readonly SettingSource[] = [
 
 const MAX_CURSOR_ANSWER_PASSES = 2;
 const MAX_STREAMED_SHELL_OUTPUT_CHARS = 256 * 1024;
+const MAX_INLINE_SKILL_BYTES = 1_000_000;
+const SKILL_FRONTMATTER_PATTERN = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+/**
+ * Rewrites discovered `$skill-name` mentions into Cursor's `/skill-name` syntax and
+ * appends stripped `SKILL.md` contents inside `<skill name="...">...</skill>` blocks
+ * for any invoked `userInvocationOnly` skills (including non-`cursor-public` plugins).
+ */
+export function translateCursorSkillPrompt(
+  prompt: string,
+  skills: readonly HarnessSkillEntry[],
+): string {
+  if (skills.length === 0 || (!prompt.includes("$") && !prompt.includes("/"))) {
+    return prompt;
+  }
+
+  const skillsByName = new Map<string, HarnessSkillEntry>();
+  for (const skill of skills) {
+    if (!skillsByName.has(skill.name)) {
+      skillsByName.set(skill.name, skill);
+    }
+  }
+
+  const dollarTokenRegex = /(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9._:-]*)/g;
+  const rewritten = prompt.replace(
+    dollarTokenRegex,
+    (fullMatch: string, prefix: string, candidateName: string) => {
+      let trimmedName = candidateName;
+      let trailingPunct = "";
+      while (trimmedName.endsWith(".") || trimmedName.endsWith(":")) {
+        trailingPunct = `${trimmedName.slice(-1)}${trailingPunct}`;
+        trimmedName = trimmedName.slice(0, -1);
+      }
+      const skill = skillsByName.get(trimmedName);
+      if (skill === undefined) {
+        return fullMatch;
+      }
+      return `${prefix}/${skill.name}${trailingPunct}`;
+    },
+  );
+
+  // Collect invoked `/skill-name` references (from rewritten `$skill` or direct `/skill`).
+  const slashTokenRegex = /(^|[^A-Za-z0-9_/])\/([A-Za-z0-9][A-Za-z0-9._:-]*)/g;
+  const invokedUserOnly = new Map<string, HarnessSkillEntry>();
+  for (const match of rewritten.matchAll(slashTokenRegex)) {
+    let candidateName = match[2] ?? "";
+    while (candidateName.endsWith(".") || candidateName.endsWith(":")) {
+      candidateName = candidateName.slice(0, -1);
+    }
+    const skill = skillsByName.get(candidateName);
+    if (skill?.userInvocationOnly && !invokedUserOnly.has(skill.name)) {
+      invokedUserOnly.set(skill.name, skill);
+    }
+  }
+
+  if (invokedUserOnly.size === 0) {
+    return rewritten;
+  }
+
+  const blocks: string[] = [];
+  for (const skill of invokedUserOnly.values()) {
+    try {
+      const info = statSync(skill.path);
+      if (!info.isFile() || info.size > MAX_INLINE_SKILL_BYTES) {
+        continue;
+      }
+      const rawContents = readFileSync(skill.path, "utf8");
+      const body = rawContents.replace(SKILL_FRONTMATTER_PATTERN, "").trim();
+      blocks.push(`<skill name="${skill.name}">\n${body}\n</skill>`);
+    } catch {
+      // Unreadable skill file is skipped without failing the turn.
+    }
+  }
+
+  if (blocks.length === 0) {
+    return rewritten;
+  }
+
+  return `${rewritten}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
+}
 
 const CURSOR_POST_TURN_RETRY_ERRORS = new Set([
   "Agent turn stopped after repeated resume attempts made no progress",
@@ -192,6 +285,11 @@ export interface CursorHarnessAdapterOptions {
   readonly workerScriptPath?: string;
   readonly workerArgs?: readonly string[];
   readonly platform?: NodeJS.Platform;
+  readonly listSkills?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
+  readonly userHome?: string;
+  readonly usageApiEndpoint?: string;
+  readonly usageExchangeEndpoint?: string;
+  readonly usageFetchFn?: typeof fetch;
   /** Extension point for T3 (#178): resolves local Koto MCP and .cursor/mcp.json servers per turn. */
   readonly resolveExtraMcpServers?: (
     ctx: CursorExtraMcpResolveContext,
@@ -213,6 +311,7 @@ interface CursorLoadedSession {
   thinkingLevel?: string;
   resumed: boolean;
   compactedSinceLastTurn: boolean;
+  sentContext: ConfirmedRuntimeContext;
   onProcessExit?: (error: Error) => void;
   activeTurn: ActiveCursorTurnState | null;
 }
@@ -224,6 +323,7 @@ interface ActiveCursorTurnState {
   cancelled: boolean;
   repeatStopped: boolean;
   turnEnded: boolean;
+  compactedDuringTurn: boolean;
   stepAnswered: boolean;
   answerPasses: number;
   emittedText: boolean;
@@ -568,6 +668,11 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   private readonly fixedBackendUrl?: string;
   private readonly authManager: CursorAuthManager;
   private readonly platform: NodeJS.Platform;
+  private readonly listSkillsFn?: (cwd: string) => Promise<readonly HarnessSkillEntry[]>;
+  private readonly userHome?: string;
+  private readonly usageApiEndpoint?: string;
+  private readonly usageExchangeEndpoint?: string;
+  private readonly usageFetchFn?: typeof fetch;
   private readonly resolveExtraMcpServers?: CursorHarnessAdapterOptions["resolveExtraMcpServers"];
   private readonly transformPromptText?: CursorHarnessAdapterOptions["transformPromptText"];
   private readonly onBlockedMcpServers?: CursorHarnessAdapterOptions["onBlockedMcpServers"];
@@ -595,6 +700,21 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       this.fixedBackendUrl = options.backendUrl;
     }
     this.platform = options.platform ?? process.platform;
+    if (options.listSkills !== undefined) {
+      this.listSkillsFn = options.listSkills;
+    }
+    if (options.userHome !== undefined) {
+      this.userHome = options.userHome;
+    }
+    if (options.usageApiEndpoint !== undefined) {
+      this.usageApiEndpoint = options.usageApiEndpoint;
+    }
+    if (options.usageExchangeEndpoint !== undefined) {
+      this.usageExchangeEndpoint = options.usageExchangeEndpoint;
+    }
+    if (options.usageFetchFn !== undefined) {
+      this.usageFetchFn = options.usageFetchFn;
+    }
     if (options.resolveExtraMcpServers !== undefined) {
       this.resolveExtraMcpServers = options.resolveExtraMcpServers;
     }
@@ -699,8 +819,8 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   }
 
   /**
-   * Extension point for T3 (#178) `generateTitle`: executes lightweight text generation inside
-   * the long-lived Cursor worker process.
+   * Executes lightweight text generation inside the long-lived Cursor worker process
+   * (`tools: []`, `settingSources: []`).
    */
   async runWorkerTextGenerate(
     input: Omit<CursorWorkerTextGenerateInput, "apiKey" | "backendUrl">,
@@ -715,6 +835,63 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       },
       signal,
     );
+  }
+
+  async generateTitle(
+    prompt: string,
+    model: string | undefined,
+    controller: AbortController,
+  ): Promise<string> {
+    if (controller.signal.aborted) {
+      return "";
+    }
+    const modelSelection = this.resolveModel(model, undefined);
+    const result = await this.runWorkerTextGenerate(
+      {
+        prompt,
+        model: modelSelection,
+        cwd: tmpdir(),
+      },
+      controller.signal,
+    );
+    if (controller.signal.aborted || result.status !== "finished") {
+      return "";
+    }
+    return typeof result.result === "string" ? result.result : "";
+  }
+
+  async readSubscriptionUsage(expected?: HarnessAccountInfo): Promise<SubscriptionWindow[] | null> {
+    const env = this.getMergedEnv();
+    const authToken = env.CURSOR_AUTH_TOKEN?.trim() || undefined;
+    const credential = await resolveCursorCredential({
+      store: this.store,
+      processEnv: this.getEnv(),
+      ...(this.runtimeEnv !== undefined ? { runtimeEnv: this.runtimeEnv } : {}),
+    });
+
+    if (authToken === undefined && credential === null) {
+      return null;
+    }
+    if (
+      authToken === undefined &&
+      expected?.email !== undefined &&
+      credential?.source === "oauth" &&
+      credential.email !== undefined &&
+      credential.email !== expected.email
+    ) {
+      return null;
+    }
+
+    return readCursorSubscriptionUsage({
+      ...(authToken !== undefined ? { authToken } : {}),
+      ...(credential !== null ? { apiKey: credential.apiKey } : {}),
+      env,
+      ...(this.usageApiEndpoint !== undefined ? { apiEndpoint: this.usageApiEndpoint } : {}),
+      ...(this.usageExchangeEndpoint !== undefined
+        ? { exchangeEndpoint: this.usageExchangeEndpoint }
+        : {}),
+      ...(this.usageFetchFn !== undefined ? { fetchFn: this.usageFetchFn } : {}),
+    });
   }
 
   async probe(options?: HarnessProbeOptions): Promise<HarnessProbeResult> {
@@ -828,6 +1005,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
       resumed: operation === "resume",
       compactedSinceLastTurn: false,
+      sentContext: {},
       ...(input.onProcessExit !== undefined ? { onProcessExit: input.onProcessExit } : {}),
       activeTurn: null,
     };
@@ -964,7 +1142,9 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         if (update.failed === true) {
           callbacks.onContextCompaction?.({ status: "failed", trigger: "auto" });
         } else {
+          state.compactedDuringTurn = true;
           session.compactedSinceLastTurn = true;
+          session.sentContext = {};
           callbacks.onContextCompaction?.({ status: "completed", trigger: "auto" });
         }
         return;
@@ -1136,6 +1316,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
 
       this.interruptedPrompts.delete(session.sessionId);
       session.compactedSinceLastTurn = true;
+      session.sentContext = {};
       callbacks.onContextCompaction?.({ status: "completed", trigger: "manual" });
       return { stopReason: "end_turn" };
     } catch (err) {
@@ -1178,6 +1359,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       cancelled: false,
       repeatStopped: false,
       turnEnded: false,
+      compactedDuringTurn: false,
       stepAnswered: false,
       answerPasses: 0,
       emittedText: false,
@@ -1210,33 +1392,81 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         throw new Error("发送内容或附件不能为空。");
       }
 
+      // Rewrite `$skill-name` -> `/skill-name` and inline `userInvocationOnly` SKILL.md bodies.
+      let skillTranslatedText = built.text;
+      if (
+        this.listSkillsFn !== undefined &&
+        (built.text.includes("$") || built.text.includes("/"))
+      ) {
+        try {
+          const discoveredSkills = await this.listSkillsFn(session.cwd);
+          skillTranslatedText = translateCursorSkillPrompt(built.text, discoveredSkills);
+        } catch {
+          // Skill discovery is best-effort; preserve original prompt text on failure.
+        }
+      }
+
+      // Resolve workspace/user `.cursor/mcp.json` variable-expanded stdio servers once per turn.
+      const mergedEnv = this.getMergedEnv();
+      const workspaceMcpServers = await resolveCursorWorkspaceMcpServers({
+        cwd: session.cwd,
+        env: mergedEnv,
+        includeProject: session.runtimeMode === "full-access",
+        ...(this.userHome !== undefined ? { userHome: this.userHome } : {}),
+      }).catch((): Record<string, McpServerConfig> => ({}));
+
       let blockedSet = this.blockedMcpServers.get(input.sessionId);
       if (blockedSet === undefined) {
         blockedSet = new Set<string>();
         this.blockedMcpServers.set(input.sessionId, blockedSet);
       }
 
+      interface SendAttemptResult {
+        readonly run: CursorWorkerRunHandle;
+        readonly sentText: string;
+        readonly attachedContext: HarnessRuntimeContext | undefined;
+        readonly draftConfirmed: ConfirmedRuntimeContext;
+      }
+
       const startSendWithBlocked = async (
         blocked: ReadonlySet<string>,
-      ): Promise<{ readonly run: CursorWorkerRunHandle; readonly sentText: string }> => {
-        const extraMcp = this.resolveExtraMcpServers
-          ? await this.resolveExtraMcpServers({
-              sessionId: input.sessionId,
-              cwd: session.cwd,
-              runtimeMode: session.runtimeMode,
-              env: this.getMergedEnv(),
-              ...(input.kotoMcp !== undefined ? { kotoMcp: input.kotoMcp } : {}),
-              blockedServers: blocked,
-            })
-          : {};
-        const mcpServers: Record<string, McpServerConfig> = {};
-        for (const [name, cfg] of Object.entries(extraMcp)) {
-          if (!blocked.has(name)) {
-            mcpServers[name] = cfg;
-          }
+      ): Promise<SendAttemptResult> => {
+        const mcpServers: Record<string, McpServerConfig> = { ...workspaceMcpServers };
+        if (input.kotoMcp !== undefined && !blocked.has("koto")) {
+          mcpServers.koto = { type: "stdio", ...stdio(input.kotoMcp) };
+        }
+        if (this.resolveExtraMcpServers !== undefined) {
+          const extraMcp = await this.resolveExtraMcpServers({
+            sessionId: input.sessionId,
+            cwd: session.cwd,
+            runtimeMode: session.runtimeMode,
+            env: mergedEnv,
+            ...(input.kotoMcp !== undefined ? { kotoMcp: input.kotoMcp } : {}),
+            blockedServers: blocked,
+          });
+          Object.assign(mcpServers, extraMcp);
+        }
+        for (const blockedName of blocked) {
+          delete mcpServers[blockedName];
         }
 
-        let promptText = built.text;
+        const effectiveKotoMcp =
+          input.kotoMcp !== undefined && !blocked.has("koto") ? input.kotoMcp : undefined;
+        const context = withTools(input.runtimeContext, effectiveKotoMcp);
+        const draftConfirmed: ConfirmedRuntimeContext = { ...session.sentContext };
+        const runtimeParts =
+          context !== undefined &&
+          canAttachRuntime(input.prompt) &&
+          canAttachRuntime(skillTranslatedText)
+            ? prepareRuntimeParts(draftConfirmed, context)
+            : [];
+
+        let promptText = skillTranslatedText;
+        if (runtimeParts.length > 0) {
+          reportRuntimeContext("cursor.text", runtimeParts);
+          promptText = `${runtimeParts.join("\n\n")}\n\n${promptText}`;
+        }
+
         if (this.transformPromptText !== undefined) {
           promptText = await this.transformPromptText({
             sessionId: input.sessionId,
@@ -1245,7 +1475,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
             isResumed: session.resumed,
             isCompacted: session.compactedSinceLastTurn,
             ...(input.runtimeContext !== undefined ? { runtimeContext: input.runtimeContext } : {}),
-            ...(input.kotoMcp !== undefined ? { kotoMcp: input.kotoMcp } : {}),
+            ...(effectiveKotoMcp !== undefined ? { kotoMcp: effectiveKotoMcp } : {}),
             blockedServers: blocked,
           });
         }
@@ -1257,6 +1487,10 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         const wireMessage: string | SDKUserMessage =
           built.images.length > 0 ? { text: promptText, images: built.images } : promptText;
 
+        const turnCallbacks = summarizeQueries(
+          callbacks,
+          "koto" in mcpServers ? "koto" : undefined,
+        );
         const startPromise = this.workerClient.send(
           {
             sessionId: session.workerSessionId,
@@ -1268,15 +1502,20 @@ export class CursorHarnessAdapter implements HarnessAdapter {
             },
           },
           (update) => {
-            this.handleDelta(session, state, update, callbacks);
+            this.handleDelta(session, state, update, turnCallbacks);
           },
         );
         state.runStartPromise = startPromise;
         const run = await startPromise;
-        return { run, sentText: built.text };
+        return {
+          run,
+          sentText: built.text,
+          attachedContext: runtimeParts.length > 0 ? context : undefined,
+          draftConfirmed,
+        };
       };
 
-      let sendResult: { readonly run: CursorWorkerRunHandle; readonly sentText: string };
+      let sendResult: SendAttemptResult;
       try {
         sendResult = await startSendWithBlocked(blockedSet);
       } catch (err) {
@@ -1292,16 +1531,25 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         this.onBlockedMcpServers?.(input.sessionId, newlyBlocked);
       }
 
-      const { run, sentText } = sendResult;
+      const { run, sentText, attachedContext, draftConfirmed } = sendResult;
       state.sendId = run.sendId;
       state.runId = run.runId;
       this.interruptedPrompts.delete(input.sessionId);
+      session.resumed = false;
       session.compactedSinceLastTurn = false;
       if (state.repeatStopped || state.cancelled) {
         void this.workerClient.cancel(run.sendId).catch(() => undefined);
       }
 
-      const result = await run.wait;
+      let result: RunResult;
+      try {
+        result = await run.wait;
+      } catch (err) {
+        if (!state.compactedDuringTurn) {
+          session.sentContext = draftConfirmed;
+        }
+        throw err;
+      }
 
       // Suppress post-turn retry errors after a finished turn
       const isPostTurnRetryError =
@@ -1346,6 +1594,9 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       }
 
       if (state.cancelled || (result.status === "cancelled" && !state.repeatStopped)) {
+        if (!state.compactedDuringTurn) {
+          session.sentContext = draftConfirmed;
+        }
         this.interruptedPrompts.set(input.sessionId, {
           agentId: session.agentId,
           runId: run.runId,
@@ -1356,9 +1607,15 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       }
 
       if (state.repeatStopped || isPostTurnRetryError || result.status === "finished") {
+        if (attachedContext !== undefined && !state.compactedDuringTurn) {
+          session.sentContext = { ...attachedContext };
+        }
         return { stopReason: "end_turn" };
       }
 
+      if (!state.compactedDuringTurn) {
+        session.sentContext = draftConfirmed;
+      }
       throw classifyCursorExecutionError(
         new Error(result.error?.message || "Grok Build 执行失败"),
         turnModel,

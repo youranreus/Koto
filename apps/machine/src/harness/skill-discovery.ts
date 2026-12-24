@@ -1,6 +1,14 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  type Dirent,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   type HarnessId,
   type HarnessSkillEntry,
@@ -22,6 +30,12 @@ export interface ParsedSkillFrontmatter {
   readonly description: string;
   readonly userInvocable: boolean;
   readonly disableModelInvocation: boolean;
+  readonly surfaces?: readonly string[];
+}
+
+export interface CursorEnabledPlugin {
+  readonly name: string;
+  readonly marketplace: string;
 }
 
 export interface CodexSkillsLister {
@@ -37,6 +51,7 @@ export interface HarnessSkillDiscoveryOptions {
   readonly claudeManagedDirs?: readonly string[];
   readonly codexAdapter?: CodexSkillsLister;
   readonly listCodexSkills?: (cwd: string) => Promise<readonly Record<string, unknown>[]>;
+  readonly listCursorEnabledPlugins?: () => Promise<readonly CursorEnabledPlugin[]>;
   readonly cacheTtlMs?: number;
   readonly now?: () => number;
 }
@@ -104,9 +119,28 @@ export function parseSkillFrontmatter(markdown: string): ParsedSkillFrontmatter 
   }
 
   const fields = new Map<string, string>();
+  const surfaces: string[] = [];
+  let inMetadata = false;
+  let inMetadataSurfaces = false;
   let currentKey: string | null = null;
   let blockStyle: "|" | ">" | null = null;
   let blockLines: string[] = [];
+
+  const parseSurfaceValues = (rawValue: string): void => {
+    const trimmed = rawValue.trim();
+    if (trimmed.length === 0) return;
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      for (const item of trimmed.slice(1, -1).split(",")) {
+        const cleaned = unquoteYamlScalar(item).trim();
+        if (cleaned.length > 0) surfaces.push(cleaned);
+      }
+      return;
+    }
+    for (const item of unquoteYamlScalar(trimmed).split(",")) {
+      const cleaned = item.trim();
+      if (cleaned.length > 0) surfaces.push(cleaned);
+    }
+  };
 
   const flushBlock = (): void => {
     if (currentKey !== null && blockStyle !== null) {
@@ -127,9 +161,10 @@ export function parseSkillFrontmatter(markdown: string): ParsedSkillFrontmatter 
   for (let i = 1; i < endLine; i += 1) {
     const line = lines[i] ?? "";
     const trimmed = line.trim();
+    const isIndented = line.startsWith(" ") || line.startsWith("\t");
 
     if (blockStyle !== null) {
-      if (line.startsWith(" ") || line.startsWith("\t") || trimmed.length === 0) {
+      if (isIndented || trimmed.length === 0) {
         blockLines.push(line.replace(/^[ \t]+/, ""));
         continue;
       }
@@ -140,12 +175,46 @@ export function parseSkillFrontmatter(markdown: string): ParsedSkillFrontmatter 
       continue;
     }
 
+    if (isIndented) {
+      if (inMetadataSurfaces && trimmed.startsWith("-")) {
+        const item = unquoteYamlScalar(trimmed.slice(1)).trim();
+        if (item.length > 0) {
+          surfaces.push(item);
+        }
+        continue;
+      }
+      if (inMetadata) {
+        const nestedColonIdx = trimmed.indexOf(":");
+        if (nestedColonIdx > 0) {
+          const nestedKey = trimmed.slice(0, nestedColonIdx).trim().toLowerCase();
+          const nestedValue = trimmed.slice(nestedColonIdx + 1).trim();
+          if (nestedKey === "surfaces") {
+            inMetadataSurfaces = true;
+            if (nestedValue.length > 0) {
+              parseSurfaceValues(nestedValue);
+            }
+          } else {
+            inMetadataSurfaces = false;
+          }
+        }
+      }
+      continue;
+    }
+
+    inMetadata = false;
+    inMetadataSurfaces = false;
+
     const colonIdx = line.indexOf(":");
     if (colonIdx <= 0) {
       continue;
     }
     const rawKey = line.slice(0, colonIdx).trim().toLowerCase();
     const rawValue = line.slice(colonIdx + 1).trim();
+
+    if (rawKey === "metadata" && rawValue.length === 0) {
+      inMetadata = true;
+      continue;
+    }
 
     if (rawValue === "|" || rawValue === ">" || rawValue === "|-" || rawValue === ">-") {
       currentKey = rawKey;
@@ -180,6 +249,7 @@ export function parseSkillFrontmatter(markdown: string): ParsedSkillFrontmatter 
     description,
     userInvocable,
     disableModelInvocation,
+    ...(surfaces.length > 0 ? { surfaces } : {}),
   };
 }
 
@@ -362,12 +432,352 @@ function scanSkillManifestIfPresent(
   }
 }
 
+const CURSOR_PUBLIC_MARKETPLACE = "cursor-public";
+const CURSOR_MAX_SKILL_DEPTH = 10;
+const CURSOR_MAX_SKILL_BYTES = 1_000_000;
+const CURSOR_MAX_SCAN_ENTRIES = 10_000;
+const CURSOR_MAX_SCAN_STATS = 100_000;
+const CURSOR_MAX_SCAN_BYTES = 8_000_000;
+
+interface CursorSkillScanBudget {
+  remainingEntries: number;
+  remainingStats: number;
+  remainingBytes: number;
+  exhausted: boolean;
+}
+
+interface CursorPluginContext {
+  readonly name: string;
+  readonly directory: string;
+  readonly explicitOnly: boolean;
+  readonly single: boolean;
+}
+
+interface CursorSkillRoot {
+  readonly directory: string;
+  readonly scope: HarnessSkillScope;
+  readonly plugin?: CursorPluginContext;
+}
+
+function safeRealpath(target: string): string | undefined {
+  try {
+    return realpathSync(target);
+  } catch {
+    return undefined;
+  }
+}
+
+function safeStat(target: string): Stats | undefined {
+  try {
+    return statSync(target);
+  } catch {
+    return undefined;
+  }
+}
+
+function safeReadDirEntries(target: string): Dirent[] | undefined {
+  try {
+    return readdirSync(target, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveCursorProjectSkillDirectories(cwd: string, userHome: string): readonly string[] {
+  const start = safeRealpath(cwd) ?? resolve(cwd);
+  const resolvedUserHome = safeRealpath(userHome) ?? resolve(userHome);
+
+  const ancestors: string[] = [];
+  let current = start;
+  while (true) {
+    ancestors.push(current);
+    if (existsSync(join(current, ".git"))) {
+      // Keep $HOME skills scoped as "user" when $HOME itself is a dotfiles repo.
+      return ancestors.filter((directory, index) => index === 0 || directory !== resolvedUserHome);
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return [start];
+    }
+    current = parent;
+  }
+}
+
+function readCursorPluginSkillPaths(pluginDirectory: string): readonly string[] {
+  for (const manifestRel of [
+    ".cursor-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    "plugin.json",
+  ]) {
+    const filePath = join(pluginDirectory, manifestRel);
+    const info = safeStat(filePath);
+    if (info === undefined) {
+      continue;
+    }
+    if (!info.isFile() || info.size > CURSOR_MAX_SKILL_BYTES) {
+      return [];
+    }
+    const resolved = safeRealpath(filePath);
+    if (resolved === undefined || !resolved.startsWith(`${pluginDirectory}${sep}`)) {
+      return [];
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    } catch {
+      return [];
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return [];
+    }
+    const skillsField = (parsed as Record<string, unknown>).skills;
+    if (skillsField === undefined) {
+      break;
+    }
+    const rawEntries =
+      typeof skillsField === "string"
+        ? [skillsField]
+        : Array.isArray(skillsField)
+          ? skillsField.filter((entry): entry is string => typeof entry === "string")
+          : [];
+    return rawEntries.filter(
+      (entry) => !entry.includes("..") && !entry.includes("://") && !isAbsolute(entry),
+    );
+  }
+  return ["SKILL.md", "skills"];
+}
+
+function resolveCursorPluginSkillRoots(
+  userHome: string,
+  enabledPlugins: readonly CursorEnabledPlugin[],
+): CursorSkillRoot[] {
+  const base = join(userHome, ".cursor", "plugins");
+  const plugins: Array<{
+    readonly name: string;
+    readonly directory: string;
+    readonly explicitOnly: boolean;
+  }> = [];
+
+  const localDir = safeRealpath(join(base, "local"));
+  if (localDir !== undefined) {
+    for (const entry of safeReadDirEntries(localDir) ?? []) {
+      if (entry.name.startsWith(".") || entry.isFile()) {
+        continue;
+      }
+      const directory = safeRealpath(join(localDir, entry.name));
+      if (directory?.startsWith(`${localDir}${sep}`)) {
+        plugins.push({ name: entry.name, directory, explicitOnly: false });
+      }
+    }
+  }
+
+  const cacheDir = safeRealpath(join(base, "cache"));
+  if (cacheDir !== undefined && enabledPlugins.length > 0) {
+    const segment = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+    for (const { name, marketplace } of enabledPlugins) {
+      const parent = join(cacheDir, segment(marketplace), segment(name));
+      const versions = safeReadDirEntries(parent);
+      let latest: { directory: string; time: number } | undefined;
+      for (const version of versions ?? []) {
+        if (!version.isDirectory()) {
+          continue;
+        }
+        const directory = safeRealpath(join(parent, version.name));
+        if (directory === undefined || !directory.startsWith(`${cacheDir}${sep}`)) {
+          continue;
+        }
+        const marker = safeStat(join(directory, ".cache-complete"));
+        if (marker === undefined || !marker.isFile()) {
+          continue;
+        }
+        const time = marker.mtimeMs;
+        if (latest === undefined || time > latest.time) {
+          latest = { directory, time };
+        }
+      }
+      if (latest !== undefined) {
+        plugins.push({
+          name,
+          directory: latest.directory,
+          explicitOnly: marketplace !== CURSOR_PUBLIC_MARKETPLACE,
+        });
+      }
+    }
+  }
+
+  const roots: CursorSkillRoot[] = [];
+  let remaining = CURSOR_MAX_SCAN_ENTRIES;
+  for (const plugin of plugins) {
+    const skillPaths = readCursorPluginSkillPaths(plugin.directory);
+    for (const entry of new Set(skillPaths)) {
+      if (remaining === 0) return roots;
+      remaining -= 1;
+      const target = join(plugin.directory, entry);
+      const single = basename(target) === "SKILL.md";
+      const info = safeStat(target);
+      if (info === undefined || (single ? !info.isFile() : !info.isDirectory())) {
+        continue;
+      }
+      roots.push({
+        directory: single ? dirname(target) : target,
+        scope: "user",
+        plugin: { ...plugin, single },
+      });
+    }
+  }
+  return roots;
+}
+
+function scanCursorSkillsInRoot(
+  root: CursorSkillRoot,
+  budget: CursorSkillScanBudget,
+  scannedRoots: Set<string>,
+): HarnessSkillEntry[] {
+  const skills: HarnessSkillEntry[] = [];
+  if (budget.exhausted) return skills;
+
+  const rootDirectory = safeRealpath(root.directory);
+  if (rootDirectory === undefined) return skills;
+
+  const plugin = root.plugin;
+  if (
+    plugin !== undefined &&
+    rootDirectory !== plugin.directory &&
+    !rootDirectory.startsWith(`${plugin.directory}${sep}`)
+  ) {
+    return skills;
+  }
+
+  const scanKey = plugin?.single ? join(rootDirectory, "SKILL.md") : rootDirectory;
+  if (scannedRoots.has(scanKey)) return skills;
+  scannedRoots.add(scanKey);
+
+  const visitedDirectories = new Set<string>();
+
+  const visit = (directory: string, depth: number, knownRealPath?: string): void => {
+    if (budget.exhausted) return;
+    const resolvedDirectory = knownRealPath ?? safeRealpath(directory);
+    if (resolvedDirectory === undefined || visitedDirectories.has(resolvedDirectory)) {
+      return;
+    }
+    visitedDirectories.add(resolvedDirectory);
+
+    const insideRoot =
+      resolvedDirectory === rootDirectory || resolvedDirectory.startsWith(`${rootDirectory}${sep}`);
+
+    if (budget.remainingStats === 0) {
+      budget.exhausted = true;
+      return;
+    }
+    budget.remainingStats -= 1;
+
+    const skillPath = join(directory, "SKILL.md");
+    const isPluginRoot = plugin !== undefined && resolvedDirectory === plugin.directory;
+    const skillInfo = isPluginRoot && !plugin.single ? undefined : safeStat(skillPath);
+
+    if (skillInfo?.isFile()) {
+      if (plugin !== undefined) {
+        const realSkill = safeRealpath(skillPath);
+        if (realSkill === undefined || !realSkill.startsWith(`${plugin.directory}${sep}`)) {
+          return;
+        }
+      }
+
+      let parsed: ParsedSkillFrontmatter | undefined =
+        plugin !== undefined
+          ? undefined
+          : { description: "", userInvocable: true, disableModelInvocation: false };
+      if (skillInfo.size <= CURSOR_MAX_SKILL_BYTES && skillInfo.size <= budget.remainingBytes) {
+        try {
+          const contents = readFileSync(skillPath, "utf8");
+          budget.remainingBytes -= skillInfo.size;
+          parsed = parseSkillFrontmatter(contents);
+        } catch {
+          // Unreadable SKILL.md falls back to default or skips for plugin.
+        }
+      }
+
+      if (parsed?.userInvocable) {
+        const cliVisible =
+          parsed.surfaces === undefined ||
+          parsed.surfaces.length === 0 ||
+          parsed.surfaces.some((s) => s.trim().toLowerCase() === "cli");
+        if (cliVisible) {
+          const folder = isPluginRoot ? plugin.name : basename(directory).trim();
+          const name =
+            plugin !== undefined
+              ? (parsed.name ?? folder)
+                  .toLowerCase()
+                  .replace(/\s+/g, "-")
+                  .replace(/[^a-z0-9.-]/g, "")
+              : folder;
+          if (name.length > 0) {
+            skills.push({
+              name,
+              ...(parsed.name !== undefined && parsed.name !== name
+                ? { displayName: parsed.name }
+                : {}),
+              description: parsed.description,
+              scope: root.scope,
+              path: skillPath,
+              userInvocationOnly: parsed.disableModelInvocation || plugin?.explicitOnly === true,
+            });
+          }
+        }
+      }
+    }
+
+    if (
+      !insideRoot ||
+      (plugin !== undefined && (plugin.single || depth > 0 || skillInfo?.isFile() === true))
+    ) {
+      return;
+    }
+
+    const entries = safeReadDirEntries(directory);
+    if (entries === undefined) {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (entry.name === "node_modules") continue;
+      if (budget.remainingStats === 0) {
+        budget.exhausted = true;
+        return;
+      }
+      budget.remainingStats -= 1;
+      if (entry.isFile()) continue;
+
+      const child = join(directory, entry.name);
+      const isDir =
+        entry.isDirectory() || (entry.isSymbolicLink() && safeStat(child)?.isDirectory() === true);
+      if (!isDir) continue;
+      if (depth >= CURSOR_MAX_SKILL_DEPTH) continue;
+      if (budget.remainingEntries === 0) {
+        budget.exhausted = true;
+        return;
+      }
+      budget.remainingEntries -= 1;
+
+      const knownChildPath = entry.isDirectory() ? join(resolvedDirectory, entry.name) : undefined;
+      visit(child, depth + 1, knownChildPath);
+    }
+  };
+
+  visit(rootDirectory, 0, rootDirectory);
+  return skills;
+}
+
 export class HarnessSkillDiscoveryService {
   private readonly getEnv: () => NodeJS.ProcessEnv;
   private readonly getHomeDir: () => string;
+  private readonly hasCustomHomeDir: boolean;
   private readonly claudeManagedDirs?: readonly string[];
   private readonly codexAdapter?: CodexSkillsLister;
   private readonly listCodexSkillsFn?: (cwd: string) => Promise<readonly Record<string, unknown>[]>;
+  private readonly listCursorEnabledPluginsFn?: () => Promise<readonly CursorEnabledPlugin[]>;
   private readonly cacheTtlMs: number;
   private readonly now: () => number;
   private readonly cache = new Map<string, CachedSkillList>();
@@ -375,6 +785,7 @@ export class HarnessSkillDiscoveryService {
   constructor(options: HarnessSkillDiscoveryOptions = {}) {
     this.getEnv = options.getEnv ?? (() => process.env);
     this.getHomeDir = options.getHomeDir ?? homedir;
+    this.hasCustomHomeDir = options.getHomeDir !== undefined;
     if (options.claudeManagedDirs !== undefined) {
       this.claudeManagedDirs = options.claudeManagedDirs;
     }
@@ -383,6 +794,9 @@ export class HarnessSkillDiscoveryService {
     }
     if (options.listCodexSkills !== undefined) {
       this.listCodexSkillsFn = options.listCodexSkills;
+    }
+    if (options.listCursorEnabledPlugins !== undefined) {
+      this.listCursorEnabledPluginsFn = options.listCursorEnabledPlugins;
     }
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_SKILL_CACHE_TTL_MS;
     this.now = options.now ?? (() => Date.now());
@@ -433,8 +847,58 @@ export class HarnessSkillDiscoveryService {
       case "codex":
         return this.discoverCodexSkills(cwd);
       case "cursor":
-        return [];
+        return this.discoverCursorSkills(cwd);
     }
+  }
+
+  private async discoverCursorSkills(cwd: string): Promise<HarnessSkillEntry[]> {
+    const env = this.getEnv();
+    const userHome = this.hasCustomHomeDir
+      ? this.getHomeDir()
+      : env.HOME?.trim() || env.USERPROFILE?.trim() || this.getHomeDir();
+    let enabledPlugins: readonly CursorEnabledPlugin[] = [];
+    if (this.listCursorEnabledPluginsFn !== undefined) {
+      try {
+        enabledPlugins = await this.listCursorEnabledPluginsFn();
+      } catch {
+        enabledPlugins = [];
+      }
+    }
+
+    const rootsBelow = (base: string, scope: HarnessSkillScope): CursorSkillRoot[] => [
+      { directory: join(base, ".cursor", "skills"), scope },
+      { directory: join(base, ".agents", "skills"), scope },
+      { directory: join(base, ".codex", "skills"), scope },
+      { directory: join(base, ".claude", "skills"), scope },
+    ];
+
+    const projectDirectories = resolveCursorProjectSkillDirectories(cwd, userHome);
+    const roots: CursorSkillRoot[] = [
+      ...projectDirectories.flatMap((dir) => rootsBelow(dir, "project")),
+      ...rootsBelow(userHome, "user"),
+      { directory: join(userHome, ".cursor", "skills-cursor"), scope: "user" },
+      ...resolveCursorPluginSkillRoots(userHome, enabledPlugins),
+    ];
+
+    const skillsByName = new Map<string, HarnessSkillEntry>();
+    const budget: CursorSkillScanBudget = {
+      remainingEntries: CURSOR_MAX_SCAN_ENTRIES,
+      remainingStats: CURSOR_MAX_SCAN_STATS,
+      remainingBytes: CURSOR_MAX_SCAN_BYTES,
+      exhausted: false,
+    };
+    const scannedRoots = new Set<string>();
+
+    for (const root of roots) {
+      if (budget.exhausted) break;
+      for (const skill of scanCursorSkillsInRoot(root, budget, scannedRoots)) {
+        if (!skillsByName.has(skill.name)) {
+          skillsByName.set(skill.name, skill);
+        }
+      }
+    }
+
+    return [...skillsByName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   private resolveClaudeManagedDirs(): readonly string[] {

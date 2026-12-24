@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AcpHarnessAdapter, translateAcpSkillPrompt } from "./acp-adapter.ts";
 import { ClaudeHarnessAdapter, translateClaudeSkillPrompt } from "./claude-adapter.ts";
 import { CodexHarnessAdapter } from "./codex-adapter.ts";
+import { CursorHarnessAdapter, translateCursorSkillPrompt } from "./cursor-adapter.ts";
 import { createFakeClaudeSdk } from "./fake-claude-sdk.ts";
+import { createFakeCursorSdk } from "./fake-cursor-sdk.ts";
 import { HarnessSkillDiscoveryService } from "./skill-discovery.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -317,6 +319,111 @@ describe("Per-harness $skill-name dispatch", () => {
       expect(streamed).toContain("user-invocation-only");
     } finally {
       await acp.dispose();
+    }
+  });
+
+  it("translateCursorSkillPrompt and CursorHarnessAdapter rewrite $skill to /skill and inline SKILL.md body for userInvocationOnly skills", async () => {
+    const homeDir = makeTempDir("koto-cursor-disp-home-");
+    const projectDir = makeTempDir("koto-cursor-disp-proj-");
+
+    // Regular project skill
+    const reviewDir = join(projectDir, ".cursor", "skills", "review");
+    mkdirSync(reviewDir, { recursive: true });
+    const reviewFile = join(reviewDir, "SKILL.md");
+    writeFileSync(
+      reviewFile,
+      ["---", "name: review", "description: Code review", "---", "Review instructions."].join("\n"),
+      "utf8",
+    );
+
+    // userInvocationOnly skill (disable-model-invocation: true)
+    const deployDir = join(homeDir, ".cursor", "skills", "deploy-prod");
+    mkdirSync(deployDir, { recursive: true });
+    const deployFile = join(deployDir, "SKILL.md");
+    writeFileSync(
+      deployFile,
+      [
+        "---",
+        "name: deploy-prod",
+        "description: Production deployment",
+        "disable-model-invocation: true",
+        "---",
+        "# Deploy Steps",
+        "1. Run smoke checks",
+        "2. Tag release",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // Direct function check
+    const direct = translateCursorSkillPrompt("请用，$review 和 $deploy-prod 检查 $PATH $5", [
+      {
+        name: "review",
+        description: "Code review",
+        scope: "project",
+        path: reviewFile,
+        userInvocationOnly: false,
+      },
+      {
+        name: "deploy-prod",
+        description: "Production deployment",
+        scope: "user",
+        path: deployFile,
+        userInvocationOnly: true,
+      },
+    ]);
+    expect(direct).toContain("请用，/review 和 /deploy-prod 检查 $PATH $5");
+    expect(direct).toContain('<skill name="deploy-prod">');
+    expect(direct).toContain("# Deploy Steps\n1. Run smoke checks\n2. Tag release");
+    expect(direct).not.toContain("disable-model-invocation");
+    expect(direct).not.toContain('<skill name="review">');
+
+    // Adapter E2E dispatch with skill discovery
+    const skillDiscovery = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({}),
+    });
+    const fakeSdk = createFakeCursorSdk();
+    const adapter = new CursorHarnessAdapter({
+      authPath: join(homeDir, "cursor-auth.json"),
+      store: fakeSdk.store,
+      workerClient: fakeSdk.workerClient,
+      listSkills: async (cwd) =>
+        (await skillDiscovery.listSkills({ harnessId: "cursor", cwd })).skills,
+    });
+
+    try {
+      const handle = await adapter.createSession({
+        sessionId: "sess-cursor-skill-1",
+        cwd: projectDir,
+        runtimeMode: "auto",
+        interactionMode: "default",
+      });
+
+      await adapter.prompt(
+        {
+          sessionId: "sess-cursor-skill-1",
+          harnessSessionId: handle.harnessSessionId,
+          prompt: "$review and $deploy-prod check $PATH",
+          runtimeMode: "auto",
+          interactionMode: "default",
+        },
+        {
+          onTextDelta: () => {},
+          onThinkingDelta: () => {},
+          onToolCall: () => {},
+          onToolCallUpdate: () => {},
+        },
+      );
+
+      const sent = fakeSdk.sendCalls[0]?.message;
+      const sentText = typeof sent === "string" ? sent : sent?.text;
+      expect(sentText).toContain("/review and /deploy-prod check $PATH");
+      expect(sentText).toContain('<skill name="deploy-prod">');
+      expect(sentText).toContain("1. Run smoke checks");
+      expect(sentText).not.toContain('<skill name="review">');
+    } finally {
+      await adapter.dispose();
     }
   });
 });

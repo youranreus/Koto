@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AntigravityHarnessAdapter } from "./harness/antigravity-adapter.ts";
+import { CursorHarnessAdapter } from "./harness/cursor-adapter.ts";
+import { createFakeCursorSdk } from "./harness/fake-cursor-sdk.ts";
 import { generateSessionTitle } from "./session-title.ts";
 
 describe("session title generation", () => {
@@ -76,5 +78,63 @@ console.log(JSON.stringify({
       controller,
     );
     expect(title).toBe("自动标题测试");
+  });
+
+  it("generates a session title via CursorHarnessAdapter worker textGenerate and falls back cleanly on abort/error", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-cursor-title-test-"));
+    dirs.push(dir);
+    const fake = createFakeCursorSdk({
+      textGenerateHandler: async (input) => {
+        if (input.prompt.includes("TRIGGER_ERROR")) {
+          return { id: "err-1", status: "error", error: { message: "transient failure" } };
+        }
+        return {
+          id: "ok-1",
+          status: "finished",
+          result: '```json\n{"title": "重构 Grok Build 用量与标题"}\n```',
+        };
+      },
+    });
+    const adapter = new CursorHarnessAdapter({
+      authPath: join(dir, "cursor-auth.json"),
+      store: fake.store,
+      workerClient: fake.workerClient,
+    });
+    try {
+      const okController = new AbortController();
+      const title = await generateSessionTitle(
+        adapter.generateTitle.bind(adapter),
+        "请帮我重构 Grok Build 的订阅用量与自动标题",
+        "grok-code",
+        okController,
+      );
+      expect(title).toBe("重构 Grok Build 用量与标题");
+      expect(fake.textGenerateCalls[0]?.model).toEqual({ id: "grok-code" });
+
+      // Error status returns undefined cleanly
+      const errController = new AbortController();
+      const errTitle = await generateSessionTitle(
+        adapter.generateTitle.bind(adapter),
+        "TRIGGER_ERROR",
+        "grok-code",
+        errController,
+      );
+      expect(errTitle).toBeUndefined();
+
+      // Pre-aborted controller returns undefined without invoking worker
+      const abortedController = new AbortController();
+      abortedController.abort();
+      const countBefore = fake.textGenerateCalls.length;
+      const abortedTitle = await generateSessionTitle(
+        adapter.generateTitle.bind(adapter),
+        "已取消的请求",
+        "grok-code",
+        abortedController,
+      );
+      expect(abortedTitle).toBeUndefined();
+      expect(fake.textGenerateCalls.length).toBe(countBefore);
+    } finally {
+      await adapter.dispose();
+    }
   });
 });

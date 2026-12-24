@@ -25,6 +25,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineDaemon } from "./daemon.ts";
 import { createFakeClaudeSdk } from "./harness/fake-claude-sdk.ts";
+import { createFakeCursorSdk } from "./harness/fake-cursor-sdk.ts";
 
 const harnessDir = resolve(dirname(fileURLToPath(import.meta.url)), "harness");
 const fakeAcpServerPath = join(harnessDir, "fake-acp-server.mjs");
@@ -103,8 +104,10 @@ async function connectLoopback(daemon: MachineDaemon): Promise<{
 function startThreeTrackDaemon(baseDir: string): {
   daemon: MachineDaemon;
   claudeRecorder: ReturnType<typeof createFakeClaudeSdk>;
+  cursorRecorder: ReturnType<typeof createFakeCursorSdk>;
 } {
   const claudeRecorder = createFakeClaudeSdk();
+  const cursorRecorder = createFakeCursorSdk();
   const daemon = new MachineDaemon({
     baseDir,
     port: 0,
@@ -119,9 +122,13 @@ function startThreeTrackDaemon(baseDir: string): {
     claudeOptions: {
       queryFn: claudeRecorder.queryFn,
     },
+    cursorOptions: {
+      store: cursorRecorder.store,
+      workerClient: cursorRecorder.workerClient,
+    },
   });
   activeDaemons.push(daemon);
-  return { daemon, claudeRecorder };
+  return { daemon, claudeRecorder, cursorRecorder };
 }
 
 afterEach(async () => {
@@ -662,6 +669,87 @@ describe("Same-machine cross-Harness structured Handoff E2E (#32)", () => {
       // Read-only preview must not create sessions or worktrees
       expect(store.listSessions(projectId)).toHaveLength(1);
       expect(store.listWorktrees(projectId)).toHaveLength(0);
+    } finally {
+      await client.close();
+    }
+  }, 15_000);
+
+  it("hands off Claude -> Grok Build (cursor) with auto permission convergence, Runtime Context injection, and clean raw timeline", async () => {
+    const baseDir = createTempDir("koto-handoff-cursor-base-");
+    const repoDir = createTempDir("koto-handoff-cursor-repo-");
+    initGitRepo(repoDir, "main");
+
+    const { daemon, cursorRecorder } = startThreeTrackDaemon(baseDir);
+    await daemon.start();
+
+    const store = daemon.getStore();
+    const client = await connectLoopback(daemon);
+    try {
+      const regRes = projectRegisterResultSchema.parse(
+        await client.mux.request(
+          "project.register",
+          { rootPath: repoDir, name: "CursorHandoffRepo" },
+          { clientActionId: "act-cur-ho-reg" },
+        ),
+      );
+      const projectId = regRes.project.projectId;
+      await client.mux.request(
+        "machine.config.update",
+        { maxRuntimeMode: "full-access" },
+        { clientActionId: "act-cur-ho-cfg" },
+      );
+
+      const srcRes = sessionCreateResultSchema.parse(
+        await client.mux.request(
+          "session.create",
+          {
+            projectId,
+            harnessId: "claude",
+            title: "Claude Source",
+            runtimeMode: "approval-required",
+            prompt: "Prepare auth middleware refactor",
+          },
+          { clientActionId: "act-cur-ho-src" },
+        ),
+      );
+      await waitFor(
+        () => store.getSession(srcRes.session.sessionId)?.activeTurnId === undefined,
+        5_000,
+      );
+
+      const handoffRes = sessionHandoffResultSchema.parse(
+        await client.mux.request(
+          "session.handoff",
+          {
+            sourceSessionId: srcRes.session.sessionId,
+            targetHarnessId: "cursor",
+            note: "Continue implementation in Grok Build.",
+          },
+          { clientActionId: "act-cur-ho-run" },
+        ),
+      );
+      expect(handoffRes.session.harnessId).toBe("cursor");
+      expect(handoffRes.session.runtimeMode).toBe("auto");
+
+      const targetSessionId = handoffRes.session.sessionId;
+      await waitFor(() => store.getSession(targetSessionId)?.activeTurnId === undefined, 5_000);
+
+      // SDK received prepended <koto_context> + <koto_runtime> + structured handoff brief
+      const sdkPrompt = String(cursorRecorder.sendCalls[0]?.message);
+      expect(sdkPrompt).toContain("<koto_context>");
+      expect(sdkPrompt).toContain("<koto_runtime>");
+      expect(sdkPrompt).toContain("# Structured Handoff Brief");
+      expect(sdkPrompt).toContain("Continue implementation in Grok Build.");
+
+      // Koto SessionTimeline stores ONLY the clean brief (never <koto_context>)
+      const snap = sessionSnapshotSchema.parse(
+        await client.mux.request("session.snapshot", { sessionId: targetSessionId }),
+      );
+      const userEv = snap.recentEvents.find((e) => e.event === "session.user_message");
+      const storedText = sessionUserMessagePayloadSchema.parse(userEv?.payload).text;
+      expect(storedText).toContain("# Structured Handoff Brief");
+      expect(storedText).not.toContain("<koto_context>");
+      expect(storedText).not.toContain("<koto_runtime>");
     } finally {
       await client.close();
     }

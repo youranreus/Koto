@@ -7,6 +7,8 @@ import type {
   SdkCredentialStore,
   StoredSdkCredentials,
 } from "@cursor/sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { HarnessProcessCrashError } from "./adapter.ts";
 import type {
   CursorWorkerClient,
@@ -29,6 +31,10 @@ export interface FakeCursorSdkOptions {
   readonly defaultCheckpointed?: boolean;
   readonly sdkModels?: readonly SDKModel[];
   readonly delaySendStartMs?: number;
+  readonly textGenerateHandler?: (
+    input: CursorWorkerTextGenerateInput,
+    signal?: AbortSignal,
+  ) => Promise<RunResult>;
 }
 
 export interface FakeCursorRecordedOpen {
@@ -104,6 +110,31 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function extractMessageText(message: CursorWorkerSendInput["message"]): string {
   return typeof message === "string" ? message : message.text;
+}
+
+/**
+ * Strips prepended `<koto_context>`, `<koto_runtime>` (plus optional Koto MCP instructions),
+ * and project instruction blocks so simulated `Reply: <userText>` matches the raw user input.
+ */
+function stripInjectedRuntimePrefix(text: string): string {
+  let rest = text;
+  const patterns: readonly RegExp[] = [
+    /^<koto_context>[\s\S]*?<\/koto_context>\s*/,
+    /^<koto_runtime>[\s\S]*?<\/koto_runtime>(?:\n\nFor permitted local projects[^\n]*)?\s*/,
+    /^User project instructions(?: cleared\.[^\n]*|\s*\([^)]*\):[\s\S]*?)\n\n/,
+  ];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const pattern of patterns) {
+      const next = rest.replace(pattern, "");
+      if (next !== rest) {
+        rest = next;
+        changed = true;
+      }
+    }
+  }
+  return rest;
 }
 
 interface FakeSessionState {
@@ -628,6 +659,125 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
             return;
           }
 
+          if (promptText.includes("AUTO_COMPACT")) {
+            emit({ type: "summary-started" });
+            emit({ type: "summary-completed", failed: false });
+            emit({ type: "text-delta", text: "Compacted inline" });
+            emit({ type: "turn-ended" });
+            activeRuns.delete(sendId);
+            resolveRun({ id: runId, status: "finished", result: "Compacted inline" });
+            return;
+          }
+
+          if (promptText.includes("KOTO_CALL")) {
+            const failed = promptText.includes("ERROR");
+            emit({
+              type: "tool-call-started",
+              callId: `koto-mcp-${sendId}`,
+              modelCallId: "mc-koto",
+              toolCall: {
+                type: "mcp",
+                args: {
+                  providerIdentifier: "koto",
+                  toolName: "koto_session_read",
+                  args: { sessionId: "target-b" },
+                },
+              },
+            });
+            emit({
+              type: "tool-call-completed",
+              callId: `koto-mcp-${sendId}`,
+              modelCallId: "mc-koto",
+              toolCall: {
+                type: "mcp",
+                args: {
+                  providerIdentifier: "koto",
+                  toolName: "koto_session_read",
+                  args: { sessionId: "target-b" },
+                },
+                result: {
+                  status: "success",
+                  value: {
+                    isError: failed,
+                    content: [{ text: { text: "private-transcript cursor-secret" } }],
+                  },
+                },
+              },
+            });
+            emit({ type: "text-delta", text: "Koto MCP done" });
+            emit({ type: "turn-ended" });
+            activeRuns.delete(sendId);
+            resolveRun({ id: runId, status: "finished", result: "Koto MCP done" });
+            return;
+          }
+
+          if (promptText.includes("LIVE_MCP_QUERY") || promptText.includes("LIVE_MCP_ASK")) {
+            const kotoCfg = input.options?.mcpServers?.koto;
+            if (!kotoCfg || !("command" in kotoCfg)) {
+              throw new Error("Missing stdio koto MCP config");
+            }
+            const client = new Client({ name: "fake-cursor", version: "1.0.0" });
+            const transport = new StdioClientTransport({
+              command: kotoCfg.command,
+              ...(kotoCfg.args !== undefined ? { args: kotoCfg.args } : {}),
+              ...(kotoCfg.env !== undefined ? { env: kotoCfg.env } : {}),
+            });
+            await client.connect(transport);
+            try {
+              const listed = (await client.listTools()).tools.map((t) => t.name);
+              if (promptText.includes("LIVE_MCP_ASK")) {
+                const answer = await client.callTool({
+                  name: "koto_ask_user",
+                  arguments: {
+                    dismissible: true,
+                    questions: [
+                      {
+                        id: "deploy_env",
+                        header: "环境",
+                        question: "部署到哪个环境？",
+                        options: [
+                          { label: "Staging", value: "staging" },
+                          { label: "Production", value: "production" },
+                        ],
+                      },
+                    ],
+                  },
+                });
+                const payload = JSON.stringify({
+                  listed,
+                  answer: answer.structuredContent,
+                });
+                emit({ type: "text-delta", text: payload });
+                emit({ type: "turn-ended" });
+                activeRuns.delete(sendId);
+                resolveRun({ id: runId, status: "finished", result: payload });
+                return;
+              }
+              const caps = await client.callTool({ name: "koto_capabilities", arguments: {} });
+              const found = await client.callTool({
+                name: "koto_tool_search",
+                arguments: { query: "session" },
+              });
+              const searchRes = await client.callTool({
+                name: "koto_tool_call",
+                arguments: { name: "koto_session_search", arguments: { query: "backoff" } },
+              });
+              const payload = JSON.stringify({
+                listed,
+                caps: caps.structuredContent,
+                found: found.structuredContent,
+                search: searchRes.structuredContent,
+              });
+              emit({ type: "text-delta", text: payload });
+              emit({ type: "turn-ended" });
+              activeRuns.delete(sendId);
+              resolveRun({ id: runId, status: "finished", result: payload });
+              return;
+            } finally {
+              await client.close().catch(() => undefined);
+            }
+          }
+
           // Standard reply (used by cross-adapter contract test)
           emit({ type: "thinking-delta", text: "Analyzing request..." });
           emit({ type: "thinking-completed", thinkingDurationMs: 5 });
@@ -654,7 +804,7 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
             },
           });
           const prefix = session.resumed ? "[resumed] " : "";
-          const reply = `${prefix}Reply: ${promptText}`;
+          const reply = `${prefix}Reply: ${stripInjectedRuntimePrefix(promptText)}`;
           emit({ type: "text-delta", text: reply });
           emit({
             type: "turn-ended",
@@ -759,12 +909,20 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
       sessions.delete(sessionId);
     },
 
-    async textGenerate(input: CursorWorkerTextGenerateInput) {
+    async textGenerate(input: CursorWorkerTextGenerateInput, signal?: AbortSignal) {
       textGenerateCalls.push(input);
+      if (signal?.aborted) {
+        const abortErr = new Error("Text generation aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      if (fakeOptions.textGenerateHandler !== undefined) {
+        return fakeOptions.textGenerateHandler(input, signal);
+      }
       return {
         id: `text-gen-${nextId++}`,
         status: "finished",
-        result: `Title: ${input.prompt.slice(0, 24)}`,
+        result: JSON.stringify({ title: "Grok Build 自动标题" }),
       };
     },
 

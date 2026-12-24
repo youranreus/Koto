@@ -1,8 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, it, onTestFinished } from "vitest";
 import type { HarnessAdapter } from "./harness/adapter.ts";
 import { CodexHarnessAdapter } from "./harness/codex-adapter.ts";
+import { CursorHarnessAdapter } from "./harness/cursor-adapter.ts";
+import { createFakeCursorSdk } from "./harness/fake-cursor-sdk.ts";
 import { SessionManager } from "./session-manager.ts";
 import { MachineStore } from "./store.ts";
 
@@ -126,4 +131,102 @@ it("limits the live MCP connection to the project during a Mind turn and retires
   });
   await manager.settleSession({ sessionId });
   await expect(client.listTools()).rejects.toThrow();
+});
+
+it("enforces local koto MCP proxy discovery and Mind project-only boundary on Grok Build (cursor) sessions", async () => {
+  const store = new MachineStore({ machineId: "local", dbPath: ":memory:" });
+  const a = store.registerProject({ name: "A", rootPath: process.cwd() }).project;
+  const b = store.registerProject({ name: "B", rootPath: "/other" }).project;
+
+  const tempDir = mkdtempSync(join(tmpdir(), "koto-cursor-mcp-int-"));
+  const fakeCursor = createFakeCursorSdk();
+  const cursorAdapter = new CursorHarnessAdapter({
+    authPath: join(tempDir, "cursor-auth.json"),
+    store: fakeCursor.store,
+    workerClient: fakeCursor.workerClient,
+    userHome: tempDir,
+  });
+
+  const other = store.createSession({
+    projectId: b.projectId,
+    cwd: b.rootPath,
+    title: "Other Project Session",
+    harnessId: "cursor",
+    runtimeMode: "auto",
+    interactionMode: "default",
+    origin: "user",
+    capabilities: cursorAdapter.getDefaultCapabilities(),
+  }).session;
+  store.appendSessionEvent(other.sessionId, "session.assistant_message", { text: "Use backoff" });
+  store.updateSession(other.sessionId, { status: "settled" });
+
+  let turn: Promise<unknown> | undefined;
+  const replies: string[] = [];
+  const manager = new SessionManager({
+    store,
+    adapters: new Map([["cursor", cursorAdapter]]),
+    getMaxRuntimeMode: () => "full-access",
+    getMindMaxRuntimeMode: () => "auto",
+    trackActiveTurn: (_, promise) => (turn = promise),
+    onMachineEvent() {},
+    onSessionEvent(_sessionId, ev) {
+      if (ev.event === "session.assistant_message") {
+        replies.push(String((ev.payload as { text: string }).text));
+      }
+    },
+    onSessionEphemeral() {},
+  });
+  onTestFinished(async () => {
+    await manager.dispose();
+    store.close();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const {
+    session: { sessionId },
+  } = await manager.createSession({
+    projectId: a.projectId,
+    harnessId: "cursor",
+    title: "Cursor MCP Boundary",
+  });
+
+  // 1. User turn sees cross-project session via koto proxy tools (koto_tool_search + koto_tool_call)
+  await manager.promptSession({ sessionId, prompt: "LIVE_MCP_QUERY user turn" });
+  await turn;
+  const userReply = JSON.parse(replies[0] ?? "{}");
+  expect(userReply.listed).toEqual(
+    expect.arrayContaining([
+      "koto_capabilities",
+      "koto_tool_search",
+      "koto_tool_call",
+      "koto_ask_user",
+    ]),
+  );
+  expect(userReply.caps).toMatchObject({
+    harnessId: "cursor",
+    scope: "machine",
+    discovery: "proxy",
+  });
+  expect(userReply.search).toMatchObject({
+    items: [{ sessionId: other.sessionId, snippet: "Use backoff" }],
+  });
+
+  // 2. Mind-dispatched turn is strictly isolated to project A (cannot see project B's session)
+  await manager.promptSession({
+    sessionId,
+    prompt: "LIVE_MCP_QUERY mind turn",
+    mindDispatch: { actor: "mind", mode: "approved_proposal", sourceMindSessionId: "mind-1" },
+  });
+  await turn;
+  const mindReply = JSON.parse(replies[1] ?? "{}");
+  expect(mindReply.caps).toMatchObject({
+    harnessId: "cursor",
+    scope: "project",
+    discovery: "proxy",
+  });
+  expect(
+    (mindReply.search?.items ?? []).some(
+      (item: { sessionId: string }) => item.sessionId === other.sessionId,
+    ),
+  ).toBe(false);
 });
