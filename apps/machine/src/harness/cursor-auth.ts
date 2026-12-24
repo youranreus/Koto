@@ -16,7 +16,8 @@ import type {
 import {
   type CursorCatalogClient,
   type CursorCatalogProbeOutcome,
-  normalizeCursorBackendUrl,
+  DEFAULT_CURSOR_AUTH_BACKEND_URL,
+  normalizeCursorAuthBackendUrl,
   probeCursorCatalog,
 } from "./cursor-catalog.ts";
 
@@ -207,7 +208,8 @@ export class CursorAuthManager {
     this.pruneOldSessions();
 
     const backendUrl = this.getBackendUrl();
-    const normalizedBackendUrl = normalizeCursorBackendUrl(backendUrl);
+    const authBackendUrl = normalizeCursorAuthBackendUrl(backendUrl);
+    const fallbackBackendUrl = authBackendUrl ?? DEFAULT_CURSOR_AUTH_BACKEND_URL;
     const pendingStore = new PendingMemoryCredentialStore();
 
     let resolveReady!: () => void;
@@ -237,7 +239,7 @@ export class CursorAuthManager {
       store: pendingStore,
       signal: controller.signal,
       apiKeyName: this.apiKeyName,
-      ...(backendUrl !== undefined ? { backendUrl } : {}),
+      ...(authBackendUrl !== undefined ? { backendUrl: authBackendUrl } : {}),
       onLoginUrl: (url: string) => {
         if (this.activeLoginId !== loginId || session.status !== "pending") {
           return;
@@ -265,7 +267,7 @@ export class CursorAuthManager {
         const fromPendingStore = await pendingStore.load();
         const credentials: StoredSdkCredentials = fromPendingStore ?? {
           version: 1,
-          backendUrl: normalizedBackendUrl,
+          backendUrl: fallbackBackendUrl,
           apiKey: result.apiKey,
           createdAtMs: Date.now(),
           ...(result.apiKeyExpiresAtMs !== undefined

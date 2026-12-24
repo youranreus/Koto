@@ -17,6 +17,7 @@ import { buildCursorHarnessModels } from "./cursor-model.ts";
 import { asRecord } from "./shared.ts";
 
 export const DEFAULT_CURSOR_BACKEND_URL = "https://api.cursor.com";
+export const DEFAULT_CURSOR_AUTH_BACKEND_URL = "https://api2.cursor.sh";
 export const CURSOR_CATALOG_TIMEOUT_MS = 15_000;
 export const CURSOR_MODEL_CACHE_TTL_MS = 30 * 60_000;
 
@@ -24,14 +25,20 @@ const MAX_MODEL_CACHE_ENTRIES = 32;
 
 function parseCatalogUser(raw: unknown): SDKUser | undefined {
   const rec = asRecord(raw);
-  if (rec === null || typeof rec.apiKeyName !== "string" || typeof rec.createdAt !== "string") {
+  if (rec === null) {
     return undefined;
   }
+  const userEmail =
+    typeof rec.userEmail === "string"
+      ? rec.userEmail
+      : typeof rec.email === "string"
+        ? rec.email
+        : undefined;
   return {
-    apiKeyName: rec.apiKeyName,
-    createdAt: rec.createdAt,
+    apiKeyName: typeof rec.apiKeyName === "string" ? rec.apiKeyName : "",
+    createdAt: typeof rec.createdAt === "string" ? rec.createdAt : "",
     ...(typeof rec.userId === "number" ? { userId: rec.userId } : {}),
-    ...(typeof rec.userEmail === "string" ? { userEmail: rec.userEmail } : {}),
+    ...(userEmail !== undefined ? { userEmail } : {}),
     ...(typeof rec.userFirstName === "string" ? { userFirstName: rec.userFirstName } : {}),
     ...(typeof rec.userLastName === "string" ? { userLastName: rec.userLastName } : {}),
   };
@@ -53,9 +60,13 @@ function parseCatalogModels(raw: unknown): SDKModel[] | undefined {
   const items: SDKModel[] = [];
   for (const rawItem of rec.items) {
     const item = asRecord(rawItem);
-    if (item === null || typeof item.id !== "string" || typeof item.displayName !== "string") {
+    if (item === null || typeof item.id !== "string" || item.id.trim().length === 0) {
       return undefined;
     }
+    const displayName =
+      typeof item.displayName === "string" && item.displayName.trim().length > 0
+        ? item.displayName
+        : item.id;
     const aliases = Array.isArray(item.aliases)
       ? item.aliases.filter((alias): alias is string => typeof alias === "string")
       : undefined;
@@ -114,7 +125,7 @@ function parseCatalogModels(raw: unknown): SDKModel[] | undefined {
 
     items.push({
       id: item.id,
-      displayName: item.displayName,
+      displayName,
       ...(typeof item.description === "string" ? { description: item.description } : {}),
       ...(aliases !== undefined ? { aliases } : {}),
       ...(parameters !== undefined ? { parameters } : {}),
@@ -199,10 +210,40 @@ interface CachedModelsEntry {
   readonly cachedAtMs: number;
 }
 
+/**
+ * Normalizes a Cursor backend URL for Cloud REST API requests (`/v1/me`, `/v1/models`).
+ *
+ * `@cursor/sdk`'s `Cursor.auth.login()` defaults to and persists `https://api2.cursor.sh`
+ * (the Connect RPC / auth host), which does not serve `/v1/*` REST routes (HTTP 404).
+ * Map that default auth host onto the production Cloud REST API host `https://api.cursor.com`
+ * while preserving custom enterprise/test endpoints unchanged.
+ */
 export function normalizeCursorBackendUrl(rawUrl?: string): string {
   const trimmed = rawUrl?.trim();
   const base = trimmed && trimmed.length > 0 ? trimmed : DEFAULT_CURSOR_BACKEND_URL;
-  return base.replace(/\/+$/, "");
+  const normalized = base.replace(/\/+$/, "");
+  if (normalized.toLowerCase() === DEFAULT_CURSOR_AUTH_BACKEND_URL) {
+    return DEFAULT_CURSOR_BACKEND_URL;
+  }
+  return normalized;
+}
+
+/**
+ * Normalizes a Cursor backend URL for `Cursor.auth.login()` (`/auth/poll` and Connect RPCs).
+ *
+ * Production `https://api.cursor.com` does not serve `/auth/poll`, so map it onto
+ * `https://api2.cursor.sh` while preserving custom enterprise/test endpoints unchanged.
+ */
+export function normalizeCursorAuthBackendUrl(rawUrl?: string): string | undefined {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const normalized = trimmed.replace(/\/+$/, "");
+  if (normalized.toLowerCase() === DEFAULT_CURSOR_BACKEND_URL) {
+    return DEFAULT_CURSOR_AUTH_BACKEND_URL;
+  }
+  return normalized;
 }
 
 function parseApiErrorBody(body: unknown): { readonly code?: string; readonly message?: string } {
@@ -305,6 +346,8 @@ export class CursorCatalogClient {
         headers: {
           Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
+          "x-cursor-client-type": "sdk",
+          "x-cursor-client-version": getBundledCursorSdkVersion(),
         },
         signal: controller.signal,
       });

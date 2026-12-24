@@ -786,7 +786,7 @@ function HarnessDetailSection({
             )}
             {isApiKeyOverride && (
               <small data-cursor-api-key-override="true">
-                当前通过 <code>CURSOR_API_KEY</code> 认证，已覆盖浏览器登录
+                通过 <code>CURSOR_API_KEY</code> 登录
               </small>
             )}
             {authLogin && (

@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MachineDaemon } from "../daemon.ts";
 import { resolveMachinePaths } from "../paths.ts";
 import { CursorHarnessAdapter, createDefaultCursorCapabilities } from "./cursor-adapter.ts";
+import { CursorCatalogClient } from "./cursor-catalog.ts";
 
 async function waitFor<T>(
   predicate: () => Promise<T | undefined | false> | T | undefined | false,
@@ -480,5 +481,92 @@ describe("CursorAuth + CursorHarnessAdapter + MachineDaemon RPC integration", ()
     if (isKotoTransportError(logoutErr)) {
       expect(logoutErr.kotoError.message).toContain("CURSOR_API_KEY");
     }
+  });
+
+  it("verifies and probes production OAuth credentials against api.cursor.com when @cursor/sdk persists backendUrl api2.cursor.sh", async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), "koto-cursor-auth-api2-"));
+    const authPath = join(tmpRoot, "cursor-auth.json");
+    cleanups.push(() => rmSync(tmpRoot, { recursive: true, force: true }));
+
+    const requestedUrls: string[] = [];
+    const catalogClient = new CursorCatalogClient({
+      fetchFn: (async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        requestedUrls.push(url);
+        if (url === "https://api.cursor.com/v1/me") {
+          return new Response(
+            JSON.stringify({
+              apiKeyName: "Koto - Grok Build",
+              createdAt: "2026-12-24T00:00:00.000Z",
+              userEmail: "prod@example.com",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://api.cursor.com/v1/models") {
+          return new Response(
+            JSON.stringify({
+              items: [{ id: "auto", displayName: "Auto" }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        // Mirror real production api2.cursor.sh which returns 404 for /v1/* REST routes
+        return new Response(JSON.stringify({ error: "Not Found", statusCode: 404 }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    let receivedLoginBackendUrl: string | undefined;
+    const adapter = new CursorHarnessAdapter({
+      authPath,
+      getEnv: () => ({}),
+      catalogClient,
+      loginFn: async (opts) => {
+        receivedLoginBackendUrl = opts.backendUrl;
+        opts.onLoginUrl?.("https://cursor.com/loginDeepControl?challenge=prod-api2");
+        const res: SdkLoginResult = {
+          apiKey: "grok_prod_minted_key",
+          email: "prod@example.com",
+          apiKeyExpiresAtMs: Date.now() + 86_400_000,
+        };
+        // @cursor/sdk persists https://api2.cursor.sh as backendUrl on default login
+        await opts.store?.save({
+          version: 1,
+          backendUrl: "https://api2.cursor.sh",
+          apiKey: res.apiKey,
+          createdAtMs: Date.now(),
+          apiKeyExpiresAtMs: res.apiKeyExpiresAtMs,
+          ...(res.email !== undefined ? { email: res.email } : {}),
+        });
+        return res;
+      },
+    });
+
+    const started = await adapter.startAuth();
+    const settled =
+      started.status === "completed"
+        ? started
+        : await waitFor(() => {
+            const polled = adapter.pollAuth(started.loginId);
+            return polled.status !== "pending" ? polled : undefined;
+          });
+
+    expect(receivedLoginBackendUrl).toBeUndefined();
+    expect(settled.status).toBe("completed");
+    expect(existsSync(authPath)).toBe(true);
+
+    const probed = await adapter.probe();
+    expect(probed.status).toBe("ready");
+    expect(probed.authSource).toBe("oauth");
+    expect(probed.account).toEqual({
+      email: "prod@example.com",
+      authType: "oauth",
+    });
+    expect(probed.models.map((m) => m.id)).toEqual(["auto"]);
+    expect(requestedUrls.every((url) => url.startsWith("https://api.cursor.com/v1/"))).toBe(true);
   });
 });

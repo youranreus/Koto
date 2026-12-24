@@ -4,8 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   CURSOR_MODEL_CACHE_TTL_MS,
   CursorCatalogClient,
+  DEFAULT_CURSOR_AUTH_BACKEND_URL,
   DEFAULT_CURSOR_BACKEND_URL,
   getBundledCursorSdkVersion,
+  normalizeCursorAuthBackendUrl,
+  normalizeCursorBackendUrl,
   probeCursorCatalog,
 } from "./cursor-catalog.ts";
 
@@ -271,5 +274,81 @@ describe("cursor-catalog", () => {
     expect(modelsAttempt).toBe(2);
     expect(result.status).toBe("ready");
     expect(result.models.map((m) => m.id)).toEqual(["grok-retry"]);
+  });
+
+  it("maps default api2.cursor.sh auth backend to api.cursor.com for Cloud REST catalog requests while preserving custom endpoints", async () => {
+    expect(normalizeCursorBackendUrl()).toBe(DEFAULT_CURSOR_BACKEND_URL);
+    expect(normalizeCursorBackendUrl("https://api2.cursor.sh")).toBe(DEFAULT_CURSOR_BACKEND_URL);
+    expect(normalizeCursorBackendUrl("https://API2.CURSOR.SH/")).toBe(DEFAULT_CURSOR_BACKEND_URL);
+    expect(normalizeCursorBackendUrl("https://api.cursor.com/")).toBe(DEFAULT_CURSOR_BACKEND_URL);
+    expect(normalizeCursorBackendUrl("https://enterprise.cursor.internal/")).toBe(
+      "https://enterprise.cursor.internal",
+    );
+
+    expect(normalizeCursorAuthBackendUrl()).toBeUndefined();
+    expect(normalizeCursorAuthBackendUrl("   ")).toBeUndefined();
+    expect(normalizeCursorAuthBackendUrl("https://api.cursor.com")).toBe(
+      DEFAULT_CURSOR_AUTH_BACKEND_URL,
+    );
+    expect(normalizeCursorAuthBackendUrl("https://API.CURSOR.COM/")).toBe(
+      DEFAULT_CURSOR_AUTH_BACKEND_URL,
+    );
+    expect(normalizeCursorAuthBackendUrl("https://api2.cursor.sh/")).toBe(
+      DEFAULT_CURSOR_AUTH_BACKEND_URL,
+    );
+    expect(normalizeCursorAuthBackendUrl("https://enterprise.cursor.internal/")).toBe(
+      "https://enterprise.cursor.internal",
+    );
+
+    const requestedUrls: string[] = [];
+    const client = new CursorCatalogClient({
+      fetchFn: (async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        requestedUrls.push(url);
+        if (url === "https://api.cursor.com/v1/me") {
+          return new Response(JSON.stringify({ userEmail: "oauth@example.com" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url === "https://api.cursor.com/v1/models") {
+          return new Response(
+            JSON.stringify({
+              items: [{ id: "auto", displayName: "Auto" }, { id: "grok-no-label" }],
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+        return new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
+      }) as typeof fetch,
+    });
+
+    const outcome = await probeCursorCatalog({
+      client,
+      credential: {
+        apiKey: "grok_oauth_key",
+        source: "oauth",
+        backendUrl: "https://api2.cursor.sh",
+      },
+      backendUrl: "https://api2.cursor.sh",
+    });
+
+    expect(outcome.status).toBe("ready");
+    expect(outcome.account).toEqual({
+      email: "oauth@example.com",
+      authType: "oauth",
+    });
+    expect(outcome.models.map((m) => ({ id: m.id, name: m.name }))).toEqual([
+      { id: "auto", name: "Auto" },
+      { id: "grok-no-label", name: "grok-no-label" },
+    ]);
+    expect(requestedUrls.sort()).toEqual([
+      "https://api.cursor.com/v1/me",
+      "https://api.cursor.com/v1/models",
+    ]);
   });
 });

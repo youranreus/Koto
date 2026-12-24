@@ -58,12 +58,7 @@ export function mapCursorUsageResponseToWindows(
   }
 
   const endMs = parseTimestampMs(response.billingCycleEnd);
-  const startMs = parseTimestampMs(response.billingCycleStart);
   const reset = endMs !== undefined ? resetTime(endMs / 1000) : {};
-  const windowDurationMins =
-    reset.resetsAt !== undefined && endMs !== undefined && startMs !== undefined && endMs > startMs
-      ? Math.round((endMs - startMs) / 60_000)
-      : 0;
 
   const windows: SubscriptionWindow[] = [];
   for (const { id, group } of CURSOR_USAGE_WINDOW_DEFS) {
@@ -75,7 +70,6 @@ export function mapCursorUsageResponseToWindows(
       id,
       group,
       usedPercent: clampPercent(usedPercent),
-      ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
       ...reset,
     });
   }

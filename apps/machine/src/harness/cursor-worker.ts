@@ -271,7 +271,7 @@ const DEFAULT_CURSOR_BACKEND_URLS = new Set(["https://api.cursor.com", "https://
 
 function applyCustomCursorBackendUrl(backendUrl: string | undefined): void {
   const normalized = backendUrl?.trim().replace(/\/+$/, "");
-  if (normalized && !DEFAULT_CURSOR_BACKEND_URLS.has(normalized)) {
+  if (normalized && !DEFAULT_CURSOR_BACKEND_URLS.has(normalized.toLowerCase())) {
     process.env.CURSOR_BACKEND_URL = normalized;
   }
 }

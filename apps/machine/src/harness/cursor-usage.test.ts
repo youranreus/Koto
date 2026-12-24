@@ -78,21 +78,18 @@ describe("cursor-usage subscription quota reader", () => {
         id: "totalPercentUsed",
         group: "套餐总计",
         usedPercent: 42.5,
-        windowDurationMins: 43200,
         resetsAt: "2026-05-01T00:00:00.000Z",
       },
       {
         id: "autoPercentUsed",
         group: "Auto",
         usedPercent: 100,
-        windowDurationMins: 43200,
         resetsAt: "2026-05-01T00:00:00.000Z",
       },
       {
         id: "apiPercentUsed",
         group: "API",
         usedPercent: 0,
-        windowDurationMins: 43200,
         resetsAt: "2026-05-01T00:00:00.000Z",
       },
     ]);
@@ -151,21 +148,18 @@ describe("cursor-usage subscription quota reader", () => {
         id: "totalPercentUsed",
         group: "套餐总计",
         usedPercent: 33.4,
-        windowDurationMins: 43200,
         resetsAt: new Date(1777593600000).toISOString(),
       },
       {
         id: "autoPercentUsed",
         group: "Auto",
         usedPercent: 12.1,
-        windowDurationMins: 43200,
         resetsAt: new Date(1777593600000).toISOString(),
       },
       {
         id: "apiPercentUsed",
         group: "API",
         usedPercent: 8.5,
-        windowDurationMins: 43200,
         resetsAt: new Date(1777593600000).toISOString(),
       },
     ]);

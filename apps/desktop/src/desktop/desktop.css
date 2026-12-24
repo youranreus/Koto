@@ -242,12 +242,16 @@
   color: var(--koto-text-primary);
 }
 
-.harnessRowText code {
+.harnessRowText code,
+.formGroup small code {
+  display: inline;
   font-family: var(--koto-font-mono);
-  font-size: 12px;
-  padding: 1px 4px;
-  border-radius: var(--koto-radius-xs);
+  font-size: var(--koto-font-size-xs);
+  line-height: 1;
+  padding: 1px 5px;
+  border-radius: var(--koto-radius-sm);
   background: var(--koto-fill-inline-code);
+  color: var(--koto-text-primary);
 }
 
 .harnessStatusRow,
