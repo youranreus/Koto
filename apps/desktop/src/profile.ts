@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type HubCredentials, hubEnrollResponseSchema, PrivateJsonFile } from "@koto/client-core";
-import type { Mode } from "./access.ts";
+import type { Device, Mode } from "./access.ts";
 import { type Editor, editors } from "./settings-access.ts";
 
 type Cipher = Pick<
@@ -19,7 +19,8 @@ type Preferences = {
   servicePaused?: true | undefined;
   mode?: Mode | undefined;
   localId?: string | undefined;
-  machines: { machineId: string; name: string }[];
+  localFormFactor?: Device["formFactor"];
+  machines: Pick<Device, "machineId" | "name" | "formFactor">[];
   selected?: string | undefined;
   pairing?: Pairing | undefined;
 };

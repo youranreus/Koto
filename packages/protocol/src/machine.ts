@@ -84,11 +84,21 @@ export const projectQuickScriptSchema = z.object({
 });
 export type ProjectQuickScript = z.infer<typeof projectQuickScriptSchema>;
 
+export const machineFormFactorSchema = z.enum([
+  "laptop",
+  "mini",
+  "all-in-one",
+  "desktop",
+  "server",
+]);
+export type MachineFormFactor = z.infer<typeof machineFormFactorSchema>;
+
 export const machineStateSchema = z.object({
   machineId: nonEmptyString,
   name: nonEmptyString,
   platform: nonEmptyString,
   arch: nonEmptyString,
+  formFactor: machineFormFactorSchema.optional(),
   status: machineStatusSchema,
   epochId: nonEmptyString,
   machineSeq: nonNegativeInt,

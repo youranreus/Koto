@@ -6,6 +6,7 @@ import {
   type IconName,
   type KotoReferenceKind,
   kotoReferenceKind,
+  MachineIcon,
   skillDisplayName,
 } from "@koto/design";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -197,7 +198,6 @@ export function ThreeDotsIndicator({
 }
 
 function kotoRefIcon(kind: KotoReferenceKind | undefined): IconName {
-  if (kind === "machine") return "laptop";
   if (kind === "project") return "folder";
   if (kind === "session") return "messages";
   if (kind === "task") return "columns-2";
@@ -226,7 +226,11 @@ function MessageSourceChips({
             data-mention-kind={refKind ?? "koto"}
             onClick={() => onOpenSource?.(uri)}
           >
-            <Icon name={kotoRefIcon(refKind)} size="sm" />
+            {refKind === "machine" ? (
+              <MachineIcon target={{ uri }} size="sm" />
+            ) : (
+              <Icon name={kotoRefIcon(refKind)} size="sm" />
+            )}
             <span>{resolveSourceLabel?.(uri) ?? "来源不可用"}</span>
           </button>
         );
@@ -451,7 +455,11 @@ export function UserMessageBubble({
                 onOpenSource ? onOpenSource(seg.uri) : onOpenLink?.(seg.uri, seg.label)
               }
             >
-              <Icon name={kotoRefIcon(seg.refKind)} size="sm" />
+              {seg.refKind === "machine" ? (
+                <MachineIcon target={{ uri: seg.uri }} size="sm" />
+              ) : (
+                <Icon name={kotoRefIcon(seg.refKind)} size="sm" />
+              )}
               <span>{seg.label || resolveSourceLabel?.(seg.uri) || "来源不可用"}</span>
             </button>
           );

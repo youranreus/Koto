@@ -168,6 +168,19 @@ public struct KotoMindReferenceChipPresentation: Sendable, Equatable, Identifiab
     }
 }
 
+extension KotoMachineState {
+    public var deviceIcon: KotoIconName {
+        switch formFactor {
+        case .laptop: return .laptop
+        case .mini: return .miniPc
+        case .allInOne: return .desktop
+        case .desktop: return .pcTower
+        case .server: return .serverRack
+        case .unknown, nil: return .monitor
+        }
+    }
+}
+
 public enum KotoMindReferenceParser: Sendable {
     public static let maxReferencesPerMessage: Int = 20
     public static let maxPinsPerSession: Int = 20
@@ -182,7 +195,7 @@ public enum KotoMindReferenceParser: Sendable {
         case .session: return .messagesSquare
         case .kanban: return .listChecks
         case .project: return .folder
-        case .machine: return .desktop
+        case .machine: return .monitor
         case .unknown: return .link
         }
     }
@@ -425,7 +438,7 @@ public enum KotoMindReferenceParser: Sendable {
                     kind: .machine,
                     title: machine.name,
                     subtitle: "设备 · \(badge.label)",
-                    icon: icon(for: .machine),
+                    icon: machine.deviceIcon,
                     target: target,
                     isUnavailable: false
                 )
@@ -743,7 +756,7 @@ public enum KotoMindMentionAutocompleteEngine: Sendable {
                         title: machine.name,
                         subtitle: subtitle,
                         statusLabel: badge.label,
-                        icon: KotoMindReferenceParser.icon(for: .machine),
+                        icon: machine.deviceIcon,
                         isOnline: isOnline
                     ),
                     score: score,
@@ -1307,6 +1320,7 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
     public let machineId: String
     public let name: String
     public let isLocal: Bool
+    public let deviceIcon: KotoIconName
     public let platformArchLabel: String
     public let status: KotoMachineStatus
     public let statusLabel: String
@@ -1332,6 +1346,7 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
         machineId: String,
         name: String,
         isLocal: Bool,
+        deviceIcon: KotoIconName = .monitor,
         platformArchLabel: String,
         status: KotoMachineStatus,
         statusLabel: String,
@@ -1354,6 +1369,7 @@ public struct KotoMindMachinePostureItem: Sendable, Equatable, Identifiable {
         self.machineId = machineId
         self.name = name
         self.isLocal = isLocal
+        self.deviceIcon = deviceIcon
         self.platformArchLabel = platformArchLabel
         self.status = status
         self.statusLabel = statusLabel
@@ -1418,6 +1434,7 @@ public enum KotoMindMachinePosturePresentation: Sendable {
                 machineId: machine.machineId,
                 name: machine.name,
                 isLocal: isLocal,
+                deviceIcon: machine.deviceIcon,
                 platformArchLabel: "\(machine.platform) · \(machine.arch)",
                 status: effectiveStatus,
                 statusLabel: badge.label,

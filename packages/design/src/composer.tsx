@@ -37,6 +37,7 @@ import {
 import styles from "./composer.module.css";
 import { $blocks, $listKey, $markdown, registerComposerLists } from "./composer-lists.ts";
 import { FileIcon } from "./file-icon.tsx";
+import { MachineIcon } from "./machine-icon.tsx";
 import { MentionNode } from "./mention-node.tsx";
 import { kotoReferenceKind, skillDisplayName, skillMentions, workspacePath } from "./mentions.ts";
 import { filterSkills } from "./skill-search.ts";
@@ -691,18 +692,20 @@ function Editor({
                 item.kind === "session" ||
                 item.kind === "task" ? (
                 <>
-                  <Icon
-                    name={
-                      item.kind === "machine"
-                        ? "laptop"
-                        : item.kind === "project"
+                  {item.kind === "machine" ? (
+                    <MachineIcon target={item} size="sm" />
+                  ) : (
+                    <Icon
+                      name={
+                        item.kind === "project"
                           ? "folder"
                           : item.kind === "session"
                             ? "messages"
                             : "columns-2"
-                    }
-                    size="sm"
-                  />
+                      }
+                      size="sm"
+                    />
+                  )}
                   <span className={styles.name}>{item.label}</span>
                   {item.detail && <span className={styles.dir}>{item.detail}</span>}
                 </>

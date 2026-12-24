@@ -5558,6 +5558,17 @@
       ],
       "type": "string"
     },
+    "MachineFormFactor": {
+      "$id": "#/$defs/MachineFormFactor",
+      "enum": [
+        "laptop",
+        "mini",
+        "all-in-one",
+        "desktop",
+        "server"
+      ],
+      "type": "string"
+    },
     "MachineMetricsSnapshot": {
       "$id": "#/$defs/MachineMetricsSnapshot",
       "additionalProperties": false,
@@ -5810,6 +5821,9 @@
         "epochId": {
           "minLength": 1,
           "type": "string"
+        },
+        "formFactor": {
+          "$ref": "#/$defs/MachineFormFactor"
         },
         "localCeiling": {
           "$ref": "#/$defs/AuthorizationLevel"

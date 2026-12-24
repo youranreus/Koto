@@ -4,6 +4,7 @@ import {
   DesignProvider,
   Icon,
   Input,
+  MachineIcons,
   type ToastInput,
   ToastStack,
   useToastQueue,
@@ -17,6 +18,7 @@ import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
 import { DraftControls } from "./draft-controls.tsx";
+import { machineIcon } from "./machine-icon.ts";
 import {
   buildAssistantRailItems,
   buildCodingRailItems,
@@ -1889,7 +1891,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     [scrollKey, reduceMotion],
   );
 
-  return (
+  const content = (
     <DesignProvider
       reducedMotion={motions[prefs.motion]}
       scrollbarMode={scrollbars[prefs.scrollbar]}
@@ -2540,5 +2542,17 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         />
       )}
     </DesignProvider>
+  );
+  if (connected) return content;
+  const byId = new Map(
+    previewProjects.map((project) => [project.device, machineIcon(project.formFactor)] as const),
+  );
+  const previewId = current?.project.device ?? projects[0].device;
+  return (
+    <MachineIcons.Provider
+      value={{ byId, current: byId.get(previewId) ?? "monitor", footer: "laptop" }}
+    >
+      {content}
+    </MachineIcons.Provider>
   );
 }

@@ -76,6 +76,7 @@ extension KotoStore {
                 name: snapshot.machineName ?? existingMachine.name,
                 platform: existingMachine.platform,
                 arch: existingMachine.arch,
+                formFactor: existingMachine.formFactor,
                 status: effectiveMachineStatus,
                 epochId: existingMachine.epochId,
                 machineSeq: existingMachine.machineSeq,

@@ -1,4 +1,4 @@
-import type { HubDirectorySnapshot, MachineState } from "@koto/protocol";
+import type { HubDirectorySnapshot, MachineFormFactor, MachineState } from "@koto/protocol";
 import type { HubClient } from "./hub.ts";
 import type { LocalClient } from "./index.ts";
 import type { LocalConnection } from "./types.ts";
@@ -9,8 +9,11 @@ interface DualOptions {
   localPaused?: boolean | undefined;
   remote: (hubId: string, machineId: string) => LocalClient;
   localId?: string | undefined;
+  localFormFactor?: MachineState["formFactor"];
   hubId?: string | undefined;
-  knownRemotes?: readonly { machineId: string; name: string }[] | undefined;
+  knownRemotes?:
+    | readonly { machineId: string; name: string; formFactor?: MachineState["formFactor"] }[]
+    | undefined;
 }
 type OpenHub = (excluded: readonly string[]) => Promise<HubClient>;
 
@@ -28,6 +31,7 @@ export class DualClient {
   private assistantName: string | undefined;
   private generation = 0;
   private closed = false;
+  private readonly formFactors = new Map<string, MachineFormFactor>();
   private readonly names = new Map<string, string>();
   private readonly presence = new Map<string, MachineState["status"]>();
   private readonly online = new Map<string, MachineState>();
@@ -44,11 +48,15 @@ export class DualClient {
       if (restored && options.localId && restored !== options.localId)
         throw Error("wrong_local_cache");
       this.localId = restored ?? options.localId;
+      if (options.localId && options.localFormFactor)
+        this.formFactors.set(options.localId, options.localFormFactor);
       this.unlisten.add(options.local.subscribe(() => this.publish(this.localId)));
     }
     if (this.hubId)
-      for (const { machineId, name } of options.knownRemotes ?? []) {
-        if (machineId !== this.localId) this.names.set(machineId, name);
+      for (const { machineId, name, formFactor } of options.knownRemotes ?? []) {
+        if (machineId === this.localId) continue;
+        if (formFactor) this.formFactors.set(machineId, formFactor);
+        this.names.set(machineId, name);
       }
   }
   get waitingForLocal() {
@@ -74,6 +82,7 @@ export class DualClient {
     const machines = [...this.names].map(([machineId, name]) => ({
       machineId,
       name,
+      formFactor: this.formFactors.get(machineId),
       local: false,
       hubPresence: this.presence.get(machineId) ?? ("unknown" as const),
       presence: this.hub
@@ -86,6 +95,7 @@ export class DualClient {
         machineId: this.localId,
         name: this.localName ?? this.hubLocal?.name ?? "",
         hubPresence: this.hubLocal?.status ?? "unknown",
+        formFactor: this.formFactors.get(this.localId) ?? this.hubLocal?.formFactor,
         local: true,
         presence: this.options.local.connected ? "online" : "offline",
         connected: this.options.local.connected,
@@ -120,6 +130,7 @@ export class DualClient {
     if (!this.localId && this.options.localPaused) this.disconnectHub();
     this.localId = connection.machineId;
     this.localName = connection.machineName;
+    if (connection.formFactor) this.formFactors.set(this.localId, connection.formFactor);
     this.identified = true;
     this.clients.get(this.localId)?.disconnect();
     this.clients.delete(this.localId);
@@ -179,6 +190,7 @@ export class DualClient {
         continue;
       }
       this.names.set(machine.machineId, machine.name);
+      if (machine.formFactor) this.formFactors.set(machine.machineId, machine.formFactor);
       this.presence.set(machine.machineId, machine.status);
       if (machine.status === "online") {
         // Preserve the identity of this uninterrupted presence. Even an identical
@@ -249,6 +261,8 @@ export class DualClient {
       connection.close();
       throw Error("wrong_machine");
     }
+    // Older Hubs omit the field from their directory but still proxy machine.status.
+    if (connection.formFactor) this.formFactors.set(machineId, connection.formFactor);
     await client.connect(connection);
     if (this.hub !== hub || !connection.connected) throw Error("offline");
     return client;

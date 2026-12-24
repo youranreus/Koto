@@ -1,5 +1,6 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
 import { copyFailure } from "../clipboard.ts";
+import { machineIcons } from "../design/machine-icon.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
@@ -8,6 +9,7 @@ import {
   Button,
   formatKotoMentionToken,
   Icon,
+  MachineIcons,
   skillDisplayName,
   type ToastInput,
   ToastStack,
@@ -705,47 +707,49 @@ export default function Desktop({
         pushToast({ message, ...(message === copyFailure && { tone: "danger" }) })
       }
     >
-      <ConnectedWindow
-        {...{
-          view,
-          receive,
-          run,
-          runResult,
-          runWithView,
-          runQuiet,
-          saveDraftQuiet,
-          refreshWorkspaceOptionsQuiet,
-          probe,
-          toolConfigs,
-          loadToolConfigs,
-          saveToolConfig,
-          pushToast,
-          pendingStatusIds,
-          notice,
-          mode: runtime === "production" && view.remote ? "远程设备" : mode,
-          blocked,
-          busy,
-          bridge,
-          devRuntime,
-        }}
-        complete={bridge.complete}
-        path={path ?? ""}
-        projectId={project?.id ?? ""}
-        openLink={(href, options) =>
-          openTranscriptLink(live ? bridge : undefined, targetKey, href, options)
-        }
-        canAdd={live}
-        disabled={
-          (!project && !isConnectingRemote) ||
-          (!view.sessionId && !view.connected && !isConnectingRemote) ||
-          busy ||
-          !!view.pending ||
-          noReadyHarness ||
-          activeSessionUnavailable ||
-          !!view.failed?.id ||
-          !!view.strategy?.settled
-        }
-      />
+      <MachineIcons.Provider value={machineIcons(view)}>
+        <ConnectedWindow
+          {...{
+            view,
+            receive,
+            run,
+            runResult,
+            runWithView,
+            runQuiet,
+            saveDraftQuiet,
+            refreshWorkspaceOptionsQuiet,
+            probe,
+            toolConfigs,
+            loadToolConfigs,
+            saveToolConfig,
+            pushToast,
+            pendingStatusIds,
+            notice,
+            mode: runtime === "production" && view.remote ? "远程设备" : mode,
+            blocked,
+            busy,
+            bridge,
+            devRuntime,
+          }}
+          complete={bridge.complete}
+          path={path ?? ""}
+          projectId={project?.id ?? ""}
+          openLink={(href, options) =>
+            openTranscriptLink(live ? bridge : undefined, targetKey, href, options)
+          }
+          canAdd={live}
+          disabled={
+            (!project && !isConnectingRemote) ||
+            (!view.sessionId && !view.connected && !isConnectingRemote) ||
+            busy ||
+            !!view.pending ||
+            noReadyHarness ||
+            activeSessionUnavailable ||
+            !!view.failed?.id ||
+            !!view.strategy?.settled
+          }
+        />
+      </MachineIcons.Provider>
       <ToastStack
         items={toastQueue.items}
         floating

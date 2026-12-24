@@ -1,6 +1,7 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import logo from "../../assets/app-icon/icon-128.png";
+import { machineIcon } from "./machine-icon.ts";
 import { type Project, projects, type Tool } from "./scenes.ts";
 import { nextSettingsNavIndex } from "./settings-nav.ts";
 import { Choice, Modal } from "./shared.tsx";
@@ -1266,7 +1267,9 @@ export function Settings({
                     <div data-setting-id="devices-list">
                       {Array.from(new Set(projects.map((x) => x.device))).map((d) => (
                         <p key={d}>
-                          <Icon name="laptop" />
+                          <Icon
+                            name={machineIcon(projects.find((p) => p.device === d)?.formFactor)}
+                          />
                           {d}
                           <small className="deviceStatus">{offline ? "未连接" : "已连接"}</small>
                         </p>

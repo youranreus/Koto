@@ -143,6 +143,7 @@ import {
   toMachineConfigView,
 } from "./config.ts";
 import { MachineDispatchGuard, type MindWriteCheckInput } from "./dispatch-guard.ts";
+import { detectFormFactor } from "./form-factor.ts";
 import {
   assertSufficientDiskSpace,
   type DiskSpaceCheckOptions,
@@ -297,6 +298,7 @@ interface SessionSubscriber {
 }
 
 export class MachineDaemon {
+  private formFactor: MachineState["formFactor"];
   readonly paths: MachinePaths;
   readonly ownerId: string;
 
@@ -487,6 +489,7 @@ export class MachineDaemon {
       name: this.config.name,
       platform: process.platform,
       arch: process.arch,
+      ...(this.formFactor && { formFactor: this.formFactor }),
       status: this.status,
       epochId: this.store.getEpochId(),
       machineSeq: this.store.getLatestSeq(),
@@ -849,6 +852,7 @@ export class MachineDaemon {
     }
 
     ensureProcessOutboundStabilityPatches();
+    const formFactor = detectFormFactor();
 
     const diskSpaceCheck = this.getDiskSpaceCheckOptions();
     ensureMachineDirectories(this.paths);
@@ -1184,6 +1188,7 @@ export class MachineDaemon {
         this.attachConnection(conn);
       });
 
+      this.formFactor = await formFactor;
       const listenResult = await this.server.listen();
       this.startedAt = new Date().toISOString();
       this.status = "online";

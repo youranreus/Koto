@@ -87,7 +87,9 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case messages
     case messagesSquare = "messages-square"
     case mic
+    case miniPc = "mini-pc"
     case minimize
+    case monitor
     case monitorSmartphone = "monitor-smartphone"
     case monitorX = "monitor-x"
     case moreHorizontal = "more-horizontal"
@@ -96,6 +98,7 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case octagonX = "octagon-x"
     case panelRight = "panel-right"
     case paperclip
+    case pcTower = "pc-tower"
     case pencil
     case pin
     case plus

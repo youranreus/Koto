@@ -913,7 +913,7 @@ private struct HubConnectionDiagram: View {
                         let active = machine.status == .online
                         let tint = active ? online : KotoDesignTokens.Colors.textTertiary
                         VStack(spacing: 5) {
-                            KotoIcon(.laptop, size: 20, color: tint)
+                            KotoIcon(machine.deviceIcon, size: 20, color: tint)
                                 .frame(width: 40, height: 40)
                                 .background(KotoDesignTokens.Colors.surfaceElevated, in: Circle())
                                 .overlay(Circle().strokeBorder(active ? online : border))

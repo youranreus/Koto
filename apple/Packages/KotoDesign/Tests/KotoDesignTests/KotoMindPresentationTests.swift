@@ -23,6 +23,7 @@ private func makeMachine(
     id: String,
     name: String,
     status: KotoMachineStatus = .online,
+    formFactor: KotoMachineFormFactor? = nil,
     localCeiling: KotoAuthorizationLevel = .readOnly,
     maxRuntimeMode: KotoRuntimeMode = .autoAcceptEdits,
     mindMaxRuntimeMode: KotoRuntimeMode = .approvalRequired,
@@ -33,6 +34,7 @@ private func makeMachine(
         name: name,
         platform: "darwin",
         arch: "arm64",
+        formFactor: formFactor,
         status: status,
         epochId: "epoch-1",
         machineSeq: 10,
@@ -43,6 +45,16 @@ private func makeMachine(
         startedAt: "2026-04-10T08:00:00Z",
         version: "0.3.0"
     )
+}
+
+@Test func machineIconFollowsFormFactorAcrossPresenceChanges() {
+    for status in [KotoMachineStatus.online, .offline] {
+        let machine = makeMachine(id: "m", name: "Desk", status: status, formFactor: .mini)
+        #expect(machine.deviceIcon == .miniPc)
+    }
+    #expect(makeMachine(id: "legacy", name: "Mac mini").deviceIcon == .monitor)
+    let future = makeMachine(id: "new", name: "Desk", formFactor: .unknown("future"))
+    #expect(future.deviceIcon == .monitor)
 }
 
 private func makeProject(

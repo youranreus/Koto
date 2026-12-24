@@ -2121,6 +2121,52 @@ public enum KotoMachineEventType: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMachineFormFactor: Codable, Sendable, Equatable {
+    case laptop
+    case mini
+    case allInOne
+    case desktop
+    case server
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "laptop":
+            self = .laptop
+        case "mini":
+            self = .mini
+        case "all-in-one":
+            self = .allInOne
+        case "desktop":
+            self = .desktop
+        case "server":
+            self = .server
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .laptop:
+            try container.encode("laptop")
+        case .mini:
+            try container.encode("mini")
+        case .allInOne:
+            try container.encode("all-in-one")
+        case .desktop:
+            try container.encode("desktop")
+        case .server:
+            try container.encode("server")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMachineStatus: Codable, Sendable, Equatable {
     case online
     case draining
@@ -7088,6 +7134,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
     public let name: String
     public let platform: String
     public let arch: String
+    public let formFactor: KotoMachineFormFactor?
     public let status: KotoMachineStatus
     public let epochId: String
     public let machineSeq: Int
@@ -7108,6 +7155,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         name: String,
         platform: String,
         arch: String,
+        formFactor: KotoMachineFormFactor? = nil,
         status: KotoMachineStatus,
         epochId: String,
         machineSeq: Int,
@@ -7127,6 +7175,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         self.name = name
         self.platform = platform
         self.arch = arch
+        self.formFactor = formFactor
         self.status = status
         self.epochId = epochId
         self.machineSeq = machineSeq

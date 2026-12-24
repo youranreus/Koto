@@ -5,11 +5,21 @@ import { blankWorkbench, type WorkbenchState } from "./workbench-state.ts";
 
 export const groups = ["需要关注", "进行中", "已完成"] as const;
 export const projects = [
-  { device: "林间的 MacBook", name: "潮汐", root: "/Users/lin/tide" },
-  { device: "工作室 Mac mini", name: "潮汐", root: "/Users/studio/tide" },
-  { device: "工作室 Mac mini", name: "岛屿手记", root: "/Users/studio/islands" },
+  { device: "林间的 MacBook", formFactor: "laptop", name: "潮汐", root: "/Users/lin/tide" },
+  { device: "工作室 Mac mini", formFactor: "mini", name: "潮汐", root: "/Users/studio/tide" },
+  {
+    device: "工作室 Mac mini",
+    formFactor: "mini",
+    name: "岛屿手记",
+    root: "/Users/studio/islands",
+  },
 ] as const;
-export type Project = { device: string; name: string; root: string };
+export type Project = {
+  device: string;
+  name: string;
+  root: string;
+  formFactor?: import("@koto/protocol").MachineFormFactor;
+};
 export type Tool = "Codex" | "Claude" | "Antigravity" | "ACP";
 
 export function session(

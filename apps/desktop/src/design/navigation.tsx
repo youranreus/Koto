@@ -1,4 +1,4 @@
-import { Button, ContextMenu, Icon } from "@koto/design";
+import { Button, ContextMenu, Icon, MachineIcon } from "@koto/design";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
@@ -823,7 +823,7 @@ export function Navigation({
               </>
             ) : (
               <>
-                <Icon name={offline ? "wifi-off" : "laptop"} />
+                {offline ? <Icon name="wifi-off" /> : <MachineIcon target="footer" />}
                 <span>{offline ? "设备未连接" : (connected?.label ?? "2 台设备已连接")}</span>
               </>
             )}

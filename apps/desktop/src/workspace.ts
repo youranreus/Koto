@@ -156,6 +156,7 @@ export class DesktopWorkspace {
       localPaused: this.profile.current.servicePaused,
       localId,
       hubId: pairing?.hubId,
+      localFormFactor: this.profile.current.localFormFactor,
       knownRemotes: machines,
       remote: (hubId, id) => {
         if (!pairing || hubId !== pairing.hubId) throw new StatusDenied();
@@ -395,11 +396,14 @@ export class DesktopWorkspace {
     if (this.machine === next.localId && this.machine) this.bind();
     const machines = next.machines
       .filter((m) => !m.local)
-      .map(({ machineId, name }) => ({ machineId, name }));
+      .map(({ machineId, name, formFactor }) => ({ machineId, name, formFactor }));
     try {
       this.profile.save({
         ...this.profile.current,
         localId: next.localId ?? this.profile.current.localId,
+        localFormFactor: next.localId
+          ? next.machines.find((item) => item.local)?.formFactor
+          : this.profile.current.localFormFactor,
         machines,
         selected: this.machine,
       });
@@ -1019,6 +1023,7 @@ export class DesktopWorkspace {
             ...this.profile.current,
             servicePaused: true,
             localId: undefined,
+            localFormFactor: undefined,
             selected: undefined,
             localCache: `local-${randomUUID()}`,
           });

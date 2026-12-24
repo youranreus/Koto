@@ -14,6 +14,7 @@ import { type MindSettingsUpdateParams, mindKeyProvider } from "@koto/protocol";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
+import { machineIcon } from "../design/machine-icon.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, WorkspaceOptionsEditor } from "../session-options.tsx";
 import { type AssistantPreferences, settingsGesture } from "../settings-access.ts";
@@ -1138,6 +1139,7 @@ export function AssistantInspectorDrawer({
                                     : ""
                               }`}
                             />
+                            <Icon name={machineIcon(localDevice?.formFactor)} size="sm" />
                             <strong>{localDevice?.local ? "本机" : machine.name}</strong>
                             {localDevice?.local && <span className="m7DrawerTag">本机</span>}
                             {(machine.locked || assistant.dispatch.globalLocked) && (

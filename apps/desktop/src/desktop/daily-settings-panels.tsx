@@ -20,6 +20,7 @@ import type {
   View,
 } from "../access.ts";
 import { copyFailure, copyText } from "../clipboard.ts";
+import { machineIcon } from "../design/machine-icon.ts";
 import type { ServiceAction, ServiceReport } from "../service-settings.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
@@ -1276,7 +1277,7 @@ function HubConnections({ view }: { view: View }) {
             return (
               <div key={item.machineId} className="hubBranch" data-online={status === "online"}>
                 <div className="hubNode">
-                  <Icon name="laptop" size="lg" />
+                  <Icon name={machineIcon(item.formFactor)} size="lg" />
                 </div>
                 <span>{deviceLabel(item)}</span>
                 <small>{label}</small>
@@ -1647,7 +1648,7 @@ export function HubAndDevicesSettingsPanel({
               <div key={item.machineId} className="row dailySettingsRow">
                 <span className="dailySettingsRowText">
                   <strong className="dailyDeviceNameRow">
-                    <Icon name="laptop" size="sm" />
+                    <Icon name={machineIcon(item.formFactor)} size="sm" />
                     {isEditing ? (
                       <input
                         ref={renameInputRef}

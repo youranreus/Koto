@@ -1,4 +1,4 @@
-import { DropdownMenu, Icon } from "@koto/design";
+import { DropdownMenu, Icon, MachineIcon } from "@koto/design";
 import type { ReactNode } from "react";
 import type { SessionLocation } from "../session-directory.ts";
 import { HarnessMark } from "./harness-meta.tsx";
@@ -61,7 +61,7 @@ export function DraftControls({
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <button className="envTag" type="button" disabled={disabled} aria-label="选择设备">
-            <Icon name="laptop" size="sm" />
+            <MachineIcon target={location} size="sm" />
             <span className="draftLabel">{location.machine}</span>
             <Icon name="chevron-down" size="xs" />
           </button>
@@ -81,6 +81,7 @@ export function DraftControls({
                 if (root) choose(m, root);
               }}
             >
+              <MachineIcon target={m} size="sm" />
               <span className="draftLabel">
                 {m.machine}
                 {!m.online

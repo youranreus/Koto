@@ -313,7 +313,7 @@ struct KotoIOSRootView: View {
                             ForEach(devices) { machine in
                                 if machine.id != devices.first?.id { Divider() }
                                 HStack(spacing: 12) {
-                                    KotoIcon(.desktop, size: 20)
+                                    KotoIcon(machine.deviceIcon, size: 20)
                                     Text(machine.name)
                                     Spacer()
                                     ConnectionBadge(

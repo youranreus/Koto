@@ -119,6 +119,7 @@ export {
   Tooltip,
   type TypographyPreferences,
 } from "./layers.tsx";
+export { MachineIcon, MachineIcons } from "./machine-icon.tsx";
 export { Markdown, type ReadingActions } from "./markdown.tsx";
 export {
   extractKotoReferenceUris,

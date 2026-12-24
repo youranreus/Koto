@@ -1,4 +1,6 @@
+import { Icon } from "@koto/design";
 import type { Device } from "../access.ts";
+import { machineIcon } from "../design/machine-icon.ts";
 
 export function deviceLabel(item: Device) {
   if (!item.local) return item.name;
@@ -27,6 +29,7 @@ export function DeviceTabs({
           className="settingsPillBtn"
           onClick={() => onSelect(item.machineId)}
         >
+          <Icon name={machineIcon(item.formFactor)} size="sm" />
           {deviceLabel(item)}
         </button>
       ))}

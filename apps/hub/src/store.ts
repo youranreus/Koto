@@ -1840,8 +1840,7 @@ export class HubStore {
 
     const outcome = this.withTransaction(() => {
       const prevMachine = this.getMachine(machineId);
-      const updatedMachine = machineStateSchema.parse(input.machine);
-      this.upsertMachineInTx(updatedMachine, nowMs);
+      const updatedMachine = this.upsertMachineInTx(input.machine, nowMs);
 
       const broadcastEvents: EventFrame[] = [];
       const deletedPendingRuntimeRequests: IndexedRuntimeRequestRecord[] = [];
@@ -2118,9 +2117,11 @@ export class HubStore {
 
       if (input.machine !== undefined && input.machine.machineId === machineId) {
         const prev = this.getMachine(machineId);
-        const updated = machineStateSchema.parse(input.machine);
-        this.upsertMachineInTx(updated, nowMs);
-        if (prev !== undefined && prev.status !== updated.status) {
+        const updated = this.upsertMachineInTx(input.machine, nowMs);
+        if (
+          prev !== undefined &&
+          (prev.status !== updated.status || prev.formFactor !== updated.formFactor)
+        ) {
           broadcastEvents.push(
             this.insertEventInTx(
               "machine.status_changed",
@@ -2828,14 +2829,20 @@ export class HubStore {
     });
   }
 
-  private upsertMachineInTx(machine: MachineState, nowMs: number): void {
+  private upsertMachineInTx(machine: MachineState, nowMs: number): MachineState {
     const parsed = machineStateSchema.parse(machine);
+    // An older daemon or a failed hardware probe must not erase a known category.
+    if (!parsed.formFactor) {
+      const previous = this.getMachine(parsed.machineId)?.formFactor;
+      if (previous) parsed.formFactor = previous;
+    }
     this.db
       .prepare(
         `INSERT OR REPLACE INTO machines (machine_id, state_json, updated_at)
          VALUES (?, ?, ?)`,
       )
       .run(parsed.machineId, JSON.stringify(parsed), new Date(nowMs).toISOString());
+    return parsed;
   }
 
   private upsertProjectInTx(project: Project, nowMs: number, expectedMachineId?: string): boolean {
@@ -3182,16 +3189,17 @@ export class HubStore {
         const parsed = machineStateSchema.safeParse(payload.machine);
         if (parsed.success && parsed.data.machineId === machineId) {
           const prev = this.getMachine(machineId);
-          this.upsertMachineInTx(parsed.data, nowMs);
+          const updated = this.upsertMachineInTx(parsed.data, nowMs);
           if (
             prev === undefined ||
-            prev.status !== parsed.data.status ||
-            prev.name !== parsed.data.name
+            prev.status !== updated.status ||
+            prev.name !== updated.name ||
+            prev.formFactor !== updated.formFactor
           ) {
             broadcastEvents.push(
               this.insertEventInTx(
                 "machine.status_changed",
-                { machine: parsed.data as unknown as JsonObject },
+                { machine: updated as unknown as JsonObject },
                 nowMs,
                 machineId,
               ),
@@ -3204,10 +3212,15 @@ export class HubStore {
       case "machine.policy.updated": {
         const parsed = machineStateSchema.safeParse(payload.machine);
         if (parsed.success && parsed.data.machineId === machineId) {
-          this.upsertMachineInTx(parsed.data, nowMs);
+          const updated = this.upsertMachineInTx(parsed.data, nowMs);
           if (priority !== "backfill") {
             broadcastEvents.push(
-              this.insertEventInTx("machine.policy.updated", payload, nowMs, machineId),
+              this.insertEventInTx(
+                "machine.policy.updated",
+                { ...payload, machine: updated as unknown as JsonObject },
+                nowMs,
+                machineId,
+              ),
             );
           }
         }

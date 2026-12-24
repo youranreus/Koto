@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   FileIcon,
   Icon,
+  MachineIcon,
   Transcript as ReadingLane,
   TextArea,
 } from "@koto/design";
@@ -213,7 +214,7 @@ export function Onboarding(props: OnboardingProps) {
       {showWelcome && (
         <section className={styles.welcomeCard} data-welcome-card="" aria-label="开始使用">
           <div className={styles.welcomeIcon} aria-hidden="true">
-            <Icon name={view.remote ? "server-rack" : "laptop"} size="lg" />
+            <MachineIcon target="current" size="lg" />
           </div>
           {view.remote ? (
             <>

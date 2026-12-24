@@ -220,6 +220,7 @@ import {
   machineEnrollResultSchema,
   machineEphemeralEventTypeSchema,
   machineEventTypeSchema,
+  machineFormFactorSchema,
   machineMetricsSnapshotSchema,
   machineMetricsSubscribeParamsSchema,
   machineMetricsSubscribeResultSchema,
@@ -481,6 +482,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(eventFrameSchema, { id: "EventFrame" });
   registry.add(ephemeralFrameSchema, { id: "EphemeralFrame" });
   registry.add(wireFrameSchema, { id: "WireFrame" });
+  registry.add(machineFormFactorSchema, { id: "MachineFormFactor" });
   registry.add(machineStateSchema, { id: "MachineState" });
   registry.add(projectSchema, { id: "Project" });
   registry.add(machineDirectorySnapshotSchema, { id: "MachineDirectorySnapshot" });

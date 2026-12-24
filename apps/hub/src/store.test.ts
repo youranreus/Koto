@@ -22,6 +22,41 @@ afterEach(() => {
 });
 
 describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hashed devices)", () => {
+  it("retains the last reported form factor across restarts and older daemons", () => {
+    const dbPath = join(makeTempDir("koto-hub-form-factor-"), "hub.db");
+    const machine = {
+      machineId: "small-mac",
+      name: "Desk",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online",
+      epochId: "epoch",
+      machineSeq: 1,
+      localCeiling: "read-only",
+      maxRuntimeMode: "auto-accept-edits",
+      mindMaxRuntimeMode: "approval-required",
+      allowRemoteTerminal: false,
+      startedAt: "2026-12-24T00:00:00.000Z",
+    } as const;
+    const first = new HubStore({ dbPath });
+    first.upsertMachine({ ...machine, formFactor: "mini" });
+    first.close();
+    const restored = new HubStore({ dbPath });
+    try {
+      restored.markAllMachinesOfflineOnBoot();
+      expect(restored.getMachine(machine.machineId)).toMatchObject({
+        status: "offline",
+        formFactor: "mini",
+      });
+      restored.upsertMachine({ ...machine, name: "Renamed" });
+      expect(restored.getMachine(machine.machineId)?.formFactor).toBe("mini");
+      restored.upsertMachine({ ...machine, formFactor: "desktop" });
+      expect(restored.getMachine(machine.machineId)?.formFactor).toBe("desktop");
+    } finally {
+      restored.close();
+    }
+  });
+
   it("initializes hub.db, persists hubId/epochId/hubSeq across restarts, and skips .bak on fresh DB", () => {
     const dir = makeTempDir("koto-hub-store-");
     const dbPath = join(dir, "nested", "hub.db");

@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   FileIcon,
   Icon,
+  MachineIcon,
   Popover,
 } from "@koto/design";
 import { motion } from "motion/react";
@@ -1196,7 +1197,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                       </span>
                     )}
                 <span className="envTag" title={connected?.path}>
-                  <Icon name="laptop" size="xs" />
+                  <MachineIcon target="current" size="xs" />
                   <span>{device}</span>
                 </span>
               </>

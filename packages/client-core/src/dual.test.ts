@@ -68,6 +68,23 @@ function hub(ids: string[]) {
   };
 }
 
+test("device types survive losing the Hub and a local daemon reconnect", async () => {
+  const routes = new DualClient({ mode: "dual", local: client(), remote: client });
+  const broker = hub(["b"]);
+  const directory = broker.service.directory();
+  broker.service.directory = () => ({
+    ...directory,
+    machines: directory.machines.map((machine) => ({ ...machine, formFactor: "mini" as const })),
+  });
+  const local = connection("a");
+  await routes.connectLocal({ ...local, formFactor: "laptop" });
+  await routes.connectHub("h", broker.connect);
+  broker.service.close();
+  local.close();
+  await routes.connectLocal(connection("a"));
+  expect(routes.snapshot().machines.map((m) => m.formFactor)).toEqual(["laptop", "mini"]);
+});
+
 test("dual routing waits for this launch's loopback identity, never redirects it and isolates disconnects", async () => {
   const local = client();
   const routes = new DualClient({ mode: "dual", local, localId: "a", remote: client });

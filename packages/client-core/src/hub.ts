@@ -344,6 +344,7 @@ export async function connectHub(
               local?.status !== last?.status ||
               local?.panicLocked !== last?.panicLocked ||
               local?.name !== last?.name ||
+              local?.formFactor !== last?.formFactor ||
               local?.epochId !== last?.epochId;
             polled = true;
             last = local;
@@ -620,6 +621,7 @@ async function remoteMachine(
   };
   return {
     machineId,
+    formFactor: machine.formFactor,
     epochId,
     get connected() {
       return connected();

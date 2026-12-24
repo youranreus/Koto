@@ -7,6 +7,7 @@ import appIcon from "../../assets/app-icon/icon-256.png";
 import type { DesktopBridge, Intent, Snapshot, View } from "../access.ts";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
+import { machineIcon } from "../design/machine-icon.ts";
 import type { ServiceReport } from "../service-settings.ts";
 import { settingsGesture } from "../settings-access.ts";
 import type { SystemIntent } from "../system-types.ts";
@@ -529,7 +530,12 @@ export function OnboardingModal({
                         <span
                           className={`onboardingPermIconBox${view.connected ? " isGranted" : ""}`}
                         >
-                          <Icon name="desktop" size="lg" />
+                          <Icon
+                            name={machineIcon(
+                              view.machines?.find((item) => item.local)?.formFactor,
+                            )}
+                            size="lg"
+                          />
                         </span>
                         <div className="onboardingPermCopy">
                           <strong>{localServiceTitle}</strong>

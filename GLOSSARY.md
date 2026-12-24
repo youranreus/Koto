@@ -18,6 +18,9 @@ _Avoid_: Server, Relay, Cloud
 接入 **Hub** 的一台计算设备（如个人电脑、公司电脑、云主机），负责承载本机 **Project** 与 **Harness**。
 _Avoid_: Node, Host, Worker
 
+**Machine Form Factor**（设备形态）:
+**Machine** 的硬件类别，包括笔记本、小型主机、一体机、台式主机和服务器。设备改名、切换查看它的 **Client** 或上下线都不会改变设备形态。
+
 **应用托管**：
 本机 **Machine** 的运行周期由桌面 **Client** 管理的模式。关闭窗口仍可继续工作，退出应用后本机服务停止。
 

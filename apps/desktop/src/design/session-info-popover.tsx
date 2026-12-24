@@ -1,4 +1,4 @@
-import { Icon, Popover } from "@koto/design";
+import { Icon, MachineIcon, Popover } from "@koto/design";
 import { useCallback, useEffect, useRef, useState } from "react";
 import cursorLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/editor-cursor.png";
 import vscodeLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/editor-vscode.png";
@@ -271,7 +271,7 @@ export function SessionInfoPanel({
       <div className="sessionInfoGroup">
         <div className="sessionInfoMachineRow" title={session.directory}>
           <span className="sessionInfoRowIcon">
-            <Icon name={remote ? "server-rack" : "desktop"} size="sm" />
+            <MachineIcon target="current" size="sm" />
           </span>
           <span className="sessionInfoMachineName">{session.project.device}</span>
           {remote && <span className="sessionInfoBadge">远程</span>}

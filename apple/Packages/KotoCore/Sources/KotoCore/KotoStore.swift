@@ -3327,6 +3327,7 @@ public final class KotoStore {
             name: existing.name,
             platform: existing.platform,
             arch: existing.arch,
+            formFactor: existing.formFactor,
             status: existing.status,
             epochId: existing.epochId,
             machineSeq: existing.machineSeq,
